@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.49</small>
+<small>for version 0.90.50</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -989,6 +989,19 @@ middle button pastes in Tuatara and in other programs.</p>
 <tr><td>none</td><td><kbd>&lt;up-mouse-1&gt;</kbd></td><td><code>mouse-release</code></td><td>The first mouse button let go: a drag ends there, what it selected staying selected and becoming the desktop's primary selection, which the middle button pastes in other programs.</td></tr>
 <tr><td>none</td><td><kbd>&lt;double-mouse-1&gt;</kbd></td><td><code>mouse-select-word</code></td><td>Select the word the first mouse button went down on twice, point at its end: the run of letters, digits and _ there, or of spaces, or of other signs; on a bracket, the bracketed group.</td></tr>
 <tr><td>none</td><td><kbd>&lt;triple-mouse-1&gt;</kbd></td><td><code>mouse-select-line</code></td><td>Select the line the first mouse button went down on three times, its line break too.</td></tr>
+</tbody></table></div>
+<p>To turn the mouse off, set <code>*mouse*</code> to <code>nil</code> in your init file, or with
+<kbd>M-:</kbd> <code>(setf *mouse* nil)</code> while Tuatara runs. Clicks, drags and the wheel
+then do nothing in the window. In a terminal Tuatara stops asking for the
+mouse, so the terminal's own selection, copying and scrolling work as in any
+other program. Setting it back to <code>t</code> turns the mouse on again at once.
+<code>*tui-mouse*</code> turns it off in a terminal alone (chapter 1).</p>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>*mouse*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the mouse works in Tuatara, in its window and in a terminal.</td></tr>
 </tbody></table></div>
 <h3 id="modes-for-other-kinds-of-text"><span class="num">20.14.3</span> Modes for other kinds of text</h3>
 <p>Tuatara picks a mode for a file from its name and what is in it. When it

@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.49</small>
+<small>for version 0.90.50</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -458,22 +458,14 @@ width, and <kbd>C-f</kbd> and <kbd>C-n</kbd> (modal: <kbd>l</kbd>, <kbd>j</kbd>)
 <tr><td>none</td><td><kbd>C-x r N</kbd></td><td><code>number-rectangle-lines</code></td><td>Number the lines of the rectangle between the mark and point: 1, 2, 3 and on, each with a space after it, put in at the block's left column, a line shorter than that padded out to it; the numbers are right-aligned to the width of the last, and the text of the block moves right to make room.</td></tr>
 <tr><td>none</td><td><kbd>M-x number-rectangle-lines-replace</kbd></td><td><code>number-rectangle-lines-replace</code></td><td>Replace the rectangle between the mark and point with numbers, 1, 2, 3 and on down its lines, nothing after them: to renumber a list, or to turn its bullets into numbers.</td></tr>
 </tbody></table></div>
-<div class="tablewrap"><table>
-<thead>
-<tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
-</thead>
-<tbody>
-<tr><td><code>*rectangle-cursors-limit*</code></td><td><code>10000</code></td><td>nil, or a whole number, 0 or more</td><td>The most rows M-x tuatara-change on a rectangle (M-x rectangle-mark-mode) puts a cursor on.</td></tr>
-</tbody></table></div>
 <p>When you change a rectangle with <kbd>c</kbd>, every row of the block gets a cursor and
 what you type appears on all of them. On a very tall block that would make
-every key slow, so <code>*rectangle-cursors-limit*</code> caps the number of rows that
-hold a cursor. It is 10000 as standard. Past the cap, the rows in sight hold
-the cursors, and the other rows are emptied and written when you finish
-typing. You see the same result, only the cursors are fewer. A whole number,
-0 or more, sets the cap, and <code>nil</code> means as many as the memory has room for.
-To keep it small on a slow machine:</p>
-<pre class="ex">(setf *rectangle-cursors-limit* 500)
+every key slow, so <code>*cursors-limit*</code>, the same limit as for <kbd>t</kbd> and <kbd>f</kbd> (see
+Limits below), caps the number of rows that hold a cursor. It is 2,000 as
+standard. Past the cap, the rows in sight hold the cursors, and the other rows
+are emptied and written in the background as you type. You see the same
+result, only the cursors are fewer. To keep it small on a slow machine:</p>
+<pre class="ex">(setf *cursors-limit* 500)
 </pre>
 <h2 id="many-cursors"><span class="num">5.6</span> Many cursors</h2>
 <p><kbd>t</kbd> (non-modal: <kbd>C-z t</kbd>) puts another cursor on the line below, at the same
@@ -544,6 +536,15 @@ each cursor. The table lists the keys that need a word of explanation.</p>
 <tr><td><kbd>M</kbd></td><td>none</td><td>Start a mark run at every cursor, or end it.</td></tr>
 <tr><td><kbd>C-g</kbd></td><td>none</td><td>Let go of the selections. Again, end the cursors.</td></tr>
 </tbody></table></div>
+<p>Cursors that come to one place become one cursor. If two stand on a line and
+<kbd>l</kbd> takes one to the line's end, where the other already is, they are one from
+then on, and what you type goes in once. Cursors whose selections touch or
+overlap become one as well, and it selects what they selected together.
+Several cursors may stand on one line. A key that works on whole
+lines (<kbd>o</kbd>, <kbd>O</kbd>, <kbd>=</kbd>, <kbd>&gt;</kbd>, <kbd>C</kbd> and banking lines) acts once for each line, not
+once for each cursor on it. A key that reaches to the right (<kbd>D</kbd>, <kbd>d</kbd> or <kbd>c</kbd>
+with a number, a case change with a number) stops at the next cursor on the
+line, so that no cursor changes another's text.</p>
 <p>A key the cursors do not know ends them and then does its own work.</p>
 <p>While you type at the cursors, a key that deletes beside your cursor deletes as
 many characters at every other cursor as it took at yours. <kbd>C-k</kbd> there takes
@@ -560,16 +561,27 @@ a word to every run at once, and <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes 
 at all of them.</p>
 <h3 id="limits"><span class="num">5.6.2</span> Limits</h3>
 <p>Every key but typing runs once at every cursor, so a great many cursors make
-every key slow. Tuatara holds up to <code>*cursors-limit*</code> cursors. A cursor in
-sight beyond the limit still works as one. Those out of sight are written to in
-the background as each thing is done, and they move only together: <kbd>h</kbd>, <kbd>l</kbd>,
-<kbd>g h</kbd> and <kbd>g l</kbd> (non-modal: <kbd>C-b</kbd>, <kbd>C-f</kbd>, <kbd>C-a</kbd>, <kbd>C-e</kbd>) move them all alike, and
-<kbd>i</kbd>, <kbd>a</kbd>, <kbd>I</kbd>, <kbd>A</kbd>, <kbd>c</kbd> and <kbd>d</kbd> edit at them. Any other key says what works and
-leaves them as they were. If you undo straight after such an edit, while the
-lines out of sight are still being written, that writing is stopped: the undo
-takes back the lines in sight and the others stay as they were. A redo after
-that brings back only the lines in sight. The same holds for the matches of
-<kbd>f</kbd> past its limit.</p>
+every key slow. Tuatara holds up to <code>*cursors-limit*</code> cursors, 2,000 as
+standard. It is one limit for the cursors of <kbd>t</kbd> and <kbd>T</kbd>, for the rows of a
+rectangle that <kbd>c</kbd> changes and for the matches of <kbd>f</kbd>; <code>nil</code> means as many as
+the memory has room for.</p>
+<p>Selecting more lines than that and pressing <kbd>t</kbd>, or changing a taller
+rectangle, puts cursors on the lines in sight and no more. The lines out of
+sight are written to in the background as each thing is done, and those
+cursors move only together: <kbd>h</kbd>, <kbd>l</kbd>, <kbd>g h</kbd> and <kbd>g l</kbd> (non-modal: <kbd>C-b</kbd>, <kbd>C-f</kbd>,
+<kbd>C-a</kbd>, <kbd>C-e</kbd>) move them all alike, and <kbd>i</kbd>, <kbd>a</kbd>, <kbd>I</kbd>, <kbd>A</kbd>, <kbd>c</kbd> and <kbd>d</kbd> edit at
+them. Any other key, <kbd>w</kbd> among them, says what works and leaves them as they
+were. If cursors out of sight stand at the ends of their lines, <kbd>I</kbd> types at
+the lines' starts. If you undo straight after such an edit, while the lines out
+of sight are still being written, that writing is stopped: the undo takes back
+the lines in sight and the others stay as they were. A redo after that brings
+back only the lines in sight.</p>
+<p><kbd>f</kbd> has no part out of sight. Past the limit it holds nothing and leaves the
+selection as it was. It says <code>More than 2,000 matches: r r (replace-regexp) or
+r q (query-replace-regexp), then &lt;up&gt;, replaces them</code>, with the keys of the
+state you are in. Those two replace any number of matches, in the background
+when there are many, and <kbd>&lt;up&gt;</kbd> at their prompt brings the pattern you typed
+for <kbd>f</kbd> back, its prefix too.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -590,11 +602,11 @@ that brings back only the lines in sight. The same holds for the matches of
 <tr><td>none</td><td><kbd>M-x cursors-line-end</kbd></td><td><code>cursors-line-end</code></td><td>Put every cursor at the end of its line, keeping its selection.</td></tr>
 <tr><td>none</td><td><kbd>M-x cursors-change</kbd></td><td><code>cursors-change</code></td><td>Empty every cursor's selection, or the count's characters at every cursor, then type there; a selection goes on the kill ring as one kill.</td></tr>
 <tr><td>none</td><td><kbd>M-x cursors-delete</kbd></td><td><code>cursors-delete</code></td><td>Delete every cursor's selection, a selected line with its newline, or the count's characters at every cursor; one change, the cursors kept.</td></tr>
-<tr><td>none</td><td><kbd>M-x cursors-kill-line</kbd></td><td><code>cursors-kill-line</code></td><td>Kill from every cursor to the end of its line, as one kill and one change; a cursor at its line's end kills nothing.</td></tr>
+<tr><td>none</td><td><kbd>M-x cursors-kill-line</kbd></td><td><code>cursors-kill-line</code></td><td>Kill from every cursor to the end of its line, or as far as the next cursor on the line, as one kill and one change; a cursor at its line's end kills nothing.</td></tr>
 <tr><td>none</td><td><kbd>M-x cursors-copy</kbd></td><td><code>cursors-copy</code></td><td>Copy every cursor's selection, or the count's characters at every cursor, as one kill, one line a cursor; the selections are let go.</td></tr>
 <tr><td>none</td><td><kbd>M-x cursors-yank</kbd></td><td><code>cursors-yank</code></td><td>Paste at every cursor, over its selection.</td></tr>
-<tr><td>none</td><td><kbd>M-x cursors-indent</kbd></td><td><code>cursors-indent</code></td><td>Indent every cursor's line as the mode indents it.</td></tr>
-<tr><td>none</td><td><kbd>M-x cursors-comment</kbd></td><td><code>cursors-comment</code></td><td>Comment or uncomment every cursor's line.</td></tr>
+<tr><td>none</td><td><kbd>M-x cursors-indent</kbd></td><td><code>cursors-indent</code></td><td>Indent every cursor's line as the mode indents it, a line once however many cursors are on it.</td></tr>
+<tr><td>none</td><td><kbd>M-x cursors-comment</kbd></td><td><code>cursors-comment</code></td><td>Comment or uncomment every cursor's line, a line once however many cursors are on it.</td></tr>
 <tr><td>none</td><td><kbd>M-x cursors-upcase</kbd></td><td><code>cursors-upcase</code></td><td>Put every cursor's selection in upper case, or the count's words from every cursor.</td></tr>
 <tr><td>none</td><td><kbd>M-x cursors-downcase</kbd></td><td><code>cursors-downcase</code></td><td>Put every cursor's selection in lower case, or the count's words from every cursor.</td></tr>
 <tr><td>none</td><td><kbd>M-x cursors-capitalise</kbd></td><td><code>cursors-capitalise</code></td><td>Capitalise every cursor's selection, or the count's words from every cursor.</td></tr>
@@ -614,7 +626,7 @@ that brings back only the lines in sight. The same holds for the matches of
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*cursors-limit*</code></td><td><code>10000</code></td><td>nil, or a whole number, 0 or more</td><td>The most cursors M-x add-cursor-below and M-x add-cursor-above make.</td></tr>
+<tr><td><code>*cursors-limit*</code></td><td><code>2000</code></td><td>nil, or a whole number, 0 or more</td><td>The most cursors there may be at once: those M-x add-cursor-below and M-x add-cursor-above make, the rows M-x tuatara-change on a rectangle (M-x rectangle-mark-mode) puts a cursor on, and the matches M-x split-selection holds.</td></tr>
 </tbody></table></div>
 <h3 id="showing-the-cursors"><span class="num">5.6.3</span> Showing the cursors</h3>
 <p>The cursors other than the real one are drawn in their own colours, one for
@@ -631,60 +643,101 @@ have a face as well.</p>
 <tr><td><code>:split-place</code></td><td>The places a split holds: the matches of f, what the cursors select.</td></tr>
 </tbody></table></div>
 <h2 id="splitting-a-selection-on-what-matches"><span class="num">5.7</span> Splitting a selection on what matches</h2>
-<p>A pattern can make the cursors for you. Select some text and press <kbd>f</kbd>
-(non-modal: <kbd>C-z f</kbd>). Tuatara asks for a regular expression, a pattern as used
-in a search (chapter 6). It holds every match inside the selection at once, one
-place for each, and waits for you to say what to do with them.</p>
+<p>A pattern can make the cursors for you. Press <kbd>f</kbd> (non-modal: <kbd>C-z f</kbd>).
+Tuatara asks for a regular expression, a pattern as used in a search
+(chapter 6). It holds the matches it finds at once, one place for each, and
+waits for you to say what to do with them.</p>
+<p>The first character of the pattern says which matches. <kbd>r r</kbd> and <kbd>r q</kbd> read it
+the same way (chapter 6).</p>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Prefix</th><th>Nothing selected</th><th>With a selection</th></tr>
+</thead>
+<tbody>
+<tr><td>none</td><td>Jumps to the next match on the line</td><td>The first match on each line of it</td></tr>
+<tr><td><code>-</code></td><td>Every match on the line</td><td>Every match in the selection</td></tr>
+<tr><td><code>%</code></td><td>Every match in the buffer</td><td>Every match in the buffer</td></tr>
+</tbody></table></div>
+<p>So <code>f a</code> moves the cursor to the next <code>a</code> on its line and holds nothing, like a
+quick search; with a count typed as a number, <code>C-u 3 f a</code> goes to the third
+(<code>C-u</code> alone is no count here). <code>f -a</code> holds every <code>a</code> on the line, and <code>f %a</code>
+every <code>a</code> in the buffer. To find a - or a % itself at the start, write <code>\-</code> or
+<code>\%</code>: <code>f \-x</code> jumps to the next <code>-x</code>, and <code>f --x</code> holds every <code>-x</code> on the line.</p>
+<p>With a selection, <code>-</code> takes only what is selected of a line: on a selection
+that starts halfway along a line, the matches before it are left alone. With
+cursors (<kbd>t</kbd> and <kbd>T</kbd> above), <code>f a</code> moves each cursor to the next <code>a</code> on its own
+line, and the cursors stay; a cursor whose line has no <code>a</code> stays where it is,
+and the echo area says how many moved. When the cursors select something (<kbd>V</kbd>
+or <kbd>m w</kbd> at the cursors), <code>f a</code> holds the first <code>a</code> in each cursor's selection
+instead, as a split in their place; a cursor that selects nothing gives the
+next <code>a</code> on its line. <code>f -a</code> holds every <code>a</code> on the cursors' lines, or in their
+selections.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does with every match</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>i</kbd></td><td>none</td><td><code>split-insert</code></td><td>Types before every match.</td></tr>
-<tr><td><kbd>a</kbd></td><td>none</td><td><code>split-append</code></td><td>Types after every match.</td></tr>
-<tr><td><kbd>c</kbd></td><td>none</td><td><code>split-change</code></td><td>Empties every match and types there.</td></tr>
-<tr><td><kbd>d</kbd></td><td>none</td><td><code>split-delete</code></td><td>Deletes every match.</td></tr>
+<tr><td><kbd>i</kbd></td><td>none</td><td><code>cursors-insert</code></td><td>Types before every match.</td></tr>
+<tr><td><kbd>a</kbd></td><td>none</td><td><code>cursors-append</code></td><td>Types after every match.</td></tr>
+<tr><td><kbd>c</kbd></td><td>none</td><td><code>cursors-change</code></td><td>Empties every match and types there.</td></tr>
+<tr><td><kbd>d</kbd></td><td>none</td><td><code>cursors-delete</code></td><td>Deletes every match.</td></tr>
 <tr><td>a bracket or quote</td><td>none</td><td><code>split-wrap-key</code></td><td>Wraps every match in the pair. Press it again to take it off.</td></tr>
-<tr><td><kbd>C-g</kbd></td><td>none</td><td><code>split-quit</code></td><td>Lets go and ends the split.</td></tr>
+<tr><td><kbd>C-g</kbd></td><td>none</td><td><code>cursors-quit</code></td><td>Lets go of the matches, then ends the cursors.</td></tr>
 </tbody></table></div>
-<p>Without a selection, <kbd>f</kbd> searches the line the cursor is on. If you put <kbd>%</kbd> in
-front of the pattern, as in <code>%kereru</code>, the whole buffer is searched whatever is
-selected. What you type at one match appears at all of them, and the writing
-is one change, so <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes it all back. Case is ignored when
+<p>What you type at one match appears at all of them, and the writing is one
+change, so <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes it all back. Case is ignored when
 the pattern has no capital letter. As you type the pattern, the number of
-matches shows before the prompt.</p>
+matches it will take shows before the prompt: for a jump, those after the
+cursor on its line.</p>
 <p>While you type at the matches, a key that deletes just outside the match you
 are in, such as <kbd>DEL</kbd> at its start, deletes the same text beside every other
 match. If a match in sight has other text there, the split ends and the
 deletion is made at yours only. A match out of sight with other text there is
 left as it was when you finish; the others are written, and the echo area says
 how many were left.</p>
-<p>Two matches that touch cannot both be places, since a place needs a character
-between it and the next, so <kbd>f</kbd> refuses them and says where they are. Past
-<code>*split-limit*</code> the matches near the window are refused the same way when they
-are seen. The writing in the background stops when it finds two that touch, and
-writes nothing out of sight.</p>
-<p>If the selection is a rectangle, <kbd>f</kbd> searches its block. With a number first
-it searches each row's whole line.</p>
+<p>Matches that touch cannot each hold a cursor, so <kbd>f</kbd> refuses them and says where
+they are, as in <code>Matches touch on line 1 (aa): matches that touch cannot each
+hold a cursor</code>. A match that a fold hides any of gets no cursor and is left
+alone. With nothing selected, <code>f -</code> searches the line with its line break, as
+<kbd>r r</kbd> does, so <code>f -o\n</code> finds a match that takes the line break. So does each
+cursor's line when the cursors select nothing, an empty line too: <code>f -^</code> puts a
+cursor on an empty line a cursor stands on, and <kbd>r r</kbd> replaces there. When the
+search for the matches goes on in the background and finds none, or finds ones
+that touch, the selection stays as it was, a rectangle still a rectangle. With
+cursors past their limit nothing is searched. A wrap key pressed with no
+cursors standing says <code>No cursors here</code>.</p>
+<p>To find a slash or a backslash in plain text at the prompt (<kbd>M-r</kbd> switches
+between a regular expression and plain text), write <code>\/</code> and <code>\\</code>, as at <kbd>M-%</kbd>
+(chapter 6); any other backslash stands for itself, so <code>a\b</code> finds <code>a\b</code>.
+A pattern typed as plain text with a line break or a tab comes back from the
+history as it was meant.</p>
+<p>On a line so long that one look for the match takes more than a moment (25
+milliseconds), the jump says <code>Stopped looking for PATTERN on this line: it took
+too long</code> and moves nothing. On a large text a pattern with a fixed text in it,
+such as <code>\bzq\w</code>, is looked for in the background after the same moment, so that
+the editor does not wait.</p>
+<p>If the selection is a rectangle, <kbd>f</kbd> searches its block, and <kbd>C-u</kbd> before it
+changes nothing. To work on each row's whole line, replace with <kbd>C-u r r</kbd>
+(chapter 6).</p>
 <div class="try">
 <h3>Try it, with the recipe</h3>
 <ol>
 <li>Open <code>~/pancakes.txt</code>. Press <kbd>g g j V</kbd> to select the second line, the one
    with the quantities.</li>
-<li>Press <kbd>f</kbd>, type <code>[0-9]+</code> and press <kbd>RET</kbd>. The three numbers are held. The
+<li>Press <kbd>f</kbd>, type <code>-[0-9]+</code> and press <kbd>RET</kbd>. The three numbers are held. The
    echo area says how many places it holds and what you can do.</li>
 <li>Press <kbd>(</kbd>. Each number is wrapped in brackets. Press <kbd>u</kbd>.</li>
-<li>Press <kbd>V</kbd>, then <kbd>f</kbd>, type <code>,</code> and press <kbd>RET</kbd>. Press <kbd>c</kbd>, type <code>;</code> and press
+<li>Press <kbd>V</kbd>, then <kbd>f</kbd>, type <code>-,</code> and press <kbd>RET</kbd>. Press <kbd>c</kbd>, type <code>;</code> and press
    <kbd>C-g</kbd>. The commas are now semicolons. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>).</li>
-<li>Press <kbd>%</kbd> and <kbd>f</kbd>, type <code>pancake</code>, press <kbd>RET</kbd> and then <kbd>i</kbd>. Type <code>*</code> and
+<li>Press <kbd>%</kbd> and <kbd>f</kbd>, type <code>%pancake</code>, press <kbd>RET</kbd> and then <kbd>i</kbd>. Type <code>*</code> and
    press <kbd>C-g</kbd>. The word <code>Pancakes</code> has a star in front of it. Press <kbd>u</kbd>.</li>
 </ol>
 </div>
 <p><code>f</code> may miss a match of more than 4 KB that runs across several lines. For
 text where that matters, <code>split-selection-thorough</code> finds every match of up
 to a megabyte. It is slower, so it has no key of its own. A pattern with
-many matches is limited by <code>*split-limit*</code>, and <code>*split-limit-ask*</code> lets you
-hold them all even so. A selection of 32 MB or more is searched in the
+many matches is limited by <code>*cursors-limit*</code> (see Limits above). A selection of
+32 MB or more is searched in the
 background, and so is any selection where the pattern is so slow on its text
 that one step of the search would keep a key waiting. A key pressed while a
 smaller one is searched stops the search and nothing is split. When a search
@@ -696,8 +749,8 @@ meanwhile, that stays and the echo area says the matches were not held.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>f</kbd></td><td><kbd>C-z f</kbd></td><td><code>split-selection</code></td><td>Hold every match of a regexp in the selection, then wait for a verb: i types before every match and a after, c empties them first, d deletes them, w or any delimiter wraps them (again, to take the pair off), and C-g lets go.</td></tr>
-<tr><td>none</td><td><kbd>M-x split-selection-thorough</kbd></td><td><code>split-selection-thorough</code></td><td>Hold every match of a regexp in the selection, as f does, finding every match of up to a megabyte (about a million characters of ASCII) whole however many lines it spans, where f may miss one of more than 4 KB that runs across lines and needs text further on; the writing out of sight the same.</td></tr>
+<tr><td><kbd>f</kbd></td><td><kbd>C-z f</kbd></td><td><code>split-selection</code></td><td>Jump to the next match of a regexp on the line, or put a cursor at each of the matches its first character asks for, each selecting its match: every key the cursors answer works at them all, i a c d among them, any delimiter wraps the matches, and C-g lets go.</td></tr>
+<tr><td>none</td><td><kbd>M-x split-selection-thorough</kbd></td><td><code>split-selection-thorough</code></td><td>Find a regexp in the selection, as f does, finding every match of up to a megabyte (about a million characters of ASCII) whole however many lines it spans, where f may miss one of more than 4 KB that runs across lines and needs text further on.</td></tr>
 <tr><td>none</td><td><kbd>M-x split-wrap</kbd></td><td><code>split-wrap</code></td><td>Wrap every place of the split in the pair of the delimiter asked for, or take the pair off where it stands outside every place already.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
@@ -705,8 +758,7 @@ meanwhile, that stays and the echo area says the matches were not held.</p>
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*split-limit*</code></td><td><code>100000</code></td><td>nil, or a whole number, 0 or more</td><td>The most places M-x split-selection holds.</td></tr>
-<tr><td><code>*split-limit-ask*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to be asked, when the places would pass their limit, to hold them all the same, the memory having room, rather than those in sight only.</td></tr>
+<tr><td><code>*split-limit-ask*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to be asked, when the cursors would pass <strong>CURSORS-LIMIT</strong>, to hold them all the same, the memory having room, rather than those in sight only: the cursors of M-x add-cursor-below (a count past the limit too) and those of M-x tuatara-change on a rectangle.</td></tr>
 </tbody></table></div>
 <h2 id="summary-of-the-normal-keys"><span class="num">5.8</span> Summary of the NORMAL keys</h2>
 <p>For quick reference, in one place.</p>
@@ -721,7 +773,7 @@ meanwhile, that stays and the echo area says the matches were not held.</p>
 <tr><td><kbd>M</kbd></td><td>none</td><td>Keep adding to a selection with single keys.</td></tr>
 <tr><td><kbd>m v</kbd></td><td>none</td><td>Start a rectangle.</td></tr>
 <tr><td><kbd>t</kbd>, <kbd>T</kbd></td><td>none</td><td>Add a cursor below or above.</td></tr>
-<tr><td><kbd>f</kbd></td><td>none</td><td>Hold every match of a pattern in the selection.</td></tr>
+<tr><td><kbd>f</kbd></td><td>none</td><td>Jump to a match, or hold the matches found.</td></tr>
 <tr><td><kbd>C-g</kbd></td><td>none</td><td>Let go. Press it again to end the cursors.</td></tr>
 </tbody></table></div>
 <div class="node end"><span>Previous: <a href="04-cutting-and-pasting.html">Cutting and pasting</a></span><span>Next: <a href="06-searching-and-replacing.html">Searching and replacing</a></span><span>Up: <a href="index.html">Contents</a></span></div>

@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.49</small>
+<small>for version 0.90.50</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -916,13 +916,17 @@ the background, saying each as it is done; stopping one stops the rest.</p>
 <h2 id="colours-of-a-list"><span class="num">10.13</span> Colours of a list</h2>
 <p>A list uses faces to tell its parts apart: marked entries, entries marked for
 deletion, directories, sizes, dates and the rest. Links that lead nowhere have a
-face of their own, so a broken one stands out. Chapter 20 shows how to change
-a face.</p>
+face of their own, so a broken one stands out. The directory's name on the
+first line is green for a directory on this computer and in the colour of
+warnings for one on another machine over ssh, so that you see at once where
+you are. Chapter 20 shows how to change a face.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Face</th><th>What it paints</th></tr>
 </thead>
 <tbody>
+<tr><td><code>:rimu-directory-local</code></td><td>The directory's name on the first line of a rimu list of a directory on this computer.</td></tr>
+<tr><td><code>:rimu-directory-remote</code></td><td>The directory's name on the first line of a rimu list of a directory on another machine (<em>ssh:HOST:/directory</em>), in the colour of warnings.</td></tr>
 <tr><td><code>:list-marked</code></td><td>An entry marked (&gt;) in any list whose entries are marked, rimu's too, for the commands that act on those marked: the mark and the name, in the colour of warnings.</td></tr>
 <tr><td><code>:list-marked-other</code></td><td>An entry given a mark of another kind in a rimu list (a master's M, RIMU-MARK-MASTER): the mark and the name.</td></tr>
 <tr><td><code>:list-deletion</code></td><td>An entry marked for deletion (D) in any list whose entries are marked, rimu's too: the mark and the name, in the colour of errors.</td></tr>

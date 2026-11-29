@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.49</small>
+<small>for version 0.90.50</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -244,30 +244,48 @@ so the two agree.</p>
 <tr><td><code>:search-outside-scope</code></td><td>Text outside the scope of a search or replacement limited to a line or the region, faded so that the scope stands out.</td></tr>
 </tbody></table></div>
 <p>When a region is active, a search stays inside it, and the text outside is
-faded (<code>:search-outside-scope</code>) so that you can see the limit. A pattern that
-begins with <code>%</code> searches the whole buffer instead.</p>
+faded (<code>:search-outside-scope</code>) so that you can see the limit. Everything you
+type at <kbd>C-s</kbd> is the pattern, a <code>/</code>, a <code>%</code> or a <code>-</code> at the start too, so a
+search for <code>-foo</code> finds <code>-foo</code>.</p>
 <h2 id="replacing"><span class="num">6.2</span> Replacing</h2>
 <p>Replacing uses the same prompt as searching. In NORMAL state press <kbd>r r</kbd>
 (non-modal: <kbd>C-z r r</kbd>). The prompt reads <code>Regex replace on this line:</code>. Type the
 pattern, then <kbd>RET</kbd>, which types the <code>/</code> for you, then the new text, then <kbd>RET</kbd>.
 You can also type it all on one line as <code>pattern/new text</code>.</p>
-<p>What gets changed depends on what is selected. With nothing selected, only
-the line the cursor is on, and only the first match on it. The line's line
-break counts as part of it, so <code>x\n/</code> joins the line to the next. With a selection,
-the selected lines. A <code>%</code> in front of the pattern, as in <code>%tui/Tui</code>, means every
-match in the whole buffer. A replacement is a single change, so one <kbd>u</kbd>
-(non-modal: <kbd>C-/</kbd>) takes the whole thing back, however many places it changed.</p>
+<p>What gets changed depends on the first character of the pattern and on what
+is selected, as for <kbd>f</kbd> (chapter 5):</p>
+<div class="tablewrap"><table>
+<thead>
+<tr><th>Prefix</th><th>Nothing selected</th><th>With a selection</th></tr>
+</thead>
+<tbody>
+<tr><td>none</td><td>The first match on the line</td><td>The first match on each line</td></tr>
+<tr><td><code>-</code></td><td>Every match on the line</td><td>Every match in the selection</td></tr>
+<tr><td><code>%</code></td><td>Every match in the buffer</td><td>Every match in the buffer</td></tr>
+</tbody></table></div>
+<p>So <code>tui/kea</code> changes the first <code>tui</code> on the line, <code>-tui/kea</code> every <code>tui</code> on
+it, and <code>%tui/kea</code> every <code>tui</code> in the buffer. The line's line break counts as
+part of it, so <code>x\n/</code> joins the line to the next; so does each cursor's line
+when the cursors select nothing, an empty one too. To replace a - or a % at the
+start of the pattern, write <code>\-</code> or <code>\%</code>. The <code>g</code> flag of earlier versions is
+gone: a <code>-</code> in front says it, and <code>/g</code> typed shows a note at the prompt. A
+replacement is a single change, so one <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes the whole
+thing back, however many places it changed.</p>
 <p>While you type, Tuatara shows what will happen. Each match that is going away
 is lit as <code>:replace-going</code>, and the new text stands beside it in
 <code>:replace-coming</code>, before you press <kbd>RET</kbd>. Look before you press it.
 Afterwards the echo area says how much was done, for instance <code>Replaced 3
 occurrences on 3 lines</code>.</p>
-<p>Typed at the C-s prompt, a pattern with a <code>/</code> in it also replaces, the way it
-does in the Vim editor. A word after the last slash gives flags: <code>g</code> replaces
-every match on a line, <code>c</code> asks at each match, <code>n</code> only counts what would be
-replaced, and <code>i</code> or <code>I</code> ignores or keeps case. A count changes nothing in a
-text of any size, so it also works in a read-only buffer and in a file
-opened safely.</p>
+<p><kbd>M-%</kbd> replaces plain text at every match in the region, or in the whole
+buffer. It reads no prefix: everything before the slash is the text, so
+<code>-a/b</code> replaces every <code>-a</code>. A slash in the text is written <code>\/</code> and a
+backslash <code>\\</code>, here and wherever plain text is asked for (<kbd>f</kbd> switched to
+plain text with <kbd>M-r</kbd> too); any other backslash stands for itself, so
+<code>a\b/c</code> replaces <code>a\b</code>. A plain-text pattern with a line break or a tab comes
+back from the history as it was meant. A word after a second slash there gives
+flags: <code>n</code> only counts what would be replaced, and <code>i</code> or <code>I</code> ignores or keeps
+case. A count changes nothing in a text of any size, so it also works in a
+read-only buffer and in a file opened safely.</p>
 <h3 id="what-goes-in-the-new-text"><span class="num">6.2.1</span> What goes in the new text</h3>
 <div class="tablewrap"><table>
 <thead>
@@ -307,6 +325,20 @@ not asked about again. So <kbd>y</kbd> at every match leaves the same text as <k
 does, and so does <kbd>!</kbd> at the first.</p>
 <p><kbd>M-%</kbd> is the same for plain text, with no special characters to think about.
 <kbd>C-z r q</kbd> is the key for <kbd>r q</kbd> in every state.</p>
+<p>After <kbd>!</kbd> in a text too large to read at once, or with more matches left than
+memory holds, the rest is replaced in the background. The report counts every
+match replaced, the ones you answered too, and names no lines, as in
+<code>Replaced 599 occurrences in the block in 0.01 seconds</code>. One <kbd>u</kbd> takes the
+answers and the rest back together.</p>
+<p>In a rectangle, <kbd>r r</kbd> and <kbd>r q</kbd> replace in the block, or with <kbd>C-u</kbd> first in
+each row's whole line. A block too tall to read at once is replaced as a job
+in the background, as any large text is. A row that ends before the block's
+columns has no match in the block, an empty one neither, so <code>^</code>, <code>$</code>, <code>\b</code> and
+<code>o*</code> find nothing there; with <kbd>C-u</kbd> on a large block empty lines are left
+alone, as on a small one. While a replacement waits its turn in a large
+block, only the block's columns are shaded. <kbd>f</kbd> takes the same rows and
+columns, but never the rows' whole lines: <kbd>C-u</kbd> before <kbd>f</kbd> changes nothing
+(chapter 5).</p>
 <p>When you want to be sure of each change, use the question form. When a
 change is plain and mechanical, use <kbd>r r</kbd> and look at the preview.</p>
 <p>Text you replace may run over many lines. A replacement finds every match of
@@ -349,7 +381,7 @@ takes the whole replacement back.</p>
 <tr><td><kbd>r r</kbd></td><td><kbd>C-z r r</kbd></td><td><code>replace-regexp</code></td><td>Replace a regular expression, as one edit: pattern/replacement, typed on one line or in two parts, as RET after the pattern types the / before the replacement.</td></tr>
 <tr><td>none</td><td><kbd>M-%</kbd></td><td><code>query-replace</code></td><td>Replace literal text, asking at each match: y replaces, n skips, ! replaces all the rest, .</td></tr>
 <tr><td><kbd>r q</kbd></td><td><kbd>C-z r q</kbd></td><td><code>query-replace-regexp</code></td><td>Replace a regular expression as C-z r r does, asking at each match: y replaces, n leaves it and goes to the next, ! replaces all the rest, .</td></tr>
-<tr><td>none</td><td><kbd>M-x replace-regexp-thorough</kbd></td><td><code>replace-regexp-thorough</code></td><td>Replace a regular expression as replace-regexp does (the first match on each line, every match after a leading %), finding every match of up to a megabyte whole however many lines it spans, with the cost and the limit of regex-search-forward-thorough: a match of more than a megabyte is still cut short, or missed when it needs text further on.</td></tr>
+<tr><td>none</td><td><kbd>M-x replace-regexp-thorough</kbd></td><td><code>replace-regexp-thorough</code></td><td>Replace a regular expression as replace-regexp does (the first match on each line, every match on the line after a leading -, every match in the buffer after a leading %), finding every match of up to a megabyte whole however many lines it spans, with the cost and the limit of regex-search-forward-thorough: a match of more than a megabyte is still cut short, or missed when it needs text further on.</td></tr>
 <tr><td>none</td><td><kbd>M-x query-replace-regexp-thorough</kbd></td><td><code>query-replace-regexp-thorough</code></td><td>Replace a regular expression asking at each match, as query-replace-regexp does, finding every match of up to a megabyte whole however many lines it spans, with the cost and the limit of regex-search-forward-thorough: a match of more than a megabyte is still cut short, or missed when it needs text further on.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>

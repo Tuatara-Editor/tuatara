@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.49</small>
+<small>for version 0.90.50</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -90,7 +90,7 @@ type the word.</p>
 <tr><td><code>*current-line-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers highlight the line point is on, or not: a list of (MODE .</td></tr>
 <tr><td><code>*cursor-colour*</code></td><td><code>nil</code></td><td>nil, or a whole number from 0 to 255, or text, or a keyword</td><td>The cursor's colour.</td></tr>
 <tr><td><code>*cursor-shape*</code></td><td><code>:block</code></td><td>:block, :bar, :underline</td><td>The cursor's shape, in the window and the terminal alike.</td></tr>
-<tr><td><code>*cursors-limit*</code></td><td><code>10000</code></td><td>nil, or a whole number, 0 or more</td><td>The most cursors M-x add-cursor-below and M-x add-cursor-above make.</td></tr>
+<tr><td><code>*cursors-limit*</code></td><td><code>2000</code></td><td>nil, or a whole number, 0 or more</td><td>The most cursors there may be at once: those M-x add-cursor-below and M-x add-cursor-above make, the rows M-x tuatara-change on a rectangle (M-x rectangle-mark-mode) puts a cursor on, and the matches M-x split-selection holds.</td></tr>
 <tr><td><code>*daemon-indicator*</code></td><td><code>&quot;D&quot;</code></td><td>nil, or text</td><td>What the mode line shows for a daemon, last among its signs before [-].</td></tr>
 <tr><td><code>*dark-theme*</code></td><td><code>tuatara.defaults::ao-dark</code></td><td>a symbol, or text</td><td>The dark theme toggle-light-dark-theme switches to, and the one used while the desktop is dark (<strong>FOLLOW-DESKTOP-STYLE</strong>).</td></tr>
 <tr><td><code>*debug-log-limit*</code></td><td><code>10000</code></td><td>nil, or a whole number, 1 or more</td><td>The lines <strong>Debug</strong> keeps, the oldest going first.</td></tr>
@@ -211,6 +211,7 @@ type the word.</p>
 <tr><td><code>*modal-editing*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether Tuatara's modal editing is on: NORMAL and INSERT states in editing buffers, NORMAL's reading keys in support buffers, the leader on SPC.</td></tr>
 <tr><td><code>*mode-line-name-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number, 1 or more</td><td>The most columns a buffer's name takes in the mode line.</td></tr>
 <tr><td><code>*mode-line-tuatara*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the mode line writes TUATARA before the modal state.</td></tr>
+<tr><td><code>*mouse*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the mouse works in Tuatara, in its window and in a terminal.</td></tr>
 <tr><td><code>*no-file-directory*</code></td><td><code>&quot;~/&quot;</code></td><td>nil, or a directory's name</td><td>The directory of a buffer with no file (<strong>scratch</strong>, the lists).</td></tr>
 <tr><td><code>*note-template-file-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets M-x insert-formatted-note-template reads from a file that is no note template.</td></tr>
 <tr><td><code>*notify-program*</code></td><td><code>&quot;notify-send&quot;</code></td><td>nil, or text</td><td>The program that shows a notification on the desktop.</td></tr>
@@ -299,7 +300,6 @@ type the word.</p>
 <tr><td><code>*prompt-above-candidates*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the prompt of a completing read is shown above its candidates.</td></tr>
 <tr><td><code>*recent-files-auto-cleanup*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the files no longer there are taken out of the list of recent files when the editor starts.</td></tr>
 <tr><td><code>*recent-files-limit*</code></td><td><code>25</code></td><td>a whole number, 0 or more</td><td>How many files the list of recent files keeps.</td></tr>
-<tr><td><code>*rectangle-cursors-limit*</code></td><td><code>10000</code></td><td>nil, or a whole number, 0 or more</td><td>The most rows M-x tuatara-change on a rectangle (M-x rectangle-mark-mode) puts a cursor on.</td></tr>
 <tr><td><code>*relative-age-limit*</code></td><td><code>1209600</code></td><td>a whole number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>Seconds within which the last change of a file among completion candidates is shown as an age (5 min ago, 3 days ago); older ones show the date.</td></tr>
 <tr><td><code>*reload-changed-files*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether every buffer keeps up with its file on disk by itself.</td></tr>
 <tr><td><code>*remember-places*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether point's place in each file you visit is remembered and put back when you visit the file again, in this session or a later one.</td></tr>
@@ -355,8 +355,7 @@ type the word.</p>
 <tr><td><code>*spellcheck-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B nil, t, :comments, :strings, :all</td><td>Major modes whose buffers mark the words spelt wrong, or not: a list of (MODE .</td></tr>
 <tr><td><code>*spellcheck-string-faces*</code></td><td><code>(:string)</code></td><td>a list, each a symbol</td><td>In code, the faces of strings, whose words are checked (unless <strong>SPELLCHECK-MODES</strong> says :comments): those named after them with a dot too.</td></tr>
 <tr><td><code>*split-height-threshold*</code></td><td><code>80</code></td><td>a whole number, 0 or more</td><td>The fewest rows a window must have for a buffer shown in another window to split it into one above the other.</td></tr>
-<tr><td><code>*split-limit*</code></td><td><code>100000</code></td><td>nil, or a whole number, 0 or more</td><td>The most places M-x split-selection holds.</td></tr>
-<tr><td><code>*split-limit-ask*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to be asked, when the places would pass their limit, to hold them all the same, the memory having room, rather than those in sight only.</td></tr>
+<tr><td><code>*split-limit-ask*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to be asked, when the cursors would pass <strong>CURSORS-LIMIT</strong>, to hold them all the same, the memory having room, rather than those in sight only: the cursors of M-x add-cursor-below (a count past the limit too) and those of M-x tuatara-change on a rectangle.</td></tr>
 <tr><td><code>*split-width-threshold*</code></td><td><code>160</code></td><td>a whole number, 0 or more</td><td>The fewest columns a window must have for a buffer shown in another window to split it into two side by side.</td></tr>
 <tr><td><code>*startup-buffer*</code></td><td><code>&quot;*lisp-scratch*&quot;</code></td><td>text</td><td>The buffer shown when the editor starts without files.</td></tr>
 <tr><td><code>*state-directory*</code></td><td><code>nil</code></td><td>nil, or a directory's name</td><td>The directory Tuatara keeps what it remembers between sessions in.</td></tr>
@@ -385,7 +384,7 @@ type the word.</p>
 <tr><td><code>*tuatara-support-cursor-colour*</code></td><td><code>nil</code></td><td>nil, or a whole number from 0 to 255, or text, or a keyword</td><td>The cursor's colour in support buffers.</td></tr>
 <tr><td><code>*tuatara-support-cursor-shape*</code></td><td><code>nil</code></td><td>nil, :block, :bar, :underline</td><td>The cursor's shape in support buffers (lists, help, <strong>Messages</strong>).</td></tr>
 <tr><td><code>*tui-colours*</code></td><td><code>:auto</code></td><td>:auto, :24-bit, 256, 16, 8, nil</td><td>How many colours Tuatara uses in a terminal.</td></tr>
-<tr><td><code>*tui-mouse*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the mouse works in Tuatara in a terminal as in its window.</td></tr>
+<tr><td><code>*tui-mouse*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the mouse works in Tuatara in a terminal as in its window, while <strong>MOUSE</strong> is t; with <strong>MOUSE</strong> nil it never does.</td></tr>
 <tr><td><code>*tui-padding*</code></td><td><code>0</code></td><td>a whole number, 0 or more, or a list, each a whole number, 0 or more</td><td>The room, in whole cells, between the edges of the terminal and Tuatara's text.</td></tr>
 <tr><td><code>*tui-pictures*</code></td><td><code>:auto</code></td><td>:auto, t, nil</td><td>Whether pictures (a preview of an image, a PDF's pages) are shown in the terminal.</td></tr>
 <tr><td><code>*typing-pause*</code></td><td><code>1/2</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The seconds without a key typed before work over a text too large to go through at each key starts.</td></tr>
