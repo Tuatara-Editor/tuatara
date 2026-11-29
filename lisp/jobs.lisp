@@ -3,9 +3,9 @@
 ;;;;
 ;;;; Every job in the background runs on the one runner (TUATARA.RUNTIME:JOB):
 ;;;; a replacement or a count, a sort or a filter, a sum, a count of words, a
-;;;; split's search, a change at a large rectangle or at every match, dynamic
-;;;; blocks made, a save, a list's files copied, an agenda worked out, a
-;;;; calendar's days marked. Here the editor takes them in as they end, lights
+;;;; split's search, a change at a large rectangle or at cursors past their
+;;;; limit, dynamic blocks made, a save, a list's files copied, an agenda
+;;;; worked out, a calendar's days marked. Here the editor takes them in as they end, lights
 ;;;; P in the mode line while the buffer has its own, stops one with C-x J
 ;;;; (stop-job), asks once about all of them before a buffer is killed or the
 ;;;; editor left, asks before an edit spoils the work of one running over the
@@ -476,9 +476,9 @@ waited for to the end as the buffer's file is let go."
 (define-command stop-job ()
   "Stop the work running in the background in the current buffer, after
 asking. The work may be a replacement or count, a search for a split, a change
-at a rectangle or at every match, a sort or filter, a SHA-256 sum, a count of
-words, dynamic blocks made, a save, a list's copying, moving or deleting, an
-agenda worked out, a calendar's days marked. The buffer stays as it is, and a
+at a rectangle or at cursors past their limit, a sort or filter, a SHA-256
+sum, a count of words, dynamic blocks made, a save, a list's copying, moving
+or deleting, an agenda worked out, a calendar's days marked. The buffer stays as it is, and a
 file being saved as it was (a file written in place is finished first, since
 stopping half-way would spoil it). The jobs waiting their turn behind it then
 start, one after another; \\[jobs-manager] lists them, and drops those not

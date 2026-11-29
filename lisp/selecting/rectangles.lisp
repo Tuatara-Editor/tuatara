@@ -381,8 +381,8 @@ store and is emptied on every row, a row short of it padded out to its column,
 one change for undo with what is typed. One row high, INSERT state begins
 there; taller, a cursor stands on every row, the real one on point's, and what
 is typed appears on them all: \\<insert>\\[tuatara-normal] comes back to the cursors, and
-\\<*cursor-keymap*>\\[split-quit] again ends them. A block taller than
-*RECTANGLE-CURSORS-LIMIT* (or than the memory has room for) is the same to
+\\<*cursor-keymap*>\\[cursors-quit] again ends them. A block taller than
+*CURSORS-LIMIT* (or than the memory has room for) is the same to
 type at. The rows in sight are emptied and hold a cursor each. The others are
 emptied and written in the background as the typing ends (HOLD-VIRTUAL-BLOCK).
 With *SPLIT-LIMIT-ASK* true, you are asked first whether to hold them all, as
@@ -396,8 +396,8 @@ any is read."
          (end (next-line-start b bottom)))
     (check-writable b)
     (multiple-value-bind (left right) (rectangle-columns b)
-      (multiple-value-bind (count exact) (span-lines b top end (place-count-cap *rectangle-cursors-limit*))
-        (when (eq (past-limit-choice count exact "cursors" *rectangle-cursors-limit*) :in-sight)
+      (multiple-value-bind (count exact) (span-lines b top end (place-count-cap))
+        (when (eq (past-limit-choice count exact) :in-sight)
           (return-from change-selected-rectangle (hold-virtual-block b top bottom left right count exact)))))
     (let* ((rows (region-rectangle-rows b))
            (left (rectangle-columns b))

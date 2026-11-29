@@ -130,7 +130,7 @@ shown at the end of a row after a space."
         ;; a name that is not UTF-8 shows its octets
         (true (tuatara.frontend.fake:fake-frame-showing f "  raw\\xFF\\xFEname"))
         ;; the colours of dired: directories, links, links leading nowhere, pipes
-        (true (member :heading (loop for (start end face) in (aref (tuatara.frontend.fake:fake-spans f) 0)
+        (true (member :rimu-directory-local (loop for (start end face) in (aref (tuatara.frontend.fake:fake-spans f) 0)
                                          when (= start 2) collect face)))
         (true (member :list-directory (rimu-faces-on f "sub")))
         (true (member :rimu-symlink (rimu-faces-on f "link-to-dir")))
@@ -142,6 +142,14 @@ shown at the end of a row after a space."
     (multiple-value-bind (f editor) (rimu-session dir "")
       (declare (ignore editor))
       (true (member :list-dim (rimu-faces-on f "made.fasl"))))))
+
+(define-test (rimu header-face-local-or-remote)
+  ;; the directory's name on the first line: one face on this computer, the warning colour over ssh
+  (flet ((face (directory)
+           (third (aref (tuatara.defaults::rimu-layout-spans (tuatara.defaults::rimu-reading-layout directory)) 0))))
+    (is eq :rimu-directory-local (face "/tmp/"))
+    (is eq :rimu-directory-remote (face "/ssh:box:/srv/"))
+    (is eq :warning (tuatara.display:face-inherit (tuatara.display:find-face :rimu-directory-remote)))))
 
 (define-test (rimu details)
   (with-rimu-tree (dir)

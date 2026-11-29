@@ -250,7 +250,9 @@ bottom mode line and the echo row, where holding it still keeps scrolling."
 (define-callback on-drag-begin :void ((gesture :pointer) (x :double) (y :double) (data :pointer))
   (declare (ignore gesture))
   (let ((f (data-window data)))
-    (when f
+    ;; the editor drops the mouse's keys while it is not to work; no drag is begun then, so that
+    ;; the drag past the text repeats none
+    (when (and f tuatara-user:*mouse*)
       (setf (gtk-drag f) (cons x y)
             (gtk-drag-cell f) (multiple-value-call #'cons (cell-at f x y))))))
 

@@ -77,7 +77,7 @@
       (is string= (format nil "aY~c~%cY~c~%" #\Return #\Return) (after (format nil "r r ~a RET" (key-string "%.$/Y"))))
       (is string= crlf (after (format nil "r r ~a RET" (key-string "%b./Z"))))
       ;; f the same
-      (is string= (format nil "aW~c~%cW~c~%" #\Return #\Return) (after "% f b $ RET c W C-g"))
+      (is string= (format nil "aW~c~%cW~c~%" #\Return #\Return) (after "% f - b $ RET c W C-g"))
       ;; a kill takes the line ends of the buffer it is pasted in: here, into a
       ;; buffer whose lines end with a newline alone
       (let ((other (after "V j y C-x b o t h e r C-j p")))

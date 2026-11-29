@@ -253,9 +253,9 @@ large buffer is done in the background, as \\[replace-regexp] does it."
                 (setf high (min high keep))))))
         (let ((lines (let ((*last-search-pattern* *last-search-pattern*))
                        ;; the last search stays the one typed
-                       (run-substitution b (make-search-line :pattern "[ \\t]+(\\r?)$" :replacement "\\1" :flags "g")
+                       (run-substitution b (make-search-line :pattern "[ \\t]+(\\r?)$" :replacement "\\1" :reach :line)
                                          t low (min high (tuatara.buffer:buffer-end b)) "trailing whitespace"
-                                         (min origin (tuatara.buffer:buffer-end b)) :flags "g"))))
+                                         (min origin (tuatara.buffer:buffer-end b))))))
           ;; in the background the job says what it does; here, what was done
           (unless (tuatara.runtime:running-job b 'rewrite)
             (cond ((and (zerop lines) (zerop blank-lines)) (message "No trailing whitespace"))

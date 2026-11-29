@@ -766,10 +766,7 @@ thread (*rewrite-threshold* 0)."
       (is string= pasted (small-text '("v l y" "j m l j j m l p") five))))
   ;; f over many stretches goes to the background however many there are
   (let ((tuatara.defaults::*rewrite-threshold* 10))
-    (true (tuatara.defaults::split-in-background-p
-           (tuatara.buffer:make-buffer "*stretches*" :text (make-string 200 :initial-element #\a))
-           (loop for i below 100 collect (cons (* 2 i) (1+ (* 2 i))))))
-    (tuatara.buffer:kill-buffer (tuatara.buffer:find-buffer "*stretches*"))))
+    (true (tuatara.defaults::split-in-background-p (loop for i below 100 collect (cons (* 2 i) (1+ (* 2 i))))))))
 
 (define-modal-test (simple soft-wrap-mode)
   (let ((tuatara-user:*fill-column* 8)

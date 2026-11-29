@@ -154,6 +154,35 @@
             (false shape)
             (false held)))))))
 
+(define-test (tui mouse-reports-follow-the-mouse-setting)
+  ;; the terminal is asked for the mouse only while *mouse* and *tui-mouse* are both on; turned off
+  ;; while running, it is told to stop at once, and turned on, to start
+  (let* ((esc (string #\Escape))
+         (stop (concatenate 'string esc "[?1002l" esc "[?1006l"))
+         (start (concatenate 'string esc "[?1002h" esc "[?1006h")))
+    (flet ((sent (reporting mouse tui-mouse)
+             (let ((f (tuatara.frontend.tui:make-tui-frontend))
+                   (tuatara-user:*mouse* mouse) (tuatara-user:*tui-mouse* tui-mouse)
+                   (tuatara.frontend.tui::*kitty-keyboard-on* nil)
+                   (tuatara.frontend.tui::*colours-wanted* (tuatara.frontend.tui::wanted-colours)))
+               (setf (tuatara.frontend.tui::tui-window f) :window (tuatara.frontend.tui::tui-mouse f) reporting
+                     (tuatara.frontend.tui::tui-padding f)
+                     (multiple-value-list (tuatara.frontend:padding-sides tuatara-user:*tui-padding*)))
+               (values (with-output-to-string (*standard-output*)
+                         (tuatara.frontend:frontend-settings-changed f))
+                       (tuatara.frontend.tui::tui-mouse f)))))
+      (multiple-value-bind (out reporting) (sent t nil t)
+        (is string= stop out)
+        (false reporting))
+      (multiple-value-bind (out reporting) (sent nil t t)
+        (is string= start out)
+        (true reporting))
+      ;; off and staying off, whichever of the two keeps it so: nothing is sent
+      (is string= "" (sent nil nil t))
+      (is string= "" (sent nil nil nil))
+      (is string= "" (sent nil t nil))
+      (is string= stop (sent t t nil)))))
+
 (define-test (tui row-written-without-garbage)
   ;; a row's spans and the face painted past its text are written to the terminal from the row itself,
   ;; no piece of it copied: little garbage for each span more (faces combined as they always are)

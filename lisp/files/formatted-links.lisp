@@ -73,7 +73,7 @@ waiting for it to be mended."
                           :source source :keymap *pattern-answer-keymap*
                           :none (format nil "none in ~a"
                                         (abbreviated-path (directory-name *formatted-file-directory*)))))))
-    (keep-typed-pattern typed)
+    (keep-typed-pattern (make-pattern-entry typed regex))
     (pattern-regex typed regex)))
 
 (defun show-formatted-files (title keep)

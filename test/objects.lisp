@@ -369,7 +369,7 @@ abc")
 Zbc" (session-text editor))
       (is = 5 (session-point editor)))
     ;; past the limit, the rows in sight hold the cursors, the others written in the background
-    (let ((tuatara.defaults::*rectangle-cursors-limit* 1))
+    (let ((tuatara-user:*cursors-limit* 1))
       (is string= "Zbc
 Zbc" (session-text (nth-value 1 (run-keys-in-turns '("m v j c Z C-g" "") :text "abc
 abc")))))
@@ -547,11 +547,11 @@ abc")
                        (session-text (nth-value 1 (run-keys (format nil "M-x s e t - i n p u t - m e t h o d RET ~{~a ~}RET ~a"
                                                                     (map 'list #'string method) keys)
                                                             :text text))))))
-    (is string= "fåoo x fåoo" (typed "swedish-postfix" "% f o o RET i a a C-g" "foo x foo"))
-    (is string= "fooår x fooår" (typed "swedish-postfix" "% f o o RET a a a r C-g" "foo x foo"))
-    (is string= "fä x fä" (typed "swedish-postfix" "% f o o RET c a e C-g" "foo x foo"))
-    (is string= "fąoo x fąoo" (typed "polish-slash" "% f o o RET i / a C-g" "foo x foo"))
-    (is string= "féoo x féoo" (typed "rfc1345" "% f o o RET i & e ' C-g" "foo x foo"))
+    (is string= "fåoo x fåoo" (typed "swedish-postfix" "% f - o o RET i a a C-g" "foo x foo"))
+    (is string= "fooår x fooår" (typed "swedish-postfix" "% f - o o RET a a a r C-g" "foo x foo"))
+    (is string= "fä x fä" (typed "swedish-postfix" "% f - o o RET c a e C-g" "foo x foo"))
+    (is string= "fąoo x fąoo" (typed "polish-slash" "% f - o o RET i / a C-g" "foo x foo"))
+    (is string= "féoo x féoo" (typed "rfc1345" "% f - o o RET i & e ' C-g" "foo x foo"))
     (is string= "åfoo|åfoo|" (typed "swedish-postfix" "t i a a C-g" (format nil "foo~%foo~%")))
     (is string= "ąfoo|ąfoo|" (typed "polish-slash" "t i / a C-g" (format nil "foo~%foo~%")))))
 
@@ -1090,7 +1090,7 @@ after a tab, and leaves a row after a wide character as it was).")
     (is string= (format nil "abcd~%x~%abcdc~%     ~%    c") (both "l l m v j j y g e P" (format nil "abcd~%x~%abcd")))
     (is string= (format nil "~%") (both "m v l l l j d" (format nil "ab~%abcd")))
     ;; c: past the limit, typed at the rows in sight and the others in the background; a wrap key wraps each row
-    (let ((tuatara.defaults::*rectangle-cursors-limit* 1))
+    (let ((tuatara-user:*cursors-limit* 1))
       (is string= (format nil "Zbc~%Zbc") (both "m v j c Z C-g|" (format nil "abc~%abc")))
       (is string= (format nil "Zc~%Zc~%Zc") (both "l m v j j c DEL Z C-g|" (format nil "abc~%abc~%abc")))
       (is string= (format nil "aZ~% Z~%aZ") (both "l m v l j j c Z C-g|" (format nil "abc~%~%abc"))))
@@ -1100,7 +1100,7 @@ after a tab, and leaves a row after a wide character as it was).")
     ;; the emptying and the typing are one change: one u puts the block back, past the limit too
     (is string= (format nil "abc~%abc")
         (session-text (nth-value 1 (run-keys-in-turns '("m v j c Z C-g C-g" "u") :text (format nil "abc~%abc")))))
-    (let ((tuatara.defaults::*rectangle-cursors-limit* 1))
+    (let ((tuatara-user:*cursors-limit* 1))
       (is string= (format nil "abc~%abc~%abc")
           (session-text (nth-value 1 (run-keys-in-turns '("m v j j c Z C-g" "u") :text (format nil "abc~%abc~%abc"))))))
     ;; cleared, and numbered in place of the block, one undo putting it back
@@ -1284,7 +1284,7 @@ first."
       (refused "t V d")
       (refused "m v j l d")
       ;; a match the fold hides is no place at all, over the whole buffer too
-      (dolist (keys '("% f b RET" "V f b RET"))
+      (dolist (keys '("% f - b RET" "V f - b RET"))
         (multiple-value-bind (f editor) (run-keys-folded keys text folds)
           (is string= text (session-text editor) "~a leaves it alone" keys)
           (is string= "a..." (string-right-trim " "
@@ -1294,20 +1294,9 @@ first."
       (is string= (format nil "b~%d~%") (after "t V d d"))
       (is string= (format nil "~%~%~%d~%") (after "m v j l d d"))
       ;; what does not reach into a fold goes ahead, the fold kept
-      (multiple-value-bind (f editor) (run-keys-folded "% f [ c d ] RET d" text folds)
+      (multiple-value-bind (f editor) (run-keys-folded "% f - [ c d ] RET d" text folds)
         (is string= (format nil "a~%b~%~%~%") (session-text editor))
         (is string= "a..." (string-right-trim " " (tuatara.frontend.fake:fake-screen-line f 0))))))
-  ;; out of sight, in the background: the hidden match is left alone, over the
-  ;; whole buffer too, and the report says so
-  (let ((tuatara-user:*split-limit* 1))
-    (multiple-value-bind (f editor)
-        (run-keys-in-turns '("% f b RET d" "") :text (format nil "b~%a~%b~%c~%b~%") :folds '((3 . 5)))
-      (is string= (format nil "~%a~%b~%c~%~%") (session-text editor))
-      (true (tuatara.frontend.fake:fake-frame-showing f "1 hidden in folds left alone")))
-    (multiple-value-bind (f editor)
-        (run-keys-in-turns '("l v g e f b RET d" "") :text (format nil "xb~%a~%b~%c~%b~%") :folds '((4 . 6)))
-      (is string= (format nil "x~%a~%b~%c~%~%") (session-text editor))
-      (true (tuatara.frontend.fake:fake-frame-showing f "1 hidden in folds left alone"))))
   (let ((tuatara.defaults::*rewrite-threshold* 0))
     (multiple-value-bind (f editor)
         (run-keys-in-turns '("m v j l d" "") :text (format nil "a~%b~%c~%d~%") :folds '((1 . 3)))

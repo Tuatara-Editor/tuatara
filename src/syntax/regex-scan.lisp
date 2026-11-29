@@ -177,6 +177,11 @@ later. Complexity: O(log n + POSITION - FLOOR)."
   (let ((newline (tuatara.text:rope-find-line-end-backward rope :start floor :end position)))
     (if newline (1+ newline) floor)))
 
+(defconstant +halt-stride+ (* 16 +search-chunk+)
+  "Octets a scan looks through for the text every match of its pattern holds
+before it asks again whether to give way (MAP-REGEX-MATCHES): a megabyte, a
+millisecond or two, so that a text without it holds nothing up.")
+
 (defun fixed-place (rope traits start end chunk span)
   "The first place starting in [START, END) of ROPE where what every match of
 a pattern holds stands, its needle or else its shape (TRAITS, a
@@ -215,8 +220,9 @@ FLOOR (the text's start by default), which \\A and a lookbehind take for the
 start of the text: a text standing among others in ROPE is searched as it
 would be alone. Stops as soon as
 FUNCTION returns true and returns that value; else returns NIL. HALT, when
-given, is asked before each window and gives up the scan (returning NIL) when
-it answers true.
+given, is asked before each window, and every +HALT-STRIDE+ octets looked
+through for the text every match holds, and gives up the scan (returning NIL)
+when it answers true.
 For a scanner from COMPILE-REGEX (see REGEX-TRAITS), stretches without the
 text every match holds, or the shape (REQUIRED-SHAPE), are skipped at literal
 speed. A pattern whose matches lie within a line gets windows that end after a
@@ -299,7 +305,13 @@ new buffers."
                  ;; the starts up to this one are worth the regex, the next jump finds the
                  ;; next occurrence.
                  (progn
-                   (multiple-value-setq (q variant-hit) (fixed-place rope traits pos scan-end chunk span))
+                   ;; a stride at a time when there is a HALT to ask: the fixed text may stand nowhere
+                   (loop with from fixnum = pos
+                         do (let ((to (if halt (min scan-end (+ from +halt-stride+)) scan-end)))
+                              (multiple-value-setq (q variant-hit) (fixed-place rope traits from to chunk span))
+                              (when (or q (>= to scan-end)) (return))
+                              (when (funcall halt) (return-from map-regex-matches nil))
+                              (setf from to)))
                    (unless q (return))
                    (let ((to (cond ((and prefix-p (not variant-hit)) q)
                                    (line-bound (line-start-within rope q (max pos (- q *regex-longest-match*))))

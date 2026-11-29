@@ -147,12 +147,12 @@ available unqualified, and the public API of TUATARA is used.")
            ;; pairs of delimiters
            #:*pair-delimiters* #:*auto-close-mode* #:*auto-close-delimiters* #:*auto-close-safe-exclusions*
            ;; cursors
-           #:*cursors-limit* #:*modal-editing* #:*insert-escape-keys* #:*mode-line-tuatara* #:*rectangle-cursors-limit*
-           #:*split-limit-ask* #:*split-limit* #:*tuatara-normal-tab-modes*
+           #:*cursors-limit* #:*modal-editing* #:*insert-escape-keys* #:*mode-line-tuatara*
+           #:*split-limit-ask* #:*tuatara-normal-tab-modes*
            ;; the window frontend
            #:*gui-font* #:*gui-renderer* #:*gui-title* #:*gui-padding* #:*window-colours-from-desktop* #:*tui-padding*
-           #:*tui-pictures* #:*tui-mouse* #:*tui-colours* #:*follow-desktop-style* #:*open-dropped-files-safely*
-           #:*untrusted-directories* #:*open-binary-files-safely* #:*evidence-directories*
+           #:*tui-pictures* #:*mouse* #:*tui-mouse* #:*tui-colours* #:*follow-desktop-style*
+           #:*open-dropped-files-safely* #:*untrusted-directories* #:*open-binary-files-safely* #:*evidence-directories*
            ;; files on another machine
            #:*remote-seconds* #:*remote-preview-size-limit* #:*client-kept-without-buffers*))
 

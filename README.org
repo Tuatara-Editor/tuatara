@@ -12,7 +12,7 @@ in C, Tuatara is Lisp throughout, the core included.
 
 It is *not* compatible with Emacs Lisp or Emacs packages. It keeps the ideas,
 not the code. In exchange it gets real parallel threads, a text model that
-handles files of many gigabytes and half a million cursors, and one language
+handles files of many gigabytes and thousands of cursors, and one language
 from the rope up to the init file.
 
 - Language :: Common Lisp, compiled by SBCL.
@@ -243,7 +243,7 @@ keys, faces and themes.
 
 * Status
 
-Version 0.90.49, a pre-release: in daily use by its author, its parts tested
+Version 0.90.50, a pre-release: in daily use by its author, its parts tested
 (=tools/test.sh=, about 225,000 checks), its interfaces still changing until
 1.0.0, the first stable release.
 

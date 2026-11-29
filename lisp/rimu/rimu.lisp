@@ -662,6 +662,11 @@ one of IGNORED dimmed."
                            ignored)
                      :list-dim)))))
 
+(defun rimu-header-face (directory)
+  "The face of DIRECTORY's name on the first line of its list: one for a
+directory on this computer, another for one on another machine."
+  (if (remote-name-p directory) :rimu-directory-remote :rimu-directory-local))
+
 (defun rimu-header-name (directory)
   "DIRECTORY, a native name ending in /, as the first line of its list shows
 it: without the / at its end, but for /, each control character in it written
@@ -720,7 +725,8 @@ free, and why it could not be read."
            (rimu-put writer text face)
            (rimu-end-line writer nil)))
     (rimu-put writer "  ")
-    (rimu-put writer (rimu-header-name (rimu-listing-directory listing)) :heading)
+    (let ((directory (rimu-listing-directory listing)))
+      (rimu-put writer (rimu-header-name directory) (rimu-header-face directory)))
     (rimu-put writer ":")
     (rimu-end-line writer nil)
     ;; marks kept in other directories, which the operations take too
@@ -872,7 +878,7 @@ shown (RIMU-LAY-OUT-ENTRY), files found in groups a line apart."
   "The layout of a list whose DIRECTORY is being read: its name, and DOING."
   (let ((name (rimu-header-name directory)))
     (make-rimu-layout (format nil "  ~a:~%  ~a~%" name doing)
-                      (vector (list 2 (+ 2 (tuatara.text:string-octet-length name)) :heading))
+                      (vector (list 2 (+ 2 (tuatara.text:string-octet-length name)) (rimu-header-face directory)))
                       (vector nil nil) (make-hash-table :test 'eq))))
 
 ;;; A list's buffer

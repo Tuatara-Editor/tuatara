@@ -16,78 +16,99 @@
 
 (define-modal-test (split split-verbs)
   ;; i types before every match, a after, c empties them first, d deletes them
-  (is string= "Xfoo bar Xfoo" (split-text "f f o o RET i X C-g" "foo bar foo"))
-  (is string= "foo! bar foo!" (split-text "f f o o RET a ! C-g" "foo bar foo"))
-  (is string= "baz bar baz" (split-text "f f o o RET c b a z C-g" "foo bar foo"))
-  (is string= " bar " (split-text "f f o o RET d" "foo bar foo"))
+  (is string= "Xfoo bar Xfoo" (split-text "f - f o o RET i X C-g" "foo bar foo"))
+  (is string= "foo! bar foo!" (split-text "f - f o o RET a ! C-g" "foo bar foo"))
+  (is string= "baz bar baz" (split-text "f - f o o RET c b a z C-g" "foo bar foo"))
+  (is string= " bar " (split-text "f - f o o RET d" "foo bar foo"))
   ;; what c and d take is one kill: one copy where the matches agree, one a line where not
-  (is string= "foo" (first (tuatara.command:editor-kill-ring (nth-value 1 (run-keys-in-turns '("f f o o RET" "d") :text "foo bar foo")))))
+  (is string= "foo" (first (tuatara.command:editor-kill-ring (nth-value 1 (run-keys-in-turns '("f - f o o RET" "d") :text "foo bar foo")))))
   (is string= (format nil "1~%22~%333")
       (first (tuatara.command:editor-kill-ring (nth-value 1
-                                                          (run-keys-in-turns '("f [ 0 - 9 ] + RET" "d")
+                                                          (run-keys-in-turns '("f - [ 0 - 9 ] + RET" "d")
                                                                              :text "1 22 333")))))
   ;; matches that differ: a types at each one's end
-  (is string= "1x 22x 333x" (split-text "f [ 0 - 9 ] + RET a x C-g" "1 22 333"))
+  (is string= "1x 22x 333x" (split-text "f - [ 0 - 9 ] + RET a x C-g" "1 22 333"))
   ;; the report says what was done
-  (true (search "Split: typed before 2 places" (split-echo "f f o o RET i X C-g" "foo bar foo")))
-  (true (search "Split: deleted 2 places" (split-echo "f f o o RET d" "foo bar foo")))
+  (true (search "Split: typed before 2 cursors" (split-echo "f - f o o RET i X C-g C-g" "foo bar foo")))
+  (true (search "Split: deleted 2 cursors" (split-echo "f - f o o RET d C-g" "foo bar foo")))
   ;; the writing is one change for undo
-  (is string= "foo bar foo" (split-text "f f o o RET i X Y C-g u" "foo bar foo"))
+  (is string= "foo bar foo" (split-text "f - f o o RET i X Y C-g u" "foo bar foo"))
   ;; DEL at a place's start takes the character before every place, the same one
-  (is string= "1 1" (split-text "f 1 RET i DEL C-g" "a1 a1")))
+  (is string= "1 1" (split-text "f - 1 RET i DEL C-g" "a1 a1")))
+
+(define-test (split prefix-read-once)
+  ;; the first character is the prefix, taken off: - every match on a line, % every match, none the first;
+  ;; \- and \% are a plain - and %
+  (dolist (case '(("a" nil "a") ("-a" :line "a") ("%a" :buffer "a") ("--a" :line "-a") ("%%" :buffer "%")
+                  ("\\-a" nil "-a") ("\\%a" nil "%a") ("\\a" nil "\\a") ("" nil "") ("-" :line "")))
+    (destructuring-bind (typed reach rest) case
+      (is equal (list reach rest) (multiple-value-list (tuatara.defaults::pattern-prefix typed)) "~s" typed))))
+
+(define-modal-test (split prefix-rule)
+  ;; no prefix and nothing selected: point jumps to the next match on its line, nothing held
+  (is string= "abXab" (split-text "f a RET i X C-g" "abab"))
+  (is string= "aXbab" (split-text "f b RET i X C-g" "abab"))
+  (true (search "No b further on this line" (split-echo "f b RET" (format nil "a~%b"))))
+  (is string= (format nil "Xa~%b") (split-text "f b RET i X C-g" (format nil "a~%b")))
+  ;; \- is a plain -: the next -x; --x every -x on the line; %% every % in the buffer
+  (is string= "-x Y-x" (split-text (format nil "f ~a RET i Y C-g" (key-string "\\-x")) "-x -x"))
+  (is string= "Y-x Y-x" (split-text (format nil "f ~a RET i Y C-g" (key-string "--x")) "-x -x"))
+  (is string= (format nil "aY%bY%~%Y%") (split-text (format nil "f ~a RET i Y C-g" (key-string "%%"))
+                                                    (format nil "a%b%~%%")))
+  ;; - every match on the line, % every match in the buffer
+  (is string= (format nil "Xa Xa~%a a") (split-text "f - a RET i X C-g" (format nil "a a~%a a")))
+  (is string= (format nil "Xa Xa~%Xa Xa") (split-text "f % a RET i X C-g" (format nil "a a~%a a")))
+  ;; a selection: the first match on each selected line, - every match in it, % every match in the buffer
+  (let ((text (format nil "a a~%a a~%a a")))
+    (is string= (format nil "Xa a~%Xa a~%a a") (split-text "V j f a RET i X C-g" text))
+    (is string= (format nil "Xa Xa~%Xa Xa~%a a") (split-text "V j f - a RET i X C-g" text))
+    (is string= (format nil "Xa Xa~%Xa a~%a a") (split-text "v j l f - a RET i X C-g" text))
+    (is string= (format nil "Xa Xa~%Xa Xa~%Xa Xa") (split-text "v j l f % a RET i X C-g" text)))
+  ;; cursors without a prefix: each moves to the next match on its own line, one without stays; they stay
+  (let ((text (format nil "ab ab~%ab ab~%xx")))
+    (is string= (format nil "aXb ab~%aXb ab~%Xxx") (split-text "t t f b RET i X C-g" text))
+    (true (search "Moved 2 of 3 cursors to b" (split-echo "t t f b RET" text)))
+    ;; - from the cursors: every match on each cursor's line
+    (is string= (format nil "aXb aXb~%aXb aXb~%xx") (split-text "t f - b RET i X C-g" text)))
+  ;; cursors that select: the first match in each selection, held as a split; one selecting nothing takes
+  ;; the next match on its line, each cursor as its own case
+  (let ((text (format nil "ab ab~%ab ab~%ab ab")))
+    (is string= (format nil "aXb ab~%aXb ab~%ab ab") (split-text "t V f b RET i X C-g" text))
+    (is string= (format nil "ab aXb~%ab aXb~%ab ab") (split-text "w t m w f b RET i X C-g" text))
+    (true (search "2 cursors" (split-echo "t V f b RET" text)))))
 
 (define-modal-test (split escape-in-a-split)
-  ;; Escape does in a split what it does in INSERT state elsewhere: it ends the split as C-g
-  ;; does, while typing or waiting for a verb, with *escape-quits* or without
+  ;; Escape does at the cursors what C-g does: it ends the typing, lets go of the selections,
+  ;; then ends the cursors, with *escape-quits* or without
   (dolist (quits '(t nil))
     (let ((tuatara-user:*escape-quits* quits))
-      (is string= "N bar N" (split-text "f f o o RET c N ESC" "foo bar foo"))
-      (true (search "Split: changed 2 places" (split-echo "f f o o RET c N ESC" "foo bar foo")))
-      (true (search "Split ended: 2 places left alone" (split-echo "f f o o RET ESC" "foo bar foo")))
+      (is string= "N bar N" (split-text "f - f o o RET c N ESC" "foo bar foo"))
+      (true (search "Split: changed 2 cursors" (split-echo "f - f o o RET c N ESC ESC" "foo bar foo")))
+      (true (search "Split ended: 2 cursors left alone" (split-echo "f - f o o RET ESC ESC" "foo bar foo")))
       (is string= (run-keys-text "i N C-g M") (run-keys-text "i N ESC M")))))
 
 (define-modal-test (split deletions-beside-places)
-  ;; a deletion past a place's edge is made at the others only where the very
-  ;; same text is there; else the split ends, the deletion made at the one place
+  ;; a deletion past the edge of a cursor f made takes as many characters at the others, as at
+  ;; any cursors
   (let ((text (format nil "a foo bar~%c foo bazooka")))
-    (is string= (format nil "a foo~%c foo bazooka") (split-text "% f f o o RET a C-k C-g" text))
-    (true (search "Split ended: the text deleted beside this place differs at another"
-                  (split-echo "% f f o o RET a C-k" text)))
-    (is string= (format nil "a foor~%c foozooka") (split-text "% f f o o RET a M-z r C-g" text))
-    ;; each C-d deleting the same character at both, until one does not
-    (is string= (format nil "a foo~%c foozooka") (split-text "% f f o o RET a C-d C-d C-d C-d C-g" text))
+    (is string= (format nil "a foo~%c fooooka") (split-text "% f - f o o RET a C-k C-g" text))
+    (is string= (format nil "a foor~%c foozooka") (split-text "% f - f o o RET a M-z r C-g" text))
+    (is string= (format nil "a foo~%c fooooka") (split-text "% f - f o o RET a C-d C-d C-d C-d C-g" text))
     (is string=
-        (format nil "a foobar~%c foo b  zooka")
-        (split-text "% f f o o RET a M-\\ C-g" (format nil "a foo   bar~%c foo b  zooka")))
+        (format nil "a foobar~%c foo zooka")
+        (split-text "% f - f o o RET a M-\\ C-g" (format nil "a foo   bar~%c foo b  zooka")))
     (is string=
-        (format nil "a foo~%c bazookafoo")
-        (split-text "% f f o o RET i DEL DEL DEL DEL C-g" (format nil "a bar foo~%c bazooka foo")))
-    (is string= "1 b1" (split-text "f 1 RET i DEL C-g" "a1 b1"))
-    ;; what came before the deletion stays written at every place, one change for undo with it
-    (is string= (format nil "a fooX~%c fooX bazooka") (split-text "% f f o o RET a X C-k C-g" text))
-    (is string= text (split-text "% f f o o RET a X C-k C-g u" text))
-    ;; the same text there: deleted at every place
-    (is string= (format nil "a foo~%c foo") (split-text "% f f o o RET a C-k C-g" (format nil "a foo bar~%c foo bar")))
+        (format nil "a foo~%c bazofoo")
+        (split-text "% f - f o o RET i DEL DEL DEL DEL C-g" (format nil "a bar foo~%c bazooka foo")))
+    (is string= "1 1" (split-text "f - 1 RET i DEL C-g" "a1 b1"))
+    ;; what came before the deletion stays written at every cursor, one change for undo with it
+    (is string= (format nil "a fooX~%c fooXooka") (split-text "% f - f o o RET a X C-k C-g" text))
+    (is string= text (split-text "% f - f o o RET a X C-k C-g u" text))
+    (is string= (format nil "a foo~%c foo") (split-text "% f - f o o RET a C-k C-g"
+                                                        (format nil "a foo bar~%c foo bar")))
     (is string=
         (format nil "a foobar~%c foobar")
-        (split-text "% f f o o RET a M-\\ C-g" (format nil "a foo   bar~%c foo   bar"))))
-  ;; past the limit, a match out of sight without the same text beside it is left as it is
-  (multiple-value-bind (f editor)
-      (let ((tuatara-user:*split-limit* 2))
-        (run-keys-in-turns '("% f a RET i DEL X C-g" "") :text "xa xa ya xa" :width 120 :height 10))
-    (is string= "Xa Xa ya Xa" (session-text editor))
-    (true (tuatara.frontend.fake:fake-frame-showing f "1 left as they were, the text beside them not the same")))
-  ;; and one come into sight while typing is let go, the others written
-  (let ((tuatara-user:*split-limit* 4)
-        (tuatara.defaults::*split-sight-octets* 16)
-        (filler (loop for i below 300 collect i)))
-    (let ((lines (uiop:split-string (session-text (nth-value 1 (run-keys-in-turns '("% f a RET" "i DEL X M->" "C-g" "")
-                                                                                   :text (format nil "xa xa~%~{z~d~%~}xa~%~{z~d~%~}xa ya" filler filler)
-                                                                                   :width 80 :height 10)))
-                                    :separator '(#\Newline))))
-      (is string= "Xa Xa" (first lines))
-      (is string= "Xa" (nth 301 lines))
-      (is string= "Xa ya" (car (last lines))))))
+        (split-text "% f - f o o RET a M-\\ C-g" (format nil "a foo   bar~%c foo   bar")))))
 
 (defun split-file-session (keys text &key (name "split.txt"))
   "Type KEYS on a file holding TEXT; return the buffer's text, the file's, and
@@ -109,7 +130,7 @@ whether the buffer has changes not saved; the frontend fourth."
                                (tuatara.defaults::files-tick tuatara.command:*editor*)
                                (notany #'tuatara.defaults::reload-job-p tuatara.runtime:*jobs*))
                              5)))
-         (keys (list "f f o o RET a X M-x r e v e r t - b u f f e r RET y RET" read "Y")))
+         (keys (list "f - f o o RET a X M-x r e v e r t - b u f f e r RET y RET" read "Y")))
     (multiple-value-bind (now file modified f) (split-file-session keys text)
       (declare (ignore file modified))
       (is = 1 (count #\Y now))
@@ -121,26 +142,26 @@ whether the buffer has changes not saved; the frontend fourth."
 (define-modal-test (split split-saved-whole)
   ;; not saved while typing at a split, nor while it writes in the background
   (let ((text (format nil "foo bar foo baz~%")))
-    (multiple-value-bind (now file modified f) (split-file-session "f f o o RET a X C-x C-s" text)
+    (multiple-value-bind (now file modified f) (split-file-session "f - f o o RET a X C-x C-s" text)
       (is string= (format nil "fooX bar fooX baz~%") now)
       (is string= text file)
       (true modified)
       (true (tuatara.frontend.fake:fake-frame-showing f "Not saved: the split is still being typed at")))
-    (multiple-value-bind (now file modified) (split-file-session "f f o o RET a X C-g C-x C-s" text)
+    (multiple-value-bind (now file modified) (split-file-session "f - f o o RET a X C-g C-x C-s" text)
       (is string= now file)
       (false modified)))
+  ;; nor while cursors past their limit are written on the lines out of sight
   (with-test-directory (dir)
-    (let* ((text (format nil "~{one two ~d~%~}" (loop for i below 20 collect i)))
+    (let* ((text (format nil "abc~%abc~%a~%abc~%"))
            (path (put-file (merge-pathnames "s.txt" dir) text))
            (f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 10))
            (release nil)
            (during '()))
-      (let ((tuatara-user:*split-limit* 2)
-            (tuatara.defaults::*rewrite-piece* 16)
+      (let ((tuatara-user:*cursors-limit* 2)
             (tuatara.defaults::*rewrite-piece-hook* (lambda () (loop until release do (sleep 0.01)))))
         (let ((scratch (tuatara.buffer:find-buffer "*scratch*"))) (when scratch (tuatara.buffer:kill-buffer scratch)))
         (tuatara.buffer:make-buffer "*scratch*" :text "")
-        (tuatara.frontend.fake:fake-queue-keys f "% f o RET i X C-g C-x C-s")
+        (tuatara.frontend.fake:fake-queue-keys f "l v j j j t i X C-g C-g C-x C-s")
         (tuatara.frontend.fake:fake-queue-action
          f (lambda ()
              (setf during (list (file-text path) (tuatara.buffer:buffer-modified-p (tuatara.command:current-buffer)))
@@ -154,46 +175,46 @@ whether the buffer has changes not saved; the frontend fourth."
                (b (session-buffer editor)))
           (unwind-protect
                (progn
-                 (true (tuatara.frontend.fake:fake-frame-showing f "Not saved: the split is still writing at the other matches of o"))
+                 (true (tuatara.frontend.fake:fake-frame-showing f "Not saved: the split is still writing at the other lines"))
                  (is string= text (first during))
                  (true (second during))
                  ;; once done, saved whole
                  (loop while (tuatara.io:saves-running) do (sleep 0.01))
-                 (is = 20 (count-if (lambda (line) (search "Xone twXo" line))
-                                    (uiop:split-string (file-text path) :separator '(#\Newline)))))
+                 (is string= (format nil "aXbc~%aXbc~%aX~%aXbc~%") (file-text path)))
             (tuatara.buffer:kill-buffer b)))))))
 
 (define-modal-test (split split-wrapping)
   ;; a delimiter wraps every place, the split staying for more
-  (is string= "(foo) bar (foo)" (split-text "f f o o RET ( C-g" "foo bar foo"))
-  (is string= "([foo]) bar ([foo])" (split-text "f f o o RET ( [ C-g" "foo bar foo"))
+  (is string= "(foo) bar (foo)" (split-text "f - f o o RET ( C-g" "foo bar foo"))
+  (is string= "([foo]) bar ([foo])" (split-text "f - f o o RET ( [ C-g" "foo bar foo"))
   ;; and takes the pair off where it stands outside every place
-  (is string= "foo bar foo" (split-text "f f o o RET ( ( C-g" "foo bar foo"))
+  (is string= "foo bar foo" (split-text "f - f o o RET ( ( C-g" "foo bar foo"))
   ;; then a verb
-  (is string= "(foo!) bar (foo!)" (split-text "f f o o RET ( a ! C-g" "foo bar foo"))
-  ;; asked for the delimiter, C-g gives up: nothing wrapped
-  (is string= "foo bar foo" (split-text "f f o o RET w C-g C-g" "foo bar foo")))
+  (is string= "(foo!) bar (foo!)" (split-text "f - f o o RET ( a ! C-g" "foo bar foo"))
+  ;; C-g before a delimiter lets go of the cursors: nothing wrapped
+  (is string= "foo bar foo" (split-text "f - f o o RET C-g" "foo bar foo")))
 
 (define-modal-test (split split-scope)
   ;; with nothing selected, the line at point
-  (is string= (format nil "Xa Xa~%a a") (split-text "f a RET i X C-g" (format nil "a a~%a a")))
+  (is string= (format nil "Xa Xa~%a a") (split-text "f - a RET i X C-g" (format nil "a a~%a a")))
   ;; the selection
-  (is string= (format nil "Xa Xa~%Xa a") (split-text "v j l f a RET i X C-g" (format nil "a a~%a a")))
+  (is string= (format nil "Xa Xa~%Xa a") (split-text "v j l f - a RET i X C-g" (format nil "a a~%a a")))
   ;; %regexp: the whole buffer
   (is string= (format nil "Xa Xa~%Xa Xa") (split-text "f % a RET i X C-g" (format nil "a a~%a a")))
   ;; empty matches: ^ holds the start of every line
-  (is string= (format nil "#a~%#b~%#c") (split-text "% f ^ RET i # C-g" (format nil "a~%b~%c")))
+  (is string= (format nil "#a~%#b~%#c") (split-text "% f - ^ RET i # C-g" (format nil "a~%b~%c")))
   ;; matches that touch, none, or nothing to split on
-  (true (search "Matches touch on line 1 (aa): a split needs a character between places" (split-echo "f a RET" "aaa")))
-  (true (search "Matches touch on line 2 (xyxy)" (split-echo "% f x y RET" (format nil "ab~%xyxy"))))
-  (true (search "Nothing matched" (split-echo "f z RET" "aaa")))
-  ;; moving about keeps it waiting for its verb; any other key ends it, doing its own job
-  (is string= (format nil "Xfoo Xfoo~%x") (split-text "f f o o RET j k l i X C-g" (format nil "foo foo~%x")))
-  (true (search "Split ended: 2 places left alone" (split-echo "f f o o RET C-d" (format nil "foo foo~%x"))))
-  (is string= (format nil "oo foo~%x") (split-text "f f o o RET C-d" (format nil "foo foo~%x")))
-  (true (search "Split ended: 2 places left alone" (split-echo "f f o o RET v" (format nil "foo foo~%x"))))
+  (true (search "Matches touch on line 1 (aa): matches that touch cannot each hold a cursor"
+                (split-echo "f - a RET" "aaa")))
+  (true (search "Matches touch on line 2 (xyxy)" (split-echo "% f - x y RET" (format nil "ab~%xyxy"))))
+  (true (search "Nothing matched" (split-echo "f - z RET" "aaa")))
+  ;; a key the cursors do not answer ends them, doing its own job: moving to another line does
+  (is string= (format nil "foo foo~%Xx") (split-text "f - f o o RET j i X C-g" (format nil "foo foo~%x")))
+  (true (search "Split ended: 2 cursors left alone" (split-echo "f - f o o RET C-d" (format nil "foo foo~%x"))))
+  (is string= (format nil "oo foo~%x") (split-text "f - f o o RET C-d" (format nil "foo foo~%x")))
+  (true (search "Split ended: 2 cursors left alone" (split-echo "f - f o o RET j" (format nil "foo foo~%x"))))
   ;; point moving into another place writes there
-  (is string= "fooXY bar fooXY" (split-text "f f o o RET a X C-e Y C-g" "foo bar foo")))
+  (is string= "fooXY bar fooXY" (split-text "f - f o o RET a X C-e Y C-g" "foo bar foo")))
 
 (define-modal-test (split split-typing-in-sight)
   ;; typing at a split of matches writes each key where it can be seen, the
@@ -203,21 +224,22 @@ whether the buffer has changes not saved; the frontend fourth."
         (text (format nil "~{foo ~d~%~}" (loop for i below 300 collect i))))
     (flet ((lines (editor) (uiop:split-string (session-text editor) :separator '(#\Newline))))
       ;; still typing: those in sight written, the far ones not yet
-      (multiple-value-bind (f editor) (run-keys-in-turns '("% f f o o RET" "i X Y") :text text :width 80 :height 10)
+      (multiple-value-bind (f editor) (run-keys-in-turns '("% f - f o o RET" "i X Y") :text text :width 80 :height 10)
         (is string= "XYfoo 0" (first (lines editor)))
         (is string= "foo 299" (nth 299 (lines editor)))
         (true (tuatara.frontend.fake:fake-frame-showing f "those out of sight as you finish")))
       ;; the typing over: every place
-      (let ((editor (nth-value 1 (run-keys-in-turns '("% f f o o RET" "i X Y C-g") :text text :width 80 :height 10))))
+      (let ((editor (nth-value 1 (run-keys-in-turns '("% f - f o o RET" "i X Y C-g") :text text :width 80 :height 10))))
         (true (every (lambda (line) (or (string= line "") (string= "XYfoo" line :end2 5))) (lines editor))))
       ;; and one u takes it all back
-      (is string= text (session-text (nth-value 1 (run-keys-in-turns '("% f f o o RET" "i X Y C-g u") :text text :width 80 :height 10))))
+      (is string= text (session-text (nth-value 1 (run-keys-in-turns '("% f - f o o RET" "i X Y C-g u") :text text :width 80 :height 10))))
       ;; a deletion past the places' edges is written at every place at once
-      (let ((editor (nth-value 1 (run-keys-in-turns '("% f o o SPC RET" "i DEL C-g") :text text :width 80 :height 10))))
+      (let ((editor (nth-value 1 (run-keys-in-turns '("% f - o o SPC RET" "i DEL C-g")
+                                                    :text text :width 80 :height 10))))
         (is string= "oo 0" (first (lines editor)))
         (is string= "oo 299" (nth 299 (lines editor))))
       (let ((editor (nth-value 1
-                               (run-keys-in-turns '("% f [ 0 - 9 ] + RET" "i DEL Z C-g")
+                               (run-keys-in-turns '("% f - [ 0 - 9 ] + RET" "i DEL Z C-g")
                                                   :text text
                                                   :width 80
                                                   :height 10))))
@@ -225,7 +247,8 @@ whether the buffer has changes not saved; the frontend fourth."
         (is string= "fooZ299" (nth 299 (lines editor))))
       ;; moving into another place while typing: every place brought up first
       (let* ((text (format nil "foo foo~%~{foo ~d~%~}" (loop for i below 300 collect i)))
-             (editor (nth-value 1 (run-keys-in-turns '("% f f o o RET" "a X C-e Y C-g") :text text :width 80 :height 10))))
+             (editor (nth-value 1 (run-keys-in-turns '("% f - f o o RET" "a X C-e Y C-g")
+                                                     :text text :width 80 :height 10))))
         (is string= "fooXY fooXY" (first (lines editor)))
         (is string= "fooXY 299" (nth 300 (lines editor)))))))
 
@@ -233,6 +256,7 @@ whether the buffer has changes not saved; the frontend fourth."
   ;; after a deletion past the places' edges, or a move into another place, each key is still
   ;; written only at the places in sight, the others as the typing ends
   (let ((tuatara.defaults::*split-sight-octets* 16)
+        (tuatara-user:*cursors-limit* nil)
         (text (format nil "~{foo ~d~%~}" (loop for i below 3000 collect i)))
         (written 0))
     (flet ((counted (keys)
@@ -243,76 +267,16 @@ whether the buffer has changes not saved; the frontend fourth."
                    keys
                    (lambda () (sb-int:unencapsulate 'tuatara.defaults::place-edit 'written))))
            (lines (editor) (uiop:split-string (session-text editor) :separator '(#\Newline))))
-      (let ((editor (nth-value 1 (run-keys (append '("% f o o SPC RET i DEL") (counted "X") '("C-g"))
+      (let ((editor (nth-value 1 (run-keys (append '("% f - o o SPC RET i DEL") (counted "X") '("C-g"))
                                            :text text :width 80 :height 10))))
         (true (< written 300) "~:d places written for one key" written)
         (is string= "Xoo 0" (first (lines editor)))
         (is string= "Xoo 2999" (nth 2999 (lines editor))))
-      (let ((editor (nth-value 1 (run-keys (append '("% f f o o RET a X C-e") (counted "Y") '("C-g"))
+      (let ((editor (nth-value 1 (run-keys (append '("% f - f o o RET a X C-e") (counted "Y") '("C-g"))
                                            :text (format nil "foo foo~%~a" text) :width 80 :height 10))))
         (true (< written 300) "~:d places written for one key" written)
         (is string= "fooXY fooXY" (first (lines editor)))
         (is string= "fooXY 2999" (nth 3000 (lines editor)))))))
-
-(define-modal-test (split split-limit)
-  ;; more matches than *split-limit*: those in sight held, as many as it allows,
-  ;; counted as far as one past it, as the cursors are
-  (let ((tuatara-user:*split-limit* 2))
-    (true (search "Split: 2 places of 3 in the selection, those out of sight written in the background"
-                  (split-echo "% f o RET" "one two three four")))
-    (true (search "Split: 2 places of more than 2 in the selection" (split-echo "% f o RET" "one two three four o")))
-    ;; the empty matches count too
-    (true (search "Split: 2 places of 3" (split-echo "% f ^ RET" (format nil "a~%b~%c"))))
-    ;; as many as it allows are held, as ever
-    (is string= "Xone twXo" (split-text "% f o RET i X C-g" "one two")))
-  ;; NIL: no limit but the memory's
-  (let ((tuatara-user:*split-limit* nil))
-    (is string= "Xa Xa Xa" (split-text "% f a RET i X C-g" "a a a"))
-    (let ((tuatara.defaults::*split-budget* (* 2 tuatara.defaults::+split-place-octets+)))
-      (true (search "Split: 2 places of 3 in the selection" (split-echo "% f a RET" "a a a"))))))
-
-(define-modal-test (split sight-looked-at-once)
-  ;; past its limit, a split looks for the places in sight again only when the text, its
-  ;; places or what is in sight changed, not after every command
-  (let ((tuatara-user:*split-limit* 5) (looks nil))
-    (run-keys (list "% f o RET"
-                    (lambda ()
-                      (sb-int:encapsulate 'tuatara.defaults::virtual-spans 'counted
-                                          (lambda (function &rest arguments) (push t looks) (apply function arguments)))
-                      (unwind-protect
-                           (dotimes (i 3) (tuatara.defaults::virtual-fill tuatara.defaults::*split*))
-                        (sb-int:unencapsulate 'tuatara.defaults::virtual-spans 'counted))))
-              :text (format nil "o~%o~%o~%~a~%o o o~%" (make-string 400000 :initial-element #\x)) :width 100 :height 10)
-    (is = 0 (length looks))))
-
-(define-modal-test (split change-past-limit-catches-up)
-  ;; past its limit, the matches come into sight while changing them are emptied as those
-  ;; held were, then written as they are, and the others in the background as the typing ends
-  (let ((tuatara-user:*split-limit* 5)
-        (tuatara.defaults::*split-sight-octets* 16)
-        (text (format nil "~{foo~%~{x~*~%~}~}" (loop repeat 20 collect (make-list 40))))
-        (before nil)
-        (after nil))
-    (let ((editor (nth-value 1 (run-keys (list "% f f o o RET c"
-                                               (lambda ()
-                                                 (let* ((split tuatara.defaults::*split*)
-                                                        (b (tuatara.defaults::split-buffer split)))
-                                                   (setf before (length (tuatara.defaults::split-places split)))
-                                                   (let ((tuatara.defaults::*split-sight-octets* 100000))
-                                                     (tuatara.defaults::virtual-fill split))
-                                                   (setf after (map 'list (lambda (place)
-                                                                            (tuatara.defaults::place-text b place))
-                                                                    (tuatara.defaults::split-places split)))))
-                                               "Z C-g"
-                                               (lambda ()
-                                                 (loop while (find-if #'tuatara.runtime:job-running-p
-                                                                      tuatara.runtime:*jobs*)
-                                                       do (sleep 0.01)))
-                                               :tick)
-                                         :text text :width 80 :height 10))))
-      (is = 2 before)
-      (is equal '("" "" "" "" "") after)
-      (is = 20 (count "Z" (uiop:split-string (session-text editor) :separator '(#\Newline)) :test #'string=)))))
 
 (define-test (split spans-met)
   ;; a stretch meets a span it touches at either end, whether a point or longer
@@ -330,59 +294,59 @@ began is done, with every split's search going to the background in pieces of
         (tuatara.defaults::*rewrite-piece* 8))
     (run-keys-in-turns turns :text text :width 100 :height 10)))
 
-(defun every-match-text (turns text &key (limit 2) background)
+(defun every-match-text (turns text &key background)
   "The text after TURNS typed on TEXT, each once the work in the background the
-one before began is done, a split holding at most LIMIT places; with
-BACKGROUND, the search too goes to the background."
-  (let ((tuatara-user:*split-limit* limit)
-        (tuatara.defaults::*rewrite-threshold* (if background 0 tuatara.defaults::*rewrite-threshold*)))
+one before began is done; with BACKGROUND, the search too goes to the
+background."
+  (let ((tuatara.defaults::*rewrite-threshold* (if background 0 tuatara.defaults::*rewrite-threshold*)))
     (session-text (nth-value 1 (run-keys-in-turns (append turns '("")) :text text :width 120 :height 10)))))
 
-(define-modal-test (split every-match)
-  ;; past what a split holds, the places in sight are typed at and the others
-  ;; written in the background as the verb is done
-  (let ((text "one two three four"))
-    (is string= "Xone twXo three fXour" (every-match-text '("% f o RET i X C-g") text))
-    (is string= "oXne twoX three foXur" (every-match-text '("% f o RET a X C-g") text))
-    (is string= "0ne tw0 three f0ur" (every-match-text '("% f o RET c 0 C-g") text))
-    (is string= "ne tw three fur" (every-match-text '("% f o RET d") text))
-    (is string= "(o)ne tw(o) three f(o)ur" (every-match-text '("% f o RET w (" "C-g") text))
-    (is string= "[o]ne tw[o] three f[o]ur" (every-match-text '("% f o RET [" "C-g") text))
-    ;; a wrap key again takes the pair off, out of sight too
-    (is string= text (every-match-text '("% f o RET (" "(" "C-g") text))
-    ;; a deletion just before every place, and after
-    (is string= "Xne twX three fXur" (every-match-text '("% f o RET c DEL X C-g") "-one tw-o three f-our"))
-    (is string= "o+ne two+ three fo+ur" (every-match-text '("% f o RET a C-d + C-g") "o-ne two- three fo-ur"))
-    ;; one change for undo, in sight and out of it
-    (is string= text (every-match-text '("% f o RET d" "u") text))
-    (is string= text (every-match-text '("% f o RET i X C-g" "u") text))
-    ;; moving about keeps it waiting; any other key ends it, doing its own job
-    (is string= "one two three four" (every-match-text '("% f o RET j") text))
-    ;; the empty matches, not on the empty line after the last newline
-    (is string= (format nil "#a~%#b~%#c~%") (every-match-text '("% f ^ RET i # C-g") (format nil "a~%b~%c~%")))
-    ;; the search in the background holds those in sight as it ends
-    (is string= "ne tw three fur" (every-match-text '("% f o RET" "d") text :background t))))
+(define-modal-test (split first-per-line-in-the-background)
+  ;; the first match on each selected line, held at once and searched in the background in pieces that
+  ;; begin inside lines, the same each way
+  (let* ((filler (format nil "~{z~d~%~}" (loop for i below 300 collect i)))
+         (text (format nil "a a~%a a~%~aa a~%a a" filler))
+         (wanted (format nil "Xa a~%Xa a~%~aXa a~%Xa a" filler)))
+    (is string= wanted (every-match-text '("% f a RET i X C-g") text))
+    (is string= wanted (every-match-text '("% f a RET" "i X C-g") text :background t))
+    (is string= wanted (session-text (nth-value 1 (background-split '("% f a RET" "i X C-g" "") text))))))
 
-(define-modal-test (split undone-meanwhile-found-in-one-walk)
-  ;; the places the split holds typed at and undone while the other matches are
-  ;; written: the stretches undone are found in the text written by one walk over
-  ;; the matches, not by walks from the piece's start, one for each stretch
-  (let ((text (format nil "~{~a~%~}"
-                      (loop repeat 300 collect (format nil "~{~a~^ ~}" (make-list 50 :initial-element "o"))))))
-    (multiple-value-bind (editor walks)
-        (counting-calls (tuatara.defaults::rewrite-walk)
-          (let ((tuatara-user:*split-limit* 3000)
-                (tuatara.defaults::*rewrite-threshold* 0)
-                (tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2))))
-            ;; the undo would stop the writing: it is kept going here, for the walk over what was undone
-            (sb-int:encapsulate 'tuatara.defaults::stop-split-writer 'kept-going (constantly nil))
-            (unwind-protect (nth-value 1 (run-keys-in-turns '("% f o RET" "c X C-g u" "") :text text))
-              (sb-int:unencapsulate 'tuatara.defaults::stop-split-writer 'kept-going))))
-      (let ((result (session-text editor)))
-        ;; those held as they were, the others written
-        (true (< (position #\o result :from-end t) (position #\X result)))
-        (is = 3000 (count #\o result)))
-      (true (< walks 20) "~:d walks over the matches" walks))))
+(define-modal-test (split first-per-line-across-a-seam)
+  ;; a first match running over a line end shuts out the rest of the line it ends on, at once and in pieces
+  ;; that start on that line
+  (let ((text (format nil "xa~%b a~%b~%q a~%b"))
+        (wanted (format nil "xXa~%b a~%b~%q Xa~%b"))
+        (keys (list (format nil "% f ~a RET" (key-string "a\\nb")) "i X C-g")))
+    (is string= wanted (every-match-text keys text))
+    (let ((tuatara.defaults::*rewrite-piece* 1))
+      (is string= wanted (every-match-text keys text :background t)))))
+
+(define-modal-test (split counts-what-is-taken)
+  ;; the count before the prompt is what will be taken: after point for the jump, the first on each line
+  (dolist (case '(("f a" "a a a a" "3      Regex split on: a")
+                  ("g l f a" "a a a a" "0      Regex split on: a")
+                  ("f - a" "a a a a" "4      Regex split on: -a")
+                  ("% f a" "a a~%a a" "2      Regex split on: a")))
+    (destructuring-bind (keys text shown) case
+      (let ((f (run-keys (list keys (lambda () (sleep 0.2)) :tick "C-g") :text (format nil text) :width 80)))
+        (true (tuatara.frontend.fake:fake-frame-showing f shown) "~a" keys))))
+  (let ((f (run-keys (list (format nil "% f ~a" (key-string "a\\nb")) (lambda () (sleep 0.2)) :tick "C-g")
+                     :text (format nil "a~%b a~%b a~%b") :width 80)))
+    (true (tuatara.frontend.fake:fake-frame-showing f "2      Regex split on: a\\nb"))))
+
+(define-modal-test (split jump-with-a-count)
+  ;; 3 f a: the third a after point on the line; with fewer, point stays and the echo says so
+  (is string= "a a a Xa" (split-text "C-u 3 f a RET i X C-g" "a a a a"))
+  (is string= "Xa a a a" (split-text "C-u 5 f a RET i X C-g" "a a a a"))
+  (true (search "No fifth a further on this line" (split-echo "C-u 5 f a RET" "a a a a"))))
+
+(define-modal-test (split prefix-count-gone-after-repeat)
+  ;; a repeat gives a command the argument it had and whether that was typed as a number: f given C-u alone
+  ;; jumps to the next match when repeated, though a count was typed in between
+  (is string= "a a a a a Xa a a a a"
+      (split-text "C-u f a RET C-u 3 . a RET . a RET i X C-g" "a a a a a a a a a a"))
+  ;; and a count typed is a count when repeated
+  (is string= "a a a a a a Xa a a a" (split-text "C-u 3 f a RET . a RET i X C-g" "a a a a a a a a a a")))
 
 (define-modal-test (split rectangles-read-as-they-come)
   ;; a rectangle over more than *rewrite-threshold* is searched a row at a time,
@@ -391,18 +355,25 @@ BACKGROUND, the search too goes to the background."
     (let ((tuatara.defaults::*rewrite-threshold* 0))
       (is string= (format nil "ab Xab~%ab Xab~%ab Xab~%")
           (session-text (nth-value 1
-                                   (run-keys-in-turns '("l l l m v j j l f a RET" "i X C-g")
+                                   (run-keys-in-turns '("l l l m v j j l f - a RET" "i X C-g")
                                                       :text text
                                                       :width 80
-                                                      :height 10)))))
-    ;; and past what a split holds, every match of them
-    (is string= (format nil "ab b~%ab b~%ab b~%")
-        (every-match-text '("l l l m v j j l f a RET" "y d") text :background t))
-    ;; over more than a thousand rows, the job asked now and then whether to stop,
-    ;; and walked again from the middle of a row as it is taken in
-    (let ((many (format nil "~{~a~%~}" (loop repeat 1100 collect "ab ab"))))
-      (is string= (format nil "~{~a~%~}" (loop repeat 1100 collect "ab b"))
-          (every-match-text '("l l l m v g e k l l l l f a RET" "y d") many :background t)))))
+                                                      :height 10)))))))
+
+(define-modal-test (split universal-argument-leaves-f-in-the-block)
+  ;; C-u before f takes no rectangle's rows whole, on a small rectangle and on one searched a row at a time:
+  ;; f holds the matches in the block, and C-u r r replaces in the rows' whole lines
+  (let ((text (format nil "ab ab~%ab ab~%ab ab~%")))
+    (flet ((typed (threshold &rest turns)
+             (let ((tuatara.defaults::*rewrite-threshold* threshold))
+               (session-text (nth-value 1 (run-keys-in-turns (append turns '("")) :text text :width 80 :height 10))))))
+      (dolist (threshold (list tuatara.defaults::*rewrite-threshold* 0))
+        (is string= (format nil "ab Xab~%ab Xab~%ab Xab~%")
+            (typed threshold "l l l m v j j l C-u f - a RET" "i X C-g")
+            "f over ~d octets" threshold)
+        (is string= (format nil "Xab Xab~%Xab Xab~%Xab Xab~%")
+            (typed threshold (format nil "l l l m v j j l C-u r r ~a RET" (key-string "-a/Xa")))
+            "r r over ~d octets" threshold)))))
 
 (define-test (split pieces-between-stretches)
   ;; the pieces of a scope of several stretches cover the text between them too,
@@ -428,18 +399,17 @@ BACKGROUND, the search too goes to the background."
 
 (define-modal-test (split seams-in-the-background)
   ;; in pieces of 8 octets, a pattern whose matches run over line ends and past a piece's end
-  ;; holds the same places, and writes at every other match the same, as one scan finds them
+  ;; holds the same places as one scan finds them, and a wrap writes at them all
   ;; (none of these has matches that touch, which a split refuses)
   (let ((text (format nil "a1  b~%~%~%2c d   ~%  e~%~%f3~%")))
     (dolist (pattern '("\\s+" "\\n\\n+" "[^a]+" "\\D(?!\\D)" "b[\\s\\S]*?e"))
-      (let ((turns (list (format nil "% f ~a RET" (key-string pattern)) "i X C-g")))
+      (let ((turns (list (format nil "% f - ~a RET" (key-string pattern)) "i X C-g")))
         (is string= (session-text (nth-value 1 (run-keys-in-turns turns :text text :width 100 :height 10)))
             (session-text (nth-value 1 (background-split turns text)))
             "~a held" pattern))
       (let ((tuatara.defaults::*rewrite-piece* 8))
         (is string= (cl-ppcre:regex-replace-all pattern text "<\\&>")
-            (every-match-text (list (format nil "% f ~a RET" (key-string pattern)) "w <" "C-g") text
-                              :limit 1
+            (every-match-text (list (format nil "% f - ~a RET" (key-string pattern)) "<" "C-g") text
                               :background t)
             "~a written" pattern)))))
 
@@ -449,55 +419,57 @@ BACKGROUND, the search too goes to the background."
     ;; and the split stands when the search ends; each piece takes a moment, so that
     ;; a frame is drawn while it goes on
     (multiple-value-bind (f editor) (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.05))))
-                                      (background-split '("% f f o o RET" "i X C-g") text))
+                                      (background-split '("% f - f o o RET" "i X C-g") text))
       (true (tuatara.frontend.fake:fake-frame-showing f "Searching the selection for foo in the background"))
       (true (processing-shown f "TUATARA["))
       (false (tuatara.frontend.fake:fake-frame-showing f "TUATARA[" "Searching"))
-      (true (tuatara.frontend.fake:fake-frame-showing f "Split: 3 places in the selection"))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Split: 3 cursors selecting"))
       (is string= (format nil "Xfoo bar~%Xfoo baz~%Xfoo~%") (session-text editor)))
     ;; the empty matches, found by the pieces at their starts and at the end
     (is string= (format nil "#foo bar~%#foo baz~%#foo~%")
-        (session-text (nth-value 1 (background-split '("% f ^ RET" "i # C-g") text))))
+        (session-text (nth-value 1 (background-split '("% f - ^ RET" "i # C-g") text))))
     (is string= (format nil "foo bar;~%foo baz;~%foo;~%")
-        (session-text (nth-value 1 (background-split '("% f $ RET" "i ; C-g") text))))
+        (session-text (nth-value 1 (background-split '("% f - $ RET" "i ; C-g") text))))
     ;; nothing found, and too many
-    (true (tuatara.frontend.fake:fake-frame-showing (background-split '("% f q u x RET" "") text) "Nothing matched qux"))
-    (let ((tuatara-user:*split-limit* 2))
-      (multiple-value-bind (f editor) (background-split '("% f f o o RET" "i X C-g" "") text)
-        (true (tuatara.frontend.fake:fake-frame-showing f "Split: 2 places of more than 2 in the selection"))
-        (is string= (format nil "Xfoo bar~%Xfoo baz~%Xfoo~%") (session-text editor))))
+    (true (tuatara.frontend.fake:fake-frame-showing (background-split '("% f - q u x RET" "") text)
+                                                    "Nothing matched qux"))
+    (let ((tuatara-user:*cursors-limit* 2))
+      (multiple-value-bind (f editor) (background-split '("% f - f o o RET" "") text)
+        (true (tuatara.frontend.fake:fake-frame-showing f "More than 2 matches"))
+        (is string= text (session-text editor))))
     ;; with no limit, still no more than the memory has room for
-    (let ((tuatara-user:*split-limit* nil)
+    (let ((tuatara-user:*cursors-limit* nil)
           (tuatara.defaults::*split-budget* (* 2 tuatara.defaults::+split-place-octets+)))
-      (true (tuatara.frontend.fake:fake-frame-showing (background-split '("% f f o o RET" "") text)
-                                                      "Split: 2 places of more than 2 in the selection")))
+      (true (tuatara.frontend.fake:fake-frame-showing (background-split '("% f - f o o RET" "") text)
+                                                      "More than 2 matches")))
     ;; the text changed while it searched, or the buffer was left: nothing held
     (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2))))
-      (multiple-value-bind (f editor) (background-split '("% f f o o RET i Y C-g" "j") text)
+      (multiple-value-bind (f editor) (background-split '("% f - f o o RET i Y C-g" "j") text)
         (true (tuatara.frontend.fake:fake-frame-showing f "Not held: *scratch* changed while f searched it"))
         (is string= (format nil "Yfoo bar~%foo baz~%foo~%") (session-text editor)))
       (true (tuatara.frontend.fake:fake-frame-showing
-             (background-split '("% f f o o RET C-x b o t h e r C-j" "") text)
+             (background-split '("% f - f o o RET C-x b o t h e r C-j" "") text)
              "Not held: *scratch* was left while f searched it"))
       ;; a verb typed while it searches acts at the cursor, never on the whole selection searched
-      (multiple-value-bind (f editor) (background-split '("% f f o o RET c Q W C-g" "") text)
+      (multiple-value-bind (f editor) (background-split '("% f - f o o RET c Q W C-g" "") text)
         (declare (ignore f))
         (true (search "foo baz" (session-text editor)) "~s" (session-text editor)))
       ;; M-x stop-job stops it, after asking
       (true (tuatara.frontend.fake:fake-frame-showing
-             (background-split '("% f f o o RET M-x s t o p - j o b RET y RET" "") text)
+             (background-split '("% f - f o o RET M-x s t o p - j o b RET y RET" "") text)
              "Stopped: nothing held")))
-    ;; moving about meanwhile: the split comes all the same, point left where it
-    ;; was moved, and stays through more moving about; the verbs go to the places
-    (multiple-value-bind (f editor) (background-split '("% f f o o RET j l" "j i X C-g") text)
-      (true (tuatara.frontend.fake:fake-frame-showing f "Split: 3 places in the selection"))
-      (is string= (format nil "Xfoo bar~%Xfoo baz~%Xfoo~%") (session-text editor)))
-    (multiple-value-bind (f editor) (background-split '("% f f o o RET j l" "") text)
-      (declare (ignore f))
-      (is = 9 (session-point editor)))
-    ;; a split armed between commands ends with the first key that is no move and not its own
-    (multiple-value-bind (f editor) (background-split '("% f f o o RET" "C-d") text)
-      (true (tuatara.frontend.fake:fake-frame-showing f "Split ended: 3 places left alone"))
+    ;; moving about meanwhile: the cursors come all the same, the real one the first match at
+    ;; or after where point was moved
+    (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2))))
+      (multiple-value-bind (f editor) (background-split '("% f - f o o RET j l" "i X C-g") text)
+        (true (tuatara.frontend.fake:fake-frame-showing f "Split: 3 cursors selecting"))
+        (is string= (format nil "Xfoo bar~%Xfoo baz~%Xfoo~%") (session-text editor)))
+      (multiple-value-bind (f editor) (background-split '("% f - f o o RET j l" "") text)
+        (declare (ignore f))
+        (is = 16 (session-point editor))))
+    ;; cursors armed between commands end with the first key that is not theirs
+    (multiple-value-bind (f editor) (background-split '("% f - f o o RET" "C-d") text)
+      (true (tuatara.frontend.fake:fake-frame-showing f "Split ended: 3 cursors left alone"))
       (is string= (format nil "oo bar~%foo baz~%foo~%") (session-text editor)))))
 
 (define-modal-test (split split-cursors)
@@ -539,7 +511,7 @@ BACKGROUND, the search too goes to the background."
     ;; = lines the cursors up under the real one
     (is string= (format nil "aXbc~%aXbc") (split-text "t h l = i X C-g" (format nil "abc~%abc")))
     ;; f from the cursors searches each cursor's line
-    (is string= (format nil "ac~%ac~%ac") (split-text "t t f b RET d" three))
+    (is string= (format nil "ac~%ac~%ac") (split-text "t t f - b RET d" three))
     ;; a key the cursors do not have ends them, and does its own job
     (multiple-value-bind (f editor) (run-keys "t j d" :text three :width 60 :height 10)
       (declare (ignore f))
@@ -672,7 +644,7 @@ end its lines with a carriage return and a newline."
          (block (with-output-to-string (o) (dotimes (i 6000) (format o "x~%"))))
          (text (concatenate 'string filler "BEGIN" (string #\Newline) block "END" (string #\Newline)))
          (pattern (key-string "BEGIN[\\s\\S]*?END")))
-    (true (search "Nothing matched" (split-echo (format nil "% f ~a RET" pattern) text)))
+    (true (search "Nothing matched" (split-echo (format nil "% f - ~a RET" pattern) text)))
     (multiple-value-bind (f editor)
         (run-keys (format nil "% M-x ~a RET ~a RET c Z C-g" (key-string "split-selection-thorough") pattern)
                   :text text
@@ -681,7 +653,8 @@ end its lines with a carriage return and a newline."
       (true (tuatara.frontend.fake:fake-frame-showing f "Thorough regex split on: "))
       (is string= (format nil "~aZ~%" filler) (session-text editor))))
   ;; how many matches the regexp has in what is split, before the prompt, as it is typed
-  (dolist (case '(("% f o" "6      Regex split on: o")
+  (dolist (case '(("% f o" "2      Regex split on: o")
+                  ("% f - o" "6      Regex split on: -o")
                   ("f o" "4      Regex split on: o")
                   ("f % o" "6      Regex split on: %o")))
     (multiple-value-bind (f editor)
@@ -808,11 +781,7 @@ end its lines with a carriage return and a newline."
       (is eq 'wrap-it (bound keymap #\)))
       (is eq 'wrap-it (bound keymap #\"))
       (is eq 'wrap-it (bound keymap #\>))
-      (is eq 'ignore (bound keymap #\<)))
-    ;; the split's verbs stay theirs, the delimiters wrap
-    (tuatara.defaults::build-split-chooser-keymap)
-    (is eq 'tuatara.defaults::split-wrap-key (bound tuatara.defaults::*split-chooser-keymap* #\())
-    (is eq 'tuatara.defaults::split-delete (bound tuatara.defaults::*split-chooser-keymap* #\d))))
+      (is eq 'ignore (bound keymap #\<)))))
 
 (define-modal-test (split cursors-below-and-above-alike)
   (flet ((typed (keys) (session-text (nth-value 1 (run-keys keys :text (format nil "a~%b~%c~%d~%e"))))))
@@ -845,31 +814,14 @@ end its lines with a carriage return and a newline."
            (true (typep condition 'tuatara.runtime:refusal) "~a" condition))
       (tuatara.buffer:kill-buffer b))))
 
-(define-test (split cursor-commands-refuse-a-split-of-matches)
-  ;; a cursors command run by name while a split of matches stands says there are no cursors
-  (let* ((b (tuatara.buffer:make-buffer "matches-not-cursors" :text "aa aa"))
-         (split (tuatara.defaults::make-split b)))
-    (setf (tuatara.defaults::split-places split)
-          (vector (tuatara.defaults::make-place b 0 2) (tuatara.defaults::make-place b 3 5)))
-    (unwind-protect
-         (let ((tuatara.defaults::*split* split))
-           (tuatara.command:with-buffer-current (b)
-             (let ((condition (handler-case (tuatara.defaults::live-cursors) (error (e) e))))
-               (true (typep condition 'tuatara.runtime:refusal) "~a" condition))))
-      (tuatara.buffer:kill-buffer b))))
-
 (define-test (split keymaps-made-again-only-after-a-binding)
-  ;; starting cursors or a split makes their keys again only once a key was bound since
+  ;; starting cursors makes their keys again only once a key was bound since
   (tuatara.defaults::build-cursor-keymaps)
-  (tuatara.defaults::build-split-chooser-keymap)
   (let ((generation tuatara.command::*keymaps-generation*)
-        (cursors tuatara.defaults::*cursor-keymap*)
-        (chooser tuatara.defaults::*split-chooser-keymap*))
+        (cursors tuatara.defaults::*cursor-keymap*))
     (tuatara.defaults::build-cursor-keymaps)
-    (tuatara.defaults::build-split-chooser-keymap)
     (is = generation tuatara.command::*keymaps-generation*)
     (is eq cursors tuatara.defaults::*cursor-keymap*)
-    (is eq chooser tuatara.defaults::*split-chooser-keymap*)
     (tuatara.command:define-key (tuatara.command:make-keymap) "x" 'ignore)
     (tuatara.defaults::build-cursor-keymaps)
     (isnt eq cursors tuatara.defaults::*cursor-keymap*)))
@@ -881,7 +833,7 @@ end its lines with a carriage return and a newline."
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (tuatara.buffer:make-buffer "*scratch*" :text (format nil "ab~%ab~%ab~%"))
-    (tuatara.frontend.fake:fake-queue-keys f "% f a RET")
+    (tuatara.frontend.fake:fake-queue-keys f "% f - a RET")
     (tuatara.frontend.fake:fake-queue-action
      f (lambda ()
          (let* ((split tuatara.defaults::*split*)
@@ -894,13 +846,14 @@ end its lines with a carriage return and a newline."
       (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
                                     :buffer (tuatara.buffer:find-buffer "*scratch*")))
     (destructuring-bind (first consed again) result
-      (true (search "Split: 3 places in the selection" first))
+      (true (search "Split: 3 cursors selecting" first))
       (is eq first again)
       (true (< consed 2000) "~:d octets for ten reminders" consed))))
 
 (defun settling-garbage (n)
   "The octets one settling of N cursors, one a line, makes once they stand."
   (let ((f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 10))
+        (tuatara-user:*cursors-limit* nil)
         (result nil))
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
@@ -927,6 +880,46 @@ end its lines with a carriage return and a newline."
       (is = 5000 large-count)
       (true (< (- large small) 20000) "~:d octets at 100 cursors, ~:d at 5,000" small large))))
 
+(defun frame-garbage-at-cursors (lines)
+  "The octets one frame's look at the cursors makes, for ten cursors that select nothing on each of LINES
+lines in sight: a list of those SPLIT-HIGHLIGHTS makes, those SPLIT-CURSOR-POSITIONS makes, each the least of
+three, and how many cursors stand."
+  (let ((f (tuatara.frontend.fake:make-fake-frontend :width 100 :height (+ lines 10)))
+        (result nil))
+    (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
+      (when scratch (tuatara.buffer:kill-buffer scratch)))
+    (tuatara.buffer:make-buffer "*scratch*" :text (format nil "~v@{~a~%~:*~}" lines "a a a a a a a a a a"))
+    (tuatara.frontend.fake:fake-queue-keys f "% f - a RET C-g")
+    (tuatara.frontend.fake:fake-queue-action
+     f (lambda ()
+         (let* ((editor tuatara.command:*editor*)
+                (window (tuatara.command:current-window))
+                (rows (tuatara.display:window-rows window)))
+           (flet ((least (function)
+                    (loop repeat 3
+                          minimize (let ((before (tuatara.bench::bytes-consed)))
+                                     (funcall function editor window rows)
+                                     (- (tuatara.bench::bytes-consed) before)))))
+             (setf result (list (least #'tuatara.defaults::split-highlights)
+                                (least #'tuatara.defaults::split-cursor-positions)
+                                (length (tuatara.defaults::split-places tuatara.defaults::*split*))))))))
+    (tuatara.frontend.fake:fake-queue-keys f "C-g")
+    (without-grammar-questions
+      (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
+                                    :buffer (tuatara.buffer:find-buffer "*scratch*")))
+    result))
+
+(define-modal-test (split frame-makes-little-for-each-cursor)
+  ;; a frame looks at the cursors in sight without a list of their places: nothing is made for a cursor that
+  ;; selects nothing where selections are lit, and one cons where the cursors are drawn
+  (destructuring-bind (lit-few drawn-few few) (frame-garbage-at-cursors 20)
+    (destructuring-bind (lit-many drawn-many many) (frame-garbage-at-cursors 80)
+      (is = 200 few)
+      (is = 800 many)
+      (true (< (/ (- lit-many lit-few) 600) 8) "~:d octets lit at 200 cursors, ~:d at 800" lit-few lit-many)
+      (true (< (/ (- drawn-many drawn-few) 600) 24)
+            "~:d octets drawn at 200 cursors, ~:d at 800" drawn-few drawn-many))))
+
 (define-modal-test (split cursors-held-to-what-is-done-at-once)
   ;; what the cursors' selections hold together is read for the kill ring only up to what is done at once on
   ;; the editor's thread; more is refused, nothing changed
@@ -943,7 +936,7 @@ end its lines with a carriage return and a newline."
   ;; whether any cursor selects is looked over again only once one's selection comes or goes, not at each key
   (let* ((buffer (tuatara.buffer:make-buffer "cursors-selecting"
                                              :text (format nil "~{~a~%~}" (make-list 50 :initial-element "abc"))))
-         (split (tuatara.defaults::make-split buffer))
+         (split (tuatara.defaults::make-split buffer 0))
          (places (coerce (loop for line below 50
                                for at = (tuatara.buffer:buffer-goto-line buffer line)
                                collect (let ((place (tuatara.defaults::%make-place
@@ -979,7 +972,7 @@ end its lines with a carriage return and a newline."
     (sb-int:encapsulate 'tuatara.defaults::start-split-search 'seen
                         (lambda (function &rest arguments) (setf started t) (apply function arguments)))
     (unwind-protect
-         (split-text (format nil "f ~a RET" (key-string "a*[^a\\n]"))
+         (split-text (format nil "f - ~a RET" (key-string "a*[^a\\n]"))
                      (format nil "~a~%" (make-string 8000 :initial-element #\a)))
       (sb-int:unencapsulate 'tuatara.defaults::start-split-search 'seen))
     (true started)))
@@ -989,20 +982,19 @@ end its lines with a carriage return and a newline."
   (uiop:split-string (session-text editor) :separator '(#\Newline)))
 
 (define-modal-test (split pending-places-judged-each-alone)
-  ;; as the typing ends, each place out of sight is judged alone: one without the text deleted
-  ;; beside the others is left as it was and counted, the others written
+  ;; as the typing ends, each cursor out of sight is judged alone: a deletion beside the others
+  ;; takes as many characters there, whatever they are
   (let ((tuatara.defaults::*split-sight-octets* 16)
         (text (format nil "~{afoo ~d~%~}bfoo~%~{afoo ~d~%~}"
                       (loop for i below 300 collect i) (loop for i from 300 below 600 collect i))))
     (multiple-value-bind (f editor)
-        (run-keys-in-turns '("% f f o o RET" "i DEL X C-g") :text text :width 100 :height 10)
+        (run-keys-in-turns '("% f - f o o RET" "i DEL X C-g") :text text :width 100 :height 10)
+      (declare (ignore f))
       (let ((lines (session-lines editor)))
         (is string= "Xfoo 0" (first lines))
         (is string= "Xfoo 299" (nth 299 lines))
-        (is string= "bfoo" (nth 300 lines))
-        (is string= "Xfoo 599" (nth 600 lines)))
-      (true (tuatara.frontend.fake:fake-frame-showing
-             f "Split: typed before 600 places; 1 left as they were, the text beside them not the same"))))
+        (is string= "Xfoo" (nth 300 lines))
+        (is string= "Xfoo 599" (nth 600 lines)))))
   ;; cursors too: the one on the first line has no line end before it to delete
   (let ((tuatara.defaults::*split-sight-octets* 16)
         (tuatara-user:*cursors-limit* 1000)
@@ -1010,46 +1002,6 @@ end its lines with a carriage return and a newline."
     ;; every line joined to the one before it, the last line's end left
     (is = 1 (count #\Newline (session-text (nth-value 1 (run-keys "V g e t i DEL C-g"
                                                                      :text text :width 100 :height 10)))))))
-
-(define-modal-test (split touching-matches-refused-past-the-limit)
-  ;; matches that touch are refused past the limit as they are when every place is held: those in
-  ;; sight as the split is made, nothing held and the text left alone
-  (let ((tuatara-user:*split-limit* 3) (text "a  b  c  d  e"))
-    (true (search "Matches touch on line 1" (split-echo "% f SPC RET" text)))
-    ;; a match touching a place held is refused then too, not passed over once the verb is done
-    (true (search "Matches touch on line 1 (aa)" (split-echo "% f a RET" "aa aa aa aa")))
-    ;; the selection stands, as when every place is held: d deletes it, not every match
-    (is string= "" (split-text "% f SPC RET d" text)))
-  ;; and those out of sight by the writing in the background, which stops with nothing written
-  (let ((tuatara.defaults::*split-sight-octets* 16)
-        (tuatara-user:*split-limit* 2)
-        (text (format nil "~{foo ~d~%~}foofoo~%" (loop for i below 300 collect i))))
-    (multiple-value-bind (f editor) (run-keys-in-turns '("% f f o o RET" "i X C-g" "") :text text :width 150 :height 10)
-      (let ((lines (session-lines editor)))
-        (is string= "Xfoo 0" (first lines))
-        (is string= "foo 299" (nth 299 lines))
-        (is string= "foofoo" (nth 300 lines)))
-      (true (tuatara.frontend.fake:fake-frame-showing
-             f "Matches touch on line 301 (foofoo), and a split needs a character between places")))))
-
-(define-test (split touching-across-pieces)
-  ;; a match that starts a piece is known to touch the one ending just before it, found on the
-  ;; line before, and stops the writing
-  (let ((b (tuatara.buffer:make-buffer "touching-pieces" :text (format nil "x~%~%y~%"))))
-    (unwind-protect
-         (let* ((rope (tuatara.buffer:buffer-text b))
-                (scope (list (cons 0 (tuatara.buffer:buffer-size b))))
-                (spec (tuatara.defaults::make-matches-job
-                       :rope rope :scope scope :groups (tuatara.defaults::scope-groups rope scope)
-                       :high (tuatara.buffer:buffer-size b) :kind :delete :cancel (list nil)
-                       :matcher (tuatara.defaults::split-matcher "\\n" nil))))
-           (is equal '(1 . 2) (tuatara.defaults::match-ending-at spec 2))
-           (false (tuatara.defaults::match-ending-at spec 1))
-           (tuatara.defaults::every-match-edits spec (lambda (&rest match) (declare (ignore match)) nil)
-                                                2 (tuatara.buffer:buffer-size b) (lambda () nil))
-           (true (car (tuatara.defaults::matches-job-cancel spec)))
-           (is equal '((1 . 2) (2 . 3)) (car (tuatara.defaults::matches-job-touching spec))))
-      (tuatara.buffer:kill-buffer b))))
 
 (define-modal-test (split edge-deletion-reaching-the-place-before)
   ;; a deletion before the place typed at that reaches the place before it ends the split, as one
@@ -1091,14 +1043,14 @@ end its lines with a carriage return and a newline."
   (let ((text (format nil "foo bar~%foo baz~%foo~%"))
         (tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2))))
     (dolist (keys '("v l" "m v j" "t"))
-      (multiple-value-bind (f editor) (background-split (list (format nil "% f f o o RET ~a" keys) "") text)
+      (multiple-value-bind (f editor) (background-split (list (format nil "% f - f o o RET ~a" keys) "") text)
         (true (tuatara.frontend.fake:fake-frame-showing f "Not held: *scratch* was busy when f finished searching it")
               "~a kept" keys)
-        (false (tuatara.frontend.fake:fake-frame-showing f "Split: 3 places in the selection") "~a kept" keys)
+        (false (tuatara.frontend.fake:fake-frame-showing f "Split: 3 cursors selecting") "~a kept" keys)
         (is string= text (session-text editor))))
     ;; the selection is still there to act on
     (is string= (format nil "oo bar~%foo baz~%foo~%")
-        (session-text (nth-value 1 (background-split '("% f f o o RET v l" "d") text))))))
+        (session-text (nth-value 1 (background-split '("% f - f o o RET v l" "d") text))))))
 
 (define-modal-test (split keys-go-with-the-cursors-past-the-limit)
   ;; ending cursors past their limit takes their keys down with them: the keys after are NORMAL
@@ -1110,7 +1062,7 @@ end its lines with a carriage return and a newline."
       (false (tuatara.frontend.fake:fake-frame-showing f "Cursors past the limit move only alike"))
       (false (tuatara.command:editor-transient-map editor)))
     ;; and after c on a rectangle taller than its limit
-    (let ((tuatara-user:*rectangle-cursors-limit* 2))
+    (let ((tuatara-user:*cursors-limit* 2))
       (multiple-value-bind (f editor)
           (run-keys-in-turns '("m v j j j c Q C-g" "C-g i X C-g" "") :text text :width 150 :height 10)
         (declare (ignore f))
@@ -1128,10 +1080,10 @@ end its lines with a carriage return and a newline."
       (is string= text (session-text (nth-value 1 (run-keys "V g e t i X Y C-/" :text text :width 80 :height 10))))
       (true (typed-p (nth-value 1 (run-keys "V g e t i X Y C-/ C-g U" :text text :width 80 :height 10))))
       (multiple-value-bind (f editor)
-          (run-keys-in-turns '("% f f o o RET" "i X Y C-/") :text text :width 80 :height 10)
+          (run-keys-in-turns '("% f - f o o RET" "i X Y C-/") :text text :width 80 :height 10)
         (is string= text (session-text editor))
         (true (tuatara.frontend.fake:fake-frame-showing f "Split ended: what was typed at its places is one change")))
-      (true (typed-p (nth-value 1 (run-keys-in-turns '("% f f o o RET" "i X Y C-/ C-g U")
+      (true (typed-p (nth-value 1 (run-keys-in-turns '("% f - f o o RET" "i X Y C-/ C-g U")
                                                      :text text :width 80 :height 10)))))))
 
 (define-modal-test (split line-selected-cursors-followed-through-an-edit)
@@ -1185,43 +1137,600 @@ end its lines with a carriage return and a newline."
            (is string= (format nil "Xa~%Xb~%Xc") (session-text editor)))
       (sb-int:unencapsulate 'tuatara.defaults::newline 'failing))))
 
-(define-modal-test (split undo-stops-the-writing-out-of-sight)
-  ;; an undo straight after a verb past the limit takes the verb back whole: the job still
-  ;; writing at the places out of sight is stopped, and they are as they were
-  (let ((text (format nil "~{~a~%~}" (loop repeat 300 collect "o o o o o")))
-        (tuatara-user:*split-limit* 20)
-        (tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2))))
-    (dolist (keys '("d u" "i X C-g u"))
-      (multiple-value-bind (f editor) (run-keys-in-turns (list "% f o RET" keys "") :text text :width 150 :height 10)
-        (is string= text (session-text editor) "~a taken back whole" keys)
-        (true (tuatara.frontend.fake:fake-frame-showing f "The writing at the other matches of o is stopped")
-              "~a said" keys)))
-    ;; an edit made in between is what the undo takes back: the writing goes on
-    (is = 0 (count #\o (session-text (nth-value 1 (run-keys-in-turns '("% f o RET" "d g e i Z C-g u" "")
-                                                                      :text text :width 150 :height 10)))))))
+;;; f holds no more matches than there may be cursors
 
-(define-modal-test (split undo-stops-a-writer-ended-and-not-taken-in)
-  ;; an undo given once the writing out of sight has ended, its result not yet taken in, takes the verb back
-  ;; whole: that result is not taken in behind it. The writing is held until the undo is given, and the undo
-  ;; until the writing has ended.
-  (let ((text "one two three four")
-        (held t)
-        (ended nil))
-    (sb-int:encapsulate 'tuatara.defaults::stop-split-writer 'ended-first
-                        (lambda (stop buffer)
-                          (let ((job (second (tuatara.defaults::split-writer buffer))))
-                            (setf held nil)
-                            (when (tuatara.defaults::rewrite-p job)
-                              (setf ended (and (tuatara.runtime:wait-until
-                                                (lambda () (not (tuatara.runtime:job-running-p job))) 10)
-                                               (tuatara.runtime:job-status job)))))
-                          (funcall stop buffer)))
+(defun capped-frame (cap turns text &rest keys)
+  "The frontend and the editor after TURNS are typed on TEXT with *CURSORS-LIMIT* at CAP, each turn once the
+work in the background the one before began is done; KEYS go to RUN-KEYS-IN-TURNS."
+  (let ((tuatara-user:*cursors-limit* cap))
+    (apply #'run-keys-in-turns (append turns '("")) :text text :width 120 :height 10 keys)))
+
+(defun past-cap-words (cap &optional folds)
+  "What f says past CAP matches with something to replace in: both replacements by key and command, and the
+key that brings the pattern back; with FOLDS, that folds hide matches."
+  (format nil "More than ~:d matches: r r (replace-regexp) or r q (query-replace-regexp), then <up>, replaces them~
+~:[~;, in folds too~]"
+          cap folds))
+
+(define-modal-test (split f-past-the-cap-holds-nothing)
+  ;; one match more than there may be cursors: nothing held, the text and the selection as they were, and
+  ;; the words say where to go
+  (multiple-value-bind (f editor) (capped-frame 3 '("% f - a RET") "a a a a")
+    (true (tuatara.frontend.fake:fake-frame-showing f (past-cap-words 3)))
+    (false tuatara.defaults::*split*)
+    (is string= "a a a a" (session-text editor)))
+  (is string= "" (session-text (nth-value 1 (capped-frame 3 '("% f - a RET d") "a a a a"))))
+  ;; the first on each line counts the same
+  (true (tuatara.frontend.fake:fake-frame-showing (capped-frame 2 '("% f a RET") (format nil "a a~%a~%a"))
+                                                  (past-cap-words 2)))
+  ;; and so it is when the search went to the background
+  (let ((tuatara.defaults::*rewrite-threshold* 0))
+    (multiple-value-bind (f editor) (capped-frame 3 '("% f - a RET") "a a a a")
+      (true (tuatara.frontend.fake:fake-frame-showing f (past-cap-words 3)))
+      (is string= "a a a a" (session-text editor)))))
+
+(define-modal-test (split f-at-the-cap-holds-all)
+  ;; exactly as many matches as there may be cursors are all held, at once and from the background
+  (is string= "Xa Xa Xa Xa" (session-text (nth-value 1 (capped-frame 4 '("% f - a RET i X C-g") "a a a a"))))
+  (let ((tuatara.defaults::*rewrite-threshold* 0)
+        (tuatara.defaults::*rewrite-piece* 1))
+    (is string= (format nil "Xa Xa~%Xa Xa")
+        (session-text (nth-value 1 (capped-frame 4 '("% f - a RET" "i X C-g") (format nil "a a~%a a")))))))
+
+(define-modal-test (split f-job-stops-past-the-cap)
+  ;; a large scope with matches everywhere: the search in the background ends at the match past the cap,
+  ;; having read a small part of it
+  (let ((text (format nil "~{~a~}" (make-list 200000 :initial-element (format nil "a~%"))))
+        (pieces '())
+        (tuatara.defaults::*rewrite-threshold* 0))
+    (sb-int:encapsulate 'tuatara.defaults::run-piece 'noted
+                        (lambda (function job piece)
+                          (push (cons piece (tuatara.defaults::rewrite-piece-start piece)) pieces)
+                          (funcall function job piece)))
     (unwind-protect
-         (let ((tuatara-user:*split-limit* 2)
-               (tuatara.defaults::*rewrite-piece-hook*
-                 (lambda () (tuatara.runtime:wait-until (lambda () (not held)) 10))))
-           (is string= text
-               (session-text (nth-value 1 (run-keys-in-turns '("% f o RET d u" "") :text text :width 120 :height 10)))))
-      (setf held nil)
-      (sb-int:unencapsulate 'tuatara.defaults::stop-split-writer 'ended-first))
-    (is eq :done ended "the writing had ended, its result not taken in, as the undo came")))
+         (true (tuatara.frontend.fake:fake-frame-showing (capped-frame 3 '("% f - a RET") text)
+                                                         "More than 3 matches"))
+      (sb-int:unencapsulate 'tuatara.defaults::run-piece 'noted))
+    (let ((read (loop for (piece . start) in pieces sum (- (tuatara.defaults::rewrite-piece-done piece) start))))
+      (true (< read 40000) "~:d octets of ~:d read" read (length text)))))
+
+(define-modal-test (split f-cross-line-count-exact)
+  ;; matches that each run over a piece's end, the pieces a line each: exactly the cap are held, one more
+  ;; are not
+  (let ((text (format nil "xa~%b a~%b a~%b"))
+        (keys (list (format nil "% f - ~a RET" (key-string "a\\nb")) "i X C-g"))
+        (tuatara.defaults::*rewrite-threshold* 0)
+        (tuatara.defaults::*rewrite-piece* 1))
+    (is string= (format nil "xXa~%b Xa~%b Xa~%b") (session-text (nth-value 1 (capped-frame 3 keys text))))
+    (multiple-value-bind (f editor) (capped-frame 2 (list (first keys)) text)
+      (true (tuatara.frontend.fake:fake-frame-showing f "More than 2 matches"))
+      (is string= text (session-text editor)))))
+
+(define-modal-test (split cross-line-verdict-after-mending)
+  ;; a pattern each piece alone finds more matches of than one scan does: the count that decides is the
+  ;; one after the pieces are joined
+  (let ((text (format nil "~{~a~}" (make-list 3 :initial-element (format nil "x~%~%~%~%y~%"))))
+        (keys (list (format nil "% f - ~a RET" (key-string "\\n\\n+")) "i X C-g"))
+        (tuatara.defaults::*rewrite-threshold* 0)
+        (tuatara.defaults::*rewrite-piece* 1))
+    (is = 3 (count #\X (session-text (nth-value 1 (capped-frame 3 keys text)))))
+    (multiple-value-bind (f editor) (capped-frame 2 (list (first keys)) text)
+      (true (tuatara.frontend.fake:fake-frame-showing f "More than 2 matches"))
+      (is string= text (session-text editor)))))
+
+(define-modal-test (split refusal-names-folds)
+  ;; a fold hides a match, which f leaves out and a replacement does not: the words say so
+  (true (tuatara.frontend.fake:fake-frame-showing
+         (capped-frame 2 '("% f - b RET") (format nil "b~%a~%b~%c~%b b b~%") :folds '((3 . 5)))
+         (past-cap-words 2 t))))
+
+(define-modal-test (split f-minus-past-the-cap-keeps-cursors)
+  ;; from cursors, more matches on their lines than there may be cursors: the cursors stay as they are
+  (multiple-value-bind (f editor) (capped-frame 3 '("t t f - a RET" "i X C-g") (format nil "a a~%a a~%a a"))
+    (true (tuatara.frontend.fake:fake-frame-showing f "More than 3 matches"))
+    (false (tuatara.frontend.fake:fake-frame-showing f "r r, then up"))
+    (is string= (format nil "Xa a~%Xa a~%Xa a") (session-text editor))))
+
+(define-modal-test (split f-job-result-held-by-its-cursors)
+  ;; from cursors, a search that goes to the background: its matches are held when it ends, the cursors
+  ;; standing as they stood
+  (let ((tuatara.defaults::*rewrite-threshold* 0))
+    ;; each piece takes a moment, so that a frame is drawn while the search goes on
+    (multiple-value-bind (f editor) (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.05))))
+                                      (capped-frame 10 '("t t f - a RET" "i X C-g") (format nil "a a~%a a~%a a")))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Searching the cursors' lines for a in the background"))
+      (is string= (format nil "Xa Xa~%Xa Xa~%Xa Xa") (session-text editor)))
+    ;; cursors moved meanwhile are something made meanwhile: nothing is held over them
+    (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2))))
+      (multiple-value-bind (f editor)
+          (capped-frame 10 '("t t f - a RET l" "i X C-g") (format nil "a a~%a a~%a a"))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Not held: *scratch* was busy"))
+        (is string= (format nil "aX a~%aX a~%aX a") (session-text editor))))))
+
+(define-modal-test (split job-refusal-gives-the-selection-back)
+  ;; a search in the background lets the selection go while it runs; refused, it makes it active again
+  (let ((tuatara.defaults::*rewrite-threshold* 0)
+        (text (format nil "foo foo~%foo foo~%foo foo~%")))
+    (is string= (format nil "foo foo~%")
+        (session-text (nth-value 1 (capped-frame 3 '("V j f - f o o RET" "d") text))))
+    ;; and the pattern comes back in a replacement, which changes the selection alone
+    (is string= (format nil "X X~%X X~%foo foo~%")
+        (session-text (nth-value 1 (capped-frame 3 '("V j f - f o o RET" "r r M-p / X RET") text))))))
+
+(define-modal-test (split job-holding-nothing-gives-the-selection-back)
+  ;; a search in the background that finds nothing makes the selection it let go active again, a rectangle
+  ;; a rectangle, as a search done at once leaves them
+  (dolist (threshold (list tuatara.defaults::*rewrite-threshold* 0))
+    (let ((tuatara.defaults::*rewrite-threshold* threshold))
+      (is string= (format nil "foo foo~%")
+          (session-text (nth-value 1 (capped-frame 10 '("V j f - z RET" "d")
+                                                   (format nil "foo foo~%foo foo~%foo foo~%"))))
+          "the selection, threshold ~d" threshold)
+      (is string= (format nil "ab ~%ab ~%ab ~%")
+          (session-text (nth-value 1 (capped-frame 10 '("l l l m v j j l f - z RET" "d")
+                                                   (format nil "ab ab~%ab ab~%ab ab~%"))))
+          "the rectangle, threshold ~d" threshold))))
+
+(define-modal-test (split f-try-keeps-to-its-budget)
+  ;; on a text just under what goes to the background at once, a pattern with no match is searched for on
+  ;; the editor's thread no longer than its budget, then in the background; with cursors standing too
+  (let ((text (format nil "~{~a~}"
+                      (make-list 460000 :initial-element
+                                 (format nil "foo bar baz qux quux corge grault garply waldo fred plugh xyzzy thud~%"))))
+        (longest 0))
+    (sb-int:encapsulate 'tuatara.defaults::hold-matches 'timed
+                        (lambda (function &rest arguments)
+                          (let ((start (get-internal-real-time)))
+                            (multiple-value-prog1 (apply function arguments)
+                              (setf longest (max longest (- (get-internal-real-time) start)))))))
+    (unwind-protect
+         (dolist (keys (list (format nil "f % ~a RET" (key-string "z[qj]+k"))
+                             (format nil "f % ~a RET" (key-string "\\bzq\\w"))
+                             (format nil "t t f % ~a RET" (key-string "z[qj]+k"))))
+           (setf longest 0)
+           (true (tuatara.frontend.fake:fake-frame-showing (capped-frame 1000 (list keys) text) "Nothing matched")
+                 "~a" keys)
+           (true (< longest (* 1/10 internal-time-units-per-second))
+                 "~a held the editor for ~d ms" keys (round (* 1000 longest) internal-time-units-per-second)))
+      (sb-int:unencapsulate 'tuatara.defaults::hold-matches 'timed))))
+
+(define-modal-test (split jump-keeps-to-the-search-budget)
+  ;; on one long line with no match, the jump and the cursors' move to the next match look no longer than a
+  ;; search may on the editor's thread, say so and move nothing
+  (let ((text (format nil "~{~a~}" (make-list 250000 :initial-element "ab ab ab ")))
+        (longest 0))
+    (dolist (name '(tuatara.defaults::jump-to-match tuatara.defaults::move-cursors-to-matches))
+      (sb-int:encapsulate name 'timed
+                          (lambda (function &rest arguments)
+                            (let ((start (get-internal-real-time)))
+                              (multiple-value-prog1 (apply function arguments)
+                                (setf longest (max longest (- (get-internal-real-time) start))))))))
+    (unwind-protect
+         (dolist (cursors '(nil (0 9)))
+           (setf longest 0)
+           (multiple-value-bind (f editor)
+               (let ((keys (format nil "f ~a RET" (key-string "a+z"))))
+                 (if cursors
+                     (shared-line-session cursors keys text)
+                     (run-keys keys :text text :width 100 :height 10)))
+             (true (tuatara.frontend.fake:fake-frame-showing f "Stopped looking for a+z on this line: it took too long")
+                   "cursors ~a" cursors)
+             (is = 0 (tuatara.buffer:buffer-point (session-buffer editor)) "cursors ~a: point" cursors))
+           (true (< 0 longest (* 1/10 internal-time-units-per-second))
+                 "cursors ~a: the editor was held for ~d ms" cursors
+                 (round (* 1000 longest) internal-time-units-per-second)))
+      (dolist (name '(tuatara.defaults::jump-to-match tuatara.defaults::move-cursors-to-matches))
+        (sb-int:unencapsulate name 'timed)))))
+
+(define-modal-test (split f-finishes-with-a-key-waiting)
+  ;; a key typed ahead does not cut f short, on a small text: the jump, the cursors' move to the next match
+  ;; and the matches f - and f % hold are made before that key is read
+  (let ((searching nil)
+        (names '(tuatara.defaults::jump-to-match tuatara.defaults::move-cursors-to-matches
+                 tuatara.defaults::hold-matches)))
+    (dolist (name names)
+      (sb-int:encapsulate name 'searching
+                          (lambda (function &rest arguments)
+                            (let ((before searching))
+                              (setf searching t)
+                              (unwind-protect (apply function arguments)
+                                (setf searching before))))))
+    (sb-int:encapsulate 'tuatara.command::key-waiting-p 'waiting
+                        (lambda (function) (or searching (funcall function))))
+    (unwind-protect
+         (progn
+           (is string= "a Xb" (split-text "f b RET i X C-g" "a b"))
+           (is string= (format nil "a Xb~%a Xb") (split-text "t f b RET i X C-g" (format nil "a b~%a b")))
+           (is string= "a Xb Xb" (split-text "f - b RET i X C-g" "a b b"))
+           (is string= (format nil "a Xb Xb~%Xb") (split-text "f % b RET i X C-g" (format nil "a b b~%b"))))
+      (sb-int:unencapsulate 'tuatara.command::key-waiting-p 'waiting)
+      (dolist (name names)
+        (sb-int:unencapsulate name 'searching)))))
+
+(define-modal-test (split t-past-cursors-limit-rows-in-sight)
+  ;; as standard, a cursor on each of 2,001 lines is one more than are made: those in sight are held
+  (true (tuatara.frontend.fake:fake-frame-showing
+         (run-keys "% t" :text (format nil "~{~a~}" (make-list 2001 :initial-element (format nil "a~%")))
+                         :width 150 :height 10)
+         "Split: 2,000 cursors of 2,001, those out of sight written in the background")))
+
+(define-modal-test (split cursors-past-the-limit-found-in-one-walk)
+  ;; once the rows out of sight are written, the cursors in sight are found in the text written by one walk
+  ;; over each stretch of the job's matches, not by a walk for each cursor, so that the key after costs no more
+  ;; with rows out of sight than without
+  (let ((walks 0) (editor-thread sb-thread:*current-thread*))
+    (sb-int:encapsulate 'tuatara.defaults::rewrite-walk 'counted
+                        (lambda (function &rest arguments)
+                          (when (eq sb-thread:*current-thread* editor-thread) (incf walks))
+                          (apply function arguments)))
+    (unwind-protect
+         (let ((tuatara-user:*cursors-limit* 100))
+           (is string= (format nil "~v@{~a~%~:*~}" 400 "aZYd efgh")
+               (session-text (nth-value 1 (run-keys-in-turns '("l m v C-u 3 9 9 j l c Z Y <escape>" "h l" "")
+                                                             :text (format nil "~v@{~a~%~:*~}" 400 "abcd efgh")
+                                                             :width 100 :height 10)))))
+      (sb-int:unencapsulate 'tuatara.defaults::rewrite-walk 'counted))
+    (true (< walks 20) "~:d walks over the job's matches for 100 cursors" walks)))
+
+(define-modal-test (split line-start-typed-at-past-the-limit)
+  ;; with cursors past their limit standing at their lines' ends, typing at the lines' starts writes there,
+  ;; at the rows in sight and out of it, as it does with every cursor held
+  (flet ((typed (limit &rest turns)
+           (let ((tuatara-user:*cursors-limit* limit))
+             (session-text (nth-value 1 (run-keys-in-turns (append (cons "V C-u 3 9 9 j t" turns) '(""))
+                                                           :text (format nil "~v@{~a~%~:*~}" 400 "abcd efgh")
+                                                           :width 100 :height 10))))))
+    (dolist (limit '(20 nil))
+      (is string= (format nil "~v@{~a~%~:*~}" 400 "Yabcd efgh") (typed limit "g l" "I Y <escape>")
+          "g l, then I, limit ~a" limit)
+      (is string= (format nil "~v@{~a~%~:*~}" 400 "Yabcd efghX") (typed limit "A X <escape>" "I Y <escape>")
+          "A, then I, limit ~a" limit))))
+
+(define-modal-test (split past-limit-keys-give-the-same-text)
+  ;; the keys cursors past their limit answer give one text whether the rows are past the limit or all held
+  (flet ((typed (limit)
+           (let ((tuatara-user:*cursors-limit* limit))
+             (session-text
+              (nth-value 1 (run-keys-in-turns '("l m v C-u 1 4 9 9 j l l" "c" "Z" "Y" "<escape>" "l" "h" "i" "Q"
+                                                "<escape>" "d" "")
+                                              :text (format nil "~v@{~a~%~:*~}" 1500 "abcd efgh")
+                                              :width 150 :height 50))))))
+    (let ((held (typed 10000)))
+      (is string= (format nil "~v@{~a~%~:*~}" 1500 "aZYQefgh") held)
+      (is string= held (typed 1000)))))
+
+;;; A pattern typed comes back in another question as that question reads it
+
+(define-modal-test (split refused-pattern-comes-back-in-r-r)
+  ;; f %foo refused: r r, the pattern brought back with its prefix, then /X replaces what f counted
+  (multiple-value-bind (f editor)
+      (capped-frame 2 '("f % f o o RET" "r r M-p / X RET") (format nil "foo foo foo~%foo"))
+    (true (tuatara.frontend.fake:fake-frame-showing f (past-cap-words 2)))
+    (is string= (format nil "X X X~%X") (session-text editor))))
+
+(define-modal-test (split slash-pattern-comes-back-escaped)
+  ;; a slash in a pattern typed where it is no separator is escaped where it would be one
+  (is string= "X X" (split-text "f % a / b RET C-g r r M-p / X RET" "a/b a/b"))
+  (true (tuatara.frontend.fake:fake-frame-showing
+         (run-keys "f % a / b RET C-g r r M-p" :text "a/b a/b" :width 120 :height 10) ": %a\\/b"))
+  (is string= "X a/b" (split-text "C-s a / b RET g h r r M-p / X RET" "a/b a/b"))
+  (true (tuatara.frontend.fake:fake-frame-showing
+         (run-keys "C-s a / b RET g h r r M-p" :text "a/b a/b" :width 120 :height 10) ": a\\/b")))
+
+(define-modal-test (split plain-text-pattern-comes-back-quoted)
+  ;; a pattern typed as plain text is still that text in a question that reads a regular expression
+  (is string= "X axb" (split-text "f M-r % a . b RET C-g r r M-p / X RET" "a.b axb"))
+  (is string= "Y axb Y" (split-text "M-% a . b / Y RET ! g g r r M-p RET" "a.b axb a.b"))
+  ;; and its replacement is plain text there too
+  (is string= "& axb" (split-text "M-% a . b / & RET ! u r r M-p RET" "a.b axb")))
+
+(define-modal-test (split text-question-offers-text-only)
+  ;; a question asking for plain text is offered the patterns typed as text, as they are, and none typed as
+  ;; a regular expression, which cannot be written so
+  (flet ((brought-back (keys)
+           (let ((typed nil))
+             (setf tuatara.defaults::*pattern-history* '())
+             (run-keys (list keys
+                             (lambda ()
+                               (setf typed (tuatara.command:editor-minibuffer-text tuatara.command:*editor*)))
+                             "C-g")
+                       :text "a.b x")
+             typed)))
+    (is string= "a.b" (brought-back "f M-r % a . b RET C-g f x + RET C-g M-% M-p"))
+    (is string= "" (brought-back "f x + RET C-g M-% M-p"))))
+
+(define-modal-test (split f-as-text-reads-two-escapes)
+  ;; f switched to plain text reads \/ as a slash and \\ as a backslash, as a replacement's plain text does;
+  ;; any other backslash is itself
+  (flet ((found (pattern text)
+           (split-text (format nil "f M-r ~a RET i Q C-g" (key-string pattern)) text)))
+    (is string= "Qa/b a\\/b" (found "%a\\/b" "a/b a\\/b"))
+    (is string= "Qa\\b a\\\\b" (found "%a\\\\b" "a\\b a\\\\b"))
+    (is string= "Qa\\b a\\\\b" (found "%a\\b" "a\\b a\\\\b")))
+  ;; and what was typed there means the same brought back in M-%
+  (is string= "X a\\/b"
+      (split-text (format nil "f M-r ~a RET C-g M-% M-p / X RET !" (key-string "%a\\/b")) "a/b a\\/b")))
+
+(define-test (split plain-text-comes-back-as-it-was-meant)
+  ;; plain text kept among the patterns is written, for a question that reads pattern/replacement and for one
+  ;; that reads a prefix, so that it reads back as the same text: a slash, a backslash, a - or a % in front,
+  ;; a line break and a tab
+  (dolist (text (list "a/b" "a\\b" "a\\/b" "a\\\\b" "-x" "%y" "\\-z" (format nil "a~%b~cc" #\Tab)))
+    (let ((entry (tuatara.defaults::make-pattern-entry text nil)))
+      (loop for (asking reading) in '(((:parsed t) (:prefix nil)) ((:prefix t) (:replacing nil)))
+            do (let* ((asked (apply #'tuatara.defaults::pattern-as-asked entry :regex nil asking))
+                      (line (apply #'tuatara.defaults::parse-search-line asked nil reading)))
+                 (is string= text (tuatara.defaults::search-line-pattern line) "~s, offered as ~s" text asked)
+                 (false (tuatara.defaults::search-line-reach line) "~s, offered as ~s: a prefix" text asked)
+                 (false (tuatara.defaults::search-line-replacement line)
+                        "~s, offered as ~s: a replacement" text asked)))))
+  ;; a line break is offered as the line break, not as a backslash and a letter
+  (is string= (format nil "a~%b")
+      (tuatara.defaults::pattern-as-asked (tuatara.defaults::make-pattern-entry (format nil "a~%b") nil)
+                                          :regex nil :parsed t)))
+
+;;; Cursors that share a line
+
+(defun shared-line-session (positions keys text &key mode selections)
+  "The frontend and the editor after cursors are put at POSITIONS of TEXT, the
+real one at the first, and KEYS typed (a string, or a list as RUN-KEYS takes).
+With SELECTIONS, each cursor selects from its position to the one there, and
+the cursors are settled. MODE names the buffer's major mode. The cursors must
+stand as many as were put, or as many as SELECTIONS's :LEFT says are left."
+  (run-keys (append (list (lambda ()
+                            (let ((b (tuatara.defaults::current-buffer)))
+                              (when mode (tuatara.defaults::set-major-mode b mode))
+                              (tuatara.defaults::goto (first positions))
+                              (let ((split (tuatara.defaults::start-cursors 0)))
+                                (tuatara.defaults::add-cursors split (rest positions))
+                                (loop for place across (tuatara.defaults::split-places split)
+                                      for to in (remove :left (remove-if #'consp selections))
+                                      do (tuatara.defaults::set-cursor
+                                          b place to (tuatara.defaults::cursor-position b place) nil nil))
+                                (tuatara.defaults::settle-cursors split)
+                                (is = (or (cdr (find-if #'consp selections)) (length positions))
+                                    (length (tuatara.defaults::split-places split)))))))
+                    (if (listp keys) keys (list keys)))
+            :text text :width 100 :height 10))
+
+(defun shared-line-text (positions keys text &rest options)
+  "The text SHARED-LINE-SESSION leaves."
+  (session-text (nth-value 1 (apply #'shared-line-session positions keys text options))))
+
+(define-modal-test (split shared-line-verbs)
+  ;; a verb that reaches rightwards stops at the next cursor on the line, and one reaching leftwards at
+  ;; the one before: no cursor changes another's part
+  (multiple-value-bind (f editor) (shared-line-session '(1 4) "D" "abcdefgh")
+    (declare (ignore f))
+    (is string= "a" (session-text editor))
+    (is equal '("bcd" "efgh")
+        (tuatara.defaults::kill-parts (first (tuatara.command:editor-kill-ring editor)) 2)))
+  (is string= "agh" (shared-line-text '(1 3) "C-u 3 d" "abcdefgh"))
+  (is string= "aXeX" (shared-line-text '(1 5) "C-u 3 c X C-g" "abcdefgh"))
+  ;; the cursors a change brings together are one
+  (is string= "aXgh" (shared-line-text '(1 3) "C-u 3 c X C-g" "abcdefgh"))
+  (is string= "AB CD EF gh" (shared-line-text '(0 3) "C-u 2 M-u" "ab cd ef gh"))
+  (is string= "defgh" (shared-line-text '(2 3) "C-u - 2 d" "abcdefgh"))
+  ;; on lines of their own the cursors reach as they did
+  (is string= (format nil "a~%e") (shared-line-text '(1 6) "C-u 3 d" (format nil "abcd~%efgh"))))
+
+(define-modal-test (split shared-line-once-a-line)
+  ;; what works on whole lines is done once a line, however many cursors are on it
+  (let ((text (format nil "ab cd~%ef")))
+    (is string= (format nil "ab cd~%X~%ef~%X") (shared-line-text '(0 3 6) "o X C-g" text))
+    (is string= (format nil "X~%ab cd~%X~%ef") (shared-line-text '(0 3 6) "O X C-g" text))
+    (is string= (shared-line-text '(0 6) "C" text :mode 'tuatara.defaults::lisp-mode)
+        (shared-line-text '(0 3 6) "C" text :mode 'tuatara.defaults::lisp-mode))
+    (isnt string= text (shared-line-text '(0 3 6) "C" text :mode 'tuatara.defaults::lisp-mode))
+    (is string= (format nil "(a~% b c)") (shared-line-text '(3 5) ">" (format nil "(a~%b c)")
+                                                           :mode 'tuatara.defaults::lisp-mode))
+    (flet ((banked (keys)
+             (multiple-value-bind (f editor) (shared-line-session '(0 3 6) keys text)
+               (declare (ignore f))
+               (tuatara.defaults::banked-line-count (session-buffer editor)))))
+      (is = 2 (banked "m l"))
+      (is = 0 (banked "m l m l"))
+      (is = 0 (banked "m l m u")))
+    ;; a line's cursors come to one place and are one before the typing begins
+    (is string= (format nil "Xab cd~%Xef") (shared-line-text '(0 3 6) "I X C-g" text))
+    (is string= (format nil "ab cdX~%efX") (shared-line-text '(0 3 6) "A X C-g" text))
+    ;; = brings every cursor to one column, where a line's cursors are one
+    (is string= (format nil "aXb cd~%eXf") (shared-line-text '(1 3 6) "= i X C-g" text))))
+
+(define-modal-test (split case-change-keeps-every-cursor)
+  ;; a case change that stops at the next cursor leaves every cursor, each before the one it stopped at
+  (is string= "AX QAY QAZQ" (shared-line-text '(0 3 6) "C-u 2 M-u i Q C-g" "ax ay az")))
+
+(define-modal-test (split once-a-line-verb-lets-go-of-every-selection)
+  ;; a verb run once a line lets go of the selection of every cursor on the line, not of the first alone
+  (let ((selecting :none))
+    (shared-line-session '(3 5)
+                         (list ">" (lambda ()
+                                     (setf selecting (count-if #'tuatara.defaults::cursor-selecting-p
+                                                               (tuatara.defaults::split-places
+                                                                tuatara.defaults::*split*)))))
+                         (format nil "(a~%b c)") :mode 'tuatara.defaults::lisp-mode :selections '(4 6))
+    (is eql 0 selecting)))
+
+(define-modal-test (split ranges-give-a-line-once)
+  ;; a search or a replacement from cursors sharing lines sees each line once
+  (let ((text (format nil "a a a~%a a")))
+    (is string= (format nil "  ~% ") (shared-line-text '(0 2 6) "f - a RET d" text))
+    (is string= (format nil "XX XX XX~%XX XX") (shared-line-text '(0 2 6) "r r - a / X X RET" text))
+    (is string= (format nil "XX a a~%XX a") (shared-line-text '(0 2 6) "r r a / X X RET" text))))
+
+(define-modal-test (split meeting-selections-are-their-union)
+  ;; three selections that overlap in turn are one cursor selecting all they selected
+  (is string= "h" (shared-line-text '(0 2 4) "d" "abcdefgh" :selections '(3 5 7 (:left . 1))))
+  ;; selections with a character between them stay two
+  (is string= "cf" (shared-line-text '(0 3) "d" "abcdef" :selections '(2 5)))
+  ;; a cursor at a selection's end has met it
+  (is string= "c" (shared-line-text '(0 2) "d" "abc" :selections '(2 2 (:left . 1)))))
+
+(define-modal-test (split settle-with-nothing-to-join)
+  ;; settling cursors that share lines and do not meet makes no garbage
+  (let ((consed nil))
+    (shared-line-session '(0 2 4 6 8)
+                         (list (lambda ()
+                                 (let ((split tuatara.defaults::*split*)
+                                       (before (sb-ext:get-bytes-consed)))
+                                   (dotimes (i 1000) (tuatara.defaults::settle-cursors split))
+                                   (setf consed (- (sb-ext:get-bytes-consed) before)))))
+                         (format nil "a b c~%d e"))
+    (is = 0 consed)))
+
+(define-modal-test (split selection-across-lines-moves)
+  ;; a cursor selecting across lines grows and shrinks within the lines its selection reaches into
+  (let ((text (format nil "az~%fb~%cd")))
+    (is string= (format nil "a~%cd") (shared-line-text '(1) "l d" text :selections '(4)))
+    (is string= (format nil "afb~%cd") (shared-line-text '(1) "h d" text :selections '(4)))
+    ;; and no further than those lines
+    (is string= (format nil "a~%cd") (shared-line-text '(1) "l l l d" text :selections '(4)))))
+
+;;; The matches f holds are cursors
+
+(define-modal-test (split f-cursors-share-a-line)
+  ;; every match on a line is a cursor selecting it, and what is typed at one is typed at each
+  (is string= "Xa Xa Xa" (split-text "f - a RET i X C-g" "a a a"))
+  (is string= "aX aX aX" (split-text "f - a RET a X C-g" "a a a"))
+  (multiple-value-bind (f editor) (run-keys "f - a RET" :text "a a a" :width 100)
+    (declare (ignore editor))
+    (true (tuatara.defaults::split-p tuatara.defaults::*split*))
+    (is = 3 (length (tuatara.defaults::split-places tuatara.defaults::*split*)))
+    (true (tuatara.frontend.fake:fake-frame-showing f "Split: 3 cursors selecting")))
+  ;; the cursors' keys answer, and the cursors stay once the typing is over
+  (is string= "A b A b" (split-text "f - a RET M-u" "a b a b"))
+  (is string= "XYa b XYa b" (split-text "f - a RET i X C-g i Y C-g" "a b a b"))
+  ;; a delimiter wraps the matches, and again takes the pair off
+  (is string= "(a) (a)" (split-text "f - a RET (" "a a"))
+  (is string= "a a" (split-text "f - a RET ( (" "a a")))
+
+(define-modal-test (split cursors-that-meet-are-one)
+  ;; selections grown until they overlap are one cursor; cursors a line each stay as many
+  (is string= "Xa a a" (split-text "f - a RET g h i X C-g" "a a a"))
+  (is string= (format nil "Xab~%Xab~%Xab") (split-text "l t t g h i X C-g" (format nil "ab~%ab~%ab"))))
+
+(define-modal-test (split f-cursors-typing-is-one-undo)
+  ;; what is typed at the cursors f made is one change for undo
+  (is string= "a a a" (split-text "f - a RET i X Y C-g u" "a a a"))
+  (is string= "a a a" (split-text "f - a RET c X Y C-g u" "a a a")))
+
+;;; Replacing in a large rectangle
+
+(defun block-rows-session (turns rows &key (row "ab ab") (cap 1000))
+  "The frontend and the editor after TURNS are typed on ROWS lines of ROW, a
+rectangle over columns 3 and 4 of every line made first, one too large to
+read at once; no more than CAP cursors are made."
+  (let ((tuatara.defaults::*rewrite-threshold* 0)
+        (tuatara-user:*cursors-limit* cap)
+        (keys (format nil "l l l m v C-u ~{~a~^ ~} j l " (coerce (princ-to-string (1- rows)) 'list))))
+    (run-keys-in-turns (append (cons (format nil "~a~a" keys (first turns)) (rest turns)) '(""))
+                       :text (format nil "~v@{~a~%~:*~}" rows row) :width 100 :height 10)))
+
+(define-modal-test (split r-r-on-a-large-rectangle)
+  ;; a rectangle too large to read at once is replaced in, within its columns: the rows in sight at
+  ;; once, the others in the background
+  (flet ((rows (n row) (format nil "~v@{~a~%~:*~}" n row)))
+    (is string= (rows 300 "ab Xb")
+        (session-text (nth-value 1 (block-rows-session '("r r - a / X RET") 300))))
+    (is string= (rows 300 "aa Xa aa")
+        (session-text (nth-value 1 (block-rows-session '("r r a / X RET") 300 :row "aa aa aa"))))
+    (is string= (rows 300 "aa XX aa")
+        (session-text (nth-value 1 (block-rows-session '("r r - a / X RET") 300 :row "aa aa aa"))))
+    ;; one undo takes back what was replaced in sight and out of it
+    (is string= (rows 300 "ab ab")
+        (session-text (nth-value 1 (block-rows-session '("r r - a / X RET" "u") 300))))
+    ;; asked at each match, then all the rest at once
+    (is string= (format nil "ab Xb~%ab ab~%~a" (rows 298 "ab Xb"))
+        (session-text (nth-value 1 (block-rows-session '("r q a RET X RET y n !") 300))))))
+
+(define-modal-test (split r-q-on-a-block-reads-as-asked)
+  ;; asking at each match in a large rectangle reads its rows as it comes to them, never the block ahead
+  (let ((tuatara.defaults::*block-asking-octets* 12)
+        (editor-thread sb-thread:*current-thread*)
+        (furthest 0))
+    (sb-int:encapsulate 'tuatara.defaults::piece-matches 'noted
+                        (lambda (function &rest arguments)
+                          (when (eq sb-thread:*current-thread* editor-thread)
+                            (setf furthest (max furthest (seventh arguments))))
+                          (apply function arguments)))
+    (unwind-protect
+         (is string= (format nil "ab Xb~%ab Xb~%~v@{~a~%~:*~}" 298 "ab ab")
+             (session-text (nth-value 1 (block-rows-session '("r q a RET X RET y y q") 300))))
+      (sb-int:unencapsulate 'tuatara.defaults::piece-matches 'noted))
+    (true (< 0 furthest 60) "rows read as far as octet ~:d of 1,800" furthest)))
+
+(define-modal-test (split r-q-the-rest-joins-the-answers)
+  ;; ! with rows of a large rectangle not yet read: what the answers replaced, what is left on the rows read
+  ;; and what the job replaces are one change for undo, and the report counts them all, with the rest all
+  ;; in sight and with most of it out of sight
+  (flet ((rows (n row) (format nil "~v@{~a~%~:*~}" n row)))
+    (let ((tuatara.defaults::*block-asking-octets* 12))
+      (dolist (sight (list tuatara.defaults::*split-sight-octets* 24))
+        (let ((tuatara.defaults::*split-sight-octets* sight))
+          (multiple-value-bind (f editor) (block-rows-session '("r q a RET X RET y n !") 300)
+            (is = 299 (count #\X (session-text editor)))
+            (true (tuatara.frontend.fake:fake-frame-showing f "Replaced 299 occurrences in the block")))
+          (is string= (rows 300 "ab ab")
+              (session-text (nth-value 1 (block-rows-session '("r q a RET X RET y n !" "u") 300))))
+          (is string= (rows 300 "ab ab")
+              (session-text (nth-value 1 (block-rows-session '("r q a RET X RET !" "u") 300)))))))
+    ;; the same outside a rectangle, when more matches are left than memory may hold at once
+    (let ((tuatara.defaults::*replacement-budget* 2000))
+      (multiple-value-bind (f editor)
+          (run-keys-in-turns '("r q % a RET X RET y n !" "") :text (rows 300 "ab ab") :width 100 :height 10)
+        (is = 599 (count #\X (session-text editor)))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Replaced 599 occurrences in the buffer")))
+      (is string= (rows 300 "ab ab")
+          (session-text (nth-value 1 (run-keys-in-turns '("r q % a RET X RET y n !" "u" "")
+                                                        :text (rows 300 "ab ab") :width 100 :height 10)))))))
+
+(define-modal-test (split waiting-block-job-shades-its-columns)
+  ;; a replacement in a large rectangle that waits its turn shades what it will replace, within the block's
+  ;; columns only: every match there after -, else the first on each row
+  (let ((tuatara.defaults::*rewrite-threshold* 0)
+        (tuatara.defaults::*rewrite-piece* 40)
+        (tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.01))))
+    (loop for (pattern . wanted) in '(("- o" (3 4) (4 5) (15 16) (16 17) (27 28) (28 29))
+                                      ("o" (3 4) (15 16) (27 28)))
+          do (let ((shaded :none))
+               (multiple-value-bind (f editor)
+                   (run-keys (list* "r r % o o o / Z RET"
+                                    (format nil "g g l l l m v C-u 2 9 9 j l l r r ~a / X RET" pattern)
+                                    (lambda ()
+                                      (let ((job (car (last (tuatara.defaults::queued-in
+                                                             (tuatara.buffer:find-buffer "*scratch*"))))))
+                                        (when job
+                                          (setf shaded (funcall (tuatara.defaults::queued-job-shade job)
+                                                                (tuatara.defaults::queued-positions job) 0 36)))))
+                                    ;; the job running ends, the one waiting is started by the editor, and ends
+                                    (loop repeat 3
+                                          append (list (lambda ()
+                                                         (loop while (find-if #'tuatara.runtime:job-running-p
+                                                                              tuatara.runtime:*jobs*)
+                                                               do (sleep 0.01)))
+                                                       :tick "")))
+                             :text (format nil "~v@{~a~%~:*~}" 300 "oo oo o ooo") :width 120 :height 10)
+                 (declare (ignore f))
+                 (is equal wanted shaded "the shade of r r ~a" pattern)
+                 (true (search "X" (session-text editor)) "r r ~a replaced" pattern))))))
+
+(define-modal-test (split f-on-a-large-rectangle-names-r-r)
+  ;; f past the cap on a large rectangle names the replacement, which then takes the block
+  (multiple-value-bind (f editor) (block-rows-session '("f - a RET" "r r M-p / X RET") 300 :cap 5)
+    (true (tuatara.frontend.fake:fake-frame-showing f (past-cap-words 5)))
+    (is string= (format nil "~v@{~a~%~:*~}" 300 "ab Xb") (session-text editor))))
+
+(define-modal-test (split cursors-quit-ends-every-cursor)
+  ;; cursors-quit, on C-g, ends the cursors of t and those f made, a selection let go first
+  (tuatara.defaults::build-cursor-keymaps)
+  (is eq 'tuatara.defaults::cursors-quit
+      (tuatara.command:lookup-key tuatara.defaults::*cursor-keymap* (tuatara.frontend:parse-key-sequence "C-g")))
+  (is eq 'tuatara.defaults::cursors-quit
+      (tuatara.command:lookup-key tuatara.defaults::*virtual-cursor-keymap*
+                                  (tuatara.frontend:parse-key-sequence "C-g")))
+  (is string= (format nil "Xa~%b~%c") (split-text "t C-g i X C-g" (format nil "a~%b~%c")))
+  (is string= "Xa a a" (split-text "f - a RET C-g C-g i X C-g" "a a a"))
+  ;; the verbs of the split of matches are gone, with no other names
+  (dolist (name '("split-insert" "split-append" "split-change" "split-delete" "split-quit"))
+    (false (tuatara.command:find-command name) "~a is still a command" name)))

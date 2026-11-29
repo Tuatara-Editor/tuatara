@@ -96,7 +96,7 @@ kind of work is a type of its own, which does a piece its own way
 reads and ROPE its text; LOW and HIGH bound the scope and WORDS name it.
 MAPPER finds the changes in a piece (a match left as it is told as passed over,
 PASS-OVER), and EXPAND gives a change's octets from what MAPPER gives as its
-text and groups; ALL is true with the g flag, every match on a line changed.
+text and groups; ALL is true for every match on a line changed (- or % in front).
 COUNT-ONLY is true for work that writes nothing (the n flag, a search). PIECES
 are rewritten by the pool's workers under the job's thread. TRACKER holds the
 edits made to the buffer since BASE (DIRTY records, or :ALL), noted by
@@ -143,7 +143,7 @@ otherwise.")
 the seconds taken and the changes kept as edited meanwhile; NIL when none.")
   (mapper nil :documentation "The function of JOB that finds the changes in a piece, NIL for work that writes nothing.")
   (expand #'given-octets :documentation "The function of JOB that gives the octets of a change.")
-  (all nil :documentation "True when JOB changes every match on a line (the g flag).")
+  (all nil :documentation "True when JOB changes every match on a line, not only the first.")
   (count-only nil :documentation "True when JOB writes nothing: it only counts matches (the n flag), or finds them.")
   (joins nil
          :documentation "The undo stack of the buffer as a change made before JOB left it, which the change of JOB
@@ -171,6 +171,9 @@ NIL until worked out.")
   (regions-memo nil
                 :documentation "What REWRITE-REGIONS has worked out for JOB, NIL before: a cons of two EQUAL hash
 tables, the stretches edited meanwhile widened, by stretch, and the offsets mapped, by offset and bias.")
+  (stretches nil
+             :documentation "The replaced matches of JOB between two of its checkpoints, each walked once and kept
+for REWRITE-MAP and REWRITE-UNMAP (MATCHES-BETWEEN-CHECKPOINTS), NIL until one is asked for.")
   (checkpoint (* 256 1024) :documentation "The value of *REWRITE-CHECKPOINT* as JOB began.")
   (hook nil :documentation "The value of *REWRITE-PIECE-HOOK* as JOB began."))
 
@@ -254,24 +257,33 @@ E was passed over and left as it is: a scan goes on past it all the same."
 or the length a (LENGTH . WRITER) replacement says it writes."
   (if (consp replacement) (car replacement) (length replacement)))
 
-(define-record (piece-files (:constructor make-piece-files (directory)) (:copier nil))
+(define-record (piece-files (:constructor make-piece-files (directory &optional (held 1048576))) (:copier nil))
   "The unnamed files in DIRECTORY that the pieces of a job on disk are written
 to: one to each thread that writes a piece, opened as it first does
-\(PIECE-WRITER), WRITERS pairing each thread with its writer. A job holds as
+\(PIECE-WRITER), WRITERS pairing each thread with its writer, each holding HELD
+octets before it writes them. A job holds as
 many open files as it has workers, however many pieces it has: a file of
 gigabytes cut into pieces of a few megabytes would soon pass the thousand or
 so files a process may have open."
   (lock (sb-thread:make-mutex :name "piece files")
         :documentation "The mutex held while the writers of FILES are made or looked up.")
   (writers '() :documentation "A list pairing each thread that writes a piece with its writer.")
-  (directory nil :documentation "The directory the unnamed files of FILES are in."))
+  (directory nil :documentation "The directory the unnamed files of FILES are in.")
+  (held 1048576 :documentation "How many octets each writer of FILES holds before it writes them."))
+
+(defun octets-at-a-time (size)
+  "How many octets a job reads or holds at a time for a stretch of SIZE octets:
+a megabyte, or as many as the stretch has when that is less (4 KB at least),
+so that a small job makes no megabytes of garbage."
+  (max 4096 (min 1048576 size)))
 
 (defun piece-writer (files)
   "The writer of this thread's file among FILES', the file opened the first time."
   (let ((thread sb-thread:*current-thread*))
     (sb-thread:with-mutex ((piece-files-lock files))
       (or (cdr (assoc thread (piece-files-writers files)))
-          (let ((writer (tuatara.io:make-writer (tuatara.io:open-scratch-file (piece-files-directory files)))))
+          (let ((writer (tuatara.io:make-writer (tuatara.io:open-scratch-file (piece-files-directory files))
+                                                (piece-files-held files))))
             (push (cons thread writer) (piece-files-writers files))
             writer)))))
 
@@ -351,7 +363,8 @@ ROPE's text from BLOCK-START below BLOCK-END, when all of it is there."
   "Rewrite PIECE of JOB into an unnamed file: the text as it is, with the
 matches that count replaced; or, for a count, only count them. The text
 between matches is copied from a megabyte of it read at a time, and the
-output written a megabyte at a time."
+output written a megabyte at a time, or the piece's size when that is less
+\(OCTETS-AT-A-TIME)."
   (let* ((rope (rewrite-rope job))
          (total (tuatara.text:rope-octet-length rope))
          (start (rewrite-piece-start piece)) (end (rewrite-piece-end piece))
@@ -360,14 +373,15 @@ output written a megabyte at a time."
          (expand (rewrite-expand job))
          (cancel (rewrite-cancel job))
          (writer (start-piece job piece (not count-only)))
-         ;; the text read, a megabyte at a time
-         (window (tuatara.text:make-octets 1048576)) (window-start 0) (window-end 0)
+         ;; the text read, a megabyte at a time, or the piece when it is less
+         (window (tuatara.text:make-octets (octets-at-a-time (- end start)))) (window-start 0) (window-end 0)
          (pos start) (allowed (rewrite-piece-allowed piece)) (reach -1) (line-end -1)
+         (gate (first-on-line-gate rope allowed all))
          (interval (rewrite-checkpoint job))
          (next-checkpoint (+ start interval))
          (matches 0) (lines 0))
     (declare (type fixnum total pos allowed reach line-end next-checkpoint matches lines window-start window-end)
-             (type (simple-array (unsigned-byte 8) (*)) window))
+             (type function gate) (type (simple-array (unsigned-byte 8) (*)) window))
     (flet ((copy-to (to)
              (declare (type fixnum to))
              (loop while (< pos to)
@@ -382,7 +396,13 @@ output written a megabyte at a time."
                (lambda (s e m g)
                  (declare (type fixnum s e))
                  (setf reach (max reach e))
-                 (when (and (>= s allowed) (not (eq m :passed)))
+                 (when (and (not count-only) (>= s next-checkpoint))
+                   ;; before the match: every match after a checkpoint then starts within INTERVAL of it, so
+                   ;; that a walk from one reads no further (MATCHES-BETWEEN-CHECKPOINTS), however far apart
+                   ;; the matches are; and a walk from a checkpoint finds again an empty match starting there
+                   (piece-checkpoint piece s (+ (piece-written piece writer) (- s pos)) allowed)
+                   (setf next-checkpoint (+ s interval)))
+                 (when (and (not (eq m :passed)) (let ((next (funcall gate s e))) (and next (setf allowed next))))
                    (unless count-only
                      (copy-to s)
                      (let ((r (funcall expand m g)))
@@ -397,8 +417,7 @@ output written a megabyte at a time."
                      (setf line-end (let ((hit (and (<= window-start s) (< s window-end)
                                                     (tuatara.text:octets-line-end-position
                                                      window (- s window-start) (- window-end window-start) nil))))
-                                      (if hit (+ window-start hit) (tuatara.text:rope-line-end rope s)))))
-                   (unless all (setf allowed (next-line-start-after rope e s))))
+                                      (if hit (+ window-start hit) (tuatara.text:rope-line-end rope s))))))
                  (setf (rewrite-piece-done piece) e)
                  (when (and (not count-only) (>= e next-checkpoint))
                    ;; the chain goes on from E; what lies between POS and E is copied as it is
@@ -447,7 +466,8 @@ it stopped. The editor is woken as the count begins. However it ends, the
 files not mapped by then are closed."
   (unwind-protect
        (let ((pieces (rewrite-pieces job)))
-         (setf (rewrite-files job) (make-piece-files (rewrite-directory job)))
+         (setf (rewrite-files job) (make-piece-files (rewrite-directory job)
+                                                     (octets-at-a-time (- (rewrite-high job) (rewrite-low job)))))
          (prepare-pieces job)
          (when (and (plusp (length pieces)) (not (car (rewrite-cancel job))))
            (tuatara.runtime:run-tasks
@@ -499,51 +519,57 @@ files not mapped by then are closed."
     (max 0 (1- (tuatara.runtime:bisect (mid 0 (length pieces)) (<= (rewrite-piece-start (aref pieces mid)) base))))))
 
 (defun piece-index-at-output (job out)
-  "The index of the piece of JOB whose output holds rewritten offset OUT."
+  "The index of the piece of JOB whose output holds rewritten offset OUT, its
+start before OUT: an offset where one piece's output ends and the next's
+begins is the first's, which may end with an empty replacement there, as a
+checkpoint at an offset is not taken (CHECKPOINT-BEFORE)."
   (let ((starts (rewrite-out-starts job)))
-    (max 0 (1- (tuatara.runtime:bisect (mid 0 (length (rewrite-pieces job))) (<= (aref starts mid) out))))))
+    (max 0 (1- (tuatara.runtime:bisect (mid 0 (length (rewrite-pieces job))) (< (aref starts mid) out))))))
 
 (defun checkpoint-before (piece offset &key output)
-  "Three values from PIECE's checkpoints: the input offset, the output offset
-within the piece and the one-per-line bound of the last checkpoint at or before
-OFFSET, an input offset, or with OUTPUT true an output offset; the piece's own
-start when there is none."
+  "Four values from PIECE's checkpoints: the input offset, the output offset
+within the piece and the one-per-line bound of the last checkpoint before
+OFFSET, an input offset, or with OUTPUT true an output offset, and that
+checkpoint's index; the piece's own start and -1 when there is none. A
+checkpoint at OFFSET itself is not taken: one may lie just after an empty match
+or replacement there, which a walk from it would not see."
   (let* ((cps (rewrite-piece-checkpoints piece))
          (n (floor (length cps) 3))
          (key (if output 1 0))
-         (lo (1- (tuatara.runtime:bisect (mid 0 n) (<= (aref cps (+ key (* 3 mid))) offset)))))
+         (lo (1- (tuatara.runtime:bisect (mid 0 n) (< (aref cps (+ key (* 3 mid))) offset)))))
     (if (< lo 0)
-        (values (rewrite-piece-start piece) 0 (rewrite-piece-allowed piece))
-        (values (aref cps (* 3 lo)) (aref cps (+ 1 (* 3 lo))) (aref cps (+ 2 (* 3 lo)))))))
+        (values (rewrite-piece-start piece) 0 (rewrite-piece-allowed piece) -1)
+        (values (aref cps (* 3 lo)) (aref cps (+ 1 (* 3 lo))) (aref cps (+ 2 (* 3 lo))) lo))))
 
-(defun rewrite-walk (job index in out allowed function)
+(defun rewrite-walk (job index in out allowed function &optional below)
   "Call FUNCTION with (S E OS OE) for each match JOB replaced, in order, from
 base offset IN in piece INDEX, whose output is at rewritten offset OUT there,
 with the one-per-line bound ALLOWED, through the later pieces: S and E in the
-text read, OS and OE in the text written. Stops when FUNCTION returns true."
+text read, OS and OE in the text written. Stops when FUNCTION returns true.
+With BELOW, the job's mapper is asked only for what it finds from IN below
+that offset, in piece INDEX alone, so that the walk reads no further."
   (let ((pieces (rewrite-pieces job)) (starts (rewrite-out-starts job))
         (rope (rewrite-rope job)) (all (rewrite-all job)) (expand (rewrite-expand job)))
-    (loop for i from index below (length pieces)
+    (loop for i from index below (if below (1+ index) (length pieces))
           do (let* ((piece (aref pieces i))
                     (in (if (= i index) in (rewrite-piece-start piece)))
                     (out (if (= i index) out (aref starts i)))
-                    (allowed (if (= i index) allowed (rewrite-piece-allowed piece))))
+                    (gate (first-on-line-gate rope (if (= i index) allowed (rewrite-piece-allowed piece)) all)))
                (funcall (rewrite-mapper job)
                         (lambda (s e m g)
-                          (when (and (>= s allowed) (not (eq m :passed)))
+                          (when (and (not (eq m :passed)) (funcall gate s e))
                             (let* ((os (+ out (- s in)))
                                    (oe (+ os (replacement-length (funcall expand m g)))))
                               (when (funcall function s e os oe) (return-from rewrite-walk t))
-                              (setf in e out oe)
-                              (unless all (setf allowed (next-line-start-after rope e s)))))
+                              (setf in e out oe)))
                           nil)
-                        in (rewrite-piece-end piece) nil)))
+                        in (if below (min below (rewrite-piece-end piece)) (rewrite-piece-end piece)) nil)))
     nil))
 
 (defun rewrite-sweep (job count start-at visit)
   "Walk JOB's replaced matches once for COUNT items in the order of their
 offsets in the text read, START-AT a function giving item K's, each within
-the scope: from the checkpoint at or before the first item still open, on
+the scope: from the checkpoint before the first item still open, on
 until VISIT has closed every one. VISIT is called with (K S E OS OE IN OUT)
 for each match from S below E in the text read, OS below OE in the text
 written, IN and OUT where the last match passed over ends in either text; it
@@ -597,32 +623,93 @@ list in the same order."
                              at))))))
     (coerce mapped 'list)))
 
+(defparameter *rewrite-stretches-kept* 64
+  "How many stretches between checkpoints a job keeps the matches of
+\(MATCHES-BETWEEN-CHECKPOINTS) before it lets them all go and starts again.")
+
+(defun matches-between-checkpoints (job index offset &key output)
+  "The replaced matches of JOB from the last checkpoint of its piece INDEX
+before OFFSET (CHECKPOINT-BEFORE), an offset in the text read or with OUTPUT in the text
+written, up to the next checkpoint or the piece's end, the empty match at the
+scope's end with the last: three values, a vector
+of fixnums holding S E OS OE for each in turn, S and E in the text read and OS
+and OE in the text written, and the offsets in either text where the stretch
+begins. Each stretch is walked once (REWRITE-WALK) and kept, so that offsets
+mapped one at a time, as anchors are, cost a walk a stretch and not a walk
+each. A walk asks the job's mapper for no more than the job's checkpoint
+interval of text from the checkpoint, where every match of the stretch
+starts, or the line it is on does (WRITE-PIECE), so it costs the same
+however far apart the matches are."
+  (let ((piece (aref (rewrite-pieces job) index))
+        (piece-out (aref (rewrite-out-starts job) index)))
+    (multiple-value-bind (in local allowed lo)
+        (checkpoint-before piece (if output (- offset piece-out) offset) :output output)
+      (let* ((table (or (rewrite-stretches job)
+                        (setf (rewrite-stretches job) (make-hash-table :test 'equal :synchronized t))))
+             (key (cons index lo))
+             (out (+ piece-out local))
+             (matches (or (gethash key table)
+                          (let* ((cps (rewrite-piece-checkpoints piece))
+                                 (end (cond ((< (* 3 (1+ lo)) (length cps)) (aref cps (* 3 (1+ lo))))
+                                            ;; the last piece holds the empty match at the scope's end
+                                            ((= index (1- (length (rewrite-pieces job)))) most-positive-fixnum)
+                                            (t (rewrite-piece-end piece))))
+                                 (found (make-array 64 :element-type 'fixnum :adjustable t :fill-pointer 0)))
+                            (rewrite-walk job index in out allowed
+                                          (lambda (s e os oe)
+                                            (or (>= s end)
+                                                (progn (vector-push-extend s found) (vector-push-extend e found)
+                                                       (vector-push-extend os found) (vector-push-extend oe found)
+                                                       nil)))
+                                          (+ in (rewrite-checkpoint job)))
+                            (when (>= (hash-table-count table) *rewrite-stretches-kept*) (clrhash table))
+                            (setf (gethash key table)
+                                  (make-array (length found) :element-type 'fixnum :initial-contents found))))))
+        (values matches in out)))))
+
+(defun rewrite-offset (job offset bias written)
+  "Where OFFSET of one text of JOB is in the other: an offset in the text it
+read mapped into the text it wrote, or with WRITTEN true an offset in the
+text it wrote mapped back into the text it read. An offset inside a replaced
+match, or inside what replaced it, goes to the start of the other with BIAS
+:BEFORE and to its end with :AFTER; one where an empty replacement stands goes
+to the start of the match it replaced, at a piece's end and at the end of
+what was written too. Complexity: O(log matches) once the stretch holding
+OFFSET has been walked (MATCHES-BETWEEN-CHECKPOINTS)."
+  (let* ((low (rewrite-low job)) (delta (rewrite-delta job))
+         (high (+ (rewrite-high job) (if written delta 0)))
+         ;; where a match's start stands in its four numbers, in the text OFFSET is in and in the other
+         (here (if written 2 0)) (there (if written 0 2)))
+    (cond ((<= offset low) offset)
+          ;; the end of what was written may be where an empty replacement stands
+          ((if written (> offset high) (>= offset high)) (if written (- offset delta) (+ offset delta)))
+          (t (multiple-value-bind (matches in out)
+                 (matches-between-checkpoints
+                  job (if written (piece-index-at-output job offset) (piece-index-at job offset)) offset
+                  :output written)
+               ;; the first match that starts at or after OFFSET or holds it
+               (let* ((n (floor (length matches) 4))
+                      (k (tuatara.runtime:bisect (mid 0 n)
+                           (and (< (aref matches (+ here (* 4 mid))) offset)
+                                (<= (aref matches (+ here 1 (* 4 mid))) offset))))
+                      (m (and (< k n) (* 4 k)))
+                      ;; where the match before it ends, in the text read and in the text written
+                      (in (if (plusp k) (aref matches (- (* 4 k) 3)) in))
+                      (out (if (plusp k) (aref matches (- (* 4 k) 1)) out)))
+                 (cond ((and m (< (aref matches (+ m here)) offset))
+                        (aref matches (+ m there (if (eq bias :after) 1 0))))
+                       (written (+ in (- offset out)))
+                       (t (+ out (- offset in))))))))))
+
 (defun rewrite-map (job base &optional (bias :before))
-  "The offset in JOB's rewritten text of BASE, an offset in the text it read. An
-offset inside a replaced match goes to the start of its replacement with BIAS
-:BEFORE and to its end with :AFTER."
-  (first (rewrite-map-all job (list (cons base bias)))))
+  "The offset in JOB's rewritten text of BASE, an offset in the text it read
+\(REWRITE-OFFSET)."
+  (rewrite-offset job base bias nil))
 
 (defun rewrite-unmap (job out &optional (bias :before))
-  "The offset in the text JOB read of OUT, an offset in the text it wrote. An
-offset inside a replacement goes to the start of the match it replaced with
-BIAS :BEFORE and to its end with :AFTER."
-  (let* ((low (rewrite-low job)) (delta (rewrite-delta job)) (end (+ (rewrite-high job) delta)))
-    (cond ((<= out low) out)
-          ((>= out end) (- out delta))
-          (t (let* ((index (piece-index-at-output job out))
-                    (piece (aref (rewrite-pieces job) index))
-                    (piece-out (aref (rewrite-out-starts job) index)))
-               (multiple-value-bind (in local allowed) (checkpoint-before piece (- out piece-out) :output t)
-                 (let* ((start-out (+ piece-out local))
-                        (last-in in) (last-out start-out) (inside nil))
-                   (rewrite-walk job index in start-out allowed
-                                 (lambda (s e os oe)
-                                   (cond ((> os out) t)
-                                         ((= os out) (setf inside s) t)
-                                         ((< out oe) (setf inside (if (eq bias :after) e s)) t)
-                                         (t (setf last-in e last-out oe) nil))))
-                   (or inside (+ last-in (- out last-out))))))))))
+  "The offset in the text JOB read of OUT, an offset in the text it wrote
+\(REWRITE-OFFSET)."
+  (rewrite-offset job out bias t))
 
 (defun rewrite-widen-all (job stretches)
   "Each of STRETCHES, in the text JOB read, widened to take in whole every

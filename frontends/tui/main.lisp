@@ -340,7 +340,7 @@ manual page is made from this table too.")
            "one, because large replacements, sorts and counts are written to files"
            "in pieces."
            ""
-           "Raise it for work held in memory. With *split-limit* or *cursors-limit*"
+           "Raise it for work held in memory. With *cursors-limit*"
            "raised, a split or many cursors plan 768 bytes a place out of a quarter"
            "of the free heap: about 700,000 places at 2 GB and 5 million at 16 GB"
            "(from the code). A bigger heap costs memory only as it is used, but it"

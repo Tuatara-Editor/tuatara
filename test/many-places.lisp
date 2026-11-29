@@ -16,15 +16,10 @@ work in the background the one before began is done."
   (run-keys-in-turns (if (listp keys) keys (list keys)) :text text :width 100 :height 10))
 
 (define-modal-test (many-places one-question-past-the-limit)
-  ;; f, t and c on a rectangle ask the one question past their limits, with one setting
+  ;; t and c on a rectangle ask the one question past their limits, with one setting
   (let ((tuatara-user:*split-limit-ask* t)
-        (tuatara-user:*split-limit* 2)
         (tuatara-user:*cursors-limit* 2)
-        (tuatara.defaults::*rectangle-cursors-limit* 2)
         (lines (format nil "abc~%abc~%abc~%abc~%")))
-    (true (tuatara.frontend.fake:fake-frame-showing
-           (many-frame "% f b RET" lines)
-           "Hold all 4 matches? (y or n)"))
     (true (tuatara.frontend.fake:fake-frame-showing
            (many-frame "V j j j t" lines)
            "Hold all 4 cursors? (y or n)"))
@@ -32,13 +27,7 @@ work in the background the one before began is done."
            (many-frame "m v j j j c" lines)
            "Hold all 4 cursors? (y or n)"))
     ;; yes holds them all, no those in sight, and every one is written either way
-    (true (tuatara.frontend.fake:fake-frame-showing (many-frame "% f b RET y" lines)
-                                                    "Split: 4 places in the selection"))
-    (true (tuatara.frontend.fake:fake-frame-showing (many-frame "% f b RET n" lines)
-                                                    "Split: 2 places of 4 in the selection"))
     (dolist (answer '("y" "n"))
-      (is string= (format nil "aXc~%aXc~%aXc~%aXc~%")
-          (many-text (list (format nil "% f b RET ~a RET c X C-g" answer) "") lines) "f, ~a" answer)
       (is string= (format nil "Xabc~%Xabc~%Xabc~%Xabc~%")
           (many-text (list (format nil "V j j j t ~a i X C-g" answer) "") lines) "t, ~a" answer)
       (is string= (format nil "Xbc~%Xbc~%Xbc~%Xbc~%")
@@ -47,12 +36,10 @@ work in the background the one before began is done."
 (define-modal-test (many-places change-is-one-undo)
   ;; c empties and types at many places as one change: one u takes both back
   (let ((two (format nil "foo bar~%foo baz~%")))
-    (is string= two (many-text "% f f o o RET c X C-g u" two))
+    (is string= two (many-text "% f - f o o RET c X C-g u" two))
     (is string= two (many-text "t c X C-g u" two))
     (is string= two (many-text "t m w c X C-g u" two))
-    (is string= two (many-text "m v j l c X C-g C-g u" two))
-    (let ((tuatara-user:*split-limit* 1))
-      (is string= two (many-text '("% f f o o RET c X C-g" "u") two)))))
+    (is string= two (many-text "m v j l c X C-g C-g u" two))))
 
 (define-modal-test (many-places one-kill-of-parts)
   ;; a rectangle's kill goes in as a block by C-y and by p, and a row to each of as many cursors
@@ -87,11 +74,11 @@ work in the background the one before began is done."
   ;; a wrap key wraps, and again takes the pair off, at every kind of place
   (let ((two (format nil "ab~%ab~%")) (wrapped (format nil "(ab)~%(ab)~%")))
     (is string= (format nil "(ab)~%ab~%") (many-text "m w (" two))
-    (is string= wrapped (many-text "% f a b RET ( C-g" two))
+    (is string= wrapped (many-text "% f - a b RET ( C-g" two))
     (is string= wrapped (many-text "t m w (" two))
     (is string= wrapped (many-text "m v j l (" two))
     (is string= two (many-text "l m w (" (format nil "(ab)~%ab~%")))
-    (is string= two (many-text "% f a b RET ( C-g" wrapped))
+    (is string= two (many-text "% f - a b RET ( C-g" wrapped))
     (is string= two (many-text "l t m w (" wrapped))
     (is string= two (many-text "l m v j l (" wrapped))
     ;; a rectangle over much text unwraps in the background, decided by the rows in sight
@@ -104,7 +91,7 @@ work in the background the one before began is done."
 (define-test (many-places one-deletion)
   ;; every kind refuses a buffer that may not be written, one way, and changes nothing
   (let ((two (format nil "foo~%foo~%")))
-    (dolist (keys '("% f f o o RET d" "t d" "t m w d" "m v j l d" "m l j m l d" "y m w p" "m l y j m l p"))
+    (dolist (keys '("% f - f o o RET d" "t d" "t m w d" "m v j l d" "m l j m l d" "y m w p" "m l y j m l p"))
       (multiple-value-bind (f editor)
           (run-keys (format nil "M-x r e a d - o n l y - m o d e RET ~a" keys) :text two :width 80 :height 10)
         (is string= two (session-text editor) "~a" keys)
@@ -135,7 +122,7 @@ work in the background the one before began is done."
       (false matcher)
       (is string= "incomplete" problem)))
   (let ((text (format nil "Äpfel äpfel~%")))
-    (true (tuatara.frontend.fake:fake-frame-showing (many-frame "% f ä RET" text) "Split: 2 places"))
+    (true (tuatara.frontend.fake:fake-frame-showing (many-frame "% f - ä RET" text) "Split: 2 cursors"))
     (is string= (format nil "Xpfel Xpfel~%") (many-text "C-x h M-x r e p l a c e - r e g e x p RET % ä RET X RET" text))
     (is string= (format nil "Xpfel Xpfel~%") (many-text "r r % ä / X RET" text))))
 
@@ -156,10 +143,7 @@ work in the background the one before began is done."
       (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("l m v j y g g m v j P" "") text)
                                                       "Pasting the rectangle's 2 rows in the background")))
     ;; and how they ended, one way
-    (let ((tuatara-user:*split-limit* 1))
-      (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("% f o RET d" "") text)
-                                                      "Deleted 3 more matches of o, out of sight, in"))
-      (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("% f z RET" "") text) "Nothing matched z")))
+    (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("% f - z RET" "") text) "Nothing matched z"))
     (let ((tuatara.defaults::*rewrite-threshold* 0))
       (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("l m v j d" "") text)
                                                       "Cut the rectangle's 2 rows in")))))
@@ -185,11 +169,12 @@ work in the background the one before began is done."
   "The octets ten more looks for places come into sight make while typing at a
 split of N places all in sight, and what the last of them found."
   (let ((f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 10))
+        (tuatara-user:*cursors-limit* nil)
         (result nil))
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (tuatara.buffer:make-buffer "*scratch*" :text (tuatara.defaults::repeated-text (format nil "a~%") n))
-    (tuatara.frontend.fake:fake-queue-keys f "% f a RET i")
+    (tuatara.frontend.fake:fake-queue-keys f "% f - a RET i")
     (tuatara.frontend.fake:fake-queue-action
      f (lambda ()
          (let ((split tuatara.defaults::*split*) (typing tuatara.defaults::*split-typing*))

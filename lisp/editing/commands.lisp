@@ -1374,7 +1374,8 @@ FUNCTION one of no arguments making the same selection from point.")
 
 (define-command repeat ()
   "Run the last command again, other than repeat itself, with the prefix
-argument it had (one given to repeat is used instead) and as the key that ran
+argument it had, a count typed still a count (one given to repeat is used
+instead), and as the key that ran
 it (C-x C-- shrinks again, it does not grow); repeat again, and it runs that
 command once more, as often as you like. A command that acted on a selection
 has that selection made again first, as large, from point: the same number of
@@ -1384,14 +1385,14 @@ is a keyboard macro's work."
   (let ((entry (editor-repeatable *editor*)))
     (if (or (null entry) (eq (car entry) 'repeat))
         (message "There is no command to repeat")
-        (destructuring-bind (command argument . key) entry
+        (destructuring-bind (command given . key) entry
           (when (eq (car *repeat-selection*) entry)
-            (let ((count (editor-prefix-argument *editor*)))
-              (setf (editor-prefix-argument *editor*) nil)
+            (let ((own (prefix-given)))
+              (set-prefix *editor* nil)
               (funcall (cdr *repeat-selection*))
-              (setf (editor-prefix-argument *editor*) count)))
+              (set-prefix *editor* (car own) (cdr own))))
           (unless (prefix-argument)
-            (setf (editor-prefix-argument *editor*) argument))
+            (set-prefix *editor* (car given) (cdr given)))
           (let ((typed (editor-this-key *editor*)))
             (setf (editor-this-key *editor*) (or key typed))
             (unwind-protect (funcall (find-command command))

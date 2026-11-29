@@ -377,14 +377,23 @@ that frame's turn."
             (t (run-inside-question editor frame event)
                nil)))))
 
+(defun mouse-ignored-p (event)
+  "True when EVENT is a key of the mouse while the mouse is not to work
+\(TUATARA-USER:*MOUSE* nil): it is then dropped as it is read."
+  (and (not tuatara-user:*mouse*)
+       event
+       (eq (tuatara.frontend:event-kind event) :key)
+       (tuatara.frontend:mouse-key-p (tuatara.frontend:event-key event))))
+
 (defun keep-or-quit-event (editor event)
   "Deal with EVENT, read from the frontend while EDITOR is busy with work of
 its own: true when it is \\`C-g' (QUIT-KEY-P), which is to stop that work.
 Any other key is kept to be handled after it, as typed (EDITOR-UNREAD); a
 window resized is drawn again; a window closed or gone, files dropped, text
 pasted or words to say are dealt with after it. What happened in another
-frame waits for its turn there (TAKE-TO-ITS-FRAME): \\`C-g' there stops nothing here."
-  (case (and (take-to-its-frame editor event nil) (tuatara.frontend:event-kind event))
+frame waits for its turn there (TAKE-TO-ITS-FRAME): \\`C-g' there stops nothing here.
+A key of the mouse while it is not to work is dropped (MOUSE-IGNORED-P)."
+  (case (and (not (mouse-ignored-p event)) (take-to-its-frame editor event nil) (tuatara.frontend:event-kind event))
     (:key (or (quit-key-p (tuatara.frontend:event-key event))
               (progn (setf (editor-unread editor) (append (editor-unread editor) (list event)))
                      nil)))
@@ -427,15 +436,17 @@ frame worked in has none left. Without it, what is done in another frame runs
 there inside the question (RUN-INSIDE-QUESTION), what was left unread there
 first (RUN-OTHER-FRAMES-UNREAD). With several frames, or in an editor running
 in the background, the editor woken takes in what work in the background has
-for the others."
+for the others. A key of the mouse while it is not to work is dropped as it
+is read (MOUSE-IGNORED-P)."
   (let ((asking (editor-frame editor))
         (reading (if between-commands :between-commands :question)))
     (flet ((from-frontend (frame)
              (tuatara.runtime:note-editor-busy nil)
-             (prog1 (if timeout
-                        (tuatara.frontend:frontend-read-event-timeout (frame-frontend frame) timeout)
-                        (tuatara.frontend:frontend-read-event (frame-frontend frame)))
-               (tuatara.runtime:note-editor-busy t))))
+             (let ((event (if timeout
+                              (tuatara.frontend:frontend-read-event-timeout (frame-frontend frame) timeout)
+                              (tuatara.frontend:frontend-read-event (frame-frontend frame)))))
+               (tuatara.runtime:note-editor-busy t)
+               (if (mouse-ignored-p event) nil event))))
       (loop
         ;; the frame asking was closed by what ran inside its question: the question is given up there
         (when (and (not between-commands) (frame-deleted asking))
@@ -655,7 +666,7 @@ a refusal) stops recorded keys that are playing."
   (setf (editor-this-command editor) command
         (editor-repeat-map editor) nil)
   (unless (member command *not-repeatable*)
-    (setf (editor-repeatable editor) (list* command (editor-prefix-argument editor) (editor-this-key editor))))
+    (setf (editor-repeatable editor) (list* command (prefix-given) (editor-this-key editor))))
   (call-guarded 'fit-windows #'fit-windows editor)
   ;; the commands run and their keys, typing aside, for debug mode
   (unless (eq command (editor-self-insert-command editor))
@@ -728,19 +739,20 @@ when absorbed."
                 (not (tuatara.frontend:key-ctrl key)) (not (tuatara.frontend:key-meta key)))
            (let ((digit (digit-char-p base)))
              ;; digits after a C-u that gave 16 begin a number of their own
-             (setf (editor-prefix-argument editor)
-                   (cond ((eq arg :minus) (- digit))
-                         ((and (integerp arg) (eq (editor-collecting-prefix editor) :digits))
-                          (if (minusp arg) (- (* arg 10) digit) (+ (* arg 10) digit)))
-                         (t digit))
-                   (editor-collecting-prefix editor) :digits)
+             (set-prefix editor
+                         (cond ((eq arg :minus) (- digit))
+                               ((and (integerp arg) (eq (editor-collecting-prefix editor) :digits))
+                                (if (minusp arg) (- (* arg 10) digit) (+ (* arg 10) digit)))
+                               (t digit))
+                         t)
+             (setf (editor-collecting-prefix editor) :digits)
              (echo "\\[universal-argument] ~a-" (editor-prefix-argument editor))
              t))
           ((and (eql base #\-) (not (tuatara.frontend:key-ctrl key)) (eq arg :fresh))
-           (setf (editor-prefix-argument editor) :minus) (echo "\\[universal-argument] --") t)
+           (set-prefix editor :minus) (echo "\\[universal-argument] --") t)
           ((and (eql base #\u) (tuatara.frontend:key-ctrl key) (not (tuatara.frontend:key-meta key)))
-           (setf (editor-prefix-argument editor) (if (integerp arg) (* arg 4) 16)
-                 (editor-collecting-prefix editor) t)
+           (set-prefix editor (if (integerp arg) (* arg 4) 16))
+           (setf (editor-collecting-prefix editor) t)
            (echo "\\[universal-argument] ~a-" (editor-prefix-argument editor)) t)
           (t nil))))
 
@@ -797,15 +809,15 @@ count, and does nothing else."
             (editor-message editor) nil)
       (let ((*repeat-key-run* t))
         (run-command editor binding))
-      (setf (editor-prefix-argument editor) nil)
+      (set-prefix editor nil)
       (return-from handle-key nil)))
   (when (editor-collecting-prefix editor)
     ;; the first key that is not part of the count ends the collection; a bare
     ;; C-u means 4, a lone minus means -1
     (setf (editor-collecting-prefix editor) nil)
     (case (editor-prefix-argument editor)
-      (:fresh (setf (editor-prefix-argument editor) 4))
-      (:minus (setf (editor-prefix-argument editor) -1))))
+      (:fresh (set-prefix editor 4))
+      (:minus (set-prefix editor -1))))
   (let* ((spec (tuatara.frontend:key-spec key))
          (specs (append (editor-pending editor) (list spec)))
          (binding (or (resolve-keys editor specs key)
@@ -826,8 +838,8 @@ count, and does nothing else."
              (host-show-prefix-help tuatara.runtime:*host* editor prefix)))
           ((and (null binding) (editor-pending editor) (equal spec '(:ctrl #\g)))
            ;; C-g after a prefix key gives up the keys typed so far, and nothing else
-           (setf (editor-pending editor) '()
-                 (editor-prefix-argument editor) nil)
+           (setf (editor-pending editor) '())
+           (set-prefix editor nil)
            (message "Quit"))
           ((and (null binding) (eq (tuatara.frontend:key-base key) :up-mouse-1))
            ;; a button let go of where nothing is bound to it says nothing, leaving what its press said
@@ -842,4 +854,4 @@ count, and does nothing else."
            (let ((*this-command-keys* specs))
              (run-command editor binding))
            (unless (editor-collecting-prefix editor)
-             (setf (editor-prefix-argument editor) nil))))))
+             (set-prefix editor nil))))))

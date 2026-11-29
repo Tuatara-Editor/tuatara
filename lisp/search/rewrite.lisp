@@ -15,8 +15,8 @@
 
 (define-record (match-rewrite (:include rewrite) (:constructor %make-match-rewrite) (:copier nil))
   "A REWRITE whose MAPPER only finds matches, keeping no count of its own: a
-replacement, a count, a split's change at every match out of sight. The
-matches still to change are shaded rather than the whole stretch
+replacement or a count. The matches still to change are shaded rather than
+the whole stretch
 \(JOB-MATCH-SHADING). HIDDEN-LEFT, when not NIL, is a cons whose car counts the
 matches left alone because a fold hides them (HIDDEN-LEFT-WORDS). SHADED is
 what JOB-MATCH-SHADING told last, kept while the text shown stays the same."
@@ -128,7 +128,8 @@ in FLAGS counting them, in full, WORDS saying where."
   "True when one of SPANS, a vector of (START . END) in order, meets the
 stretch from S to E, the ends of both included."
   (let ((i (tuatara.runtime:bisect (mid 0 (length spans)) (< (cdr (aref spans mid)) s))))
-    (and (< i (length spans)) (<= (car (aref spans i)) e))))
+    (and (< i (length spans))
+         (let ((span (aref spans i))) (tuatara.text:ranges-meet-p (car span) (cdr span) s e)))))
 
 (defun mapper-after-sight (mapper lines replaced)
   "A job's mapper (REWRITE) for a text of which some matches were replaced
@@ -207,7 +208,7 @@ split's, runs or waits."
                                     start
                                     (max (if (functionp low) (funcall low start) low)
                                          (tuatara.text:rope-line-start rope start))))
-                          (gate (if all (constantly t) (first-on-line-gate rope from))))
+                          (gate (first-on-line-gate rope from all)))
                      (funcall finder
                               (lambda (a z m g)
                                 (when (and (funcall gate a z) (>= a start))
@@ -219,43 +220,55 @@ split's, runs or waits."
           (nreverse out)))
     (if (eq cut :slow) (values nil :slow) (values ranges nil))))
 
-(defun matcher-shading (rope matcher stretches all &key (low 0))
+(defun matcher-shading (rope matcher stretches all &key (low 0) block)
   "What a job at the matches of MATCHER in ROPE changes within STRETCHES, (START
 . END) of the text shown, as (START END) ranges in order (CHANGES-IN-VIEW),
 the first on each line only without ALL, looked for from no further back
 than LOW; the whole stretches when the pattern is too slow on this text to
-light the matches. Looks at the text shown only, so that it may be asked for
-each frame."
+light the matches. With BLOCK, a large rectangle's scope (BLOCK-SCOPE), the
+matches are those within its columns (BLOCK-MAPPER). Looks at the text shown
+only, so that it may be asked for each frame."
   (multiple-value-bind (ranges slow)
-      (changes-in-view rope (lambda (function from to)
-                              (stretch-matches (lambda (a z m g) (funcall function a z m g) nil)
-                                               rope matcher from to nil nil nil))
+      (changes-in-view rope
+                       (if block
+                           (let ((mapper (block-mapper rope matcher block nil)))
+                             (lambda (function from to)
+                               (funcall mapper (lambda (a z m g) (funcall function a z m g) nil) from to nil)))
+                           (lambda (function from to)
+                             (stretch-matches (lambda (a z m g) (funcall function a z m g) nil)
+                                              rope matcher from to nil nil nil)))
                        stretches all :low low)
     (if slow (loop for (start . end) in stretches collect (list start end)) ranges)))
 
-(defun matches-shade (buffer line regex flags)
+(defun matches-shade (buffer line regex flags all &optional block)
   "A SHADE (QUEUE-IF-BUSY) for LINE's replacement waiting its turn in BUFFER:
 what it will change in the text shown, as the text stands now
-\(MATCHER-SHADING); nothing for a count."
-  (let ((matcher (search-line-matcher line regex))
-        (all (every-match-flags-p flags)))
+\(MATCHER-SHADING), every match with ALL, else the first on each line, with
+BLOCK, a large rectangle's scope (BLOCK-SCOPE), those within its columns;
+nothing for a count."
+  (let ((matcher (search-line-matcher line regex (and block t))))
     (lambda (positions from to)
       (destructuring-bind (low high &rest more) positions
         (declare (ignore more))
         (let ((start (max low from)) (end (min high to)))
           (when (and (< start end) (not (counting-flags-p flags)))
-            (matcher-shading (tuatara.buffer:buffer-text buffer) matcher (list (cons start end)) all :low low)))))))
+            (matcher-shading (tuatara.buffer:buffer-text buffer) matcher (list (cons start end)) all
+                             :low low :block block)))))))
 
-(defun start-rewrite (buffer line regex low high words flags &key slow mapper joins report)
+(defun start-rewrite (buffer line regex low high words flags all &key slow mapper joins report block)
   "Start replacing, or with the n flag counting, LINE's matches between LOW and
-HIGH of BUFFER in the background (see this file's header), and say so, that
-the pattern is slow on this text first when SLOW is true; the matches a fold
+HIGH of BUFFER, every one with ALL and else the first on each line, in the
+background (see this file's header), and say so, that the pattern is slow on
+this text first when SLOW is true; the matches a fold
 hides are replaced too, the folds kept. MAPPER, when given, a function of
 what the replacement needs of each match (REWRITE-EXPANDER), gives the job's
 mapper in place of one over all the matches (REWRITE-MAPPER-FOR): those
-replaced in sight already are left as they are (MAPPER-AFTER-SIGHT); the
-job's change then joins JOINS for undo, and REPORT says how it ended (both as
-REWRITE takes them). Returns the job, or :QUEUED when another job runs or
+replaced in sight already are left as they are (MAPPER-AFTER-SIGHT). With
+JOINS true the job's change joins the newest change of BUFFER where the job
+was given, one change for undo with it, and REPORT says how it ended (as
+REWRITE takes it). With BLOCK, a large rectangle's scope (BLOCK-SCOPE)
+whose rows are the lines from LOW below HIGH, the matches are those in its
+columns (BLOCK-MAPPER). Returns the job, or :QUEUED when another job runs or
 waits in BUFFER: it then waits its turn (QUEUE-IF-BUSY), LOW and HIGH followed
 meanwhile. A replacement in a text whose lines are still being counted, a
 large file just opened or the result of a replacement before it, waits its
@@ -263,15 +276,15 @@ turn the same way until they are, the editor answering keys meanwhile."
   (when (queue-if-busy buffer (rewrite-description line words flags)
                        (list (cons low :before) (cons high :after))
                        (lambda (low high)
-                         (start-rewrite buffer line regex low high words flags
-                                        :slow slow :mapper mapper :joins joins :report report))
-                       :shade (matches-shade buffer line regex flags)
+                         (start-rewrite buffer line regex low high words flags all
+                                        :slow slow :mapper mapper :joins joins :report report :block block))
+                       :shade (matches-shade buffer line regex flags all block)
                        :counted (not (counting-flags-p flags)))
     (return-from start-rewrite :queued))
   (unless (counting-flags-p flags)
     (check-hidden-lines buffer low high)
     (tuatara.buffer:ensure-indexed buffer))
-  (let* ((matcher (search-line-matcher line regex))
+  (let* ((matcher (search-line-matcher line regex (and block t)))
          (count-only (counting-flags-p flags)))
     ;; what the replacement needs of each match: no more is copied from the text
     (multiple-value-bind (expand texts)
@@ -280,16 +293,18 @@ turn the same way until they are, the editor answering keys meanwhile."
             (rewrite-expander (search-line-replacement line) regex (matcher-fold matcher)
                               (tuatara.buffer:buffer-newline buffer)))
       (multiple-value-bind (rope low high since made)
-          (if (or count-only joins)
+          (if count-only
               (values (tuatara.buffer:buffer-text buffer) low high nil '())
               (job-begins-where-given buffer low high))
         (let* ((job (%make-match-rewrite
                      :buffer buffer :base (tuatara.buffer:buffer-version buffer) :rope rope
                      :low low :high high :words words :what (rewrite-description line words flags)
-                     :mapper (if mapper (funcall mapper texts) (rewrite-mapper-for rope matcher texts high))
-                     :joins joins :report report
+                     :mapper (cond (mapper (funcall mapper texts))
+                                   (block (block-mapper rope matcher block texts))
+                                   (t (rewrite-mapper-for rope matcher texts high)))
+                     :joins (and joins since) :report report
                      :expand expand
-                     :all (every-match-flags-p flags) :count-only count-only
+                     :all all :count-only count-only
                      :pieces (rewrite-pieces-for rope low high)
                      :checkpoint *rewrite-checkpoint* :hook *rewrite-piece-hook*
                      :directory (unless count-only (tuatara.io:buffer-scratch-directory buffer)))))

@@ -5,7 +5,7 @@
   (:use #:cl)
   (:import-from #:tuatara.runtime #:define-record #:define-setting #:define-c-function #:null-pointer #:null-pointer-p)
   (:import-from #:tuatara-user #:*tui-padding* #:*tui-pictures* #:*tui-mouse* #:*tui-colours* #:*kitty-keyboard*
-                #:*altgr-as-meta*)
+                #:*altgr-as-meta* #:*mouse*)
   (:documentation "The ncurses frontend: paints rows into the terminal and turns key presses into events.")
   (:export #:tui-frontend #:make-tui-frontend))
 
@@ -35,7 +35,8 @@ terminal.
   :values (member :auto t nil))
 
 (define-setting *tui-mouse* t
-  "Whether the mouse works in Tuatara in a terminal as in its window.
+  "Whether the mouse works in Tuatara in a terminal as in its window, while
+*MOUSE* is t; with *MOUSE* nil it never does.
 - t: the first button puts point, drags select (past the text, scrolling),
   twice selects a word and three times a line, the wheel scrolls, and a
   terminal's program in \\[terminal] gets them. Shift held selects as the
@@ -433,7 +434,7 @@ same is not sent again. NIL when the next must be sent whatever it shows.")
    (wake :initform nil :accessor tui-wake
          :documentation "The wake pipe (TUATARA.IO:MAKE-WAKE-PIPE) reading keys waits on besides the
 terminal, while started.")
-   (mouse :initform nil :accessor tui-mouse :documentation "True while the terminal reports the mouse (*TUI-MOUSE*).")
+   (mouse :initform nil :accessor tui-mouse :documentation "True while the terminal reports the mouse.")
    (clicks :initform nil :accessor tui-clicks
            :documentation "The first button's last press: (COLUMN ROW TIME COUNT), to tell a second
 and third press there.")
@@ -503,6 +504,11 @@ when ON is true, else off."
 moves while a button is held, the wheel, in SGR's form), or to stop."
   (set-terminal-modes '(1002 1006) on))
 
+(defun mouse-wanted-p ()
+  "True when the terminal is to report the mouse: *MOUSE* and *TUI-MOUSE* both
+true."
+  (and *mouse* *tui-mouse* t))
+
 (defun tell-terminal-pastes (on)
   "Ask the terminal to mark text pasted into it (ON true), so that Tuatara
 takes it in as text and never as keys (READ-PASTE), or to stop."
@@ -536,7 +542,7 @@ sends such a terminal its text in the order it is stored.")
   (divert-stderr)
   (setf *kitty-keyboard-decided* nil
         *terminal-answers* :unasked)
-  (when *tui-mouse* (tell-terminal-mouse t))
+  (when (mouse-wanted-p) (tell-terminal-mouse t))
   (tell-terminal-pastes t)
   (tell-terminal-order t)
   (setf (tui-wake f) (tuatara.io:make-wake-pipe))
@@ -618,7 +624,7 @@ the first time, or again in place of the screen before, which has ended."
   (%typeahead -1)
   (%set-escdelay 25)
   (%curs-set 1)
-  (setf (tui-mouse f) *tui-mouse*))
+  (setf (tui-mouse f) (mouse-wanted-p)))
 
 (defun kitty-keyboard (on)
   "Switch the kitty keyboard protocol on (ON true) or back off: on, keys are
@@ -761,8 +767,8 @@ text (TUI-PADDING), which is what the editor has to lay out."
     (setf *shown-cursor-shape* nil *shown-cursor-colour* nil *shown-frame* nil)
     (%clearok (tui-window f) t)
     (queue-resize f))
-  (when (and (tui-window f) (not (eq (and *tui-mouse* t) (tui-mouse f))))
-    (setf (tui-mouse f) (and *tui-mouse* t))
+  (when (and (tui-window f) (not (eq (mouse-wanted-p) (tui-mouse f))))
+    (setf (tui-mouse f) (mouse-wanted-p))
     (tell-terminal-mouse (tui-mouse f)))
   (when (tui-window f)
     (let ((sides (multiple-value-list (tuatara.frontend:padding-sides *tui-padding*))))

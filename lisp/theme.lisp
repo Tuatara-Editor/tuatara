@@ -127,6 +127,11 @@ that failed in the health report (\\[check-health])." :fg :red :bold t)
 (define-face :rimu-symlink "The names of symbolic links in a rimu list." :fg :cyan)
 (define-face :rimu-broken-symlink "Symbolic links in a rimu list that lead nowhere, and what they hold." :fg :red)
 (define-face :rimu-special "The names of named pipes, sockets and devices in a rimu list." :fg :magenta)
+(define-face :rimu-directory-local "The directory's name on the first line of a rimu list of
+a directory on this computer." :fg :green :bold t)
+(define-face :rimu-directory-remote "The directory's name on the first line of a rimu list of
+a directory on another machine (/ssh:HOST:/directory/), in the colour of
+warnings." :inherit :warning)
 (define-face :rimu-perm-write "The permission to write (w) of the group and of
 others, among the details of an entry in a rimu list." :fg :bright-black)
 (define-face :rimu-set-id "The set-user, set-group and sticky letters (s, S, t,
@@ -558,6 +563,7 @@ window paints where nothing else gives a colour."
   (:list-date :dim t) (:list-note :italic t) (:list-good :bold t) (:list-bad :reverse t)
   (:rimu-symlink :underline t) (:rimu-broken-symlink :underline t :dim t)
   (:rimu-special :italic t) (:rimu-perm-write :dim t) (:rimu-set-id :bold t) (:mode-line-sign-idle :dim t)
+  (:rimu-directory-local :bold t) (:rimu-directory-remote :bold t :underline t)
   (:line-number :dim t) (:current-line-number :bold t)
   (:vc-added :bold t) (:vc-changed :bold t) (:vc-deleted :bold t)
   (:comment :dim t :italic t) (:keyword :bold t) (:escape :bold t) (:raw-byte :reverse t :bold nil)
@@ -645,6 +651,7 @@ steel-blue mode line. From the Ao theme by the same author."
   (:list-date :fg blue) (:list-size :fg blue-cooler) (:list-note :fg text-dim) (:list-name :bold t :fg blue-warmer)
   (:list-label :fg text) (:list-good :fg added :bold t) (:list-bad :fg removed :bold t) (:font-list-line :fg blue)
   (:rimu-symlink :fg blue) (:rimu-broken-symlink :fg red) (:rimu-special :fg magenta) (:rimu-perm-write :fg text-dim)
+  (:rimu-directory-local :fg green :bold t)
   (:rimu-set-id :bold t :fg red)
   (:region :reverse nil :fg selection-text :bg selection)
   (:current-line :bg current-line) (:symbol-highlight :bg active-ground)

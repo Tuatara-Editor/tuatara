@@ -64,6 +64,11 @@ not in FOUND."
   (("src/io/programs.lisp" "the one place that starts programs: limits, environment, sessions and confinement"))
   "Programs are started in programs.lisp alone (START-PROGRAM and what is built on it).")
 
+(define-chokepoint prefix-argument-set
+  (("setf" "editor-prefix-argument"))
+  (("src/command/editor.lisp" "SET-PREFIX, which sets the argument and whether it was typed as a number together"))
+  "The prefix argument is set with SET-PREFIX alone, so that PREFIX-COUNT never tells of an argument before.")
+
 (define-chokepoint environment-read
   ((("getenv" "getenv-absolute-directory" "posix-getenv")))
   (("src/runtime/resources.lisp" "OWN-VARIABLE, the one way the editor reads a variable of its own environment"))

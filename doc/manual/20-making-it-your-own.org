@@ -886,6 +886,15 @@ middle button pastes in Tuatara and in other programs.
 
 #+table: commands forward-button backward-button push-button push-button-at-click markdown-follow-link-at-point mouse-drag-region mouse-release mouse-select-word mouse-select-line
 
+To turn the mouse off, set =*mouse*= to =nil= in your init file, or with
+~M-:~ =(setf *mouse* nil)= while Tuatara runs. Clicks, drags and the wheel
+then do nothing in the window. In a terminal Tuatara stops asking for the
+mouse, so the terminal's own selection, copying and scrolling work as in any
+other program. Setting it back to =t= turns the mouse on again at once.
+=*tui-mouse*= turns it off in a terminal alone (chapter 1).
+
+#+table: settings *mouse*
+
 *** Modes for other kinds of text
 
 Tuatara picks a mode for a file from its name and what is in it. When it

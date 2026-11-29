@@ -56,9 +56,10 @@ ask \\`y' or \\`SPC' (replace), \\`n' or \\`DEL' (skip), \\`!' (replace all
 remaining as one batch), \\`.' (replace and stop), \\`q' or \\`RET' (stop),
 the pattern and replacement shortened on the question's line; \\`C-g' gives
 up as with any question, what was replaced kept.
-REST gathers all the remaining matches for \\`!' from the start of the match
-asked at, as three values: the list, NIL or a reason it gave up (:STOPPED,
-:OVER, or :BACKGROUND when it handed them to a job of their own) and a
+REST gathers all the remaining matches for \\`!', given the start of the match
+asked at and how many were replaced by answering, as three values: the list,
+NIL or a reason it gave up (:STOPPED, :OVER, or :BACKGROUND when it handed
+them to a job of their own, which reports them with those answered) and a
 count. A match in folded text is asked at too: its fold is opened first, so
 that it is seen, the other folds left as they are; \\`!' replaces those still folded with their folds kept.
 Returns the number replaced."
@@ -100,7 +101,7 @@ Returns the number replaced."
                                  (1+ (second m))
                                  (past m (second m)))))
                   (#\!
-                   (multiple-value-bind (remaining status count) (funcall rest (first m))
+                   (multiple-value-bind (remaining status count) (funcall rest (first m) replaced)
                      (when status
                        ;; :background, the rest gone to a job of their own, which says how it ends
                        (unless (eq status :background)

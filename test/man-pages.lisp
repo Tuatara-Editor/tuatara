@@ -98,7 +98,7 @@ there is none."
 
 (defparameter *settings-with-a-choice*
   '(tuatara-user:*auto-save-idle* tuatara-user:*kill-ring-length* tuatara-user:*lsp-wait* tuatara-user:*remote-seconds*
-    tuatara-user:*split-limit* tuatara-user:*tui-colours*)
+    tuatara-user:*cursors-limit* tuatara-user:*tui-colours*)
   "Settings whose documentation says why to change them and what follows.")
 
 (defun man-pages-flat (text)

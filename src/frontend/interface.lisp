@@ -28,6 +28,25 @@ modifiers; COLUMN and ROW, the cell of the screen a mouse key happened at."
 
 (setf (documentation 'make-key 'function) "Return a KEY for BASE with the modifiers CTRL, META and SHIFT.")
 
+(defun mouse-key-p (key)
+  "True when KEY is one of the mouse's: a turn of the wheel or what one of its
+buttons did."
+  (and (member (key-base key) '(:wheel-up :wheel-down :down-mouse-1 :drag-mouse-1 :up-mouse-1 :mouse-2
+                                :double-mouse-1 :triple-mouse-1))
+       t))
+
+(define-setting tuatara-user:*mouse* t
+  "Whether the mouse works in Tuatara, in its window and in a terminal.
+Changed while Tuatara runs, it takes effect at once.
+- t: the first button puts point, drags select, twice selects a word and
+  three times a line, the second button pastes, the wheel scrolls, and a
+  terminal's program in \\[terminal] gets them; in a terminal as *TUI-MOUSE*
+  says. This is the standard.
+- nil: nothing of the mouse works: clicks, drags and the wheel do nothing in
+  the window, and in a terminal Tuatara does not ask for the mouse, which is
+  left to the terminal, its own selection, copying and scrolling."
+  :values boolean)
+
 (define-setting tuatara-user:*altgr-as-meta* t
   "Whether AltGr, the right Alt key of most European keyboards, works as
 Meta with a letter. On such a keyboard AltGr picks a third sign of a key

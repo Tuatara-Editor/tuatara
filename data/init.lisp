@@ -199,6 +199,10 @@
   ;; terminal draws them, kitty and Ghostty.
   ;; (setf *tui-pictures* nil)
 
+  ;; The mouse off: clicks, drags and the wheel do nothing in the window, and
+  ;; a terminal keeps its own selection, copying and scrolling. Not set: t.
+  ;; (setf *mouse* nil)
+
   ;; In a terminal the mouse left to it, its own selection. Not set: t: as in
   ;; the window, Shift held for the terminal's.
   ;; (setf *tui-mouse* nil)
@@ -508,18 +512,12 @@
   ;; Beside files their date, never an age such as 3 h ago. Not set: 14 days.
   ;; (setf *relative-age-limit* 0)
 
-  ;; f holds up to 200,000 matches. Not set: 100,000; nil: as many as memory has
+  ;; Up to 5,000 cursors at once: those t makes, c on an m v block puts on its
+  ;; rows, and the matches f holds. Not set: 2,000; nil: as many as memory has
   ;; room for.
-  ;; (setf *split-limit* 200000)
+  ;; (setf *cursors-limit* 5000)
 
-  ;; t makes up to 50,000 cursors. Not set: 10,000; nil: as many as memory has
-  ;; room for.
-  ;; (setf *cursors-limit* 50000)
-
-  ;; c on an m v block puts up to 50,000 cursors. Not set: 10,000.
-  ;; (setf *rectangle-cursors-limit* 50000)
-
-  ;; Past f's, t's or a block's limit, asked whether to go on all the same. Not
+  ;; Past t's or a block's limit, asked whether to go on all the same. Not
   ;; set: nil.
   ;; (setf *split-limit-ask* t)
 

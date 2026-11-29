@@ -876,7 +876,9 @@ the background, saying each as it is done; stopping one stops the rest.
 
 A list uses faces to tell its parts apart: marked entries, entries marked for
 deletion, directories, sizes, dates and the rest. Links that lead nowhere have a
-face of their own, so a broken one stands out. Chapter 20 shows how to change
-a face.
+face of their own, so a broken one stands out. The directory's name on the
+first line is green for a directory on this computer and in the colour of
+warnings for one on another machine over ssh, so that you see at once where
+you are. Chapter 20 shows how to change a face.
 
-#+table: faces :list-marked :list-marked-other :list-deletion :list-directory :list-size :list-date :list-note :list-filters :list-dim :rimu-symlink :rimu-broken-symlink :rimu-special :rimu-perm-write :rimu-set-id
+#+table: faces :rimu-directory-local :rimu-directory-remote :list-marked :list-marked-other :list-deletion :list-directory :list-size :list-date :list-note :list-filters :list-dim :rimu-symlink :rimu-broken-symlink :rimu-special :rimu-perm-write :rimu-set-id

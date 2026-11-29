@@ -317,6 +317,7 @@ terminal the font belongs to the terminal, and these commands say so.
 | =*gui-title*=                 | ="~a - Tuatara"= | The window's title. =~a= is the name of the buffer shown. |
 | =*window-colours-from-desktop*= | =nil=          | Set to =t= to take colours the theme leaves out from the desktop's style. |
 | =*tui-padding*=               | =0=              | Cells between the terminal's edge and the text, in the same forms as =*gui-padding*=. |
+| =*mouse*=                     | =t=              | Whether the mouse works at all, in the window and in a terminal. =nil= turns it off (chapter 20). |
 | =*tui-mouse*=                 | =t=              | Whether the mouse works in a terminal. =nil= leaves it to the terminal. |
 | =*tui-colours*=               | =:auto=          | How many colours to use in a terminal: =:auto=, =:24-bit=, =256=, =16=, =8= or =nil=. |
 | =*tui-pictures*=              | =:auto=          | Whether pictures show in a terminal: =:auto=, =t= or =nil=. |

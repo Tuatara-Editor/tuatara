@@ -99,6 +99,9 @@ order.")
   (collecting-prefix nil
                      :documentation "True while \\[universal-argument] collects digits for the prefix argument in FRAME:
 :DIGITS once a digit has come since the last \\[universal-argument].")
+  (prefix-digits nil
+                 :documentation "True when the prefix argument for the current command in FRAME was typed as a number,
+not given by \\[universal-argument] alone.")
   (this-key nil :documentation "The key that completed the current command's key sequence in FRAME.")
   (transient-map nil
                  :documentation "A keymap consulted before all others in FRAME while its commands keep it
@@ -244,6 +247,9 @@ as (BUFFER POSITION PARAGRAPHS), or NIL.")
 (define-frame-accessor editor-unread unread
   "Events of EDITOR's current frame read while the editor waited on work of its
 own, to be handled next, in order.")
+(define-frame-accessor editor-prefix-digits prefix-digits
+  "True when the prefix argument for the current command in EDITOR's current frame was typed as a number, not given
+by \\[universal-argument] alone.")
 (define-frame-accessor editor-collecting-prefix collecting-prefix
   "True while \\[universal-argument] collects digits for the prefix argument in EDITOR's current frame:
 :DIGITS once a digit has come since the last \\[universal-argument].")
@@ -339,6 +345,27 @@ runs.")
 \\[universal-argument] alone, 16 for it twice, the digits typed after it, -1 for a
 lone minus; NIL for none, or with no editor."
   (and *editor* (editor-prefix-argument *editor*)))
+
+(defun prefix-count ()
+  "The prefix argument given the command running now when it was typed as a
+number, as \\[universal-argument] 3 gives 3; NIL for none, or for
+\\[universal-argument] alone or twice, or a lone minus."
+  (and *editor* (editor-prefix-digits *editor*) (editor-prefix-argument *editor*)))
+
+(defun set-prefix (editor argument &optional counted)
+  "Make ARGUMENT the prefix argument of the command EDITOR runs
+\(PREFIX-ARGUMENT), NIL for none; COUNTED is true when it was typed as a number
+\(PREFIX-COUNT). Every prefix argument is set here, so that the argument and
+whether it is a count are always set together."
+  (setf (editor-prefix-argument editor) argument
+        (editor-prefix-digits editor) (and counted argument t)))
+
+(defun prefix-given ()
+  "The prefix argument given the command running now, to keep and give back
+with SET-PREFIX: (ARGUMENT . COUNTED), COUNTED true when it was typed as a
+number, or NIL for none."
+  (let ((argument (prefix-argument)))
+    (and argument (cons argument (and (prefix-count) t)))))
 
 (define-record (completion (:constructor make-completion
                                         (table &key annotate require-match history (separator #\/) (filter t)

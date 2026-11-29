@@ -409,14 +409,22 @@ after POSITION, or the end of TEXT."
 
 ;;; Ranges of octets
 
+(declaim (inline ranges-meet-p))
+(defun ranges-meet-p (start end other-start other-end)
+  "True when the stretch from START to END meets the one from OTHER-START to
+OTHER-END, the ends of both included: they overlap, they touch, or one is a
+single position within or at an end of the other."
+  (and (<= start other-end) (<= other-start end)))
+
 (defun merge-ranges (ranges &key (touching t))
   "RANGES, each (START . END), in any order, put in order of their starts, with
 those that overlap made one, and with TOUCHING (the default) those that touch
-too, one ending where the next starts. RANGES itself is left as it was."
+too, one ending where the next starts (RANGES-MEET-P). RANGES itself is left
+as it was."
   (let ((merged '()))
     (dolist (range (sort (copy-list ranges) #'< :key #'car) (nreverse merged))
       (if (and merged (if touching
-                          (<= (car range) (cdr (first merged)))
+                          (ranges-meet-p (car (first merged)) (cdr (first merged)) (car range) (cdr range))
                           (< (car range) (cdr (first merged)))))
           (setf (cdr (first merged)) (max (cdr (first merged)) (cdr range)))
           (push (cons (car range) (cdr range)) merged)))))

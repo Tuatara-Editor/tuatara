@@ -186,7 +186,7 @@ candidates show each command's keys and the first line of its documentation."
       (setf (editor-this-command *editor*) chosen)
       ;; repeat runs the command chosen again, not the asking
       (unless (member chosen *not-repeatable*)
-        (setf (editor-repeatable *editor*) (list* chosen (prefix-argument) (editor-this-key *editor*))))
+        (setf (editor-repeatable *editor*) (list* chosen (prefix-given) (editor-this-key *editor*))))
       (tuatara.runtime:debug-report :command "~(~a~) (M-x)" chosen)
       ;; a command made for another place says so, as it does from its keys
       (let ((refusal (mode-command-refusal chosen)))

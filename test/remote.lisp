@@ -1279,7 +1279,7 @@ what it sets is undone after."
      (setf tuatara-user:*gui-font* "Kiwi Mono 13" tuatara-user:*gui-padding* '(4 12)
            tuatara-user:*window-colours-from-desktop* t tuatara-user:*gui-renderer* :cairo
            tuatara-user:*tui-padding* 1 tuatara-user:*tui-mouse* nil tuatara-user:*tui-colours* 16
-           tuatara-user:*tui-pictures* nil tuatara-user:*kitty-keyboard* t)
+           tuatara-user:*tui-pictures* nil tuatara-user:*kitty-keyboard* t tuatara-user:*mouse* nil)
      (let ((read (settings-read-back)))
        (is equal "Kiwi Mono 13" (cdr (assoc 'tuatara-user:*gui-font* read)))
        (is equal '(4 12 4 12) (cdr (assoc 'tuatara-user:*gui-padding* read)))
@@ -1289,7 +1289,9 @@ what it sets is undone after."
        (is eql 16 (cdr (assoc 'tuatara-user:*tui-colours* read)))
        (is eq t (cdr (assoc 'tuatara-user:*kitty-keyboard* read)))
        (true (assoc 'tuatara-user:*tui-mouse* read))
-       (false (cdr (assoc 'tuatara-user:*tui-mouse* read))))
+       (false (cdr (assoc 'tuatara-user:*tui-mouse* read)))
+       (true (assoc 'tuatara-user:*mouse* read))
+       (false (cdr (assoc 'tuatara-user:*mouse* read))))
      ;; a value a setting may not take, or a font named with a control character, is not told: the client's stays
      (setf tuatara-user:*tui-colours* 24 tuatara-user:*gui-font* (format nil "Mono~c[2J" #\Esc))
      (let ((read (settings-read-back)))

@@ -83,8 +83,8 @@ command that failed, or T, or :QUIT after \\`C-g', when one did
         (frame (editor-frame editor))
         (outer (editor-keys-playing editor)))
     (setf (editor-repeat-map editor) nil
-          (editor-pending editor) '()
-          (editor-prefix-argument editor) nil)
+          (editor-pending editor) '())
+    (set-prefix editor nil)
     (unwind-protect
          (progn
            (setf (frame-keys-playing frame) playing)
@@ -94,8 +94,8 @@ command that failed, or T, or :QUIT after \\`C-g', when one did
       (setf (frame-keys-playing frame) outer)
       ;; keys that leave a sequence or a count begun are left at that
       (setf (editor-pending editor) '()
-            (editor-prefix-argument editor) nil
             (editor-collecting-prefix editor) nil)
+      (set-prefix editor nil)
       (merge-play-undo stacks))
     (playing-failed playing)))
 

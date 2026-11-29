@@ -249,8 +249,10 @@ count (3/12, \"\" keeping that place empty, NIL for none).
 what its CHANGED did (with HANDLER-CASE or UNWIND-PROTECT).
 KEYMAP holds the question's own keys, consulted before the minibuffer's. A
 command of it may end the question with FINISH-MINIBUFFER.
-HISTORY, a list of earlier answers, newest first, is gone back through with
-\\[minibuffer-previous-history] and forward with \\[minibuffer-next-history].
+HISTORY, a list of earlier answers, newest first, or a function of no
+arguments giving that list, called at each step so that it may follow the
+question, is gone back through with \\[minibuffer-previous-history] and
+forward with \\[minibuffer-next-history].
 COMPLETION, a COMPLETION, makes it a completing read (COMPLETING-READ).
 With FRESH, for a question that comes unasked, only keys pressed once it is
 shown count (CALL-ASKED-UNASKED): keys typed before never become part of it.
@@ -731,8 +733,8 @@ completions of that word beside it."
   "Begin a numeric prefix argument: \\[universal-argument] alone means 4,
 \\[universal-argument] \\[universal-argument] 16, digits after it give their number,
 a leading minus negates."
-  (setf (editor-collecting-prefix *editor*) t
-        (editor-prefix-argument *editor*) :fresh)
+  (setf (editor-collecting-prefix *editor*) t)
+  (set-prefix *editor* :fresh)
   (echo "\\[universal-argument]-"))
 
 (define-command minibuffer-finish (:interactive nil)
@@ -789,7 +791,8 @@ shown among the question's earlier answers (*MINIBUFFER-HISTORY*), forward
 of the newest what was typed before; say so when there is none that way."
   (let ((history *minibuffer-history*) (editor *editor*))
     (destructuring-bind (answers place typed) (or history (list '() -1 nil))
-      (let ((next (+ place step)))
+      (let ((next (+ place step))
+            (answers (if (functionp answers) (funcall answers) answers)))
         (cond ((null history) (message "This question keeps no earlier answers"))
               ((>= next (length answers)) (message "No earlier answer"))
               ((< next -1) (message "No later answer"))

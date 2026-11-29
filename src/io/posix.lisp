@@ -808,16 +808,22 @@ known), each at most 65535."
 
 ;;; Writing a file through a buffer
 
-(define-record (writer (:constructor make-writer (fd)) (:copier nil))
+(define-record (writer (:constructor make-writer
+                            (fd &optional (size 1048576)
+                             &aux (buffer (make-array size :element-type '(unsigned-byte 8)))))
+                          (:copier nil))
   "Octets written to the file open as file descriptor (FD) a megabyte at a
-time: FILL of them held in BUFFER, WRITTEN already in the file."
+time, or as many as its BUFFER was made to hold: FILL of them held in BUFFER,
+WRITTEN already in the file."
   (fd -1 :type fixnum :documentation "The open file a WRITER writes to, a descriptor.")
   (buffer (make-array 1048576 :element-type '(unsigned-byte 8)) :type tuatara.text:octets
-          :documentation "The octets of a WRITER held until they are written, a vector of a megabyte.")
+          :documentation "The octets of a WRITER held until they are written, a vector of a megabyte unless made
+smaller.")
   (fill 0 :type fixnum :documentation "How many octets of a WRITER's buffer are held.")
   (written 0 :type fixnum :documentation "How many octets of a WRITER are already in the file."))
 
-(setf (documentation 'make-writer 'function) "A writer to the open file FD.")
+(setf (documentation 'make-writer 'function) "A writer to the open file FD, holding SIZE octets, a megabyte unless
+given, before it writes them.")
 
 (defun writer-flush (writer)
   "Write what WRITER holds to its file."

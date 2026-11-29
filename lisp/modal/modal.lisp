@@ -108,7 +108,7 @@ the language's mode indents it. With a count, that many lines: the cursor on
 the first, the rest left blank below it."
   (let ((extra (1- (max 1 (prefix)))) (b (current-buffer)))
     ;; the count is the lines', not the line break's
-    (setf (editor-prefix-argument *editor*) nil)
+    (set-prefix *editor* nil)
     (drop-selection)
     (move-to-line-end)
     (newline)
@@ -125,7 +125,7 @@ the language's mode indents it (see *INDENT-NEW-LINES*). With a count, that
 many lines: the cursor on the one beside the line it came from, the rest left
 blank above it."
   (let ((extra (1- (max 1 (prefix)))) (b (current-buffer)))
-    (setf (editor-prefix-argument *editor*) nil)
+    (set-prefix *editor* nil)
     (drop-selection)
     (move-to-line-start)
     (let ((*indent-new-lines* nil)) (newline))

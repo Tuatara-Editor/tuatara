@@ -260,25 +260,6 @@ FACE)) in a job's face, as (ROW START END FACE)."
         (true (every (lambda (span) (<= (- (third span) (second span)) 2)) spans))
         (false (job-spans (car (first (tuatara.frontend.fake::fake-face-history f)))))))))
 
-(define-modal-test (rewrite split-job-shading)
-  ;; a split past its limit, its matches out of sight deleted in the background, shades only
-  ;; the matches it has still to delete, never the lines between them
-  (let ((tuatara-user:*split-limit* 2)
-        (tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.3)))
-        (text (format nil "~{x~2,'0d,y,a~%~}" (loop for i below 60 collect i))))
-    (with-background ()
-      (multiple-value-bind (f editor) (run-keys-in-turns (list "f % a RET" "d" "") :text text :width 60 :height 16)
-        (let ((spans (painted-job-spans f)))
-          (true (find :job-queued spans :key #'fourth))
-          (true (every (lambda (span) (<= (- (third span) (second span)) 1)) spans)))
-        (false (search "a" (session-text editor))))))
-  ;; and the same while it waits its turn behind another job
-  (let* ((b (tuatara.buffer:make-buffer "*split-shade-test*" :text (format nil "x0,y,a~%x1,y,a~%")))
-         (shade (tuatara.defaults::scope-shade b '((0 . 14))
-                                               :matcher (tuatara.defaults::split-matcher "a" nil))))
-    (unwind-protect (is equal '((5 6) (12 13)) (funcall shade '(0 14) 0 14))
-      (tuatara.buffer:kill-buffer b))))
-
 (define-modal-test (rewrite undo-stands-where-begun)
   ;; a job's change stands in the undo history where it began: an edit made while it ran is
   ;; undone first, then the whole replacement, the part made in sight with it
@@ -644,8 +625,8 @@ FACE)) in a job's face, as (ROW START END FACE)."
   ;; changes nothing, says how many, and counts in a read-only buffer and a file opened safely; the text
   ;; reaches well past what is in sight, where a replacement would change the lines shown first
   (let ((text (format nil "~{foo ~d~%~}" (loop for i below 20000 collect i))))
-    (dolist (keys (list (format nil "M-x ~a RET ~a RET" (key-string "query-replace") (key-string "%o/0/gn"))
-                        (format nil "M-x ~a RET ~a RET" (key-string "query-replace") (key-string "%o/0/n"))))
+    (dolist (keys (list (format nil "M-x ~a RET ~a RET" (key-string "query-replace") (key-string "o/0/n"))
+                        (format nil "M-x ~a RET ~a RET" (key-string "query-replace") (key-string "o/0/In"))))
       (dolist (threshold (list 0 tuatara.defaults::*rewrite-threshold*))
         (dolist (locked '(nil :read-only :safe))
           (multiple-value-bind (frame editor)
@@ -663,3 +644,101 @@ FACE)) in a job's face, as (ROW START END FACE)."
                   "~a over ~d octets, ~a: the count said" keys threshold locked)
             (false (tuatara.frontend.fake:fake-frame-showing frame "Replaced")
                    "~a over ~d octets, ~a: nothing replaced" keys threshold locked)))))))
+
+(define-test (rewrite offsets-mapped-one-at-a-time-as-walked)
+  ;; an offset mapped alone into a job's result and back gives what a walk over all its matches gives, for every
+  ;; offset, before and after, with pieces and checkpoints a few octets apart, longer and shorter replacements
+  ;; and empty matches, one at the end of a text with no last newline too, and an empty replacement at a
+  ;; piece's end
+  (dolist (text (list (format nil "aa ba~%~%xaaa b~%a~%baab aa~%ab~%") (format nil "aa ba~%~%xaaa b~%a~%baab aa~%ab")
+                      (format nil "a xb~%baaa ~%aab")))
+    (dolist (case '(("a" "XY") ("aa" "") ("\\b" "-") ("b|a$" "QQQ") ("$" "XYZ") ("\\n" "")))
+      (with-test-buffer (b "*mapped*" :text text)
+        (let* ((tuatara.defaults::*rewrite-piece* 7)
+               (rope (tuatara.buffer:buffer-text b))
+               (size (tuatara.text:rope-octet-length rope))
+               (matcher (tuatara.defaults::make-pattern-matcher (first case) :regex t))
+               (job (tuatara.defaults::%make-match-rewrite
+                     :buffer b :base (tuatara.buffer:buffer-version b) :rope rope :low 0 :high size
+                     :words "" :what "" :all t
+                     :mapper (tuatara.defaults::rewrite-mapper-for rope matcher t size)
+                     :expand (tuatara.defaults::rewrite-expander (second case) t nil)
+                     :pieces (tuatara.defaults::rewrite-pieces-for rope 0 size)
+                     :checkpoint 5 :directory (uiop:ensure-directory-pathname tuatara-user:*cache-directory*)))
+               (matches '()))
+          (tuatara.defaults::rewrite-run job)
+          (tuatara.defaults::rewrite-walk job 0 0 0 0 (lambda (s e os oe) (push (list s e os oe) matches) nil))
+          (setf matches (nreverse matches))
+          (true (rest matches) "~s found" (first case))
+          (flet ((unmapped (out bias)
+                   ;; as one walk over every replacement finds it
+                   (let ((in 0) (from 0))
+                     (loop for (s e os oe) in matches
+                           do (cond ((> os out) (return))
+                                    ((= os out) (return-from unmapped s))
+                                    ((< out oe) (return-from unmapped (if (eq bias :after) e s)))
+                                    (t (setf in e from oe))))
+                     (+ in (- out from)))))
+            (dolist (bias '(:before :after))
+              (is equal (tuatara.defaults::rewrite-map-all job (loop for base from 0 to size collect (cons base bias)))
+                  (loop for base from 0 to size collect (tuatara.defaults::rewrite-map job base bias))
+                  "~s mapped, ~(~a~)" (first case) bias)
+              (let ((written (+ size (tuatara.defaults::rewrite-delta job))))
+                (is equal (loop for out from 0 to written collect (unmapped out bias))
+                    (loop for out from 0 to written collect (tuatara.defaults::rewrite-unmap job out bias))
+                    "~s unmapped, ~(~a~)" (first case) bias)))))))))
+
+(define-test (rewrite offset-mapped-reads-a-checkpoint-interval)
+  ;; where a job's matches are far apart, an offset is mapped through its result and back by reading no more
+  ;; of the text than a checkpoint's interval, not on to the next match or the piece's end
+  (let ((text (format nil "zq~%~v@{~a~%~:*~}zq" 30000 "abcd efgh")))
+    (with-test-buffer (b "*far-apart*" :text text)
+      (let* ((rope (tuatara.buffer:buffer-text b))
+             (size (tuatara.text:rope-octet-length rope))
+             (matcher (tuatara.defaults::make-pattern-matcher "zq" :regex t))
+             (mapper (tuatara.defaults::rewrite-mapper-for rope matcher t size))
+             (asked 0)
+             (job (tuatara.defaults::%make-match-rewrite
+                   :buffer b :base (tuatara.buffer:buffer-version b) :rope rope :low 0 :high size
+                   :words "" :what "" :all t
+                   :mapper (lambda (function from to halt)
+                             (setf asked (max asked (- to from)))
+                             (funcall mapper function from to halt))
+                   :expand (tuatara.defaults::rewrite-expander "QQQQ" t nil)
+                   :pieces (tuatara.defaults::rewrite-pieces-for rope 0 size)
+                   :checkpoint 1000 :directory (uiop:ensure-directory-pathname tuatara-user:*cache-directory*)))
+             (middle (floor size 2)))
+        (tuatara.defaults::rewrite-run job)
+        (setf asked 0)
+        (is = (+ middle 2) (tuatara.defaults::rewrite-map job middle))
+        (is = middle (tuatara.defaults::rewrite-unmap job (+ middle 2)))
+        ;; up to the match at the end, and inside it
+        (is = size (tuatara.defaults::rewrite-map job (- size 2)))
+        (is = (+ size 4) (tuatara.defaults::rewrite-map job (- size 1) :after))
+        (is = (- size 2) (tuatara.defaults::rewrite-unmap job (+ size 1)))
+        (true (<= 1 asked 1000) "the mapper was asked for ~:d octets of ~:d at once" asked size)))))
+
+(define-test (rewrite small-job-holds-no-megabytes)
+  ;; a job over a few kilobytes reads and writes through buffers of its own size: it does not make a megabyte
+  ;; for the text it reads and another for what it writes
+  (let ((text (format nil "~v@{~a~%~:*~}" 500 "foo bar baz"))
+        (least nil))
+    (with-test-buffer (b "*small*" :text text)
+      (let* ((rope (tuatara.buffer:buffer-text b))
+             (size (tuatara.text:rope-octet-length rope))
+             (matcher (tuatara.defaults::make-pattern-matcher "foo" :regex t)))
+        ;; other threads' garbage is counted too: the least of three runs
+        (dotimes (i 3)
+          (let ((job (tuatara.defaults::%make-match-rewrite
+                      :buffer b :base (tuatara.buffer:buffer-version b) :rope rope :low 0 :high size
+                      :words "" :what "" :all t
+                      :mapper (tuatara.defaults::rewrite-mapper-for rope matcher t size)
+                      :expand (tuatara.defaults::rewrite-expander "X" t nil)
+                      :pieces (tuatara.defaults::rewrite-pieces-for rope 0 size)
+                      :directory (uiop:ensure-directory-pathname tuatara-user:*cache-directory*)))
+                (before (tuatara.bench::bytes-consed)))
+            (tuatara.defaults::rewrite-run job)
+            (let ((made (- (tuatara.bench::bytes-consed) before)))
+              (setf least (if least (min least made) made))
+              (when (= i 0) (is = 500 (tuatara.defaults::rewrite-totals job))))))
+        (true (< least 1000000) "~:d octets made by a job over ~:d" least size)))))

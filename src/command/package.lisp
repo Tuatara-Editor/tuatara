@@ -37,7 +37,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:away-from-editor-p #:wake-editor #:later #:later-p #:take-answer
            #:editor-frontend #:editor-window #:editor-global-keymap #:editor-state-keymap #:editor-minibuffer-keymap
            #:editor-message #:editor-kill-ring #:editor-running #:editor-last-command #:editor-this-command
-           #:editor-prefix-argument #:prefix-argument #:editor-mode-line-function #:editor-cursor-shape-function
+           #:editor-prefix-argument #:prefix-argument #:prefix-count #:set-prefix #:prefix-given
+           #:editor-mode-line-function #:editor-cursor-shape-function
            #:editor-post-command-functions #:buffer-directory #:editor-minibuffer-active #:editor-pending
            #:editor-this-key #:editor-self-insert-command #:minibuffer-insert #:replace-minibuffer-text
            #:mark-minibuffer-deletion #:delete-marked-minibuffer-text #:drop-offered-text

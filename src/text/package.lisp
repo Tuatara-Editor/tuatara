@@ -19,7 +19,7 @@ batches, versions and anchors.")
    #:command-words #:shell-quoted #:software-version-numbers #:software-version-at-least-p #:search-count #:spaces
    #:octets-words
    #:utf-16-text #:octets-text #:make-octet-counter #:fold-content-line #:content-text-escaped #:content-parameter-text
-   #:parse-decimal #:whole-number #:split-words #:number-formatter #:merge-ranges
+   #:parse-decimal #:whole-number #:split-words #:number-formatter #:merge-ranges #:ranges-meet-p
    #:*blank-characters* #:blank-char-p #:lowercase-hex-p #:+fnv-offset+ #:+fnv-prime+ #:octets-hash #:rope-hash #:string-hash #:nul-fields
    ;; JSON
    #:json-read #:json-path-bounds #:json-write #:json-object #:json-get #:json-integer #:json-text #:json-items

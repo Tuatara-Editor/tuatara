@@ -54,13 +54,13 @@ filters hide them (TUATARA.DISPLAY:HIDE-RANGES)."
     (is = 20 (session-point editor))
     (false (session-region editor))
     (is equal '(1 . 8) (tuatara.frontend.fake:fake-cursor f)))
-  ;; a click only moves about: a split waiting for its verb stays, as it
-  ;; does for the keys that move; a drag, which selects, ends it
-  (is string= "Xfoo bar Xfoo"
-      (session-text (nth-value 1 (run-events '("f f o o RET" (:down-mouse-1 4 0) "i X C-g") :text "foo bar foo"))))
-  (true (tuatara.frontend.fake:fake-frame-showing
-         (run-events '("f f o o RET" (:down-mouse-1 4 0) (:drag-mouse-1 6 0)) :text "foo bar foo")
-         "Split ended: 2 places left alone"))
+  ;; a click or a drag lets go of the cursors, f's as t's: one cursor is
+  ;; left, where the mouse went down or, after a drag, where it went up
+  (is string= "foo Xbar foo"
+      (session-text (nth-value 1 (run-events '("f - f o o RET" (:down-mouse-1 4 0) "i X C-g") :text "foo bar foo"))))
+  (is string= "foo baXr foo"
+      (session-text (nth-value 1 (run-events '("f - f o o RET" (:down-mouse-1 4 0) (:drag-mouse-1 6 0) "i X C-g")
+                                             :text "foo bar foo"))))
   ;; in INSERT state too, which it stays in
   (multiple-value-bind (f editor) (run-events '("i" (:down-mouse-1 2 0) "x"))
     (declare (ignore f))
@@ -200,7 +200,7 @@ filters hide them (TUATARA.DISPLAY:HIDE-RANGES)."
     (is = 21 (tuatara.display:window-start (second windows))))
   ;; a split stays while the wheel turns
   (is string= "Xfoo bar Xfoo"
-      (session-text (nth-value 1 (run-events '("f f o o RET" (:wheel-down 0 0) "i X C-g") :text "foo bar foo"))))
+      (session-text (nth-value 1 (run-events '("f - f o o RET" (:wheel-down 0 0) "i X C-g") :text "foo bar foo"))))
   ;; without a cell, the selected window; up goes back
   (is = 0 (tuatara.display:window-start
            (tuatara.command:editor-window (nth-value 1
@@ -208,6 +208,23 @@ filters hide them (TUATARA.DISPLAY:HIDE-RANGES)."
                                                                  :text *twenty-lines*)))))
   (is = 21 (tuatara.display:window-start
             (tuatara.command:editor-window (nth-value 1 (run-events '("<wheel-down>") :text *twenty-lines*))))))
+
+(define-modal-test (mouse switched-off)
+  ;; with *mouse* nil a click, a drag and a turn of the wheel do nothing, typed or from the
+  ;; mouse, and the keys after them work as before
+  (let ((tuatara-user:*mouse* nil))
+    (is = 0 (mouse-point '(:down-mouse-1 6 0)))
+    (is = 0 (mouse-point "C-<down-mouse-1>"))
+    (false (session-region (nth-value 1 (run-events '((:down-mouse-1 2 0) (:drag-mouse-1 5 1))))))
+    (is = 0 (tuatara.display:window-start
+             (tuatara.command:editor-window (nth-value 1 (run-events '((:wheel-down 0 0) "<wheel-down>")
+                                                                     :text *twenty-lines*)))))
+    (is string= (format nil "Xhello world~%second line~%")
+        (session-text (nth-value 1 (run-events '((:down-mouse-1 6 0) (:mouse-2 3 1) (:double-mouse-1 6 0) "i X"))))))
+  ;; on, the same keys work
+  (is = 6 (mouse-point '(:down-mouse-1 6 0)))
+  (is = 21 (tuatara.display:window-start
+            (tuatara.command:editor-window (nth-value 1 (run-events '((:wheel-down 0 0)) :text *twenty-lines*))))))
 
 (define-modal-test (mouse not-repeated)
   ;; . repeats the command before the click
