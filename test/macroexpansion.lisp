@@ -153,6 +153,19 @@ in *Macro expansion*; with C-u the expansion goes in after the call.")
            (is eq nil (tuatara.defaults::bracket-form-bounds rope (search "(open" text))))
       (tuatara.buffer:kill-buffer b))))
 
+(define-test (macroexpansion form-at-a-bracket-read-alone)
+  ;; the bounds of a short form at the head of a long text are found reading the form, not copying and listing
+  ;; every expression of the megabytes after it
+  (with-test-buffer (b "*bracket-form*" :text (format nil "(a)~%~{~a~}" (make-list 200000 :initial-element
+                                                                                   (format nil "(b c)~%"))))
+    (let ((rope (tuatara.buffer:buffer-text b)))
+      (tuatara.defaults::bracket-form-bounds rope 0)
+      (multiple-value-bind (bounds seconds bytes)
+          (tuatara.bench::measuring (multiple-value-list (tuatara.defaults::bracket-form-bounds rope 0)))
+        (declare (ignore seconds))
+        (is equal '(0 3) bounds)
+        (true (< bytes 200000) "~:d bytes made" bytes)))))
+
 (define-test (macroexpansion refused-where-opened-safely)
   ;; expanding runs the editor's macros on the text, so a file opened safely is never expanded
   (with-test-directory (dir)
@@ -166,3 +179,81 @@ in *Macro expansion*; with C-u the expansion goes in after the call.")
           (true (tuatara.frontend.fake:fake-frame-showing f "is opened safely: nothing was evaluated"))
           (false (expansion-shown)))
         (kill-buffers-visiting dir)))))
+
+(define-modal-test (macroexpansion nothing-in-the-text-runs)
+  ;; the expander runs compiler-let's value forms as it walks, alone or nested; the reader makes structures,
+  ;; arrays and pathnames: all refused, and reading makes no name in the buffer's package
+  (let ((marker (format nil "~amacroexpand-~d" (namestring *test-state-directory*) (random 1000000)))
+        (package (find-package :tuatara-user)))
+    (flet ((refusal (text) (nth-value 1 (tuatara.defaults::read-expansion-call text package)))
+           (writing () (format nil "(with-open-file (s ~s :direction :output) 1)" marker)))
+      (is string= "it names compiler-let, which the expander itself runs"
+          (refusal (format nil "(sb-cltl2:compiler-let ((x ~a)) x)" (writing))))
+      (is string= "it names compiler-let, which the expander itself runs"
+          (refusal (format nil "(let () (sb-cltl2:compiler-let ((x ~a)) 1))" (writing))))
+      (is string= "it names walk-form, which the expander itself runs" (refusal "(when a (sb-walker:walk-form b))"))
+      (is string= "it names truly-the, a special operator of SBCL's own" (refusal "(when a (sb-ext:truly-the fixnum b))"))
+      (is string= "#S in it would make a structure as it is read" (refusal "(when a #S(sb-impl::fd-stream))"))
+      (is string= "#S in it would make a structure as it is read" (refusal "(when a #s(sb-impl::fd-stream))"))
+      (is string= "#A in it would make an array as it is read" (refusal "(when a #2A((1) (2)))"))
+      (is string= "#P in it would make a pathname as it is read" (refusal "(when a #P\"/etc/passwd\")"))
+      (false (refusal "(when a '(nil t :key #:own #(1 x)))"))
+      (is eq nil (third (multiple-value-list (tuatara.defaults::read-expansion-call "(when nil t)" package))))
+      (false (refusal "(when macroexpand-test-new-name b)"))
+      (false (find-symbol "MACROEXPAND-TEST-NEW-NAME" package))
+      (dolist (text (list (format nil "(sb-cltl2:compiler-let ((x ~a)) x)" (writing))
+                          (format nil "(let () (sb-cltl2:compiler-let ((x ~a)) 1))" (writing))))
+        (true (showing (fresh-start (format nil "o ~a C-g C-c M-m" (key-string text)) :width 200)
+                       "Not expanded: it names compiler-let"))))
+    (false (probe-file marker))
+    ;; a name the package lacks is written as it was typed, not as #:name
+    (fresh-start (format nil "o ~a C-g C-c M-m" (key-string "(when macroexpand-test-other-name b)")) :width 120)
+    (is string= "(if macroexpand-test-other-name b)" (squeezed (expansion-shown)))
+    (false (find-symbol "MACROEXPAND-TEST-OTHER-NAME" package))))
+
+(define-modal-test (macroexpansion nothing-behind-a-comma-runs)
+  ;; a backquote's commas hold expressions the expander walks: the names in them are looked at as any other,
+  ;; however deep, in a list, a vector or a nested backquote
+  (let ((marker (format nil "~amacroexpand-comma-~d" (namestring *test-state-directory*) (random 1000000)))
+        (package (find-package :tuatara-user)))
+    (flet ((refusal (text) (nth-value 1 (tuatara.defaults::read-expansion-call text package)))
+           (writing () (format nil "(cl:with-open-file (s ~s :direction :output) 1)" marker)))
+      (let ((macrolet "it holds a macrolet, whose macros would run as it expands")
+            (compiler-let "it names compiler-let, which the expander itself runs")
+            (texts (list (format nil "(progn `(a ,(cl:macrolet ((m () ~a)) (m))))" (writing))
+                         (format nil "`,(sb-cltl2:compiler-let ((x ~a)) x)" (writing))
+                         (format nil "`#(a ,(sb-cltl2:compiler-let ((x ~a)) 1))" (writing))
+                         (format nil "`(a ,@(cl:macrolet ((m () ~a nil)) (m)))" (writing))
+                         (format nil "`(a `(b ,,(cl:macrolet ((m () ~a)) (m))))" (writing))
+                         (format nil "`(a . ,(sb-cltl2:compiler-let ((x ~a)) x))" (writing)))))
+        (loop for text in texts
+              for words in (list macrolet compiler-let compiler-let macrolet macrolet compiler-let)
+              do (is string= words (refusal text)))
+        (dolist (text texts)
+          (true (showing (fresh-start (format nil "o ~a C-g C-c M-m" (key-string text)) :width 200)
+                         "Not expanded: it"))))
+      (false (probe-file marker))
+      ;; a backquote with plain names in its commas is expanded, the names written as typed
+      (false (refusal "(when x `(foo ,bar ,@(baz 1) #(,qux)))"))
+      (fresh-start (format nil "o ~a C-g C-c C-m" (key-string "(when x `(foo ,bar ,@(baz 1)))")) :width 120)
+      (is string= "(if x `(foo ,bar ,@(baz 1)))" (squeezed (expansion-shown))))))
+
+(define-test (macroexpansion reading-makes-no-name)
+  ;; a name written with its package is made there as it is read, so one the package lacks refuses the text;
+  ;; what lies in strings, comments and characters is not a name
+  (let ((package (find-package :tuatara-user)))
+    (flet ((refusal (text) (nth-value 1 (tuatara.defaults::read-expansion-call text package))))
+      (is string= "it names tuatara-user::macroexpand-test-qualified, which tuatara-user does not have"
+          (refusal "(when tuatara-user::macroexpand-test-qualified b)"))
+      (false (find-symbol "MACROEXPAND-TEST-QUALIFIED" package))
+      (is string= "it names tuatara.defaults::|MacroExpand-Test|, which tuatara.defaults does not have"
+          (refusal "(when a `(b ,tuatara.defaults::|MacroExpand-Test|))"))
+      (false (find-symbol "MacroExpand-Test" :tuatara.defaults))
+      (false (find-symbol "MACROEXPAND-TEST" :tuatara.defaults))
+      (true (search "does not have" (refusal "(when a tuatara-user::macroexpand\\-test\\:x)")))
+      (false (find-symbol "MACROEXPAND-TEST:X" package))
+      (false (refusal "(when cl:car (cl-user::car b) :any-keyword)"))
+      (false (refusal (format nil "(when a \"tuatara-user::no-1\" #\\: #:no-2 #| tuatara-user::no-3 #| |# |# ~
+                                   ; tuatara-user::no-4~%  b)")))
+      (dolist (name '("NO-1" "NO-2" "NO-3" "NO-4"))
+        (false (find-symbol name package))))))

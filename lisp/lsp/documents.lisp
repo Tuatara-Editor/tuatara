@@ -214,6 +214,19 @@ kept (NOTE-SENT); NIL when it is not."
                     (lsp-doc-rope copy) rope (lsp-doc-skipped copy) skipped)
               copy))))))
 
+(define-record (code-block (:constructor make-code-block (first last octets &optional name)) (:copier nil))
+  "A stretch of a note's lines that is the code of a source block: the
+0-based lines FIRST below LAST; OCTETS, a vector of the octets left out at
+the start of each line in what a document shows of it, NIL for a block of
+another language, or one read again whose language is not looked at yet;
+NAME, for one read again, the language as its header names it."
+  (first nil :documentation "The first line of CODE-BLOCK, counted from 0, the line of its code below its header.")
+  (last nil :documentation "The last line of CODE-BLOCK, counted from 0, below the last line of its code.")
+  (octets nil
+          :documentation "A vector of the octets left out at the start of each line of CODE-BLOCK in what a document
+shows of it; NIL for a block of another language or one read again whose language is not looked at yet.")
+  (name nil :documentation "The language of CODE-BLOCK as its header names it, for a block read again."))
+
 (defun skipped-octets (blocks line)
   "The octets left out at the start of the 0-based LINE of a note in what a
 document shows of its source blocks, BLOCKS being the document's SKIPPED; NIL
@@ -512,7 +525,9 @@ server does not work out answers that would be let go."
   "Tell SERVER that DOC is open, with its whole text; the changes not yet
 sent to DOC's other servers sent to them first, whenever DOC was last sent
 of another text than its buffer's, as what is sent from then on counts from
-the text as it is now."
+the text as it is now. A server's failure there before is forgotten
+\(LSP-BUFFER-STATE)."
+  (setf (tuatara.buffer:buffer-local (lsp-doc-buffer doc) 'lsp-failed) nil)
   (let ((servers (lsp-doc-servers doc))
         (sent (lsp-doc-sent doc)))
     (when (and sent (not (eq sent (tuatara.buffer:buffer-version (lsp-doc-buffer doc)))))
@@ -528,7 +543,7 @@ the text as it is now."
                                                             "languageId" (language-server-id (lsp-doc-language doc))
                                                             "version" version
                                                             "text" (lsp-text-string text))))
-                :size (+ *lsp-message-size* (lsp-text-octets text))))
+                (+ *lsp-message-size* (lsp-text-octets text))))
   (note-sent doc)
   (lsp-ask-all doc))
 
@@ -575,6 +590,8 @@ change of its buffer noted to be sent (LSP-NOTE-CHANGE)."
     (let ((buffer (lsp-doc-buffer doc)))
       (lsp-forget-diagnostics buffer doc)
       (forget-hints buffer doc)
+      (when (eq server (car (tuatara.buffer:buffer-local buffer 'lsp-lenses)))
+        (forget-lenses buffer))
       (keep-placed buffer 'lsp-tokens doc nil)
       (unless (lsp-doc-servers doc)
         (setf (lsp-doc-kept doc) '() (lsp-doc-saved doc) nil
@@ -726,7 +743,7 @@ ready and want changes (LSP-SEND-DOC); a note's source blocks looked at
 again first, a language's blocks added or gone opened or closed
 \(LSP-CONNECT)."
   (when (lsp-doc-specs-change-p buffer)
-    (lsp-connect buffer :start :trusted))
+    (lsp-connect buffer :start t))
   (mapc #'lsp-send-doc (copy-list (buffer-docs buffer))))
 
 (defun changes-growth (changes)
@@ -786,7 +803,7 @@ nothing either when what the servers see of it is as last sent."
                            (lsp-notify server "textDocument/didChange"
                                        (lambda ()
                                          (params (vector (tuatara.text:json-object "text" (lsp-text-string text)))))
-                                       :size (+ *lsp-message-size* (lsp-text-octets text))))))
+                                       (+ *lsp-message-size* (lsp-text-octets text))))))
             (unless text
               (take-changes doc changes skipped))))
         (note-sent doc)
@@ -840,40 +857,95 @@ those larger than *LSP-LARGEST-DOCUMENT*, unless ANY-SIZE."
                          (and language (list (list language (path-uri (tuatara.buffer:buffer-file buffer)) nil
                                                    (tuatara.buffer:buffer-size buffer)))))))))
 
+(defun whole-text-current-p (buffer)
+  "True when BUFFER is seen by its servers as one whole text, of the file it
+visited when it was opened in them (LSP-CONNECT), and no function of
+*LSP-DOC-SPEC-FUNCTIONS* gives other documents for it: what they see of it is
+still right. Complexity: O(1) besides those functions."
+  (let ((docs (buffer-docs buffer)))
+    (and docs (null (rest docs)) (null (lsp-doc-shadow (first docs)))
+         (eq (tuatara.buffer:buffer-local buffer 'lsp-docs-file) (tuatara.buffer:buffer-file buffer))
+         (not (run-hook-until-success *lsp-doc-spec-functions* buffer)))))
+
 (defun lsp-doc-specs-change-p (buffer)
   "True when what servers should see of BUFFER is no longer what they do (a
-language's source blocks added to a note, or gone), nor what was last asked
-of them for it: what no server took (a project not trusted) is asked again
-only once it changes."
+language's source blocks added to a note, or gone, a file saved under
+another name), nor what was last asked of them for it: what no server took
+\(a project not trusted) is asked again only once it changes."
   (and *lsp-doc-spec-functions*
+       (not (whole-text-current-p buffer))
        (let ((wanted (sort (mapcar #'second (lsp-doc-specs buffer)) #'string<)))
          (and (not (equal wanted (sort (mapcar #'lsp-doc-uri (buffer-docs buffer)) #'string<)))
               (not (equal wanted (shiftf (tuatara.buffer:buffer-local buffer 'lsp-docs-asked) wanted)))))))
 
-(defun lsp-servers-for (buffer language &key start)
-  "The servers LANGUAGE has for the project of BUFFER, those running found,
-and with START those not yet running started (with :TRUSTED, only for a
-project trusted)."
-  (let* ((root (lsp-project-of buffer language))
-         (start (if (eq start :trusted) (project-trusted-p root) start)))
-    (remove nil
-            (mapcar (lambda (spec)
-                      (or (lsp-server-for (getf spec :name) root)
-                          (and start (installed-program (getf spec :command)) (lsp-start spec root language))))
-                    (language-server-commands language)))))
+(defun lsp-end-untrusted (server)
+  "End SERVER, its project no longer trusted (PROJECT-TRUSTED-P), and say so."
+  (lsp-stop server)
+  (message "~a ended: ~a is not trusted" (lsp-server-name server) (abbreviated-path (lsp-server-root server))))
 
-(defun lsp-connect (buffer &key start)
+(defun lsp-trust-changed (root)
+  "After whether a project was trusted was answered anew (ROOT, which may be
+above or below a server's project): end each language server whose project
+is no longer trusted; not one whose project is still being looked through
+for evidence directories, the answer still to come (PROJECT-TRUSTED-P's
+:PENDING)."
+  (declare (ignore root))
+  (dolist (server (copy-list *lsp-servers*))
+    (multiple-value-bind (trusted pending) (project-trusted-p (lsp-server-root server))
+      (unless (or trusted pending)
+        (lsp-end-untrusted server)))))
+
+(defun lsp-connect-project (server buffer)
+  "Open in SERVER, just started, what it serves of every live buffer but
+BUFFER whose file is in its project's directory (LSP-CONNECT), so that it
+knows the project's files open and their changes not saved. Complexity:
+O(buffers), nothing looked up on the disk for a buffer of another directory."
+  (let ((root (lsp-server-root server)))
+    (dolist (other (copy-list tuatara.buffer:*buffers*))
+      (let ((file (tuatara.buffer:buffer-file other)))
+        (when (and file (not (eq other buffer)) (tuatara.io:path-within-p (tuatara.io:native file) root))
+          (lsp-connect other))))))
+
+(defun lsp-servers-for (buffer language &key start (root (lsp-project-of buffer language)))
+  "The servers LANGUAGE has for the project of BUFFER, whose top is ROOT
+\(LSP-PROJECT-OF), those running found, and with START those not yet
+running started, each with the project's other buffers opened in it
+\(LSP-CONNECT-PROJECT). None while the project is not trusted
+\(PROJECT-TRUSTED-P): its servers still running are ended then, as after an
+evidence directory or an untrusted directory named in or above it, but while
+it is still being looked through for evidence directories, when none is
+started and those running are left (PROJECT-TRUSTED-P's :PENDING)."
+  (multiple-value-bind (trusted pending) (project-trusted-p root)
+    (if trusted
+        (remove nil
+                (mapcar (lambda (spec)
+                          (or (lsp-server-for (getf spec :name) root)
+                              (and start (installed-program (getf spec :command))
+                                   (let ((server (lsp-start spec root language)))
+                                     (when server (lsp-connect-project server buffer))
+                                     server))))
+                        (language-server-commands language)))
+        (unless pending
+          (dolist (spec (language-server-commands language))
+            (let ((running (lsp-server-for (getf spec :name) root)))
+              (when running (lsp-end-untrusted running))))))))
+
+(defun lsp-connect (buffer &key start (roots nil roots-p))
   "Open what servers see of BUFFER (LSP-DOC-SPECS) in its languages' servers
 for its project, starting those not running with START; what they no longer
-see closed. Returns the servers."
+see closed. ROOTS, when given, is the top of the project of each language
+to open, (LANGUAGE . ROOT), those of other languages not opened; else each
+is found (LSP-PROJECT-OF). Returns the servers."
   (let ((specs (lsp-doc-specs buffer)) (servers '()))
+    (setf (tuatara.buffer:buffer-local buffer 'lsp-docs-file) (tuatara.buffer:buffer-file buffer))
     ;; documents no longer wanted closed
     (dolist (doc (copy-list (buffer-docs buffer)))
       (unless (find (lsp-doc-uri doc) specs :key #'second :test #'equal)
         (dolist (server (copy-list (lsp-doc-servers doc)))
           (lsp-forget-document server doc))))
     (loop for (language uri shadow) in specs
-          for running = (lsp-servers-for buffer language :start start)
+          for root = (if roots-p (cdr (assoc language roots)) (lsp-project-of buffer language))
+          for running = (and root (lsp-servers-for buffer language :start start :root root))
           when running
           do (let ((doc (or (find uri (buffer-docs buffer) :key #'lsp-doc-uri :test #'equal)
                             (car (push (make-lsp-doc buffer language uri shadow)
@@ -892,6 +964,11 @@ a list of (ROOT LANGUAGE SPEC...)."
         when installed
         collect (list* (lsp-project-of buffer language) language installed)))
 
+(defun installed-roots (installed)
+  "The top of the project of each language of INSTALLED, as
+LSP-INSTALLED-SERVERS gives them, as LSP-CONNECT's ROOTS take them."
+  (mapcar (lambda (entry) (cons (second entry) (first entry))) installed))
+
 (defvar *lsp-offered* '()
   "The projects whose language servers \\[lsp] has been offered for this session, not to say so again.")
 
@@ -902,18 +979,17 @@ installed, say once that \\[lsp] starts them."
   (defer-action
       (lambda ()
         (when (live-buffer-p buffer)
-          (dolist (entry (lsp-installed-servers buffer))
-            (destructuring-bind (root language &rest installed) entry
-              (declare (ignore language))
-              (cond ((project-trusted-p root) (lsp-connect buffer :start :trusted))
-                    ((not (member root *lsp-offered* :test #'string=))
-                     (push root *lsp-offered*)
-                     (message "~{~a~^, ~} can serve ~a: \\[lsp] starts ~:[it~;them~] ~
-                               (~:*~:[it runs~;they run~] the project's code)"
-                              (mapcar (lambda (s) (getf s :name)) installed) (abbreviated-path root)
-                              (rest installed))))))
-          ;; servers already running for its project see it too
-          (lsp-connect buffer)))))
+          (let ((entries (lsp-installed-servers buffer)))
+            (loop for (root nil . installed) in entries
+                  unless (or (project-trusted-p root) (member root *lsp-offered* :test #'string=))
+                    do (push root *lsp-offered*)
+                       (message "~{~a~^, ~} can serve ~a: \\[lsp] starts ~:[it~;them~] ~
+                                 (~:*~:[it runs~;they run~] the project's code)"
+                                (mapcar (lambda (s) (getf s :name)) installed) (abbreviated-path root)
+                                (rest installed)))
+            ;; started in a project trusted; those already running see it too
+            (when entries
+              (lsp-connect buffer :start t :roots (installed-roots entries))))))))
 
 (defun lsp-unserved-words (buffer installed)
   "Why no language server can start for BUFFER, in words, INSTALLED being
@@ -950,11 +1026,8 @@ never given to a server, nor one that is not all UTF-8."
         (message "~a" unserved)
         (when (every #'trusted-when-asked-p
                      (remove-duplicates (mapcar #'first installed) :test #'string=))
-          (let ((servers (lsp-connect buffer :start t)))
-            (dolist (other tuatara.buffer:*buffers*)
-              (unless (eq other buffer)
-                (lsp-connect other)))
-            (unless servers (message "No language server could be started")))))))
+          (unless (lsp-connect buffer :start t :roots (installed-roots installed))
+            (message "No language server could be started"))))))
 
 (define-command lsp-forget-project ()
   "Trust the current buffer's project no more: its language servers end, and
@@ -991,6 +1064,6 @@ stays trusted, and so does a project outside *UNTRUSTED-DIRECTORIES*."
 again; in a project not trusted, none is started (\\[lsp] asks first)."
   (let ((buffer (current-buffer)))
     (mapc #'lsp-stop (buffer-servers buffer))
-    (unless (lsp-connect buffer :start :trusted)
+    (unless (lsp-connect buffer :start t)
       (message "~a" (substitute-command-keys
                      "No language server started: \\[lsp] starts them, asking first in a project not trusted")))))

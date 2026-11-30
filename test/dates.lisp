@@ -421,6 +421,30 @@
   ;; a zone of one offset
   (is = -18000 (tuatara.dates:zone-offset (tuatara.dates:fixed-time-zone -18000) (universal-of 2026 7 1 0 0))))
 
+(define-test (dates system-zone-as-tz-says)
+  ;; TZ, as the C library reads it, names the system's zone in each of its forms, before what
+  ;; /etc/localtime says: a rule, a path into the zoneinfo after a colon, a name
+  (let ((tz nil)
+        (noon (universal-of 2026 1 15 12 0)))
+    (sb-int:encapsulate 'tuatara.runtime:own-variable 'tz-for-a-test
+                        (lambda (original name) (if (string= name "TZ") tz (funcall original name))))
+    (unwind-protect
+         (progn
+           (setf tz "XST-13:45")
+           (false (tuatara.dates:system-time-zone-name))
+           (is = 49500 (tuatara.dates:zone-offset (tuatara.dates:system-time-zone) noon))
+           (setf tz (concatenate 'string ":" (tuatara.dates::zoneinfo-directory) "Asia/Tokyo"))
+           (is string= "Asia/Tokyo" (tuatara.dates:system-time-zone-name))
+           (is = 32400 (tuatara.dates:zone-offset (tuatara.dates:system-time-zone) noon))
+           (setf tz "Pacific/Auckland")
+           (is string= "Pacific/Auckland" (tuatara.dates:system-time-zone-name))
+           ;; set and empty, a colon aside: UTC, as the C library keeps the clock then
+           (dolist (empty '(":" ""))
+             (setf tz empty)
+             (is string= "UTC" (tuatara.dates::tz-setting))
+             (is = 0 (tuatara.dates:zone-offset (tuatara.dates:system-time-zone) noon) "~s" empty)))
+      (sb-int:unencapsulate 'tuatara.runtime:own-variable 'tz-for-a-test))))
+
 (define-test (dates zoneinfo-unread-reported)
   ;; a zone file not there is no zone, quietly; any other failure to read one is
   ;; no zone either, and debug mode keeps it in its log
@@ -436,3 +460,11 @@
                             while report collect (princ-to-string (fourth report)))))
            (true (find-if (lambda (text) (search "reading the zoneinfo file 42 failed" text)) texts) "~s" texts)))
     (drain-debug-reports)))
+
+(define-test (dates repeat-never-writes-a-date-no-timestamp-reads)
+  ;; a repeat that would pass the year 9999, by a year or by a repeater of many digits, leaves its timestamp as it is
+  (let ((now (encode-universal-time 0 0 12 1 1 2026)))
+    (is string= "<9999-12-31 Fri +1y>" (tuatara.defaults::org-repeat-timestamps "<9999-12-31 Fri +1y>" now))
+    (is string= "<2026-01-01 Thu +99999999999999999999999999d>"
+        (tuatara.defaults::org-repeat-timestamps "<2026-01-01 Thu +99999999999999999999999999d>" now))
+    (is string= "<2026-01-08 Thu +1w>" (tuatara.defaults::org-repeat-timestamps "<2026-01-01 Thu +1w>" now))))

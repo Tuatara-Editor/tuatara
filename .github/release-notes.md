@@ -12,7 +12,7 @@ For x86-64 Linux. Download what you need and `SHA256SUMS`, and check them first:
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
-**AppImage** is one file, nothing installed. `Tuatara-x86_64.AppImage` is for systems with glibc 2.43 or later (Ubuntu 26.04, Fedora 44 and newer); its window follows the desktop's light or dark style. `ldd --version` says which glibc you have. There is no legacy AppImage since 0.90.40, the last to have one; later ones need glibc 2.43 and GTK 4.20 or later. Run it like this:
+**AppImage** is one file, nothing installed. `Tuatara-x86_64.AppImage` is for systems with glibc 2.43 or later (Ubuntu 26.04, Fedora 44 and newer); its window follows the desktop's light or dark style. `ldd --version` says which glibc you have. 0.90.40 was the last release with a legacy AppImage; later ones need glibc 2.43 and GTK 4.20 or later. Run it like this:
 
 ```sh
 chmod +x Tuatara-x86_64.AppImage

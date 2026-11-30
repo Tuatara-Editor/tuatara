@@ -19,7 +19,7 @@ nothing changed since, only more learnt of it (its lines counted)."
   (let ((batches (tuatara.text:version-batches version (tuatara.buffer:buffer-version buffer))))
     (and (listp batches)
          (every (lambda (batch)
-                  (and (null (tuatara.text:batch-swap batch)) (zerop (length (tuatara.text:batch-edits batch)))))
+                  (and (null (tuatara.text:batch-swap batch)) (zerop (tuatara.text:batch-edit-count batch))))
                 batches))))
 
 (defun records-start (rope header &optional ends)
@@ -53,6 +53,40 @@ the lines between them there instead."
              (setf at (aref kept (1+ i))))
     (add-run runs at high)))
 
+(defun run-holding (runs at)
+  "The start and end of the run of RUNS (LINES-MATCHING) holding octet AT, as
+two values; AT and AT when none does. O(log runs)."
+  (declare (type (simple-array fixnum (*)) runs) (type fixnum at))
+  (let ((i (* 2 (tuatara.runtime:bisect (mid 0 (ash (length runs) -1)) (<= (aref runs (1+ (* 2 mid))) at)))))
+    (if (and (< i (length runs)) (<= (aref runs i) at))
+        (values (aref runs i) (aref runs (1+ i)))
+        (values at at))))
+
+(defun runs-in-both (a b)
+  "The lines both A and B hold, runs as LINES-MATCHING gives them, as runs of
+the same kind. O(runs)."
+  (declare (type (simple-array fixnum (*)) a b))
+  (let ((out (make-array 16 :element-type 'fixnum :adjustable t :fill-pointer 0)) (i 0) (j 0))
+    (declare (type fixnum i j))
+    (loop while (and (< i (length a)) (< j (length b)))
+          do (add-run out (max (aref a i) (aref b j)) (min (aref a (1+ i)) (aref b (1+ j))))
+             (if (< (aref a (1+ i)) (aref b (1+ j))) (incf i 2) (incf j 2)))
+    (coerce out '(simple-array fixnum (*)))))
+
+(defun records-in-runs (rope runs &optional ends)
+  "How many lines of ROPE RUNS (LINES-MATCHING) hold, or records ending as ENDS
+says (RECORD-ENDS), a last line without a line end counted. O(octets of RUNS)."
+  (let ((total (tuatara.text:rope-octet-length rope)))
+    (loop for i from 0 below (length runs) by 2
+          sum (let ((low (aref runs i)) (high (aref runs (1+ i))))
+                (if ends
+                    (loop with at = low
+                          while (< at high)
+                          count t
+                          do (setf at (max (1+ at) (nth-value 1 (funcall ends rope at)))))
+                    (+ (tuatara.text:rope-count-newlines rope low high)
+                       (if (and (< low high) (= high total) (not (tuatara.text:rope-line-start-p rope high))) 1 0)))))))
+
 (defun line-holding (rope at from crlf)
   "Three values for the line of ROPE holding octet AT: where it starts, where
 its text ends (before its newline, and before a carriage return there with
@@ -72,11 +106,14 @@ many matches is read once."
                 (1+ newline))
         (values start total total))))
 
-(defun lines-found (matcher rope ranges crlf &key progress halt most ends hide carry)
+(defun lines-found (matcher rope ranges crlf &key progress halt most ends hide carry within)
   "LINES-MATCHING for one filter tried on whole lines, found by MATCHER as a
 search finds it: a line is matched when any part of a match of one scan of the
 stretch lies on it (MAP-MATCH-UNITS), from the line holding the match's first
-octet through the line holding its last, or an empty match is in it. With ENDS,
+octet through the line holding its last, or an empty match is in it. With
+WITHIN, runs holding RANGES, the pattern sees only the run a stretch is in, as
+a list's lines left by earlier filters are matched (LIST-LINES-MATCHED); else
+the whole text. With ENDS,
 the records that may hold line breaks are matched the same way, whole, and each
 of their lines kept with them; with HIDE, the lines not matched are those left.
 CARRY, when given, is (FROM . REACH): a match of the text before ran on to
@@ -96,8 +133,11 @@ stretch's last match runs past its end, (END . REACH)."
             when (< (aref ranges i) (aref ranges (1+ i)))
             do (let ((low (aref ranges i)) (high (aref ranges (1+ i)))
                      (first (fill-pointer runs))
-                     (marked 0) (matched 0) (units 0) (told 0) (reach 0) (scan 0))
-                 (declare (type fixnum low high first marked matched units told reach scan))
+                     (marked 0) (matched 0) (units 0) (told 0) (reach 0) (scan 0) (floor 0) (bound total))
+                 (declare (type fixnum low high first marked matched units told reach scan floor bound))
+                 (when within
+                   (multiple-value-setq (floor bound) (run-holding within low))
+                   (setf bound (max bound high)))
                  (labels ((read-record ()
                             (multiple-value-bind (text-end after) (funcall ends rope at)
                               (setf at-end (record-text-end rope text-end crlf) at-after after)))
@@ -143,13 +183,13 @@ stretch's last match runs past its end, (END . REACH)."
                        (try low (cdr before) nil nil)
                        (setf scan (cdr before))))
                    (when (< scan high)
-                     (stretch-matches #'try rope matcher scan high (= high total) nil halt total))
+                     (stretch-matches #'try rope matcher scan high (= high total) nil halt bound floor))
                    (when ends
                      ;; the records to the stretch's end counted; one going on past it matched whole
                      (loop while (and (< at high) (< at-after high)) do (next-record))
                      (when (and (< at high) (> at-after high) (< marked at-after))
                        (stretch-matches #'try rope matcher (max high marked) at-after (= at-after total)
-                                        nil halt total))
+                                        nil halt (max bound at-after) floor))
                      (when (< at high) (next-record)))
                    (when progress (sb-ext:atomic-incf (car progress) (max 0 (- high told))))
                    (unless ends
@@ -221,20 +261,24 @@ nothing for a line that does not match."
     (when progress (sb-ext:atomic-incf (car progress) since))
     (values (coerce runs '(simple-array fixnum (*))) count looked)))
 
-(defun filter-lines-of (filter rope ranges crlf &key progress halt most ends carry)
+(defun filter-lines-of (filter rope ranges crlf &key progress halt most ends carry within)
   "LINES-MATCHING for FILTER alone: found as a search finds its pattern
-\(LINES-FOUND, CARRY as it takes it, and the carry onward as a fourth
-value), or each line decoded for a filter that tries it in its own way
+\(LINES-FOUND, CARRY and WITHIN as it takes them, and the carry onward as a
+fourth value), or each line decoded for a filter that tries it in its own way
 \(LINES-DECODED)."
   (if (search-filter-test filter)
       (lines-decoded filter rope ranges crlf :progress progress :halt halt :most most :ends ends)
       (lines-found (search-filter-matcher filter) rope ranges crlf :progress progress :halt halt :most most :ends ends
-                                                              :hide (search-filter-hide filter) :carry carry)))
+                                                              :hide (search-filter-hide filter) :carry carry
+                                                              :within within)))
 
-(defun lines-matching (filters rope ranges crlf &key progress halt most ends carries)
+(defun lines-matching (filters rope ranges crlf &key progress halt most ends carries within apart)
   "The lines of ROPE starting in RANGES that every one of FILTERS leaves. RANGES
 is a vector of fixnums, the start and end of each stretch in turn, each starting
-at a line's start. Three values come back. They are the runs of lines left, a
+at a line's start. Each filter after the first sees only the runs the one before
+left, as grep | grep does, and the first only the run of WITHIN a stretch is in
+when it is given (LINES-FOUND); with APART every filter is judged on all of
+RANGES and a line left when every one leaves it. Three values come back. They are the runs of lines left, a
 vector of fixnums holding the start of each run's first line and the start of
 the line after its last; how many lines they are; and how many were looked at by
 the first filter. A filter tried on the whole line leaves every line on which
@@ -254,16 +298,24 @@ counted once. CARRIES, one for each filter or NIL, and a fourth value, the same
 for the text after RANGES, carry a match running past the end of one part of the
 text into the next. LINES-FOUND takes and gives them."
   (flet ((through (ranges most carries)
-           ;; every filter in turn, each on what the one before left
-           (let ((count 0) (looked nil) (onward '()))
+           ;; every filter in turn, each on what the one before left, or with APART each on RANGES
+           (let ((count 0) (looked nil) (onward '()) (kept nil))
              (loop for (filter . more) on filters
+                   for first = t then nil
                    for carry = (pop carries)
                    do (multiple-value-bind (runs left seen reach)
                           (filter-lines-of filter rope ranges crlf :progress progress :halt halt
-                                                                   :most (and (null more) most)
-                                                                   :ends ends :carry carry)
+                                                                   :most (and (null more) (not apart) most)
+                                                                   :ends ends :carry carry
+                                                                   :within (cond (apart nil) (first within) (t ranges)))
                         (push reach onward)
-                        (setf ranges runs count left looked (or looked seen))))
+                        (setf looked (or looked seen))
+                        (if apart
+                            (setf kept (if kept (runs-in-both kept runs) runs) count left)
+                            (setf ranges runs count left))))
+             (when apart
+               (setf ranges kept)
+               (when (cdr filters) (setf count (records-in-runs rope kept ends))))
              (values ranges count (or looked 0) (nreverse onward)))))
     (if (null most)
         (through ranges nil carries)
@@ -314,9 +366,9 @@ vector, a run ending where the next begins made one with it."
                    (setf (aref out w) (aref part i) (aref out (1+ w)) (aref part (1+ i)) w (+ w 2)))))
     (subseq out 0 w)))
 
-(defun lines-matching-everywhere (filter rope ranges crlf progress halt hook &optional ends)
-  "LINES-MATCHING for FILTER over RANGES of ROPE, cut into pieces of
-*FILTER-PIECE* octets matched on all but two cores at once, the runs put
+(defun lines-matching-everywhere (filter rope ranges crlf progress halt hook &optional ends within)
+  "LINES-MATCHING for FILTER over RANGES of ROPE, WITHIN as it takes it, cut
+into pieces of *FILTER-PIECE* octets matched on all but two cores at once, the runs put
 together in order: the same three values, the same as one scan finds them;
 a piece into which a match of the pieces before runs is matched again from
 where that match ends; lines tried on their start alone are counted in
@@ -341,7 +393,8 @@ nothing found when that is before matching began."
                                            (let ((*lines-cut* cut))
                                              (multiple-value-list
                                               (lines-matching (list filter) rope piece crlf
-                                                              :progress progress :halt halt :ends ends)))))
+                                                              :progress progress :halt halt :ends ends
+                                                              :within within)))))
                         pieces)
                    :parallelism (max 1 (- (tuatara.runtime:cpu-count) 2))))
          (carry nil))
@@ -349,7 +402,7 @@ nothing found when that is before matching began."
       (when (and carry (= (car carry) (aref (aref pieces k) 0)) (> (cdr carry) (car carry)))
         (setf (svref results k)
               (multiple-value-list (lines-matching (list filter) rope (aref pieces k) crlf
-                                                   :halt halt :ends ends :carries (list carry)))))
+                                                   :halt halt :ends ends :carries (list carry) :within within))))
       (setf carry (first (fourth (svref results k)))))
     (values (join-runs (map 'list #'first results))
             (reduce #'+ results :key #'second)
@@ -437,6 +490,7 @@ many lines they hold."
                                                :initial-contents (list top (tuatara.text:rope-octet-length rope)))
                        (buffer-crlf-p buffer)
                        :ends (record-ends buffer)
+                       :apart (list-filtering-apart (list-filtering buffer))
                        :most (window-rows-of buffer)
                        :halt (lambda () (> (get-internal-real-time) deadline)))
       (values runs count))))
@@ -532,20 +586,17 @@ text replaced at once (reading the file again, a sort done in the
 background) and undo and redo go through, the filters worked out again
 after them (REFILTER-TOUCHED)."
   (let ((bounds (tuatara.display:hidden-bounds buffer)))
-    (when (and bounds
-               (not tuatara.buffer:*undoing*)
-               (not (and (= 1 (length edits))
-                         (let ((edit (aref edits 0)))
-                           (and (zerop (tuatara.text:edit-start edit))
-                                (= (tuatara.text:edit-end edit) (tuatara.buffer:buffer-size buffer))
-                                (null (tuatara.text:edit-insert edit)))))))
+    (when (and bounds (not tuatara.buffer:*undoing*) (not tuatara.buffer:*whole-text-swapped*))
       (let ((rope (tuatara.buffer:buffer-text buffer)))
         (loop for edit across edits
               for start = (tuatara.text:edit-start edit)
               for end = (tuatara.text:edit-end edit)
               do (loop for i from (stretch-before bounds start) below (length bounds) by 2
                        while (<= (aref bounds i) end)
-                       when (tuatara.display:hidden-edit-p edit (aref bounds i) (aref bounds (1+ i)) rope)
+                       when (tuatara.display:hidden-edit-p start end (aref bounds i) (aref bounds (1+ i)) rope
+                                                           (tuatara.text:edit-insert edit)
+                                                           (tuatara.text:edit-insert-start edit)
+                                                           (tuatara.text:edit-insert-end edit))
                          do (refuse-hidden-lines)))))))
 
 (defun stretch-before (bounds position)

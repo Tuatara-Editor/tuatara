@@ -92,7 +92,7 @@ a moment.")
                    ;; waits, the editor taking jobs in between, until the check is taken in
                    (when (some #'tuatara.defaults::health-check-p tuatara.runtime:*jobs*)
                      (sleep 0.02)
-                     (tuatara.frontend.fake:fake-queue-action (tuatara.command::editor-frontend tuatara.command::*editor*) #'settle))))
+                     (tuatara.frontend.fake:fake-queue-event (tuatara.command::editor-frontend tuatara.command::*editor*) #'settle))))
           (with-jobs-held-past-their-wait (tuatara.defaults::health-check)
             (run-keys (list "M-x c h e c k - h e a l t h RET" #'settle) :width 120 :height 40)))
       (declare (ignore editor))
@@ -192,16 +192,17 @@ a moment.")
 (define-test (health drawing-fallen-back)
   ;; a way GTK could not draw with, falling back to another, is said to have fallen back, its
   ;; figures never those of the way asked for, and never called the one in use
-  (flet ((figures (renderer frames median)
-           (list :renderer renderer :keys 180 :frames frames :median median :slowest (* 2 median))))
-    (let ((words (tuatara.defaults::drawing-words (list (cons :gl (figures "GskBroadwayRenderer" 180 10.5))
-                                                        (cons :vulkan (figures "GskBroadwayRenderer" 180 9.1)))
+  (flet ((figures (renderer frames median &optional instead)
+           (list* :renderer renderer :keys 180 :frames frames :median median :slowest (* 2 median)
+                  (and instead (list :instead renderer)))))
+    (let ((words (tuatara.defaults::drawing-words (list (cons :gl (figures "GskBroadwayRenderer" 180 10.5 t))
+                                                        (cons :vulkan (figures "GskBroadwayRenderer" 180 9.1 t)))
                                                   :gl)))
       (true (search "GL: not to be had here, GTK drew with GskBroadwayRenderer instead" (first words)))
       (true (search "Vulkan: not to be had here" (second words)))
       (false (search "in use" (third words))))
     ;; one fell back, the other drew as asked: the other is chosen
-    (is eq :vulkan (tuatara.defaults::drawing-choice (list (cons :gl (figures "GskCairoRenderer" 180 5.0))
+    (is eq :vulkan (tuatara.defaults::drawing-choice (list (cons :gl (figures "GskCairoRenderer" 180 5.0 t))
                                                            (cons :vulkan (figures "GskVulkanRenderer" 150 20.0)))))
     ;; both as asked, under their own names
     (is eq :gl (tuatara.defaults::drawing-choice (list (cons :gl (figures "GskGLRenderer" 180 15.0))
@@ -209,15 +210,31 @@ a moment.")
 
 (define-test (health outside-programs-agree)
   ;; the software from outside, one table: the distribution packages recommend and suggest
-  ;; what it names, and M-x check-health says what to install from it, git among them
-  (let* ((script (uiop:read-file-lines (merge-pathnames "tools/distro-packages.sh"
-                                                        (asdf:system-source-directory :tuatara))))
+  ;; what it names, and M-x check-health says what to install from it, git among them, of the version
+  ;; looking at a repository not trusted needs
+  (let* ((lines (uiop:read-file-lines (merge-pathnames "tools/distro-packages.sh"
+                                                       (asdf:system-source-directory :tuatara))))
+         (version (format nil "~{~d~^.~}" tuatara.git::*git-reading-version*))
+         (script (mapcar (lambda (line)
+                           (cl-ppcre:regex-replace-all "\\s*\\(?[<>=]+\\s*[0-9]+(?::[0-9][0-9.]*|[0-9.]*)\\)?" line ""))
+                         lines))
          (programs tuatara.defaults::*outside-programs*))
+    (dolist (constraint (list (format nil "git-core >= ~a" version) (format nil "git (>= 1:~a)" version)
+                              (format nil "'git>=~a:" version)))
+      (true (find-if (lambda (line) (search constraint line)) lines) "~a" constraint))
     (flet ((field (prefix commas)
-             ;; the packages of the line beginning with PREFIX, with commas between them or not
-             (let ((line (find-if (lambda (line)
-                                    (and (uiop:string-prefix-p prefix line) (eq commas (and (find #\, line) t))))
-                                  script)))
+             ;; the packages of the line beginning with PREFIX, with commas between them or not, and of the
+             ;; lines after it that begin with a space, the field folded
+             (let* ((start (member-if (lambda (line)
+                                        (and (uiop:string-prefix-p prefix line)
+                                             (eq commas (and (find #\, line) t))))
+                                      script))
+                    (line (and start
+                               (format nil "~{~a~^ ~}"
+                                       (cons (first start)
+                                             (loop for more in (rest start)
+                                                   while (uiop:string-prefix-p " " more)
+                                                   collect more))))))
                (and line (sort (mapcar (lambda (word) (string-trim ", " word))
                                        (tuatara.text:split-words (subseq line (length prefix))))
                                #'string<))))

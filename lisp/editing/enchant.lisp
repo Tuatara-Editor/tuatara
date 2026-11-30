@@ -213,15 +213,16 @@ asked again and again, and the words after it are still answered."
   "Have WORDS checked in LANGUAGES on the speller thread, those not yet asked
 about; when they are answered the editor redraws (SPELLING-ANSWERED).
 The newest asked are answered first (*SPELLING-BACKLOG*). Returns true when
-some were asked about."
-  (let ((table (spelling-table languages)))
-    (when (> (hash-table-count table) *spelling-answers-limit*) (clrhash table))
+some were asked about; nothing is asked, or marked as asked, without enchant."
+  (let ((table (and (enchant-p) (spelling-table languages))))
+    (when (and table (> (hash-table-count table) *spelling-answers-limit*)) (clrhash table))
     (let ((new '()))
-      (dolist (w words)
-        (unless (gethash w table)
-          (setf (gethash w table) :asked)
-          (push w new)))
-      (when (and new (enchant-p))
+      (when table
+        (dolist (w words)
+          (unless (gethash w table)
+            (setf (gethash w table) :asked)
+            (push w new))))
+      (when new
         (let ((start nil))
           (sb-thread:with-mutex (*spelling-wanted-lock*)
             (push (list* languages table *secret-at-hand* new) *spelling-wanted*)

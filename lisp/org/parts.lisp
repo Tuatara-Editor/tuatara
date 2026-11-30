@@ -323,34 +323,32 @@ O(edits x log^2 parts + parts), and the lines read again."
                               todo (or todo (org-part-todo-lines (svref all r))))
                      finally (setf (gethash first (or run-ends (setf run-ends (make-hash-table)))) (run-end last)))))
       (dolist (batch batches)
-        (let ((edits (tuatara.text:batch-edits batch)))
-          ;; from the last back, so that each is where the batch has it
-          (loop for k from (1- (length edits)) downto 0
-                do (let* ((edit (svref edits k))
-                          (start (tuatara.text:edit-start edit))
-                          (end (tuatara.text:edit-end edit))
-                          (inserted (tuatara.text:edit-insert-length edit))
-                          (first (locate (max 0 (1- start))))
-                          (last (locate end))
-                          (old (svref all first))
-                          (part (make-org-part nil (or (org-part-todo-lines old)
-                                                       (loop for r = (1+ (run-end first)) then (1+ (run-end r))
-                                                             while (<= r last)
-                                                             thereis (org-part-todo-lines (svref all r)))))))
-                     (if (= first last)
-                         (let ((base (now first)))
-                           ;; a part parsed in the background keeps its last parse while it is parsed again
-                           (setf (org-part-state part) (shiftf (org-part-state old) nil)
-                                 ;; its place in the whole parse, shown until it is parsed again
-                                 (org-part-whole part)
-                                 (let ((whole (org-part-whole old))) (and whole (append (butlast whole) (list nil))))
-                                 (org-part-touched part)
-                                 (org-part-touched-by old (- start base) (- end base) inserted)))
-                         (take-in first last))
-                     (setf (gethash first dirty) t
-                           (svref all first) part)
-                     (add (1+ (run-end first)) (- inserted (- end start)))
-                     (incf (org-parts-bytes parts) (- inserted (- end start)))))))
+        ;; from the last back, so that each is where the batch has it
+        (loop for k from (1- (tuatara.text:batch-edit-count batch)) downto 0
+              do (let* ((start (tuatara.text:batch-edit-start batch k))
+                        (end (tuatara.text:batch-edit-end batch k))
+                        (inserted (tuatara.text:batch-edit-insert-length batch k))
+                        (first (locate (max 0 (1- start))))
+                        (last (locate end))
+                        (old (svref all first))
+                        (part (make-org-part nil (or (org-part-todo-lines old)
+                                                     (loop for r = (1+ (run-end first)) then (1+ (run-end r))
+                                                           while (<= r last)
+                                                           thereis (org-part-todo-lines (svref all r)))))))
+                   (if (= first last)
+                       (let ((base (now first)))
+                         ;; a part parsed in the background keeps its last parse while it is parsed again
+                         (setf (org-part-state part) (shiftf (org-part-state old) nil)
+                               ;; its place in the whole parse, shown until it is parsed again
+                               (org-part-whole part)
+                               (let ((whole (org-part-whole old))) (and whole (append (butlast whole) (list nil))))
+                               (org-part-touched part)
+                               (org-part-touched-by old (- start base) (- end base) inserted)))
+                       (take-in first last))
+                   (setf (gethash first dirty) t
+                         (svref all first) part)
+                   (add (1+ (run-end first)) (- inserted (- end start)))
+                   (incf (org-parts-bytes parts) (- inserted (- end start))))))
       ;; every start where the edits moved it
       (let ((sum 0)) (declare (type fixnum sum))
            (loop for i of-type fixnum from lowest below n
@@ -711,8 +709,8 @@ the returns), and the octets of the parts changed."
   "Those of RETURNS (ORG-STRIP-RETURNS) from FROM below TO, counted from FROM;
 NIL when there are none."
   (when returns
-    (let* ((low (org-returns-before returns from))
-           (high (org-returns-before returns to)))
+    (let* ((low (tuatara.runtime:first-index-at-or-after returns from))
+           (high (tuatara.runtime:first-index-at-or-after returns to)))
       (and (< low high)
            (let ((within (make-array (- high low) :element-type 'fixnum)))
              (loop for i from low below high
@@ -828,7 +826,7 @@ text before the first); NIL when TREE's headlines are not the parts'."
         (loop for (part level) across entries
               for (start next) on starts
               collect (list part start (- (or next total) start)
-                            (if returns (org-returns-before returns start) 0)
+                            (if returns (tuatara.runtime:first-index-at-or-after returns start) 0)
                             (if (zerop level) tree (pop headlines))))))))
 
 (defun org-entry-text (snapshot source)
@@ -964,7 +962,8 @@ parse and the characters of the text), and the parts parsed here."
                     (values tree text returns (org-whole-places tree text returns (org-snapshot-entries snapshot))))
                   (values root text returns
                           (loop for (part start length node) in (nreverse places)
-                                collect (list part start length (if returns (org-returns-before returns start) 0)
+                                collect (list part start length
+                                              (if returns (tuatara.runtime:first-index-at-or-after returns start) 0)
                                               (if (eq node root) root node))))))))))))
 
 (defun org-keep-whole-places (snapshot tree places)

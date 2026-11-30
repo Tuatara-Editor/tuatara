@@ -38,9 +38,12 @@ tools/possible-copies.sh --pass-through >"$work/5-pass"
 total_first() { "$@" >"$work/run"; tail -n 1 "$work/run"; head -n -1 "$work/run"; }
 total_first tools/line-check.py --summary --packages >"$work/2-lines"
 total_first tools/package-reaches.py --summary --packages >"$work/8-reaches"
-{ tools/possible-copies.sh main || echo "possible-copies.sh main failed"; } >"$work/7-copies.body"
-{ echo "$(grep -c '^[^ ]' "$work/7-copies.body") definitions added to main here have near matches in the reuse index"
-  cat "$work/7-copies.body"; } >"$work/7-copies"
+if tools/possible-copies.sh main >"$work/7-copies.body"; then
+  { echo "$(grep -c '^[^ ]' "$work/7-copies.body") definitions added to main here have near matches in the reuse index"
+    cat "$work/7-copies.body"; } >"$work/7-copies"
+else
+  echo "possible-copies.sh main failed: the definitions added to main here are not counted" >"$work/7-copies"
+fi
 total_first tools/long-prompts.py --packages >"$work/10-prompts"
 sections="1-bodies 2-lines 3-dead 4-sizes 5-pass 6-index 7-copies 8-reaches 9-kept 10-prompts"
 tools/possible-copies.sh --alike-meaning --packages >"$work/11-meaning"

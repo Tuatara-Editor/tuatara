@@ -19,6 +19,19 @@ with an accented letter."
     (dotimes (i n)
       (format out "~d,2026-09-28,~:[plain~;café~],~d~%" i (zerop (mod i 100)) (* i 7)))))
 
+(define-test (counting-lines check-rope-reads-every-count)
+  ;; a branch whose count of raw bytes disagrees with its children's is caught, as its other counts are
+  (let* ((rope (tuatara.text:string->rope (format nil "a~%b~%")))
+         (root (tuatara.text::rope-root rope))
+         (leaf (if (tuatara.text::branch-p root) (aref (tuatara.text::branch-children root) 0) root))
+         (bad (tuatara.text::%make-branch (vector leaf) 1 (tuatara.text::node-bytes leaf)
+                                          (tuatara.text::node-chars leaf)
+                                          (tuatara.text::node-utf16 leaf) (tuatara.text::node-lines leaf)
+                                          (1+ (tuatara.text::node-invalid leaf)) (tuatara.text::node-returns leaf)
+                                          (tuatara.text::node-newlines leaf))))
+    (true (tuatara.text:check-rope rope))
+    (fail (tuatara.text:check-rope (tuatara.text::%make-rope bad)))))
+
 (define-test (counting-lines donor-and-stopping)
   (with-test-directory (dir)
     (let ((path (put-file (merge-pathnames "big.txt" dir) (sample-records 160000))))
@@ -135,6 +148,65 @@ RANDOM: deletions, insertions of characters of every width, or both."
                     do (is = (tuatara.text:byte->line plain byte) (tuatara.text:byte->line counted byte))
                        (is = (tuatara.text:byte->char plain byte) (tuatara.text:byte->char counted byte))))))))))
 
+(defun return-heavy-octets (random)
+  "Octets of short lines ended by carriage return and newline, a carriage
+return alone or a newline alone, drawn by RANDOM: a text whose line ends edits
+part and join."
+  (let ((out (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)))
+    (dotimes (i 400)
+      (loop repeat (random 4 random) do (vector-push-extend 97 out))
+      (dolist (octet (elt '((13 10) (13 10) (13) (10)) (random 4 random)))
+        (vector-push-extend octet out)))
+    (coerce out 'tuatara.text:octets)))
+
+(define-test (counting-lines any-earlier-count-a-donor)
+  ;; a text counted with any earlier count as its donor, as the editor counts a text put back
+  ;; whole by undo with whatever it counted last, has the counts of the text counted afresh: a
+  ;; carriage return and its newline, parted by an edit in one text and side by side in another,
+  ;; are one line end
+  (with-test-directory (dir)
+    (let* ((random (sb-ext:seed-random-state 2911))
+           (octets (return-heavy-octets random))
+           (path (merge-pathnames "returns.txt" dir)))
+      (alexandria:write-byte-vector-into-file octets path :if-exists :supersede)
+      (multiple-value-bind (rope mapping) (tuatara.text:open-file-rope (namestring path))
+        (let ((versions (vector rope)) (donor nil) (failures 0))
+          (flet ((edited (base)
+                   ;; an x typed, or one octet taken out, mostly between a carriage return and its newline
+                   (let* ((text (tuatara.text:rope-octets base))
+                          (returns (loop for i from 0 below (1- (length text))
+                                         when (and (= 13 (aref text i)) (= 10 (aref text (1+ i)))) collect (1+ i)))
+                          (at (if (and returns (plusp (random 4 random)))
+                                  (elt returns (random (length returns) random))
+                                  (random (length text) random))))
+                     (tuatara.text:apply-edits
+                      base (list (if (zerop (random 2 random))
+                                     (tuatara.text:make-edit at at (tuatara.text:string-octets "x"))
+                                     (tuatara.text:make-edit at (1+ at) nil)))))))
+            (dotimes (round 300)
+              (setf versions (concatenate 'vector versions
+                                          (vector (edited (aref versions (random (length versions) random))))))
+              (let* ((text (aref versions (random (length versions) random)))
+                     (counted (tuatara.text:index-rope text :donor donor))
+                     (plain (tuatara.text:octets->rope (tuatara.text:rope-octets text))))
+                (unless (and (ignore-errors (tuatara.text:check-rope counted))
+                             (= (tuatara.text:rope-lines plain) (tuatara.text:rope-lines counted))
+                             (loop for byte from 0 below (tuatara.text:rope-octet-length plain) by 7
+                                   always (= (tuatara.text:byte->line plain byte)
+                                             (tuatara.text:byte->line counted byte))))
+                  (incf failures))
+                (setf donor counted))))
+          (is = 0 failures)
+          (tuatara.text:close-mapping mapping)))
+      ;; the case first found: the CR LF of "aaa\r\nbbb\n", counted after an x stood between them
+      (let ((small (put-file (merge-pathnames "small.txt" dir) (format nil "aaa~c~cbbb~%" #\Return #\Newline))))
+        (multiple-value-bind (whole mapping) (tuatara.text:open-file-rope (namestring small))
+          (let* ((typed (tuatara.text:apply-edits whole (list (tuatara.text:make-edit 4 4 (to-octets "x")))))
+                 (again (tuatara.text:index-rope whole :donor (tuatara.text:index-rope typed))))
+            (is = 2 (tuatara.text:rope-lines again))
+            (true (tuatara.text:check-rope again)))
+          (tuatara.text:close-mapping mapping))))))
+
 (define-test (counting-lines characters-without-counts)
   ;; counted by reading, across the 64 KB blocks, the same as the counts say
   (let* ((text (sample-lines 8000))
@@ -156,13 +228,25 @@ SECONDS."
         do (sleep 0.02))
   (tuatara.buffer:buffer-indexed-p buffer))
 
+(defmacro with-countings-held ((function) &body body)
+  "Run BODY with FUNCTION, of no arguments, called first by each counting of a
+buffer's lines in the background (TUATARA.IO:START-INDEXING, the counting
+that keeps a tally), to hold one running long enough to act while it runs."
+  `(let ((before ,function))
+     (sb-int:encapsulate 'tuatara.text:index-rope 'held-for-a-test
+                         (lambda (original rope &rest keys)
+                           (when (getf keys :tally) (funcall before))
+                           (apply original rope keys)))
+     (unwind-protect (progn ,@body)
+       (sb-int:unencapsulate 'tuatara.text:index-rope 'held-for-a-test))))
+
 (defmacro with-lines-counted-slowly ((&key (pause 0.3)) &body body)
   "Run BODY with every visited file mapped and opened before its lines are
 counted, as a file of gigabytes is, each counting held PAUSE seconds before it
 begins."
-  `(let ((tuatara.io::*memory-read-limit* 0)
-         (tuatara.io:*index-job-hook* (lambda () (sleep ,pause))))
-     ,@body))
+  `(let ((tuatara.io::*memory-read-limit* 0))
+     (with-countings-held ((lambda () (sleep ,pause)))
+       ,@body)))
 
 (define-test (counting-lines failing)
   ;; a counting that fails is started once on the same text, not again and again, and a command
@@ -171,26 +255,26 @@ begins."
     (let ((path (namestring (put-file (merge-pathnames "big.txt" dir) (sample-lines 5000))))
           (started 0))
       (let ((tuatara.io::*memory-read-limit* 0)
-            (tuatara.buffer:*line-scan-limit* 100)
-            (tuatara.io:*index-job-hook* (lambda () (incf started) (error "the disk went away"))))
-        (multiple-value-bind (f editor) (run-keys "M-g g 4 2 RET" :file path :width 120 :height 12)
-          (let ((b (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
-            (true (tuatara.frontend.fake:fake-frame-showing f "could not be counted: the disk went away"))
-            (true (<= started 2) "started ~d times" started)
-            (tuatara.buffer:kill-buffer b)))))))
+            (tuatara.buffer:*line-scan-limit* 100))
+        (with-countings-held ((lambda () (incf started) (error "the disk went away")))
+          (multiple-value-bind (f editor) (run-keys "M-g g 4 2 RET" :file path :width 120 :height 12)
+            (let ((b (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
+              (true (tuatara.frontend.fake:fake-frame-showing f "could not be counted: the disk went away"))
+              (true (<= started 2) "started ~d times" started)
+              (tuatara.buffer:kill-buffer b))))))))
 
 (define-modal-test (counting-lines mapped-file-counted-in-the-background)
   ;; a file too large to be read into memory is mapped and opens before its lines are counted, however
   ;; little larger it is
   (with-test-directory (dir)
     (let ((path (namestring (put-file (merge-pathnames "mapped.txt" dir) (sample-lines 5000))))
-          (tuatara.io::*memory-read-limit* 1024)
-          (tuatara.io:*index-job-hook* (lambda () (sleep 0.3))))
+          (tuatara.io::*memory-read-limit* 1024))
       ;; at its end, L… in the mode line until they are
-      (multiple-value-bind (f editor) (run-keys "g e" :file path :width 100 :height 12)
-        (let ((b (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
-          (true (tuatara.frontend.fake:fake-frame-showing f "L…"))
-          (tuatara.buffer:kill-buffer b))))))
+      (with-countings-held ((lambda () (sleep 0.3)))
+        (multiple-value-bind (f editor) (run-keys "g e" :file path :width 100 :height 12)
+          (let ((b (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
+            (true (tuatara.frontend.fake:fake-frame-showing f "L…"))
+            (tuatara.buffer:kill-buffer b)))))))
 
 (define-modal-test (counting-lines in-the-editor)
   (with-test-directory (dir)
@@ -282,8 +366,8 @@ and the editor."
                (unless (or (funcall done)
                            (> (- (get-internal-real-time) start) (* seconds internal-time-units-per-second)))
                  (sleep 0.02)
-                 (tuatara.frontend.fake:fake-queue-action f #'check))))
-      (tuatara.frontend.fake:fake-queue-action f #'check))
+                 (tuatara.frontend.fake:fake-queue-event f #'check))))
+      (tuatara.frontend.fake:fake-queue-event f #'check))
     (values f (tuatara.command:run-editor f :files (list path) :setup #'tuatara.defaults:install-defaults
                                             :buffer (tuatara.buffer:find-buffer "*scratch*")))))
 
@@ -342,7 +426,7 @@ and the editor."
     (let* ((path (put-file (merge-pathnames "t.txt" dir) (sample-lines 3000)))
            (b (tuatara.buffer:make-buffer "*counting*" :text (tuatara.text:open-file-rope (namestring path)))))
       (unwind-protect
-           (let ((tuatara.io:*index-job-hook* (lambda () (sleep 0.3))))
+           (with-countings-held ((lambda () (sleep 0.3)))
              (let ((job (tuatara.io:start-indexing b)))
                (true job)
                (is equal (list job) (tuatara.runtime:jobs-of b))
@@ -367,24 +451,24 @@ and the editor."
            (b (tuatara.buffer:make-buffer "*typed-in*" :text (tuatara.text:open-file-rope (namestring path)))))
       (unwind-protect
            (let ((tuatara.io::*index-again-octets* 0)
-                 (tuatara.io::*index-again-pause* 0.4)
-                 (tuatara.io:*index-job-hook* (lambda () (sleep 0.2))))
-             (let ((job (tuatara.io:start-indexing b)))
-               (tuatara.buffer:buffer-insert b 0 "x")
-               (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil))
-             (dotimes (i 3)
-               (true (tuatara.io:finish-indexing))
-               (false (tuatara.io:index-job-of b))
-               (false (tuatara.buffer:buffer-indexed-p b))
-               (tuatara.buffer:buffer-insert b 0 "x")
-               (sleep 0.1))
-             ;; a tick sees the last edit; the pause is counted from there
-             (tuatara.io:finish-indexing)
-             (sleep 0.5)
-             (tuatara.io:finish-indexing)
-             (true (tuatara.io:index-job-of b))
-             (true (counted-in-time b))
-             (is = 3001 (tuatara.buffer:buffer-line-count b)))
+                 (tuatara.io::*index-again-pause* 0.4))
+             (with-countings-held ((lambda () (sleep 0.2)))
+               (let ((job (tuatara.io:start-indexing b)))
+                 (tuatara.buffer:buffer-insert b 0 "x")
+                 (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil))
+               (dotimes (i 3)
+                 (true (tuatara.io:finish-indexing))
+                 (false (tuatara.io:index-job-of b))
+                 (false (tuatara.buffer:buffer-indexed-p b))
+                 (tuatara.buffer:buffer-insert b 0 "x")
+                 (sleep 0.1))
+               ;; a tick sees the last edit; the pause is counted from there
+               (tuatara.io:finish-indexing)
+               (sleep 0.5)
+               (tuatara.io:finish-indexing)
+               (true (tuatara.io:index-job-of b))
+               (true (counted-in-time b))
+               (is = 3001 (tuatara.buffer:buffer-line-count b))))
         (tuatara.buffer:kill-buffer b)))))
 
 (define-modal-test (counting-lines replacement-queued-while-counted)
@@ -594,6 +678,110 @@ b")))
                  (tuatara.text:carried-line-number carried (tuatara.buffer:buffer-version b) 320000)))
            ;; the window typed in, and a segment of the count: not the hundred thousand octets of them all
            (true (< read 6000) "~d octets read again" read))
+      (forget-counted-carried b))))
+
+;; a count part done gives the lines it has passed though an edit lies beyond them, and a text
+;; emptied while counted still has its counted lines
+(define-test (counting-lines carried-count-part-done-before-an-edit)
+  (let* ((text (with-output-to-string (out) (dotimes (i 40) (format out "line~2,'0d~%" i))))
+         (v0 (tuatara.text:make-version (tuatara.text:string->rope text)))
+         (tally (tuatara.text:make-tally)))
+    ;; 7 octets a line: the first half counted, the second not yet
+    (tuatara.text::tally-fill tally #(0 140) #(140 280) #(-1 -1))
+    (tuatara.text::tally-note tally 0 0 140 20)
+    (let* ((carried (tuatara.text:carry-tally tally v0))
+           (v1 (tuatara.text:version-commit v0 (vector (tuatara.text:make-edit 200 200 (to-octets "X"))))))
+      (is = 35 (tuatara.text:carried-line-start carried v1 5))
+      (is = 0 (tuatara.text:carried-line-start carried v1 0))))
+  (let* ((v0 (tuatara.text:make-version (tuatara.text:string->rope (format nil "a~%b~%c~%d~%"))))
+         (tally (tuatara.text:make-tally)))
+    (tuatara.text::tally-fill tally #(0 4) #(4 8) #(-1 -1))
+    (tuatara.text::tally-note tally 0 0 4 2)
+    (let* ((carried (tuatara.text:carry-tally tally v0))
+           (v1 (tuatara.text:version-commit v0 (vector (tuatara.text:make-edit 0 8)))))
+      (false (tuatara.text:carried-lost-p carried v1))
+      (is equal '(0 0) (multiple-value-list (tuatara.text:carried-counted-lines carried v1))))))
+
+;; against the text itself: random texts with every kind of line end, counted in part, edited
+;; again and again; every line number and line start given is right, and a line start is given
+;; wherever the count numbers the place
+(define-test (counting-lines carried-count-part-done-agrees)
+  (let ((*random-state* (sb-ext:seed-random-state 20261129)))
+    (labels ((text (n)
+               (let ((out (tuatara.text:make-octets n)))
+                 (dotimes (i n out) (setf (aref out i) (case (random 6) (0 10) (1 13) (t (+ 97 (random 3))))))))
+             (edits (size)
+               (let ((edits '()) (at 0))
+                 (loop repeat (random 4)
+                       do (let* ((start (+ at (random (max 1 (- (1+ size) at)))))
+                                 (end (min size (+ start (if (zerop (random 2)) 0 (random 4)))))
+                                 (insert (and (or (= start end) (zerop (random 2))) (text (1+ (random 3))))))
+                            (when (> start size) (return))
+                            (push (tuatara.text:make-edit start end insert) edits)
+                            (setf at end)))
+                 (coerce (nreverse edits) 'simple-vector)))
+             (part-tally (rope)
+               (let* ((size (tuatara.text:rope-octet-length rope))
+                      (tally (tuatara.text:make-tally))
+                      (cuts (sort (remove-duplicates (list 0 size (random (1+ size)) (random (1+ size)))) #'<))
+                      (starts (butlast cuts))
+                      (ends (rest cuts)))
+                 (tuatara.text::tally-fill tally (coerce starts 'vector) (coerce ends 'vector)
+                                           (make-array (length starts) :initial-element -1))
+                 (loop for s in starts
+                       for e in ends
+                       for i from 0 below (random (1+ (length starts)))
+                       do (tuatara.text::tally-note tally i s e (tuatara.text:rope-count-newlines rope s e)))
+                 tally)))
+      (let ((wrong 0) (missed 0) (checked 0))
+        (dotimes (round 1500)
+          (let* ((old (tuatara.text:octets->rope (text (1+ (random 40)))))
+                 (version (tuatara.text:make-version old))
+                 (carried (tuatara.text:carry-tally (part-tally old) version)))
+            (dotimes (step (1+ (random 3)))
+              (setf version (tuatara.text:version-commit
+                             version (edits (tuatara.text:rope-octet-length (tuatara.text:version-rope version)))))
+              (let* ((new (tuatara.text:version-rope version))
+                     (size (tuatara.text:rope-octet-length new)))
+                (unless (tuatara.text:carried-lost-p carried version)
+                  (dotimes (byte (1+ size))
+                    (let ((got (tuatara.text:carried-line-number carried version byte)))
+                      (incf checked)
+                      (unless (or (null got) (= got (tuatara.text:rope-count-newlines new 0 byte)))
+                        (incf wrong))))
+                  (dotimes (line (+ 2 (tuatara.text:rope-count-newlines new 0 size)))
+                    (let ((got (tuatara.text:carried-line-start carried version line))
+                          (want (if (zerop line)
+                                    0
+                                    (let ((end (tuatara.text:rope-nth-newline new 0 size line))) (and end (1+ end))))))
+                      (incf checked)
+                      (cond ((and got (not (eql got want))) (incf wrong))
+                            ((and (null got) want (tuatara.text:carried-line-number carried version want))
+                             (incf missed))))))))))
+        (true (> checked 10000))
+        (is = 0 wrong)
+        (is = 0 missed)))))
+
+;; a line start halves the windows of the changes rather than walking them all
+(define-test (counting-lines carried-line-start-halves-the-windows)
+  (multiple-value-bind (b carried) (counted-carried (mixed-line-ends 30000))
+    (unwind-protect
+         (let ((looked 0)
+               (first-line (fdefinition 'tuatara.text::window-first-line)))
+           (loop with piece = (format nil "~{~a~}" (loop repeat 3 collect (format nil "replaced~%")))
+                 for at from 300000 above 1000 by 1500
+                 do (tuatara.buffer:buffer-replace b at (+ at 30) piece))
+           (let ((version (tuatara.buffer:buffer-version b)))
+             (tuatara.text:carried-line-start carried version 29000)
+             (true (> (length (tuatara.text::carried-tally-windows carried)) 150))
+             (with-functions-replaced ((tuatara.text::window-first-line
+                                        (lambda (carried window)
+                                          (incf looked)
+                                          (funcall first-line carried window))))
+               (is = (1+ (tuatara.text:rope-nth-newline (tuatara.buffer:buffer-text b) 0
+                                                        (tuatara.buffer:buffer-size b) 29000))
+                   (tuatara.text:carried-line-start carried version 29000)))
+             (true (< looked 40) "~d windows looked at" looked)))
       (forget-counted-carried b))))
 
 (define-test (counting-lines carried-count-holds-no-old-text)

@@ -15,6 +15,10 @@
 # Free Software Foundation"), name a licence without holding its text.
 # Usage: tools/licence-names.sh FILE...
 #          the licences the FILEs hold, one name a line, each once
+#        tools/licence-names.sh --files DIRECTORY
+#          the licence files of DIRECTORY, one path a line: those at its top
+#          named LICENSE, LICENCE, COPYING, COPYRIGHT or UNLICENSE (in any
+#          case, with any ending), and the texts of its LICENSES/ directory
 #        tools/licence-names.sh --untexted FILE...
 #          the licences the FILEs name whose text is in none of them
 #        tools/licence-names.sh --agrees LABEL FILE...
@@ -25,7 +29,8 @@
 #          in LABEL, but for the texts of a LICENSES/ directory (REUSE), which
 #          may hold licences of other files of the repository than the
 #          grammar's. A FILE that holds no licence known here disagrees.
-set -euo pipefail
+# A file's words are never taken as patterns of file names.
+set -euo pipefail -o noglob
 
 # the licences the text of FILE holds, one name a line; with a second
 # argument, only those whose text it holds, not those it only names
@@ -98,21 +103,35 @@ either version 2.1"; then
     echo LGPL-2.1
   fi
   # a file that names its licence by its SPDX identifier alone
-  [ -n "$texts_only" ] || sed -n 's/^.*SPDX-License-Identifier: *//p' "$1" |
+  [ -n "$texts_only" ] || tr -d '\r' < "$1" | sed -n 's/^.*SPDX-License-Identifier: *//p' |
     while IFS= read -r expression; do label_names "$expression"; done
   return 0
 }
 
-# the names of the SPDX expression $1, each as names_in gives it
+# the names of the SPDX expression $1, each as names_in gives it; what is
+# not a word of an SPDX name (letters, digits, . + -) ends a word and is left
+# out, as a comment's closing */ is
 label_names() {
   local word
-  for word in $(tr '()' '  ' <<< "$1"); do
+  for word in $(tr -c 'A-Za-z0-9.+-' ' ' <<< "$1"); do
     case "$word" in
       AND|OR|WITH|and|or|with) ;;
       *) word="${word%+}"; word="${word%-only}"; echo "${word%-or-later}" ;;
     esac
   done
 }
+
+# the licence files of the directory $1, as --files says
+licence_files() {
+  find "$1" -maxdepth 1 -type f -iregex '.*/\(licen[cs]e\|copying\|copyright\|unlicense\)[^/]*'
+  if [ -d "$1/LICENSES" ]; then find "$1/LICENSES" -maxdepth 1 -type f; fi
+}
+
+if [ "${1:-}" = --files ]; then
+  [ $# -eq 2 ] || { echo "Usage: tools/licence-names.sh --files DIRECTORY" >&2; exit 2; }
+  licence_files "$2" | LC_ALL=C sort
+  exit 0
+fi
 
 if [ "${1:-}" = --agrees ]; then
   label="$2"; shift 2

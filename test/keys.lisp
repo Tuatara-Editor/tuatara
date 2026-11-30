@@ -63,6 +63,16 @@ the editor TUATARA.COMMAND:*EDITOR* is bound to."
         (tuatara.command:define-key global "C-c t" nil))
       (is string= "M-x mark-defun marks" (tuatara.command:substitute-command-keys "\\[mark-defun] marks")))))
 
+(define-test (keys-in-text written-in-alike)
+  ;; a message, the echo area and a text formatted with keys write a command's keys in alike
+  (with-editor-session (editor "" :width 80 :height 8)
+    (let ((said (tuatara.command:message "Visit with \\[find-file], ~a" "then")))
+      (is string= "Visit with C-x C-f, then" said)
+      (is string= said (tuatara.command:unmark-keys
+                        (tuatara.command:format-with-keys nil "Visit with \\[find-file], ~a" "then")))
+      (tuatara.command:echo "Visit with \\[find-file], ~a" "then")
+      (is string= said (tuatara.command:editor-message editor)))))
+
 (define-test (keys-in-text coloured-where-shown)
   ;; a message's keys, in the echo area
   (with-editor-session (editor "" :width 80 :height 8)
@@ -76,7 +86,7 @@ the editor TUATARA.COMMAND:*EDITOR* is bound to."
     (declare (ignore editor))
     (let* ((b (tuatara.buffer:find-buffer "*Help*"))
            (text (tuatara.buffer:buffer-string b))
-           (spans (coerce (car (tuatara.buffer:buffer-local b 'tuatara.defaults::made-spans)) 'list)))
+           (spans (tuatara.defaults::made-spans-list b)))
       (true (search "M-q" text))
       (true (find :help-key-binding spans :key #'third))
       (true (some (lambda (span) (string= "M-q" (subseq text (first span) (second span)))) spans))

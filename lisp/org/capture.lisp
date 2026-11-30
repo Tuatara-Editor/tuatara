@@ -125,7 +125,7 @@ has no key."
       (let ((key (field "key")) (file (field "file")))
         (when key
           (make-capture-template
-           key (or (field "name") (pathname-name file-name))
+           key (or (field "name") (tuatara.io:native-file-stem file-name))
            (cond ((yes "journal") (list :journal))
                  ((and file (field "outline"))
                   (list* :olp file (mapcar (lambda (title) (string-trim " " title))
@@ -184,23 +184,29 @@ is."
 
 (defun org-capture-fill (template &key link selection target-buffer day)
   "TEMPLATE with its %-escapes filled in (*ORG-CAPTURE-ESCAPES* lists them),
-asking for what it asks, in order, as two values: the text, and where %? is
-in it (its end when it has none). LINK is (LINK LABEL) for %a, SELECTION the
-text for %i, TARGET-BUFFER the file whose tags %^g offers first, DAY a day
-number that %t and %T give instead of today."
-  (let ((now (org-now)) (point nil) (i 0) (n (length template)))
+asking for what it asks, in order, as three values: the text, where %? is
+in it (its end when it has none), and whether it filled in a date (%t, %T,
+%^t or %^T). LINK is (LINK LABEL) for %a, SELECTION the text for %i,
+TARGET-BUFFER the file whose tags %^g offers first, DAY a day number that %t
+and %T give instead of today."
+  (let ((now (org-now)) (point nil) (dated nil) (i 0) (n (length template)))
     (values
      (with-output-to-string (out)
        (loop while (< i n)
              do (if (or (char/= (char template i) #\%) (= i (1- n)))
                     (progn (write-char (char template i) out) (incf i))
-                    (multiple-value-bind (text after)
-                        (org-capture-escape template (1+ i) now link selection target-buffer day)
-                      (if (eq text :point)
-                          (setf point (file-position out))
-                          (write-string text out))
-                      (setf i after)))))
-     point)))
+                    (let ((letter (if (and (char= (char template (1+ i)) #\^) (< (+ i 2) n))
+                                      (char template (+ i 2))
+                                      (char template (1+ i)))))
+                      (when (find letter "tT") (setf dated t))
+                      (multiple-value-bind (text after)
+                          (org-capture-escape template (1+ i) now link selection target-buffer day)
+                        (if (eq text :point)
+                            (setf point (file-position out))
+                            (write-string text out))
+                        (setf i after))))))
+     point
+     dated)))
 
 (defun org-capture-escape (template at now link selection target-buffer day)
   "What the %-escape of TEMPLATE whose letter is at AT is filled in with, and
@@ -322,16 +328,19 @@ where it begins there (an octet)."
 (defun org-capture-clock (buffer at started resume)
   "Clock the heading of BUFFER at the octet AT from the universal time
 STARTED; with RESUME, stop it now and clock again what ran before."
-  ;; the clock's line held by its anchor, which moves with the lines put in above it
-  (let ((before (and *org-clock* (list (org-clock-buffer *org-clock*) (org-clock-line *org-clock*)))))
+  ;; the task the clock ran for held by an anchor, which moves with the lines put in above it
+  (let ((before (and resume *org-clock*
+                     (multiple-value-bind (b octet) (org-clock-task-start *org-clock*)
+                       (and b (cons b (tuatara.text:make-anchor (tuatara.buffer:buffer-version b) octet
+                                                                :bias :after)))))))
     (setf (tuatara.buffer:buffer-point buffer) at)
     (org-clock-in-here buffer :now started)
     (when resume
       (org-clock-out-now)
-      (when (and before (live-buffer-p (first before)))
-        (let ((b (first before)))
+      (when (and before (live-buffer-p (car before)))
+        (let ((b (car before)))
           (setf (tuatara.buffer:buffer-point b)
-                (tuatara.text:anchor-position (second before) (tuatara.buffer:buffer-version b)))
+                (tuatara.text:anchor-position (cdr before) (tuatara.buffer:buffer-version b)))
           (org-clock-in-here b))))))
 
 (defun org-capture-choose (templates)
@@ -373,14 +382,12 @@ the capture is for that day (ORG-CAPTURE-ON-DAY)."
                              (search "%^g" (capture-template-text template))
                              (ignoring-errors-reported ("reading ~a to capture into" (second target))
                                (org-capture-target-buffer target)))))
-    (multiple-value-bind (text point)
+    (multiple-value-bind (text point dated)
         (org-capture-fill (capture-template-text template) :link (and (first link) link)
                                                            :selection (org-capture-selection origin)
                                                            :target-buffer target-buffer
                                                            :day day)
-      (when (and day (not (eq (first target) :journal))
-                 (notany (lambda (form) (search form (capture-template-text template)))
-                         '("%t" "%T" "%^t" "%^T")))
+      (when (and day (not (eq (first target) :journal)) (not dated))
         (multiple-value-setq (text point) (org-capture-on-day-text text point day)))
       (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*Capture*") :text text))
             (description (capture-template-name template)))

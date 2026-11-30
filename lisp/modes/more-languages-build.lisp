@@ -1,11 +1,10 @@
-;;;; lisp/modes/more-languages-build.lisp --- The shells, build files and version control Helix knows, in major modes
-;;;; named as Emacs's.
+;;;; lisp/modes/more-languages-build.lisp --- Modes for the shells, build files and version control Helix knows.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; Each language is parsed with the grammar and coloured, indented and
 ;;;; selected by the rules Helix uses for it (syntax/), in a major mode named as
-;;;; the one Emacs or its best-known package edits it with. A file type another
-;;;; mode already claims stays that mode's.
+;;;; the one Emacs or its best-known package edits it with. A file type or a
+;;;; #! program another mode already claims stays that mode's.
 ;;;;
 ;;;; Written by tools/languages/generate.py: change that, not this file.
 
@@ -149,7 +148,7 @@
   "Elvish shell scripts, parsed with tree-sitter-elvish."
   :grammar "elvish" :modes (elvish-mode) :indent 2 :queries "elvish")
 
-(define-major-mode dune-mode prog-mode
+(define-major-mode dune-mode lisp-family-mode
   "Dune build files, for OCaml."
   :lighter "Dune"
   :comment (";" ";;")

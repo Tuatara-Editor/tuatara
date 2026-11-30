@@ -16,7 +16,10 @@
   "Options every git command gets (RUN-GIT): no fetching of objects a partial
 clone lacks, no file-system monitor, no signatures checked and no pager; and
 the files named taken as they are, never as patterns (a file called * is
-that file alone), but in the commands *GIT-OWN-PATHSPECS* names.")
+that file alone), but in the commands *GIT-OWN-PATHSPECS* names.
+Obsolete as a name to bind since 0.90.51, and to be taken out of what
+tuatara.git exports at 1.0: RUN-GIT-PROGRAM's LAZY-FETCH lets git fetch what
+a partial clone lacks.")
 
 (defparameter *git-english* (list "LC_ALL=C")
   "What git is given where the words it prints are looked for (a refused
@@ -28,9 +31,9 @@ the language the person works in.")
 \(:/ for the whole tree), run without --literal-pathspecs, which would take
 those as names of files.")
 
-(defvar *git-lazy-fetch-option* :unknown
-  "Whether the git found has the --no-lazy-fetch option (version 2.43 on):
-:UNKNOWN until GIT-SAFETY first asks, then true or NIL.")
+(defvar *git-versions* (make-hash-table :test 'equal :synchronized t)
+  "The versions of the gits asked (GIT-VERSION), by the program's path: each
+as GIT-VERSION-NUMBERS gives it, or NIL when it says none.")
 
 (defun git-version-numbers (git)
   "The numbers of the version of the program GIT, as git --version prints it
@@ -48,24 +51,43 @@ those as names of files.")
                       collect number
                       while (and end (char= (char text end) #\.) (< (1+ end) (length text)))))))))
 
-(defun git-has-lazy-fetch-option-p ()
-  "True when the git found takes --no-lazy-fetch (from version 2.43), asked
-of it once."
-  (when (eq *git-lazy-fetch-option* :unknown)
-    (setf *git-lazy-fetch-option*
-          (let* ((git (tuatara.io:find-program "git"))
-                 (version (and git (ignoring-errors-reported ("asking ~a for its version" git)
-                                     (git-version-numbers git)))))
-            (and version (or (> (first version) 2) (and (= (first version) 2) (>= (or (second version) 0) 43)))))))
-  *git-lazy-fetch-option*)
+(defun git-version (&optional git)
+  "The numbers of the version of the program GIT (GIT-VERSION-NUMBERS), the
+git on your PATH when NIL, asked of each once a session; NIL when there is no
+git or it says none."
+  (let ((git (or git (tuatara.io:find-program "git"))))
+    (and git
+         (multiple-value-bind (version seen) (gethash git *git-versions*)
+           (if seen
+               version
+               (setf (gethash git *git-versions*)
+                     (ignoring-errors-reported ("asking ~a for its version" git) (git-version-numbers git))))))))
 
-(defun git-safety (arguments)
-  "The options of *GIT-SAFETY* git is given to run with ARGUMENTS, leaving out
-what the git found does not know."
+(defun git-version-at-least-p (least &optional git)
+  "True when the program GIT, the git on your PATH when NIL, is of the version
+LEAST, a list of numbers (2 41), or newer (GIT-VERSION)."
+  (let ((version (git-version git)))
+    (and version
+         (loop for want in least
+               for have = (pop version)
+               do (cond ((null have) (return (zerop want)))
+                        ((> have want) (return t))
+                        ((< have want) (return nil)))
+               finally (return t)))))
+
+(defun git-has-lazy-fetch-option-p (&optional git)
+  "True when the program GIT, the git on your PATH when NIL, takes
+--no-lazy-fetch (from version 2.43)."
+  (git-version-at-least-p '(2 43) git))
+
+(defun git-safety (arguments &key lazy-fetch git)
+  "The options of *GIT-SAFETY* the program GIT, the git on your PATH when NIL,
+is given to run with ARGUMENTS, leaving out what it does not know, and with
+LAZY-FETCH --no-lazy-fetch."
   (let ((options (if (member (first (git-command-words arguments)) *git-own-pathspecs* :test #'equal)
                      (remove "--literal-pathspecs" *git-safety* :test #'string=)
                      *git-safety*)))
-    (if (and (member "--no-lazy-fetch" options :test #'string=) (not (git-has-lazy-fetch-option-p)))
+    (if (and (member "--no-lazy-fetch" options :test #'string=) (or lazy-fetch (not (git-has-lazy-fetch-option-p git))))
         (remove "--no-lazy-fetch" options :test #'string=)
         options)))
 
@@ -106,22 +128,27 @@ the next word, each time it is given."
 
 (defun git-places (directory arguments environment)
   "Where git run with ARGUMENTS in DIRECTORY and ENVIRONMENT (NAME=VALUE
-strings, the first of a name the one in force, as a program reads them) works,
-as four values, native names. The first is the directory it runs in, each -C taken
-in turn. The second is the repository directory --git-dir or GIT_DIR names, or NIL.
-The third is the working directory --work-tree or GIT_WORK_TREE names, or NIL. The
-fourth is a list of the other places its variables have it write in
-\(GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY, GIT_COMMON_DIR)."
+strings, the first of a name the one in force, as a program reads them)
+works, as four values, native names. The first is the directory it runs in,
+each -C taken in turn. The second is the repository directory --git-dir or
+GIT_DIR names, or NIL. The third is the working directory --work-tree or
+GIT_WORK_TREE names, or NIL. The fourth is a list of the other places its
+variables have it write in (GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY,
+GIT_COMMON_DIR)."
   (let ((here (tuatara.io:native directory)) (git-dir nil) (work-tree nil))
     (flet ((from-here (path)
              (tuatara.io:clean-path (if (uiop:string-prefix-p "/" path) path (tuatara.io:path-join here path)))))
-      (loop for (name . more) on arguments
-            while (uiop:string-prefix-p "-" name)
-            do (cond ((and (string= name "-C") more) (setf here (from-here (first more))))
-                     ((uiop:string-prefix-p "--git-dir=" name) (setf git-dir (subseq name 10)))
-                     ((and (string= name "--git-dir") more) (setf git-dir (first more)))
-                     ((uiop:string-prefix-p "--work-tree=" name) (setf work-tree (subseq name 12)))
-                     ((and (string= name "--work-tree") more) (setf work-tree (first more)))))
+      ;; the options before the command, a value in the next word stepped over as GIT-COMMAND-WORDS does
+      (loop with words = arguments
+            while (and words (uiop:string-prefix-p "-" (first words)))
+            do (destructuring-bind (name &optional value &rest more) words
+                 (declare (ignore more))
+                 (cond ((string= name "-C") (when value (setf here (from-here value))))
+                       ((uiop:string-prefix-p "--git-dir=" name) (setf git-dir (subseq name 10)))
+                       ((string= name "--git-dir") (setf git-dir value))
+                       ((uiop:string-prefix-p "--work-tree=" name) (setf work-tree (subseq name 12)))
+                       ((string= name "--work-tree") (setf work-tree value)))
+                 (setf words (if (member name *git-options-taking-values* :test #'string=) (cddr words) (rest words)))))
       (flet ((variable (name)
                (let ((prefix (concatenate 'string name "=")))
                  (loop for setting in environment
@@ -318,15 +345,17 @@ CANCEL, a cons, stops git when its car turns true; on the thread of a job,
 stopping the job ends git at once. The process is ended however it stops.
 ENVIRONMENT, NAME=VALUE strings, is added to git's. With ERRORS, what git says
 on its error output (*GIT-SAID-LIMIT* octets of it at most) is read apart as
-text, the fourth value. INPUT, a string, is given on its standard input. With
+text, the fourth value. INPUT, a string, is given on its standard input, a
+raw byte's character as that octet (TUATARA.TEXT:STRING-OCTETS). With
 SECONDS, git is ended once it has run that long, as if stopped. Git printing
 more octets than LIMIT (*PROGRAM-OUTPUT-LIMIT* when it is NIL), or with LINE a
 line longer than that, is ended, NIL and NIL given, and true as a third value.
 
 In a repository you trust, git looks for no repository above its top and takes
 no bare one it finds on the way. In any other, git only reads, on a shadow of
-the repository, and runs none of its programs: see GIT-READS-ONLY-P for which
-those are, and CALL-GIT-READING for how. ENVIRONMENT is not given to it, it is
+the repository, and runs none of its programs, shut in the sandbox where
+there is one (RUN-GIT-SHUT-IN): see GIT-READS-ONLY-P for which those are, and
+CALL-GIT-READING for how. ENVIRONMENT is not given to it, it is
 ended after *GIT-READING-SECONDS* when SECONDS gives no time, and a command that
 would do more is refused, GIT-REFUSED signalled; the disk failing while its
 shadow is made gives NIL, any other error reaching the caller. Once git has
@@ -348,13 +377,13 @@ run too long there, git is not run there again this session
              (multiple-value-prog1
                  (handling-errors-reported ("reading ~a with git" top)
                      (call-git-reading top directory arguments
-                                       (lambda (arguments looking-environment here)
+                                       (lambda (arguments looking-environment here places)
                                          (run-git-program git here arguments
                                                           :cancel cancel :line line :errors errors :input input
                                                           :seconds (or seconds *git-reading-seconds*) :limit limit
-                                                          :reading t :environment looking-environment
+                                                          :reading places :environment looking-environment
                                                           :timed-out timed-out)))
-                   ;; refused: said by the caller; the disk failing under the shadow: no answer
+                   ;; a refusal is the caller's to say; the disk failing under the shadow gives no answer
                    (git-refused (e) (error e))
                    ((or tuatara.io:file-system-error file-error stream-error) () (values nil nil)))
                (when (car timed-out) (note-git-timed-out top))))))))
@@ -382,77 +411,196 @@ was read and as a third when it was more than LIMIT octets."
   "The most octets of what git says on its error output kept, to say why it
 failed (RUN-GIT with ERRORS); the rest is read and let go.")
 
-(defun run-git-program
-    (git directory arguments &key cancel line environment errors input seconds limit reading options timed-out)
-  "Run the program GIT as RUN-GIT runs git, once it has found it. A command
-that would write in the working files of a repository holding an evidence
-directory is refused, never run (CHECK-GIT-WRITING); in a repository holding
-one, git runs no hook of the repository's (core.hooksPath=/dev/null). With
-READING, ARGUMENTS only read, made so by CALL-GIT-READING: nothing is looked
-at, and git is given none of your GIT_ variables. TIMED-OUT, a cons, has its
-car made true when git is ended for running past SECONDS. The options of
-*GIT-SAFETY*, then OPTIONS, come after any of ARGUMENTS' own before its
-command, so that they are the ones in force."
-  (let* ((limit (or limit *program-output-limit*))
-         (words (git-command-words arguments))
-         (leading (ldiff arguments words))
+(defun git-program-words (git directory arguments environment reading options &key lazy-fetch)
+  "What RUN-GIT-PROGRAM starts for GIT, ARGUMENTS in DIRECTORY, as two values:
+the whole command, and the environment, NAME=VALUE strings, ENVIRONMENT
+first. The options of *GIT-SAFETY*, then OPTIONS, come after any of ARGUMENTS'
+own before its command, so that they are the ones in force. Without READING,
+the command is checked first (CHECK-GIT-WRITING), and in a repository holding
+an evidence directory git runs no hook of the repository's
+\(core.hooksPath=/dev/null); with it, none of your GIT_ variables is given.
+LAZY-FETCH is GIT-SAFETY's."
+  (let* ((words (git-command-words arguments))
          ;; all git is given, the editor's own variables and its client's among them: what it is checked against
          (environment (append environment (list "GIT_TERMINAL_PROMPT=0")
                               (if reading
                                   (remove-if (lambda (setting) (uiop:string-prefix-p "GIT_" setting))
                                              (tuatara.io:program-environment))
-                                  (tuatara.io:program-environment))))
-         ;; the editor's own options after yours, so that they are the ones in force
-         (arguments (append leading (git-safety arguments) options
-                            (and (not reading)
-                                 (check-git-writing directory arguments environment)
-                                 (list "-c" "core.hooksPath=/dev/null"))
-                            words)))
-    (handling-errors-reported ("running git ~a in ~a" (or (first words) "") directory)
-        (tuatara.io:call-with-program
-         (list* git "-C" (tuatara.io:native directory) arguments)
-         (lambda (process)
-           (let ((stream (sb-ext:process-output process))
-                 (listener (and errors
-                                (tuatara.runtime:make-guarded-thread
-                                 (lambda ()
-                                   (ignoring-errors-reported ("reading what git says")
-                                                             (tuatara.io:read-stream-octets (sb-ext:process-error process)
-                                                                                            :limit *git-said-limit* :drain t)))
-                                 :name "tuatara git messages")))
-                 (octets nil) (stopped nil) (cancelled nil) (too-large nil)
-                 (timer (and seconds (sb-ext:make-timer (lambda () (when (sb-ext:process-alive-p process)
-                                                                     (when timed-out (setf (car timed-out) t))
-                                                                     (ignoring-errors-reported ("ending git")
-                                                                                               (sb-ext:process-kill process 9))))
-                                                        :thread t))))
-             (when timer (sb-ext:schedule-timer timer seconds))
-             (when input
-               (let ((in (sb-ext:process-input process)))
-                 (ignoring-errors-reported ("giving git its input") (write-string input in))
-                 (ignoring-errors-reported ("closing git's input") (close in))))
-             (unwind-protect
-                  (if line
-                      (loop (multiple-value-bind (text cut) (tuatara.io:read-line-bounded stream limit)
-                              (cond ((null text) (return))
-                                    (cut (setf too-large t) (return))
-                                    ((and cancel (car cancel)) (setf cancelled t) (return))
-                                    ((funcall line text) (setf stopped t) (return)))))
-                      (setf (values octets too-large cancelled)
-                            (tuatara.io:read-stream-octets stream :limit limit :cancel cancel)))
-               (when timer (sb-ext:unschedule-timer timer)))
-             ;; read to its end: git is done, and how it ended is known once it is waited for
-             (unless (or stopped cancelled too-large) (sb-ext:process-wait process))
-             (when (and listener (or stopped cancelled too-large) (sb-ext:process-alive-p process))
-               (ignoring-errors-reported ("ending git") (sb-ext:process-kill process 15)))
-             (let ((said (and listener
-                              (let ((octets (sb-thread:join-thread listener :default nil)))
-                                (if octets (tuatara.text:lenient-string octets) ""))))
-                   (ok (and (not too-large) (not cancelled) (or stopped (eql 0 (sb-ext:process-exit-code process))))))
-               (cond ((and too-large listener) (values nil nil t said))
-                     (too-large (values nil nil t))
-                     (listener (values (and (not line) (not cancelled) octets) ok nil said))
-                     (t (values (and (not line) (not cancelled) octets) ok))))))
-         :job tuatara.runtime:*job* :input (and input :stream) :output :stream :error (and errors :stream)
-         :environment environment)
+                                  (tuatara.io:program-environment)))))
+    (values (append (list git "-C" (tuatara.io:native directory))
+                    (ldiff arguments words) (git-safety arguments :lazy-fetch lazy-fetch :git git) options
+                    (and (not reading)
+                         (check-git-writing directory arguments environment)
+                         (list "-c" "core.hooksPath=/dev/null"))
+                    words)
+            environment)))
+
+(defun run-git-program
+    (git directory arguments &key cancel line environment errors input seconds limit reading options timed-out
+                                  lazy-fetch)
+  "Run the program GIT as RUN-GIT runs git, once it has found it, giving what
+RUN-GIT gives. With LAZY-FETCH, git may fetch the objects a partial clone
+lacks from its address, as a package's own scratch repository does. A command
+that would write in the working files of a repository holding an evidence
+directory is refused, never run (GIT-PROGRAM-WORDS). With READING, ARGUMENTS
+only read, made so by CALL-GIT-READING, and READING says the places git reads
+and writes there, a plist: :DIRECTORIES, read, and :WRITABLE, the shadow's.
+Git then runs shut in (RUN-GIT-SHUT-IN): by bwrap, or, where bwrap is not
+ready or may not be shown the repository (your home directory or one holding
+it), held by Landlock; where neither can hold it, GIT-REFUSED is signalled
+saying why. The git run, and asked for its version, is then the system's own
+\(TUATARA.IO:SANDBOX-FIND-PROGRAM). TIMED-OUT, a cons, has its car made true
+when git is ended for running past SECONDS."
+  (when reading
+    (setf git (or (tuatara.io:sandbox-find-program "git")
+                  (error 'git-refused :operation (or (first (git-command-words arguments)) "") :path directory
+                                      :reason "git is not among the system's programs, which alone are shut in"))))
+  (multiple-value-bind (command environment)
+      (git-program-words git directory arguments environment reading options :lazy-fetch lazy-fetch)
+    (handling-errors-reported ("running git ~a in ~a" (or (first (git-command-words arguments)) "") directory)
+        (if reading
+            (multiple-value-bind (status detail) (tuatara.io:sandbox-status)
+              (let ((unshown (find-if-not #'tuatara.io:shown-place-p
+                                          (append (getf reading :directories) (getf reading :writable)))))
+                (run-git-shut-in command environment reading
+                                 :cancel cancel :line line :errors errors :input input :seconds seconds
+                                 :limit limit :timed-out timed-out
+                                 :held (cond (unshown (format nil "~a may not be shown to bwrap"
+                                                              (abbreviated-path unshown)))
+                                             ((not (eq status :ready)) detail)))))
+            (run-git-process command environment :cancel cancel :line line :errors errors :input input
+                                                 :seconds seconds :limit limit :timed-out timed-out))
+      ;; a refusal is the caller's to say
+      (git-refused (e) (error e))
       (error () (values nil nil)))))
+
+(defun git-run-result (octets ok too-large said &key line cancelled)
+  "The values RUN-GIT gives for a run of git that printed OCTETS, ended well
+when OK, printed too much when TOO-LARGE and said SAID on its error output
+\(NIL when that was not asked for); no octets with LINE or once CANCELLED."
+  (cond ((and too-large said) (values nil nil t said))
+        (too-large (values nil nil t))
+        (said (values (and (not line) (not cancelled) octets) ok nil said))
+        (t (values (and (not line) (not cancelled) octets) ok))))
+
+(defun run-git-process (command environment &key cancel line errors input seconds limit timed-out)
+  "Run git, COMMAND as GIT-PROGRAM-WORDS makes it, as a process of its own
+with ENVIRONMENT, for RUN-GIT-PROGRAM, whose keys these are. Ended past
+SECONDS, while it prints or after, it is ended with every program it
+started, which could hold its output open."
+  (let ((limit (or limit *program-output-limit*)))
+    (tuatara.io:call-with-program
+     command
+     (lambda (process)
+       (let ((stream (sb-ext:process-output process))
+             (listener (and errors
+                            (tuatara.runtime:make-guarded-thread
+                             (lambda ()
+                               (ignoring-errors-reported ("reading what git says")
+                                 (tuatara.io:read-stream-octets (sb-ext:process-error process)
+                                                                :limit *git-said-limit* :drain t)))
+                             :name "tuatara git messages")))
+             (octets nil) (stopped nil) (cancelled nil) (too-large nil)
+             (timer (and seconds
+                         (sb-ext:make-timer (lambda ()
+                                              (when (sb-ext:process-alive-p process)
+                                                (when timed-out (setf (car timed-out) t))
+                                                (ignoring-errors-reported ("ending git")
+                                                  (sb-ext:process-kill process 9 :process-group))))
+                                            :thread t))))
+         (when timer (sb-ext:schedule-timer timer seconds))
+         (unwind-protect
+              (progn
+                (when input
+                  (let ((in (sb-ext:process-input process)))
+                    (ignoring-errors-reported ("giving git its input")
+                      (write-sequence (tuatara.text:string-octets input) in))
+                    (ignoring-errors-reported ("closing git's input") (close in))))
+                (if line
+                    (loop (multiple-value-bind (text cut) (tuatara.io:read-line-bounded stream limit)
+                            (cond ((null text) (return))
+                                  (cut (setf too-large t) (return))
+                                  ((and cancel (car cancel)) (setf cancelled t) (return))
+                                  ((funcall line text) (setf stopped t) (return)))))
+                    (setf (values octets too-large cancelled)
+                          (tuatara.io:read-stream-octets stream :limit limit :cancel cancel)))
+                ;; read to its end: git is done, and how it ended is known once it is waited for, the timer
+                ;; still set for one that shut its output and went on
+                (unless (or stopped cancelled too-large)
+                  ;; ended by the timer, or by the job stopped, it is waited for no longer
+                  (sb-ext:process-wait process)
+                  (when (and cancel (car cancel) (not (eql 0 (sb-ext:process-exit-code process))))
+                    (setf cancelled t))))
+           (when timer (sb-ext:unschedule-timer timer)))
+         (when (and listener (or stopped cancelled too-large) (sb-ext:process-alive-p process))
+           (ignoring-errors-reported ("ending git") (sb-ext:process-kill process 15 :process-group)))
+         (let ((said (and listener
+                          (let ((octets (sb-thread:join-thread listener :default nil)))
+                            (if octets (tuatara.text:lenient-string octets) ""))))
+               (ok (and (not too-large) (not cancelled)
+                        (or stopped (and (not (sb-ext:process-alive-p process))
+                                         (eql 0 (sb-ext:process-exit-code process)))))))
+           (git-run-result octets ok too-large said :line line :cancelled cancelled))))
+     :job tuatara.runtime:*job* :input (and input :stream) :output :stream :error (and errors :stream)
+     :environment environment)))
+
+(defun run-git-shut-in (command environment places &key cancel line errors input seconds limit timed-out held)
+  "Run git, COMMAND as GIT-PROGRAM-WORDS makes it (the git the sandbox has
+first), shut in the sandbox (TUATARA.IO:SANDBOX-RUN), for RUN-GIT-PROGRAM,
+whose keys these are. It reads the system's programs and the places PLACES
+names (:DIRECTORIES read only, :WRITABLE writable) and nothing else, held to
+*SANDBOX-MEMORY*: shut in by bwrap, with no home directory and no network,
+or with HELD, why bwrap cannot, held by Landlock to those files (its LANDLOCK).
+GIT-REFUSED, saying both whys, when Landlock cannot hold it either. Of
+ENVIRONMENT it is given the GIT_ variables, with your time zone. INPUT is read
+from a sealed file in memory. With LINE, each line is given to it as it
+comes, and git is ended once it returns true."
+  (let* ((limit (or limit *program-output-limit*))
+         (environment (append (sandbox-time-zone)
+                              (loop for setting in environment
+                                    for equals = (position #\= setting)
+                                    when (and equals (uiop:string-prefix-p "GIT_" setting))
+                                      collect (list (subseq setting 0 equals) (subseq setting (1+ equals))))))
+         (stopped nil) (too-large nil) (piece (make-array 0 :element-type '(unsigned-byte 8) :adjustable t
+                                                             :fill-pointer 0)))
+    (labels ((take-lines (octets count)
+               ;; each whole line given to LINE as text, what follows the last kept for the next piece
+               (loop with start = 0
+                     for end = (position 10 octets :start start :end count)
+                     until (or stopped too-large)
+                     do (cond ((null end)
+                               (loop for i from start below count do (vector-push-extend (aref octets i) piece))
+                               (when (> (length piece) limit) (setf too-large t))
+                               (return))
+                              (t
+                               (loop for i from start below end do (vector-push-extend (aref octets i) piece))
+                               (if (> (length piece) limit)
+                                   (setf too-large t)
+                                   (let ((text (piece-text)))
+                                     (setf (fill-pointer piece) 0 start (1+ end))
+                                     (when (funcall line text) (setf stopped t))))))))
+             (piece-text ()
+               (tuatara.text:lenient-string (coerce piece '(simple-array (unsigned-byte 8) (*)))))
+             (run (fd)
+               (tuatara.io:sandbox-run (first command) (rest command)
+                                       :input fd :seconds seconds
+                                       :output-limit (if line nil limit) :cancel cancel :environment environment
+                                       :directories (getf places :directories) :writable (getf places :writable)
+                                       :on-output (and line #'take-lines) :landlock (and held t)
+                                       :watch (and line (lambda () (cond (stopped :stopped) (too-large :too-much)))))))
+      (multiple-value-bind (octets outcome said)
+          (if input
+              (tuatara.io:call-with-memory-file "git input" (tuatara.text:string-octets input) #'run)
+              (run nil))
+        (when (eq outcome :unavailable)
+          (error 'git-refused :operation (or (first (git-command-words (rest command))) "")
+                              :path (or (first (getf places :directories)) "")
+                              :reason (format nil "neither bwrap (~a) nor Landlock (~a) can shut git in here"
+                                              (or held "it is not ready") said)))
+        ;; a last line with no newline after it
+        (when (and line (eq outcome :done) (plusp (length piece)) (not stopped))
+          (when (funcall line (piece-text)) (setf stopped t)))
+        (when (and (eq outcome :timeout) timed-out) (setf (car timed-out) t))
+        (let ((too-large (or too-large (eq outcome :too-much))))
+          (git-run-result octets (or stopped (eq outcome :done)) too-large (and errors (or said ""))
+                          :line line :cancelled (eq outcome :cancelled)))))))

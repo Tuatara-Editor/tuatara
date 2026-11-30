@@ -15,12 +15,12 @@ unspecified. BOLD, ITALIC, UNDERLINE, REVERSE and DIM are true or NIL
 (unspecified). EXTEND true carries the face on past the end of a line it covers
 the newline of, to the window's edge. FONT is the name of a font without its
 size (\"DejaVu Sans Mono\") that a window of its own paints the text in, at its
-own size; a terminal shows its own. HEIGHT, 2 or 3, has a window of its own draw
-a line beginning in the face that many rows tall, its letters as many times as
-wide (a headline drawn large); NIL, or 1, for one row. INHERIT names a face
-whose attributes fill in what this one leaves unspecified. DOC says what the
-face is used for. BASE is the attribute list its definition gave it, which a
-theme starts from."
+own size; a terminal shows its own. HEIGHT, more than 1 and at most 3 (5/4,
+3/2, 2), has a window of its own draw a line beginning in the face that many
+rows tall, its letters as many times as wide (a headline drawn large); NIL for
+one row. INHERIT names a face whose attributes fill in what this one leaves
+unspecified. DOC says what the face is used for. BASE is the attribute list
+its definition gave it, which a theme starts from."
   (name nil :read-only t :documentation "The name of FACE, a keyword.")
   (doc "" :documentation "What FACE is used for.")
   (fg nil :documentation "The foreground colour of FACE, or NIL.")
@@ -50,6 +50,18 @@ list; themes start from these."))
 
 (defvar *face-generation* 0
   "Incremented whenever a face changes, so that painters can drop cached translations.")
+
+(defvar *faces-added* (list 0)
+  "A cons whose car counts the faces made the first time they were wanted
+\(ADD-FACE), which leave *FACE-GENERATION* where it is.")
+
+(defvar *adding-face* nil
+  "True while a face is made that nothing can have looked up before (ADD-FACE).")
+
+(defun faces-version ()
+  "A number that moves whenever a face is made or changed, for frontends that
+send the faces elsewhere: *FACE-GENERATION* with the faces added since."
+  (+ *face-generation* (car *faces-added*)))
 
 (defvar *theme-generation* 0
   "Incremented whenever a theme is put in force (APPLY-THEME), every face
@@ -108,8 +120,21 @@ not given are left as they are. For themes and init files:
     (when font-p (setf (face-font face) font))
     (when height-p (setf (face-height face) (and (realp height) (> height 1) (min (rationalize height) 3))))
     (when inherit-p (setf (face-inherit face) inherit))
-    (incf *face-generation*)
+    (unless *adding-face*
+      (incf *face-generation*))
     face))
+
+(defun add-face (name &rest attributes)
+  "Make the face NAME with ATTRIBUTES, as SET-FACE-ATTRIBUTES takes them, the
+first time it is wanted: no painter can have looked it up before, so what
+they keep is kept and *FACE-GENERATION* left where it is; the faces made so
+are counted in *FACES-ADDED*. A face of that name already there is set as
+SET-FACE-ATTRIBUTES sets it. Returns the face."
+  (if (find-face name)
+      (apply #'set-face-attributes name attributes)
+      (let ((*adding-face* t))
+        (prog1 (apply #'set-face-attributes name attributes)
+          (sb-ext:atomic-incf (car *faces-added*))))))
 
 (defvar *themes* (make-hash-table :test 'eq :synchronized t)
   "Every theme, keyed by name.")
@@ -269,16 +294,23 @@ Options may come before the settings:
 
 (defvar *user-face-settings* '()
   "Face settings made by you (SET-USER-FACE, the init file's SET-FACE), as
-a list of (FACE . ATTRIBUTES) in the order made; applied after any theme, so
-your own choices always win.")
+a list of (FACE . ATTRIBUTES) in the order the faces were first set, each
+attribute once with the value set last; applied after any theme, so your own
+choices always win.")
 
 (defun set-user-face (name &rest attributes)
   "Set ATTRIBUTES of face NAME as your own choice: applied now, and again
-after every theme change."
+after every theme change. An attribute set again replaces what it was set to
+before; the others stay."
   (let ((entry (assoc name *user-face-settings*)))
-    (if entry
-        (setf (cdr entry) (append attributes (cdr entry)))
-        (setf *user-face-settings* (append *user-face-settings* (list (cons name attributes))))))
+    (unless entry
+      (setf entry (list name)
+            *user-face-settings* (append *user-face-settings* (list entry))))
+    ;; the first of a key given twice is the one applied, as keyword arguments go
+    (loop for (key value) on attributes by #'cddr
+          for index from 0
+          unless (loop for earlier in attributes by #'cddr repeat index thereis (eq earlier key))
+            do (setf (getf (cdr entry) key) value)))
   (apply #'set-face-attributes name attributes))
 
 (defun theme-names ()

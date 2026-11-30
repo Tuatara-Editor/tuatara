@@ -10,6 +10,16 @@ outline, a ; inherits: A,B line taking in the rules of A and B). A sample of eac
 errors and is coloured. Files find their languages' modes by extension (as written, then in any
 case), name and first line.")
 
+(define-test (languages capture-faces-found-again-making-nothing)
+  ;; the faces of a query's captures, asked for each frame, are found again without making anything
+  (let ((query (tuatara.defaults::language-compiled-query (language-named 'rust) :colouring)))
+    (dolist (case '((:rich 0) (:sparse 1)))
+      (destructuring-bind (style level) case
+        (let ((faces (tuatara.defaults::query-faces query style level)))
+          (is eq faces (tuatara.defaults::query-faces query style level))
+          (is = 0 (nth-value 2 (tuatara.bench::measuring (tuatara.defaults::query-faces query style level)))
+              "~a" style))))))
+
 (define-test (languages every-language-works)
   ;; the grammar is there, and every set of rules the language has compiles
   (dolist (language tuatara.defaults::*languages*)

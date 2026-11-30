@@ -69,9 +69,11 @@ system once: each batch of work run in parallel asks."
 
 (defun worker-count ()
   "How many worker threads the pool runs: nine in ten of the processors,
-rounded down, at least one, so that work in the background (counting a
-file's lines, searching) always leaves the editor's own thread room to
-answer keys, on a machine with few processors as on one with many."
+rounded down, at least one. One batch of work (RUN-TASKS) runs on no more
+threads than that, the thread that asks for it among them, so that work in
+the background (counting a file's lines, searching) always leaves the
+editor's own thread room to answer keys, on a machine with few processors as
+on one with many."
   (max 1 (floor (* 9 (cpu-count)) 10)))
 
 (define-record (batch (:constructor make-batch (tasks &aux (results (make-array (length tasks) :initial-element nil))
@@ -171,7 +173,8 @@ that each wrapper runs for every task, one passed over too."
 (defun run-tasks (tasks &key (parallelism (cpu-count)) discard)
   "Run TASKS, a simple-vector of thunks, in parallel on the worker pool and the
 calling thread, at most PARALLELISM at a time, and return a simple-vector of
-their results in order. An error in a task is signalled here once all tasks
+their results in order; no more than WORKER-COUNT threads run them, the
+calling thread among them. An error in a task is signalled here once all tasks
 have finished, DISCARD, when given, called first with each result of the
 others, so that what they hold (an open file) is let go. With one task, or
 PARALLELISM 1, runs on the calling thread. The tasks are part of the work
@@ -187,7 +190,7 @@ passed over too, is run as *TASK-WRAPPERS* make it."
          (batch (make-batch (wrap-tasks tasks cut))))
     (when (plusp n)
       (when pool
-        (loop repeat (min helpers (pool-size pool))
+        (loop repeat (min helpers (1- (pool-size pool)))
               do (sb-concurrency:send-message (pool-mailbox pool) batch)))
       (work-on batch)
       ;; pieces taken by workers may still be running

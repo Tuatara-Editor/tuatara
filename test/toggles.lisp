@@ -211,6 +211,22 @@ the buffer shown at the end."
           (multiple-value-list (tuatara.defaults::colouring-rule (make-instance 'tuatara.defaults::prog-mode))))
       (is equal '(:none nil) (multiple-value-list (tuatara.defaults::colouring-rule nil))))))
 
+(define-test (toggles mode-lookups-walk-one-way)
+  ;; a setting by major mode, a comment syntax and the modal class are read along the modes a mode is
+  ;; made from in the one order MODE-PRECEDENCE gives, nearest first
+  (let* ((org (make-instance 'tuatara.defaults::org-mode))
+         (names (tuatara.modes:mode-precedence org))
+         (settings (mapcar (lambda (name) (cons name name)) (reverse names))))
+    (true (rest names))
+    (is eq (first names) (tuatara.modes:mode-setting org settings))
+    (is eq (second names) (tuatara.modes:mode-setting org (butlast settings)))
+    (is eq (or (loop for name in names thereis (tuatara.modes:mode-info-modal-class (tuatara.modes:find-mode name)))
+               :editing)
+        (tuatara.modes:mode-modal-class org))
+    (let ((given (loop for name in names thereis (tuatara.modes::mode-info-comment (tuatara.modes:find-mode name)))))
+      (multiple-value-bind (start comment) (tuatara.modes:mode-comment-syntax org)
+        (is equal (list (first given) (second given)) (list start comment))))))
+
 (define-test (toggles counts-on-hand-made-switches)
   ;; a count sets a switch as every toggle takes one: positive on, zero off, whatever it was
   (multiple-value-bind (f editor) (run-keys "C-u 1 M-x r e a d - o n l y - m o d e RET C-u 1 M-x r e a d - o n l y - m o d e RET" :text "x")

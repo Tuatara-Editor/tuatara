@@ -22,7 +22,9 @@ the same way over its prompt; the boxes are laid over the screen's rows.")
         (first (spliced (format nil "a~cb~cc" (code-char #x4E2D) (code-char #x4E2D)) '() 2 "X" '())))
     (is string=
         (format nil "a~cb Xc" (code-char #x4E2D))
-        (first (spliced (format nil "a~cb~cc" (code-char #x4E2D) (code-char #x4E2D)) '() 5 "X" '()))))
+        (first (spliced (format nil "a~cb~cc" (code-char #x4E2D) (code-char #x4E2D)) '() 5 "X" '())))
+    ;; the row's last character, wide, cut by the box's right edge: its other column a space
+    (is string= "abX " (first (spliced (format nil "ab~c" (code-char #x6F22)) '() 2 "X" '()))))
   ;; a row under a face of its own keeps it outside the box
   (multiple-value-bind (string spans face)
       (tuatara.command:lay-boxes-over "ab" '() :mode-line 0 (list (list 0 1 (list (list "X" '((0 1 :popup)))))) 4)
@@ -246,6 +248,25 @@ read (TUATARA.DEFAULTS::*PATH-LISTING*), for the editor to list it next."
           (false (tuatara.command:editor-popup (nth-value 1 (typed (key-string native) :listed)))))
         (let ((tuatara-user:*complete-paths-modes* '((fundamental-mode . nil))))
           (false (tuatara.command:editor-popup (nth-value 1 (typed (key-string native) :listed)))))))))
+
+(define-modal-test (in-text-completion paths-read-afresh)
+  ;; a path typed reads its directory afresh: what an earlier listing kept of it, sizes and ages as they were,
+  ;; is not shown again
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "alpha.txt" dir) "a")
+    (let* ((native (namestring dir))
+           (typed-in (namestring (put-file (merge-pathnames "z.txt" dir) "")))
+           (stale (list "kept-from-before")))
+      (flet ((kept-before ()
+               ;; as an earlier listing left it, the directory as it is now, once the file typed in is open
+               (setf tuatara.defaults::*file-candidates-kept*
+                     (list (tuatara.io:native native) (tuatara.io:stamp-mtime (tuatara.io:path-stamp native))
+                           (and tuatara-user:*last-used-first* (tuatara.defaults::chosen-paths)) nil stale))))
+        ;; the directories above listed first, as they are typed; then the last slash lists this one
+        (run-keys (list "i" (key-string (subseq native 0 (1- (length native)))) #'wait-for-path-listing
+                        #'kept-before "/" #'wait-for-path-listing)
+                  :file typed-in :width 160 :height 12))
+      (false (eq stale (fifth tuatara.defaults::*file-candidates-kept*))))))
 
 (define-modal-test (in-text-completion paths-directories-first)
   ;; the list of a directory's entries beside the cursor shows its directories first, then its files

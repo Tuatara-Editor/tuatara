@@ -64,4 +64,4 @@ looks at a part of the entries lights what the list's LIGHT-PART gives
              (state (make-search-state 0 t t nil nil buffer)))
         (setf (search-state-string state) string
               *search-lit* (cons state buffer) *search-lit-shown* t
-              *last-search-string* string)))))
+              *last-search* (make-pattern-entry string t))))))

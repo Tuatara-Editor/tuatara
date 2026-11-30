@@ -13,7 +13,8 @@
 (defun sorted-text (keys text &key (on-disk nil) (width 100) here)
   "The text after typing KEYS on TEXT: C-x h selects everything first. With
 ON-DISK, the work goes to disk in tiny pieces so that a small text exercises it;
-the lines rewritten in the background, in pieces of a few lines each. With
+the lines rewritten in the background, however few, in pieces of a few lines
+each. With
 HERE, the text is kept off the disk, as an encrypted file's is, so that lines
 are rewritten at once."
   (flet ((run ()
@@ -24,6 +25,7 @@ are rewritten at once."
                                                 :text text :width width)))))
     (if on-disk
         (let ((tuatara.defaults::*sort-in-memory-limit* 0)
+              (tuatara.defaults::*rewrite-threshold* 0)
               (tuatara.defaults::*sort-piece* 16)
               (tuatara.defaults::*filter-piece* 16)
               (tuatara.defaults::*rewrite-piece* 16)
@@ -180,7 +182,7 @@ are rewritten at once."
     ;; a regular expression that cannot be used waits for RET, saying why, the text kept
     (multiple-value-bind (f editor)
         (run-keys "C-x h M-x k e e p - l i n e s RET ( RET C-g" :text text :width 120)
-      (true (tuatara.frontend.fake:fake-frame-showing f "Regex keep lines [incomplete; finish it, or C-g gives up]: ("))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Regex keep lines [incomplete]: ("))
       (is string= text (session-text editor)))
     ;; the pattern typed is kept for the next question, M-p bringing it back
     (is string= (lines-text "ERROR disk" "ERROR net")
@@ -271,6 +273,7 @@ are rewritten at once."
   ;; a filter in the background keeps the edits made to its lines meanwhile: text
   ;; typed elsewhere stays, and a line typed in is kept as typed, not deleted
   (let ((text (lines-text "keep" "drop" "keep too" "end"))
+        (tuatara.defaults::*rewrite-threshold* 0)
         (tuatara.defaults::*sort-wait* 0)
         (tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.3))))
     (multiple-value-bind (f editor)
@@ -302,9 +305,16 @@ are rewritten at once."
     (loop for (on-disk here) in '((nil t) (nil nil) (t nil))
           do (is string= (lines-text "keep")
                  (sorted-text "M-x f l u s h - l i n e s RET d r o p RET" text :on-disk on-disk :here here)))
-    (true (tuatara.frontend.fake:fake-frame-showing
-           (run-keys "C-x h M-x f l u s h - l i n e s RET d r o p RET" :text text :width 120)
-           "Deleted 2 matching lines in"))
+    (let ((tuatara.defaults::*rewrite-threshold* 0))
+      (true (tuatara.frontend.fake:fake-frame-showing
+             (run-keys "C-x h M-x f l u s h - l i n e s RET d r o p RET" :text text :width 120)
+             "Deleted 2 matching lines in")))
+    ;; small: at once, as one undo step, as every command changing lines does
+    (let ((f (run-keys "C-x h M-x f l u s h - l i n e s RET d r o p RET" :text text :width 120)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Deleted 2 matching lines"))
+      (false (tuatara.frontend.fake:fake-frame-showing f "Deleted 2 matching lines in")))
+    (is string= text (session-text (nth-value 1 (run-keys "C-x h M-x f l u s h - l i n e s RET d r o p RET C-/"
+                                                          :text text :width 120))))
     (true (tuatara.frontend.fake:fake-frame-showing
            (run-keys (list (lambda ()
                              (setf (tuatara.buffer:buffer-local (tuatara.buffer:find-buffer "*scratch*") :plaintext) t))
@@ -583,3 +593,43 @@ are rewritten at once."
           (adjacent (least-bytes (lambda () (tuatara.defaults::duplicate-marks octets starts ends nil t nil)) 3)))
       (true (< (/ all 20000) 48) "~,1f octets a line" (/ all 20000))
       (true (< (/ adjacent 20000) 1) "~,1f octets a line next to each other" (/ adjacent 20000)))))
+
+(define-test (sorting paragraphs-in-a-carriage-return-file)
+  ;; in a file whose lines end with a carriage return alone, a paragraph moved gets no second line end
+  (let ((text (format nil "b~c~ca~c" #\Return #\Return #\Return)))
+    (multiple-value-bind (f editor)
+        (run-keys (list "C-x h M-x s o r t - p a r a g r a p h s RET"
+                        (lambda () (loop while (find-if #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*)
+                                         do (sleep 0.005)))
+                        "C-f")
+                  :file (records-file text :type "txt") :width 60)
+      (declare (ignore f))
+      (is eq :cr (tuatara.buffer:buffer-line-ending (session-buffer editor)))
+      (is string= (format nil "a~c~cb~c" #\Return #\Return #\Return) (session-text editor)))))
+
+(define-test (sorting too-large-said-before-asking)
+  ;; a selection too large to sort in memory is said at once, before the patterns are asked for
+  (let ((tuatara.defaults::*sort-in-memory-limit* 4))
+    (let ((f (run-keys "C-x h M-x s o r t - r e g e x p - f i e l d s RET" :text (format nil "b~%a~%c~%") :width 120)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "sort-regexp-fields works in memory"))
+      (false (tuatara.frontend.fake:fake-frame-showing f "sort the records")))))
+
+(define-test (sorting diff-stretches-compared-once)
+  ;; the lines the hashes find alike are compared by their text a stretch at a time, not a line at a time;
+  ;; lines made to share a hash are still told apart, matched again one by one
+  (let* ((lines (with-output-to-string (s) (dotimes (i 10000) (format s "line ~d~%" i))))
+         (old (tuatara.text:string->rope lines))
+         (new (tuatara.text:string->rope (format nil "~aone more~%" lines)))
+         (same (tuatara.defaults::rope-lines-same old new))
+         (calls 0))
+    (is equal '((10000 0 10001 1))
+        (tuatara.defaults::diff-hunks (tuatara.defaults::rope-line-hashes old) (tuatara.defaults::rope-line-hashes new)
+                                      :same (lambda (&rest arguments) (incf calls) (apply same arguments))))
+    (true (< calls 10) "~d calls" calls))
+  (let ((hashes (make-array 3 :element-type 'fixnum :initial-element 0))
+        (old (vector "a" "b" "c")) (new (vector "a" "x" "c")))
+    (is equal '((2 1 2 1))
+        (tuatara.defaults::diff-hunks hashes hashes
+                                      :same (lambda (i j count)
+                                              (loop for k from 0 below count
+                                                    always (string= (svref old (+ i k)) (svref new (+ j k)))))))))

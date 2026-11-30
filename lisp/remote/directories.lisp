@@ -69,11 +69,11 @@ holds and the attributes of where it leads (NIL: nowhere), as a list of
 
 (defun remote-link-target (answer)
   "Where a link leads, from ANSWER, the server's answer to a request to read
-it (SFTP-ASK-EACH): a name shown as it is, or escaped when it would not be;
-NIL for a refusal."
+it (SFTP-ASK-EACH): a name, its control and invisible characters written out
+\(ESCAPE-CONTROLS); NIL for a refusal."
   (let ((target (and (consp answer) (eq (car answer) :name) (= 1 (length (cdr answer))) (car (first (cdr answer))))))
     ;; shown, never followed by its words
-    (and target (if (remote-clean-name-p target) target (escape-controls target)))))
+    (and target (escape-controls target))))
 
 (defun remote-link-attributes (answer)
   "The attributes ANSWER, the server's answer to a request for them
@@ -288,6 +288,19 @@ FROM's permissions, never over a file there (REMOTE-UPLOAD)."
                             :expected (lambda (attributes) (and attributes "a file of that name is there"))))
         (sb-posix:close fd)))))
 
+(defun remote-send-file (from to)
+  "Write the file FROM, here, as TO on another machine, over a file of that
+name there, never over a directory or anything else (REMOTE-UPLOAD): what an
+export made from a file there is sent back beside it as."
+  (multiple-value-bind (host path) (remote-name-parts to)
+    (let ((fd (tuatara.io:open-for-reading from nil :accept '(:regular))))
+      (unwind-protect
+           (remote-upload host path fd (tuatara.io:stamp-size (tuatara.io:fd-stamp fd from))
+                          :expected (lambda (attributes)
+                                      (and attributes (not (eq (remote-kind attributes) :file))
+                                           "something that is no file is there")))
+        (sb-posix:close fd)))))
+
 (defun remote-copy-file (from to)
   "Copy the file FROM to TO, a new name, either or both on another machine;
 between two on other machines through a private copy here, deleted after."
@@ -381,7 +394,7 @@ really are there."
   "The account name ssh logs in as on HOST, as its configuration gives it (ssh -G), or
 NIL when it says none. ssh -G reaches no machine, but is a program run on the
 thread asking: not for the editor's own thread."
-  (let ((program (and (not (host-refusal host)) (tuatara.io:system-program *ssh-program*))))
+  (let ((program (and (not (host-refusal host)) (system-ssh))))
     (and program (cdr (assoc "user" (ssh-settings program host) :test #'string=)))))
 
 (defun remote-same-account-p (from-host to-host)
@@ -419,12 +432,13 @@ is deleted as a link, what it leads to left as it is. A directory more than
   "Do VERB, one of rimu's (*RIMU-VERBS*), to FROM, and TO, either on another
 machine: :COPY (REMOTE-COPY-TREE, SKIP told of what is left out); :MOVE
 within one account on one machine (REMOTE-SAME-ACCOUNT-P), a rename there,
-never over a name there; :TRASH and
-:DELETE, deleting for good, as a server keeps no trash; the others refused.
-Stopped between requests when the job is asked to stop, the file under way
-taken away. Nothing is begun that would write in evidence there, delete or
-move a directory holding it (REMOTE-CHECK-WRITING), or copy or move a directory
-into itself, under any name of its machine."
+never over a name there; :TRASH and :DELETE, deleting for good, as a server
+keeps no trash; the others refused. Stopped between requests when the job is
+asked to stop, saying what that left: for a copy, its file under way taken
+away; for a deletion, what it removed before it stopped, which stays removed.
+Nothing is begun that would write in evidence there, delete or move a
+directory holding it (REMOTE-CHECK-WRITING), or copy or move a directory into
+itself, under any name of its machine."
   (handler-case
       (case verb
         (:copy (when (remote-name-p to)
@@ -446,7 +460,10 @@ into itself, under any name of its machine."
          (remote-delete-tree from))
         (t (refuse "rimu does not ~a files on another machine" (rimu-verb-words verb :verb))))
     (tuatara.runtime:job-stopped ()
-      (refuse "stopped; the file under way taken away"))))
+      (refuse "~a" (case verb
+                     (:copy "stopped; the file under way taken away")
+                     ((:trash :delete) "stopped; what was deleted before stays deleted")
+                     (t "stopped"))))))
 
 ;;; Sizes
 

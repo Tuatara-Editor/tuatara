@@ -42,6 +42,39 @@ met.")
   '("body" "contents" "created" "engine" "packages" "fonts" "toc" "latex_header" "font_fallbacks")
   "Names a field cannot have, the places Tuatara fills itself: such a field is named with _field after.")
 
+(defparameter *template-import-keywords-kept*
+  '("title" "subtitle" "author" "date" "description" "keywords" "key")
+  "The keywords of an Org note that a field of an imported document may be
+named after: their values are printed as they are, and change nothing else
+the note does.")
+
+(defparameter *template-import-acting-keywords*
+  '("seq_todo" "typ_todo" "include" "name" "results" "call" "header" "bind" "end" "link" "tags" "priorities"
+    "columns" "constants" "startup" "property" "macro" "drawers" "archive" "category" "filetags" "html_head"
+    "html_head_extra" "html_link_home" "html_link_up" "html_mathjax" "infojs_opt" "latex_header_extra")
+  "The keywords of an Org note, besides those of *ORG-KEYWORD-SETTINGS*, whose
+lines change what the note does in Tuatara or in another Org program: the
+other TODO lines, #+INCLUDE:, #+NAME:, #+RESULTS:, #+CALL:, the lines that set
+links, tags, priorities, columns, constants and properties, and those another
+program writes into a page made from the note.")
+
+(defun template-import-reserved-key-p (key)
+  "True when KEY, a field's name in lower case, may not be a field's: a place
+Tuatara fills itself (*TEMPLATE-IMPORT-RESERVED-KEYS*), or a keyword whose
+line changes what a note does (every keyword of *ORG-KEYWORD-SETTINGS* but
+*TEMPLATE-IMPORT-KEYWORDS-KEPT*, those of *TEMPLATE-IMPORT-ACTING-KEYWORDS*,
+and the lines that begin and end a block or set what follows them,
+#+BEGIN_..., #+END_..., #+ATTR_...)."
+  (or (member key *template-import-reserved-keys* :test #'string=)
+      (member key *template-import-acting-keywords* :test #'string=)
+      (cl-ppcre:scan "^(?:begin|end|attr)_" key)
+      (and (not (member key *template-import-keywords-kept* :test #'string=))
+           (find-if (lambda (setting)
+                      (let ((written (first setting)))
+                        (and (uiop:string-prefix-p "#+" written)
+                             (string-equal key written :start2 2 :end2 (or (position #\: written) (length written))))))
+                    *org-keyword-settings*))))
+
 (defun template-field-key (text)
   "TEXT, a field's tag, title, label or placeholder, as the name of a place
 and a keyword in lower case, words joined by _, the words that ask (enter,
@@ -57,7 +90,7 @@ insert, type, your) left out: \"[Enter surveyor name]\" is surveyor_name."
          (key (format nil "~{~a~^_~}" (subseq words 0 (min 4 (length words))))))
     (cond ((zerop (length key)) "field")
           ((digit-char-p (char key 0)) (concatenate 'string "field_" key))
-          ((member key *template-import-reserved-keys* :test #'string=) (concatenate 'string key "_field"))
+          ((template-import-reserved-key-p key) (concatenate 'string key "_field"))
           (t key))))
 
 (defun template-field (key kind &key example label format choices)
@@ -133,12 +166,14 @@ goes: [Enter name], «Name», <Version>, XXXX or 20XX in it, X X, ..., ___."
 (defun template-places-in (text)
   "Note a field for each place TEXT has written already, {{{case}}} or a
 date's {{{issue_date:date=d MMMM yyyy}}}, but those Tuatara fills itself
-\(body, title, contents, the LaTeX places) and a condition's marks."
+\(body, title, contents, the LaTeX places, a keyword that changes what a note
+does: TEMPLATE-IMPORT-RESERVED-KEY-P) and a condition's marks."
   (cl-ppcre:do-matches (start end *template-place-re* text)
     (let ((place (template-place (subseq text start end))))
       (when (and place (null (getf place :condition))
                  (not (member (getf place :name) (list* "body" "title" "contents" *latex-only-places*)
-                              :test #'string=)))
+                              :test #'string=))
+                 (not (template-import-reserved-key-p (getf place :name))))
         (let ((name (getf place :name)))
           (template-field name
                           (if (or (getf place :date) (template-date-label-p (substitute #\Space #\_ name))) :date :text)

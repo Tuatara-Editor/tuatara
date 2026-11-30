@@ -69,13 +69,16 @@ Dropped when the PDF is made another way or the Org file's buffer is killed.")
   "The ORG-PDF-SOURCE kept for the PDF at PDF (*ORG-PDF-EXPORTS*), or NIL."
   (find pdf *org-pdf-exports* :key #'org-pdf-source-pdf :test #'equal))
 
+(defun org-pdf-source-starts (kept)
+  "Where each line of the LaTeX of KEPT, an ORG-PDF-SOURCE, begins
+\(TEXT-LINE-STARTS), found the first time and kept."
+  (or (org-pdf-source-line-starts kept)
+      (setf (org-pdf-source-line-starts kept) (text-line-starts (org-pdf-source-text kept)))))
+
 (defun org-pdf-source-line (kept line)
   "The line of the Org file of KEPT, an ORG-PDF-SOURCE, that LINE of its LaTeX
 came from (ORG-SOURCE-LINE)."
-  (org-source-line (org-pdf-source-map kept) (org-pdf-source-origins kept)
-                   (or (org-pdf-source-line-starts kept)
-                       (setf (org-pdf-source-line-starts kept) (text-line-starts (org-pdf-source-text kept))))
-                   line))
+  (org-source-line (org-pdf-source-map kept) (org-pdf-source-origins kept) (org-pdf-source-starts kept) line))
 
 (defun org-pdf-source-of (job)
   "What leads from the Org file JOB, an export that made a PDF of it, to the
@@ -243,11 +246,8 @@ begins, counted on within the element (the way back from ORG-SOURCE-LINE)."
                  (let ((index (or (position line origins) (position-if (lambda (l) (> l line)) origins))))
                    (if index (1+ index) (length origins)))
                  line))
-         (position (loop with p = 0
-                         repeat (1- at)
-                         do (setf p (or (position #\Newline text :start p) (length text)))
-                         (when (< p (length text)) (incf p))
-                         finally (return p)))
+         (position (let ((starts (org-pdf-source-starts kept)))
+                     (if (<= 1 at (length starts)) (aref starts (1- at)) (length text))))
          (map (org-pdf-source-map kept))
          (entry (or (let ((inner nil))
                       (loop for e across map

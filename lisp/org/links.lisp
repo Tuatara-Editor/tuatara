@@ -160,10 +160,13 @@ character, point rests at its start, the character, and goes past the rest."
                (org-line-holds-octet-p buffer (tuatara.buffer:buffer-point buffer) '(91 93 92 123 125)))
       (let* ((point (tuatara.buffer:buffer-point buffer))
              (line (tuatara.buffer:buffer-line-start buffer point))
+             ;; the octets around point alone: a part holding it overlaps them, however long the line
              (hidden (find-if (lambda (r) (and (if (plusp (length (third r))) (< (first r) point) (<= (first r) point))
                                                (< point (second r))))
-                              (org-hidden-ranges-shown buffer line (1+ (tuatara.buffer:buffer-line-end buffer point))
-                                                       :cache nil)))
+                              (org-hidden-ranges-shown
+                               buffer (max line (1- point))
+                               (min (1+ point) (1+ (tuatara.buffer:buffer-line-end buffer point)))
+                               :cache nil)))
              (before (and (eq (car *point-before-command*) buffer) (cdr *point-before-command*))))
         (when hidden
           (let ((start (first hidden)) (end (second hidden)))
@@ -184,11 +187,6 @@ entities as their characters again (\\`C-c C-x L'). The text is not changed."
         (progn
           (setf (tuatara.buffer:buffer-local buffer 'org-links-literal) (org-links-descriptive-p buffer))
           (message "Links shown ~:[as written~;as their labels~]" (org-links-descriptive-p buffer))))))
-
-(defun org-link-at (tree position)
-  "The link of TREE holding the character POSITION, or NIL."
-  (org-node-at tree position (lambda (node) (and (eq (org-node-type node) 'link) (org-before-blank-p node position)))
-               :titles t))
 
 (defun org-goto-char (parse position)
   "Put the point of PARSE's buffer at the character POSITION of PARSE (an
@@ -296,7 +294,7 @@ it runs."
   (let ((other (visit-path path :safe safe)))
     (show-buffer other)
     (let* ((parse (org-parse-now other))
-           (headline (and parse (org-headline-with-property (org-parse-tree parse) "ID" id))))
+           (headline (org-headline-with-property (org-parse-tree parse) "ID" id)))
       (when headline (org-goto-char parse (org-node-begin headline))))))
 
 (defun org-follow-id (parse id)
@@ -356,7 +354,8 @@ or news address, a DOI's at https://doi.org/; NIL for a link of any other type."
 (defun org-follow-link (parse link)
   "Follow LINK, a link of PARSE (an ORG-PARSE): visit the file or the place in
 its buffer it leads to, or open the address outside it. A file is visited
-safely when PARSE's buffer was opened safely. PARSE may be of the part of a
+safely when PARSE's buffer was opened safely; a file on another machine only
+after asking (REMOTE-LINK-AGREED-P). PARSE may be of the part of a
 large note holding LINK; a place in the note is looked for in its whole
 parse (ORG-WHOLE-PARSE)."
   (let ((buffer (org-parse-buffer parse))
@@ -375,11 +374,13 @@ parse (ORG-WHOLE-PARSE)."
         ((string= type "file")
          (let* ((search (let ((at (search "::" raw))) (and at (subseq raw (+ at 2)))))
                 (directory (buffer-directory buffer))
-                (file (tuatara.io:native (tuatara.io:expand-path path :directory directory)))
-                (other (visit-path file :safe (tuatara.io:safe-visit-p buffer))))
-           (show-buffer other)
-           (when (and search (plusp (length search)) (not (mode-link-search (buffer-major-mode other) other search)))
-             (not-found))))
+                (file (tuatara.io:native (tuatara.io:expand-path path :directory directory))))
+           (when (remote-link-agreed-p file)
+             (let ((other (visit-path file :safe (tuatara.io:safe-visit-p buffer))))
+               (show-buffer other)
+               (when (and search (plusp (length search))
+                          (not (mode-link-search (buffer-major-mode other) other search)))
+                 (not-found))))))
         ((string= type "id") (org-follow-id (org-whole-parse parse) path))
         ((and (string= type "denote") (uiop:string-prefix-p "query-filenames:" path))
          (follow-denote-files-link (subseq path (length "query-filenames:"))))
@@ -402,15 +403,16 @@ written: a link stored on a line of a file not in Org leads back to that line."
 (defmethod mode-link-search ((mode org-mode) buffer search)
   "Go to the headline, custom ID, target or name SEARCH names, as Org finds
 one (ORG-SEARCH-TARGET)."
-  (let ((parse (org-parse-now buffer)))
-    (and parse (org-search-target parse search))))
+  (org-search-target (org-parse-now buffer) search))
 
 (define-command org-open-at-point ()
   "Follow the link point is on (\\`C-c C-o'):
 to a headline, a custom ID or a target here, a file, an ID, a note by its
-identifier, or a web or mail address in the desktop's program, after asking."
+identifier, or a web or mail address in the desktop's program, after asking.
+A file on another machine (/ssh:HOST:PATH) is read from there after asking,
+unless HOST is a trusted server or a file of it is open already."
   (with-org-structure (parse buffer tree text position)
-    (let ((link (org-link-at tree position)))
+    (let ((link (org-node-of-type-at tree position 'link :titles t)))
       (if link
           (org-follow-link parse link)
           (message "No link here")))))
@@ -425,7 +427,7 @@ leads to a place in it."
   (when (and *org-return-follows-link* (typep (buffer-major-mode buffer) 'org-mode)
              (org-line-holds-octet-p buffer (tuatara.buffer:buffer-point buffer) '(58 91 93)))
     (let* ((parse (org-parse-at-now buffer (tuatara.buffer:buffer-point buffer)))
-           (link (and parse (org-link-at (org-parse-tree parse) (org-parse-point parse)))))
+           (link (and parse (org-node-of-type-at (org-parse-tree parse) (org-parse-point parse) 'link :titles t))))
       (when link
         (org-follow-link parse link)
         t))))

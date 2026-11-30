@@ -157,11 +157,11 @@ KEY-ALIAS in the known hosts when given; the key file's native name."
               (with-test-daemon (name)
                 (put-server-tuatara bin :report (test-report dir name))
                 (multiple-value-bind (link said)
-                    (said-on-error-output (lambda () (tuatara.terminal::open-ssh-link "box" name)))
+                    (said-on-error-output (lambda () (tuatara.program::open-ssh-link "box" name)))
                   (true link "~a" said)
                   (when link
-                    (let ((socket (tuatara.terminal::ssh-link-agent-socket link))
-                          (agent (tuatara.terminal::ssh-link-agent link))
+                    (let ((socket (tuatara.program::ssh-link-agent-socket link))
+                          (agent (tuatara.program::ssh-link-agent link))
                           (added (file-text-or-empty (format nil "~a.add" log))))
                       (true (search (format nil "ForwardAgent=~a" socket) (uiop:read-file-string log)))
                       (true (search (format nil "SSH_AUTH_SOCK=~a" socket) added) "ssh-add fills the link's agent")
@@ -170,7 +170,7 @@ KEY-ALIAS in the known hosts when given; the key file's native name."
                                     added)
                             "~a" added)
                       (true (search "asked 11" (file-text-or-empty (format nil "~a.agent" log))))
-                      (tuatara.terminal::close-ssh-link link)
+                      (tuatara.program::close-ssh-link link)
                       (false (sb-ext:process-alive-p agent) "the agent ends with the link")
                       (false (tuatara.io:path-kind socket :follow nil)))))))))))))
 
@@ -185,17 +185,17 @@ KEY-ALIAS in the known hosts when given; the key file's native name."
           (with-test-daemon (name)
             (put-server-tuatara bin :report (test-report dir name))
             (trust-server "build.example" :clipboard t)
-            (let ((link (tuatara.terminal::open-ssh-link "build.example" name)))
+            (let ((link (tuatara.program::open-ssh-link "build.example" name)))
               (true link)
-              (when link (tuatara.terminal::close-ssh-link link)))
+              (when link (tuatara.program::close-ssh-link link)))
             (true (search "ForwardAgent=no" (uiop:read-file-string log)))
             (false (probe-file (format nil "~a.add" log)) "no ssh-add for a server not trusted with the agent")
             (trust-server "build.example" :agent t)
             (flet ((refused (words)
                      (multiple-value-bind (link said)
-                         (said-on-error-output (lambda () (tuatara.terminal::open-ssh-link "build.example" name)))
+                         (said-on-error-output (lambda () (tuatara.program::open-ssh-link "build.example" name)))
                        (false link)
-                       (when link (tuatara.terminal::close-ssh-link link))
+                       (when link (tuatara.program::close-ssh-link link))
                        (true (search words said) "~a" said))))
               (with-environment-variable ("SSH_ASKPASS" nil)
                 (let ((tuatara.io:*askpass-programs* (list (namestring (merge-pathnames "none" dir)))))
@@ -231,11 +231,11 @@ KEY-ALIAS in the known hosts when given; the key file's native name."
               (put-program (merge-pathnames "tuatara" bin)
                           (format nil "#!/bin/sh~%cat <<END~%~aEND~%"
                                   (test-report dir name :agent "$SSH_AUTH_SOCK")))
-              (let ((link (tuatara.terminal::open-ssh-link "build.example" name)))
+              (let ((link (tuatara.program::open-ssh-link "build.example" name)))
                 (true link)
                 (when link
                   (unwind-protect
-                       (let ((there (tuatara.terminal::ssh-link-agent-there link)))
+                       (let ((there (tuatara.program::ssh-link-agent-there link)))
                          (true there "the Tuatara there said where the agent is")
                          (multiple-value-bind (local runner)
                              (far-test-client link (far-options "--client=build.example:"))
@@ -256,7 +256,7 @@ KEY-ALIAS in the known hosts when given; the key file's native name."
                              (true fd "the agent there answers")
                              (when fd (sb-posix:close fd)))
                            (type-keys local "C-x C-c")))
-                    (tuatara.terminal::close-ssh-link link)))))))))))
+                    (tuatara.program::close-ssh-link link)))))))))))
 
 (define-test (daemon killed-client-leaves-no-connection)
   ;; a client that ends without closing its connection, as one killed, takes the ssh connection and every forward
@@ -270,35 +270,35 @@ KEY-ALIAS in the known hosts when given; the key file's native name."
                         (sb-thread:join-thread
                          (sb-thread:make-thread (lambda ()
                                                   (let ((tuatara.defaults::*ssh-program* program))
-                                                    (tuatara.terminal::open-ssh-link "build.example" name)))
+                                                    (tuatara.program::open-ssh-link "build.example" name)))
                                                 :name "test client killed")
                          :timeout 30 :default nil))))
             (true link)
             (when link
-              (let ((master (tuatara.terminal::ssh-link-master link)))
+              (let ((master (tuatara.program::ssh-link-master link)))
                 (true (sb-ext:process-alive-p master) "ssh outlives the thread that asked for it")
                 ;; as the client's process ends
                 (tuatara.io::end-starters)
                 (true (wait-until (lambda () (not (sb-ext:process-alive-p master))) 10)
                       "ssh ends with the thread kept to start it")
-                (false (tuatara.io:connect-to (tuatara.terminal::ssh-link-socket link)) "no forward is left")
+                (false (tuatara.io:connect-to (tuatara.program::ssh-link-socket link)) "no forward is left")
                 (sb-ext:process-close master)
-                (sb-posix:close (tuatara.terminal::ssh-link-lock link))))
+                (sb-posix:close (tuatara.program::ssh-link-lock link))))
             ;; a client that crashed with its connection still held: the next one ends it, then sweeps its directory
-            (let ((left (tuatara.terminal::open-ssh-link "build.example" name)))
+            (let ((left (tuatara.program::open-ssh-link "build.example" name)))
               (true left)
               (when left
-                (sb-posix:close (tuatara.terminal::ssh-link-lock left))
-                (let ((next (tuatara.terminal::open-ssh-link "build.example" name)))
+                (sb-posix:close (tuatara.program::ssh-link-lock left))
+                (let ((next (tuatara.program::open-ssh-link "build.example" name)))
                   (true next)
-                  (when next (tuatara.terminal::close-ssh-link next)))
-                (let ((master (tuatara.terminal::ssh-link-master left)))
+                  (when next (tuatara.program::close-ssh-link next)))
+                (let ((master (tuatara.program::ssh-link-master left)))
                   (true (wait-until (lambda () (not (sb-ext:process-alive-p master))) 10)
                         "the connection left behind is told to end")
                   (sb-ext:process-close master))
-                (false (tuatara.io:path-kind (tuatara.terminal::ssh-link-directory left)) "its directory is swept")))
+                (false (tuatara.io:path-kind (tuatara.program::ssh-link-directory left)) "its directory is swept")))
             (when link
-              (false (tuatara.io:path-kind (tuatara.terminal::ssh-link-directory link)) "the killed one's too"))))))))
+              (false (tuatara.io:path-kind (tuatara.program::ssh-link-directory link)) "the killed one's too"))))))))
 
 (defun stand-in-gpgconf (dir &key extra home agent)
   "A gpg in DIR that does nothing, with a gpgconf beside it naming EXTRA as
@@ -330,14 +330,14 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
           (with-test-daemon (name)
             (put-server-tuatara bin :report (test-report dir name :gpg-socket there :gpg-autostart t))
             (multiple-value-bind (link said)
-                (said-on-error-output (lambda () (tuatara.terminal::open-ssh-link "build.example" name)))
+                (said-on-error-output (lambda () (tuatara.program::open-ssh-link "build.example" name)))
               (false link)
               (true (search "add the line no-autostart to gpg.conf" said) "~a" said))
             (put-server-tuatara bin :report (test-report dir name :gpg-socket there :unlink "unknown"))
             (let ((listener (tuatara.io:listen-at extra)))
               (unwind-protect
                    (multiple-value-bind (link said)
-                       (said-on-error-output (lambda () (tuatara.terminal::open-ssh-link "build.example" name)))
+                       (said-on-error-output (lambda () (tuatara.program::open-ssh-link "build.example" name)))
                      (true link "~a" said)
                      (true (search "add StreamLocalBindUnlink yes to /etc/ssh/sshd_config there" said))
                      (when link
@@ -360,7 +360,7 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
                              (is string= "the desk's agent" (read-line stream nil ""))
                              (close stream)))
                          (sb-thread:join-thread desk :default nil :timeout 10))
-                       (tuatara.terminal::close-ssh-link link)
+                       (tuatara.program::close-ssh-link link)
                        (false (tuatara.io:path-kind there :follow nil) "the forward is gone")
                        (true (search (format nil "-O~%cancel~%-R~%~a:~a~%" there extra) (uiop:read-file-string log)))))
                 (sb-posix:close listener)
@@ -386,17 +386,17 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
     (let ((tuatara.defaults::*gpg-program*
             (stand-in-gpgconf dir :home (namestring dir) :agent (namestring (merge-pathnames "S.gpg-agent" dir)))))
       (is string= (namestring (merge-pathnames "S.gpg-agent" dir))
-          (tuatara.terminal::gpgconf-directory "agent-socket"))
-      (true (tuatara.terminal::gpg-autostart-p))
+          (tuatara.program::gpgconf-directory "agent-socket"))
+      (true (tuatara.program::gpg-autostart-p))
       (put-file (merge-pathnames "gpg.conf" dir) (format nil "# options~%  no-autostart  ~%"))
-      (false (tuatara.terminal::gpg-autostart-p)))
+      (false (tuatara.program::gpg-autostart-p)))
     (let ((directory (ensure-directories-exist (merge-pathnames "sshd_config.d/" dir)))
           (main (merge-pathnames "sshd_config" dir)))
       (flet ((unlinks (main-text &optional conf)
                (put-file main main-text)
                (when conf (put-file (merge-pathnames "10-mine.conf" directory) conf))
-               (let ((tuatara.terminal::*sshd-config-files* (list (namestring directory) (namestring main))))
-                 (tuatara.terminal::sshd-unlinks))))
+               (let ((tuatara.program::*sshd-config-files* (list (namestring directory) (namestring main))))
+                 (tuatara.program::sshd-unlinks))))
         (is string= "no" (unlinks (format nil "Port 22~%")))
         (is string= "yes" (unlinks (format nil "StreamLocalBindUnlink yes~%")))
         (is string= "yes" (unlinks (format nil "streamlocalbindunlink=yes~%")))
@@ -404,13 +404,13 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
         (is string= "no" (unlinks (format nil "StreamLocalBindUnlink yes~%") (format nil "StreamLocalBindUnlink no~%")))
         (delete-file (merge-pathnames "10-mine.conf" directory))
         (sb-posix:chmod (namestring main) 0)
-        (let ((tuatara.terminal::*sshd-config-files* (list (namestring directory) (namestring main))))
-          (is string= "unknown" (tuatara.terminal::sshd-unlinks)))
+        (let ((tuatara.program::*sshd-config-files* (list (namestring directory) (namestring main))))
+          (is string= "unknown" (tuatara.program::sshd-unlinks)))
         (sb-posix:chmod (namestring main) #o600))))
   ;; a socket there that ssh could not forward is no socket of gpg's
   (let ((report (test-report "/home/me/" "default" :gpg-socket "/run/user/%u/S.gpg-agent")))
-    (false (getf (tuatara.terminal::read-daemon-report report) :gpg-socket))
-    (true (tuatara.terminal::read-daemon-report report))))
+    (false (getf (tuatara.program::read-daemon-report report) :gpg-socket))
+    (true (tuatara.program::read-daemon-report report))))
 
 (define-test (daemon public-keys-copied-to-a-server)
   ;; public keys are imported into gpg's keyring there through ssh, which asks nothing and forwards nothing;
@@ -497,30 +497,30 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
                       (format nil "#!/bin/sh~%case \"$1\" in~%  --receive-file=*) printf '%s\\n' \"$@\" > '~aasked'; ~
                                    cat > '~areceived'; echo 'dropped /home/me/Dropped/kea_1.txt';;~%  *) cat <<'END'~%~
                                    ~aEND~%;;~%esac~%" bin bin (test-report dir name)))
-          (let ((link (tuatara.terminal::open-ssh-link "build.example" name))
+          (let ((link (tuatara.program::open-ssh-link "build.example" name))
                 (file (namestring (merge-pathnames "kea 1.txt" dir))))
             (true link)
             (when link
               (unwind-protect
                    (progn
                      (put-file file "kea's notes")
-                     (is equal '("/home/me/Dropped/kea_1.txt") (tuatara.terminal::send-dropped-files link (list file)))
+                     (is equal '("/home/me/Dropped/kea_1.txt") (tuatara.program::send-dropped-files link (list file)))
                      (is string= "kea's notes" (uiop:read-file-string (merge-pathnames "received" bin)))
                      (is string= (format nil "--receive-file=11:Dropped/kea_1.txt~%")
                          (uiop:read-file-string (merge-pathnames "asked" bin)))
                      (true (search (format nil "-F~%none~%-o~%BatchMode=yes~%") (uiop:read-file-string log)))
-                     (let ((tuatara.terminal::*most-dropped-octets* 4))
+                     (let ((tuatara.program::*most-dropped-octets* 4))
                        (multiple-value-bind (sent said)
-                           (said-on-error-output (lambda () (tuatara.terminal::send-dropped-files link (list file))))
+                           (said-on-error-output (lambda () (tuatara.program::send-dropped-files link (list file))))
                          (false sent)
                          (true (search "larger than 4 octets" said))))
                      (multiple-value-bind (sent said)
                            (said-on-error-output
-                          (lambda () (tuatara.terminal::send-dropped-files link (list file (namestring dir)))))
+                          (lambda () (tuatara.program::send-dropped-files link (list file (namestring dir)))))
                        (false sent "a directory is no file dropped")
                        (true (plusp (length said))))
-                     (is equal '(:clipboard nil) (subseq (tuatara.terminal::link-allowances link) 0 2)))
-                (tuatara.terminal::close-ssh-link link)))))))))
+                     (is equal '(:clipboard nil) (subseq (tuatara.program::link-allowances link) 0 2)))
+                (tuatara.program::close-ssh-link link)))))))))
 
 (define-test (daemon dropped-file-received)
   ;; the Tuatara on the daemon's machine writes a file dropped for you alone, under a name nothing has, in a
@@ -537,7 +537,7 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
                     (lambda ()
                       (let* ((code nil)
                              (said (with-output-to-string (*standard-output*)
-                                     (setf code (tuatara.terminal::receive-dropped-file
+                                     (setf code (tuatara.program::receive-dropped-file
                                                  (format nil "~d:~a" size path) in)))))
                         (list code said)))))))
                (mode (name)
@@ -551,7 +551,7 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
         (is = #o700 (mode "Dropped/"))
         (dolist (path '("../kea.txt" "Dropped/.hidden" "Dropped/a b" "Dropped/"))
           (is = 1 (first (receive path "x")) "~a" path))
-        (let ((tuatara.terminal::*most-dropped-octets* 2))
+        (let ((tuatara.program::*most-dropped-octets* 2))
           (multiple-value-bind (result said) (receive "Dropped/big.txt" "three")
             (is = 1 (first result))
             (true (search "at most 2 octets" said))
@@ -574,7 +574,7 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
   (is string= "Dropped/a.txt" (getf (far-options "--receive-file=Dropped/a.txt") :receive-file))
   (true (getf (far-options "--receive-file=a" "b.txt") :error))
   (true (getf (far-options "--receive-file=a" "--gui") :error))
-  (true (tuatara.terminal::client-arguments-p '("--receive-file=a"))))
+  (true (tuatara.program::client-arguments-p '("--receive-file=a"))))
 
 (define-test (daemon refusal-shown-in-a-window)
   ;; a client in a window that cannot show its daemon shows what it said in a window of its own, there being no
@@ -586,7 +586,7 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
     (unwind-protect
          (multiple-value-bind (code said)
              (said-on-error-output
-              (lambda () (tuatara.terminal::shown-in-a-window-too
+              (lambda () (tuatara.program::shown-in-a-window-too
                           (lambda () (format *error-output* "tuatara: the ssh agent is not forwarded~%") 1))))
            (is = 1 code)
            (true (search "the ssh agent is not forwarded" said) "said on the error output too")
@@ -598,6 +598,31 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
                         (lambda (function show) (declare (ignore function show)) (error "no window wanted")))
     (unwind-protect
          (is = 0 (said-on-error-output
-                  (lambda () (tuatara.terminal::shown-in-a-window-too
+                  (lambda () (tuatara.program::shown-in-a-window-too
                               (lambda () (format *error-output* "tuatara: a note~%") 0)))))
       (sb-int:unencapsulate 'tuatara.frontend.gtk::show-in-window 'no-window))))
+
+(defclass input-failing-part-way (sb-gray:fundamental-binary-input-stream)
+  ((reads :initform 0 :accessor input-reads :documentation "How many times the stream was read."))
+  (:documentation "A stream of octets that gives three, then fails as a disk or a connection may."))
+
+(defmethod sb-gray:stream-read-sequence ((stream input-failing-part-way) sequence &optional (start 0) end)
+  (declare (ignore end))
+  (if (= 1 (incf (input-reads stream)))
+      (progn (replace sequence #(1 2 3) :start1 start) (+ start 3))
+      (error 'stream-error :stream stream)))
+
+(define-test (daemon dropped-file-failing-part-way-not-kept)
+  ;; a file dropped whose writing fails part way is not left behind half written, and the failure is said
+  (with-test-directory (dir)
+    (with-environment-variable ("HOME" (namestring dir))
+      (multiple-value-bind (code said)
+          (said-on-error-output
+           (lambda ()
+             (ignore-errors
+              (let ((*standard-output* (make-broadcast-stream)))
+                (tuatara.program::receive-dropped-file "5:Dropped/broken.txt"
+                                                        (make-instance 'input-failing-part-way))))))
+        (is eql 1 code)
+        (true (search "not kept" said) "~a" said)
+        (false (probe-file (merge-pathnames "Dropped/broken.txt" dir)))))))

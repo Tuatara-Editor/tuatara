@@ -398,11 +398,11 @@ those left out written empty, then a field of its own."
         (sb-posix:chmod path #o600))
       (true (<= (length (tuatara.defaults::state-list-pending list)) 3)
             "~d changes wait" (length (tuatara.defaults::state-list-pending list)))
-      (is equal path (tuatara.defaults::state-list-unreadable list))
+      (is equal path (tuatara.defaults::state-list-failing list))
       ;; written once it can be read, the latest kept
       (tuatara.defaults::state-list-drop list '("/nowhere/kept-files"))
       (tuatara.defaults::finish-state-writes)
-      (false (tuatara.defaults::state-list-unreadable list))
+      (false (tuatara.defaults::state-list-failing list))
       (is equal "/notes/299.txt" (car (first (tuatara.defaults::read-state-file list path))))
       (is = 10 (length (tuatara.defaults::read-state-file list path))))))
 

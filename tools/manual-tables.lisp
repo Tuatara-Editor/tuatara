@@ -1,11 +1,14 @@
 ;;;; tools/manual-tables.lisp --- The manual's reference tables, from the program itself.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
+;;;;
+;;;; Loaded by tools/manual-tables.sh, and by tools/manual-html.lisp for the name of a package's manual.
 
-(defpackage #:manual-tables
+(defpackage #:tuatara.manual-tables
   (:use #:cl)
-  (:export #:run))
+  (:documentation "The manual's reference tables of commands, settings, faces and options, made from the program.")
+  (:export #:run #:package-manual-name #:package-main-file))
 
-(in-package #:manual-tables)
+(in-package #:tuatara.manual-tables)
 
 (defparameter *most-keys* 3
   "The most key sequences a command's row names.")
@@ -13,8 +16,8 @@
 (defun modal-keymaps ()
   "The keymaps of the modal layer: the NORMAL, INSERT and support states' and
 the keys a major mode has in those states. They work only with *modal-editing* on."
-  (append (list tuatara.defaults::*tuatara-normal-keymap* tuatara.defaults::*tuatara-insert-keymap*
-                tuatara.defaults::*tuatara-support-keymap*)
+  (append (list tuatara.defaults:*tuatara-normal-keymap* tuatara.defaults:*tuatara-insert-keymap*
+                tuatara.defaults:*tuatara-support-keymap*)
           (loop for (nil . state) being the hash-keys of tuatara.defaults::*mode-layers* using (hash-value map)
                 when (member state '(:normal :insert :support))
                   collect map)))
@@ -22,7 +25,7 @@ the keys a major mode has in those states. They work only with *modal-editing* o
 (defun non-modal-keymaps ()
   "The keymaps that work with modal editing on and off: the global one and each
 major mode's."
-  (cons tuatara.defaults::*global-keymap*
+  (cons tuatara.defaults:*global-keymap*
         (loop for mode being the hash-keys of tuatara.modes::*modes*
               collect (tuatara.modes:mode-keymap mode))))
 
@@ -48,7 +51,7 @@ read as those characters and not as LaTeX; a word holding = stays as it is."
   "The first sentence of DOC, a docstring, with the keys it names written in, plain."
   (let ((words (and doc (tuatara.command:substitute-command-keys doc))))
     (cell (plain-backslashes (remove-if (lambda (char) (< (char-code char) 32))
-                                        (tuatara.command::first-sentence words))))))
+                                        (tuatara.command:first-sentence words))))))
 
 (defun key-cells (keys)
   "KEYS, key sequence strings, as one table cell: the shortest first, each in the
@@ -92,7 +95,7 @@ own: one of Tuatara's, or with *MANUAL-PACKAGE* one beginning with its name."
 (defun command-rows ()
   "Rows (NAME (MODAL NON-MODAL) WORDS) for every command offered by name, sorted
 by name: Tuatara's own, or with *MANUAL-PACKAGE* that package's."
-  (sort (loop for symbol being the hash-keys of tuatara.command::*commands*
+  (sort (loop for symbol being the hash-keys of tuatara.command:*commands*
               for home = (package-name (symbol-package symbol))
               when (and (if *manual-package*
                             (string= home (string-upcase *manual-package*))
@@ -133,7 +136,7 @@ the values it takes in words, empty when its definition does not say them."
               using (hash-value face)
               when (or (null *manual-package*) (own-name-p (symbol-name name)))
                 collect (list (format nil ":~(~a~)" name)
-                            (sentence (tuatara.display::face-doc face))))
+                            (sentence (tuatara.display:face-doc face))))
         #'string< :key #'first))
 
 (defun option-rows ()
@@ -141,10 +144,10 @@ the values it takes in words, empty when its definition does not say them."
 how it is written, what it does and, where there is a choice to make, why you
 would use it and what it costs, from the list --help and tuatara(1) are made
 from."
-  (loop for entry in tuatara.terminal:*option-help*
+  (loop for entry in tuatara.program:*option-help*
         for text = (format nil "~{~a~^ ~}" (getf entry :text))
         for why = (format nil "~{~a~^ ~}" (remove "" (getf entry :why) :test #'string=))
-        collect (list (tuatara.terminal::option-label (getf entry :flags))
+        collect (list (tuatara.program::option-label (getf entry :flags))
                       (cell (format nil "~:(~a~)~a~:[.~;~]~@[ ~a~]" (subseq text 0 1) (subseq text 1)
                                     (uiop:string-suffix-p text ".") (and (plusp (length why)) why))))))
 
@@ -165,11 +168,31 @@ table."
   "WORDS in the Org markup for code."
   (format nil "=~a=" words))
 
+(defun package-main-file (directory)
+  "The main file of the package whose repository is DIRECTORY, and the version of Tuatara it needs. It is the Lisp
+file at the top of DIRECTORY whose first ten lines say what Tuatara it needs (;;;; Needs: Tuatara 0.90.35), that
+named like the directory without \"tuatara-\" when several do; NIL when none does."
+  (let* ((found (loop for file in (directory (merge-pathnames "*.lisp" directory))
+                      for needs = (tuatara.packages::needed-version-in
+                                   (with-open-file (in file :external-format :utf-8)
+                                     (format nil "~{~a~%~}" (loop repeat 10 for line = (read-line in nil)
+                                                                  while line collect line))))
+                      when needs collect (cons file needs)))
+         (name (car (last (pathname-directory directory))))
+         (own (if (uiop:string-prefix-p "tuatara-" name) (subseq name 8) name))
+         (main (or (find own found :key (lambda (entry) (pathname-name (car entry))) :test #'string=)
+                   (first (sort found #'string< :key (lambda (entry) (pathname-name (car entry))))))))
+    (values (car main) (cdr main))))
+
 (defun package-manual-name (directory)
-  "The name of the package whose repository is DIRECTORY: tuatara-palimpsest/
-holds palimpsest."
-  (let ((name (car (last (pathname-directory directory)))))
-    (if (uiop:string-prefix-p "tuatara-" name) (subseq name 8) name)))
+  "The name of the package whose repository is DIRECTORY, that of its main file (PACKAGE-MAIN-FILE), so that
+palimpsest is the name of tuatara-palimpsest/ and of a checkout of one of its branches, tuatara-palimpsest-review/;
+else the directory's name without \"tuatara-\"."
+  (let ((main (package-main-file directory))
+        (name (car (last (pathname-directory directory)))))
+    (cond (main (pathname-name main))
+          ((uiop:string-prefix-p "tuatara-" name) (subseq name 8))
+          (t name))))
 
 (defparameter *kinds*
   '(("commands" "commands" ("Modal" "Non-modal" "Command" "What it does") :keys-first)
@@ -207,8 +230,11 @@ the order of the source; \"mode-commands\" those that switch to a major mode,
   "The cells of the table the chapter line LINE, \"#+table: KIND NAME ...\", asks
 for, with its column names, as a list (HEADS ROWS); a name TABLES lacks is
 reported against the chapter FROM."
-  (destructuring-bind (kind . names) (uiop:split-string (subseq line 9) :separator " ")
-    (destructuring-bind (source heads layout) (cdr (assoc kind *kinds* :test #'string=))
+  (destructuring-bind (kind . names) (uiop:split-string (subseq line (length "#+table: ")) :separator " ")
+    (destructuring-bind (source heads layout)
+        (cdr (or (assoc kind *kinds* :test #'string=)
+                 (error "~a: no table kind ~a in ~s; the kinds are ~{~a~^, ~}"
+                        (file-namestring from) kind line (mapcar #'first *kinds*))))
       (let* ((table (cdr (assoc source tables :test #'string=)))
              (rows (if (whole-table-p kind)
                        (kind-rows kind table)
@@ -258,7 +284,7 @@ the chapters on either side, put under the title lines and at the end."
 
 (defun name-tokens (text)
   "The names TEXT mentions: each run of letters, digits and the characters - * :
-+, also without its trailing - or :."
++ ., also without its trailing - : or ."
   (let ((names '()) (start nil))
     (flet ((close-run (end)
              (when start

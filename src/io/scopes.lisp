@@ -31,12 +31,15 @@ manager, and nothing else: the runtime directory it is reached through
     (append (and runtime (list (format nil "XDG_RUNTIME_DIR=~a" runtime)))
             (and bus (list (format nil "DBUS_SESSION_BUS_ADDRESS=~a" bus))))))
 
-(defun scope-arguments (total unit)
+(defun scope-arguments (total unit &key tasks)
   "systemd-run's arguments putting what follows them in a scope of its own
 named UNIT (SCOPE-NAME), its processes together held to TOTAL octets of
-memory, none of it swapped, the scope let go once they have all ended."
-  (list "--user" "--scope" "--quiet" "--collect" "--unit" unit
-        "-p" (format nil "MemoryMax=~d" total) "-p" "MemorySwapMax=0" "--"))
+memory, none of it swapped, and with TASKS to that many processes and
+threads, the scope let go once they have all ended."
+  (append (list "--user" "--scope" "--quiet" "--collect" "--unit" unit
+                "-p" (format nil "MemoryMax=~d" total) "-p" "MemorySwapMax=0")
+          (and tasks (list "-p" (format nil "TasksMax=~d" tasks)))
+          (list "--")))
 
 (defun try-scope ()
   "systemd-run's path when it can put a program in a scope of your own here, else NIL."
@@ -62,10 +65,11 @@ made when first needed; NIL until then.")
 (defun scope-owner ()
   "This run of the editor, as the names of its scopes hold it: its namespace
 of process ids (PID), its process id and its start time (PROCESS-START-TIME),
-joined by dashes; no other process has all three while it runs."
+joined by dashes, 0 for one that cannot be read; no other process has all
+three while it runs."
   (or **scope-owner**
       (let ((pid (sb-posix:getpid)))
-        (setf **scope-owner** (format nil "~a-~d-~a" (pid-namespace) pid (process-start-time pid))))))
+        (setf **scope-owner** (format nil "~a-~d-~a" (or (pid-namespace) 0) pid (or (process-start-time pid) 0))))))
 
 (defun scope-name ()
   "A new name for a scope of this run of the editor: *SCOPE-PREFIX*, its
@@ -88,9 +92,13 @@ not one SCOPE-NAME makes."
   "True when the scope called NAME is one an editor made (SCOPE-NAME) that
 has ended: an editor of this namespace of process ids (PID) whose process
 is gone, or whose number is another's now. A scope of an editor running,
-of another namespace, or not made by an editor at all, is never left."
+of another namespace, of one whose namespace or start time could not be
+read (0 in the name: it cannot be told), or not made by an editor at all, is
+never left."
   (multiple-value-bind (namespace pid start) (scope-name-owner name)
     (and namespace
+         (string/= namespace "0")
+         (string/= start "0")
          (equal namespace (pid-namespace))
          (not (equal start (process-start-time (parse-integer pid)))))))
 

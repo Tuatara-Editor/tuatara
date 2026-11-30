@@ -17,6 +17,15 @@ An alias of such a command (DEFINE-COMMAND-ALIAS) is key-only too."
       (let ((target (get name 'alias-of)))
         (and target (not (eq target name)) (key-only-command-p (or (command-symbol target) target))))))
 
+(defun (setf key-only-command-p) (value name)
+  "Make the command NAME one for keys alone when VALUE is true, so that
+\[execute-extended-command] no longer offers it, else one it offers again.
+Returns VALUE."
+  (if value
+      (setf (gethash name *key-only-commands*) t)
+      (remhash name *key-only-commands*))
+  value)
+
 (defmacro define-command (name (&key (interactive t)) doc &body body)
   "Define NAME as an interactive command with docstring DOC (required) whose
 BODY runs with the editor context bound: (current-buffer), (current-window),
@@ -47,6 +56,12 @@ after, telling it from a command a source file defines. Returns NAME."
   (when documentation
     (setf (documentation name 'function) documentation))
   name)
+
+(defun command-made-while-running-p (name)
+  "True when the command NAME was made while the editor runs (INSTALL-COMMAND),
+not defined by a source file: a name given to recorded keys, a key of an input
+method, a package's command standing for it before the package loads."
+  (and (get name 'made-while-running) t))
 
 (defun define-command-alias (name command &key obsolete)
   "Make NAME another name for the command COMMAND: running NAME runs COMMAND,
@@ -106,13 +121,6 @@ are defined."
         (setf kept (cons (hash-table-count *commands*) table)
               *command-names* kept)))
     (values (gethash (string-upcase (if (symbolp name) (symbol-name name) name)) (cdr kept)))))
-
-(defun command-names ()
-  "All command names as downcased strings, sorted, each once (two packages'
-commands of one name are one command by name)."
-  (sort (remove-duplicates (loop for s being the hash-keys of *commands* collect (string-downcase (symbol-name s)))
-                           :test #'string=)
-        #'string<))
 
 (defun forget-command (name)
   "Make the symbol NAME no longer a command: keys bound to it, \\[execute-extended-command]

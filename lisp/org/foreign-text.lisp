@@ -55,6 +55,35 @@ did."
   (cl-ppcre:regex-replace-all "(?m)^([ \\t]*)(\\*+\\s|#\\+|#(?=[ \\t]|$)|\\||:[-\\w]*:|\\[fn:|%%\\()" text
                               (format nil "\\1~a\\2" *org-zero-width-space*)))
 
+(defun org-heading-word-guarded-p (word)
+  "True when WORD, the first word of a heading's title, would be taken by Org
+for more than a word: a TODO keyword in force (*ORG-STANDARD-TODO-KEYWORDS*),
+COMMENT, or any word of two capital letters or more, digits, _ and - (one of
+the keywords of a file of its own), or the [# of a priority."
+  (or (uiop:string-prefix-p "[#" word)
+      (member word (append (car *org-standard-todo-keywords*) (cdr *org-standard-todo-keywords*) '("COMMENT"))
+              :test #'string=)
+      (and (>= (length word) 2)
+           (upper-case-p (char word 0))
+           (every (lambda (c) (or (upper-case-p c) (digit-char-p c) (find c "_-"))) word))))
+
+(defun org-heading-words (text)
+  "TEXT, a heading's words a file given to you holds, on one line kept from
+markup (ORG-SAFE-LINE), written so that Org reads them all as the heading's
+title: the spaces and tabs around them left out, a zero-width space before a
+first word that Org could take for a TODO keyword or COMMENT
+\(ORG-HEADING-WORD-GUARDED-P), and before a priority's [#; and after the
+first colon of tags at its end (:noexport:). A heading so read keeps its
+words, and is never a task, commented out, archived or left out of an export
+by them."
+  (let* ((text (string-trim *org-blanks* text))
+         (first-word (subseq text 0 (or (position-if (lambda (c) (member c *org-blanks*)) text) (length text))))
+         (guarded (if (org-heading-word-guarded-p first-word)
+                      (concatenate 'string *org-zero-width-space* text)
+                      text)))
+    (cl-ppcre:regex-replace "(?:^|(?<=[ \\t])):(?=[\\w@#%:]*:[ \\t]*$)" guarded
+                            (concatenate 'string ":" *org-zero-width-space*))))
+
 (defun org-safe-link (target words)
   "A link to TARGET, an address a file given to you holds, showing WORDS, Org
 text, as a note writes it, on one line: the brackets and control characters of

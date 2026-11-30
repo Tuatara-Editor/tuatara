@@ -232,6 +232,17 @@ terminal. Returns the buffer's text."
     ;; DEL after a carriage return and a newline in a buffer of newlines takes both: the lines join
     (is string= "ab" (ending-session (cr "a|~%b") :lf '("DEL") :point 3))))
 
+;; text put into a buffer of newlines alone ends as many lines as it did, a carriage return alone
+;; before a carriage return and a newline a line end of its own
+(define-test (line-endings returns-run-before-a-newline)
+  (let ((b (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "runs") :text "")))
+    (unwind-protect
+         (flet ((put (text) (tuatara.buffer:text-for-buffer text b)))
+           (is string= (format nil "a~%~%b") (put (format nil "a~c~c~%b" #\Return #\Return)))
+           (is string= (format nil "a~%b") (put (format nil "a~c~%b" #\Return)))
+           (is string= (format nil "a~cb~%" #\Return) (put (format nil "a~cb~c~%" #\Return #\Return))))
+      (tuatara.buffer:kill-buffer b))))
+
 (define-test (line-endings line-ends-of-each-line-kept)
   ;; text put back by lines tells a line ended by a carriage return from one ended by a newline
   (let ((b (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "lines") :text (cr "a|b~%"))))

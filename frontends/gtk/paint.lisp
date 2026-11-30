@@ -248,9 +248,11 @@ made when first asked, under that scale's transform: LAYOUTS itself for 1."
 
 (defun font-layout (f cr font index)
   "A new layout on CR in the font named FONT (a face's own) when given, else
-in F's font of INDEX (FONT-INDEX)."
+in F's font of INDEX (FONT-INDEX), set out on one line whatever text it is
+given."
   (let ((layout (pango-cairo-create-layout cr)))
     (pango-layout-set-font-description layout (if font (face-font-description f font) (aref (gtk-fonts f) index)))
+    (pango-layout-set-single-paragraph-mode layout 1)
     layout))
 
 (defun kept-layout (f cr layouts text font index)
@@ -648,8 +650,9 @@ cursor's; the :cursor face's when it gives none, the window's own."
                                                      (shape (frame-cursor-shape frame)))
   "Paint FRAME's cursor, at COLUMN of its row, in its colour: a block with the
 character under it, as wide as that character, a bar before the character or
-a line under it, as SHAPE says; an outline when the window is not FOCUSED; none for :hidden. On a part
-of the row drawn large or moved down, where its characters are and as large."
+a line under it, as SHAPE says; an outline when the window is not FOCUSED; none
+for :hidden. On a part of the row drawn large or moved down, where its
+characters are and as large."
   (when (eq shape :hidden)
     (return-from paint-cursor nil))
   (let* ((row (frame-cursor-row frame))
@@ -788,6 +791,15 @@ colours, the cells, the font, the screen's scale), the rows kept painted are
 of no use."
   (list width count tuatara.display:*face-generation* (and *window-colours-from-desktop* *desktop-colours*)
         (cell-width f) (cell-height f) (gtk-font-in-use f) (gtk-display-scale f)))
+
+(defun rows-painted-for-p (f key width count)
+  "True when KEY, what F's rows were painted for (ROWS-PAINTED-FOR), is what
+COUNT rows of a grid WIDTH pixels wide are painted for now; nothing is made."
+  (destructuring-bind (at-width at-count generation colours cell-width cell-height font scale) key
+    (and (eql at-width width) (eql at-count count) (eql generation tuatara.display:*face-generation*)
+         (equal colours (and *window-colours-from-desktop* *desktop-colours*))
+         (eql cell-width (cell-width f)) (eql cell-height (cell-height f))
+         (equal font (gtk-font-in-use f)) (eql scale (gtk-display-scale f)))))
 
 (defun drawn-across-rows-p (row)
   "True when ROW, as a frame holds it, has parts drawn large or over others,
@@ -932,6 +944,74 @@ scrolls: else 0 and NIL, with nothing made."
           (values (row-shift (map 'vector (lambda (pieces) (fourth (car (last pieces)))) old) lasts) lasts))
         (values 0 nil))))
 
+(defun claimed-strips (bounds old shift)
+  "For KEEP-ROWS: each part of the rows whose parts BOUNDS has, matched to a
+strip of OLD, the parts painted before, it can be painted over, as a vector
+with each row's list of (FROM BELOW STRIP SHOWS TEXTURE ROW), NIL for the
+three last of a part no strip was found for. The last part of a row takes its
+strip from SHIFT rows further down, the others from the same row, a strip of
+the same columns that no part took before it. As a second value, the parts
+of OLD whose strips no part took."
+  (let* ((n (length bounds))
+         (new (make-array n :initial-element '()))
+         (claimed (make-hash-table :test 'eq))
+         (free '()))
+    (dotimes (i n)
+      (let ((b (aref bounds i)))
+        (setf (aref new i)
+              (loop for (from . below) in b
+                    for last = (eq (car (last b)) (assoc from b))
+                    collect (let* ((j (if last (+ i shift) i))
+                                   (pieces (and (< -1 j n) (aref old j)))
+                                   (piece (find-if (lambda (p) (and (= (first p) from) (= (second p) below)
+                                                                    (not (gethash (third p) claimed))))
+                                                   pieces)))
+                              (if piece
+                                  (progn (setf (gethash (third piece) claimed) t)
+                                         (list from below (third piece) (fourth piece) (fifth piece)
+                                               (sixth piece)))
+                                  (list from below nil nil nil nil)))))))
+    (loop for pieces across old
+          do (loop for piece in pieces
+                   unless (gethash (third piece) claimed)
+                     do (push piece free)))
+    (values new free)))
+
+(defun repaint-pieces (f rows new free lasts layouts)
+  "For KEEP-ROWS: paint for F's window, with LAYOUTS, the parts NEW of ROWS
+(CLAIMED-STRIPS) that do not show what their row shows there: a part with no
+strip takes one of FREE, the strips no part took, of its width, or a new one.
+Only what changed of a part is painted (PAINT-PIECE); the last part of row I
+shows (AREF LASTS I) when LASTS is not NIL (SCROLLED-ROWS). The strips of FREE
+left over are let go of."
+  (let ((cw (cell-width f)))
+    (dotimes (i (length rows))
+      (let ((row (aref rows i)))
+        (loop for (piece . more) on (aref new i)
+              do (destructuring-bind (from below strip shows texture painted-from) piece
+                   (declare (ignore texture))
+                   (unless strip
+                     (let ((spare (find-if (lambda (p) (and (= (- (second p) (first p)) (- below from)))) free)))
+                       (if spare
+                           (progn (setf free (remove spare free) (third piece) (third spare))
+                                  (when (fifth spare) (g-object-unref (fifth spare))))
+                           (setf (third piece) (row-strip f (* (- below from) cw))))
+                       (setf shows nil (fourth piece) nil)))
+                   (unless (and shows (equal row painted-from))
+                     ;; the last piece's content was made for the shift above, when it was looked for
+                     (let ((content (if (or more (null lasts))
+                                        (and row (piece-content row from below))
+                                        (aref lasts i))))
+                       (unless (and shows (equal content shows))
+                         (paint-piece f (third piece) layouts shows content row from below)
+                         ;; its texture, of what it showed, made again when next shown (STRIP-TEXTURE)
+                         (when (fifth piece) (g-object-unref (fifth piece)) (setf (fifth piece) nil))
+                         (setf (fourth piece) content))))
+                   (setf (sixth piece) row)))))
+    (dolist (piece free)
+      (cairo-surface-destroy (third piece))
+      (when (fifth piece) (g-object-unref (fifth piece))))))
+
 (defun keep-rows (f width rows layouts)
   "The parts of ROWS, the rows of a frame, painted for F's window, whose grid
 is WIDTH pixels wide (KEPT-ROWS), as a vector with each row's list of (FROM
@@ -941,73 +1021,29 @@ scrolled (SCROLLED-ROWS). The others are taken from the same row, as a
 gutter's numbers stay there. A part painted from a row the same as its own is
 left as it is; of the others, only what changed is painted again. All is
 painted the first time, and when what they are painted for changes
-\(ROWS-PAINTED-FOR)."
+\(ROWS-PAINTED-FOR). A frame whose rows are all as painted before makes
+nothing: the parts are returned as they are."
   (let* ((columns (max 1 (floor width (cell-width f))))
-         (key (rows-painted-for f width (length rows)))
          (kept (gtk-kept-rows f)))
-    (unless (and kept (equal key (kept-rows-key kept)))
+    (unless (and kept (rows-painted-for-p f (kept-rows-key kept) width (length rows)))
       (forget-kept-rows f)
-      (setf kept (setf (gtk-kept-rows f) (make-kept-rows key))
+      (setf kept (setf (gtk-kept-rows f) (make-kept-rows (rows-painted-for f width (length rows))))
             (kept-rows-pieces kept) (make-array (length rows) :initial-element '())))
+    (let ((old (kept-rows-pieces kept)))
+      (when (loop for i below (length rows)
+                  always (let ((pieces (aref old i)) (row (aref rows i)))
+                           (and pieces (loop for piece in pieces
+                                             always (and (fourth piece) (equal (sixth piece) row))))))
+        (return-from keep-rows old)))
     (let* ((old (kept-rows-pieces kept))
-           (n (length rows))
-           (cw (cell-width f))
            ;; a row of no parts is one piece over the whole grid, the same list for each
            (whole (list (cons 0 columns)))
-           (bounds (map 'vector (lambda (row) (if (and row (sixth row)) (row-bounds row columns) whole)) rows))
-           (free '())
-           (new (make-array n :initial-element '())))
+           (bounds (map 'vector (lambda (row) (if (and row (sixth row)) (row-bounds row columns) whole)) rows)))
       (multiple-value-bind (shift lasts) (scrolled-rows rows bounds old)
-        ;; first every piece is matched to the strip it can be painted over, the strips taken out of the old rows
-        (let ((claimed (make-hash-table :test 'eq)))
-          (dotimes (i n)
-            (let ((b (aref bounds i)))
-              (setf (aref new i)
-                    (loop for (from . below) in b
-                          for last = (eq (car (last b)) (assoc from b))
-                          collect (let* ((j (if last (+ i shift) i))
-                                         (pieces (and (< -1 j n) (aref old j)))
-                                         (piece (find-if (lambda (p) (and (= (first p) from) (= (second p) below)
-                                                                          (not (gethash (third p) claimed))))
-                                                         pieces)))
-                                    (if piece
-                                        (progn (setf (gethash (third piece) claimed) t)
-                                               (list from below (third piece) (fourth piece) (fifth piece)
-                                                     (sixth piece)))
-                                        (list from below nil nil nil nil)))))))
-          ;; strips no row took: kept for the pieces that need one of their width
-          (loop for pieces across old
-                do (loop for piece in pieces
-                         unless (gethash (third piece) claimed)
-                           do (push piece free)))
-          (dotimes (i n)
-            (let ((row (aref rows i)))
-              (loop for (piece . more) on (aref new i)
-                    do (destructuring-bind (from below strip shows texture painted-from) piece
-                         (declare (ignore texture))
-                         (unless strip
-                           (let ((spare (find-if (lambda (p) (and (= (- (second p) (first p)) (- below from)))) free)))
-                             (if spare
-                                 (progn (setf free (remove spare free) (third piece) (third spare))
-                                        (when (fifth spare) (g-object-unref (fifth spare))))
-                                 (setf (third piece) (row-strip f (* (- below from) cw))))
-                             (setf shows nil (fourth piece) nil)))
-                         (unless (and shows (equal row painted-from))
-                           ;; the last piece's content was made for the shift above, when it was looked for
-                           (let ((content (if (or more (null lasts))
-                                              (and row (piece-content row from below))
-                                              (aref lasts i))))
-                             (unless (and shows (equal content shows))
-                               (paint-piece f (third piece) layouts shows content row from below)
-                               ;; its texture, of what it showed, made again when next shown (STRIP-TEXTURE)
-                               (when (fifth piece) (g-object-unref (fifth piece)) (setf (fifth piece) nil))
-                               (setf (fourth piece) content))))
-                         (setf (sixth piece) row)))))
-          (dolist (piece free)
-            (cairo-surface-destroy (third piece))
-            (when (fifth piece) (g-object-unref (fifth piece))))))
-      (setf (kept-rows-pieces kept) new)
-      new)))
+        (multiple-value-bind (new free) (claimed-strips bounds old shift)
+          (repaint-pieces f rows new free lasts layouts)
+          (setf (kept-rows-pieces kept) new)
+          new)))))
 
 (defun strip-texture (f strip width)
   "A texture of STRIP, a part of a row WIDTH pixels wide (ROW-STRIP), for the
@@ -1046,7 +1082,7 @@ place. The texture, in the screen's own pixels, fills the picture's size."
           (let ((transform (gsk-transform-move x y)))
             (gtk-fixed-set-child-transform (gtk-grid f) picture transform)
             (gsk-transform-unref transform)))
-        (setf (aref pictures slot) (list picture x y texture width height))))))
+        (setf (second entry) x (third entry) y (fourth entry) texture (fifth entry) width (sixth entry) height)))))
 
 (defun hide-pictures-from (f slot)
   "Hide the pictures of F's grid from SLOT on, which the frame does not use."

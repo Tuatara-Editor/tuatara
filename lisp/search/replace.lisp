@@ -48,29 +48,31 @@ is replaced too, its fold kept folded and what replaces it hidden with it
       (list (list (second asked) (third asked) :search-current)))))
 
 (defun query-replace-loop (buffer next-match replacement-for from-description to-description rest)
-  "Walk the matches from point: NEXT-MATCH (a function of a byte offset) returns
-the next (START END ...) or NIL, or :STOPPED when a key or \\`C-g' cut its
-search short, which ends the walk saying so; REPLACEMENT-FOR gives each match's
-replacement text. At each match, lit in :search-current with point after it,
-ask \\`y' or \\`SPC' (replace), \\`n' or \\`DEL' (skip), \\`!' (replace all
-remaining as one batch), \\`.' (replace and stop), \\`q' or \\`RET' (stop),
-the pattern and replacement shortened on the question's line; \\`C-g' gives
-up as with any question, what was replaced kept.
+  "Walk the matches from point: NEXT-MATCH (a function of a byte offset)
+returns the next (START END ...) or NIL, or :STOPPED when a key or \\`C-g' cut
+its search short, which ends the walk saying so; REPLACEMENT-FOR gives each
+match's replacement text. At each match, lit in :search-current with point
+after it, ask \\`y' or \\`SPC' (replace), \\`n' or \\`DEL' (skip), \\`!'
+\(replace all remaining as one batch), \\`.' (replace and stop), \\`q' or
+\\`RET' (stop), the pattern and replacement shortened on the question's line;
+\\`C-g' gives up as with any question, what was replaced kept.
 REST gathers all the remaining matches for \\`!', given the start of the match
 asked at and how many were replaced by answering, as three values: the list,
 NIL or a reason it gave up (:STOPPED, :OVER, or :BACKGROUND when it handed
 them to a job of their own, which reports them with those answered) and a
 count. A match in folded text is asked at too: its fold is opened first, so
-that it is seen, the other folds left as they are; \\`!' replaces those still folded with their folds kept.
-Returns the number replaced."
+that it is seen, the other folds left as they are; \\`!' replaces those still
+folded with their folds kept. Returns the number replaced."
   (let ((pos (point)) (replaced 0) (*asked-match* nil))
-    ;; painted after every other highlight, over the search's other matches
-    (setf *highlight-functions*
-          (append (remove 'asked-match-highlights *highlight-functions*) (list 'asked-match-highlights)))
+    (add-highlight-function 'asked-match-highlights :current)
     (unwind-protect
         (flet ((past (m at)
-                 ;; after an empty match (^, $) the next is looked for a character on, never met again
-                 (if (= (first m) (second m)) (tuatara.buffer:buffer-forward-char buffer at 1) at)))
+                 ;; after an empty match (^, $) the next is looked for a character on, never met again,
+                 ;; past the end after one there; after a match with text, from its end, where an empty
+                 ;; match may follow
+                 (cond ((/= (first m) (second m)) at)
+                       ((>= at (tuatara.buffer:buffer-size buffer)) (1+ at))
+                       (t (tuatara.buffer:buffer-forward-char buffer at 1)))))
           (loop
             (let ((m (and (<= pos (tuatara.buffer:buffer-size buffer)) (funcall next-match pos))))
               (unless m (return))
@@ -95,11 +97,8 @@ Returns the number replaced."
                    (let ((after (tuatara.buffer:buffer-replace buffer (first m) (second m)
                                                                (funcall replacement-for m))))
                      (incf replaced) (goto after)
-                     (setf pos (if (= after (tuatara.buffer:buffer-size buffer)) (1+ after) (past m after)))))
-                  (#\n
-                   (setf pos (if (= (second m) (tuatara.buffer:buffer-size buffer))
-                                 (1+ (second m))
-                                 (past m (second m)))))
+                     (setf pos (past m after))))
+                  (#\n (setf pos (past m (second m))))
                   (#\!
                    (multiple-value-bind (remaining status count) (funcall rest (first m) replaced)
                      (when status
@@ -115,6 +114,6 @@ Returns the number replaced."
                    (tuatara.buffer:buffer-replace buffer (first m) (second m) (funcall replacement-for m))
                    (incf replaced) (return))
                   (t (return)))))))
-      (setf *highlight-functions* (remove 'asked-match-highlights *highlight-functions*)))
+      (remove-highlight-function 'asked-match-highlights))
     (message "~a" (replaced-words replaced))
     replaced))

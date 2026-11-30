@@ -127,7 +127,9 @@ encrypted file's).
 - t: at the next start the directories are only listed again, and only the
   files changed meanwhile read, rather than all (the standard).
 - nil: it is kept in memory only, read whole at each start; for directories
-  whose text should not be copied anywhere, such as evidence."
+  whose text should not be copied anywhere.
+A directory that is evidence, is in one or holds one (*EVIDENCE-DIRECTORIES*)
+is never kept on disk, whatever this says."
   :values boolean)
 
 (defvar *directory-indexes* '()
@@ -580,7 +582,9 @@ the cache held in use, or NIL for none."
 (defun start-reading-index (index &optional (changed :all))
   "Bring INDEX up to date on a thread of its own (READ-DIRECTORY-INDEX): the
 directories CHANGED, or :ALL. While that is under way already, they are
-noted, and read once it is over."
+noted, and read once it is over. Its text is kept on disk as
+*INDEXES-KEPT-ON-DISK* says, never for a directory that is evidence, is in
+one or holds one (EVIDENCE-PATH-P, DIRECTORY-HOLDS-EVIDENCE-P)."
   (if (directory-index-reading index)
       (setf (directory-index-again index) t
             (directory-index-pending index)
@@ -590,7 +594,10 @@ noted, and read once it is over."
       (let ((limit *search-files-limit*)
             (piece *search-files-piece*)
             (most *indexed-files-most*)
-            (kept-on-disk *indexes-kept-on-disk*)
+            (kept-on-disk (let ((root (directory-index-root index)))
+                            (and *indexes-kept-on-disk*
+                                 (not (evidence-path-p root :follow t))
+                                 (not (directory-holds-evidence-p root)))))
             (editor *editor*))
         (setf (directory-index-reading index) t
               (directory-index-again index) nil

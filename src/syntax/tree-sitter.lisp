@@ -964,24 +964,42 @@ the query's text: HELPER is ended when they disagree (DISAGREEING-RULES)."
 (defun forget-queries ()
   "Have every helper let go of the queries no longer used: done by the next
 query to be run, never on the thread the collector frees them on, which a
-slow helper would hold up."
+slow helper would hold up. Each helper is asked over one connection, waiting
+no more than +QUICK-ANSWER-WAIT+ for each answer; a helper that answers late
+is not ended for it, and is asked again for the queries it was not asked for
+yet by the query after (**QUERIES-LET-GO**). The query it answered late for
+is no longer counted as held there."
   (let ((numbers (and (car **queries-let-go**)
                       (loop for old = (car **queries-let-go**)
                             until (eq old (sb-ext:compare-and-swap (car **queries-let-go**) old '()))
-                            finally (return old)))))
+                            finally (return old))))
+        (left '()))
     (when numbers
       (dolist (helper (sb-thread:with-mutex (**helpers-lock**) (copy-list **helpers**)))
-        (dolist (number numbers)
-          (when (remhash number (helper-queries helper))
+        (let ((held (remove-if-not (lambda (number) (gethash number (helper-queries helper))) numbers)))
+          (when held
             (with-call (call helper +op-query-delete+)
-              (call-u32 call number)
-              (call-send call))))))))
+              (loop for (number . more) on held
+                    do (call-u32 call number)
+                       (let ((answered (eql 0 (call-send call :seconds +quick-answer-wait+ :late :drop))))
+                         (remhash number (helper-queries helper))
+                         (unless answered
+                           (setf left (union more left))
+                           (return)))
+                       (when more (call-begin call +op-query-delete+)))))))
+      (when left
+        (loop for old = (car **queries-let-go**)
+              until (eq old (sb-ext:compare-and-swap (car **queries-let-go**) old (union left old))))))))
+
+(defun query-held-p (helper query)
+  "True when HELPER holds QUERY, compiled there before (ENSURE-QUERY)."
+  (gethash (query-number query) (helper-queries helper)))
 
 (defun ensure-query (helper query)
   "Have HELPER hold QUERY, compiling it there the first time; true when it
 does. The queries no longer used are let go of first (FORGET-QUERIES)."
   (forget-queries)
-  (or (gethash (query-number query) (helper-queries helper))
+  (or (query-held-p helper query)
       (with-call (call helper +op-query+)
         (when (and (eql 0 (send-query call (query-number query) (query-grammar query) (query-source query)))
                    (= 0 (reply-u32 call 0)))
@@ -1031,6 +1049,17 @@ which FUNCTION must not keep."
                        (incf k) (incf i length)))
             (funcall function text k))))))
 
+(defconstant +range-key-bits+ 31
+  "The bits a range's start and its end each take in a RANGE-KEY: the offsets
+of a text parsed stay below 2^31, as no larger text is parsed
+\(*SYNTAX-SIZE-LIMIT* is held under it).")
+
+(declaim (inline range-key))
+(defun range-key (start end)
+  "The range of a text parsed from START below END, both below 2^31
+\(+RANGE-KEY-BITS+), as one fixnum: a key of a table."
+  (logior (ash start +range-key-bits+) end))
+
 (defun test-passes-p (test rope captures count)
   "True when the match whose COUNT captures (numbers, start, end, symbol, four
 each) are in the fixnum vector CAPTURES passes TEST, reading text from ROPE.
@@ -1046,8 +1075,8 @@ which look at the first node of each capture named and fail without one."
          ;; a node of the match names a local definition; unknown, it passes
          (or (null *local-references*)
              (not (eq negated (loop for i from 0 below count
-                                    thereis (gethash (logior (ash (aref captures (+ 1 (* 4 i))) 31)
-                                                             (aref captures (+ 2 (* 4 i))))
+                                    thereis (gethash (range-key (aref captures (+ 1 (* 4 i)))
+                                                                (aref captures (+ 2 (* 4 i))))
                                                      *local-references*))))))
         (:same-line
          (let ((a (first-node capture)) (b (first-node argument)))
@@ -1118,6 +1147,19 @@ few for each octet of it, and some, past which the reply cannot be right."
   "The most octets a reply of the matches for the text from START below END may hold."
   (* (most-matches start end) (+ 8 (* 16 +most-captures+))))
 
+(define-record (text-parse (:constructor make-text-parse (grammar ranges tree queries limit budget)) (:copier nil))
+  "Text in another language to parse with others in one request
+\(PARSE-TEXTS): RANGES of the text, each (START . END), in order and apart,
+in GRAMMAR, with LIMIT seconds and BUDGET octets as PARSE-ROPE takes them;
+or TREE, one made already, in place of all those. QUERIES are run on the
+tree, each (QUERY START END)."
+  (grammar nil :read-only t :documentation "The grammar to parse the text in.")
+  (ranges '() :read-only t :documentation "The ranges of the text to parse.")
+  (tree nil :read-only t :documentation "The tree made already, in place of parsing.")
+  (queries '() :read-only t :documentation "The queries to run on the tree, each (QUERY START END).")
+  (limit nil :read-only t :documentation "The seconds the parse may take.")
+  (budget nil :read-only t :documentation "The octets of memory the parse may take."))
+
 (defun parses-reply-most (parses)
   "The most octets a reply to PARSES, each a TEXT-PARSE, may hold: for each,
 its tree and the matches of each of its queries in the text it asks about."
@@ -1161,8 +1203,10 @@ other nodes may lie far from the one that touches it."
         (*capture-text-left* (+ (* 8 (max 0 (- end start))) (* 1024 1024))))
     (declare (type fixnum patterns names bytes stop matches-left) (dynamic-extent captures))
     (loop while (< at stop)
-          do (let ((pattern (sb-sys:sap-ref-32 sap at))
-                   (count (if (<= (+ at 8) stop) (sb-sys:sap-ref-32 sap (+ at 4)) most-positive-fixnum)))
+          do (unless (<= (+ at 8) stop)
+               (return (reply-malformed helper)))
+             (let ((pattern (sb-sys:sap-ref-32 sap at))
+                   (count (sb-sys:sap-ref-32 sap (+ at 4))))
                (unless (and (< pattern patterns) (<= count +most-captures+) (<= (+ at 8 (* 16 count)) stop)
                             (plusp matches-left))
                  (return (reply-malformed helper)))
@@ -1241,12 +1285,27 @@ cannot hold them."
              (incf at (+ 4 (if (= length #xffffffff) 0 length)))
           finally (return entries))))
 
+(defun usable-specs (helper specs query-of)
+  "SPECS, a list, without those whose query HELPER cannot hold: QUERY-OF, a
+function of a spec, gives its query, or NIL for a spec left out. Each query
+is put to HELPER (ENSURE-QUERY) once; SPECS itself when all are kept."
+  (if (loop with all = t
+            for spec in specs
+            for query = (funcall query-of spec)
+            unless (and query (ensure-query helper query)) do (setf all nil)
+            finally (return all))
+      specs
+      (remove-if-not (lambda (spec)
+                       (let ((query (funcall query-of spec)))
+                         (and query (query-held-p helper query))))
+                     specs)))
+
 (defun call-with-prefetched-matches (helper specs function)
   "Call FUNCTION with the matches of each of SPECS, (QUERY TREE START END),
 those of TREEs HELPER holds, asked for ahead in one request, so that
 MAP-QUERY-MATCHES takes them from there; FUNCTION's values."
-  (let ((specs (flet ((usable (spec) (and (first spec) (second spec) (ensure-query helper (first spec)))))
-                 (if (every #'usable specs) specs (remove-if-not #'usable specs)))))
+  (let ((specs (usable-specs helper specs (lambda (spec) (and (second spec) (first spec)))))
+        (ran nil))
     (if (or (null specs) (> (length specs) 64))
         (funcall function)
         (let ((result
@@ -1260,11 +1319,12 @@ MAP-QUERY-MATCHES takes them from there; FUNCTION's values."
                                                                                 (matches-reply-most (max 0 start)
                                                                                                     (max 0 end))))))
                                       (prefetch-entries call specs nil 0))))
+                    (setf ran t)
                     (multiple-value-list
                      (if entries
                          (let ((*prefetched* (cons call entries))) (funcall function))
                          (funcall function)))))))
-          (if result (values-list result) (funcall function))))))
+          (if ran (values-list result) (funcall function))))))
 
 ;;; Parsing text in another language
 
@@ -1272,51 +1332,37 @@ MAP-QUERY-MATCHES takes them from there; FUNCTION's values."
   "The most octets of text in another language sent with the request to parse
 it; a longer one is asked for as a parse asks for its text.")
 
-(define-record (text-parse (:constructor make-text-parse (grammar ranges tree queries limit budget)) (:copier nil))
-  "Text in another language to parse with others in one request
-\(PARSE-TEXTS): RANGES of the text, each (START . END), in order and apart,
-in GRAMMAR, with LIMIT seconds and BUDGET octets as PARSE-ROPE takes them;
-or TREE, one made already, in place of all those. QUERIES are run on the
-tree, each (QUERY START END)."
-  (grammar nil :read-only t :documentation "The grammar to parse the text in.")
-  (ranges '() :read-only t :documentation "The ranges of the text to parse.")
-  (tree nil :read-only t :documentation "The tree made already, in place of parsing.")
-  (queries '() :read-only t :documentation "The queries to run on the tree, each (QUERY START END).")
-  (limit nil :read-only t :documentation "The seconds the parse may take.")
-  (budget nil :read-only t :documentation "The octets of memory the parse may take."))
-
-(defun write-text-parses (call helper rope parses)
-  "Write the request of CALL to HELPER parsing PARSES, TEXT-PARSEs of ROPE's
-text, the queries of each those HELPER knows; the seconds they may take in
-all."
+(defun write-text-parses (call rope parses asked)
+  "Write the request of CALL parsing PARSES, TEXT-PARSEs of ROPE's text, and
+running on each the queries in the list of ASKED for it, each (QUERY START
+END); the seconds they may take in all."
   (let ((low (tuatara.text:rope-octet-length rope)) (high 0) (seconds 0))
     (call-u32 call (length parses))
-    (dolist (parse parses)
-      (let ((tree (text-parse-tree parse)))
-        (if tree
-            (call-u32 call (tree-number tree))
-            (let ((name (tuatara.text:string-octets (grammar-name (text-parse-grammar parse))))
-                  (ranges (text-parse-ranges parse))
-                  (limit (text-parse-limit parse))
-                  (budget (text-parse-budget parse)))
-              (call-u32 call 0)
-              (call-u32 call (length name))
-              (call-octets call name :pad t)
-              (call-u32 call (length ranges))
-              (loop for (start . end) in ranges
-                    do (let ((from (tuatara.text:byte->row rope start))
-                             (to (tuatara.text:byte->row rope end)))
-                         (setf low (min low start) high (max high end))
-                         (call-u32 call start) (call-u32 call end)
-                         (call-u32 call from) (call-u32 call (- start (tuatara.text:row->byte rope from)))
-                         (call-u32 call to) (call-u32 call (- end (tuatara.text:row->byte rope to)))))
-              (call-limit-and-budget call limit budget)
-              (incf seconds (or limit 86400)))))
-      (let ((queries (text-parse-queries parse)))
-        (call-u32 call (count-if (lambda (spec) (ensure-query helper (first spec))) queries))
-        (loop for (query start end) in queries
-              when (ensure-query helper query)
-                do (call-u32 call (query-number query)) (call-u32 call (max 0 start)) (call-u32 call (max 0 end)))))
+    (loop for parse in parses
+          for queries in asked
+          do (let ((tree (text-parse-tree parse)))
+               (if tree
+                   (call-u32 call (tree-number tree))
+                   (let ((name (tuatara.text:string-octets (grammar-name (text-parse-grammar parse))))
+                         (ranges (text-parse-ranges parse))
+                         (limit (text-parse-limit parse))
+                         (budget (text-parse-budget parse)))
+                     (call-u32 call 0)
+                     (call-u32 call (length name))
+                     (call-octets call name :pad t)
+                     (call-u32 call (length ranges))
+                     (loop for (start . end) in ranges
+                           do (let ((from (tuatara.text:byte->row rope start))
+                                    (to (tuatara.text:byte->row rope end)))
+                                (setf low (min low start) high (max high end))
+                                (call-u32 call start) (call-u32 call end)
+                                (call-u32 call from) (call-u32 call (- start (tuatara.text:row->byte rope from)))
+                                (call-u32 call to) (call-u32 call (- end (tuatara.text:row->byte rope to)))))
+                     (call-limit-and-budget call limit budget)
+                     (incf seconds (or limit 86400)))))
+             (call-u32 call (length queries))
+             (loop for (query start end) in queries
+                   do (call-u32 call (query-number query)) (call-u32 call (max 0 start)) (call-u32 call (max 0 end))))
     ;; the text itself, when it is not long, so that the parses need not ask for it
     (let ((length (if (< low high (+ low *given-text-most*)) (- high low) 0)))
       (call-u32 call low)
@@ -1327,21 +1373,20 @@ all."
         (incf (call-out-size call) length)))
     (values seconds high)))
 
-(defun read-text-parses (call helper parses input)
+(defun read-text-parses (call helper parses asked input)
   "The trees and why of each of PARSES from the reply of CALL from HELPER, as
 a list of (TREE WHY) as PARSE-ROPE gives them, and the entries of
-*PREFETCHED* for the matches of their queries, as two values; NIL when the
-reply cannot be right, which ends HELPER."
+*PREFETCHED* for the matches of the queries ASKED for each, as two values;
+NIL when the reply cannot be right, which ends HELPER."
   (let* ((sap (call-in call)) (size (call-in-size call)) (at 0)
-         (entries (make-array (* 6 (loop for parse in parses
-                                         sum (count-if (lambda (spec) (ensure-query helper (first spec)))
-                                                       (text-parse-queries parse))))))
+         (entries (make-array (* 6 (loop for queries in asked sum (length queries)))))
          (e 0) (made '()))
     (flet ((malformed ()
              (dolist (tree made) (free-tree tree))
              (return-from read-text-parses (reply-malformed helper))))
       (values
        (loop for parse in parses
+             for queries in asked
              collect (progn
                        (when (> (+ at 8) size) (malformed))
                        (let* ((number (sb-sys:sap-ref-32 sap at))
@@ -1353,15 +1398,14 @@ reply cannot be right, which ends HELPER."
                                            (free-tree (%make-tree helper number)) nil)
                                           (t (first (push (%make-tree helper number) made))))))
                          (incf at 8)
-                         (loop for (query start end) in (text-parse-queries parse)
-                               when (ensure-query helper query)
-                                 do (let ((length (if (<= (+ at 4) size) (sb-sys:sap-ref-32 sap at) (malformed))))
-                                      (unless (or (= length #xffffffff) (<= (+ at 4 length) size)) (malformed))
-                                      (setf (svref entries e) query (svref entries (+ e 1)) tree
-                                            (svref entries (+ e 2)) (max 0 start) (svref entries (+ e 3)) (max 0 end)
-                                            (svref entries (+ e 4)) (+ at 4) (svref entries (+ e 5)) length)
-                                      (incf e 6)
-                                      (incf at (+ 4 (if (= length #xffffffff) 0 length)))))
+                         (loop for (query start end) in queries
+                               do (let ((length (if (<= (+ at 4) size) (sb-sys:sap-ref-32 sap at) (malformed))))
+                                    (unless (or (= length #xffffffff) (<= (+ at 4 length) size)) (malformed))
+                                    (setf (svref entries e) query (svref entries (+ e 1)) tree
+                                          (svref entries (+ e 2)) (max 0 start) (svref entries (+ e 3)) (max 0 end)
+                                          (svref entries (+ e 4)) (+ at 4) (svref entries (+ e 5)) length)
+                                    (incf e 6)
+                                    (incf at (+ 4 (if (= length #xffffffff) 0 length)))))
                          (list tree (and (null tree) (not given)
                                          (if (parse-input-over input)
                                              :slow
@@ -1377,9 +1421,10 @@ MAP-QUERY-MATCHES takes the matches of their queries from those found;
 FUNCTION's values. Each is (NIL :CRASHED) when HELPER ended first."
   (let* ((input nil)
          (ran nil)
+         (asked (mapcar (lambda (parse) (usable-specs helper (text-parse-queries parse) #'first)) parses))
          (result
            (with-call (call helper +op-parse-ranges+)
-             (multiple-value-bind (seconds high) (write-text-parses call helper rope parses)
+             (multiple-value-bind (seconds high) (write-text-parses call rope parses asked)
                (setf input (make-parse-input rope high 0
                                              (loop for parse in parses
                                                    sum (loop for (start . end) in (text-parse-ranges parse)
@@ -1392,7 +1437,7 @@ FUNCTION's values. Each is (NIL :CRASHED) when HELPER ended first."
                            ((/= 0 status)
                             (values (mapcar (lambda (parse) (declare (ignore parse)) (list nil nil)) parses)
                                     #()))
-                           (t (read-text-parses call helper parses input)))
+                           (t (read-text-parses call helper parses asked input)))
                    (when trees
                      (setf ran t)
                      (multiple-value-list

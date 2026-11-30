@@ -1,10 +1,13 @@
 #!/bin/sh
+# tools/git-hooks/pre-commit --- Keep the reuse index in step with the code.
+# Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Keeps test/api/reuse-index.txt in step with the code: when the commit stages
-# a Lisp file, tools/reuse-index.sh writes the index again, and a changed index
-# goes into the same commit, unless a Lisp file has changes not staged (the
-# index is made from the working tree). Without the toolbox it only warns; the test
-# (definitions reuse-index-current) still catches a stale index.
-# Install: cp tools/git-hooks/pre-commit "$(git rev-parse --git-common-dir)/hooks/"
+# a Lisp file, tools/reuse-index.sh writes the index again, and a changed
+# index goes into the same commit, unless a Lisp file has changes not staged
+# (the index is made from the working tree). Without the toolbox it only
+# warns; the test (definitions reuse-index-current) still catches a stale
+# index. Installed for every checkout and worktree with
+# git config core.hooksPath tools/git-hooks (HACKING.org).
 top=$(git rev-parse --show-toplevel) || exit 0
 cd "$top" || exit 0
 git diff --cached --name-only --diff-filter=ACMRD | grep -q '\.lisp$' || exit 0

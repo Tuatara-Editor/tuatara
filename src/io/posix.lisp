@@ -29,8 +29,17 @@ FILE-SYSTEM-ERROR happened, or NIL.")
 
 ;;; Names as the system has them
 
+(defun refuse-null-in-name (name)
+  "Signal a FILE-SYSTEM-ERROR for NAME, a string or octets to be given to the
+system as a file's name, which holds a null (NUL): the system would take the
+name as ending there, and so act on another file."
+  (error 'file-system-error :operation "use" :path (if (stringp name) name (tuatara.text:lenient-string name))
+                            :reason "the name holds a null (NUL) character" :errno sb-posix:einval))
+
 (defun terminated-octets (octets)
-  "OCTETS with a null (NUL) octet after them, for the system."
+  "OCTETS, a name, with a null (NUL) octet after them, for the system;
+refused when they hold one already (REFUSE-NULL-IN-NAME)."
+  (when (find 0 octets) (refuse-null-in-name octets))
   (let ((name (make-array (1+ (length octets)) :element-type '(unsigned-byte 8) :initial-element 0)))
     (replace name octets)
     name))
@@ -40,12 +49,21 @@ FILE-SYSTEM-ERROR happened, or NIL.")
 keep its raw bytes' characters (U+DC80..U+DCFF, what a name that is not UTF-8
 is read as) as the octets they stand for, so that such a name reaches the
 system exactly as it was read; any other string is written as UTF-8, as
-before. Done once, as the program loads: Steel Bank Common Lisp (SBCL)'s
-writer of UTF-8 for the system is wrapped, as its TRACE wraps a function."
+before. A string holding a null (NUL) is refused (REFUSE-NULL-IN-NAME), so
+that it never reaches the system as a shorter one; a single NUL at its very
+end is the end of a name the system made (SBCL hands back the name mkstemp
+made so) and is left off. Done once, as the program loads: Steel Bank Common
+Lisp (SBCL)'s writer of UTF-8 for the system is wrapped, as its TRACE wraps a
+function."
   (let ((name 'sb-impl::output-to-c-string/utf-8/lf))
     (unless (sb-int:encapsulated-p name 'raw-bytes)
       (sb-int:encapsulate name 'raw-bytes
                           (lambda (original string)
+                            (let ((null (position #\Nul string)))
+                              (when null
+                                (if (= null (1- (length string)))
+                                    (setf string (subseq string 0 null))
+                                    (refuse-null-in-name string))))
                             (if (find-if (lambda (c) (tuatara.text:raw-byte-code-p (char-code c))) string)
                                 (terminated-octets (tuatara.text:string-octets string))
                                 (funcall original string)))))))
@@ -58,8 +76,12 @@ writer of UTF-8 for the system is wrapped, as its TRACE wraps a function."
 
 (defun native (path)
   "The name the system knows PATH by: a pathname's native namestring, in which
-[, *, ? and \\ are only characters; a string is taken as it is."
-  (if (pathnamep path) (sb-ext:native-namestring path) path))
+[, *, ? and \\ are only characters; a string is taken as it is. A name holding
+a null (NUL) is refused (REFUSE-NULL-IN-NAME): the system would read a
+shorter one."
+  (let ((name (if (pathnamep path) (sb-ext:native-namestring path) path)))
+    (when (find #\Nul name) (refuse-null-in-name name))
+    name))
 
 (defun native-file-name (path)
   "The last part of PATH's name, as the system knows it: \"report [final].csv\"."
@@ -167,9 +189,9 @@ for SETTING, the value *NO-FILE-DIRECTORY* had, at the internal real TIME.")
 
 (defun default-directory ()
   "The directory *NO-FILE-DIRECTORY* names, as an absolute pathname; the
-directory Tuatara was started in when it is NIL or names no directory. One
-found is used again for a second, while the setting stays, so that drawing
-every frame asks the file system nothing."
+directory Tuatara was started in when it is NIL or names no directory. What
+is found, either way, is used again for a second, while the setting stays,
+so that drawing every frame asks the file system nothing."
   (let ((found *default-directory-found*) (now (get-internal-real-time)))
     (if (and found (equal (first found) *no-file-directory*)
              (< (- now (second found)) internal-time-units-per-second))
@@ -177,10 +199,9 @@ every frame asks the file system nothing."
         (let ((named (and *no-file-directory*
                           (tuatara.runtime:ignoring-errors-reported ("finding the directory ~a" *no-file-directory*)
                             (directory-pathname (expand-path *no-file-directory* :directory (uiop:getcwd)))))))
-          (if (and named (eq :directory (path-kind named)))
-              (progn (setf *default-directory-found* (list* *no-file-directory* now named))
-                     named)
-              (uiop:getcwd))))))
+          (let ((directory (if (and named (eq :directory (path-kind named))) named (uiop:getcwd))))
+            (setf *default-directory-found* (list* *no-file-directory* now directory))
+            directory)))))
 
 (defun fail (operation path &optional (errno (sb-alien:get-errno)))
   "Signal a FILE-SYSTEM-ERROR for OPERATION on PATH with ERRNO's reason."
@@ -211,8 +232,9 @@ left."
 (defmacro with-c-string ((sap string &key (start 0) end length) &body body)
   "Run BODY with SAP pointing at STRING from START below END as C is given
 text: UTF-8, a raw byte's character as the octet it stands for (as names are
-given to the system), a null (NUL) after it; LENGTH, when given a name, is
-bound to the octets before the NUL. They are written on the stack, or for a
+given to the system), a null (NUL) after it, a string holding one refused
+\(REFUSE-NULL-IN-NAME); LENGTH, when given a name, is bound to the octets
+before the NUL. They are written on the stack, or for a
 long string into octets kept for reuse (TUATARA.TEXT:WITH-OCTET-BLOCK), so no
 garbage is made for them; BODY must not keep SAP."
   (let ((s (gensym "STRING")) (from (gensym "START")) (to (gensym "END")) (room (gensym "ROOM"))
@@ -220,6 +242,7 @@ garbage is made for them; BODY must not keep SAP."
     `(let* ((,s ,string) (,from ,start) (,to (or ,end (length ,s)))
             ;; the most octets the characters can take, which PUT-STRING-OCTETS asks room for
             (,room (1+ (* 4 (- ,to ,from)))))
+       (when (find #\Nul ,s :start ,from :end ,to) (refuse-null-in-name ,s))
        (flet ((,call (,block)
                 (multiple-value-bind (,block ,used) (tuatara.text:put-string-octets ,s ,block 0 :start ,from :end ,to)
                   (setf (aref ,block ,used) 0)
@@ -415,20 +438,26 @@ nothing mounted.")
 nothing is mounted by examining a file, unless MOUNT is true."
   (if mount flags (logior flags +at-no-automount+)))
 
-(defun statx-fields (dirfd name flags &key (mask #x7ff) mount)
+(defun statx-fields (dirfd name flags &key (mask #x7ff) mount end)
   "The 256 octets statx fills for NAME (a string, or octets) relative to the
-directory open as DIRFD. FLAGS is +AT-SYMLINK-NOFOLLOW+ for not following a
-symbolic link, #x1000 for DIRFD itself and an empty NAME. MASK is the fields
-asked for: those of a STAMP as standard, #xfff for the birth time too. An
-automount point is examined as it stands, never mounted, unless MOUNT is true.
-Returns NIL and the errno when it cannot be examined."
-  (let ((held (terminated-octets (if (stringp name) (tuatara.text:string-octets name) name)))
-        (buffer (make-array 256 :element-type '(unsigned-byte 8) :initial-element 0)))
-    (with-octets-sap (path held)
-      (with-octets-sap (sap buffer)
-        (if (zerop (%statx dirfd path (statx-flags flags mount) mask sap))
-            buffer
-            (values nil (sb-alien:get-errno)))))))
+directory open as DIRFD, a string's first END characters alone when END is
+given. FLAGS is +AT-SYMLINK-NOFOLLOW+ for not following a symbolic link,
+#x1000 for DIRFD itself and an empty NAME. MASK is the fields asked for:
+those of a STAMP as standard, #xfff for the birth time too. An automount point
+is examined as it stands, never mounted, unless MOUNT is true. Returns NIL and
+the errno when it cannot be examined. A string's name is written where no
+garbage is made (WITH-C-STRING), so the cost does not grow with its length."
+  (let ((buffer (make-array 256 :element-type '(unsigned-byte 8) :initial-element 0)))
+    (flet ((ask (path)
+             (with-octets-sap (sap buffer)
+               (if (zerop (%statx dirfd path (statx-flags flags mount) mask sap))
+                   buffer
+                   (values nil (sb-alien:get-errno))))))
+      (declare (dynamic-extent #'ask))
+      (if (stringp name)
+          (with-c-string (path name :end end) (ask path))
+          (let ((held (terminated-octets name)))
+            (with-octets-sap (path held) (ask path)))))))
 
 (defun statx-stamp (dirfd path flags)
   "The STAMP statx reports for PATH relative to DIRFD with FLAGS, or NIL with the errno (STATX-FIELDS)."
@@ -549,12 +578,14 @@ and are noted in the debug log while debug mode (\\[debug-mode]) is on."
 (defun examined-stamp (path follow)
   "The STAMP of the file at PATH, as PATH-STAMP gives it with FOLLOW: NIL when
 there is no such file, a FILE-SYSTEM-ERROR for any other failure."
-  (multiple-value-bind (stamp errno)
-      (statx-stamp +at-fdcwd+
-                   (let ((name (native path)))
-                     (if (or follow (<= (length name) 1)) name (string-right-trim "/" name)))
-                   (if follow 0 +at-symlink-nofollow+))
-    (cond (stamp)
+  (multiple-value-bind (buffer errno)
+      (let* ((name (native path))
+             ;; not following, the slashes at the end are passed over, the name not copied
+             (end (if (or follow (<= (length name) 1))
+                      (length name)
+                      (max 1 (1+ (or (position #\/ name :from-end t :test-not #'char=) -1))))))
+        (statx-fields +at-fdcwd+ name (if follow 0 +at-symlink-nofollow+) :end end))
+    (cond (buffer (statx-buffer-stamp buffer))
           ((member errno (list sb-posix:enoent sb-posix:enotdir)) nil)
           (t (fail "examine" path errno)))))
 
@@ -1222,14 +1253,18 @@ other end before it is taken is waited past."
   "A connection to the local socket listening at PATH, as a descriptor closed
 in programs started; NIL when there is none to connect to, with errno as a
 second value (ENOENT: no socket there; ECONNREFUSED: no one listens)."
-  (let ((fd (new-local-socket)))
-    (call-with-socket-address
-     path (lambda (sap length)
-            (if (zerop (%connect fd sap length))
-                fd
-                (let ((errno (sb-alien:get-errno)))
-                  (sb-posix:close fd)
-                  (values nil errno)))))))
+  (let ((fd (new-local-socket)) (done nil))
+    (unwind-protect
+         (call-with-socket-address
+          path (lambda (sap length)
+                 (setf done t)
+                 (if (zerop (%connect fd sap length))
+                     fd
+                     (let ((errno (sb-alien:get-errno)))
+                       (sb-posix:close fd)
+                       (values nil errno)))))
+      ;; a path refused before it was tried: the socket goes
+      (unless done (sb-posix:close fd)))))
 
 (defun peer-credentials (fd)
   "Who is at the other end of the local socket FD, as the system vouches
@@ -1939,6 +1974,13 @@ are there. True when the system did so; NIL on a file system that cannot
   (and (plusp length)
        (zerop (%sync-file-range fd offset length (if wait 7 2)))))  ; WAIT_BEFORE | WRITE | WAIT_AFTER, or WRITE
 
+(defun local-time-stamp (time &optional (between #\Space))
+  "The universal TIME, which is after 1900, in local time as year, month, day,
+then BETWEEN, then hours, minutes and seconds: 2026-10-04 10:30:00, or with
+BETWEEN #\\T, 2026-10-04T10:30:00."
+  (multiple-value-bind (second minute hour day month year) (decode-universal-time time)
+    (format nil "~4,'0d-~2,'0d-~2,'0d~c~2,'0d:~2,'0d:~2,'0d" year month day between hour minute second)))
+
 (defvar *session-log-words* nil
   "What the session writing to stderr.log is (the window, the terminal), as
 SESSION-LOG was told; NIL before it is opened.")
@@ -1962,7 +2004,7 @@ began. NIL when the log cannot be made. A daemon's log is named for it
           (let ((octets (sb-ext:string-to-octets
                          (format nil "Tuatara ~a on SBCL ~a, ~a, process ~d, began ~a~%"
                                  (tuatara:version) (lisp-implementation-version) what (sb-posix:getpid)
-                                 (tuatara.runtime:local-time-stamp (get-universal-time)))
+                                 (local-time-stamp (get-universal-time)))
                          :external-format :utf-8)))
             (with-octets-sap (sap octets)
               (handler-case (sb-posix:write fd sap (length octets)) (sb-posix:syscall-error () nil))))
@@ -2009,41 +2051,70 @@ link included, never through one. NIL and the errno when it cannot be made
   "Make the file NAME (a string) in the directory open as DIRFD, new, with
 permissions MODE less the umask, open it for writing and call FUNCTION with its
 file descriptor (FD), returning what FUNCTION returns. The descriptor is closed
-however FUNCTION ends; when an error leaves it, the new file is taken away
-again. An error naming PATH, and nothing made, when something is at NAME
-already, a link too."
+however FUNCTION ends; when FUNCTION does not return (an error, a job
+stopped), the new file is taken away again. An error naming PATH, and nothing
+made, when something is at NAME already, a link too."
   (multiple-value-bind (fd errno) (open-new-entry dirfd name mode)
     (unless fd (fail "write" path errno))
-    (handler-bind ((error (lambda (e)
-                            (declare (ignore e))
-                            (tuatara.runtime:ignoring-errors-reported ("taking away ~a beside ~a" name path)
-                              (unlink-entry-at dirfd name)))))
-      (unwind-protect (funcall function fd)
-        (tuatara.runtime:close-fd-quietly fd "~a beside ~a" name path)))))
+    (let ((returned nil))
+      (unwind-protect (multiple-value-prog1 (unwind-protect (funcall function fd)
+                                              (tuatara.runtime:close-fd-quietly fd "~a beside ~a" name path))
+                        (setf returned t))
+        (unless returned
+          (tuatara.runtime:ignoring-errors-reported ("taking away ~a beside ~a" name path)
+            (unlink-entry-at dirfd name)))))))
 
-(defun replace-file (path contents &key (mode #o666))
+(defun resolve-links (path)
+  "PATH with symbolic links followed to the file they name, even one not there
+yet, so that saving writes that file and the link stays a link: for a file of
+your own kept as a link, never for a name in a directory others fill."
+  (let ((path (expand-path path)))
+    (loop repeat 40
+          do (let ((stamp (path-stamp path :follow nil :failure nil)))
+               (unless (and stamp (eq (stamp-kind stamp) :symlink))
+                 (return))
+               (let ((target (or (symlink-target path) (return))))
+                 ;; a link's target is taken literally: a ~ there is a directory's name
+                 (setf path (expand-path target :directory (parent-path path) :tilde nil)))))
+    path))
+
+(defun replace-file (path contents &key (mode #o666) private follow-links)
   "Write CONTENTS, a string (in UTF-8) or octets, as the whole of the file at
-PATH, its name as the system has it ([Content_Types].xml too). A file already
-there keeps its permissions (what a link there leads to gives them); a new one
-is made with MODE less the umask. It is written into a new file beside it,
-renamed over it once written and put on disk, so that the file is always
-whole, the old contents or the new, after a power cut too. The new file is
-taken away when it cannot be written whole (a full disk). Refused
-\(WRITING-REFUSED) where nothing may be written, told by the directory opened, in
-which the new file is made and renamed."
-  (let ((name (native path))
-        (octets (if (stringp contents) (tuatara.text:string-octets contents) contents)))
+PATH, its name as the system has it ([Content_Types].xml too); CONTENTS may
+instead be a function of a file descriptor (FD) that writes them there, an
+error from it leaving the file as it was. A symbolic link at PATH is replaced
+by the file, and what it led to is left as it was, a link to a file not there
+too: a link planted beside a document never leads the writing elsewhere. With
+FOLLOW-LINKS, for a file of your own that you may keep as a link (a state
+list in a repository of settings), the link is followed instead
+\(RESOLVE-LINKS): the file it leads to is written and the link stays a link. A
+file already there keeps its permissions; a new one is made with MODE less the
+umask; with PRIVATE, the file is for you alone (600) either way. It is written
+into a new file beside it, renamed over it once written and put on disk, so
+that the file is always whole, the old contents or the new, after a power cut
+too. The new file is taken away when it cannot be written whole (a full disk).
+Refused (WRITING-REFUSED) where nothing may be written, told by the directory
+opened, in which the new file is made and renamed."
+  (let* ((name (native path))
+         (stamp (path-stamp name :follow nil :failure nil))
+         (name (if (and follow-links stamp (eq (stamp-kind stamp) :symlink)) (native (resolve-links name)) name))
+         (octets (if (stringp contents) (tuatara.text:string-octets contents) contents)))
+    (when private (setf mode #o600))
     (call-with-parent
      name
      (lambda (dirfd own)
        (let ((temporary (native-file-name (scratch-name (parent-path name) "write")))
-             (existing (statx-stamp dirfd own 0)))
+             ;; a link not followed is replaced as a new file is made, its target's permissions not taken
+             (existing (let ((entry (statx-stamp dirfd own +at-symlink-nofollow+)))
+                         (and entry (not (eq (stamp-kind entry) :symlink)) entry))))
          (call-with-new-entry
           dirfd temporary mode
           (lambda (fd)
-            (when existing
-              (sb-posix:fchmod fd (logand (stamp-mode existing) #o777)))
-            (write-octets fd octets :path name)
+            (cond (private (sb-posix:fchmod fd #o600))
+                  (existing (sb-posix:fchmod fd (logand (stamp-mode existing) #o777))))
+            (if (functionp octets)
+                (funcall octets fd)
+                (write-octets fd octets :path name))
             (flush-fd fd name)
             (with-octets-sap (old (terminated-octets (tuatara.text:string-octets temporary)))
               (with-octets-sap (new (terminated-octets own))
@@ -2074,6 +2145,13 @@ side when this one is closed. A FILE-SYSTEM-ERROR when it cannot be made."
                                 :reason (sb-int:strerror (sb-posix:syscall-errno condition))
                                 :errno (sb-posix:syscall-errno condition)))))
 
+(defun open-named-pipe-to-write (path)
+  "The named pipe at PATH opened to write without waiting, kept from programs
+started: the file descriptor (FD); NIL while nothing has it open to read, or
+when it cannot be opened."
+  (handler-case (sb-posix:open path (logior sb-posix:o-wronly sb-posix:o-nonblock +o-cloexec+))
+    (sb-posix:syscall-error () nil)))
+
 (defun close-named-pipe (fd path)
   "Take away the named pipe at PATH, opened as the file descriptor (FD) by
 OPEN-NAMED-PIPE, and close it: nothing can open it from then on."
@@ -2081,10 +2159,11 @@ OPEN-NAMED-PIPE, and close it: nothing can open it from then on."
     (sb-posix:syscall-error () nil))
   (sb-posix:close fd))
 
-(defun write-private-file (path text)
+(defun write-private-file (path text &key follow-links)
   "Write TEXT, a string, as the whole of the file at PATH in UTF-8, readable
-and writable by its owner only, in one step (REPLACE-FILE)."
-  (replace-file path text :mode #o600))
+and writable by its owner only, in one step (REPLACE-FILE). A symbolic link
+at PATH is replaced, or with FOLLOW-LINKS followed, as REPLACE-FILE says."
+  (replace-file path text :mode #o600 :follow-links follow-links))
 
 (defun write-new-file (path contents &key end (mode #o400) sync)
   "Write CONTENTS, a string (in UTF-8) or octets (the first END of them, when
@@ -2133,20 +2212,22 @@ when it cannot be opened or the system cannot tell."
       (unwind-protect (fd-holes-p fd (fd-stamp fd path))
         (sb-posix:close fd)))))
 
-(defun open-lock-file (path &key (wait 0) shared)
+(defun open-lock-file (path &key (wait 0) shared strict)
   "Open the lock file at PATH, made readable and writable by you alone when it
 is not there, never through a link, and take its lock, held alone, or with
 SHARED shared with others that take it shared: the open file descriptor (FD),
 to close when the lock is to go, or NIL, nothing left open, when another holds
 it against this one for more than WAIT seconds. What is written through FD once
 a lock held alone is had is read by no one in the meantime who takes the lock.
-Signals FILE-SYSTEM-ERROR when it cannot be opened."
-  (let ((fd (handler-case (sb-posix:open (native path)
-                                         (logior sb-posix:o-rdwr sb-posix:o-creat +o-nofollow+ +o-cloexec+) #o600)
-              (sb-posix:syscall-error (e) (fail "open" path (sb-posix:syscall-errno e))))))
-    (if (tuatara.runtime:lock-fd fd :wait wait :shared shared)
-        fd
-        (progn (sb-posix:close fd) nil))))
+On a file system that keeps no locks the lock is taken as had
+\(TUATARA.RUNTIME:LOCK-FD), but with STRICT NIL and :UNLOCKED are returned,
+nothing left open. Signals FILE-SYSTEM-ERROR when it cannot be opened."
+  (let* ((fd (handler-case (sb-posix:open (native path)
+                                          (logior sb-posix:o-rdwr sb-posix:o-creat +o-nofollow+ +o-cloexec+) #o600)
+               (sb-posix:syscall-error (e) (fail "open" path (sb-posix:syscall-errno e)))))
+         (had (tuatara.runtime:lock-fd fd :wait wait :shared shared)))
+    (cond ((and had (not (and strict (eq had :unlocked)))) fd)
+          (t (sb-posix:close fd) (values nil had)))))
 
 (defun open-for-writing (path)
   "A descriptor for reading and writing the file at PATH, a regular file there

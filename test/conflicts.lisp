@@ -138,7 +138,7 @@ the frontend and the editor."
       (let ((f (conflict-session dir text (list "M-<"))))
         (false (conflicts-of "a.txt"))
         (false (tuatara.frontend.fake:fake-frame-showing f "Conflicts"))
-        (false (tuatara.buffer:buffer-local (tuatara.buffer:find-buffer "a.txt") :override-keymap))))))
+        (false (tuatara.command:buffer-override-keymap (tuatara.buffer:find-buffer "a.txt")))))))
 
 (define-test (conflicts sides-compared)
   ;; = shows how the two sides differ, named by their marker lines, as a diff shows changes,
@@ -338,8 +338,9 @@ the frontend and the editor."
       (conflict-session dir *two-conflicts*
                         (list (list :until (lambda () (conflicts-of "a.txt")))
                               (lambda ()
-                                (setf (tuatara.buffer:buffer-local (tuatara.buffer:find-buffer "a.txt")
-                                                                   :override-keymap) own))
+                                (setf (tuatara.command:buffer-owned-keymap (tuatara.buffer:find-buffer "a.txt")
+                                                                           'own-keys)
+                                      own))
                               "M-<" "C-c z"
                               (list :until
                                     (lambda ()
@@ -350,7 +351,46 @@ the frontend and the editor."
       (true ends)
       (is string= (format nil "top~%ours one~%middle~%ours two~%end~%")
           (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "a.txt")))
-      (is eq own (tuatara.buffer:buffer-local (tuatara.buffer:find-buffer "a.txt") :override-keymap)))))
+      (is eq own (tuatara.command:buffer-override-keymap (tuatara.buffer:find-buffer "a.txt"))))))
+
+(define-test (conflicts keys-beside-a-snippet)
+  ;; a snippet filled in where the text holds conflicts: both keep their keys meanwhile, and whichever ends
+  ;; first, the snippet or the conflicts, takes away only its own
+  (with-snippets (("fundamental-mode" "pair" (format nil "# key: pr~%# --~%(${1:name} . $1) ${2:value}$0")))
+    (with-test-directory (dir)
+      (let ((seen '()))
+        (flet ((keys-now (label)
+                 (lambda ()
+                   (push (list label
+                               (tuatara.command:resolve-keys tuatara.command:*editor*
+                                                             (tuatara.frontend:parse-key-sequence "C-c ^ n"))
+                               (tuatara.command:resolve-keys tuatara.command:*editor*
+                                                             (tuatara.frontend:parse-key-sequence "TAB")))
+                         seen)))
+               (seen (label) (rest (assoc label seen))))
+          (conflict-session dir *two-conflicts*
+                            (list (list :until (lambda () (conflicts-of "a.txt")))
+                                  ;; the snippet ended first
+                                  "M-> p r TAB" (keys-now :both) "TAB TAB" (keys-now :conflicts)
+                                  ;; the conflicts put right first
+                                  "C-g RET p r TAB"
+                                  (lambda ()
+                                    ;; the text before the snippet put right, the cursor kept where it was in it
+                                    (let* ((buffer (tuatara.buffer:find-buffer "a.txt"))
+                                           (end (+ (search (format nil "end~%") (tuatara.buffer:buffer-string buffer))
+                                                   4))
+                                           (point (tuatara.buffer:buffer-point buffer)))
+                                      (tuatara.buffer:buffer-replace buffer 0 end (format nil "resolved~%"))
+                                      (setf (tuatara.buffer:buffer-point buffer) (+ (- point end) 9))))
+                                  (list :until (lambda () (not (conflicts-of "a.txt"))))
+                                  (keys-now :snippet) "TAB TAB" (keys-now :neither)))
+          (is equal '(tuatara.defaults::conflict-next tuatara.defaults::snippet-next-field) (seen :both))
+          (is eq 'tuatara.defaults::conflict-next (first (seen :conflicts)))
+          (isnt eq 'tuatara.defaults::snippet-next-field (second (seen :conflicts)))
+          (isnt eq 'tuatara.defaults::conflict-next (first (seen :snippet)))
+          (is eq 'tuatara.defaults::snippet-next-field (second (seen :snippet)))
+          (isnt eq 'tuatara.defaults::conflict-next (first (seen :neither)))
+          (isnt eq 'tuatara.defaults::snippet-next-field (second (seen :neither))))))))
 
 (define-test (conflicts at-the-end-of-the-text)
   ;; a last conflict ending the text without a newline is put right from its end too, point

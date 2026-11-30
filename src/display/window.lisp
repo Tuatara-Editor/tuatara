@@ -100,6 +100,11 @@ faces. NIL for a buffer with no header line."
 none."
   (setf (tuatara.buffer:buffer-local buffer :header-line) function))
 
+(defun static-header-line (text &optional spans)
+  "A header line that never changes, as BUFFER-HEADER-LINE takes one: TEXT,
+with SPANS, each (START END FACE), over it."
+  (lambda (window) (declare (ignore window)) (values text spans)))
+
 (defun add-replacements (buffer key function)
   "Have BUFFER's windows show what FUNCTION gives in place of parts of its
 text, beside what other sources show, until REMOVE-REPLACEMENTS
@@ -364,7 +369,7 @@ word's edge as its buffer wants (HOST-SOFT-WRAP)."
 
 (defgeneric host-invisible-characters-p (host buffer)
   (:documentation "True when the characters that draw nothing are shown in BUFFER's text as their
-codes (<FEFF>, `*invisible-characters*'); on the core's own host, in no
+codes (<FEFF>, *INVISIBLE-CHARACTERS*); on the core's own host, in no
 buffer.")
   (:method ((host tuatara.runtime:host) buffer)
     (declare (ignore buffer))
@@ -998,7 +1003,9 @@ line is drawn large; one at least."
 (defun keep-point-column-visible (window)
   "Scroll WINDOW sideways, its lines being cut off at the edge, so that the
 character at point shows whole: point's column inside the room the line has
-\(LINE-ROOM)."
+\(LINE-ROOM), less the columns of *FOLD-ELLIPSIS* where a fold begins further
+on the line, whose ellipsis may stand at the edge. O(log n) in the folds, and
+O(*SCREEN-COLUMN-REACH*) at most for the columns of point's line."
   (let* ((buffer (window-buffer window))
          (rope (tuatara.buffer:buffer-text buffer))
          (point (replaced-start buffer (window-point window)))
@@ -1007,7 +1014,12 @@ character at point shows whole: point's column inside the room the line has
          (crlf (tuatara.buffer:buffer-crlf-p buffer))
          (invisible (invisible-characters-of buffer))
          (column (line-screen-column rope line-start point :tab-width tab-width :crlf crlf :invisible invisible))
-         (room (line-room window line-start)))
+         (fold (fold-from buffer point))
+         (room (max 1 (- (line-room window line-start)
+                         (if (and fold (< (car fold) (cdr fold))
+                                  (<= (car fold) (tuatara.text:rope-line-end rope point)))
+                             (string-columns *fold-ellipsis*)
+                             0)))))
     (cond ((and (plusp (window-hscroll window)) (< column (1- room)))
            (setf (window-hscroll window) 0))
           ((< column (window-hscroll window))
@@ -1070,6 +1082,28 @@ O(*SCREEN-COLUMN-REACH* + log n) for the columns of point's line, however
 long it is."
   (with-layout-settings ((window-buffer window))
     (window-ensure-point-visible-now window)))
+
+(defun window-fill-to-end (window)
+  "Move WINDOW's start back when the end of its text shows above its last row
+while text is hidden above its first, as after a large change taken back: so
+that the end is on the last row, or the text shown from its start when it
+fits. Point, at or before the end, stays shown when it was. Complexity: that
+of laying out a window's height of rows twice."
+  (let ((buffer (window-buffer window)))
+    (unless (hex-view-p buffer)
+      (with-layout-settings (buffer)
+        (let ((height (window-height window))
+              (start (window-start window)))
+          (when (> start (tuatara.buffer:buffer-start buffer))
+            (let ((rows (window-layout-rows window start height)))
+              (when (and (plusp (length rows))
+                         (row-last-p (aref rows (1- (length rows))))
+                         (< (loop for row across rows sum (row-scale row)) height))
+                (setf (window-start window)
+                      (rows-back window (tuatara.buffer:buffer-end buffer)
+                                 (- height (window-line-scale window (tuatara.text:rope-line-start
+                                                                      (tuatara.buffer:buffer-text buffer)
+                                                                      (tuatara.buffer:buffer-end buffer))))))))))))))
 
 (defun window-ensure-point-visible-now (window)
   "WINDOW-ENSURE-POINT-VISIBLE, the host's settings for the buffer not yet

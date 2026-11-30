@@ -256,7 +256,8 @@ list starts on its first line, on a screen WIDTH by HEIGHT."
                 :text "my text" :width 120)
     (is string= "my text" (session-text editor))
     (true (tuatara.frontend.fake:fake-frame-showing f "buffers-save works in the buffer list (C-x C-b) only")))
-  ;; the same for the list of fonts' and *Help*'s
+  ;; the same for the list of fonts' and *Help*'s, and keeping a client
+  (true (gethash 'tuatara.defaults::buffers-keep-client tuatara.defaults::*mode-commands*))
   (true (gethash 'tuatara.defaults::font-list-use tuatara.defaults::*mode-commands*))
   (true (gethash 'tuatara.defaults::push-button tuatara.defaults::*mode-commands*)))
 
@@ -566,6 +567,18 @@ list starts on its first line, on a screen WIDTH by HEIGHT."
              (is eq :none (tuatara.defaults::buffer-project b)))
         (tuatara.buffer:kill-buffer b)))))
 
+(define-test (buffers saving-none-with-a-file-said)
+  ;; s on marked buffers none of which has a file says so, in words that mean it
+  (let ((a (tuatara.buffer:make-buffer "nofile-one" :text "x"))
+        (b (tuatara.buffer:make-buffer "nofile-two" :text "y")))
+    (unwind-protect
+         (multiple-value-bind (f editor)
+             (fresh-list-session "C-x C-b C-s n o f i l e - RET m m s" :width 100)
+           (declare (ignore f))
+           (is string= "None of them has a file" (tuatara.command:editor-message editor)))
+      (tuatara.buffer:kill-buffer a)
+      (tuatara.buffer:kill-buffer b))))
+
 (define-test (buffers in-order-of-use)
   ;; the buffers used most recently first, those never shown after them, the list itself left out
   (let* ((a (tuatara.buffer:make-buffer "order-a" :text ""))
@@ -715,8 +728,7 @@ list starts on its first line, on a screen WIDTH by HEIGHT."
              (same (list &optional marked)
                (let ((whole (fresh marked)))
                  (is string= (tuatara.buffer:buffer-string whole) (tuatara.buffer:buffer-string list))
-                 (is equalp (tuatara.buffer:buffer-local whole 'tuatara.defaults::made-spans)
-                     (tuatara.buffer:buffer-local list 'tuatara.defaults::made-spans)))))
+                 (is equal (tuatara.defaults::made-spans-list whole) (tuatara.defaults::made-spans-list list)))))
       (unwind-protect
            (let ((list (fresh)))
              (setf (gethash "two" labels) "work, later, someday")
@@ -726,6 +738,25 @@ list starts on its first line, on a screen WIDTH by HEIGHT."
              (tuatara.defaults::redraw-table-rows list '("two" "five"))
              (same list)
              (is string= "x" (tuatara.defaults::list-table-cell list "five" 2))
+             ;; a row made again as long as its spans were: those kept moved where they are, none copied
+             (setf (gethash "two" labels) "ab")
+             (tuatara.defaults::redraw-table-rows list '("two"))
+             (let* ((made (tuatara.buffer:buffer-local list 'tuatara.defaults::made-spans))
+                    (data (tuatara.defaults::made-spans-spans made))
+                    (text (tuatara.buffer:buffer-string list))
+                    (three (tuatara.text:string-octet-length text :end (search "three" text)))
+                    (later (remove-if (lambda (span) (< (first span) three)) (tuatara.defaults::made-spans-list list)))
+                    (count (tuatara.defaults::made-spans-count made)))
+               (setf (gethash "two" labels) "abcd")
+               (tuatara.defaults::redraw-table-rows list '("two"))
+               (same list)
+               (let ((after (tuatara.buffer:buffer-local list 'tuatara.defaults::made-spans)))
+                 (is eq made after)
+                 (is eq data (tuatara.defaults::made-spans-spans after))
+                 (is = count (tuatara.defaults::made-spans-count after))
+                 (true (plusp (length later)))
+                 (true (every (lambda (span) (find span (tuatara.defaults::made-spans-list list) :test #'eq)) later)
+                       "the spans after the row are the ones kept, moved")))
              ;; a mark makes the one row again, not the list
              (let ((text (tuatara.buffer:buffer-string list)))
                (setf (tuatara.buffer:buffer-point list)

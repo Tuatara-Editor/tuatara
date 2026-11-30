@@ -493,3 +493,22 @@ that keys played until one fails end in a test whatever the code does."
   ;; something that is no name is refused as one, not met with an error of its type
   (dolist (name '(42 "kiwi" nil))
     (fail (tuatara-user:define-recorded-keys name "C-e") 'tuatara.runtime:refusal)))
+
+(define-test (recorded-keys plays-look-only-at-buffers-they-edit)
+  ;; a play makes its changes one step to undo in the buffers it edited alone: with many buffers
+  ;; open, nothing is done for each of the others on each play
+  (let ((others (loop for i below 200 collect (tuatara.buffer:make-buffer (format nil " play-other-~d" i))))
+        (merged 0))
+    (unwind-protect
+         (progn
+           (sb-int:encapsulate 'tuatara.buffer:merge-undo-groups 'count
+                               (lambda (function &rest arguments) (incf merged) (apply function arguments)))
+           (unwind-protect
+                (is string= (format nil "~a~%" (make-string 20 :initial-element #\x))
+                    (session-text (nth-value 1 (recorded-keys-session "C-x ( C-d C-x ) C-u 2 0 C-x e"
+                                                                      :text (format nil "~a~a~%"
+                                                                                    (make-string 21 :initial-element #\y)
+                                                                                    (make-string 20 :initial-element #\x))))))
+             (sb-int:unencapsulate 'tuatara.buffer:merge-undo-groups 'count))
+           (true (< merged 100) "~d merges for 20 plays" merged))
+      (mapc #'tuatara.buffer:kill-buffer others))))

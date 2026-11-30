@@ -2,13 +2,15 @@
 ;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;
 ;;; Usage: emacs -Q --batch -l tools/input-method-oracle.el OUTPUT
-;;; Writes OUTPUT (lisp/selecting/input-method-table.lisp): for each input method
-;;; named below, its name, the title Emacs shows in the mode line, the first
-;;; line of its description, and every rule of its table, the keys typed and
-;;; the text they give (the first choice, where a rule offers several). The
-;;; tables are Emacs's (leim/quail, GPL-3.0-or-later). rfc1345 is given its
-;;; name, title and description only: Tuatara makes its rules from the digraph
-;;; table, each digraph after an ampersand, as Emacs's are.
+;;; Writes OUTPUT (lisp/selecting/input-method-table.lisp): for each input
+;;; method named below, its name, the title Emacs shows in the mode line, the
+;;; first sentence of its description on one line, quoted 'so', its arrows
+;;; spaced alike, and every rule of its table, the keys typed and the text they
+;;; give (the first choice, where a rule offers several), as many to a line as
+;;; fit in 120 columns. The tables are Emacs's (leim/quail, GPL-3.0-or-later).
+;;; rfc1345 is given its name, title and description only: Tuatara makes its
+;;; rules from the digraph table, each digraph after an ampersand, as Emacs's
+;;; are.
 
 (require 'quail)
 (require 'cl-lib)
@@ -37,23 +39,35 @@
     (sort rules (lambda (a b) (string< (car a) (car b))))))
 
 (let ((out (car command-line-args-left))
-      (print-escape-newlines t))
+      ;; a line end inside a string is written as itself, which the Lisp reader reads back
+      (print-escape-newlines nil))
   (with-temp-file out
     (set-buffer-file-coding-system 'utf-8-unix)
-    (insert ";;;; lisp/selecting/input-method-table.lisp --- Emacs's input methods as data: written by tools/input-method-oracle.el.\n"
+    (insert ";;;; lisp/selecting/input-method-table.lisp --- Emacs's input methods as data: "
+            "written by tools/input-method-oracle.el.\n"
             ";;;; The tables are GNU Emacs's (leim/quail), GPL-3.0-or-later; see LICENSE.\n\n"
             "(in-package #:tuatara.defaults)\n\n"
             "(defparameter *input-method-table*\n  '(")
     (dolist (name input-method-oracle-methods)
       (activate-input-method name)
-      (let ((doc (replace-regexp-in-string "\\\\=" "" (car (split-string (or (quail-docstring) "") "\n")))))
+      (let* ((paragraph (car (split-string (or (quail-docstring) "") "\n[ \t]*\n")))
+             (text (let ((text-quoting-style 'straight))
+                     (substitute-quotes (replace-regexp-in-string "\\\\=" "" paragraph))))
+             ;; the arrows of a rule spaced alike throughout (AE->Æ written AE -> Æ)
+             (line (replace-regexp-in-string " *-> *" " -> "
+                                             (string-trim (replace-regexp-in-string "[ \t\n]+" " " text))))
+             (doc (if (string-match "\\`.*?[.]\\( \\|\\'\\)" line) (string-trim (match-string 0 line)) line)))
         (insert (format "(%S %S %S\n     " name (quail-title) doc))
         (if (string= name "rfc1345")
             (insert ":digraphs")
           (insert "(")
-          (dolist (rule (input-method-oracle-rules))
-            (insert (format "(%S . %S) " (car rule) (cdr rule))))
-          (delete-char -1)
+          (let ((first t))
+            (dolist (rule (input-method-oracle-rules))
+              (let ((text (format "(%S . %S)" (car rule) (cdr rule))))
+                (cond (first (setq first nil))
+                      ((> (+ (current-column) 1 (string-width text)) 119) (insert "\n      "))
+                      (t (insert " ")))
+                (insert text))))
           (insert ")")))
       (insert ")\n    ")
       (deactivate-input-method))

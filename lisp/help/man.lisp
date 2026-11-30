@@ -14,17 +14,21 @@
 (define-major-mode man-mode help-mode
   "A manual page, read-only: its section headings, bold and underlined text
 shown in faces, and every reference to another page (ls(1)) a link.
-\\<man-mode>\\[push-button] on a link shows that page, \\[forward-button] and \\[backward-button] go from one
-link to the next, \\[man-next-section] and \\[man-previous-section] from one section to the next.
-\\[man-back] shows the page the link was followed from, and \\[quit-window] closes the window.
-\\[revert-buffer] formats the page again for the width of the window it is in now."
+\\<man-mode>\\[push-button] on a link shows that page, \\[forward-button] and
+\\[backward-button] go from one link to the next, \\[man-next-section] and
+\\[man-previous-section] from one section to the next. \\[man-back] shows the
+page the link was followed from, and \\[quit-window] closes the window.
+\\[revert-buffer] formats the page again for the width of the window it is in
+now."
   :lighter "Man" :interactive nil)
 
 (defparameter *man-output-limit* (* 16 1024 1024)
-  "The most octets a formatted page may be, 16 MB; a page that comes out longer is not shown.")
+  "The most octets a formatted page may be, 16 MB; a page that comes out
+longer is not shown.")
 
 (defparameter *man-page-list-age* 3600
-  "The seconds the names of the system's pages, once found, are used before they are looked for again.")
+  "The seconds the names of the system's pages, once found, are used before
+they are looked for again.")
 
 (defparameter *man-directories*
   '("/etc/man_db.conf" "/etc/manpath.config" "/var/cache/man" "/usr/local/share/man" "/usr/local/man" "/opt/man")
@@ -33,7 +37,8 @@ configuration, the databases that index the pages, and the directories of pages
 some systems keep outside /usr.")
 
 (defparameter *man-seconds* 20
-  "The seconds man may run to format a page or list the pages before it is stopped.")
+  "The seconds man may run to format a page or list the pages before it is
+stopped.")
 
 (defun own-pages-directory ()
   "The directory of pages installed for oneself (~/.local/share/man), or NIL when
@@ -242,7 +247,7 @@ last dot (ls.1, printf.3p), or man, mdoc or roff."
   "Ask which page to show, completing on the names of the system's pages,
 found in the background while the question is open. In a file that is the
 source of a page, that file is the default. Returns the answer, a string."
-  (let* ((file (let ((shown (shown-file (current-buffer)))) (and (man-file-p shown) shown)))
+  (let* ((file (let ((shown (shown-file (current-buffer) :copy t))) (and (man-file-p shown) shown)))
          (listing (start-man-page-list))
          (offered (and *man-pages* (cdr *man-pages*))))
     (string-trim " " (completing-read "Manual page: " (lambda (input) (declare (ignore input)) offered)
@@ -301,8 +306,8 @@ else of the selected one; at least 40."
 
 (defun format-man-page (buffer)
   "Start formatting the page BUFFER shows, for the width it has now, in the
-background; the page replaces the text when it is done (a job, \\[stop-job] ends it).
-A formatting of the same page still going on is stopped."
+background; the page replaces the text when it is done (a job, \\[stop-job]
+ends it). A formatting of the same page still going on is stopped."
   (let ((running (tuatara.runtime:running-job buffer 'man-job)))
     (when running (tuatara.runtime:job-stop running)))
   (let ((file (tuatara.buffer:buffer-local buffer :man-file))
@@ -363,15 +368,15 @@ cannot be had."
 (define-command man ()
   "Show a manual page in a buffer of its own, read-only: ask for it by name
 \(ls), with its section (ls(1)) or by section and name (1 ls), completing on
-the names of the pages the system has. In a file that is the
-source of a page (ls.1, printf.3p) the file is offered, and shown as a page. The page is
+the names of the pages the system has. In a file that is the source of a
+page (ls.1, printf.3p) the file is offered, and shown as a page. The page is
 formatted in the background for the width of the window; headings, bold and
-underlined text are shown in colour, a reference to another page (ls(1)) is a
-link. \\<man-mode>\\[revert-buffer] there formats it again for the window's width now. man runs
-shut in, with no network and no file but the pages; M-x check-health says
-whether the system has it."
+underlined text are shown in colour, a reference to another page (ls(1)) is
+a link. \\<man-mode>\\[revert-buffer] there formats it again for the window's
+width now. man runs shut in, with no network and no file but the pages;
+M-x check-health says whether the system has it."
   (let* ((answer (read-man-page))
-         (shown (shown-file (current-buffer))))
+         (shown (shown-file (current-buffer) :copy t)))
     (cond ((zerop (length answer)) (message "No page named"))
           ((and (man-file-p shown) (string= answer (tuatara.io:native-file-name shown))) (man-open answer :file shown))
           (t (man-open answer)))))
@@ -436,9 +441,9 @@ was not reached by a link."
         (quit-window))))
 
 (defun install-man ()
-  "Bind the keys of manual pages: \\`RET' follows the link at point, \\`B' goes back
-(\\[man-back]), \\`n' and \\`p' go to the next section and the one before. \\`h', \\`j', \\`k',
-\\`l' and the control keys move as in any text."
+  "Bind the keys of manual pages: \\`RET' follows the link at point, \\`B' goes
+back (\\[man-back]), \\`n' and \\`p' go to the next section and the one before.
+\\`h', \\`j', \\`k', \\`l' and the control keys move as in any text."
   (declare-list-kind 'man-mode :text)
   (define-keys (mode-keymap 'man-mode) '(("RET" push-button) ("B" man-back)
                                          ("n" man-next-section) ("p" man-previous-section)))

@@ -147,9 +147,7 @@ saved."
           (rimu-preview-shown state) nil
           (rimu-preview-wanted state) nil)
     (when (live-buffer-p buffer)
-      ;; its own keys before the quick edit's, as a PDF's view has them, given back
-      (setf (buffer-override-keymap buffer) (tuatara.buffer:buffer-local buffer 'rimu-own-override)
-            (tuatara.buffer:buffer-local buffer 'rimu-own-override) nil
+      (setf (buffer-owned-keymap buffer 'rimu-quick-edit) nil
             (tuatara.buffer:buffer-local buffer :tuatara-normal-keymap) nil)
       (let* ((modified (tuatara.buffer:buffer-modified-p buffer))
              (saving (let ((job (tuatara.io:save-of buffer)))
@@ -517,7 +515,8 @@ unless it would be visited safely or the list is opened safely."
 (defun rimu-preview-tick (editor)
   "Show the entry the preview wants once point has rested on it, and take in
 the file read for it: T while one is read, the seconds until the next is due,
-or NIL."
+or NIL. Nothing is read while the window last asked for the preview was
+refused for want of room and the list's is the size it was (SIDE-PREVIEW-ROOM-P)."
   (let ((state *rimu-preview-state*))
     (cond ((null state) nil)
           ((not (member (rimu-preview-list-window state) (editor-windows editor)))
@@ -541,6 +540,8 @@ or NIL."
                          ((> (rimu-preview-due state) (get-internal-real-time))
                           (float (/ (- (rimu-preview-due state) (get-internal-real-time))
                                     internal-time-units-per-second)))
+                         ;; no room for it beside the list as it is: nothing read to be thrown away
+                         ((not (side-preview-room-p state)) nil)
                          (t (rimu-preview-start state editor)
                             (and (rimu-preview-job state) t))))))))))
 
@@ -592,15 +593,8 @@ the list's window."
           (setf (rimu-preview-editing state) buffer
                 (rimu-preview-edit-entry state) entry
                 (rimu-preview-edit-own state) (null before)
-                (tuatara.buffer:buffer-local buffer 'rimu-own-override) (buffer-override-keymap buffer)
-                (buffer-override-keymap buffer)
-                (let ((own (buffer-override-keymap buffer)))
-                  (if own
-                      ;; the quick edit's keys first, then the buffer's own (a PDF view's C-s)
-                      (let ((keys (make-keymap :name "rimu quick edit" :parent own)))
-                        (define-key keys "C-c C-c" 'rimu-quick-edit-finish)
-                        keys)
-                      *rimu-quick-edit-keymap*))
+                ;; the quick edit's keys first, then those the buffer has for itself (a PDF view's C-s)
+                (buffer-owned-keymap buffer 'rimu-quick-edit) *rimu-quick-edit-keymap*
                 ;; NORMAL's q back to the preview, but not in a PDF's view, whose keys are its own
                 (tuatara.buffer:buffer-local buffer :tuatara-normal-keymap)
                 (and (not (pdf-view-of buffer)) *rimu-quick-edit-normal-keymap*))
@@ -636,7 +630,7 @@ the list's window."
 (define-command rimu-quick-edit ()
   "Edit the file on the current line where the preview shows it, the quick
 edit: the preview becomes the file itself, opened as \\[find-file] opens it
-(safely where that would be, and with \\[universal-argument] safely always), and the
+\(safely where that would be, and with \\[universal-argument] safely always), and the
 cursor goes there. \\<*rimu-quick-edit-normal-keymap*>\\[rimu-quick-edit-finish]
 in NORMAL state, \\<*rimu-quick-edit-keymap*>\\[rimu-quick-edit-finish] in any,
 or the cursor going back to the list returns to the preview, asking first

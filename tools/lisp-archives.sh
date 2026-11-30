@@ -3,9 +3,14 @@
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # The libraries are Quicklisp's, each archive named with its SHA-256 in
 # tools/lisp-archives.sha256. This is the one place that list is read, by
-# tools/ci-setup.sh, tools/release.sh and tools/build-image.sh. Usage:
+# tools/ci-setup.sh, tools/release.sh, tools/build-image.sh and tools/test.sh.
+# Usage:
 #   tools/lisp-archives.sh check [QUICKLISP]    every listed archive is there and
-#                                               has its hash; stops on any other
+#                                               has its hash, and the library
+#                                               Quicklisp loads from it (its
+#                                               unpacked directory, when there
+#                                               is one) is that archive's: a
+#                                               library not listed is left alone
 #   tools/lisp-archives.sh fetch [QUICKLISP]    download the listed archives over
 #                                               HTTPS, kept only with their hash
 #   tools/lisp-archives.sh index [QUICKLISP]    download the Quicklisp set's index
@@ -26,6 +31,11 @@
 #                                               to the list, for review
 # QUICKLISP is the directory holding setup.lisp: $QUICKLISP_SETUP's, else
 # ~/quicklisp, else ~/.local/share/quicklisp.
+# tools/quicklisp.lisp runs check whenever a script or a test loads Quicklisp
+# from the sources. Only a Quicklisp made by install is locked: one that has
+# been in use for years loads every other library it holds as it was, and
+# fetches a library it lacks over plain HTTP; lock it once, by hand, with
+# tools/lisp-archives.sh lock.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 . "$root/tools/fetch.sh"
@@ -62,23 +72,44 @@ download() {  # download $1 to $2, kept only when its SHA-256 is $3
   checked_download "$1" "$2" "$3" || exit 1
 }
 
-https_url() {  # the archive's address in the index, over HTTPS
+https_url() {  # the address of the archive named $2 (as its address ends) in the index $1, over HTTPS
   local index="$1" name="$2" url
-  url=$(awk -v a="${name%.tgz}" '$6 == a { print $2 }' "$index" | sed 's|^http:|https:|')
+  url=$(awk -v f="$name" '{ n = split($2, part, "/") } part[n] == f { print $2; exit }' "$index" |
+          sed 's|^http:|https:|')
   [ -n "$url" ] || fail "$name is not in the Quicklisp set $dist_url"
   echo "$url"
 }
 
 check() {
-  local archives="$1/dists/quicklisp/archives" sha256 archive bad=0
+  local archives="$1/dists/quicklisp/archives" software="$1/dists/quicklisp/software"
+  local installed="$1/dists/quicklisp/installed/releases" sha256 archive stem project record bad=0
   while read -r sha256 archive; do
     if [ ! -f "$archives/$archive" ]; then
       echo "tools/lisp-archives.sh: $archive is not in $archives: tools/lisp-archives.sh fetch downloads it" >&2
       bad=1
+      continue
     elif ! echo "$sha256  $archives/$archive" | sha256sum -c --status; then
       echo "tools/lisp-archives.sh: $archives/$archive is not the archive" \
            "tools/lisp-archives.sha256 lists: not used" >&2
       bad=1
+      continue
+    fi
+    # what Quicklisp loads is the unpacked library its record of installed releases names, not the archive
+    stem="${archive%.tgz}"; project="$(echo "$stem" | sed 's/-[0-9]\{8\}-git$//')"
+    record=""
+    if [ -f "$installed/$project.txt" ]; then record="$(cat "$installed/$project.txt")"; fi
+    if [ -n "$record" ] && [ "$record" != "dists/quicklisp/software/$stem/" ]; then
+      echo "tools/lisp-archives.sh: Quicklisp has installed $project as $record, not as the $archive the list has:" \
+           "not used" >&2
+      bad=1
+    elif [ -d "$software/$stem" ]; then
+      [ -n "$work" ] || work="$(mktemp -d)"
+      rm -rf "${work:?}/$stem"
+      tar -xzf "$archives/$archive" -C "$work"
+      if ! diff -r -q "$work/$stem" "$software/$stem" >/dev/null; then
+        echo "tools/lisp-archives.sh: $software/$stem is not what $archive holds: not used" >&2
+        bad=1
+      fi
     fi
   done < <(entries)
   [ "$bad" = 0 ] || exit 1
@@ -144,10 +175,9 @@ install() {  # a new Quicklisp in $1 holding only what is pinned here and listed
 }
 
 add() {
-  local name="$1" dir="$2" work line url archive sha256 md5 size
+  local name="$1" dir="$2" line url archive sha256 md5 size
   [ -n "$name" ] || fail "add: which library? (a Quicklisp project name, as releases.txt has it)"
   work="$(mktemp -d)"
-  trap "rm -rf '$work'" EXIT
   index_file releases.txt "$work/releases.txt"
   line=$(awk -v p="$name" '$1 == p { print; exit }' "$work/releases.txt")
   [ -n "$line" ] || fail "$name is not in the Quicklisp set $dist_url"
@@ -155,7 +185,7 @@ add() {
   size=$(echo "$line" | awk '{ print $3 }')
   md5=$(echo "$line" | awk '{ print $4 }')
   archive=$(basename "$url")
-  if grep -q "  $archive\$" "$list"; then
+  if awk -v a="$archive" '$2 == a { found = 1 } END { exit !found }' "$list"; then
     echo "$archive is in the list already"
     return
   fi
@@ -172,6 +202,9 @@ add() {
   echo "its dependencies are not added: run this for each the build reports missing."
 }
 
+# a directory of downloads made below, gone however the script ends
+work=""
+trap 'if [ -n "$work" ]; then rm -rf "$work"; fi' EXIT
 command="${1:-}"
 case "$command" in
   check|fetch|index|lock) shift; dir="$(quicklisp_dir "${1:-}")" || exit 1; "$command" "$dir" ;;
@@ -180,9 +213,8 @@ case "$command" in
     if [ -n "${3:-}" ]; then
       install "$2" "$3"
     else
-      cache="$(mktemp -d)"
-      trap 'rm -rf "$cache"' EXIT
-      install "$2" "$cache"
+      work="$(mktemp -d)"
+      install "$2" "$work"
     fi ;;
   add) shift; dir="$(quicklisp_dir "${2:-}")" || exit 1; add "${1:-}" "$dir" ;;
   *) fail "usage: tools/lisp-archives.sh check|fetch|index|lock [QUICKLISP] | install QUICKLISP [CACHE]" \

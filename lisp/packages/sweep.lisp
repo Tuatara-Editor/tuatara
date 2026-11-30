@@ -19,11 +19,11 @@ scratch) and anything that is not a directory of its own (a symbolic link)."
          (named (append (loop for (name source) in *declared-packages* when source collect (list name source))
                         *left-out-packages*))
          (whole (loop for (nil . where) in *package-sources*
-                      unless (local-source-p where) collect (tuatara.io:path-file-name where)))
+                      unless (local-source-p where) collect (package-source-name where)))
          (pairs (loop for (name source) in named
                       for where = (package-where source)
                       unless (local-source-p where)
-                      collect (cons (tuatara.io:path-file-name where) name)))
+                      collect (cons (package-source-name where) name)))
          (busy (busy-source-directories))
          (found '()))
     (flet ((own-directories (dir)
@@ -38,8 +38,9 @@ scratch) and anything that is not a directory of its own (a symbolic link)."
                    collect (cons name native))))
       (dolist (source (own-directories top))
         (destructuring-bind (source-name . source-directory) source
-          (cond ((or (member source-name whole :test #'string=) (member (string-right-trim "/" source-directory) busy
-                                                                        :key (lambda (b) (string-right-trim "/" b)) :test #'string=)))
+          (cond ((or (member source-name whole :test #'string=)
+                     (member (string-right-trim "/" source-directory) busy
+                             :key (lambda (b) (string-right-trim "/" b)) :test #'string=)))
                 ((find source-name pairs :key #'car :test #'string=)
                  (dolist (package (own-directories source-directory))
                    (unless (find-if (lambda (pair)
@@ -59,8 +60,8 @@ within DIRECTORY, deleted. Who signed their source is not forgotten."
                          for words = (uiop:split-string key :separator " ")
                          when (and (>= (length words) 3)
                                    (tuatara.io:path-within-p
-                                    (tuatara.io:native (package-kept-directory (format nil "~{~a~^ ~}"
-                                                                                       (butlast (rest words))) (first words)))
+                                    (tuatara.io:native (package-kept-directory
+                                                        (format nil "~{~a~^ ~}" (butlast (rest words))) (first words)))
                                     directory))
                          collect key)))
 
@@ -268,8 +269,7 @@ to be decided on, or it is compiled and loaded in the background
 now (PACKAGE-BUSY-P)."
   (loop for (name source) in *declared-packages*
         when (and (fetched-source-p source) (package-busy-p name))
-        collect (format nil "~a~a/" (tuatara.io:native (packages-directory))
-                        (tuatara.io:path-file-name (package-where source)))))
+        collect (package-source-directory (package-where source))))
 
 (defun packages-sweep-ask (directories)
   "Ask once whether to delete DIRECTORIES, each (DIRECTORY WORDS OCTETS), found
@@ -278,8 +278,8 @@ then delete them one by one, each looked at again first (SWEEP-NEXT)."
   (if (null directories)
       (message "No package source kept is unused")
       (let ((total (reduce #'+ directories :key #'third)))
-        (if (yes-or-no-p* (format nil
-                                  "Delete ~[no package source~;1 package source~:;~:*~d package sources~] no longer named, ~a?"
+        (if (yes-or-no-p* (format nil "Delete ~[no package source~;1 package source~:;~:*~d package sources~] ~
+                                       no longer named, ~a?"
                                   (length directories) (tuatara.text:octets-words total))
                           :details (format nil
                                            "Package sources kept that nothing names now, in ~a:~%~%~

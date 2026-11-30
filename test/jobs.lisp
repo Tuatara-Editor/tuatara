@@ -50,6 +50,12 @@ the jobs and drops those marked.")
         (true (tuatara.frontend.fake:fake-frame-showing f "TUATARA[" " PD [-] other"))
         (false (processing-shown f "TUATARA[" "other"))))))
 
+(define-test (jobs dropped-and-stopped-said)
+  ;; what is said after jobs were dropped or stopped, each part a sentence's
+  (is string= "Dropped 1 waiting job" (tuatara.defaults::jobs-ended-words 1 0))
+  (is string= "Stopping 2 jobs" (tuatara.defaults::jobs-ended-words 0 2))
+  (is string= "Dropped 2 waiting jobs; stopping 1 job" (tuatara.defaults::jobs-ended-words 2 1)))
+
 (define-test (jobs daemon-sign)
   (is equal '("D" :mode-line-sign-idle) (tuatara.defaults::daemon-mode-line nil nil))
   (let ((tuatara.defaults::*daemon* t))
@@ -163,12 +169,10 @@ the jobs and drops those marked.")
   (is string= "Uncommented 1 line in 2 seconds; 2 kept as you edited them"
       (funcall (tuatara.defaults::comment-job-report nil) nil :done 1 2 2))
   (is string= "Joined the lines in 0.5 seconds" (funcall (tuatara.defaults::join-report) nil :done 9 0.5 0))
-  ;; counts of matches, a refused pattern, the lines a job is done to
+  ;; counts of matches, the lines a job is done to
   (is string= "1 match on 1 line" (tuatara.defaults::matches-on-lines-words 1 1))
   (is string= "12,345 matches on 2 lines" (tuatara.defaults::matches-on-lines-words 12345 2))
   (is string= "0 matches on 0 lines" (tuatara.defaults::matches-on-lines-words 0 0))
-  (is string= "incomplete; finish it, or C-g gives up" (tuatara.defaults::refused-pattern-words "incomplete" "C-g"))
-  (is string= "unmatched ); mend it, or C-g gives up" (tuatara.defaults::refused-pattern-words "unmatched )" "C-g"))
   (let ((b (tuatara.buffer:make-buffer "*lines done*" :text (format nil "a~%b~%"))))
     (unwind-protect
          (progn (is string= "Sorting the whole buffer" (tuatara.defaults::lines-done-words "Sorting" b 0 4))

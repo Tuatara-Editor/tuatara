@@ -119,7 +119,9 @@ form feed, a carriage return and the line and paragraph separators.")
 
 (defun hex-escape (regex i out)
   "Write to OUT the \\x escape at index I of REGEX as ENGINE-PATTERN gives it,
-and return the index after it."
+and return the index after it. Signals PATTERN-REFUSED for \\x{...} that names
+no character: not closed, holding no hexadecimal digits or others, past
+U+10FFFF, or a surrogate."
   (let* ((n (length regex))
          (brace (and (< (+ i 2) n) (char= (char regex (+ i 2)) #\{)))
          (close (and brace (position #\} regex :start (+ i 3))))
@@ -136,7 +138,9 @@ and return the index after it."
              (unless (or (alphanumericp char) (>= code 128)) (write-char #\\ out))
              (write-char char out)
              (1+ close)))
-          ((and (not brace) code (>= code #x80))
+          (brace (refuse-pattern "invalid: \\x{~a~:[~;}~] names no character"
+                                 (subseq regex (+ i 3) (or close n)) close))
+          ((and code (>= code #x80))
            (write-char (tuatara.text:raw-byte-char code) out)
            (+ i 4))
           (t (write-string "\\x" out) (+ i 2)))))
@@ -164,18 +168,24 @@ ENGINE-PATTERN gives it, and return the index after it."
        (+ i 2))
       (#\R
        (when in-set (refuse-pattern "not supported: \\R in a set"))
-       (format out "(?:\\r\\n|[~a])" *vertical-space*)
+       ;; atomic, as PCRE's: a carriage return and line feed taken together are never parted again
+       (format out "(?>\\r\\n|[~a])" *vertical-space*)
        (+ i 2))
       ((#\p #\P)
-       (cond ((and (< (+ i 2) n) (char/= (char regex (+ i 2)) #\{))
-              (format out "\\~c{~c}" d (char regex (+ i 2)))
-              (+ i 3))
-             (t (write-char #\\ out) (write-char d out) (+ i 2))))
+       (let ((close (and (< (+ i 2) n) (char= (char regex (+ i 2)) #\{) (position #\} regex :start (+ i 3)))))
+         (cond ((and (< (+ i 2) n) (char/= (char regex (+ i 2)) #\{))
+                (format out "\\~c{~c}" d (char regex (+ i 2)))
+                (+ i 3))
+               ;; written whole, so that a quantifier after it repeats all of it
+               (close (write-string regex out :start i :end (1+ close)) (1+ close))
+               (t (write-char #\\ out) (write-char d out) (+ i 2)))))
       (#\k
        (unless (and (not in-set) (< (+ i 2) n) (char= (char regex (+ i 2)) #\<))
          (refuse-pattern "not supported: \\k without <name>"))
-       (write-string "\\k" out)
-       (+ i 2))
+       (let ((close (position #\> regex :start (+ i 3))))
+         (if close
+             (progn (write-string regex out :start i :end (1+ close)) (1+ close))
+             (progn (write-string "\\k" out) (+ i 2)))))
       (#\c
        ;; a control character: \c and the character after it, whatever it is
        (write-string regex out :start i :end (min n (+ i 3)))
@@ -240,9 +250,10 @@ the display shows as \\xNN). Each \\x{H...} becomes the character of that code.
 A possessive quantifier (a++, a*+, a?+, a{2,5}+) becomes the atomic group it
 stands for ((?>a+)). The rest is as it is.
 Signals PATTERN-REFUSED for an escape PCRE gives a meaning cl-ppcre does not
-know (\\K, \\G, \\X), for one that cannot go in a set (\\R there), for a POSIX
-class it has no name for, for [:alpha:] outside a set, and for a named
-pattern in a set with other members or turned round."
+know (\\K, \\G, \\X), for one that cannot go in a set (\\R there), for \\x{...}
+naming no character, for a POSIX class it has no name for, for [:alpha:]
+outside a set, and for a named pattern in a set with other members or turned
+round."
   (let ((n (length regex)) (i 0) (set-end -1) (set-closed nil)
         (out-text (make-array 0 :element-type 'character :adjustable t :fill-pointer 0))
         ;; where the output of what a quantifier would repeat begins, and of each group open
@@ -422,12 +433,17 @@ The length of TEXT when it cannot be read."
     (handler-case (size (with-pattern-syntax (cl-ppcre:parse-string text)))
       (error () (length text)))))
 
+(defun regex-special-char-p (char)
+  "True when CHAR is special in a regular expression, standing for itself
+only with a backslash before it: one of \\ ^ $ . | ? * + ( ) [ ] { }."
+  (and (find char "\\^$.|?*+()[]{}") t))
+
 (defun literal-pattern-p (pattern)
   "True when PATTERN has none of the characters that make a regular expression
-special, nor a raw byte (which as plain octets would be found inside a valid
-character too), so searching for it as plain text finds exactly the same
-matches."
-  (not (find-if (lambda (c) (or (find c "\\^$.|?*+()[]{}") (tuatara.text:raw-byte-code-p (char-code c)))) pattern)))
+special (REGEX-SPECIAL-CHAR-P), nor a raw byte (which as plain octets would be
+found inside a valid character too), so searching for it as plain text finds
+exactly the same matches."
+  (not (find-if (lambda (c) (or (regex-special-char-p c) (tuatara.text:raw-byte-code-p (char-code c)))) pattern)))
 
 (defun regex-case-fold-p (pattern)
   "True when a search for PATTERN ignores case (smart case). That is when it

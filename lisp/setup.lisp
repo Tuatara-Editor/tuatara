@@ -173,6 +173,10 @@ when there is none."
       (let ((mode (find (string-upcase name) (mode-names) :key #'symbol-name :test #'string=)))
         (and mode (mode-keymap mode)))))
 
+(defvar *theme-before-colourless* nil
+  "The theme the colourless one (*COLOURLESS-THEME*) stands in for while the
+display has fewer than eight colours, put back once it has them again.")
+
 (defun after-init-step (what function)
   "Call FUNCTION, a step of starting the editor that follows the init file's
 settings; when it fails, say in *Messages* that WHAT failed and why, and go
@@ -318,6 +322,7 @@ into EDITOR."
   "Install into EDITOR the views of directories, of PDF, Office and picture
 files, and the terminal."
   (install-rimu editor)
+  (install-decoding)
   (install-pdf-view)
   (tuatara.terminal-emulator:install-terminal)
   (install-office-view)
@@ -416,11 +421,29 @@ gutter."
     (after-init-step "Binding the wrap keys of *pair-delimiters*" #'tuatara-normal-claim-wrap-keys)
     ;; the leader's keys on the key the init file chose
     (after-init-step "Putting the leader's keys on *leader-key*" (lambda () (put-leader-on *leader-key*)))
-    ;; colours would not show: use the colourless theme whatever was chosen
+    ;; colours would not show: use the colourless theme whatever was chosen, now and whenever the colours change
     (after-init-step "Choosing the colourless theme"
                      (lambda ()
                        ;; the colours the init file asked the frontend for first
                        (follow-settings editor)
-                       (when (< (tuatara.frontend:frontend-colour-count (editor-frontend editor)) 8)
-                         (tuatara.display:apply-theme *colourless-theme*))))
+                       (setf *theme-before-colourless* nil)
+                       (follow-colour-count editor)
+                       (pushnew 'follow-colour-count *tick-functions*)))
     editor))
+
+(defun follow-colour-count (editor)
+  "Use *COLOURLESS-THEME* while every frontend of EDITOR shows fewer than eight
+colours, whatever theme was chosen, and put back the theme it stands in for
+once one shows eight or more (*TUI-COLOURS* changed while running, or a
+client with colours come to a daemon): the theme is one for all of them, and
+a frontend of few colours draws the basic ones as its terminal's own.
+Called between commands; returns NIL, to be called again after the next key."
+  (let ((few (every (lambda (frame) (< (tuatara.frontend:frontend-colour-count (frame-frontend frame)) 8))
+                    (editor-frames editor)))
+        (current tuatara.display:*current-theme*))
+    (cond ((and few (not (same-theme-p current *colourless-theme*)))
+           (setf *theme-before-colourless* current)
+           (tuatara.display:apply-theme *colourless-theme*))
+          ((and (not few) *theme-before-colourless* (same-theme-p current *colourless-theme*))
+           (tuatara.display:apply-theme (shiftf *theme-before-colourless* nil)))))
+  nil)

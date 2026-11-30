@@ -17,14 +17,13 @@ function of the block's parameters, a property list (:SCOPE \"file\"), returning
 the block's text, its lines each ended by a line end.")
 
 (defmacro define-dblock-writer (name lambda-list &body body)
-  "Define the writer of the dynamic blocks named NAME (a string):
-LAMBDA-LIST takes the block's parameters, a property
-list whose keys are keywords and whose values are numbers, strings, words (as
-strings, \"thisyear\") and lists of them; BODY returns the block's new text,
-each line ended by a line end. BODY runs on a thread of its own, away from
-the editor's: it works from the parameters, :CONTENT the block's text as it
-was, and changes no buffer; what it says (MESSAGE) is shown once the block is
-put in. For the init file:
+  "Define the writer of the dynamic blocks named NAME (a string): LAMBDA-LIST
+takes the block's parameters, a property list whose keys are keywords and
+whose values are numbers, strings, words (as strings, \"thisyear\") and lists
+of them; BODY returns the block's new text, each line ended by a line end.
+BODY runs on a thread of its own, away from the editor's: it works from the
+parameters, :CONTENT the block's text as it was, and changes no buffer; what
+it says (MESSAGE) is shown once the block is put in. For the init file:
 \(define-dblock-writer \"hello\" (params) (format nil \"Hello, ~a~%\" (getf params :who)))"
   `(setf (gethash ,name *dblock-writers*) (lambda ,lambda-list ,@body)))
 
@@ -46,57 +45,59 @@ passed over. NIL for what cannot be read."
     (labels ((blank ()
                (loop while (and (< i n) (member (char text i) '(#\Space #\Tab #\Newline #\Return #\'))) do (incf i)))
              (item ()
+               ;; :END at the text's end, :NONE for a ), so that an empty list, NIL, is read as any value
                (blank)
-               (when (< i n)
-                 (let ((c (char text i)))
-                   (cond ((char= c #\()
-                          (incf i)
-                          (tuatara.runtime:with-depth-limit (*dblock-params-deepest* "A dynamic block's parameters")
-                            (loop collect (progn (blank)
-                                                 (if (and (< i n) (char/= (char text i) #\))) (item) (loop-finish)))
-                                    into items
-                                  finally (incf i)
-                                          (let ((items (remove :none items)))
-                                            ;; (2 . ?t): a dotted pair
-                                            (return (if (and (= (length items) 3) (equal (second items) "."))
-                                                        (cons (first items) (third items))
-                                                        items))))))
-                         ((char= c #\))
-                          (incf i) :none)
-                         ((char= c #\")
-                          (incf i)
-                          (with-output-to-string (out)
-                            (loop while (< i n)
-                                  do (let ((d (char text i)))
-                                       (incf i)
-                                       (cond ((char= d #\") (return))
-                                             ((and (char= d #\\) (< i n))
-                                              (write-char (case (char text i)
-                                                            (#\n #\Newline) (#\t #\Tab) (t (char text i)))
-                                                          out)
-                                              (incf i))
-                                             (t (write-char d out)))))))
-                         (t (let* ((start i)
-                                   (end (or (position-if (lambda (d)
-                                                           (member d '(#\Space #\Tab #\Newline #\Return #\( #\) #\")))
-                                                         text :start i)
-                                            n))
-                                   (word (subseq text start end)))
-                              (setf i end)
-                              (cond ((and (< 1 (length word) 64) (char= (char word 0) #\:))
-                                     ;; a keyword no writer uses stays a word, as text
-                                     (or (org-known-keyword (subseq word 1)) word))
-                                    ;; a number of a size numbers come in; longer, a word, read in no time
-                                    ((and (<= (length word) 18) (every #'digit-char-p word)) (parse-integer word))
-                                    ((and (< 1 (length word) 19)
-                                          (char= (char word 0) #\-)
-                                          (every #'digit-char-p (subseq word 1)))
-                                     (parse-integer word))
-                                    ((and (= (length word) 2) (char= (char word 0) #\?)) (char word 1))
-                                    (t word)))))))))
+               (if (>= i n)
+                   :end
+                   (let ((c (char text i)))
+                     (cond ((char= c #\()
+                            (incf i)
+                            (tuatara.runtime:with-depth-limit (*dblock-params-deepest* "A dynamic block's parameters")
+                              (loop collect (progn (blank)
+                                                   (if (and (< i n) (char/= (char text i) #\))) (item) (loop-finish)))
+                                      into items
+                                    finally (incf i)
+                                            (let ((items (remove-if (lambda (x) (member x '(:none :end))) items)))
+                                              ;; (2 . ?t): a dotted pair
+                                              (return (if (and (= (length items) 3) (equal (second items) "."))
+                                                          (cons (first items) (third items))
+                                                          items))))))
+                           ((char= c #\))
+                            (incf i) :none)
+                           ((char= c #\")
+                            (incf i)
+                            (with-output-to-string (out)
+                              (loop while (< i n)
+                                    do (let ((d (char text i)))
+                                         (incf i)
+                                         (cond ((char= d #\") (return))
+                                               ((and (char= d #\\) (< i n))
+                                                (write-char (case (char text i)
+                                                              (#\n #\Newline) (#\t #\Tab) (t (char text i)))
+                                                            out)
+                                                (incf i))
+                                               (t (write-char d out)))))))
+                           (t (let* ((start i)
+                                     (end (or (position-if (lambda (d)
+                                                             (member d '(#\Space #\Tab #\Newline #\Return #\( #\) #\")))
+                                                           text :start i)
+                                              n))
+                                     (word (subseq text start end)))
+                                (setf i end)
+                                (cond ((and (< 1 (length word) 64) (char= (char word 0) #\:))
+                                       ;; a keyword no writer uses stays a word, as text
+                                       (or (org-known-keyword (subseq word 1)) word))
+                                      ;; a number of a size numbers come in; longer, a word, read in no time
+                                      ((and (<= (length word) 18) (every #'digit-char-p word)) (parse-integer word))
+                                      ((and (< 1 (length word) 19)
+                                            (char= (char word 0) #\-)
+                                            (every #'digit-char-p (subseq word 1)))
+                                       (parse-integer word))
+                                      ((and (= (length word) 2) (char= (char word 0) #\?)) (char word 1))
+                                      (t word)))))))))
       (ignoring-errors-reported ("reading the parameters of a dynamic block")
         (loop for item = (item)
-              while item
+              until (eq item :end)
               unless (eq item :none) collect item
               do (blank)
               while (< i n))))))
@@ -218,15 +219,28 @@ end of its #+END: line, where they stand now."
           for e = (tuatara.text:anchor-position end version)
           collect (cons (min b e) (min size (1+ (tuatara.text:rope-line-end rope (min (max b e) size))))))))
 
+(defun dblock-reads-edits-p (buffer path)
+  "True when a dynamic block reads BUFFER, which shows the file at PATH, as
+edited: it is in Org mode, PATH names a file with a formatted name (an
+identifier, signature, title or keywords, NAME-PARTS), or its text is not
+mapped from disk, so taking it costs nothing. Any other file mapped from disk
+is read from disk, as saved."
+  (or (null (tuatara.buffer:buffer-mapping buffer))
+      (typep (buffer-major-mode buffer) 'org-mode)
+      (some #'identity (multiple-value-list (name-parts (tuatara.io:native-file-name path))))))
+
 (defun dblock-snapshot-sources ()
-  "The text of each file open in a buffer now, by its native path, for
-*DBLOCK-SOURCES*, as ORG-OPEN-TEXT gives it; one to be read from disk is left
-out."
+  "The text of each file open in a buffer now that a dynamic block reads as
+edited (DBLOCK-READS-EDITS-P), by its native path, for *DBLOCK-SOURCES*, as
+ORG-OPEN-TEXT gives it; one to be read from disk is left out. A large file
+mapped from disk and edited, a data file say, is not copied.
+Complexity: O(the buffers, and the text of each Org or formatted-name one
+mapped from disk and edited)."
   (let ((sources (make-hash-table :test 'equal)))
     (dolist (buffer tuatara.buffer:*buffers* sources)
       (let* ((file (tuatara.buffer:buffer-file buffer))
              (path (and file (tuatara.io:native file)))
-             (text (and path (org-open-text buffer))))
+             (text (and path (dblock-reads-edits-p buffer path) (org-open-text buffer))))
         (when text
           (setf (gethash path sources) text))))))
 
@@ -411,10 +425,14 @@ buffer killed, or when it may no longer take them (RESULT-REFUSED-P)."
                                 collect (tuatara.text:make-edit s e (if (plusp (length octets)) octets nil)))
                           'vector))
                  (setf (tuatara.buffer:buffer-point buffer) (or inside (+ point shift)))))
-             (let ((count (dblock-job-count job)))
+             (let ((count (dblock-job-count job))
+                   ;; a block whose writer failed is left as it was, and said so already
+                   (made (count-if #'stringp (dblock-job-texts job))))
                (when (and count (zerop moved))
-                 (message "~[No dynamic block here~;Made 1 dynamic block again~:;Made ~:*~d dynamic blocks again~]"
-                          count))))))))
+                 (if (= made count)
+                     (message "~[No dynamic block here~;Made 1 dynamic block again~:;Made ~:*~d dynamic blocks again~]"
+                              count)
+                     (message "Made ~d of ~d dynamic blocks again" made count)))))))))
 
 (defun dblock-update (parse block)
   "Make BLOCK of PARSE, its buffer's ORG-PARSE (as DBLOCK-BLOCKS gives it),
@@ -551,7 +569,7 @@ a table while *CLOCKTABLE-CLOCKS* holds them."
                                         (when (and ts te) (push (cons (org-ts-time ts) (org-ts-time te)) found))))
                                      ((and duration (null started))
                                       (let ((colon (position #\: duration)))
-                                        (push (+ (* 60 (parse-integer duration :end colon))
+                                        (push (+ (* 60 (or (whole-number duration :end colon :most-digits 9) 0))
                                                  (parse-integer duration :start (1+ colon)))
                                               found))))))
                             (t (walk child))))))
@@ -603,7 +621,7 @@ block it does not know."
                         (cond ((= (length word) size) 0)
                               ((and (> (length word) (1+ size)) (char= (char word size) #\-)
                                     (every #'digit-char-p (subseq word (1+ size))))
-                               (parse-integer word :start (1+ size))))))))
+                               (whole-number word :start (1+ size) :most-digits 9)))))))
         (let ((first (week-start today wstart)) (n nil))
           (cond ((setf n (shift "today")) (day-range (- today n)))
                 ((string= word "yesterday") (day-range (1- today)))
@@ -696,7 +714,7 @@ COMMENT and archived ones too."
   (memo-values
    *clocktable-parses* (list :walk tree root match timestamp maxlevel)
    (lambda ()
-     (let ((predicate (and match (org-match-predicate match :untrusted t)))
+     (let ((predicate (and match (clocktable-match-predicate match)))
            (walked '()))
        (org-walk-entries (lambda (entry headline)
                            (push (list headline
@@ -710,6 +728,17 @@ COMMENT and archived ones too."
                                  walked))
                          file text tree :root root)
        (nreverse walked)))))
+
+(defun clocktable-match-predicate (match)
+  "The predicate of MATCH, a clock table's :match, an Org match from a file
+\(ORG-MATCH-PREDICATE); NIL, and that said, for one refused as one that could
+take for ever. Made once for a table and all its steps (*CLOCKTABLE-PARSES*)."
+  (memo-values *clocktable-parses* (list :match match)
+               (lambda ()
+                 (handler-case (org-match-predicate match :untrusted t)
+                   (tuatara.runtime:refusal (condition)
+                     (message "The clock table's :match is left out: ~a" condition)
+                     nil)))))
 
 (defun clocktable-rows (tree text file maxlevel tstart tend &key root match timestamp)
   "The rows of a clock table of TREE (TEXT its parse, FILE its path),
@@ -781,11 +810,8 @@ headline has, its tags with the inherited, and its timestamp when asked."
         (link (clocktable-flag params :link))
         (match (let ((m (getf params :match)))
                  (and (stringp m) (plusp (length (string-trim " " m)))
-                      ;; a pattern from a file that could take for ever is not run
-                      (handler-case (progn (org-match-predicate m :untrusted t) m)
-                        (tuatara.runtime:refusal (condition)
-                          (message "The clock table's :match is left out: ~a" condition)
-                          nil))))))
+                      (clocktable-match-predicate m)
+                      m))))
     (multiple-value-bind (rows total)
         (clocktable-rows tree text file maxlevel tstart tend
                          :root root :match match :timestamp (clocktable-flag params :timestamp))
@@ -1050,10 +1076,13 @@ or of the first H:MM in it; 0 for none)."
                   (multiple-value-bind (match groups)
                       (cl-ppcre:scan-to-strings "^(?:([0-9]+)d)? ?(?:([0-9]+):([0-9]{2}))?$" cell)
                     (declare (ignore match))
-                    (flet ((int (i) (if (aref groups i) (parse-integer (aref groups i)) 0)))
+                    (flet ((int (i) (or (whole-number (aref groups i) :most-digits 9) 0)))
                       (+ (* 1440 (int 0)) (* 60 (int 1)) (int 2)))))
                  (t (let ((groups (nth-value 1 (cl-ppcre:scan-to-strings "\\b([0-9]+):([0-9]{2})\\b" cell))))
-                      (if groups (+ (* 60 (parse-integer (aref groups 0))) (parse-integer (aref groups 1))) 0))))))))
+                      (if groups
+                          (+ (* 60 (or (whole-number (aref groups 0) :most-digits 9) 0))
+                             (parse-integer (aref groups 1)))
+                          0))))))))
 
 (defun clocktable-sorted (rows sort)
   "ROWS of a clock table (CLOCKTABLE-ROWS-FOR) with the rows about the third
@@ -1077,9 +1106,10 @@ are without a third row or a sort it knows."
           (append (subseq rows 0 from) sorted (subseq rows to))))))
 
 (defun clocktable-text (rows params)
-  "The clock table ROWS (CLOCKTABLE-ROWS-FOR) as the block shows them: sorted as
-PARAMS' :sort says, their formulas (:formula, a #+TBLFM: line; or the old
-block's, kept) worked out and written under them, aligned, each column as wide as its widest cell."
+  "The clock table ROWS (CLOCKTABLE-ROWS-FOR) as the block shows them: sorted
+as PARAMS' :sort says, their formulas (:formula, a #+TBLFM: line; or the old
+block's, kept) worked out and written under them, aligned, each column as
+wide as its widest cell."
   (let* ((rows (clocktable-sorted rows (getf params :sort)))
          (columns (loop for row in rows unless (eq row :rule) maximize (length row)))
          (rows (loop for row in rows
@@ -1120,7 +1150,8 @@ elsewhere."
          (name (tuatara.io:native-file-name path))
          (locations (cons (or (org-file-keyword text "ARCHIVE") *org-default-archive*)
                           (let ((found '()))
-                            (cl-ppcre:do-register-groups (value) ("(?im)^[ \\t]*:ARCHIVE:[ \\t]+(.*?)[ \\t]*$" text)
+                            (cl-ppcre:do-register-groups (value)
+                                ("(?im)^[ \\t]*:ARCHIVE:[ \\t]+(\\S(?:.*\\S)?)[ \\t]*$" text)
                               (push value found))
                             (nreverse found))))
          (files '()))

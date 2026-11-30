@@ -52,7 +52,7 @@ they come back into sight.")
 
 (define-record (inline-picture (:constructor make-inline-picture (start end source &key width align float))
                               (:copier nil))
-  "A picture a buffer shows among its lines: the text from START below END
+  "A picture a buffer shows among its lines. The text from START below END
 \(octets) stands for it and is shown as the picture: whole lines, on rows of
 their own, or a formula inside a line (FORMULA-INLINE), in its row. SOURCE,
 what is drawn: the picture's file, a native path, or a FORMULA. WIDTH, how
@@ -193,6 +193,10 @@ command just run was one of *PICTURE-SHOWING-COMMANDS*."
 was last looked at (internal real time), its stamp then, and its kind and size
 as its header gives them (NIL when it is no picture, or gives none).")
 
+(defparameter *inline-picture-sizes-kept* 1024
+  "The most picture files whose size is kept (*INLINE-PICTURE-SIZES*): past
+them, those not looked at in the last minute are let go.")
+
 (defun inline-picture-size (path)
   "The kind (TUATARA.IO:OCTETS-KIND's keyword), width and height in pixels of
 the picture at PATH, as three values, from its file's first octets; NIL when
@@ -202,6 +206,10 @@ size. Read again when its file changes, looked at no more than once a second."
         (now (get-internal-real-time)))
     (unless (and kept (< (- now (first kept)) internal-time-units-per-second))
       (let ((stamp (tuatara.io:path-stamp path :failure nil)))
+        (when (and (null kept) (>= (hash-table-count *inline-picture-sizes*) *inline-picture-sizes-kept*))
+          (let ((old (- now (* 60 internal-time-units-per-second))))
+            (loop for key being the hash-keys of *inline-picture-sizes* using (hash-value entry)
+                  when (< (first entry) old) do (remhash key *inline-picture-sizes*))))
         (if (and kept stamp (equalp stamp (second kept)))
             (setf (first kept) now)
             (setf kept (setf (gethash path *inline-picture-sizes*)
@@ -290,8 +298,8 @@ drawn large (*ROW-SCALING*), one row at most, at column 0."
 (defun inline-picture-rows (buffer line-start window)
   "How many rows tall WINDOW draws BUFFER's line beginning at LINE-START when
 it shows a picture on rows of its own (INLINE-PICTURE-CELLS), as a line's
-height is asked for \(a :line-scale-function), and true as a second value:
-the picture begins below one the text goes round. 0 for a picture the text
+height is asked for \(a :line-scale-function), and true as a second value
+when the picture begins below one the text goes round. 0 for a picture the text
 goes round (INLINE-PICTURE-FLOATS) while point is elsewhere and a line
 follows: its line takes no row, the text beside it beginning at its top; 0
 too for a line after the first of a picture of several lines (a formula), all
@@ -518,8 +526,11 @@ shows its start at. Those not drawn yet are begun in the background
          (multiple-value-bind (floating line)
              (tuatara.display:window-float-in-force window (tuatara.display:window-start window))
            (when floating
-             (let ((picture (inline-picture-on-line buffer line)))
-               (place picture 0 (- (nth-value 3 (inline-picture-cells buffer picture window)) (third floating))))))
+             ;; the picture may be gone since the float was laid out (its file, the mode's blocks): then none
+             (let* ((picture (inline-picture-on-line buffer line))
+                    (tall (and picture (nth-value 3 (inline-picture-cells buffer picture window)))))
+               (when tall
+                 (place picture 0 (- tall (third floating)))))))
          (loop for r from 0 below (min (length rows) (tuatara.display:window-rows-drawn window))
                for row = (aref rows r)
                for picture = (and (not (tuatara.display:row-continuation-p row))

@@ -37,7 +37,10 @@ looking at a part of them."
                (loop for k from i below high
                      unless (heading-entry-p filtering (svref entries k)) do (setf (sbit left (- k i)) 1))
                (dolist (filter chain)
-                 (let ((matched (list-lines-matched filter lines i high (lambda (k) (= 1 (sbit left (- k i))))))
+                 (let ((matched (list-lines-matched filter lines i high
+                                                    (if (list-filtering-apart filtering)
+                                                        (lambda (k) (not (heading-entry-p filtering (svref entries k))))
+                                                        (lambda (k) (= 1 (sbit left (- k i)))))))
                        (k i))
                    (loop while (< k high)
                          do (let ((end (entry-end entries k)))
@@ -81,7 +84,7 @@ is shown only between lines shown, one of a run."
               do (cond ((null entry))
                        ((decoration-entry-p filtering entry))
                        ((heading-entry-p filtering entry)
-                        (let ((section (and (consp entry) (eq (first entry) :section) (rest entry))))
+                        (let ((section (and (section-entry-p entry) (rest entry))))
                           (multiple-value-bind (kept holds) (gethash (first section) held)
                             (when holds (setf any (or any kept) under t)))
                           (setf (sbit keep i) (if (or any (and empty (not under))) 1 0))
@@ -104,7 +107,7 @@ is shown only between lines shown, one of a run."
       (let ((hiding nil) (closed (make-hash-table :test 'equal)))
         (loop for i from 0 below (length entries)
               for entry = (svref entries i)
-              do (cond ((and (consp entry) (eq (first entry) :section))
+              do (cond ((section-entry-p entry)
                         (let ((within (and (third entry) (gethash (third entry) closed))))
                           (when within (setf (sbit keep i) 0))
                           (setf hiding (or within (and (member (second entry) folded :test #'equal) t))
@@ -247,8 +250,8 @@ SPANS and BUTTONS), shows while search filters narrow it: the five as they
 are when none do; else the entries the filters leave, under a line saying
 so (FILTERED-LIST-TEXT). With CAPTURE, TEXT is the list made anew, kept as
 the whole list and narrowed again: a list searched in the background, drawn
-again with no entry it had not, keeps what the filters left of it
-\(CARRY-FILTERS-OVER)."
+again with no entry it had not, has what the filters left of it carried over
+in the background (CARRIED-FILTERS)."
   (let ((filtering (list-filtering buffer)))
     (cond ((or (null filtering) (null (search-filter-chain filtering)))
            (when filtering
@@ -258,13 +261,11 @@ again with no entry it had not, keeps what the filters left of it
           (t (when (or capture (null (list-filtering-source filtering)))
                (let ((old (list-filtering-source filtering))
                      (new (make-list-source text spans buttons (coerce entries 'simple-vector) first-line)))
-                 (setf (list-filtering-source filtering) new)
-                 ;; a list searched in the background, drawn again with the same entries: its matches kept
-                 (if (and old (null (list-filtering-job filtering)) (not (filter-quickly-p filtering))
-                          (carry-filters-over filtering old new))
-                     (shown-as-last-filter filtering)
-                     (progn (setf (list-filtering-shown filtering) nil)
-                            (work-out-filters buffer filtering)))))
+                 (setf (list-filtering-source filtering) new
+                       (list-filtering-shown filtering) nil)
+                 ;; a list searched in the background, drawn again with the same entries: its matches carried over
+                 (work-out-filters buffer filtering
+                                   (and (null (list-filtering-job filtering)) (filters-held-for filtering old)))))
              (filtered-list-text filtering (list-folded buffer))))))
 
 (defun drop-search-filters (buffer)
@@ -331,10 +332,9 @@ the background."
           ((null (list-filtering-source filtering))
            ;; narrowed for the first time: its text now is the whole list
            (when (search-filter-chain filtering)
-             (let ((entries (tuatara.buffer:buffer-local buffer 'list-entries))
-                   (made (tuatara.buffer:buffer-local buffer 'made-spans)))
+             (let ((entries (tuatara.buffer:buffer-local buffer 'list-entries)))
                (show-list-text buffer (tuatara.buffer:buffer-string buffer)
-                               (and made (coerce (car made) 'list))
+                               (made-spans-list buffer)
                                (tuatara.buffer:buffer-local buffer :buttons)
                                :entries entries :first-line (tuatara.buffer:buffer-local buffer 'list-first-line 0)
                                :key (tuatara.buffer:buffer-local buffer 'list-key)))))

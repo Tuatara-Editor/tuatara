@@ -180,23 +180,33 @@ NIL before. STARTED is the universal time it started."
 (defun open-daemon (name)
   "Make this process the daemon NAME: take its lock, so that no other daemon
 of the name runs, take away a socket a daemon that ended left, and listen on
-a new one. Refused, saying why, when one of the name runs or the directory is
-not safe (DAEMON-DIRECTORY). Returns the DAEMON."
-  (let* ((lock-path (daemon-path name "lock"))
-         (socket (daemon-path name "socket"))
-         (fd (handler-case (tuatara.io:open-lock-file lock-path)
-               (tuatara.io:file-system-error (e)
-                 (refuse "~a cannot be opened: ~a" lock-path (tuatara.io:file-system-error-reason e))))))
-    (unless fd
-      (refuse "A daemon named ~a runs already: tuatara --client~:[=~a~;~*~] shows it"
-              name (string= name *daemon-default-name*) name))
-    (with-fd-closed-on-error (fd "the lock of the daemon ~a" name)
-      ;; a socket left by a daemon that ended without taking it away: no one holds its lock
-      (case (tuatara.io:path-kind socket :follow nil)
-        ((nil))
-        (:socket (tuatara.io:remove-file socket))
-        (t (refuse "Something that is no socket is at ~a: move it away" socket)))
-      (%make-daemon name fd (tuatara.io:listen-at socket)))))
+a new one. Refused, saying why, when one of the name runs, the directory is
+not safe (DAEMON-DIRECTORY), or its file system keeps no locks, so that a
+second daemon of the name could not be kept from starting. Returns the DAEMON."
+  (let ((lock-path (daemon-path name "lock"))
+        (socket (daemon-path name "socket")))
+    (multiple-value-bind (fd why)
+        (handler-case (tuatara.io:open-lock-file lock-path :strict t)
+          (tuatara.io:file-system-error (e)
+            (refuse "~a cannot be opened: ~a" lock-path (tuatara.io:file-system-error-reason e))))
+      (cond (fd (open-daemon-locked name fd socket))
+            ((eq why :unlocked)
+             (refuse "No daemon can start: the file system of ~a keeps no locks, so a second could start beside it"
+                     lock-path))
+            (t (refuse "A daemon named ~a runs already: tuatara --client~:[=~a~;~*~] shows it"
+                       name (string= name *daemon-default-name*) name))))))
+
+(defun open-daemon-locked (name fd socket)
+  "Make this process the daemon NAME, its lock held on FD, listening on a new
+socket at SOCKET, one a daemon that ended left taken away first. Returns the
+DAEMON."
+  (with-fd-closed-on-error (fd "the lock of the daemon ~a" name)
+    ;; a socket left by a daemon that ended without taking it away: no one holds its lock
+    (case (tuatara.io:path-kind socket :follow nil)
+      ((nil))
+      (:socket (tuatara.io:remove-file socket))
+      (t (refuse "Something that is no socket is at ~a: move it away" socket)))
+    (%make-daemon name fd (tuatara.io:listen-at socket))))
 
 (defun close-daemon (daemon)
   "Stop DAEMON taking connections, take its socket away and let its lock go."
@@ -606,12 +616,12 @@ own, so that killing a client's last buffer from it ends that client as
        (not (typep (buffer-major-mode buffer) 'buffers-mode))))
 
 (defun note-client-without-buffers (buffer &optional (clients (buffer-clients buffer)))
-  "Kill-buffer function: note each client that has BUFFER, about to be killed,
-and no other buffer holding something of its own (CLIENT-HAS-WORK-IN-P): its
-last is closed. CLIENTS are those losing BUFFER: by default all that have
-it, or the one that leaves it (LEAVE-SHARED-BUFFER). Its scratch buffers
-count as its own: a client is noted only once every buffer it has, those
-included, is closed."
+  "Kill-buffer function: note that its last buffer is closed for each client
+that has BUFFER, about to be killed, and no other buffer holding something of
+its own (CLIENT-HAS-WORK-IN-P). CLIENTS are those losing BUFFER: by default
+all that have it, or the one that leaves it (LEAVE-SHARED-BUFFER). A client's
+scratch buffers count as its own, so it is noted only once every buffer it
+has, those included, is closed."
   (dolist (client clients)
     (when (and (client-remote client) (not (client-ended client))
                (notany (lambda (other) (and (not (eq other buffer)) (client-has-work-in-p client other)))

@@ -23,6 +23,20 @@ every editor session applies the startup theme, so tests about faces start clean
   (:comment :fg "#abcdef" :italic nil)
   (:region :reverse nil :bg "#333333"))
 
+(define-test (themes face-set-again-replaces)
+  ;; an attribute of a face set again replaces what it was set to: kept once, the newest in force
+  ;; and in what a theme would make of the face
+  (with-theme-restored
+    (dolist (style '(:wave :dotted :box))
+      (tuatara.display:set-user-face :comment :underline style))
+    (tuatara.display:set-user-face :comment :fg "#222222" :fg "#333333")
+    (is equal '(:underline :box) (member :underline (cdr (assoc :comment tuatara.display:*user-face-settings*))))
+    (is = 4 (length (cdr (assoc :comment tuatara.display:*user-face-settings*))))
+    (is eq :box (tuatara.display:face-attribute :comment :underline))
+    (is eq :box (tuatara.display:face-attribute-in-theme :comment :underline 'test-theme))
+    (is equal "#222222" (tuatara.display:face-attribute :comment :fg))
+    (is equal "#222222" (tuatara.display:face-attribute-in-theme :comment :fg 'test-theme))))
+
 (define-test (themes apply-and-reset)
   (with-theme-restored
     (is equal '(:bright-black nil (:italic)) (multiple-value-list (tuatara.display:resolve-face-spec :comment)))
@@ -48,6 +62,17 @@ every editor session applies the startup theme, so tests about faces start clean
     (is eq :green (tuatara.display:face-attribute :keyword :fg))
     ;; the theme still sets everything else
     (is equal "#ffffff" (tuatara.display:face-attribute :default :bg))))
+
+(define-test (themes plain-split-selections)
+  ;; no colours: the other cursors' selections underlined only, the real one's reversed, each other cursor
+  ;; itself reversed over its underline
+  (with-theme-restored
+    (tuatara.display:apply-theme 'ao-dark)
+    (tuatara.display:apply-theme 'plain)
+    (flet ((flags (face) (nth-value 2 (tuatara.display:resolve-face-spec face))))
+      (is equal '(:underline) (flags :region-secondary))
+      (is equal '(:reverse) (flags :region))
+      (is equal '(:reverse) (flags :split-cursor)))))
 
 (define-test (themes plain-calendar)
   ;; no colours: the calendar's days told apart by reverse video, bold, underline and italics
@@ -283,7 +308,7 @@ STYLE, with KEYS typed, INIT (a string) as the init file, and ACTIONS, a list of
            (loop for (more function) in actions
                  do (when more (tuatara.frontend.fake:fake-queue-keys f more))
                     (let ((function function))
-                      (tuatara.frontend.fake:fake-queue-action f (lambda () (funcall function f)))))
+                      (tuatara.frontend.fake:fake-queue-event f (lambda () (funcall function f)))))
            ;; what the init file sets stays in this session
            (let ((tuatara.defaults:*config-file* (pathname file))
                  (tuatara-user:*light-theme* tuatara-user:*light-theme*)
@@ -547,7 +572,7 @@ was put in force. With HELD, a key waits to be handled while another is queued n
       (setf (tuatara.frontend.fake:fake-pending f)
             (lambda (f) (let ((next (first (tuatara.frontend.fake::fake-events f)))) (and next (not (functionp next)))))))
     (tuatara.frontend.fake:fake-queue-keys f (format nil "M-x l o a d - t h e m e RET ~a" keys))
-    (tuatara.frontend.fake:fake-queue-action
+    (tuatara.frontend.fake:fake-queue-event
      f (lambda ()
          (setf seen (theme-seen)
                selected (let ((c (tuatara.command::selected-candidate
@@ -606,3 +631,42 @@ was put in force. With HELD, a key waits to be handled while another is queued n
           (true (<= held-calls 4))
           (true (< held-calls free-calls))
           (is eq 'tuatara.defaults::ao-dark (first after)))))))
+
+(define-test (themes colourless-while-colours-are-few)
+  ;; the colours dropping below eight while running (*tui-colours* set to nil) bring the colourless theme, and their
+  ;; coming back the theme it stood in for
+  (with-theme-restored
+    (let ((f (tuatara.frontend.fake:make-fake-frontend :colours 256))
+          (seen '()))
+      (tuatara.frontend.fake:fake-queue-event f (lambda () (setf (tuatara.frontend.fake::fake-colours f) 0)))
+      (tuatara.frontend.fake:fake-queue-keys f "C-f")
+      (tuatara.frontend.fake:fake-queue-event f (lambda ()
+                                                  (push tuatara.display:*current-theme* seen)
+                                                  (setf (tuatara.frontend.fake::fake-colours f) 256)))
+      (tuatara.frontend.fake:fake-queue-keys f "C-f")
+      (tuatara.frontend.fake:fake-queue-event f (lambda () (push tuatara.display:*current-theme* seen)))
+      (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
+                                    :buffer (tuatara.buffer:make-buffer "*colours*"))
+      (tuatara.buffer:kill-buffer (tuatara.buffer:find-buffer "*colours*"))
+      (is equal '(tuatara.defaults::plain tuatara.defaults::ao-dark) (reverse seen)))))
+
+(define-test (themes colourless-only-when-every-frontend-is)
+  ;; the theme is one for every frame: a frame on a screen of colours beside one of few keeps the colours for
+  ;; both, whichever frame is worked in; with it gone, the colourless theme comes back
+  (with-theme-restored
+    (let ((f (tuatara.frontend.fake:make-fake-frontend :colours 0))
+          (seen '()))
+      (tuatara.frontend.fake:fake-queue-event
+       f (lambda ()
+           (let* ((editor tuatara.command:*editor*)
+                  (frame (tuatara.command::add-frame editor (tuatara.frontend.fake:make-fake-frontend :colours 256))))
+             (push tuatara.display:*current-theme* seen)
+             (tuatara.defaults::follow-colour-count editor)
+             (push tuatara.display:*current-theme* seen)
+             (tuatara.command:remove-frame editor frame)
+             (tuatara.defaults::follow-colour-count editor)
+             (push tuatara.display:*current-theme* seen))))
+      (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
+                                    :buffer (tuatara.buffer:make-buffer "*colours*"))
+      (tuatara.buffer:kill-buffer (tuatara.buffer:find-buffer "*colours*"))
+      (is equal '(tuatara.defaults::plain tuatara.defaults::ao-dark tuatara.defaults::plain) (reverse seen)))))

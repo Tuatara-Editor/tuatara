@@ -39,6 +39,20 @@ PLACE-BUFFERS call, made after the defaults."
                      :buffer (tuatara.buffer:find-buffer "*scratch*"))))
       (values f editor))))
 
+(define-test (windows refusals-said-beside-a-secret)
+  ;; a window too small to split and the only window closed are refused in the editor's own words,
+  ;; which are said even while a secret is at hand
+  (multiple-value-bind (f editor) (run-keys "" :width 40 :height 8)
+    (declare (ignore f))
+    (let ((window (tuatara.command:editor-window editor)))
+      (dolist (case (list (list "only window" (lambda () (tuatara.display::delete-area window)))
+                          (list "Not enough room" (lambda () (tuatara.display::split-area window :below nil 1)))))
+        (destructuring-bind (words thunk) case
+          (let ((said (handler-case (progn (funcall thunk) nil)
+                        (error (e) (let ((tuatara.runtime:*secret-at-hand* t))
+                                     (tuatara.runtime:failure-words e :said t))))))
+            (true (and said (search words said)) "~s said as ~s" words said)))))))
+
 (define-test (windows histories-brought-up-to-date)
   ;; the places a window remembers in a buffer it showed before move on with that buffer's text, so that
   ;; the edits made while it is not shown are not kept for them
@@ -190,7 +204,7 @@ PLACE-BUFFERS call, made after the defaults."
         (multiple-value-bind (f editor) (run-keys (format nil "C-x 2 C-x b z z k RET a C-x 4 0 ~a RET" answer)
                                                   :width 40
                                                   :height 12)
-          (true (tuatara.frontend.fake:fake-frame-showing f "Buffer zzk modified; kill anyway?"))
+          (true (tuatara.frontend.fake:fake-frame-showing f "Kill modified buffer zzk?"))
           (is = windows (length (tuatara.command:editor-windows editor)) "~a" answer)
           (is eq kept (and (tuatara.buffer:find-buffer "zzk") t) "~a" answer)
           (let ((left (tuatara.buffer:find-buffer "zzk")))

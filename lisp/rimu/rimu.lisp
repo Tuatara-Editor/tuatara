@@ -295,12 +295,31 @@ the texts given last.")
   "How many threads working out columns (RIMU-COLUMN-IN-BACKGROUND) run;
 changed while *RIMU-READY-LOCK* is held.")
 
+(defun cells-given-the-buffer (cells)
+  "CELLS, a column's function (a function or a function's name), as one taking
+three arguments: one that takes only two, a directory and its entries, is
+called without the list's buffer."
+  (let ((lambda-list (ignore-errors
+                      (sb-introspect:function-lambda-list (if (symbolp cells) (fdefinition cells) cells)))))
+    (if (and (listp lambda-list)
+             (not (member '&rest lambda-list))
+             ;; the arguments it can be given by place, those of &optional too
+             (< (loop for parameter in lambda-list
+                      until (member parameter '(&key &aux))
+                      count (not (eq parameter '&optional)))
+                3))
+        (lambda (directory entries buffer)
+          (declare (ignore buffer))
+          (funcall cells directory entries))
+        cells)))
+
 (defun rimu-set-column (name cells &key (place :before) (align :left) (shown 'rimu-details-p) documentation
                                         keep-while interim)
   "Make NAME, a keyword, a column rimu shows beside the names of entries, in
 place of the column of that name, or after the others. CELLS is a function of
-a directory (its native name, ending in /) and a vector of its entries
-(TUATARA.IO:LISTED), returning a vector of the texts to show beside them in
+a directory (its native name, ending in /), a vector of its entries
+\(TUATARA.IO:LISTED) and the list's buffer (NIL when there is none), or of
+the first two alone. It returns a vector of the texts to show beside them in
 the same order, each a string, a (STRING . FACE), a list of those, or NIL for
 none; or :PENDING when they are found in the background, to be given by
 RIMU-COLUMN-READY. PLACE :BEFORE puts the column before the names, among the
@@ -310,8 +329,10 @@ default where the details do (\\<rimu-mode>\\[rimu-toggle-details]).
 When a list is read again, KEEP-WHILE, a function of its directory, keeps
 the column's texts as they were while it gives the same value (EQUALP, not
 NIL) and the same names are listed; with INTERIM, the texts found before
-show beside the same names until the column is found again. Returns NAME."
-  (let ((column (make-rimu-column name cells place align shown documentation keep-while interim))
+show beside the same names until the column is found again. A column whose
+function fails shows nothing, and says why once. Returns NAME."
+  (let ((column (make-rimu-column name (cells-given-the-buffer cells) place align shown documentation keep-while
+                                  interim))
         (old (find name *rimu-columns* :key #'rimu-column-name)))
     (setf *rimu-columns* (if old (substitute column old *rimu-columns*) (append *rimu-columns* (list column))))
     name))
@@ -387,18 +408,28 @@ for ever. Returns SHOWN, or else :PENDING."
         (unless started (running -1))))
     (or shown :pending)))
 
-(defun rimu-cells (listing column)
-  "The texts of COLUMN for LISTING's entries, a vector in their order, found
-now when they were not before; :PENDING while they are found in the
-background. A column whose function fails shows nothing. Texts given meanwhile
-by RIMU-COLUMN-READY are kept over those its function returns."
+(defvar *rimu-columns-failed* '()
+  "The names of the columns whose function has failed, said once each (RIMU-CELLS).")
+
+(defun rimu-cells (listing column buffer)
+  "The texts of COLUMN for LISTING's entries, the list BUFFER's (or NIL), a
+vector in their order, found now when they were not before; :PENDING while
+they are found in the background. A column whose function fails shows
+nothing, said in the echo area the first time. Texts given meanwhile by
+RIMU-COLUMN-READY are kept over those its function returns."
   (let ((table (rimu-listing-cells listing))
         (name (rimu-column-name column)))
     (or (gethash name table)
-        (let ((cells (or (ignoring-errors-reported ("finding the column ~(~a~) of ~a"
+        (let ((cells (or (handling-errors-reported ("finding the column ~(~a~) of ~a"
                                                     name (rimu-listing-directory listing))
-                           (funcall (rimu-column-cells column)
-                                    (rimu-listing-directory listing) (rimu-listing-entries listing)))
+                             (funcall (rimu-column-cells column)
+                                      (rimu-listing-directory listing) (rimu-listing-entries listing) buffer)
+                           (error (condition)
+                             (unless (member name *rimu-columns-failed*)
+                               (push name *rimu-columns-failed*)
+                               (message "The column ~(~a~) could not be shown: ~a" name
+                                        (tuatara.runtime:condition-words condition)))
+                             nil))
                          (make-array (length (rimu-listing-entries listing)) :initial-element nil))))
           ;; its function may start a thread whose texts the editor has stored by now
           (sb-ext:with-locked-hash-table (table)
@@ -458,8 +489,8 @@ Sep 30  2025."
 (defun rimu-cells-by-entry (function)
   "A function giving a column's texts (RIMU-SET-COLUMN) by calling FUNCTION on
 each entry, for its text."
-  (lambda (directory entries)
-    (declare (ignore directory))
+  (lambda (directory entries buffer)
+    (declare (ignore directory buffer))
     (map 'simple-vector function entries)))
 
 (rimu-set-column :inode (rimu-cells-by-entry (lambda (entry)
@@ -503,8 +534,8 @@ each entry, for its text."
                  :align :right
                  :documentation "The size of each entry as ls -h writes it, 4.1K or 12M; a device's numbers.")
 
-(rimu-set-column :time (lambda (directory entries)
-                         (declare (ignore directory))
+(rimu-set-column :time (lambda (directory entries buffer)
+                         (declare (ignore directory buffer))
                          (let ((now (get-universal-time)))
                            (map 'simple-vector (lambda (entry)
                                                  (if (tuatara.io:listed-stamp entry)
@@ -518,7 +549,7 @@ each entry, for its text."
 
 (define-record (rimu-view (:constructor make-rimu-view
                                        (details dotfiles sort directories-first ignored columns marks elsewhere
-                                        taken-out))
+                                        taken-out &optional buffer))
                          (:copier nil))
   "How a rimu list lays its directory out, taken as it is asked for. DETAILS,
 DOTFILES and SORT are as the list has them. DIRECTORIES-FIRST and IGNORED are
@@ -527,7 +558,8 @@ are the RIMU-COLUMNs it shows. MARKS is a copy of its marks (RIMU-MARKS) of
 the files of its directory, or NIL. ELSEWHERE is the full names of the files
 it has marked \(>) in other directories (RIMU-MARK-KEYS-ELSEWHERE). TAKEN-OUT
 is a copy of the names of the entries taken out of it
-\(\\<rimu-mode>\\[rimu-take-out-lines]), or NIL."
+\(\\<rimu-mode>\\[rimu-take-out-lines]), or NIL. BUFFER is the list's buffer,
+or NIL for a view taken of no list."
   (details nil :documentation "Whether RIMU-VIEW lays out details, as the list has it.")
   (dotfiles nil :documentation "Whether RIMU-VIEW lays out dotfiles, as the list has it.")
   (sort nil :documentation "How RIMU-VIEW sorts the entries, as the list has it.")
@@ -536,11 +568,12 @@ is a copy of the names of the entries taken out of it
   (columns nil :documentation "The RIMU-COLUMNs RIMU-VIEW shows.")
   (marks nil :documentation "A copy of the marks of the files of the directory of RIMU-VIEW, or NIL.")
   (elsewhere nil :documentation "The full names of the files marked in other directories (RIMU-MARK-KEYS-ELSEWHERE).")
-  (taken-out nil :documentation "A copy of the names of the entries taken out of the list, or NIL."))
+  (taken-out nil :documentation "A copy of the names of the entries taken out of the list, or NIL.")
+  (buffer nil :documentation "The list's buffer RIMU-VIEW was taken of, or NIL."))
 
 (define-record (rimu-layout (:constructor make-rimu-layout (text spans lines names &optional table)) (:copier nil))
   "A directory laid out for its list. TEXT is its text. SPANS is a vector of
-(START END FACE), octets of TEXT in faces, in order. LINES is the entry on
+\(START END FACE), octets of TEXT in faces, in order. LINES is the entry on
 each line, NIL on the others. NAMES is a table from each entry to the octets
 its name starts after the start of its line, so that its name is found on
 whichever line shows it, the list narrowed by search filters or not. TABLE is
@@ -610,7 +643,8 @@ operation taking it says so when it has gone."
                   (rimu-marks-here buffer)
                   (rimu-mark-keys-elsewhere buffer #\>)
                   (let ((out (tuatara.buffer:buffer-local buffer 'rimu-taken-out)))
-                    (and out (plusp (hash-table-count out)) (alexandria:copy-hash-table out)))))
+                    (and out (plusp (hash-table-count out)) (alexandria:copy-hash-table out)))
+                  buffer))
 
 (defun rimu-shown (listing view)
   "The positions among LISTING's entries of those VIEW shows, in the order it
@@ -822,7 +856,7 @@ shown (RIMU-LAY-OUT-ENTRY), files found in groups a line apart."
          (groups (rimu-listing-groups listing))
          (shown (rimu-shown listing view))
          (columns (rimu-view-columns view))
-         (cells (mapcar (lambda (column) (rimu-cells listing column)) columns))
+         (cells (mapcar (lambda (column) (rimu-cells listing column (rimu-view-buffer view))) columns))
          (widths (loop for vector in cells
                        collect (if (vectorp vector)
                                    (loop for i in shown maximize (rimu-pieces-width (rimu-cell-pieces (aref vector i))))
@@ -1261,7 +1295,7 @@ nothing. Returns NEW."
                       for cell across cells
                       do (setf (gethash (tuatara.io:listed-octets entry) by-name) cell))
                 ;; the column found again; while it is in the background, the old texts shown until it gives the new
-                (when (eq (rimu-cells new column) :pending)
+                (when (eq (rimu-cells new column (rimu-view-buffer view)) :pending)
                   (setf (gethash name new-cells)
                         (map 'simple-vector (lambda (entry) (gethash (tuatara.io:listed-octets entry) by-name))
                              (rimu-listing-entries new))))))))))))
@@ -1397,31 +1431,23 @@ and of those above them are forgotten (RIMU-FORGET-SIZES)."
       (setf (tuatara.buffer:buffer-local list 'rimu-disk-changed) t)))
   (rimu-follow-disk))
 
-(defun rimu-follow-disk ()
-  "Read again, in the background, the lists whose directory changed on disk
-\(*RIMU-FOLLOW-CHANGES*), point and marks kept; a list being read just then,
-or one a waiting question is about, once that is over."
-  (when *rimu-follow-changes*
-    (do-rimu-lists (list)
-      (when (and (tuatara.buffer:buffer-local list 'rimu-disk-changed)
-                 (not (rimu-list-job list))
-                 (not (buffer-held-by-question-p list)))
-        (setf (tuatara.buffer:buffer-local list 'rimu-disk-changed) nil)
-        (rimu-update list :reread t :wait nil)))))
-
-(defun rimu-lay-out-again ()
-  "Lay out again, in the background, the lists whose buffer-local
-RIMU-LAY-OUT-AGAIN is true: those narrowed by search filters whose marks
-changed line by line since they were laid out, so that the whole list they are
-narrowed from shows those marks too, and those given the texts of a column
-while they were read or laid out (RIMU-SHOW-READY); a list being read just
-then, or one a waiting question is about, once that is over."
+(defun rimu-update-flagged (flag &key reread)
+  "Update, in the background, the lists whose buffer-local FLAG is true, the
+flag cleared (RIMU-UPDATE), read again with REREAD, else laid out again; a
+list being read just then, or one a waiting question is about, once that is
+over."
   (do-rimu-lists (list)
-    (when (and (tuatara.buffer:buffer-local list 'rimu-lay-out-again)
+    (when (and (tuatara.buffer:buffer-local list flag)
                (not (rimu-list-job list))
                (not (buffer-held-by-question-p list)))
-      (setf (tuatara.buffer:buffer-local list 'rimu-lay-out-again) nil)
-      (rimu-update list :wait nil))))
+      (setf (tuatara.buffer:buffer-local list flag) nil)
+      (rimu-update list :reread reread :wait nil))))
+
+(defun rimu-follow-disk ()
+  "Read again, in the background, the lists whose directory changed on disk
+\(*RIMU-FOLLOW-CHANGES*), point and marks kept (RIMU-UPDATE-FLAGGED)."
+  (when *rimu-follow-changes*
+    (rimu-update-flagged 'rimu-disk-changed :reread t)))
 
 (defvar *rimu-following* nil
   "Whether *RIMU-FOLLOW-CHANGES* had the lists' directories watched when RIMU-TICK last looked.")
@@ -1447,7 +1473,9 @@ found, the seconds until the preview is due, or NIL."
     ;; after the lists taken in, so that the texts found for what they read show at once
     (when *rimu-ready* (rimu-show-ready))
     (rimu-follow-disk)
-    (rimu-lay-out-again)
+    ;; narrowed lists whose marks changed line by line, so that the whole list shows them too, and lists given
+    ;; the texts of a column while they were read or laid out (RIMU-SHOW-READY)
+    (rimu-update-flagged 'rimu-lay-out-again)
     (let ((preview (rimu-preview-tick editor)))
       ;; a list laid out again just now, for texts shown or a change followed, counts too
       (cond ((or working (eq preview t) (rimu-pending-p)
@@ -1617,11 +1645,10 @@ octets POINT-ON. The directory it leaves is kept, with the entry point was on,
 for \\<rimu-mode>\\[rimu-last-directory]; its marks stay with their files
 \(RIMU-MARKED-ELSEWHERE), and the lines taken out of it come back, as does
 everything the search filters (\\[search-filter-regex]) hid: the filters go,
-another directory being listed whole. A DIRECTORY in another project than the
-one it leaves (PROJECT-ROOT), or in a project when that is in none or the other
-way about, is listed in another list instead (RIMU-ENTER-ELSEWHERE): a list
-stays in its project; so is one on another machine than the list's: a list
-stays on its machine."
+another directory being listed whole. A DIRECTORY of another project
+\(PROJECT-ROOT), in a project when the list is in none or the other way about,
+or on another machine, is listed in another list instead
+\(RIMU-ENTER-ELSEWHERE): a list stays in its project and on its machine."
   (let ((leaving (rimu-list-directory buffer)))
     (flet ((machine (name)
              (and (remote-name-p name) (remote-name-host name))))
@@ -1653,7 +1680,7 @@ path chosen last in a question for a path, else the current buffer's: its
 name, then its entries a line each, directories first.
 \\<rimu-mode>\\[rimu-open] opens the entry on the line, a directory in the same
 list, \\[rimu-up] goes up; \\[rimu-toggle-details] shows the details
-(permissions, links, owner, group, size, time), \\[rimu-toggle-dotfiles] the names
+\(permissions, links, owner, group, size, time), \\[rimu-toggle-dotfiles] the names
 starting with a dot, \\[list-toggle-preview] the preview beside the list. See
 rimu-mode for its keys."
   (let ((chosen (read-directory-path "Rimu (directory): " :note nil)))
@@ -1670,11 +1697,11 @@ for as \\[rimu] asks."
 
 (define-command rimu-jump ()
   "List the directory of the current buffer's file with rimu, point on the
-file; a buffer with no file lists the directory it
-stands in. In a rimu list, go up to the directory holding its own
-(\\<rimu-mode>\\[rimu-up])."
+file, the directory on the other machine for a file there; a buffer with no
+file lists the directory it stands in. In a rimu list, go up to the
+directory holding its own (\\<rimu-mode>\\[rimu-up])."
   (let* ((buffer (current-buffer))
-         (file (tuatara.buffer:buffer-file buffer)))
+         (file (buffer-visited-name buffer)))
     (cond ((rimu-list-p buffer) (rimu-up))
           (file (rimu-show-file file))
           (t (rimu-show-directory (tuatara.io:native (buffer-directory buffer)))))))
@@ -1725,7 +1752,7 @@ a socket or a device."
 :HERE) or in another list in another window (:DISPLAY, the list staying
 selected); a file visited as \\[find-file] visits it, safely where that would be
 or with SAFE, and shown there, a quick edit beside the list ending first
-(asking whether to save). A named pipe, a socket, a device and a link leading
+\(asking whether to save). A named pipe, a socket, a device and a link leading
 nowhere are not opened: what they are is said. In a list of files found, a
 directory is listed in a list of its own, the files found kept. In a list
 opened safely, everything opens safely."

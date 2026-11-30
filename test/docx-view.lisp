@@ -245,8 +245,8 @@ and long.xml deflated (fixed and dynamic codes), stored.bin stored."
                  (when (and (some #'tuatara.defaults::office-read-job-p tuatara.runtime:*jobs*)
                             (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
                    (sleep 0.02)
-                   (tuatara.frontend.fake:fake-queue-action f #'check))))
-        (tuatara.frontend.fake:fake-queue-action f #'check))
+                   (tuatara.frontend.fake:fake-queue-event f #'check))))
+        (tuatara.frontend.fake:fake-queue-event f #'check))
       (tuatara.command:run-editor f
                                   :setup #'tuatara.defaults:install-defaults
                                   :buffer (tuatara.buffer:find-buffer "*scratch*"))
@@ -279,11 +279,11 @@ has the frontend show pictures. Returns the frontend and the editor."
                          tuatara.defaults::*pdf-views*)))
              (check ()
                (if (and (busy) (< (- (get-internal-real-time) start) (* 60 internal-time-units-per-second)))
-                   (progn (sleep 0.05) (tuatara.frontend.fake:fake-queue-action f #'check))
+                   (progn (sleep 0.05) (tuatara.frontend.fake:fake-queue-event f #'check))
                    (when steps
                      (tuatara.frontend.fake:fake-queue-keys f (pop steps))
-                     (tuatara.frontend.fake:fake-queue-action f #'check)))))
-      (tuatara.frontend.fake:fake-queue-action f #'check))
+                     (tuatara.frontend.fake:fake-queue-event f #'check)))))
+      (tuatara.frontend.fake:fake-queue-event f #'check))
     (values f (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
                                             :buffer (tuatara.buffer:find-buffer "*scratch*")))))
 
@@ -512,7 +512,9 @@ macros besides."
   ;; the output's name: its ending replaced, or added when it has none
   (is string= "/tmp/out.docx" (tuatara.defaults::replaced-type "/tmp/out.md" "docx"))
   (is string= "/tmp/notes.docx" (tuatara.defaults::replaced-type "/tmp/notes" "docx"))
-  (is string= "/tmp/a.b/notes.docx" (tuatara.defaults::replaced-type "/tmp/a.b/notes" "docx")))
+  (is string= "/tmp/a.b/notes.docx" (tuatara.defaults::replaced-type "/tmp/a.b/notes" "docx"))
+  ;; a name whose only dot is its first keeps it whole
+  (is string= "/tmp/notes/.hidden.tex" (tuatara.defaults::replaced-type "/tmp/notes/.hidden" "tex")))
 
 (define-test (docx-view bracketed-file-names)
   ;; a file whose name is a pattern to Lisp written as named, in one step
@@ -912,3 +914,30 @@ macros besides."
   (let ((shown (tuatara.defaults::metadata-value (make-string 600 :initial-element #\\))))
     (true (search "... (600 characters)" shown) "~a" (subseq shown (max 0 (- (length shown) 40))))
     (is = 500 (count #\\ shown))))
+
+(define-test (docx-view redaction-snippet-from-a-note-bounded)
+  ;; a note that writes a redaction's snippet itself gets a bar of bounded width, and none for a number below 1
+  (let ((large (tuatara.defaults::org-docx-document (format nil "* Head~%Words @@docx:redacted:20000000@@ end.~%")))
+        (small (tuatara.defaults::org-docx-document (format nil "* Head~%Words @@docx:redacted:12@@ end.~%"))))
+    (true (< (length large) (+ (length small) 100000)) "~:d octets against ~:d" (length large) (length small)))
+  (true (tuatara.defaults::org-docx-document (format nil "Words @@docx:redacted:-5@@ end.~%")))
+  (true (search "<span class=\"redacted\">█</span>" (html-of (format nil "Words @@docx:redacted:-5@@ end.~%")))))
+
+(define-test (docx-view redaction-bar-one-limit-in-every-export)
+  ;; a redaction's bar is as wide as its number up to one limit, the same in a Word document, on a web page
+  ;; and in the measure of a table's columns
+  (let ((most tuatara.defaults::*org-export-most-redacted*))
+    (flet ((note (n) (format nil "Words @@docx:redacted:~d@@ end.~%" n))
+           (html-bar (text) (let ((start (search "<span class=\"redacted\">" text)))
+                              (and start (count #\█ text :start start))))
+           (docx-bar (octets) (count (char-code #\n) (tuatara.defaults::zip-entry-octets
+                                                     octets (zip-entry-named octets "word/document.xml")))))
+      (dolist (n (list 300 most (* 3 most)))
+        (let ((wide (min n most)))
+          (is = wide (html-bar (html-of (note n))) "web page, ~d" n)
+          (is = (- (docx-bar (tuatara.defaults::org-docx-document (note n)))
+                   (docx-bar (tuatara.defaults::org-docx-document (note 0))))
+              (- wide 1) "Word, ~d" n)
+          (is = wide (length (tuatara.defaults::org-export-visible-text
+                              (format nil "@@docx:redacted:~d@@" n)))
+              "table measure, ~d" n))))))

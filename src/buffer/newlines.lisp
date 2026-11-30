@@ -4,14 +4,24 @@
 (in-package #:tuatara.buffer)
 
 (defun lf-newlines (text)
-  "TEXT with each carriage return that comes before a newline taken away."
+  "TEXT with each carriage return that comes before a newline taken away. A
+run of carriage returns before a newline gives one newline for each, so that
+the text ends as many lines as before and no carriage return is left before
+a newline."
   (if (not (find #\Return text))
       text
       (with-output-to-string (out)
-        (loop for i from 0 below (length text)
-              for c = (char text i)
-              unless (and (char= c #\Return) (< (1+ i) (length text)) (char= (char text (1+ i)) #\Newline))
-                do (write-char c out)))))
+        (let ((i 0) (n (length text)))
+          (loop while (< i n)
+                do (let ((c (char text i)))
+                     (if (char/= c #\Return)
+                         (progn (write-char c out) (incf i))
+                         (let ((end (or (position #\Return text :start i :test #'char/=) n)))
+                           (if (and (< end n) (char= (char text end) #\Newline))
+                               (progn (loop repeat (- end i) do (write-char #\Newline out))
+                                      (setf i (1+ end)))
+                               (progn (write-string text out :start i :end end)
+                                      (setf i end)))))))))))
 
 (defun crlf-newlines (text)
   "TEXT with a carriage return put before each newline that has none."
@@ -43,9 +53,10 @@ with a carriage return alone, each newline made one; elsewhere, the carriage
 return before a newline taken away. Given AT, where it goes, no line end of
 its edges joins one there (UNJOINED-LINE-ENDS). A kill kept as
 a rope, too large for the system clipboard, goes in as it is."
-  (cond ((not (stringp kill)) kill)
-        (t (let ((text (case (buffer-line-ending buffer)
-                         (:crlf (crlf-newlines kill))
-                         (:cr (cr-newlines kill))
-                         (t (lf-newlines kill)))))
-             (if at (unjoined-line-ends buffer at text) text)))))
+  (if (stringp kill)
+      (let ((text (case (buffer-line-ending buffer)
+                    (:crlf (crlf-newlines kill))
+                    (:cr (cr-newlines kill))
+                    (t (lf-newlines kill)))))
+        (if at (unjoined-line-ends buffer at text) text))
+      kill))

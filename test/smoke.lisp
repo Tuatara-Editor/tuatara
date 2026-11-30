@@ -47,15 +47,15 @@
 (define-test (smoke program-options)
   ;; the program's own options, as build/tuatara and tools/tui.lisp take them
   (let ((out (with-output-to-string (*standard-output*)
-               (is = 0 (tuatara.terminal:main '("--version"))))))
+               (is = 0 (tuatara.program:main '("--version"))))))
     ;; the line M-x version says, without where it shows
     (is string= (format nil "~a~%" (tuatara:version-line)) out)
     (true (search (format nil "Tuatara ~a (" (tuatara:version)) out)))
   (let ((out (with-output-to-string (*standard-output*)
-               (is = 0 (tuatara.terminal:main '("--help"))))))
+               (is = 0 (tuatara.program:main '("--help"))))))
     ;; every way of starting it, the first after Usage:, the others under it
-    (true (search (format nil "Usage: ~a~%" (first tuatara.terminal:*usage-forms*)) out))
-    (dolist (form (rest tuatara.terminal:*usage-forms*))
+    (true (search (format nil "Usage: ~a~%" (first tuatara.program:*usage-forms*)) out))
+    (dolist (form (rest tuatara.program:*usage-forms*))
       (true (search (format nil "       ~a~%" form) out) "~a is not shown" form))
     (true (search "Usage: tuatara [--gui] [--frames N] [-Q] [-c INIT-FILE] [--safe] [--hex] [[+LINE[:COLUMN]] FILE...]" out))
     (true (search "tuatara --client[=NAME] [--gui] [--start]" out))
@@ -69,7 +69,7 @@
 (define-test (smoke help-lists-real-options)
   ;; every option --help lists is one the program takes, or one the AppImage's launcher takes
   (let ((out (with-output-to-string (*standard-output*)
-               (tuatara.terminal:main '("--help"))))
+               (tuatara.program:main '("--help"))))
         (launcher '("--install-desktop" "--remove-desktop" "--dynamic-space-size")))
     (loop with start = 0
           for at = (search "  -" out :start2 start)
@@ -77,7 +77,7 @@
           do (let* ((end (or (position-if (lambda (c) (member c '(#\Space #\, #\Newline))) out :start (+ at 2))
                              (length out)))
                     (option (subseq out (+ at 2) end)))
-               (true (or (tuatara.terminal::option-p (tuatara.terminal::bare-flag option))
+               (true (or (tuatara.program::option-p (tuatara.program::bare-flag option))
                          (member option launcher :test #'string=))
                      "~a is listed but not taken" option)
                (setf start end)))))
@@ -85,16 +85,16 @@
 (define-test (smoke no-title-bar-style-options)
   ;; --dark and --light went with the legacy AppImage: --help and bash completion do not list them
   (let ((help (with-output-to-string (*standard-output*)
-                (tuatara.terminal:main '("--help")))))
+                (tuatara.program:main '("--help")))))
     (false (search "--dark" help))
     (false (search "--light" help))
     (true (search "--install-desktop" help)))
-  (false (assoc "--dark" (tuatara.terminal::completion-options) :test #'string=))
-  (true (assoc "--gui" (tuatara.terminal::completion-options) :test #'string=)))
+  (false (assoc "--dark" (tuatara.program::completion-options) :test #'string=))
+  (true (assoc "--gui" (tuatara.program::completion-options) :test #'string=)))
 
 (define-test (smoke init-file-options)
   ;; -c names the init file, anywhere among the options; -- ends them
-  (flet ((options (&rest arguments) (tuatara.terminal::read-options arguments)))
+  (flet ((options (&rest arguments) (tuatara.program::read-options arguments)))
     (let ((read (options "--gui" "-c" "other.lisp" "notes.org")))
       (is equal "other.lisp" (getf read :config))
       (true (getf read :gui))
@@ -111,24 +111,24 @@
            (ensure-directories-exist directory)
            (dolist (name '("-c" "evidence.txt"))
              (with-open-file (out (merge-pathnames name directory) :direction :output) (write-string "x" out)))
-           (let ((read (tuatara.terminal::read-options '("-c" "evidence.txt") :directory (namestring directory))))
+           (let ((read (tuatara.program::read-options '("-c" "evidence.txt") :directory (namestring directory))))
              (true (search "-c is a file here too" (getf read :error)))
              (false (getf read :config)))
            ;; written with ./ or after --, it is a file to edit
-           (is equal '("./-c") (getf (tuatara.terminal::read-options '("./-c") :directory (namestring directory))
+           (is equal '("./-c") (getf (tuatara.program::read-options '("./-c") :directory (namestring directory))
                                      :files))
-           (is equal '("-c") (getf (tuatara.terminal::read-options '("--" "-c") :directory (namestring directory)) :files)))
+           (is equal '("-c") (getf (tuatara.program::read-options '("--" "-c") :directory (namestring directory)) :files)))
       (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore)))
   ;; an init file named with characters a pattern would take, or a directory: said as not there
   (let ((said (make-string-output-stream)))
     (let ((*error-output* said))
-      (is = 2 (tuatara.terminal:main '("-c" "/nonexistent/init[*].lisp")))
-      (is = 2 (tuatara.terminal:main '("-c" "/tmp/"))))
+      (is = 2 (tuatara.program:main '("-c" "/nonexistent/init[*].lisp")))
+      (is = 2 (tuatara.program:main '("-c" "/tmp/"))))
     (is = 2 (count-matches "no init file at" (get-output-stream-string said))))
   ;; an init file named that is not there: said, and Tuatara does not start
   (let ((said (make-string-output-stream)))
     (let ((*error-output* said))
-      (is = 2 (tuatara.terminal:main '("-c" "/nonexistent/tuatara-init.lisp"))))
+      (is = 2 (tuatara.program:main '("-c" "/nonexistent/tuatara-init.lisp"))))
     (true (search "no init file at /nonexistent/tuatara-init.lisp" (get-output-stream-string said))))
   ;; --generate-config writes the starter as generated-init.lisp, never over a file there,
   ;; in a configuration directory of the test's own
@@ -139,11 +139,11 @@
            (sb-posix:setenv "XDG_CONFIG_HOME" (namestring home) 1)
            (let ((file (merge-pathnames "tuatara/generated-init.lisp" home)))
              (with-output-to-string (*standard-output*)
-               (is = 0 (tuatara.terminal:main '("--generate-config")))
+               (is = 0 (tuatara.program:main '("--generate-config")))
                (is string= tuatara.defaults::*starter-config* (uiop:read-file-string file))
                (with-open-file (out file :direction :output :if-exists :supersede) (write-string "mine" out))
                (let ((*error-output* (make-broadcast-stream)))
-                 (is = 1 (tuatara.terminal:main '("--generate-config"))))
+                 (is = 1 (tuatara.program:main '("--generate-config"))))
                (is string= "mine" (uiop:read-file-string file)))
              (false (probe-file (merge-pathnames "tuatara/init.lisp" home)))
              ;; a link there, even one leading nowhere, is never written through
@@ -151,14 +151,14 @@
              (sb-posix:symlink (namestring (merge-pathnames "elsewhere.lisp" home)) (namestring file))
              (let ((*error-output* (make-broadcast-stream)))
                (with-output-to-string (*standard-output*)
-                 (is = 1 (tuatara.terminal:main '("--generate-config")))))
+                 (is = 1 (tuatara.program:main '("--generate-config")))))
              (false (probe-file (merge-pathnames "elsewhere.lisp" home)))))
       (if was (sb-posix:setenv "XDG_CONFIG_HOME" was 1) (sb-posix:unsetenv "XDG_CONFIG_HOME"))
       (uiop:delete-directory-tree home :validate t :if-does-not-exist :ignore))))
 
 (define-test (smoke heap-decided-at-start)
   ;; half the machine's memory, from 2 GB to 16 GB, or TUATARA_HEAP_MB megabytes
-  (flet ((wanted (setting memory-kb) (tuatara.terminal::wanted-heap-mb :setting setting :memory memory-kb)))
+  (flet ((wanted (setting memory-kb) (tuatara.program::wanted-heap-mb :setting setting :memory memory-kb)))
     (is = 3906 (wanted nil 8000000))
     (is = 16384 (wanted nil 128000000))
     (is = 2048 (wanted nil 2000000))
@@ -166,7 +166,7 @@
     (is = 3906 (wanted "lots" 8000000))
     (is = 3906 (wanted "0" 8000000))
     (false (wanted nil nil)))
-  (true (plusp (tuatara.terminal::memory-kb)))
+  (true (plusp (tuatara.program::memory-kb)))
   ;; a memory limit on the process's control group, or one above it, counts too
   (let ((root (merge-pathnames (format nil "tuatara-cgroup-~d/" (sb-posix:getpid)) (uiop:temporary-directory))))
     (flet ((limit (group &rest limits)
@@ -175,7 +175,7 @@
                    do (let ((file (merge-pathnames "memory.max" (merge-pathnames path root))))
                         (ensure-directories-exist file)
                         (with-open-file (out file :direction :output) (format out "~a~%" max))))
-             (tuatara.terminal::memory-limit-kb :root (string-right-trim "/" (namestring root)) :group group)))
+             (tuatara.program::memory-limit-kb :root (string-right-trim "/" (namestring root)) :group group)))
       (unwind-protect
            (progn
              (is = 8388608 (limit "/user.slice/app.scope" "user.slice/app.scope/" "8589934592" "user.slice/" "max"))
@@ -189,7 +189,7 @@
   ;; a restart only for the heap saved in the executable, when the machine wants one
   ;; more than a tenth larger or smaller, and never twice
   (flet ((restart (now built wanted &optional restarted)
-           (tuatara.terminal::heap-to-restart-with :now (* now 1024 1024) :built (and built (* built 1024 1024))
+           (tuatara.program::heap-to-restart-with :now (* now 1024 1024) :built (and built (* built 1024 1024))
                                                    :wanted wanted :restarted restarted)))
     (is = 3906 (restart 16384 16384 3906))
     (is = 16384 (restart 2048 2048 16384))

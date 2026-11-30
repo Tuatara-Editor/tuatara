@@ -147,7 +147,10 @@ Every pattern you finish a search with is remembered while Tuatara runs. In
 the prompt, ~M-p~ or the up arrow brings back the one before, and ~M-n~ or the
 down arrow a later one. One history serves every question that asks for a
 pattern: searching, replacing, and the filters below. Press ~C-s~ with nothing
-typed and ~RET~, and the last pattern is used again.
+typed and the last pattern is put in the prompt again, a regular expression
+or literal text as it was, and ~RET~ ends there. A replacement typed with
+nothing before the slash, as =/new=, replaces the last pattern; a regular
+expression is refused where literal text is read, as at ~M-%~.
 
 *** Keeping the matches lit
 
@@ -325,7 +328,13 @@ change is plain and mechanical, use ~r r~ and look at the preview.
 Text you replace may run over many lines. A replacement finds every match of
 up to a megabyte whole, as the thorough search described above does, at up to
 twice the time for a pattern that can cross lines. A longer match is cut
-short or missed.
+short or missed. The old names =replace-regexp-thorough= and
+=query-replace-regexp-thorough= still run the plain commands until 1.0. While
+you type the replacement, the matches lit on screen and the preview beside
+them are found with the quicker reach whenever the thorough one would read
+more than 64 KB past the lines in view. That keeps typing quick in a large
+buffer. Only a match running more than 4 KB past the lines in view can be lit
+differently from what is replaced, and such a match never fits on the screen.
 
 *** Replacing in a large text
 
@@ -355,7 +364,7 @@ takes the whole replacement back.
    =Akaroa at tui=. Press ~u~.
 #+end_try
 
-#+table: commands replace-regexp query-replace query-replace-regexp replace-regexp-thorough query-replace-regexp-thorough
+#+table: commands replace-regexp query-replace query-replace-regexp
 
 #+table: faces :replace-coming :replace-going
 
@@ -379,6 +388,15 @@ what it is narrowed and how many entries are left.
 entries it leaves. There, ~d~ takes the filter on the line away, and ~D~
 (non-modal: ~C-k~) takes them all away. ~C-x / r~ takes them all away too, from
 the narrowed list itself, and the whole list is shown again.
+
+Filters narrow in turn, as =grep | grep= does: each looks only at what the
+ones before it left, so a pattern that runs across lines never reaches a line
+an earlier filter hid. Press ~t~ in the list of filters to judge them apart
+instead: each is matched against the whole list or file, and what all of them
+leave is shown, in whatever order they were added. The list of filters then
+gives each filter's number on its own: how many entries of the whole it
+leaves, not what it leaves of the ones before it. ~t~ again goes back. Apart
+costs a full pass over the text for each filter.
 
 The same filter works on files whose lines are records, such as a log or a
 CSV. The modes that count are named in =*line-record-modes*=. In these, the
@@ -413,7 +431,7 @@ see. Press ~C-x / r~ to see everything again.
 5. Press ~C-x / r~. Every buffer is back.
 #+end_try
 
-#+table: commands search-filter-regex search-filter-list search-filter-remove search-filter-remove-all search-filter-show-records search-filter-hide-records list-keep-records list-delete-records list-toggle-header list-toggle-header-lock
+#+table: commands search-filter-regex search-filter-list search-filter-remove search-filter-remove-all search-filter-toggle-apart search-filter-show-records search-filter-hide-records list-keep-records list-delete-records list-toggle-header list-toggle-header-lock
 
 #+table: settings *line-record-modes* *csv-header*
 
@@ -496,15 +514,15 @@ faint when idle (=*indexing-indicator*=, =*searching-indicator*=).
 
 By default what was read is also kept on disk between sessions
 (=*indexes-kept-on-disk*=), so that at the next start only the files that
-changed are read again. A file counts as changed when its size, time or
-change time (ctime) moved, so a file written again and given its old time back
-is read again too. Text kept on disk that another program changed is not
-searched: the files it came from are read again. Set it to nil for a directory whose text must not be
-copied anywhere. =*search-files-limit*= is the most text Tuatara keeps for
-one search or one kept directory, 128 MB as standard, and
-=*indexed-files-most*= the most files whose text it keeps, 100,000 as
-standard. Files past either are searched from the disk, more slowly, so none
-is left out.
+changed are read again. A file counts as changed when its size, time or change
+time (ctime) moved, so a file written again and given its old time back is read
+again too. Text kept on disk that another program changed is not searched: the
+files it came from are read again. Set it to nil for a directory whose text must
+not be copied anywhere; a directory that is evidence, is in one or holds one is
+never kept on disk. =*search-files-limit*= is the most text Tuatara keeps for
+one search or one kept directory, 128 MB as standard, and =*indexed-files-most*=
+the most files whose text it keeps, 100,000 as standard. Files past either are
+searched from the disk, more slowly, so none is left out.
 
 #+begin_try Try it, with a directory of notes
 1. Make a directory called =notes= in your home directory, with your file manager

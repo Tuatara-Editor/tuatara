@@ -652,6 +652,47 @@ ITEMS and OPTIONS, the buffer killed and its file deleted after."
     (false (tuatara.display:hidden-bounds buffer))
     (true (tuatara.frontend.fake:fake-frame-showing f "2 filters taken away: every record is shown"))))
 
+(define-test (search-filters judged-apart-counts-each-alone)
+  ;; judged apart, the list of filters says what each leaves of the whole on its own; in turn, of what those
+  ;; before it left; a list and a file of records alike
+  (let ((text nil))
+    (flet ((seen () (setf text (tuatara.buffer:buffer-string (tuatara.command:current-buffer)))))
+      (with-records (f buffer path) ((list "C-x / s k i w i RET C-x / s r a g RET C-x / l t" #'seen))
+        (true (cl-ppcre:scan "(?m)^kiwi\\s+regex, case ignored\\s+2$" text) "~a" text)
+        (true (cl-ppcre:scan "(?m)^rag\\s+regex, case ignored\\s+2$" text) "~a" text)
+        (is equal '("name,place,count" "kiwi,Raglan,7") (records-shown buffer)))
+      (with-records (f buffer path) ((list "C-x / s k i w i RET C-x / s r a g RET C-x / l t t" #'seen))
+        (true (cl-ppcre:scan "(?m)^rag\\s+regex, case ignored\\s+1$" text) "~a" text))
+      (filtered-session (list "C-x / s e RET C-x / s r RET C-x / l t" #'seen))
+      (true (cl-ppcre:scan "(?m)^e\\s+regex, case ignored\\s+3$" text) "~a" text)
+      (true (cl-ppcre:scan "(?m)^r\\s+regex, case ignored\\s+2$" text) "~a" text))))
+
+(define-test (search-filters judged-apart-carried-over)
+  ;; a list drawn again with entries it had, filters judged apart: what each leaves, and leaves on its own,
+  ;; carried over without matching again, nothing changed till the job's results are taken in
+  (flet ((source (lines)
+           (tuatara.defaults::make-list-source (format nil "~{~a~%~}" lines) nil nil (coerce lines 'simple-vector) 0)))
+    (let* ((filtering (tuatara.defaults::make-list-filtering))
+           (old (source '("apple" "banana" "cherry" "carrot" "leek")))
+           (new (source '("apple" "carrot" "leek")))
+           (filters (list (tuatara.defaults::make-search-filter "e") (tuatara.defaults::make-search-filter "r"))))
+      (setf (tuatara.defaults::list-filtering-apart filtering) t
+            (tuatara.defaults::list-filtering-filters filtering) filters)
+      (let ((bits nil))
+        (dolist (filter filters)
+          (setf bits (multiple-value-call #'tuatara.defaults::keep-worked-out filter old
+                       (tuatara.defaults::work-out-filter filtering filter old bits)))))
+      (is equal '(3 2) (mapcar #'tuatara.defaults::search-filter-alone filters))
+      (let* ((held (tuatara.defaults::filters-held-for filtering old))
+             (carried (tuatara.defaults::carried-filters filtering (car held) new (cdr held))))
+        (is equal filters (mapcar #'first carried))
+        (is equal '(2 0) (mapcar #'third carried))
+        (is equal '(2 1) (mapcar #'fourth carried))
+        (is equal '((1 0 1) (0 1 0)) (mapcar (lambda (row) (coerce (fifth row) 'list)) carried))
+        ;; nothing changed meanwhile; an entry the list had not: matched again
+        (is equal '(3 2) (mapcar #'tuatara.defaults::search-filter-alone filters))
+        (false (tuatara.defaults::carried-filters filtering old (source '("apple" "fig")) (cdr held)))))))
+
 (define-test (search-filters csv-tsv-and-header-lock)
   ;; a TSV alike; the header kept at the top while filters hide the rest
   (with-records (f buffer path)
@@ -1020,7 +1061,7 @@ many searches it made."
 (define-test (search-filters filter-unusable-pattern-waits)
   ;; RET on a filter whose pattern cannot be used keeps the question open, saying why; C-g keeps none
   (with-records (f buffer path) ('("C-x / s ( k e a RET C-g"))
-    (true (tuatara.frontend.fake:fake-frame-showing f "Regex filter [incomplete; finish it, or C-g gives up]: (kea"))
+    (true (tuatara.frontend.fake:fake-frame-showing f "Regex filter [incomplete]: (kea"))
     (false (filter-strings buffer))
     (is = 6 (length (records-shown buffer)))))
 
@@ -1639,6 +1680,62 @@ for, anchors, empty matches, line ends, and matches running over them.")
                         for n from 0 when (= bit 1) collect n)
                   "~a in a list" pattern))))))))
 
+;;; filters in turn (a pipe) and apart (an intersection), lists and records alike
+(defun list-chain-kept (lines patterns apart)
+  "The numbers (from 0) of LINES, a list's, left by search filters for
+PATTERNS, worked out one after another as a list's filters are, judged APART
+or in turn."
+  (let* ((filtering (tuatara.defaults::make-list-filtering))
+         (source (tuatara.defaults::make-list-source (format nil "~{~a~%~}" lines) nil nil
+                                                      (coerce lines 'simple-vector) 0))
+         (bits nil))
+    (setf (tuatara.defaults::list-filtering-apart filtering) apart)
+    (dolist (pattern patterns)
+      (setf bits (tuatara.defaults::work-out-filter filtering (tuatara.defaults::make-search-filter pattern)
+                                                    source bits)))
+    (loop for bit across bits for n from 0 when (= bit 1) collect n)))
+
+(defun records-chain-kept (lines patterns apart &key everywhere)
+  "The numbers (from 0) of LINES, records a line each, left by search filters
+for PATTERNS, worked out at once as a file's filters are, or one after another
+on every core as its job works them out with EVERYWHERE, judged APART or in
+turn; and how many records they say they leave."
+  (let* ((text (format nil "~{~a~%~}" lines))
+         (rope (tuatara.text:string->rope text))
+         (all (runs-of (list (list 0 (length text)))))
+         (filters (mapcar #'tuatara.defaults::make-search-filter patterns)))
+    (multiple-value-bind (runs count)
+        (if everywhere
+            (let ((previous nil) (count 0) (tuatara.defaults::*filter-piece* 1))
+              (dolist (filter filters)
+                (multiple-value-bind (runs left)
+                    (tuatara.defaults::lines-matching-everywhere filter rope
+                                                                 (if (or apart (null previous)) all previous)
+                                                                 nil nil nil nil nil (and (not apart) previous))
+                  (multiple-value-setq (previous count)
+                    (tuatara.defaults::records-left rope runs previous apart nil left))))
+              (values previous count))
+            (tuatara.defaults::lines-matching filters rope all nil :apart apart))
+      (values (kept-line-numbers text runs) count))))
+
+(define-test (search-filters chain-in-turn-or-apart)
+  ;; in turn, each filter sees only the lines those before it left, joined as one text, in a list and a
+  ;; file of records alike: a match cannot reach a line left out, nor start in one; apart, each is judged
+  ;; on the whole text and what all leave is kept, whatever their order
+  (let ((lines '("xa" "b" "xc")))
+    (dolist (case '((("x" "a\\nb") nil ()) (("a\\nb" "x") nil (0))
+                    (("x" "b\\nx") nil ()) (("b\\nx" "x") nil (2))
+                    (("x" "a\\nb") t (0)) (("a\\nb" "x") t (0))
+                    (("x" "b\\nx") t (2)) (("b\\nx" "x") t (2))))
+      (destructuring-bind (patterns apart kept) case
+        (is equal kept (list-chain-kept lines patterns apart) "list ~s~:[~; apart~]" patterns apart)
+        (multiple-value-bind (numbers count) (records-chain-kept lines patterns apart)
+          (is equal kept numbers "records ~s~:[~; apart~]" patterns apart)
+          (is = (length kept) count "records ~s counted~:[~; apart~]" patterns apart))
+        (multiple-value-bind (numbers count) (records-chain-kept lines patterns apart :everywhere t)
+          (is equal kept numbers "records ~s in pieces~:[~; apart~]" patterns apart)
+          (is = (length kept) count "records ~s in pieces counted~:[~; apart~]" patterns apart))))))
+
 (define-test (search-filters list-total-counted-once)
   ;; how many entries a list has is counted once for the list made, not at every key
   (let* ((filtering (tuatara.defaults::make-list-filtering))
@@ -1820,6 +1917,32 @@ JSON and the value looked up in what is read: the oracle of the JSON Lines filte
                                      :halt (lambda () (plusp tried)))
     (true (<= 1 tried 2) "~d long lines tried after the stop" tried)))
 
+(define-test (search-filters whole-text-deleted-keeps-hidden-lines)
+  ;; deleting the whole text is an edit of the lines filters hide, refused as any other; the whole text
+  ;; swapped at once, as reading the file again, goes through
+  (with-test-buffer (b "*delete-hidden*" :text (format nil "a~%b~%c~%"))
+    (tuatara.display:hide-ranges b (make-array 2 :element-type 'fixnum :initial-contents '(1 4)))
+    (let ((tuatara.buffer:*before-edit-functions* (list 'tuatara.defaults::guard-hidden-lines)))
+      (fail (tuatara.buffer:buffer-delete b 0 (tuatara.buffer:buffer-size b)))
+      (is string= (format nil "a~%b~%c~%") (tuatara.buffer:buffer-string b))
+      (finish (tuatara.buffer:buffer-swap-text b (tuatara.text:string->rope (format nil "d~%"))
+                                               (lambda (p bias) (declare (ignore bias)) (min p 2))
+                                               (lambda (p bias) (declare (ignore bias)) (min p 6))))
+      (is string= (format nil "d~%") (tuatara.buffer:buffer-string b)))))
+
+;; a splice that puts text in a hidden line is refused as an insertion is, the text short or too large to
+;; copy; one that puts whole lines after the hidden ones goes through
+(define-test (search-filters splice-into-hidden-lines-refused)
+  (with-test-buffer (b "*splice-hidden*" :text (format nil "a~%b~%c~%"))
+    (tuatara.display:hide-ranges b (make-array 2 :element-type 'fixnum :initial-contents '(1 4)))
+    (let ((tuatara.buffer:*before-edit-functions* (list 'tuatara.defaults::guard-hidden-lines)))
+      (dolist (shown '(4096 2))
+        (let ((tuatara.buffer::*spliced-octets-shown* shown))
+          (fail (tuatara.buffer:buffer-splice b 3 3 (tuatara.text:string->rope "xyz")))
+          (is string= (format nil "a~%b~%c~%") (tuatara.buffer:buffer-string b))))
+      (let ((tuatara.buffer::*spliced-octets-shown* 2))
+        (finish (tuatara.buffer:buffer-splice b 4 4 (tuatara.text:string->rope (format nil "~%d"))))))))
+
 (define-test (search-filters undo-goes-through-hidden-lines)
   ;; undo and redo take back a change to the lines filters now hide, whatever command asks for them
   ;; (cursors-undo as well as undo)
@@ -1833,3 +1956,16 @@ JSON and the value looked up in what is read: the oracle of the JSON Lines filte
       (is string= (format nil "a~%xb~%c~%") (tuatara.buffer:buffer-string b))
       ;; an edit of a hidden line is still refused
       (fail (tuatara.buffer:buffer-insert b 3 "y")))))
+
+(define-test (search-filters csv-filter-after-a-byte-order-mark)
+  ;; a CSV that begins with a byte-order mark, as Excel writes one: its first field is quoted all the same,
+  ;; the header over two lines is one record, and a filter on column 0 keeps that header whole and finds the
+  ;; same records as in the file without the mark
+  (dolist (mark (list (string (code-char #xfeff)) ""))
+    (let ((text (format nil "~a\"i,d~%no\",name~%1,Aroha~%2,Hemi~%" mark)))
+      (with-records (f buffer path) ((list "C-x / f $ 0 RET ^ 1 RET" :tick) :text text)
+        (is equal (list (format nil "~a\"i,d" mark) "no\",name" "1,Aroha") (records-shown buffer) "~s" mark)
+        (is equal (list (format nil "i,d~%no") "name") (tuatara.defaults::csv-header-names buffer))
+        (let ((rope (tuatara.buffer:buffer-text buffer)))
+          (is = (tuatara.text:rope-line-end rope (1+ (tuatara.text:rope-line-end rope 0)))
+              (tuatara.defaults::csv-record-end rope 0 :delimiter 44) "~s" mark))))))

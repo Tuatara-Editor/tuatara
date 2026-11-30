@@ -276,9 +276,18 @@ of pixels right after it."
   "The most octets at the start of a JPEG read for the segments before its
 picture, where its thumbnails and its MPF index are kept.")
 
-(defparameter *jpeg-inner-largest* (* 64 1024 1024)
-  "The most octets one picture kept inside a JPEG may take to be listed and
-drawn: one claiming more is left out.")
+(defparameter *inner-picture-largest* (* 64 1024 1024)
+  "The most octets one picture kept inside a JPEG or a HEIF, read whole to
+draw it, may take to be drawn (INNER-OCTETS-SOURCE): one claiming more is
+listed but not drawn.")
+
+(defun inner-octets-source (at length size kind)
+  "How a picture of KIND (:JPEG) kept whole from octet AT, LENGTH octets, of
+a file of SIZE octets is drawn, as INNER-PICTURE's SOURCE: read there and
+drawn on its own, when it lies within the file and takes no more than
+*INNER-PICTURE-LARGEST*; else NIL, not drawn."
+  (and at length (< 1 length *inner-picture-largest*) (<= 0 at) (<= (+ at length) size)
+       (list :octets at length kind)))
 
 (defparameter *mpf-types*
   '((#x010001 . "a larger preview (VGA)") (#x010002 . "a larger preview (full HD)")
@@ -300,8 +309,7 @@ to begin as a JPEG does, at most *INNER-PICTURES-MOST* of them."
                            (make-inner-picture "the picture itself" "from octet 0" width height (list :frame 0))))))
     (labels ((kept (label place at length)
                ;; a JPEG kept at AT, LENGTH octets, when it is there
-               (when (and at length (< (length pictures) *inner-pictures-most*) (< 1 length *jpeg-inner-largest*)
-                          (<= (+ at length) size))
+               (when (and (< (length pictures) *inner-pictures-most*) (inner-octets-source at length size :jpeg))
                  (let ((start (tuatara.io:read-fd-exactly fd (min length 65536) at)))
                    (when (and start (tuatara.text:octets-at-p start '(#xFF #xD8 #xFF)))
                      (multiple-value-bind (width height) (tuatara.io:octets-picture-size start)
@@ -361,7 +369,8 @@ to begin as a JPEG does, at most *INNER-PICTURES-MOST* of them."
       (when octets
         (tuatara.io:jpeg-segments
          octets (lambda (marker start end)
-                  (cond ((and (= marker #xE1) (tuatara.text:octets-at-p octets (format nil "Exif~c~c" #\Nul #\Nul) start))
+                  (cond ((and (= marker #xE1)
+                              (tuatara.text:octets-at-p octets (format nil "Exif~c~c" #\Nul #\Nul) start))
                          (exif start end))
                         ((and (= marker #xED)
                               (tuatara.text:octets-at-p octets (format nil "Photoshop 3.0~c" #\Nul) start))
@@ -402,31 +411,48 @@ it ends of each chunk of the PNG in OCTETS, in order, to IEND: at most
 :HEIGHT, :X, :Y, :DELAY (seconds, a ratio), :DISPOSE and :BLEND (their
 numbers), :AT (the octet of the frame's fcTL chunk), :DEFAULT (true for the
 frame that is the picture data, IDAT, itself) and :DATA (a list of (START .
-END) of its compressed pixels); and as a second value true when the picture
+END) of its compressed pixels); as a second value true when the picture
 data (IDAT) is no frame, a picture that programs showing the animation leave
-out. At most *INNER-PICTURES-MOST* frames."
-  (let ((frames '()) (idat-seen nil) (idat-framed nil))
+out; and as a third where the parts are that every frame made a PNG of its
+own takes (APNG-FRAME-PARTS): a plist of :HEADER, the IHDR chunk's data as
+\(START . END), :KEPT, each chunk of *PNG-CHUNKS-KEPT-FOR-FRAMES* before the
+picture data as (TYPE START . END), and :PICTURE, the picture data's (START
+. END), in order. At most *INNER-PICTURES-MOST* frames; the data of a frame
+past them, or of an fcTL chunk of the wrong size, is no frame's. The chunks
+are walked once."
+  (let ((frames '()) (idat-seen nil) (idat-framed nil) (taken nil)
+        (header nil) (kept '()) (picture '()) (data-seen nil))
     (map-png-chunks
      (lambda (type data end)
        (flet ((int (at n) (tuatara.text:octets-integer octets at n :big-endian t)))
-         (cond ((and (string= type "fcTL") (= (- end data) 26) (< (length frames) *inner-pictures-most*))
-                (let ((denominator (int (+ data 22) 2)))
-                  (push (list :width (int (+ data 4) 4) :height (int (+ data 8) 4)
-                              :x (int (+ data 12) 4) :y (int (+ data 16) 4)
-                              :delay (/ (int (+ data 20) 2) (if (zerop denominator) 100 denominator))
-                              :dispose (aref octets (+ data 24)) :blend (aref octets (+ data 25))
-                              :at (- data 8) :default (not idat-seen) :data '())
-                        frames)))
+         (cond ((string= type "IHDR") (unless header (setf header (cons data end))))
+               ((string= type "fcTL")
+                (setf taken (and (= (- end data) 26) (< (length frames) *inner-pictures-most*)))
+                (when taken
+                  (let ((denominator (int (+ data 22) 2)))
+                    (push (list :width (int (+ data 4) 4) :height (int (+ data 8) 4)
+                                :x (int (+ data 12) 4) :y (int (+ data 16) 4)
+                                :delay (/ (int (+ data 20) 2) (if (zerop denominator) 100 denominator))
+                                :dispose (aref octets (+ data 24)) :blend (aref octets (+ data 25))
+                                :at (- data 8) :default (not idat-seen) :data '())
+                          frames))))
                ((string= type "IDAT")
+                (setf data-seen t)
+                (push (cons data end) picture)
                 (unless idat-seen
                   (setf idat-seen t idat-framed (and frames t)))
-                (when (and frames (getf (first frames) :default))
+                (when (and taken (getf (first frames) :default))
                   (push (cons data end) (getf (first frames) :data))))
-               ((and (string= type "fdAT") frames (> (- end data) 4))
-                (push (cons (+ data 4) end) (getf (first frames) :data))))))
+               ((string= type "fdAT")
+                (setf data-seen t)
+                (when (and taken (> (- end data) 4))
+                  (push (cons (+ data 4) end) (getf (first frames) :data))))
+               ((and (not data-seen) (member type *png-chunks-kept-for-frames* :test #'string=))
+                (push (list* type data end) kept)))))
      octets)
     (values (mapcar (lambda (f) (setf (getf f :data) (reverse (getf f :data))) f) (nreverse frames))
-            (and idat-seen (not idat-framed)))))
+            (and idat-seen (not idat-framed))
+            (list :header header :kept (nreverse kept) :picture (nreverse picture)))))
 
 (defun png-chunk-octets (type data)
   "The octets of a PNG chunk of TYPE holding DATA: its length, type, data and CRC."
@@ -438,38 +464,40 @@ out. At most *INNER-PICTURES-MOST* frames."
                                    :big-endian t)
     out))
 
-(defun apng-frame-octets (octets index)
-  "Frame INDEX (from 0) of the animated PNG in OCTETS, or with :PICTURE its
-picture data (IDAT), made a PNG of its own, as a program shut in can draw it
-without reading animations: the PNG's header with the frame's size, the
-chunks that say how its pixels are read (*PNG-CHUNKS-KEPT-FOR-FRAMES*), its
-compressed pixels as picture data, and the end. NIL when there is no such
-frame."
-  (let ((frame (if (eq index :picture) (list :data '()) (nth index (apng-frames octets))))
-        (header nil) (kept '()) (data-seen nil))
-    (when frame
-      (map-png-chunks (lambda (type data end)
-                        (cond ((string= type "IHDR") (setf header (subseq octets data end)))
-                              ((member type '("IDAT" "fdAT") :test #'string=)
-                               (setf data-seen t)
-                               (when (and (eq index :picture) (string= type "IDAT"))
-                                 (push (cons data end) (getf frame :data))))
-                              ((and (not data-seen) (member type *png-chunks-kept-for-frames* :test #'string=))
-                               (push (png-chunk-octets type (subseq octets data end)) kept))))
-                      octets)
-      (when (and header (= (length header) 13) (getf frame :data))
-        (unless (eq index :picture)
-          (tuatara.text:octets-put-integer header (getf frame :width) 4 :at 0 :big-endian t)
-          (tuatara.text:octets-put-integer header (getf frame :height) 4 :at 4 :big-endian t))
-        (let ((pieces (tuatara.io:make-octet-pieces)))
-          (flet ((add (octets) (tuatara.io:add-octet-piece pieces octets)))
-            (add (coerce #(137 80 78 71 13 10 26 10) '(simple-array (unsigned-byte 8) (*))))
-            (add (png-chunk-octets "IHDR" header))
-            (mapc #'add (nreverse kept))
-            (loop for (start . end) in (if (eq index :picture) (reverse (getf frame :data)) (getf frame :data))
-                  do (add (png-chunk-octets "IDAT" (subseq octets start end))))
-            (add (png-chunk-octets "IEND" #())))
-          (tuatara.io:joined-octets pieces))))))
+(defun apng-frame-parts (layout frame)
+  "Where the parts are in the file that make FRAME of an animated PNG (a plist
+of APNG-FRAMES, or :PICTURE for its picture data, IDAT) a PNG of its own,
+LAYOUT being the third value of APNG-FRAMES: a plist of :HEADER, :KEPT and
+:DATA, the frame's compressed pixels as (START . END), and :WIDTH and
+:HEIGHT, the frame's size, NIL for the picture's own. NIL when it has no
+pixels or the PNG no header."
+  (let ((data (if (eq frame :picture) (getf layout :picture) (getf frame :data))))
+    (and (getf layout :header) data
+         (list :header (getf layout :header) :kept (getf layout :kept) :data data
+               :width (and (listp frame) (getf frame :width)) :height (and (listp frame) (getf frame :height))))))
+
+(defun apng-frame-png (parts read)
+  "The PNG of its own that PARTS (APNG-FRAME-PARTS) make, as a program shut in
+can draw it without reading animations: the PNG's header with the frame's
+size, the chunks that say how its pixels are read, its compressed pixels as
+picture data, and the end. READ, a function of START and END, gives the
+file's octets there, or NIL; only those parts are read. NIL when one cannot
+be read or the header is not of 13 octets."
+  (destructuring-bind (&key header kept data width height) parts
+    (flet ((part (start end) (or (funcall read start end) (return-from apng-frame-png nil))))
+      (let ((head (copy-seq (part (car header) (cdr header)))))
+        (when (= (length head) 13)
+          (when width
+            (tuatara.text:octets-put-integer head width 4 :at 0 :big-endian t)
+            (tuatara.text:octets-put-integer head height 4 :at 4 :big-endian t))
+          (let ((pieces (tuatara.io:make-octet-pieces)))
+            (flet ((add (octets) (tuatara.io:add-octet-piece pieces octets)))
+              (add (coerce #(137 80 78 71 13 10 26 10) '(simple-array (unsigned-byte 8) (*))))
+              (add (png-chunk-octets "IHDR" head))
+              (loop for (type start . end) in kept do (add (png-chunk-octets type (part start end))))
+              (loop for (start . end) in data do (add (png-chunk-octets "IDAT" (part start end))))
+              (add (png-chunk-octets "IEND" #())))
+            (tuatara.io:joined-octets pieces)))))))
 
 (defun apng-inner-pictures (fd head size)
   "The pictures of the animated PNG open as file descriptor (FD), whose first
@@ -481,12 +509,13 @@ file is no larger than *APNG-LARGEST*."
   (when (and (search "acTL" (tuatara.text:octets-latin-1 head)) (<= size *apng-largest*))
     (let ((octets (tuatara.io:read-fd-exactly fd size 0)))
       (when octets
-        (multiple-value-bind (frames hidden) (apng-frames octets)
+        (multiple-value-bind (frames hidden layout) (apng-frames octets)
           (multiple-value-bind (width height) (tuatara.io:octets-picture-size head)
             (cons (make-inner-picture (if hidden
                                           "the picture itself, which programs showing the animation leave out"
                                           "the picture itself, the animation's first frame")
-                                      "its picture data (IDAT)" width height (list :apng-frame :picture))
+                                      "its picture data (IDAT)" width height
+                                      (list :apng-frame (apng-frame-parts layout :picture)))
                   (loop for frame in frames
                         for n from 0
                         unless (getf frame :default)
@@ -503,7 +532,8 @@ file is no larger than *APNG-LARGEST*."
                                              (case dispose (1 "cleared") (2 "the frame before put back")
                                                    (t "left as it is"))
                                              at)
-                                     width height (list :apng-frame n) (list x y)))))))))))
+                                     width height (list :apng-frame (apng-frame-parts layout frame))
+                                     (list x y)))))))))))
 
 ;;; WebP: an animation's frames in ANMF chunks
 
@@ -576,7 +606,8 @@ checked to lie within OCTETS; NIL when there is no meta box."
                  (item (id) (or (gethash id items)
                                 (progn (push id order) (setf (gethash id items) (cons id (list :id id)))))))
           (let ((pitm (box "pitm")))
-            (when pitm (setf primary (int (+ (second pitm) 4) (if (zerop (aref octets (second pitm))) 2 4)))))
+            (when (and pitm (< (second pitm) n))
+              (setf primary (int (+ (second pitm) 4) (if (zerop (aref octets (second pitm))) 2 4)))))
           (let ((iinf (box "iinf")))
             (when (and iinf (< (second iinf) n))
               (let ((at (+ (second iinf) (if (zerop (aref octets (second iinf))) 6 8))))
@@ -623,7 +654,8 @@ checked to lie within OCTETS; NIL when there is no meta box."
                         (when first
                           (let ((entry (item id)))
                             ;; construction method 1: within the idat box; 2 (from other items): not followed
-                            (setf (getf (cdr entry) :at) (case method
+                            (setf (getf (cdr entry) :extents) extents
+                                  (getf (cdr entry) :at) (case method
                                                            (0 (+ base first))
                                                            (1 (and idat (+ (second idat) base first))))
                                   (getf (cdr entry) :length) (and (plusp total) total)
@@ -724,9 +756,10 @@ JPEG is drawn; the others are listed. NIL when it keeps one picture only."
                                                    (t "another picture"))
                                              of)
                                      (place entry) (getf plist :width) (getf plist :height)
-                                     (and (string= (getf plist :kind) "jpeg") (getf plist :at) (getf plist :length)
-                                          (<= (+ (getf plist :at) (getf plist :length)) size)
-                                          (list :octets (getf plist :at) (getf plist :length) :jpeg))))))))))))
+                                     ;; an item of several extents is not one stretch of the file
+                                     (and (string= (getf plist :kind) "jpeg") (eql (getf plist :extents) 1)
+                                          (inner-octets-source (getf plist :at) (getf plist :length) size
+                                                               :jpeg))))))))))))
 
 (defun inner-pictures (fd head kind &key (size (tuatara.io:fd-size fd)))
   "The pictures the file open as file descriptor (FD), whose first octets are
@@ -763,9 +796,8 @@ empty layer) is said not to be drawn."
         (ecase how
           (:frame (decode-image fd kind width height :cancel cancel :enlarge enlarge :frame n))
           (:layer (decode-image fd kind width height :cancel cancel :enlarge enlarge :frame n :layer t))
-          (:apng-frame (let* ((size (tuatara.io:fd-size fd))
-                              (octets (and size (<= size *apng-largest*) (tuatara.io:read-fd-exactly fd size 0)))
-                              (frame (and octets (apng-frame-octets octets n))))
+          (:apng-frame (let ((frame (and n (apng-frame-png n (lambda (start end)
+                                                                (tuatara.io:read-fd-exactly fd (- end start) start))))))
                          (if frame
                              (decode-picture frame :png width height :cancel cancel :enlarge enlarge)
                              (values nil (list (cons ", not drawn: the frame could not be read" :comment))))))
@@ -822,8 +854,10 @@ the first (the one shown), compared with the first, as words, one for each,
 drawn in the sandbox: the first as large as it is, but no larger than
 *INNER-PICTURE-COMPARED-SIZE*, and each other at the size the first was
 drawn, so that two pictures of one size are compared pixel for pixel as the
-file keeps them. At most *INNER-PICTURES-COMPARED* are compared, those past
-them said to be not."
+file keeps them; a layer at the scale the first was drawn at, and only when
+that is no more than four times *INNER-PICTURE-COMPARED-SIZE* each way, its
+size being the file's to claim. At most *INNER-PICTURES-COMPARED* are
+compared, those past them said to be not."
   (let* ((size *inner-picture-compared-size*)
          (shown (inner-picture-image fd kind (first pictures) size size :cancel cancel)))
     (loop for picture in (rest pictures)
@@ -849,7 +883,12 @@ them said to be not."
                                               (max 1 (round (* scale (inner-picture-height picture))))
                                               (tuatara.frontend:image-height shown))))
                              (multiple-value-bind (image notes)
-                                 (inner-picture-image fd kind picture width height :cancel cancel :enlarge t)
+                                 (if (> (max width height) (* 4 size))
+                                     (values nil (list (cons (format nil ", ~d × ~d pixels as drawn here, more than ~
+                                                                          four times ~d (*inner-picture-compared-size*)"
+                                                                     width height size)
+                                                             :comment)))
+                                     (inner-picture-image fd kind picture width height :cancel cancel :enlarge t))
                                (let ((share (and image (images-difference
                                                         shown image
                                                         (and scale (mapcar (lambda (v) (round (* scale v))) region))))))
@@ -868,14 +907,16 @@ them said to be not."
           (and (inner-picture-width picture) (inner-picture-height picture)
                (tuatara.io:size-words (inner-picture-width picture) (inner-picture-height picture)))))
 
-(defun inner-pictures-metadata (path kind &key fd size &allow-other-keys)
+(defun inner-pictures-metadata (path kind &key fd size head &allow-other-keys)
   "A list of the one section \"Pictures inside\" of the note of the file at
-PATH, of KIND, open as file descriptor (FD), of SIZE octets, when it keeps
+PATH, of KIND, open as file descriptor (FD), of SIZE octets, whose first
+octets are HEAD (read here when not given), when it keeps
 more pictures than the one shown: each with what it is, its size, where it
 lies, how it compares with the picture shown, and a link that shows it in
 the image's view (\\`RET' on it); when they could not be read, a section
 saying so. NIL when it keeps one picture only."
-  (let ((head (and (member kind '(:tiff :jpeg :png :webp :heif :avif)) (tuatara.io:read-fd-start fd path size 4096))))
+  (let ((head (and (member kind '(:tiff :jpeg :png :webp :heif :avif))
+                   (or head (tuatara.io:read-fd-start fd path size tuatara.io:+binary-sample+)))))
     (multiple-value-bind (pictures failure) (and head (inner-pictures fd head kind :size size))
       (cond (failure (list (format nil "* Pictures inside~%~@(~a~): the file may be damaged.~%~%" failure)))
             (pictures
@@ -945,11 +986,26 @@ plain, before any compressed part (each \"(NAME) Ln\", at most 50)."
 
 (defun illustrator-layer-names (text &optional (start 0))
   "The names of the layers in TEXT, Illustrator's own file, from START: each
-line \"(NAME) Ln\" names one; at most 50, each once, cut to 200 characters."
-  (let ((names '()))
-    (cl-ppcre:do-register-groups (name) ("\\(([^\\r\\n]{0,200}?)\\) Ln[\\r\\n]" text nil :start start)
-      (pushnew (escape-controls name) names :test #'string=)
-      (when (>= (length names) 50) (return)))
+line \"(NAME) Ln\" names one, NAME at most 200 characters; at most 50, each
+once. Each \") Ln\" is found once and looked back from no more than 201
+characters, and no further than the name before, so the time grows with
+TEXT alone; in a job, asking it to stop ends it."
+  (let ((names '()) (from start) (floor start) (n (length text)))
+    (loop for close = (search ") Ln" text :start2 from)
+          for k from 0
+          while (and close (< (length names) 50))
+          do (when (zerop (mod k 1024)) (tuatara.runtime:job-check-stop))
+             (let* ((after (+ close 4))
+                    (back (max floor (- close 201)))
+                    (line (position-if (lambda (c) (member c '(#\Return #\Newline))) text
+                                       :start back :end close :from-end t))
+                    (open (and (< after n) (member (char text after) '(#\Return #\Newline))
+                               (position #\( text :start (if line (1+ line) back) :end close))))
+               ;; a ") Ln" within a name, not at its line's end, leaves the "(" before it to the next
+               (if open
+                   (progn (pushnew (escape-controls (subseq text (1+ open) close)) names :test #'string=)
+                          (setf from (1+ after) floor from))
+                   (setf from (1+ close)))))
     (nreverse names)))
 
 (defun illustrator-data-fields (octets private where changed)
@@ -966,9 +1022,9 @@ it, how it is compressed, and its layers' names when they could be read
          (data (let ((decoded (loop with total = 0
                                     for (nil . object) in parts
                                     while (< total *illustrator-data-read*)
-                                    for d = (pdf-stream-octets (pdf-indirect-get object :value)
-                                                               (subseq octets (pdf-indirect-get object :stream-start)
-                                                                       (pdf-indirect-get object :stream-end))
+                                    for d = (pdf-stream-octets (pdf-indirect-get object :value) octets
+                                                               :start (pdf-indirect-get object :stream-start)
+                                                               :end (pdf-indirect-get object :stream-end)
                                                                :limit *illustrator-data-read*)
                                     when d collect d and do (incf total (length d)))))
                  ;; the parts one after another, as Illustrator wrote its file

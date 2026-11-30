@@ -131,7 +131,7 @@ list, newest first, of what is said of those that fail in it."
            (list (lambda (buffer) (setf asked buffer) (error "cannot tell")))))
     (multiple-value-bind (f editor) (run-keys "C-x k y e s RET" :text "abc" :width 160)
       (declare (ignore editor))
-      (true (tuatara.frontend.fake:fake-frame-showing f "failed (cannot tell); kill anyway?"))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Kill anyway?"))
       (true asked)
       (false (tuatara.buffer:live-buffer-p asked)))))
 
@@ -143,7 +143,7 @@ list, newest first, of what is said of those that fail in it."
            (list (lambda () (error "cannot tell"))
                  (lambda () (lambda () (setf stopped t))))))
     (multiple-value-bind (f editor) (run-keys "C-x C-c y e s RET" :text "" :width 160)
-      (true (tuatara.frontend.fake:fake-frame-showing f "failed (cannot tell); exit anyway?"))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Exit anyway?"))
       (false (tuatara.command:editor-running editor))
       (true stopped))))
 

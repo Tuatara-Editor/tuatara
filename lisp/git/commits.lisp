@@ -30,23 +30,36 @@
 
 (defun git-merge-message (job top)
   "On JOB's thread: the message git has made ready for a merge, or a
-cherry-pick or revert, stopped half way at TOP, its comments left out; NIL
+cherry-pick or revert, stopped half way at TOP, its comments, the lines
+beginning with git's comment character (GIT-COMMENT-STRING), left out; NIL
 when there is none, or it is no plain file of a message's size."
   (let ((file (concatenate 'string (git-directory job top) "MERGE_MSG")))
     ;; a file of its own, never a link, a pipe or a device, and of a message's size
     (when (eq (tuatara.io:path-kind file :follow nil) :regular)
       (let ((text (tuatara.io:file-text file :limit (* 1024 1024) :too-large (constantly nil) :missing nil)))
         (when text
-          (git-uncommented-lines (string-right-trim '(#\Newline) text)))))))
+          (git-uncommented-lines (string-right-trim '(#\Newline) text) (git-comment-string job top)))))))
+
+(defparameter *git-commit-comments-line* "# Write the message above; this line and those below are left out."
+  "The line a commit's message buffer has after the message, before what it
+says of the commit: it and all after it are left out of the message.")
 
 (defun git-commit-text (message staged doing)
   "The text a commit's message is written in: MESSAGE (empty for a new one),
-then comments saying how it is committed, that DOING it (Committing what is
-staged) is what C-c C-c does, and the files STAGED, each (PATH KIND)."
-  (format nil "~a~%~%# Write the message above; lines beginning with # are left out.~%~
-               # C-c C-c: ~a. C-c C-k gives it up.~%#~%~:[# Nothing staged.~%~;# Staged:~%~:*~{#   ~{~10a ~a~}~%~}~]"
-          message doing
+then *GIT-COMMIT-COMMENTS-LINE* and comments saying how it is committed,
+that DOING it (Committing what is staged) is what C-c C-c does, and the files
+STAGED, each (PATH KIND)."
+  (format nil "~a~%~%~a~%# C-c C-c: ~a. C-c C-k gives it up.~%#~%~
+               ~:[# Nothing staged.~%~;# Staged:~%~:*~{#   ~{~10a ~a~}~%~}~]"
+          message *git-commit-comments-line* doing
           (mapcar (lambda (f) (list (second f) (escape-controls (first f)))) staged)))
+
+(defun git-commit-message (text)
+  "The message TEXT, a commit's message buffer's (GIT-COMMIT-TEXT), holds:
+all before its last *GIT-COMMIT-COMMENTS-LINE*, every other line kept, one
+beginning with # too; all of it when it has none."
+  (let ((at (search (format nil "~%~a" *git-commit-comments-line*) text :from-end t)))
+    (if at (subseq text 0 at) text)))
 
 (defun git-write-commit (top message staged doing arguments)
   "Show a buffer to write the message of a commit of the repository at TOP
@@ -65,13 +78,17 @@ the repository is shown as it is, with the arguments it was begun with."
 ARGUMENTS for git commit. The files staged are read in the background. With
 AMEND the last commit's message is written in the buffer to begin with, else the
 one git made ready for a merge stopped half way. A new commit with nothing
-staged, and nothing in ARGUMENTS that commits without it, is refused."
+staged, and nothing in ARGUMENTS that commits without it, is refused, but
+one concluding a merge, a cherry-pick or a revert stopped half way, which
+git makes all the same."
   (git-ask "Reading what is staged" top
            (lambda (job top)
-             (values (git-staged-files job top) (if amend (git-last-message job top) (git-merge-message job top))))
-           (lambda (staged last)
+             (values (git-staged-files job top) (if amend (git-last-message job top) (git-merge-message job top))
+                     (git-operation (git-directory job top))))
+           (lambda (staged last doing-now)
              (cond ((and amend (null last)) (message "No commit yet to amend"))
                    ((and (not amend) (null staged)
+                         (not (member doing-now '(:merge :cherry-pick :revert)))
                          (notany (lambda (a) (member a '("--all" "--allow-empty") :test #'string=)) arguments))
                     (message "Nothing staged: s stages a file, -a in the commit menu commits every change"))
                    (t (git-write-commit top (or last "") staged doing arguments))))))
@@ -154,19 +171,20 @@ refused), nothing more is done: git would take the message as it was."
         (save-buffer-with-care buffer :then #'done))))
 
 (define-command git-commit-finish ()
-  "Commit with the message of this buffer (lines beginning with # left out),
+  "Commit with the message of this buffer (what it says of the commit below
+the message left out, a line beginning with # in the message kept),
 as git commit does with your settings (a signature among them) and the
 arguments the commit was begun with (--amend for an amended one), and close it.
 In a message git asked the editor for (git commit run in a terminal, Tuatara
 its editor), save it and end the editor git started, so that git goes on."
   (let* ((buffer (current-buffer))
          (top (git-here))
-         (message (git-uncommented-lines (tuatara.buffer:buffer-string buffer))))
+         (message (git-commit-message (tuatara.buffer:buffer-string buffer))))
     (cond ((and (null top) (git-message-file-p buffer)) (git-message-file-done buffer))
           ((null top) (message "Not a commit's message: save it, and git takes it"))
           ((zerop (length (string-trim '(#\Space #\Newline #\Tab) message))) (message "No message: not committed"))
           (t (git-run "Committing" top
-                      (list* "commit" "--cleanup=strip" "-F" "-"
+                      (list* "commit" "--cleanup=whitespace" "-F" "-"
                              (tuatara.buffer:buffer-local buffer 'git-commit-arguments))
                       (lambda (text)
                         (let ((first (subseq text 0 (or (position #\Newline text) (length text)))))

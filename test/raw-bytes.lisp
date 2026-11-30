@@ -133,12 +133,63 @@ every boundary, characters, conversions and the string both ways."
                            (push (subseq octets at) out)
                            (coerce (apply #'concatenate '(vector (unsigned-byte 8)) (nreverse out))
                                    'tuatara.text:octets))))
-          (multiple-value-bind (new positions) (tuatara.text:apply-edits rope (coerce edits 'simple-vector))
+          (multiple-value-bind (new positions applied applied-positions)
+              (tuatara.text:apply-edits rope (coerce edits 'simple-vector))
+            (declare (ignore applied))
             (check-against-reference new expected)
-            ;; undo brings the old octets back
-            (is equalp octets (tuatara.text:rope-octets
-                               (tuatara.text:apply-edits new (tuatara.text:inverse-edits (coerce edits 'simple-vector) positions))))
+            ;; where each edit ends is between characters, a join made by it too
+            (true (every (lambda (p) (tuatara.text:char-boundary-p new p)) positions))
+            (true (every (lambda (p) (tuatara.text:char-boundary-p new p)) applied-positions))
+            ;; undo, through the batch the edits make, brings the old text back, its counts too
+            (multiple-value-bind (made batch) (tuatara.text:edits-batch rope edits)
+              (check-against-reference (tuatara.text:batch-rope-before batch made) octets))
             (setf rope new octets expected)))))))
+
+(define-test (raw-bytes joins-undone-and-made-again)
+  ;; an edit that joins raw bytes into one character: point stays between characters, and undo and
+  ;; redo give back the texts with their counts as a reading of them has them
+  (dolist (case '((#(#xE2 #x58 #x82 #xAC) :delete 1 2)
+                  (#(#x61 #xE2 #x62) :insert 2 #(#x82 #xAC))
+                  (#(#xD1 #x78 #xB0 10) :delete 1 2)))
+    (destructuring-bind (start what at more) case
+      (let* ((octets (coerce start 'tuatara.text:octets))
+             (buffer (tuatara.buffer:make-buffer "*joins*" :text (copy-seq octets)))
+             (old (tuatara.buffer:buffer-version buffer))
+             ;; an anchor of each bias at every place of the text before
+             (anchors (loop for p from 0 to (length octets)
+                            collect (tuatara.text:make-anchor old p :bias :before)
+                            collect (tuatara.text:make-anchor old p :bias :after))))
+        (unwind-protect
+             (progn
+               (setf (tuatara.buffer:buffer-point buffer) at)
+               (if (eq what :delete)
+                   (tuatara.buffer:buffer-delete buffer at more)
+                   (tuatara.buffer:buffer-insert buffer at (coerce more 'tuatara.text:octets)))
+               (let ((made (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer))))
+                 (check-against-reference (tuatara.buffer:buffer-text buffer) made)
+                 (true (tuatara.text:char-boundary-p (tuatara.buffer:buffer-text buffer)
+                                                     (tuatara.buffer:buffer-point buffer))
+                       "point between characters after ~s" case)
+                 (dolist (anchor anchors)
+                   (true (tuatara.text:char-boundary-p
+                          (tuatara.buffer:buffer-text buffer)
+                          (tuatara.text:anchor-position anchor (tuatara.buffer:buffer-version buffer)))
+                         "an anchor between characters after ~s" case))
+                 (tuatara.buffer:buffer-undo buffer)
+                 (check-against-reference (tuatara.buffer:buffer-text buffer) octets)
+                 (finish (tuatara.buffer:buffer-redo buffer) "redo of ~s" case)
+                 (check-against-reference (tuatara.buffer:buffer-text buffer) made)
+                 (finish (tuatara.buffer:buffer-insert buffer (tuatara.buffer:buffer-point buffer) "z")
+                         "typing after ~s" case)))
+          (tuatara.buffer:kill-buffer buffer))))))
+
+(define-test (raw-bytes inserts-meeting-across-an-empty-one)
+  ;; an insert of nothing between two that meet does not part them: their octets one character
+  (let ((edits (vector (tuatara.text:make-edit 0 0 (coerce #(#x61 #xE2 #x80) 'tuatara.text:octets))
+                       (tuatara.text:make-edit 0 0 (tuatara.text:make-octets 0))
+                       (tuatara.text:make-edit 0 0 (coerce #(#x80) 'tuatara.text:octets)))))
+    (check-against-reference (tuatara.text:apply-edits (tuatara.text:make-rope "") edits)
+                             (coerce #(#x61 #xE2 #x80 #x80) 'tuatara.text:octets))))
 
 (define-test (raw-bytes inserts-meeting-across-a-deletion)
   ;; two inserts with a deletion of all between them meet: their octets one character
@@ -173,6 +224,25 @@ every boundary, characters, conversions and the string both ways."
          (middle (tuatara.text:octets->rope (coerce #(#x82 #xAC #x62) 'tuatara.text:octets)))
          (spliced (tuatara.text:splice-rope left 2 2 middle)))
     (check-against-reference spliced (coerce #(#x61 #xE2 #x82 #xAC #x62) 'tuatara.text:octets))))
+
+(define-test (raw-bytes sealed-inserts-cost-the-same)
+  ;; a batch putting in octets that join nothing costs as much on a text holding a raw byte as on one
+  ;; holding none: it is not grouped and widened edit by edit
+  (flet ((per-edit (raw)
+           (let ((octets (make-array 400000 :element-type '(unsigned-byte 8) :initial-element 97)))
+             (loop for i from 79 below (length octets) by 80 do (setf (aref octets i) 10))
+             (when raw (setf (aref octets 399990) #xFF))
+             (let* ((rope (tuatara.text:octets->rope (coerce octets 'tuatara.text:octets)))
+                    (insert (tuatara.text:string-octets "x"))
+                    (edits (coerce (loop for i below 5000 collect (tuatara.text:make-edit (* i 40) (* i 40) insert))
+                                   'simple-vector)))
+               (tuatara.text:apply-edits rope edits)
+               (loop repeat 3
+                     minimize (let ((before (tuatara.bench::bytes-consed)))
+                                (tuatara.text:apply-edits rope edits)
+                                (floor (- (tuatara.bench::bytes-consed) before) 5000)))))))
+    (let ((plain (per-edit nil)) (raw (per-edit t)))
+      (true (< raw (+ 16 (* 1.3 plain))) "~d octets an edit with a raw byte, ~d without" raw plain))))
 
 (define-test (raw-bytes mapped-files)
   ;; a mapped file of random octets, indexed in parallel pieces, agrees too

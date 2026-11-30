@@ -8,10 +8,9 @@ characters an editor has drawn in a grid of rows and columns, as an xterm would
 show them, so that the harness can tell when the text it waits for is on the
 screen. Colours, bold and reverse video are kept only when asked for
 (tools/benchmark/film.py draws them); otherwise they are read and dropped. It
-answers the
-questions editors ask a terminal when they start (its kind, its version, where
-the cursor is), the same answers for every editor, so that none of them waits
-for a reply that never comes.
+answers the questions editors ask a terminal when they start (its kind, its
+version, where the cursor is), the same answers for every editor, so that none
+of them waits for a reply that never comes.
 """
 
 import codecs

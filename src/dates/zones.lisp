@@ -285,28 +285,51 @@ none is remembered as none among the few lately asked (*ZONE-MISSES*)."
                      (setf (gethash name *zone-misses*) t)))
           zone))))
 
+(defun tz-setting ()
+  "TZ as the C library reads it, its one leading colon taken away: a zone's
+name (Europe/Stockholm), a path to a zoneinfo file (/usr/share/zoneinfo/UTC)
+or a rule (EST5EDT,M3.2.0,M11.1.0); \"UTC\" when it is set and empty, the
+colon aside, as the C library then keeps the clock in UTC; NIL when TZ is
+not set, the system's clock then kept as /etc/localtime says."
+  (let* ((tz (tuatara.runtime:own-variable "TZ"))
+         (tz (if (and tz (plusp (length tz)) (char= (char tz 0) #\:)) (subseq tz 1) tz)))
+    (and tz (if (zerop (length tz)) "UTC" tz))))
+
+(defun zoneinfo-path-name (path)
+  "The name of the zone whose zoneinfo file is at PATH, the part after
+zoneinfo/ (and after posix/ in it), links followed to their end (a toolbox's
+lead through /run/host); NIL when PATH is not in a zoneinfo directory or that
+names no zone."
+  (let* ((path (handler-case (namestring (truename path)) (file-error () nil)))
+         (at (and path (search "zoneinfo/" path)))
+         (name (and at (subseq path (+ at 9))))
+         (name (if (and name (eql 0 (search "posix/" name))) (subseq name 6) name)))
+    (and name (time-zone-name-p name) (time-zone-named name) name)))
+
 (defun system-time-zone-name ()
-  "The name of the time zone the system keeps its clock in: TZ when it names
-a zone of the zoneinfo, else the zone /etc/localtime leads to; NIL when
-neither names one."
-  (let ((tz (tuatara.runtime:own-variable "TZ")))
-    (or (and tz (let ((name (string-left-trim ":" tz))) (and (time-zone-named name) name)))
-        ;; the link followed to its end: a toolbox's leads through /run/host
-        (let* ((path (handler-case (namestring (truename "/etc/localtime")) (file-error () nil)))
-               (at (and path (search "zoneinfo/" path)))
-               (name (and at (subseq path (+ at 9))))
-               (name (if (and name (eql 0 (search "posix/" name))) (subseq name 6) name)))
-          (and name (time-zone-name-p name) (time-zone-named name) name)))))
+  "The name of the time zone the system keeps its clock in: when TZ is set,
+the zone it names, by name or by a path into the zoneinfo (NIL for a rule);
+else the zone /etc/localtime leads to; NIL when none names one."
+  (let ((tz (tz-setting)))
+    (cond ((null tz) (zoneinfo-path-name "/etc/localtime"))
+          ((char= (char tz 0) #\/) (zoneinfo-path-name tz))
+          ((time-zone-named tz) tz))))
 
 (defun system-time-zone ()
-  "The time zone the system keeps its clock in: by name (SYSTEM-TIME-ZONE-NAME),
-else as /etc/localtime holds it, else TZ read as a rule, else as far as the
-clock's offset now tells it."
-  (or (let ((name (system-time-zone-name))) (and name (time-zone-named name)))
-      (let ((octets (zoneinfo-file-octets "/etc/localtime"))) (and octets (read-zoneinfo octets nil)))
-      (let* ((tz (tuatara.runtime:own-variable "TZ")) (rule (and tz (read-zone-rule tz))))
-        (and rule (%make-time-zone nil #() #() (zone-rule-standard-offset rule) rule)))
-      (fixed-time-zone (local-offset (get-universal-time)))))
+  "The time zone the system keeps its clock in, as the C library takes it, so
+that times worked out with it agree with the editor's own: by name
+\(SYSTEM-TIME-ZONE-NAME); else, with TZ set, the zoneinfo file its path
+names or its rule; with TZ not set, as /etc/localtime holds it; else as far
+as the clock's offset now tells it."
+  (let ((tz (tz-setting)))
+    (or (let ((name (system-time-zone-name))) (and name (time-zone-named name)))
+        (if tz
+            (if (char= (char tz 0) #\/)
+                (let ((octets (zoneinfo-file-octets tz))) (and octets (read-zoneinfo octets nil)))
+                (let ((rule (read-zone-rule tz)))
+                  (and rule (%make-time-zone nil #() #() (zone-rule-standard-offset rule) rule))))
+            (let ((octets (zoneinfo-file-octets "/etc/localtime"))) (and octets (read-zoneinfo octets nil))))
+        (fixed-time-zone (local-offset (get-universal-time))))))
 
 (setf (documentation 'make-zone-rule 'function) "A ZONE-RULE of STANDARD-NAME and STANDARD-OFFSET,
 and when it has summer time, DAYLIGHT-NAME, DAYLIGHT-OFFSET and the days and

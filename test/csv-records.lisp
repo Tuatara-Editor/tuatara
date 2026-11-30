@@ -247,3 +247,18 @@ newline outside double quotes, or the end."
       (is eq (first first) (first (tuatara.defaults::mode-syntax-highlights mode buffer rows)))
       (tuatara.buffer:buffer-insert buffer 0 "z")
       (isnt eq (first first) (first (tuatara.defaults::mode-syntax-highlights mode buffer rows))))))
+
+(define-test (csv-records colours-kept-for-every-window)
+  ;; the colours of each set of rows asked for are kept, as many as two windows on the buffer with their header
+  ;; lines ask for in turn: a frame with nothing changed reads none of them again
+  (multiple-value-bind (f editor) (run-keys "M-x c s v - m o d e RET" :text (format nil "a,b~%c,d~%e,f~%g,h~%"))
+    (declare (ignore f))
+    (let* ((window (tuatara.command:editor-window editor))
+           (buffer (tuatara.display:window-buffer window))
+           (rows (tuatara.display:window-rows window))
+           (mode (tuatara.modes:buffer-major-mode buffer))
+           (sets (loop for i below 4 collect (subseq rows i (1+ i))))
+           (first (mapcar (lambda (set) (first (tuatara.defaults::mode-syntax-highlights mode buffer set))) sets)))
+      (true (every #'identity first))
+      (true (every #'eq first (mapcar (lambda (set) (first (tuatara.defaults::mode-syntax-highlights mode buffer set)))
+                                      sets))))))

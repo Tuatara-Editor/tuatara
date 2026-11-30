@@ -31,8 +31,8 @@ passed over (STATE-LINE-FIELDS)."
         (declare (ignore later))
         (let ((name (unescape-path name)) (path (unescape-path path)))
           (and (plusp (length name)) (plusp (length path))
-               (list name path (parse-integer offset) (unescape-path context)
-                     (category-list (unescape-path categories)) (string= safe "safe"))))))))
+               (bookmark-record name path (parse-integer offset) (unescape-path context)
+                                (category-list (unescape-path categories)) (string= safe "safe"))))))))
 
 (defun category-list (text)
   "The categories TEXT names apart by commas, each once, blanks around them
@@ -44,30 +44,27 @@ taken away."
 spaces around it taken off."
   (string-trim " " (substitute #\Space #\Tab text)))
 
+(define-record (bookmark (:type list) (:constructor bookmark-record (name path offset context categories safe))
+                         (:copier nil))
+  "A bookmark as the bookmarks file holds it (PARSE-BOOKMARK-LINE): (NAME PATH
+OFFSET CONTEXT CATEGORIES SAFE)."
+  (name nil :documentation "The name BOOKMARK is known by.")
+  (path nil :documentation "The path of the file or directory BOOKMARK keeps a place in.")
+  (offset 0 :documentation "The octet of the place BOOKMARK keeps.")
+  (context "" :documentation "The text after the place BOOKMARK keeps, by which it is found again.")
+  (categories '() :documentation "The categories BOOKMARK is in, a list of names; none for one in no category.")
+  (safe nil :documentation "True when BOOKMARK's file or directory was opened safely."))
+
 (defun make-bookmark (name place categories)
   "A bookmark called NAME keeping PLACE, a FILE-PLACE, in CATEGORIES, a list
-of names: (NAME PATH OFFSET CONTEXT CATEGORIES SAFE), as the bookmarks file
-holds it (PARSE-BOOKMARK-LINE)."
-  (list name (file-place-path place) (file-place-offset place) (file-place-context place) categories
-        (file-place-safe place)))
-
-(defun bookmark-name (bookmark)
-  "The name BOOKMARK is known by."
-  (first bookmark))
-
-(defun bookmark-path (bookmark)
-  "The path of the file or directory BOOKMARK keeps a place in."
-  (second bookmark))
+of names (BOOKMARK-RECORD)."
+  (bookmark-record name (file-place-path place) (file-place-offset place) (file-place-context place) categories
+                   (file-place-safe place)))
 
 (defun bookmark-place (bookmark)
   "The place BOOKMARK keeps, a FILE-PLACE."
-  (destructuring-bind (name path offset context &optional categories safe) bookmark
-    (declare (ignore name categories))
-    (make-file-place path offset context safe)))
-
-(defun bookmark-categories (bookmark)
-  "The categories BOOKMARK is in, a list of names; none for one in no category."
-  (fifth bookmark))
+  (make-file-place (bookmark-path bookmark) (bookmark-offset bookmark) (bookmark-context bookmark)
+                   (bookmark-safe bookmark)))
 
 (defun bookmark-line (bookmark)
   "The line of the bookmarks file for BOOKMARK (MAKE-BOOKMARK): the categories
@@ -134,7 +131,7 @@ none are chosen."
           (if (zerop (length name))
               (message "No name: no bookmark set")
               (let* ((old (find-bookmark name))
-                     (had (bookmark-categories old))
+                     (had (and old (bookmark-categories old)))
                      (categories (or (and *bookmark-set-asks-categories*
                                           (read-bookmark-categories (format nil "Categories of ~a: " name)))
                                      had))

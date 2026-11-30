@@ -42,19 +42,6 @@ does not have its change replaced. A file deleted since is written again."
     (when (and now (not (and existing (same-content-p existing now))))
       (error 'file-changed-on-disk :path target))))
 
-(defun resolve-links (path)
-  "PATH with symbolic links followed to the file they name, even one not there
-yet, so that saving writes that file and the link stays a link."
-  (let ((path (expand-path path)))
-    (loop repeat 40
-          do (let ((stamp (path-stamp path :follow nil :failure nil)))
-               (unless (and stamp (eq (stamp-kind stamp) :symlink))
-                 (return))
-               (let ((target (or (symlink-target path) (return))))
-                 ;; a link's target is taken literally: a ~ there is a directory's name
-                 (setf path (expand-path target :directory (parent-path path) :tilde nil)))))
-    path))
-
 (defun directory-class (directory)
   "FILE-SYSTEM-CLASS of the file system holding DIRECTORY."
   (file-system-class (path-file-system directory)))
@@ -126,6 +113,37 @@ systems that cannot are let be."
       (unless (member (sb-posix:syscall-errno e) (list sb-posix:einval sb-posix:erofs sb-posix:enosys))
         (fail "flush" path (sb-posix:syscall-errno e))))))
 
+(defun take-over-file (fd target existing nofollow)
+  "Give the new file open as file descriptor (FD), to be saved as TARGET, the
+owner, group, permissions and extended attributes of TARGET as EXISTING
+describes it, where they can be given; with NOFOLLOW, never read through a
+symbolic link at TARGET. A file whose owner or group cannot be given signals
+FILE-SYSTEM-ERROR: someone else's file is never taken over without a word."
+  ;; the owner first: changing it may clear set-id bits the mode then restores
+  (handler-case (sb-posix:fchown fd (stamp-uid existing) (stamp-gid existing))
+    (sb-posix:syscall-error () nil))
+  (let ((now (fd-stamp fd target)))
+    (unless (and (= (stamp-uid now) (stamp-uid existing)) (= (stamp-gid now) (stamp-gid existing)))
+      (error 'file-system-error
+             :operation "save" :path target
+             :reason (format nil "it belongs to user ~d and group ~d, and the file of its own it would be ~
+                                  saved as could not be given to them"
+                             (stamp-uid existing) (stamp-gid existing)))))
+  (handler-case (sb-posix:fchmod fd (logand (stamp-mode existing) #o7777)) (sb-posix:syscall-error () nil))
+  (let ((source (tuatara.runtime:ignoring-errors-reported ("opening ~a to copy its extended attributes" target)
+                  (open-examined +at-fdcwd+ (tuatara.text:string-octets (native target))
+                                 (logior sb-posix:o-rdonly sb-posix:o-nonblock (if nofollow +o-nofollow+ 0))
+                                 target))))
+    (when source
+      (unwind-protect (copy-xattrs source fd) (sb-posix:close source)))))
+
+(defun close-written-fd (fd path)
+  "Close the file open as file descriptor (FD), written as PATH. A failure (a
+write the disk refused, which some file systems tell only now) signals
+FILE-SYSTEM-ERROR; FD is let go either way, never to be closed again."
+  (handler-case (sb-posix:close fd)
+    (sb-posix:syscall-error (e) (fail "close" path (sb-posix:syscall-errno e)))))
+
 (defun write-by-rename (rope target existing &key cancel progress nofollow mode)
   "Save ROPE as TARGET by writing a new file beside it and renaming it over
 TARGET, so that the file is whole, the old text or the new, at any moment;
@@ -147,65 +165,53 @@ refuses the rename or the naming, for the caller to write in place."
                                           (open-new-entry dirfd (native-file-name temp) made-mode)
                                         (or fd (fail "create a file in" directory errno))))
                                     "save in")))
-    (flet ((abandon ()
-             (when fd
-               (tuatara.runtime:close-fd-quietly fd "the new file for ~a" target)
-               (setf fd nil))
-             (when temp (tuatara.runtime:ignoring-errors-reported ("taking away ~a" temp) (sb-posix:unlink temp)))))
-      (handler-bind ((error (lambda (e) (declare (ignore e)) (abandon))))
-        (unless (write-rope fd rope :path target :cancel cancel :progress progress)
-          (abandon)
-          (return-from write-by-rename :stopped))
-        (flush-fd fd target)
-        (when progress (funcall progress (tuatara.text:rope-octet-length rope) (tuatara.text:rope-octet-length rope)))
-        (when existing
-          ;; the owner first: changing it may clear set-id bits the mode then restores
-          (handler-case (sb-posix:fchown fd (stamp-uid existing) (stamp-gid existing)) (sb-posix:syscall-error () nil))
-          ;; never yours in its place without a word: someone else's file is not taken over
-          (let ((now (fd-stamp fd target)))
-            (unless (and (= (stamp-uid now) (stamp-uid existing)) (= (stamp-gid now) (stamp-gid existing)))
-              (error 'file-system-error :operation "save" :path target
-                                        :reason (format nil "it belongs to user ~d and group ~d, and the file of its ~
-                                                             own it would be saved as could not be given to them"
-                                                        (stamp-uid existing) (stamp-gid existing)))))
-          (handler-case (sb-posix:fchmod fd (logand (stamp-mode existing) #o7777)) (sb-posix:syscall-error () nil))
-          (let ((source (tuatara.runtime:ignoring-errors-reported ("opening ~a to copy its extended attributes" target)
-                          (open-examined +at-fdcwd+ (tuatara.text:string-octets (native target))
-                                         (logior sb-posix:o-rdonly sb-posix:o-nonblock (if nofollow +o-nofollow+ 0))
-                                         target))))
-            (when source
-              (unwind-protect (copy-xattrs source fd) (sb-posix:close source)))))
-        (when mode
-          (sb-posix:fchmod fd (funcall mode (logand (stamp-mode (fd-stamp fd target)) #o7777))))
-        (unless temp
-          (setf temp (name-unnamed-file fd directory "save"))
-          (unless temp
-            (abandon)
-            (return-from write-by-rename :refused)))
-        (sb-posix:close fd)
-        (setf fd nil)
-        (when nofollow
-          (let ((now (path-stamp target :follow nil)))
-            (when (and now (not (eq (stamp-kind now) :regular)))
-              (error 'file-system-error :operation "save to" :path target
-                                        :reason (format nil "it is ~a now" (kind-words (stamp-kind now)))))))
-        (check-unchanged target existing)
-        ;; renamed within the directory held open, looked at again where it really is
-        (call-with-parent
-         target
-         (lambda (dirfd own)
-           (with-octets-sap (old (terminated-octets (tuatara.text:string-octets (native-file-name temp))))
-             (with-octets-sap (new (terminated-octets own))
-               (multiple-value-bind (result errno) (rename-entry dirfd old dirfd new 0)
-                 (unless (zerop result)
-                   (if (member errno
-                               (list sb-posix:exdev sb-posix:eperm sb-posix:eacces sb-posix:ebusy sb-posix:eopnotsupp
-                                           sb-posix:etxtbsy))
-                       (progn (abandon) (return-from write-by-rename :refused))
-                       (fail "rename a new copy over" target errno)))))))
-         :writing "save")
-        (sync-directory directory)
-        :done))))
+    (let ((renamed nil))
+      ;; the new file let go of however this ends short of the rename, even by no error
+      (unwind-protect
+           (progn
+             (unless (write-rope fd rope :path target :cancel cancel :progress progress)
+               (return-from write-by-rename :stopped))
+             (flush-fd fd target)
+             (when progress
+               (funcall progress (tuatara.text:rope-octet-length rope) (tuatara.text:rope-octet-length rope)))
+             (when existing
+               (take-over-file fd target existing nofollow))
+             (when mode
+               (sb-posix:fchmod fd (funcall mode (logand (stamp-mode (fd-stamp fd target)) #o7777))))
+             (unless temp
+               (setf temp (name-unnamed-file fd directory "save"))
+               (unless temp
+                 (return-from write-by-rename :refused)))
+             ;; FD is gone once close is asked, whatever it says: never closed again
+             (close-written-fd (shiftf fd nil) target)
+             (when nofollow
+               (let ((now (path-stamp target :follow nil)))
+                 (when (and now (not (eq (stamp-kind now) :regular)))
+                   (error 'file-system-error :operation "save to" :path target
+                                             :reason (format nil "it is ~a now" (kind-words (stamp-kind now)))))))
+             (check-unchanged target existing)
+             ;; renamed within the directory held open, looked at again where it really is
+             (call-with-parent
+              target
+              (lambda (dirfd own)
+                (with-octets-sap (old (terminated-octets (tuatara.text:string-octets (native-file-name temp))))
+                  (with-octets-sap (new (terminated-octets own))
+                    (multiple-value-bind (result errno) (rename-entry dirfd old dirfd new 0)
+                      (unless (zerop result)
+                        (if (member errno (list sb-posix:exdev sb-posix:eperm sb-posix:eacces sb-posix:ebusy
+                                                sb-posix:eopnotsupp sb-posix:etxtbsy))
+                            (return-from write-by-rename :refused)
+                            (fail "rename a new copy over" target errno)))))))
+              :writing "save")
+             (setf renamed t)
+             (sync-directory directory)
+             :done)
+        (unless renamed
+          (when fd
+            (tuatara.runtime:close-fd-quietly fd "the new file for ~a" target)
+            (setf fd nil))
+          (when temp
+            (tuatara.runtime:ignoring-errors-reported ("taking away ~a" temp) (sb-posix:unlink temp))))))))
 
 (defun backup-copy (target existing &key cancel nofollow)
   "Copy TARGET, described by EXISTING, to a backup beside it (or in the cache

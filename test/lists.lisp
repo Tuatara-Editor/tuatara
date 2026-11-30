@@ -476,6 +476,42 @@ struct S {
     (let ((few (filled 10)) (many (filled 20)))
       (true (< (/ (- many few) 10) 300) "~d lines read for 10 paragraphs, ~d for 20" few many))))
 
+(define-test (lists fill-region-in-one-edit)
+  ;; every paragraph filled in one edit of the text, undone at once, point by the same word
+  (let* ((text (format nil "alpha beta gamma delta~%~%epsilon zeta eta theta~%"))
+         (filled (format nil "alpha beta~%gamma delta~%~%epsilon zeta~%eta theta~%"))
+         (edits 0))
+    (sb-int:encapsulate 'tuatara.buffer:buffer-edit 'counted
+                        (lambda (function buffer &rest arguments)
+                          (when (string= "*scratch*" (tuatara.buffer:buffer-name buffer)) (incf edits))
+                          (apply function buffer arguments)))
+    (unwind-protect
+         (multiple-value-bind (f editor)
+             (session-in nil text "C-u 1 2 M-x f i l l - r e g i o n RET" :point (search "eta theta" text) :mark 0)
+           (declare (ignore f))
+           (is string= filled (session-text editor))
+           (is = 1 edits)
+           (true (<= (1- (search "eta theta" filled)) (session-point editor) (search "eta theta" filled))
+                 "point ~d" (session-point editor)))
+      (sb-int:unencapsulate 'tuatara.buffer:buffer-edit 'counted))))
+
+(define-test (lists fill-region-limited)
+  ;; past what is filled in a third of a second on the editor's thread, a selection is refused, unchanged
+  (let ((tuatara.defaults::*fill-region-limit* 10)
+        (text (format nil "alpha beta gamma delta epsilon~%")))
+    (multiple-value-bind (f editor) (session-in nil text "C-u 1 2 M-x f i l l - r e g i o n RET" :mark (length text)
+                                                                                                  :width 100)
+      (true (tuatara.frontend.fake:fake-frame-showing f "Filling works on at most 10 B"))
+      (is string= text (session-text editor)))))
+
+(define-test (lists fill-refused-before-asking)
+  ;; in a read-only buffer the column is not asked for: the refusal comes first
+  (let ((tuatara-user:*fill-ask-column* t))
+    (dolist (keys '("C-x C-q M-x f i l l - p a r a g r a p h RET" "C-x C-q C-x h M-x f i l l - r e g i o n RET"))
+      (let ((f (session-in nil (format nil "alpha beta gamma~%") keys :width 100)))
+        (true (tuatara.frontend.fake:fake-frame-showing f "read-only") "~a" keys)
+        (false (tuatara.frontend.fake:fake-frame-showing f "Fill column (default") "~a" keys)))))
+
 (define-test (lists paragraph-bounds-edges)
   (flet ((bounds (mode text at &optional (how 'tuatara.defaults::paragraph-bounds))
            (let ((b (tuatara.buffer:make-buffer "*paragraph bounds*" :text text)))
@@ -644,6 +680,68 @@ struct S {
     (is string= (format nil "\\begin{figure}~%\\begin{verbatim}~%\\begin{foo}~%\\end{verbatim}")
         (closed (format nil "\\begin{figure}~%\\begin{verbatim}~%\\begin{foo}~%")))))
 
+(define-test (lists nothing-marked-for-deletion-in-plural)
+  ;; with nothing marked for deletion the noun is put in the plural by the same rule as the questions
+  (with-test-buffer (b "*nothing marked*")
+    (with-messages-said (said)
+      (tuatara.defaults::act-on-list b (lambda (list keys) (declare (ignore list keys))) "entry" :deletion t)
+      (true (search "No entries marked for deletion" (said)) "~a" (said))))
+  (is equal '("entries" "buffers" "matches" "boxes" "days" "addresses")
+      (mapcar #'tuatara.defaults::plural-noun '("entry" "buffer" "match" "box" "day" "address"))))
+
+(define-test (lists latex-verbatim-over-a-stretch-edge)
+  ;; a verbatim environment whose \begin is in an earlier stretch of the scan back than its \end: the
+  ;; \begin{itemize} shown in its text is not counted, and the environment open is the document
+  (let* ((filler (with-output-to-string (s)
+                   (dotimes (i 2500) (format s "plain text of a listing, line ~5d padding~%" i))))
+         (text (format nil "\\begin{document}~%\\begin{verbatim}~%~a\\begin{itemize}~%some text~%\\end{verbatim}~%"
+                       filler)))
+    (with-test-buffer (b "*latex-stretch*" :text text)
+      (is equal '("document" 0)
+          (multiple-value-list (tuatara.defaults::latex-open-environment b (tuatara.buffer:buffer-size b)))))
+    ;; point inside the verbatim text: that is the one open
+    (with-test-buffer (b "*latex-stretch*" :text (subseq text 0 (search "some text" text)))
+      (is equal '("verbatim" 17)
+          (multiple-value-list (tuatara.defaults::latex-open-environment b (tuatara.buffer:buffer-size b)))))))
+
+(define-test (lists latex-verbatim-found-once)
+  ;; where verbatim text lies is read once and kept: C-c ] after megabytes of plain text costs the distance to
+  ;; the answer, and lines of \begin{verbatim} in a row are read once, not once a line
+  (let ((filler (with-output-to-string (s)
+                  (dotimes (i 200000) (format s "plain text of a document, line ~6d padding~%" i)))))
+    (with-test-buffer (b "*latex-long*" :text (format nil "\\begin{document}~%~a\\begin{itemize}~%~%" filler))
+      (let ((size (tuatara.buffer:buffer-size b)))
+        (is equal (list "itemize" (- size 17)) (multiple-value-list (tuatara.defaults::latex-open-environment b size)))
+        (let ((before (sb-ext:get-bytes-consed)))
+          (tuatara.buffer:buffer-insert b size "x")
+          (dotimes (i 5)
+            (tuatara.defaults::latex-open-environment b (tuatara.buffer:buffer-size b)))
+          (true (< (- (sb-ext:get-bytes-consed) before) (* 4 1024 1024)))))))
+  (with-test-buffer (b "*latex-verbatims*"
+                       :text (with-output-to-string (s) (dotimes (i 8000) (format s "\\begin{verbatim}~%"))))
+    (let ((start (get-internal-real-time)))
+      (is equal '("verbatim" 0)
+          (multiple-value-list (tuatara.defaults::latex-open-environment b (tuatara.buffer:buffer-size b))))
+      (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 1)))))
+
+(define-test (lists latex-verbatim-kept-across-changes)
+  ;; the verbatim text kept follows the changes made before point: a \begin{verbatim} put in, then taken out
+  (let ((text (format nil "\\begin{document}~%line~%\\begin{itemize}~%")))
+    (with-test-buffer (b "*latex-changes*" :text text)
+      (flet ((open-one () (multiple-value-list
+                           (tuatara.defaults::latex-open-environment b (tuatara.buffer:buffer-size b)))))
+        (is equal '("itemize" 22) (open-one))
+        (tuatara.buffer:buffer-insert b 17 (format nil "\\begin{verbatim}~%"))
+        (is equal '("verbatim" 17) (open-one))
+        (tuatara.buffer:buffer-insert b (tuatara.buffer:buffer-size b) (format nil "\\end{verbatim}~%"))
+        (is equal '("document" 0) (open-one))
+        (tuatara.buffer:buffer-delete b (- (tuatara.buffer:buffer-size b) 15) (tuatara.buffer:buffer-size b))
+        (tuatara.buffer:buffer-delete b 17 34)
+        (is equal '("itemize" 22) (open-one))
+        ;; a comment hides a \begin{verbatim}; \\ before one does not
+        (tuatara.buffer:buffer-insert b 17 (format nil "% \\begin{verbatim}~%\\\\\\begin{verbatim}~%"))
+        (is equal '("verbatim" 38) (open-one))))))
+
 (define-test (lists lisp-indent-loop-is-the-name-loop)
   ;; only a form named loop, with or without its package, is indented as a loop; one that begins with the
   ;; letters is an ordinary call
@@ -655,6 +753,19 @@ struct S {
     (is string= (format nil "(loop for x in y~%      collect x)") (indented (format nil "(loop for x in y~%collect x)")))
     (is string= (format nil "(cl:loop for x in y~%      collect x)")
         (indented (format nil "(cl:loop for x in y~%collect x)")))))
+
+(define-test (lists lisp-indent-loop-looked-at-within-reach)
+  ;; whether a loop is an extended one is looked for after the line no further than the reach: past it the loop
+  ;; is taken as extended, as one with nothing after the line is
+  (flet ((indented (text)
+           (let ((tuatara.defaults::*lisp-indent-reach* 2000))
+             (subseq (session-text (nth-value 1 (session-in :lisp-mode text
+                                                            "M-x i n d e n t - f o r - t a b - c o m m a n d RET"
+                                                            :point (1+ (position #\Newline text)))))
+                     0 20)))
+         (comments (end)
+           (format nil "(loop~%;; a~%~{~a~}~a" (make-list 400 :initial-element (format nil ";; a comment line~%")) end)))
+    (is string= (indented (comments ")")) (indented (comments "(f))")))))
 
 (define-test (lists comment-column-one-setting)
   ;; one setting places a comment at the end of a line of code and a Lisp line of a comment

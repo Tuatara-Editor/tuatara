@@ -81,23 +81,19 @@ vowels and finals of a Hangul syllable written as jamo.")
 is drawn in. They are shown as a stand-in of one column of their own, so that
 none can make a file name, buffer name or message read in another order.")
 
-(defparameter *escaped-invisibles* '((#x200B . #x200B) (#x2060 . #x2064) (#xFEFF . #xFEFF))
-  "Code point ranges of the invisible characters, besides those changing the
-direction text is drawn in, that ESCAPE-CONTROLS writes as their code: the
-zero-width space, the word joiner and its kin and the byte-order mark, which
-take no part in drawing any language's text.")
-
 (defparameter *invisible-characters*
   '((#x00AD . #x00AD) (#x061C . #x061C) (#x115F . #x1160) (#x17B4 . #x17B5) (#x180E . #x180E)
-    (#x200B . #x200F) (#x202A . #x202E) (#x2060 . #x2064) (#x2066 . #x206F) (#xFEFF . #xFEFF)
-    (#xFFF9 . #xFFFB) (#x1D173 . #x1D17A) (#xE0001 . #xE0001) (#xE0020 . #xE007F))
+    (#x200B . #x200F) (#x202A . #x202E) (#x2060 . #x2064) (#x2066 . #x206F) (#x2800 . #x2800) (#x3164 . #x3164)
+    (#xFEFF . #xFEFF) (#xFFA0 . #xFFA0) (#xFFF9 . #xFFFB) (#x1D173 . #x1D17A) (#xE0001 . #xE0001)
+    (#xE0020 . #xE007F))
   "Code point ranges of the characters that draw nothing of their own and
 join no letter: the soft hyphen, the byte-order mark, the zero-width spaces
 and joiners, the word joiner, the marks and controls that set the direction
-text is drawn in, the fillers, the annotation and musical format controls and
-the tags. While a buffer is set to show them, each is shown in its text as
-its code, <FEFF> for the byte-order mark, so that none can hide, or make two
-names that differ look alike.")
+text is drawn in, the fillers (the Hangul ones and the empty braille
+pattern), the annotation and musical format controls and the tags. While a
+buffer is set to show them, each is shown in its text as its code, <FEFF>
+for the byte-order mark, so that none can hide, or make two names that
+differ look alike.")
 
 (defun in-ranges-p (code ranges)
   "True when CODE falls in one of RANGES, a list of (LOW . HIGH) conses."
@@ -107,32 +103,76 @@ names that differ look alike.")
   "Number of columns CHAR occupies in the grid: 0 for combining marks, 2 for wide
 characters, 2 for control characters shown as ^X, 4 for a raw byte shown as
 \\xNN, 1 otherwise. With INVISIBLE, a character that draws nothing
-\(`*invisible-characters*') takes the columns of its code, as <FEFF> does.
+\(*INVISIBLE-CHARACTERS*) takes the columns of its code, as <FEFF> does.
 Tabs are handled by the layout engine, not here."
   (code-columns (char-code char) invisible))
 
 (defun invisible-code-p (code)
   "True when the character of CODE draws nothing of its own and joins no
-letter (`*invisible-characters*')."
+letter (*INVISIBLE-CHARACTERS*)."
   (and (>= code #xAD) (in-ranges-p code *invisible-characters*)))
 
+(defun line-separator-code-p (code)
+  "True when CODE is the line separator U+2028 or the paragraph separator
+U+2029, which end a line where they are drawn: they are shown as their code
+everywhere, <2028>, as a control character is."
+  (<= #x2028 code #x2029))
+
 (defun hiding-code-p (code)
-  "True when the character of CODE is one of the invisible characters that
-could hide or reorder what a name from elsewhere says: one that changes the
-direction text is drawn in (`*direction-controls*') or one of
-`*escaped-invisibles*'. A name shows it as its code (ESCAPE-CONTROLS), and a
-paste or message from another machine leaves it out."
-  (and (>= code #x61C) (or (in-ranges-p code *direction-controls*) (in-ranges-p code *escaped-invisibles*))))
+  "True when the character of CODE is one that could hide, reorder or move to
+another row what a name from elsewhere says: one that draws nothing
+\(*INVISIBLE-CHARACTERS*) but the joiners U+200C and U+200D, which join
+letters, or a line or paragraph separator. A name shows it as its code
+\(ESCAPE-CONTROLS, through HIDING-AT-P, which keeps the tags of a flag)."
+  (and (>= code #xAD)
+       (or (line-separator-code-p code)
+           (and (in-ranges-p code *invisible-characters*) (not (<= #x200C code #x200D))))))
+
+(defun misleading-code-p (code)
+  "True when the character of CODE could turn round or hide what a text from
+elsewhere says and is part of no language's text: one that changes the
+direction text is drawn in (*DIRECTION-CONTROLS*), the zero-width space
+U+200B, the word joiner and its kin U+2060 to U+2064 or the byte-order mark.
+A message or paste from another machine leaves it out
+\(TUATARA.FRONTEND:SHOWN-WORDS); one that draws nothing but may be part of
+what is said (a soft hyphen, a filler, the empty braille pattern) is kept,
+and shown by its code where a name is (HIDING-CODE-P)."
+  (and (>= code #x61C)
+       (or (in-ranges-p code *direction-controls*) (= code #x200B) (<= #x2060 code #x2064) (= code #xFEFF))))
+
+(defun flag-tags-end (text start)
+  "Where the tags of a flag that begin at START in TEXT end: after one to six
+tag digits or small letters (U+E0030-E0039, U+E0061-E007A) and the cancel
+tag U+E007F, as the flags of England, Scotland and Wales are written after
+U+1F3F4; NIL when no such tags begin there."
+  (loop for i from start below (min (length text) (+ start 7))
+        for code = (char-code (char text i))
+        do (cond ((or (<= #xE0030 code #xE0039) (<= #xE0061 code #xE007A)))
+                 ((and (= code #xE007F) (> i start)) (return (1+ i)))
+                 (t (return nil)))))
+
+(defun hiding-at-p (text index)
+  "True when the character at INDEX of TEXT could hide, reorder or move what a
+name from elsewhere says (HIDING-CODE-P); a tag only when it is no part of a
+flag (FLAG-TAGS-END)."
+  (let ((code (char-code (char text index))))
+    (and (hiding-code-p code)
+         (not (and (<= #xE0020 code #xE007F)
+                   (let ((base (loop for i from (1- index) downto (max 0 (- index 7))
+                                     for before = (char-code (char text i))
+                                     when (= before #x1F3F4) return i
+                                     unless (<= #xE0020 before #xE007E) return nil)))
+                     (and base (let ((end (flag-tags-end text (1+ base)))) (and end (< index end))))))))))
 
 ;;; Names from elsewhere, written out with no character hidden
 
 (defun escape-controls (text &optional spans (which :controls))
   "TEXT with each control character in it written as the editor shows one in
 text (^J for a newline, ^I for a tab, \\x85 for code 133). Each invisible
-character that changes the direction text is drawn in, or draws nothing at
-all (a zero-width space, *ESCAPED-INVISIBLES*), is written as its code
-\(<202E>, <200B>). So the text takes one line, reads in the order it is written
-and hides no character. This is how a name from elsewhere is shown in a list,
+character that changes the direction text is drawn in, draws nothing at all
+or starts another line (HIDING-AT-P) is written as its code (<202E>, <200B>,
+<2028>). So the text takes one line, reads in the order it is written and
+hides no character. This is how a name from elsewhere is shown in a list,
 a heading, the panel under the prompt or the window's title.
 With WHICH :RAW-BYTES, only each raw byte's character (U+DC80..U+DCFF, an
 octet that is not UTF-8) is written, as \\xNN, in the four columns its width
@@ -140,20 +180,20 @@ counts: a row of the screen, laid out already, as it is painted.
 Returns TEXT itself when it has none. The second value is SPANS, lists (START
 END FACE) over TEXT's characters, moved to match. TUATARA.FRONTEND:SHOWN-WORDS
 leaves those characters out instead."
-  (flet ((shown (c)
-           ;; the text C is written as, or NIL to leave it as it is
-           (let ((code (char-code c)))
+  (flet ((shown (i)
+           ;; the text the character at I is written as, or NIL to leave it as it is
+           (let* ((c (char text i)) (code (char-code c)))
              (if (eq which :raw-bytes)
                  (and (tuatara.text:raw-byte-code-p code) (raw-byte-display code))
                  (cond ((tuatara.text:control-code-p code) (control-char-display c))
-                       ((hiding-code-p code) (invisible-code-display code)))))))
-    (if (find-if #'shown text)
+                       ((hiding-at-p text i) (invisible-code-display code)))))))
+    (if (loop for i below (length text) thereis (shown i))
         (let ((moved (make-array (1+ (length text)))) (at 0))
           (values (with-output-to-string (out)
                     (loop for c across text
                           for i from 0
                           do (setf (aref moved i) at)
-                             (let ((shown (shown c)))
+                             (let ((shown (shown i)))
                                (if shown
                                    (progn (write-string shown out) (incf at (length shown)))
                                    (progn (write-char c out) (incf at)))))
@@ -190,7 +230,7 @@ comes before it."
 (defun zero-width-code-p (code)
   "True when the character of CODE takes no column of its own: a mark that
 combines with the character before it (an accent, a vowel sign), or one of
-`*zero-width-ranges*'."
+*ZERO-WIDTH-RANGES*."
   (and (>= code #x300)
        (or (in-ranges-p code *zero-width-ranges*) (mark-code-p code))))
 
@@ -198,6 +238,7 @@ combines with the character before it (an accent, a vowel sign), or one of
   "Number of columns the character of CODE, 160 or above, occupies in the grid
 as the ranges of characters set out above say (CODE-COLUMNS)."
   (cond ((tuatara.text:raw-byte-code-p code) 4)
+        ((line-separator-code-p code) 6)    ; <2028>
         ((in-ranges-p code *direction-controls*) 1)
         ((zero-width-code-p code) 0)
         ((in-ranges-p code *wide-ranges*) 2)
@@ -240,7 +281,7 @@ cluster takes the columns of its first character, whatever follows it in the
 cluster: an emoji joined to the one before by U+200D adds none, nor does the
 second regional indicator of a flag, and the emoji presentation selector
 U+FE0F after a character one column wide shown as a picture
-\(`*emoji-variation-bases*') adds the one that makes it two. A mark at the
+\(*EMOJI-VARIATION-BASES*) adds the one that makes it two. A mark at the
 line's start, with nothing to combine with, takes one column, shown on
 *MARK-BASE*. With INVISIBLE, a joiner is shown as its code and joins nothing."
   (declare (type fixnum code before own))
@@ -437,8 +478,9 @@ and :RAW-BYTE or :INVISIBLE-CHARACTER when that text stands for a character
 that cannot be shown as itself, else NIL. Text it gives is shared and must not
 be changed.
 A tab is shown as spaces up to the next of every TAB-WIDTH columns. A control
-character is shown as ^X or \\xNN (CONTROL-CHAR-DISPLAY), a raw byte as \\xNN.
-With INVISIBLE a character that draws nothing is shown as its code
+character is shown as ^X or \\xNN (CONTROL-CHAR-DISPLAY), a raw byte as \\xNN,
+a line or paragraph separator as its code, <2028> or <2029>. With INVISIBLE
+a character that draws nothing is shown as its code
 \(INVISIBLE-CODE-DISPLAY). Without it, one of the characters that set the
 direction text is drawn in is shown as itself, taking one column, its stand-in
 drawn as DISPLAYABLE makes it, and :INVISIBLE-CHARACTER as the third value, so
@@ -452,6 +494,8 @@ that it is set apart."
            (let ((text (control-char-display char))) (values text (length text) nil)))
           ((tuatara.text:raw-byte-code-p code)
            (values (raw-byte-display code) 4 :raw-byte))
+          ((line-separator-code-p code)
+           (values (if (= code #x2028) "<2028>" "<2029>") 6 :invisible-character))
           ((and invisible (invisible-code-p code))
            (let ((text (invisible-code-display code))) (values text (length text) :invisible-character)))
           ;; a character that sets the direction text is drawn in: its stand-in, set apart
@@ -462,16 +506,17 @@ that it is set apart."
 (defun displayable (string &key (controls t))
   "STRING as it can be drawn or sent on, keeping its length. A lone surrogate
 \(a raw byte's character, which has no UTF-8) becomes U+FFFD. With CONTROLS, a
-tab becomes a space. Any other control character (codes 0 to 31, 127 to 159)
-and any character that changes the direction text is drawn in
-\(`*direction-controls*') becomes ?. The character of a picture's cell
-\(U+10EEEE) becomes U+FFFD. So none moves a terminal's cursor, draws as
-nothing, reorders the text around it or draws a piece of a picture. Returns
-STRING itself when nothing needs it."
+tab becomes a space. Any other control character (codes 0 to 31, 127 to 159),
+a line or paragraph separator and any character that changes the direction
+text is drawn in (*DIRECTION-CONTROLS*) becomes ?. The character of a
+picture's cell (U+10EEEE) becomes U+FFFD. So none moves a terminal's cursor,
+starts a row, draws as nothing, reorders the text around it or draws a piece of
+a picture. Returns STRING itself when nothing needs it."
   (flet ((unsafe (c)
            (let ((code (char-code c)))
              (or (<= #xD800 code #xDFFF)
                  (and controls (or (tuatara.text:control-code-p code)
+                                   (line-separator-code-p code)
                                    (= code tuatara.frontend:+kitty-placeholder+)
                                    (and (<= #x61C code #x2069) (in-ranges-p code *direction-controls*))))))))
     (if (find-if #'unsafe string)

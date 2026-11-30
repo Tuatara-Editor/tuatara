@@ -86,35 +86,45 @@ the last, and set its cell size from them."
       (redraw f)))
   nil)
 
+(defun close-window (f)
+  "Close F's window, on GTK's thread, as far as it was made: GTK's callbacks
+find F no more (FORGET-WINDOW), its signals and the desktop's settings are
+let go, and what it kept for painting is released with the window."
+  (forget-window f)
+  (loop for (instance . number) in (shiftf (gtk-signals f) '())
+        do (g-signal-handler-disconnect instance number))
+  (let ((desktop (shiftf (gtk-desktop-settings f) nil)))
+    (when desktop (g-object-unref desktop)))
+  (when (gtk-window f)
+    (release-window-resources f)
+    (gtk-window-destroy (shiftf (gtk-window f) nil))
+    (setf (gtk-area f) nil)))
+
 (define-callback on-close-window :boolean ((data :pointer))
   (let ((f (data-window data)))
-    (when f
-      ;; what GTK says of the window as it goes finds it no more
-      (forget-window f)
-      (loop for (instance . number) in (shiftf (gtk-signals f) '())
-            do (g-signal-handler-disconnect instance number))
-      (let ((desktop (shiftf (gtk-desktop-settings f) nil)))
-        (when desktop (g-object-unref desktop)))
-      (when (gtk-window f)
-        (release-window-resources f)
-        (gtk-window-destroy (shiftf (gtk-window f) nil))
-        (setf (gtk-area f) nil))))
+    (when f (close-window f)))
   nil)
+
+(defun open-window-for-editor (f)
+  "Open F's window, on GTK's thread, for the editor waiting in FRONTEND-START
+to know its size. When opening it fails part way, the window made so far is
+closed and the editor told at once, to say that it could not be opened."
+  (let ((opened nil))
+    (unwind-protect
+         (progn
+           (open-window f)
+           (gtk-widget-realize (gtk-window f))
+           (setf (gtk-drawn-by f) (window-renderer-name (gtk-window f))
+                 opened t))
+      (unless opened
+        (close-window f)
+        (sb-thread:with-mutex ((gtk-lock f))
+          (setf (gtk-sized f) t)
+          (sb-thread:condition-broadcast (gtk-changed f)))))))
 
 (define-callback on-open-window :boolean ((data :pointer))
   (let ((f (data-window data)))
-    (when f
-      (unwind-protect
-           (progn
-             (open-window f)
-             (gtk-widget-realize (gtk-window f))
-             (setf (gtk-drawn-by f) (window-renderer-name (gtk-window f))))
-        ;; not opened: the editor waiting for its size goes on, to say so (FRONTEND-START)
-        (unless (gtk-window f)
-          (forget-window f)
-          (sb-thread:with-mutex ((gtk-lock f))
-            (setf (gtk-sized f) t)
-            (sb-thread:condition-broadcast (gtk-changed f)))))))
+    (when f (open-window-for-editor f)))
   nil)
 
 (define-callback on-raise :boolean ((data :pointer))
@@ -149,6 +159,29 @@ WAKE-GTK-LOOP."
   "The clipboard of the display GTK is connected to."
   (gdk-display-get-clipboard (gdk-display-get-default)))
 
+(defvar *texts-put* '()
+  "What this program last put on each clipboard (the clipboard and the
+primary selection), whole, by the clipboard's address: GTK reads a
+clipboard's text only up to a null (NUL), so what this program put there is
+read from here while the clipboard is its own (CLIPBOARD-TEXT-READ). Used on
+GTK's thread alone.")
+
+(defun put-clipboard-text (clipboard text)
+  "Put TEXT on CLIPBOARD, a GdkClipboard, as UTF-8 text, every character of
+it, a null (NUL) among them, and keep it for reading back."
+  (let* ((text (tuatara.display:displayable text :controls nil))
+         (octets (sb-ext:string-to-octets text :external-format :utf-8))
+         (provider (tuatara.io:with-octets-sap (sap octets)
+                     (let ((bytes (g-bytes-new sap (length octets))))
+                       (prog1 (gdk-content-provider-new-for-bytes "text/plain;charset=utf-8" bytes)
+                         (g-bytes-unref bytes)))))
+         (kept (assoc (sb-sys:sap-int clipboard) *texts-put*)))
+    (if kept
+        (setf (cdr kept) text)
+        (push (cons (sb-sys:sap-int clipboard) text) *texts-put*))
+    (gdk-clipboard-set-content clipboard provider)
+    (g-object-unref provider)))
+
 (define-callback on-set-clipboard :boolean ((data :pointer))
   (let ((f (data-window data)))
     (when f
@@ -156,10 +189,9 @@ WAKE-GTK-LOOP."
           (sb-thread:with-mutex ((gtk-lock f))
             (values (shiftf (gtk-clipboard-out f) nil) (shiftf (gtk-primary-out f) nil)))
         (when text
-          (gdk-clipboard-set-text (clipboard) (tuatara.display:displayable text :controls nil)))
+          (put-clipboard-text (clipboard) text))
         (when primary
-          (gdk-clipboard-set-text (gdk-display-get-primary-clipboard (gdk-display-get-default))
-                                  (tuatara.display:displayable primary :controls nil))))))
+          (put-clipboard-text (gdk-display-get-primary-clipboard (gdk-display-get-default)) primary)))))
   nil)
 
 (defun shown-title (title)
@@ -175,44 +207,44 @@ look alike."
       (gtk-window-set-title (gtk-window f) (shown-title title))))
   nil)
 
-(defun finished-clipboard-text (source result)
-  "The text of the clipboard read that GTK finished, SOURCE and RESULT as it gave
-them, or NIL when the clipboard held no text."
-  (let ((pointer (gdk-clipboard-read-text-finish source result (null-pointer))))
-    (unless (null-pointer-p pointer)
-      (prog1 (sap-string pointer) (g-free pointer)))))
+(defun clipboard-text-read (clipboard result)
+  "The text of the read of CLIPBOARD that GTK finished with RESULT, or NIL when
+the clipboard held no text: what this program put there itself, whole, while
+the clipboard is its own (PUT-CLIPBOARD-TEXT)."
+  (let* ((pointer (gdk-clipboard-read-text-finish clipboard result (null-pointer)))
+         (text (unless (null-pointer-p pointer)
+                 (prog1 (sap-string pointer) (g-free pointer))))
+         (put (and text (gdk-clipboard-is-local clipboard) (assoc (sb-sys:sap-int clipboard) *texts-put*))))
+    (if put (cdr put) text)))
 
 (define-callback on-clipboard-read :void ((source :pointer) (result :pointer) (data :pointer))
   (let ((f (data-window data))
-        (text (finished-clipboard-text source result)))
+        (text (clipboard-text-read source result)))
     (when f
       (sb-thread:with-mutex ((gtk-lock f))
         (setf (gtk-clipboard-in f) (or text :none))
         (sb-thread:condition-broadcast (gtk-changed f))))))
 
 (define-callback on-clipboard-kept :void ((source :pointer) (result :pointer) (data :pointer))
-  (let ((f (data-window data))
-        (text (finished-clipboard-text source result)))
-    (when (and f (gtk-clipboard-kept f))
-      (tuatara.frontend:clipboard-read-done (gtk-clipboard-kept f) text))))
+  (declare (ignore data))
+  (let ((text (clipboard-text-read source result)))
+    (tuatara.frontend:clipboard-read-done *clipboard-kept* text)))
 
-(defun read-changed-clipboard (f)
-  "Read the clipboard's text into F's keeping (GTK-CLIPBOARD-KEPT) in the
-background, on GTK's thread, a paste meanwhile waiting for it."
-  (tuatara.frontend:clipboard-read-begun (gtk-clipboard-kept f))
-  (gdk-clipboard-read-text-async (clipboard) (null-pointer) (callback on-clipboard-kept) (window-data f)))
+(defun read-changed-clipboard ()
+  "Read the clipboard's text into *CLIPBOARD-KEPT* in the background, on GTK's
+thread, a paste meanwhile waiting for it."
+  (tuatara.frontend:clipboard-read-begun *clipboard-kept*)
+  (gdk-clipboard-read-text-async (clipboard) (null-pointer) (callback on-clipboard-kept) (null-pointer)))
 
 (define-callback on-clipboard-changed :void ((clipboard :pointer) (data :pointer))
-  (declare (ignore clipboard))
-  (let ((f (data-window data)))
-    (when f (read-changed-clipboard f))))
+  (declare (ignore clipboard data))
+  (read-changed-clipboard))
 
 (define-callback on-watch-clipboard :boolean ((data :pointer))
-  (let ((f (data-window data)))
-    (when f
-      (push (cons (clipboard) (g-signal-connect (clipboard) "changed" (callback on-clipboard-changed) data))
-            (gtk-signals f))
-      (read-changed-clipboard f)))
+  ;; once for the program, whichever window pasted first: the clipboard is watched for as long as it runs
+  (declare (ignore data))
+  (g-signal-connect (clipboard) "changed" (callback on-clipboard-changed) (null-pointer))
+  (read-changed-clipboard)
   nil)
 
 (define-callback on-read-clipboard :boolean ((data :pointer))
@@ -314,6 +346,7 @@ dropped on it and the focus."
     (g-signal-connect drag "drag-begin" (callback on-drag-begin) data)
     (g-signal-connect drag "drag-update" (callback on-drag-update) data)
     (g-signal-connect drag "drag-end" (callback on-drag-end) data)
+    (g-signal-connect drag "cancel" (callback on-drag-cancel) data)
     (g-signal-connect drop "drop" (callback on-drop) data)
     (dolist (controller (list command-keys keys focus scroll motion click middle drag drop))
       (gtk-widget-add-controller area controller))
@@ -362,7 +395,7 @@ it (TUATARA.IO:*OWN-VARIABLES*)."
         ((tuatara.runtime:own-variable "GSK_RENDERER")
          (setf *window-renderer* :environment))
         (t
-         (setf *window-renderer* (renderer-name *gui-renderer*))
+         (setf *window-renderer* (tuatara.frontend:renderer-name *gui-renderer*))
          (when *window-renderer* (sb-posix:setenv "GSK_RENDERER" *window-renderer* 1))))
   (unless (eq *window-renderer* :environment)
     (pushnew "GSK_RENDERER" tuatara.io:*own-variables* :test #'string=)))
@@ -372,15 +405,14 @@ it (TUATARA.IO:*OWN-VARIABLES*)."
 with: as the editor starts, start Tuatara again drawn that way (nothing is
 open yet); later, say that it is taken from the next start, once. Run from
 the sources, which cannot be started again, it is taken from the next start."
-  (let ((wanted (renderer-name *gui-renderer*)))
+  (let ((wanted (tuatara.frontend:renderer-name *gui-renderer*)))
     (unless (or (eq *window-renderer* :environment) (equal wanted *window-renderer*)
                 (equal wanted (gtk-renderer-said f)))
       (cond ((null tuatara.io:*saved-program*))
             ((gtk-renderer-checked f)
              (setf (gtk-renderer-said f) wanted)
-             (tuatara.command:message "The window is drawn ~a from the next start"
-                                      (case *gui-renderer* (:gl "with GL") (:vulkan "with Vulkan")
-                                        (:cairo "by the processor") (t "as GTK chooses"))))
+             (tuatara.command:message "The window is drawn with ~a from the next start"
+                                      (tuatara.frontend:renderer-words *gui-renderer*)))
             (t
              ;; started again in an environment of its own: this one, which GTK's thread reads, left as it is;
              ;; the heap this start has, decided again by no one
@@ -515,7 +547,7 @@ never one someone else made taken over."
 (defmethod tuatara.frontend:frontend-measure-drawing ((f gtk-frontend) renderer)
   ;; a copy of Tuatara, drawn as RENDERER says, that measures itself (MEASURE-DRAWING):
   ;; no init file, its state and cache in a directory of its own, gone after
-  (let ((name (renderer-name renderer)))
+  (let ((name (tuatara.frontend:renderer-name renderer)))
     (when (and name tuatara.io:*saved-program*)
       (let ((directory (measuring-directory)))
         (unwind-protect
@@ -538,7 +570,13 @@ never one someone else made taken over."
                                (with-open-file (in out)
                                  (with-standard-io-syntax
                                    (let ((*read-eval* nil)) (read in)))))))
-                (and (listp figures) (getf figures :median) figures)))
+                (when (and (listp figures) (getf figures :median))
+                  ;; GTK names the type that drew (GskGLRenderer); another than the one asked for fell back
+                  (let ((drew (getf figures :renderer)))
+                    (if (and (stringp drew) (uiop:string-prefix-p "Gsk" drew)
+                             (not (search name drew :test #'char-equal)))
+                        (list* :instead drew figures)
+                        figures)))))
           (tuatara.io:delete-tree (uiop:native-namestring directory)))))))
 
 (defun open-first-window ()

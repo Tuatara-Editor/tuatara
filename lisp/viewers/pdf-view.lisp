@@ -387,7 +387,7 @@ A file put in place of VIEW's since its visit judged it is refused
     (pdf-view-start view job
                     (lambda (fd)
                       (let ((*pdf-text-pages* 1000000))
-                        (multiple-value-bind (text notes image info)
+                        (multiple-value-bind (text notes image info marks)
                             (decode-pdf fd :cancel (pdf-view-job-cancel job) :limit *pdf-view-text-limit*
                                            ;; the pages' size, for the first page to be drawn before the text is out
                                            :on-info (lambda (info) (setf (pdf-view-job-info job) info)))
@@ -396,7 +396,7 @@ A file put in place of VIEW's since its visit judged it is refused
                                 (pdf-view-job-notes job) notes
                                 (pdf-view-job-info job) info
                                 ;; where its pages begin, found here rather than on the editor's thread
-                                (pdf-view-job-result job) (and text (text-page-starts text)))))))))
+                                (pdf-view-job-result job) (and text (text-page-starts text marks)))))))))
 
 (defun pdf-view-start-page (view page width)
   "Start drawing PAGE of VIEW WIDTH pixels wide."
@@ -869,7 +869,7 @@ WORDS are as a PDF-VIEW has them, for a document shown as the PDF made of it."
     (when place
       (destructuring-bind (page zoom factor) (rest place)
         (setf (pdf-view-page view) page (pdf-view-zoom view) zoom (pdf-view-factor view) factor)))
-    (setf (buffer-override-keymap buffer) *pdf-view-override-keymap*
+    (setf (buffer-owned-keymap buffer 'pdf-view) *pdf-view-override-keymap*
           (tuatara.buffer:buffer-local buffer :refill) (lambda (buffer)
                                                          (pdf-view-reload buffer)
                                                          (message "Read ~a again" (tuatara.buffer:buffer-name buffer)))
@@ -900,28 +900,17 @@ page shown stays on screen until its new picture comes."
   (or (tuatara.buffer:buffer-local buffer :image-hidden)
       (not (tuatara.frontend:frontend-images-p (editor-frontend *editor*)))))
 
-(defparameter *pdf-page-mark* "── Page "
-  "How the text of a PDF marks where a page begins.")
-
 (defun pdf-view-page-at (view end)
   "The page of VIEW's PDF whose text holds the line ending at octet END: one
 more than the pages beginning before END (its PAGE-STARTS, by halves)."
   (let ((starts (pdf-view-page-starts view)))
     (1+ (tuatara.runtime:bisect (middle 0 (length starts)) (< (svref starts middle) end)))))
 
-(defun text-page-starts (text)
-  "Where in TEXT, a PDF's text with a line saying where each page after the
-first begins, each such page begins, in octets, as a vector."
-  (let ((starts (make-array 0 :adjustable t :fill-pointer 0)))
-    (loop with octet-at = (tuatara.text:make-octet-counter text) and from = 0
-          for mark = (search *pdf-page-mark* text :start2 from)
-          while mark
-          do (let ((line (string-line-start text mark)))
-               (vector-push-extend (funcall octet-at line) starts)
-               ;; past this mark for the next
-               (setf from (+ mark (length *pdf-page-mark*)))
-               (funcall octet-at from)))
-    (coerce starts 'simple-vector)))
+(defun text-page-starts (text marks)
+  "Where in TEXT, a PDF's text (PDF-PAGES-TEXT), each page after the first
+begins, in octets, as a vector: MARKS, the characters where the lines saying
+so begin, PDF-PAGES-TEXT's second value, counted in octets."
+  (map 'simple-vector (tuatara.text:make-octet-counter text) marks))
 
 (defun pdf-view-text-page (buffer)
   "The page point is on in BUFFER, a PDF's view showing its text (PDF-VIEW-PAGE-AT)."
@@ -1405,17 +1394,25 @@ every list, and the keys work on the file on the line. Read-only; \\`q' closes."
   "Keys of the list of a PDF's embedded files (pdf-attachments-mode's keymap).")
 
 (defun embedded-names (listing)
-  "The files a PDF holds, from LISTING, what its program printed of them (a
-line N: NAME each, N from 1 in turn), as a list of (NUMBER NAME). A name with
-a line of its own in it goes on with that line, never taken for another file."
-  (let ((names '()))
-    (dolist (line (uiop:split-string listing :separator '(#\Newline)) (nreverse names))
+  "The files a PDF holds, from LISTING, what its program printed of them (its
+count, \"N embedded files\", then a line N: NAME each, N from 1 in turn), as a
+list of (NUMBER NAME). A line of a name that does not read as the next
+file's goes on with that name. As a second value, true when where one name
+ends is in doubt: more lines read as files' than the count says, so that a
+name holds a line that reads as another's, and the names may be split
+otherwise than the files are."
+  (let* ((lines (uiop:split-string listing :separator '(#\Newline)))
+         (count (whole-number (first lines) :end (position #\Space (first lines))))
+         (names '()) (numbered 0))
+    (dolist (line (rest lines))
       (let* ((colon (position #\: line))
              (number (and colon (whole-number line :end colon))))
+        (when (and number count (<= 1 number count)) (incf numbered))
         (cond ((and number (= number (1+ (length names))))
                (push (list number (string-trim " " (subseq line (1+ colon)))) names))
               ((and names (plusp (length line)))
-               (setf (second (first names)) (format nil "~a ~a" (second (first names)) line))))))))
+               (setf (second (first names)) (format nil "~a ~a" (second (first names)) line))))))
+    (values (nreverse names) (and count (> numbered count)))))
 
 (define-pdf-view-command pdf-view-attachments nil
   "List the files embedded in the PDF, in a buffer beside it, as its program
@@ -1427,9 +1424,10 @@ reads them in the sandbox; there, \\<pdf-attachments-mode>\\[pdf-view-attachment
                      (multiple-value-bind (output outcome said)
                          (tuatara.io:sandbox-run detach '("-list" "fd://0") :input fd :output-limit 1048576)
                        (if (eq outcome :done)
-                           (embedded-names (tuatara.text:lenient-string output))
+                           (multiple-value-bind (names doubtful) (embedded-names (tuatara.text:lenient-string output))
+                             (if doubtful (list* :doubtful names) names))
                            (list :failed said))))
-                   (lambda (names)
+                   (lambda (names &aux (doubtful (and (eq (first names) :doubtful) (pop names))))
                      (cond ((eq (first names) :failed)
                             (message "The embedded files could not be read: ~a" (second names)))
                            ((null names)
@@ -1452,9 +1450,10 @@ reads them in the sandbox; there, \\<pdf-attachments-mode>\\[pdf-view-attachment
                                     (tuatara.io:parent-path path)
                                     (tuatara.buffer:buffer-local list 'pdf-attachments-view) view)
                               (display-buffer list :other t)
-                              (message "~d embedded file~:p: ~
+                              (message "~d embedded file~:p~:[~;, where one name ends in doubt (a name holds a ~
+                                        line that reads as another's)~]: ~
                                         \\<pdf-attachments-mode>\\[pdf-view-attachment-save] saves the one on the line"
-                                       (length names))))))
+                                       (length names) doubtful)))))
                    :quiet t)
     (message "Reading the files embedded in ~a..." (tuatara.io:native-file-name path))))
 
@@ -1550,9 +1549,7 @@ by search filters, the file on the line among those they leave."
   (define-key *pdf-attachments-keymap* "s" 'pdf-view-attachment-save)
   (pushnew 'pdf-view-visit *file-views*)
   (pushnew 'pdf-view-visit *sandboxed-file-views*)
-  (pushnew 'stop-decoding *keyboard-quit-functions*)
   (pushnew 'pdf-view-quit *keyboard-quit-functions*)
   (pushnew 'pdf-view-mode-line *mode-line-functions*)
-  (pushnew 'sandboxed-mode-line *mode-line-functions*)
   (pushnew 'pdf-view-forget tuatara.buffer:*kill-buffer-functions*)
   (pushnew 'pdf-view-tick *tick-functions*))

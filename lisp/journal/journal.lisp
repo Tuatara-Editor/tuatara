@@ -4,10 +4,12 @@
 ;;;; journal-new-or-existing-entry (C-x n j) opens today's entry, or makes
 ;;;; it, a file with a formatted name in the journal's directory, titled with
 ;;;; the day (Friday 20 March 2026), keyword journal, the header of its kind,
-;;;; saved at once. Several entries for the day are offered to choose from. Entries can be a week's, a month's or a year's
-;;;; instead. The calendar marks the days that have one, and n there opens or
-;;;; makes the entry of the day at point. Files with plain names
-;;;; (2026-03-20.org) can be the journal instead, for those who would rather.
+;;;; saved at once. Several entries for the day are offered to choose
+;;;; from. Entries can be a week's, a month's or a year's instead. The
+;;;; calendar marks the days that have one, and n there opens or makes
+;;;; the entry of the day at point. Files with plain names
+;;;; (2026-03-20.org) can be the journal instead, for those who would
+;;;; rather.
 
 (in-package #:tuatara.defaults)
 
@@ -91,11 +93,11 @@ asked for when it is NIL."
     (cond ((null format) (read-string "New journal entry TITLE: " :initial (format-time "%F" time)))
           ((stringp format) (string-trim " " (format-time format time)))
           (t (format-time (ecase format
-                                    (:day "%A")
-                                    (:day-date-month-year "%A %-e %B %Y")
-                                    (:day-date-month-year-24h "%A %-e %B %Y %H:%M")
-                                    (:day-date-month-year-12h "%A %-e %B %Y %I:%M %^p"))
-                                  time)))))
+                            (:day "%A")
+                            (:day-date-month-year "%A %-e %B %Y")
+                            (:day-date-month-year-24h "%A %-e %B %Y %H:%M")
+                            (:day-date-month-year-12h "%A %-e %B %Y %I:%M %^p"))
+                          time)))))
 
 ;;; Which entries a day has
 

@@ -44,7 +44,7 @@ not show it."
   "The line point is on in WINDOW, as a list of one (START END :current-line) range
 over ROWS, the rows of it shown there, its line end included so that the face
 goes on to the window's edge; NIL unless WINDOW is the selected window and its
-buffer highlights the line (HL-LINE-P)."
+buffer highlights the line (CURRENT-LINE-P)."
   (when (and (eq window (editor-window editor)) (current-line-p (tuatara.display:window-buffer window)))
     (line-rows-range rows (tuatara.display:window-point window) :current-line)))
 

@@ -24,7 +24,7 @@ shown, or NIL. PROCESS is the program it runs, if any (JOB-PROGRAM-STARTED).
 Each kind of job is a structure including this one, and says how it differs
 through generic functions: JOB-PERCENT, JOB-DOING, JOB-DESCRIPTION, JOB-VERB,
 JOB-LEFT-WORDS, JOB-CONSEQUENCE, JOB-STOP, JOB-HOLDS-QUEUE-P,
-JOB-SHOWS-PROCESSING-P, JOB-AT-EXIT, JOB-GUARDED-SPANS and JOB-TAKE-IN."
+JOB-SHOWS-PROCESSING-P, JOB-KIND, JOB-AT-EXIT, JOB-GUARDED-SPANS and JOB-TAKE-IN."
   (buffer nil :documentation "The buffer a job belongs to, or NIL.")
   (status :running :documentation "A job's status: :RUNNING, :DONE, :STOPPED or :FAILED.")
   (error nil :documentation "Why a job failed, in words, or NIL.")
@@ -82,18 +82,17 @@ for another to be answered. Without a command loop, never.")
   (:documentation "Wait for JOB, begun for what the editor is doing now, to end, the editor
 answering keys meanwhile and showing WORDS, a string, once it takes a while;
 signal to give up what waited when the wait is given up (\\`C-g'), JOB going
-on. Without a command loop, simply wait.")
+on. Without a command loop, simply wait. A job that got no thread has ended
+already.")
   (:method ((host host) job words)
     (declare (ignore words))
-    (sb-thread:join-thread (job-thread job) :default nil)))
+    (let ((thread (job-thread job)))
+      (when thread
+        (sb-thread:join-thread thread :default nil)))))
 
 (defvar *job-buffer-name* (lambda (buffer) (if buffer (princ-to-string buffer) "no buffer"))
   "A function of a buffer, or NIL, giving its name, for what the jobs report;
 the buffers' package sets it.")
-
-(define-condition job-stopped (serious-condition) ()
-  (:documentation "Signalled in a job's work where it finds it was asked to stop (JOB-CHECK-STOP):
-the job ends :STOPPED."))
 
 (defun job-running-p (job)
   "True while JOB runs."
@@ -230,6 +229,11 @@ once when JOB was stopped before it started. Returns PROCESS."
 turn behind it, from when it starts until it is taken in. A save, a list's
 files copied and the like let others start beside them.")
   (:method ((job job)) t))
+
+(defgeneric job-kind (job)
+  (:documentation "The kind of work JOB does, as jobs that have ended are taken in
+together: a type every job of that kind is of.")
+  (:method (job) (type-of job)))
 
 (defgeneric job-shows-processing-p (job)
   (:documentation "True when the mode line of JOB's buffer lights its sign of
@@ -488,7 +492,7 @@ the debug log, and JOB-TAKE-IN takes it in, where the job belongs in the
 editor (HOST-TAKE-IN-JOB). One the host keeps waiting (HOST-JOB-WAITS-P)
 stays for a later call. Returns the jobs taken in."
   (let ((taken '()))
-    (dolist (job (copy-list *jobs*))
+    (dolist (job *jobs*)
       (when (and (not (job-running-p job)) (member job *jobs*) (funcall test job) (not (host-job-waits-p *host* job)))
         (forget-job job)
         (report-job-ended job)
@@ -502,6 +506,5 @@ stays for a later call. Returns the jobs taken in."
   "Ask JOB to stop and wait for its thread to end, at most *STOP-WAIT*
 seconds; true when it ended, else it is reported left to end on its own."
   (job-stop job)
-  (or (null (job-thread job))
-      (join-within (job-thread job))
+  (or (join-within (job-thread job))
       (progn (left-running (job-thread job) (job-description job)) nil)))

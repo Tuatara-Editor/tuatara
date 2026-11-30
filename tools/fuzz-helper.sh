@@ -50,8 +50,8 @@ for connections in one two; do
   rm -f "$log.summary"
   why=$(grep -a -m1 -E "ERROR: AddressSanitizer|runtime error:|SUMMARY:" "$log" || true)
   if [ "$status" -ne 0 ] || [ -n "$why" ]; then
-    echo "helper, $connections connection(s): FAILED with seed $seed ($([ "$status" -eq 124 ] && echo "no end in an hour" \
-      || echo "exit $status")${why:+: $why}; $said), see $log"
+    echo "helper, $connections connection(s): FAILED with seed $seed" \
+      "($([ "$status" -eq 124 ] && echo "no end in an hour" || echo "exit $status")${why:+: $why}; $said), see $log"
     exit 1
   fi
   echo "helper, $connections connection(s): passed, $said ($(( $(date +%s) - start )) s)"

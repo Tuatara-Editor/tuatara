@@ -7,8 +7,9 @@
 # in HOME.
 set -euo pipefail
 root=$1; home=$2; kind=$3; rounds=$4; seed=$5; deadline=$6
-ulimit -t 1800
-exec nice -n 10 timeout 3600 env FUZZ_ROOT="$root" FUZZ_KIND="$kind" FUZZ_ROUNDS="$rounds" FUZZ_SEED="$seed" \
+. "$root/tools/fuzz-limits.sh"
+fuzz_limits
+exec "${fuzz_held[@]}" env FUZZ_ROOT="$root" FUZZ_KIND="$kind" FUZZ_ROUNDS="$rounds" FUZZ_SEED="$seed" \
   FUZZ_DEADLINE="$deadline" FUZZ_HEAP_MB=1024 FUZZ_HOME="$home" XDG_CACHE_HOME="$home/cache" \
   sbcl --dynamic-space-size 2GB --non-interactive \
   --load "$root/tools/fuzz-common.lisp" --load "$root/tools/fuzz-$kind.lisp"

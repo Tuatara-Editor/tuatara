@@ -207,30 +207,25 @@ filter, two saves, an object stream, predictors and pictures."
     "1 0 obj" "D:" "~>" "z")
   "Pieces of PDF put into the files being spoilt.")
 
-(defun pick (n)
-  "A whole number from 0 below N (at least 1)."
-  (random (max 1 n) *random*))
-
 (defun spoilt (octets others)
-  "A copy of OCTETS spoilt from one to eight times: octets changed, PDF
-words put in, parts cut out, doubled or cut short, or the end of one of
-OTHERS put after a part of it."
-  (let ((o octets))
-    (dotimes (k (1+ (pick 8)) o)
-      (let ((at (pick (length o))))
-        (when (zerop (length o)) (return o))
-        (setf o (ecase (pick 7)
-                  (0 (let ((c (copy-seq o))) (setf (aref c at) (pick 256)) c))
-                  (1 (octets (subseq o 0 at) (nth (pick (length *tokens*)) *tokens*) (subseq o at)))
-                  (2 (octets (subseq o 0 at) (subseq o (min (length o) (+ at (pick 200))))))
-                  (3 (let ((end (min (length o) (+ at (pick 400))))) (octets (subseq o 0 end) (subseq o at))))
-                  (4 (subseq o 0 (max 1 at)))
-                  (5 (let ((other (nth (pick (length others)) others)))
-                       (octets (subseq o 0 at) (subseq other (pick (length other))))))
-                  (6 (let ((c (copy-seq o)))
-                       (loop for i from at below (min (length c) (+ at (pick 16)))
-                             do (setf (aref c i) (char-code (char "0123456789" (pick 10)))))
-                       c))))))))
+  "A copy of OCTETS spoilt from one to eight times: the ways every fuzzer has
+(SPOIL-OCTETS), and PDF words put in, parts cut out or doubled, a run of
+digits written over, or the end of one of OTHERS put after a part of it."
+  (flet ((at (o) (pick (length o))))
+    (spoil-octets
+     octets
+     :most 8
+     :own (list (lambda (o) (let ((at (at o))) (octets (subseq o 0 at) (nth (pick (length *tokens*)) *tokens*)
+                                                       (subseq o at))))
+                (lambda (o) (let ((at (at o))) (octets (subseq o 0 at) (subseq o (min (length o) (+ at (pick 200)))))))
+                (lambda (o) (let* ((at (at o)) (end (min (length o) (+ at (pick 400)))))
+                              (octets (subseq o 0 end) (subseq o at))))
+                (lambda (o) (let ((other (nth (pick (length others)) others)))
+                              (octets (subseq o 0 (at o)) (subseq other (pick (length other))))))
+                (lambda (o) (let ((at (at o)))
+                              (loop for i from at below (min (length o) (+ at (pick 16)))
+                                    do (setf (aref o i) (char-code (char "0123456789" (pick 10)))))
+                              o))))))
 
 ;;; Reading
 
@@ -307,20 +302,10 @@ leaves more than *HEAP-CAP* octets in use."
                                    do (tuatara:pdf-packed-object data offsets number :index index)))))))))))
     (checked "pdf-metadata" (lambda () (tuatara.defaults::pdf-metadata octets)))))
 
-(defun fuzz ()
-  "Read *ROUNDS* spoilt PDFs; on a failure write the file to build/fuzz/ and
-exit 1, else say how it went and exit 0."
-  (let* ((seeds (seeds)) (start (get-internal-real-time)) (slowest 0))
-    (dolist (seed seeds) (read-every-way seed))
-    (dotimes (round *rounds*)
-      (let ((file (spoilt (nth (pick (length seeds)) seeds) seeds))
-            (began (get-internal-real-time)))
-        (handler-case (read-every-way file)
-          (fuzz-failure (failure) (failed round file "~a" failure)))
-        (setf slowest (max slowest (/ (- (get-internal-real-time) began) internal-time-units-per-second)))))
-    (format t "~&~:d spoilt PDFs read with seed ~d in ~,1f s, the slowest in ~,2f s~%"
-            *rounds* *seed* (/ (- (get-internal-real-time) start) internal-time-units-per-second) slowest)
-    (finish-output)
-    (sb-ext:exit :code 0)))
-
-(fuzz)
+(let ((seeds (seeds)))
+  (dolist (seed seeds)
+    (read-every-way seed))
+  ;; each reader is held to the deadline and the heap cap by CHECKED, and says which failed
+  (run-rounds (lambda (round) (declare (ignore round)) (spoilt (nth (pick (length seeds)) seeds) seeds))
+              (lambda (file how round) (declare (ignore how round)) (read-every-way file))
+              :what "PDFs" :deadline nil))

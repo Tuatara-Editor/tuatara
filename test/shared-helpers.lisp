@@ -83,7 +83,7 @@ to every part that asks.")
   (flet ((answer (&rest arguments)
            (let ((answer nil)
                  (f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 8)))
-             (tuatara.frontend.fake:fake-queue-action
+             (tuatara.frontend.fake:fake-queue-event
               f (lambda () (setf answer (apply #'tuatara.command:read-string "Name: " arguments))))
              (tuatara.frontend.fake:fake-queue-keys f "SPC SPC k e a SPC SPC RET")
              (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)
@@ -230,6 +230,21 @@ to every part that asks.")
     (is string= (format nil "caf~c" (code-char #xE9)) (tuatara.text:octets-text utf-8 0 (length utf-8)))
     (is string= (format nil "caf~c" (code-char #xE9)) (tuatara.text:octets-text latin-1 0 4))
     (is string= "ab" (tuatara.text:octets-text (coerce '(97 98 0 99) '(vector (unsigned-byte 8))) 0 4))))
+
+(define-test (shared-helpers utf-16-read-as-text)
+  (flet ((octets (&rest list) (coerce list '(vector (unsigned-byte 8))))
+         (codes (text) (map 'list #'char-code text)))
+    ;; a pair is one character, a lone half the replacement character, never a question mark
+    (is equal '(97 #x1F600 98) (codes (tuatara.text:utf-16-text (octets 97 0 #x3D #xD8 0 #xDE 98 0))))
+    (is equal '(97 #xFFFD 98) (codes (tuatara.text:utf-16-text (octets 97 0 #x3D #xD8 98 0))))
+    (is equal '(#xFFFD 97) (codes (tuatara.text:utf-16-text (octets 0 #xDE 97 0))))
+    ;; a byte-order mark says the order and is left out; a NUL ends the text, an odd octet is dropped
+    (is string= "ab" (tuatara.text:utf-16-text (octets #xFE #xFF 0 97 0 98 0)))
+    (is string= "a" (tuatara.text:utf-16-text (octets 97 0 0 0 98 0)))
+    (is string= "a" (tuatara.text:utf-16-text (octets 0 97) :big-endian t))
+    ;; WHOLE keeps every unit: the mark and NULs among them
+    (is equal '(#xFEFF 97 0 98) (codes (tuatara.text:utf-16-text (octets #xFF #xFE 97 0 0 0 98 0) :whole t)))
+    (is string= "" (tuatara.text:utf-16-text (octets) :whole t))))
 
 (define-test (shared-helpers colours-kept-latest)
   (let ((kept '()) (made 0))

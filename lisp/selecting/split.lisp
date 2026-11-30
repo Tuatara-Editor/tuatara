@@ -267,17 +267,13 @@ something it says has changed."
         (cdr said)
         (cdr (setf (split-reminder split) (cons (copy-list key) (split-hint-text split kept mood)))))))
 
-(defun split-say (control &rest arguments)
-  "CONTROL, a format control naming keys as SUBSTITUTE-COMMAND-KEYS reads them,
-with ARGUMENTS filled in: what a split's reminder says."
-  (apply #'format nil (substitute-command-keys control :marks t :for-format t) arguments))
-
 (defun split-edit-hint (split kept finish)
   "What the echo area says while typing at SPLIT's places, the places out of
 sight still to be written when KEPT, FINISH saying what
 \\<insert>\\[tuatara-normal] does."
-  (split-say "Split: writing at ~a~:[~;, those out of sight as you finish~]; \\<insert>\\[tuatara-normal] ~a"
-             (split-places-phrase split) kept finish))
+  (format-with-keys nil
+                    "Split: writing at ~a~:[~;, those out of sight as you finish~]; \\<insert>\\[tuatara-normal] ~a"
+                    (split-places-phrase split) kept finish))
 
 (defparameter *split-did-words*
   '((:before . "typed before") (:after . "typed after") (:line-starts . "typed at the line starts of")
@@ -332,10 +328,15 @@ written in the background, unless BACKGROUND is NIL."
 (defun dissolve-split (&key quiet (background t))
   "Take the split in force down, saying what it did unless QUIET; BACKGROUND
 NIL leaves the places past its limit that it does not hold as they are. Its
-keys go with it, whichever keymap it armed (ARM-SPLIT)."
+keys go with it, whichever keymap it armed (ARM-SPLIT). Its cursors, when it
+has more than one, are kept in its buffer's position ring, for \\[jump-back]
+to bring back (KEEP-ENDED-CURSORS)."
   (let ((split *split*))
     (when split
       (setf *split* nil)
+      (when (> (length (split-places split)) 1)
+        (keep-ended-cursors (split-buffer split) (copy-seq (split-places split)) (split-primary split)
+                            (split-column split)))
       (close-split-edit split :background background)
       (unless quiet (message "~a" (split-report split)))
       (when (eq (editor-transient-exit *editor*) #'split-exit)
@@ -402,8 +403,8 @@ NIL when it may."
   "The stretches of the current buffer a split searches, (START . END) in
 order, and what they are called: the whole buffer with WHOLE (the part shown
 of a narrowed one); else what is selected (SELECTED-RANGES, a rectangle's
-block and not its rows' whole lines), or the line at point, its newline included, as a replacement takes it
-\(LINE-WITH-ITS-END)."
+block and not its rows' whole lines), or the line at point, its newline
+included, as a replacement takes it (LINE-WITH-ITS-END)."
   (let ((b (current-buffer)))
     (if whole
         (values (list (multiple-value-call #'cons (tuatara.buffer:buffer-bounds b)))
@@ -783,13 +784,13 @@ the editor's thread (WITHIN-SEARCH-BUDGET). Returns what to say."
 (defun hold-matches (buffer regexp reach &key scope words)
   "Find REGEXP in what \\<normal>\\[split-selection] searches in BUFFER, the
 current one, as REACH says (SPLIT-INPUT: the first match on each line without
-one), and hold the matches as cursors, each selecting its match
-\(HOLD-SPLIT). No more are held than there may be cursors (PLACE-LIMIT): one
-more is a refusal, saying so
-\(TOO-MANY-MATCHES-WORDS). The search is tried at once for no longer than a
-search may take on the editor's thread (WITHIN-SEARCH-BUDGET), then goes on in the background, as it
-does from the start over a large text; a key typed meanwhile is read once
-the matches are held or the search handed on.
+one), and hold the matches as cursors, each selecting its match (HOLD-SPLIT).
+No more are held than there may be cursors (PLACE-LIMIT): one more is a
+refusal, saying so (TOO-MANY-MATCHES-WORDS). The search is tried at once for
+no longer than a search may take on the editor's thread
+\(WITHIN-SEARCH-BUDGET), then goes on in the background, as it does from the
+start over a large text; a key typed meanwhile is read once the matches are
+held or the search handed on.
 SCOPE, stretches (START . END) in order named WORDS, is searched in place of
 what is selected."
   (multiple-value-bind (scope words) (if scope (values scope words) (split-ranges (eq reach :buffer)))
@@ -870,19 +871,19 @@ The first character of the regexp is a prefix, taken off:
 \\- and \\% at the start are a plain - and %: f --x takes every -x on the line,
 f \\-x jumps to the next -x.
 The selection says what is searched: a rectangle's block, banked lines with
-any selection made at the time, the selection, each cursor's selection or line,
-or else the line at point; \\[universal-argument] alone takes nothing more, and
-\\[universal-argument] \\[replace-regexp] replaces in a rectangle's rows' whole
-lines. As the regexp is typed, how many matches will be taken shows
-before the prompt. Only what is shown is acted on, whatever is searched: a
-match that a fold hides any of gets no cursor and is left alone, and the echo
-says how many were (a folded headline's line selected is the line shown, not
-what its fold hides). Case is ignored when the regexp has no capital letter. Matches that
-touch are refused. No more matches are held than *CURSORS-LIMIT*: one more is
-refused, the selection left as it was and the pattern kept, so that
-\\[replace-regexp], then the pattern brought back, replaces them all; from
-cursors, the cursors stay as they are. From cursors past their limit nothing
-is searched.
+any selection made at the time, the selection, each cursor's selection or
+line, or else the line at point; \\[universal-argument] alone takes nothing
+more, and \\[universal-argument] \\[replace-regexp] replaces in a rectangle's
+rows' whole lines. As the regexp is typed, how many matches will be taken
+shows before the prompt. Only what is shown is acted on, whatever is searched:
+a match that a fold hides any of gets no cursor and is left alone, and the
+echo says how many were (a folded headline's line selected is the line shown,
+not what its fold hides). Case is ignored when the regexp has no capital
+letter. Matches that touch are refused. No more matches are held than
+*CURSORS-LIMIT*: one more is refused, the selection left as it was and the
+pattern kept, so that \\[replace-regexp], then the pattern brought back,
+replaces them all; from cursors, the cursors stay as they are. From cursors
+past their limit nothing is searched.
 A key the cursors do not answer ends them, doing its own job, as moving to
 another line does. A large text is searched in the background, on all but two
 cores at once, the mode line saying how far it has got (\\[stop-job] stops it);
@@ -999,9 +1000,8 @@ columns outside it as spaces."
 made the others: narrowed to the edge they were narrowed to, or emptied (a
 block's row padded out to its column), then what was typed written; from then
 on each key is written at them as it is typed. A place whose emptying would
-take part of the text a fold hides, but not all of it, is let go first, left as
-it is. Returns
-the places kept."
+take part of the text a fold hides, but not all of it, is let go first, left
+as it is. Returns the places kept."
   (let* ((b (split-buffer split)) (virtual (split-virtual split)) (typing *split-typing*)
          (since (and typing (split-diff (split-typing-original typing)
                                         (split-text split) (split-typing-edges typing)))))
@@ -1136,12 +1136,12 @@ of it shown (CHECK-PLACES-SHOWN)."
   "Start typing at every place of SPLIT: point at the primary place's start,
 or its end when WHERE is :END; with CLEAR, every place emptied first, what
 they held on the kill ring. Places that differ are narrowed to that edge, so
-only what is typed is copied. What is changed from SINCE, the buffer's undo stack
-before the verb began (as it is now by default), to the typing's end is one
-change for undo, the emptying with the typing, as \\<normal>\\[tuatara-change]
-is at every kind of many places: cursors, a rectangle's rows. Refused, nothing
-changed, in a read-only buffer and while a place lies outside the part of the
-buffer shown (READY-FOR-VERB)."
+only what is typed is copied. What is changed from SINCE, the buffer's undo
+stack before the verb began (as it is now by default), to the typing's end is
+one change for undo, the emptying with the typing, as
+\\<normal>\\[tuatara-change] is at every kind of many places: cursors, a
+rectangle's rows. Refused, nothing changed, in a read-only buffer and while a
+place lies outside the part of the buffer shown (READY-FOR-VERB)."
   (ready-for-verb split)
   (let* ((b (split-buffer split)) (virtual (split-virtual split)) (primary (split-edit-primary split)))
     (unless (or clear (split-agree split))
@@ -1172,9 +1172,9 @@ buffer shown (READY-FOR-VERB)."
     (echo "~a" (split-hint split))))
 
 (defun wrap-places (split char)
-  "Wrap every place of SPLIT (every cursor selecting) in
-the pair of the wrap key CHAR (WRAP-PAIR), or take it off where it stands
-outside every one; one change (DELETE-SPANS), the places still held inside."
+  "Wrap every place of SPLIT (every cursor selecting) in the pair of the wrap
+key CHAR (WRAP-PAIR), or take it off where it stands outside every one; one
+change (DELETE-SPANS), the places still held inside."
   (ready-for-verb split)
   (multiple-value-bind (open close) (wrap-pair char)
     (let* ((b (split-buffer split))
@@ -1223,20 +1223,21 @@ result taken in too (which is no typing of yours)."
     (when (and split (eq buffer (split-buffer split)) (eq (split-phase split) :edit))
       (destructuring-bind (s . e) (split-bounds split)
         (unless (or *split-copying* (tuatara.text:batch-swap batch))
-          (loop for edit across (tuatara.text:batch-edits batch)
-                for a = (tuatara.text:edit-start edit)
-                for z = (tuatara.text:edit-end edit)
-                for inserts = (plusp (tuatara.text:edit-insert-length edit))
-                for deleted = (tuatara.text:edit-deleted edit)
-                do (cond ((and (<= s a) (<= z e)))
-                         ((and (not inserts) (< a s) (>= z s) (<= z e))
-                          (note-edge split :before (subseq deleted 0 (- s a))))
-                         ((and (not inserts) (<= s a e) (> z e))
-                          (note-edge split :after (subseq deleted (- e a))))
-                         ((and (not inserts) (< a s) (> z e))
-                          (note-edge split :before (subseq deleted 0 (- s a)))
-                          (note-edge split :after (subseq deleted (- e a))))
-                         (t (setf (split-strayed split) t)))))
+          (loop for k from 0 below (tuatara.text:batch-edit-count batch)
+                for a = (tuatara.text:batch-edit-start batch k)
+                for z = (tuatara.text:batch-edit-end batch k)
+                for inserts = (plusp (tuatara.text:batch-edit-insert-length batch k))
+                do (multiple-value-bind (deleted from) (tuatara.text:batch-edit-deleted batch k)
+                     (flet ((taken (start end) (subseq deleted (+ from start) (+ from end))))
+                       (cond ((and (<= s a) (<= z e)))
+                             ((and (not inserts) (< a s) (>= z s) (<= z e))
+                              (note-edge split :before (taken 0 (- s a))))
+                             ((and (not inserts) (<= s a e) (> z e))
+                              (note-edge split :after (taken (- e a) (- z a))))
+                             ((and (not inserts) (< a s) (> z e))
+                              (note-edge split :before (taken 0 (- s a)))
+                              (note-edge split :after (taken (- e a) (- z a))))
+                             (t (setf (split-strayed split) t)))))))
         (setf (split-bounds split) (cons (tuatara.text:map-position s batch :before)
                                          (tuatara.text:map-position e batch :after)))))))
 
@@ -1301,9 +1302,9 @@ BUFFER's lines end with both."
 (defun place-edit (buffer place diff previous-end)
   "Two values: the edit that changes PLACE of BUFFER as DIFF says (NIL when
 none is needed), and where the place then reaches to. :DIFFERS when the
-deletions past its edges cannot be made there the same way, that is the same number
-of characters with the line breaks where they were; :MEETS when they would reach PREVIOUS-END, the end of the place
-before (when given)."
+deletions past its edges cannot be made there the same way, that is the same
+number of characters with the line breaks where they were; :MEETS when they
+would reach PREVIOUS-END, the end of the place before (when given)."
   (multiple-value-bind (s e) (place-bounds buffer place)
     (let* ((before (split-diff-before diff))
            (after (split-diff-after diff))
@@ -1571,21 +1572,22 @@ two values: the index of the first and the index after the last."
     (loop for i from lo below hi collect (aref (split-places split) i))))
 
 (defun split-highlights (editor window rows)
-  "The places the split holds among ROWS of WINDOW, in :split-place: what each
-cursor selects."
+  "What each cursor of the split selects among ROWS of WINDOW: the real
+cursor's selection in :region, the others' in :region-secondary."
   (declare (ignore editor))
   (let ((split *split*))
     (when (and split (eq (tuatara.display:window-buffer window) (split-buffer split)) (plusp (length rows)))
       (let ((b (split-buffer split)))
         ;; nothing is made for a cursor that selects nothing
-        (loop with places = (split-places split)
+        (loop with places = (split-places split) and primary = (split-primary split)
               for (from . to) in (tuatara.display:shown-ranges rows :buffer b)
               nconc (multiple-value-bind (lo hi) (places-index-range split from to)
                       (loop for i from lo below hi
                             for place = (aref places i)
                             when (cursor-selecting-p place)
                               nconc (multiple-value-bind (s e) (place-bounds b place)
-                                      (and (< s e) (list (list s e :split-place)))))))))))
+                                      (and (< s e)
+                                           (list (list s e (if (eq place primary) :region :region-secondary))))))))))))
 
 (defun split-cursor-positions (editor window rows)
   "Where the split's cursors are drawn in ROWS of WINDOW besides point: at every
@@ -1612,7 +1614,7 @@ other cursor, or while typing as far into its place as point is into its own."
 show them; a buffer is not saved while a split is written at there, and a split
 typed at ends before its buffer is read again from its file, and before an
 undo or a redo."
-  (pushnew 'split-highlights *highlight-functions*)
+  (add-highlight-function 'split-highlights :selections)
   (pushnew 'split-cursor-positions *other-cursor-functions*)
   (pushnew 'split-save-refusal *save-refusals*)
   (pushnew 'split-before-reload *before-reload-functions*)

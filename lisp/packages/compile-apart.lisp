@@ -175,9 +175,11 @@ is refused for names this Tuatara lacks only as it loads in the editor
                               do (incf read (length line))
                               (cond ((> read *package-child-said-limit*))
                                     ((string= line *package-compiling-line*)
-                                     (unless (package-fetch-compiled job)
-                                       (setf (package-fetch-compiled job) t)
-                                       (message "Compiling the package ~a in the background..." name)))
+                                     ;; PACKAGE-FETCH is defined in a later file: called, not inlined
+                                     (locally (declare (notinline package-fetch-compiled (setf package-fetch-compiled)))
+                                       (unless (package-fetch-compiled job)
+                                         (setf (package-fetch-compiled job) t)
+                                         (message "Compiling the package ~a in the background..." name))))
                                     (t (push line said)
                                        (when (> (incf kept) *package-child-said-lines*)
                                          (setf said (subseq said 0 *package-child-said-lines*) kept
@@ -266,7 +268,8 @@ JSON is read from it, never Lisp: nothing is evaluated or interned."
                ((or string integer) value)
                (simple-vector (map 'list #'plain value))
                (t (return-from read-structures-file :unknown)))))
-    (let* ((text (ignoring-errors-reported ("reading ~a" file) (and (probe-file file) (tuatara.io:file-text file))))
+    (let* ((text (ignoring-errors-reported ("reading ~a" file)
+                   (and (tuatara.io:path-kind file) (tuatara.io:file-text file))))
            (read (and text (handler-case (plain (tuatara.text:json-read text))
                              (tuatara.text:json-error () :unknown)))))
       (if (and (listp read)
@@ -346,11 +349,11 @@ failed, why printed, 2 when the request was not taken."
           (let ((*package-compiling* :apart))
             (loop for (name directory file) in (getf plist :prelude)
                   do (handling-errors-reported ("loading the package ~a" name)
-                         (load-package-entry (pathname directory) name
+                         (load-package-entry (tuatara.io:directory-pathname directory) name
                                              file)
                        (error (e) (format t "~&~a was left out: ~a~%" name e))))
             (let ((before (structure-definitions)))
-              (load-package-entry (pathname (getf plist :directory)) (getf plist :name)
+              (load-package-entry (tuatara.io:directory-pathname (getf plist :directory)) (getf plist :name)
                                   (getf plist :file))
               (write-structures-file (structures-file request) (structures-made-since before))))
           0)

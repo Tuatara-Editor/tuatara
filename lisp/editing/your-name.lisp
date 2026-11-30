@@ -15,7 +15,9 @@ with no #+author:, %author% in a note template and $AUTHOR in a snippet.
 full name of your account, else its login name)."
   (or (and *user-full-name* (plusp (length *user-full-name*)) *user-full-name*)
       (let ((entry (ignoring-errors-reported ("looking up your account") (sb-posix:getpwuid (sb-posix:getuid)))))
-        (and entry (let ((gecos (sb-posix:passwd-gecos entry)))
-                     (if (plusp (length gecos))
-                         (subseq gecos 0 (or (position #\, gecos) (length gecos)))
+        (and entry (let* ((gecos (sb-posix:passwd-gecos entry))
+                          (full (subseq gecos 0 (or (position #\, gecos) (length gecos)))))
+                     ;; an account made without a full name may have ",,," there
+                     (if (plusp (length (string-trim " " full)))
+                         full
                          (sb-posix:passwd-name entry)))))))

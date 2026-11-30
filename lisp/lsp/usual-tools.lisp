@@ -1,4 +1,4 @@
-;;;; lisp/lsp/usual-tools.lisp --- The language servers and formatters Helix knows, and what marks a project.
+;;;; lisp/lsp/usual-tools.lisp --- The usual language servers and formatters of each language, and what marks a project.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; From the languages.toml of Helix (https://github.com/helix-editor/helix) at
@@ -42,7 +42,6 @@
     ("codeql" ("codeql" "execute" "language-server" "--check-errors=ON_CHANGE"))
     ("commit-lsp" ("commit-lsp" "run"))
     ("crystalline" ("crystalline" "--stdio"))
-    ("cs" ("cs" "launch" "--contrib" "smithy-language-server" "--" "0"))
     ("csharp-ls" ("csharp-ls"))
     ("cuelsp" ("cue" "lsp" "serve"))
     ("dart" ("dart" "language-server" "--client-id=tuatara"))
@@ -76,8 +75,13 @@
     ("gleam" ("gleam" "lsp"))
     ("glsl_analyzer" ("glsl_analyzer"))
     ("glsld" ("glsld" "--stdio"))
-    ("golangci-lint-lsp" ("golangci-lint-langserver") :options "{\"command\":[\"golangci-lint\",\"run\",\"--output.json.path=stdout\",\"--show-stats=false\",\"--issues-exit-code=1\"]}")
-    ("gopls" ("gopls") :options "{\"hints\":{\"assignVariableTypes\":true,\"compositeLiteralFields\":true,\"constantValues\":true,\"functionTypeParameters\":true,\"parameterNames\":true,\"rangeVariableTypes\":true}}")
+    ("golangci-lint-lsp" ("golangci-lint-langserver")
+     :options #.(concatenate 'string "{\"command\":[\"golangci-lint\",\"run\",\"--output.json.path=stdout\","
+                                     "\"--show-stats=false\",\"--issues-exit-code=1\"]}"))
+    ("gopls" ("gopls")
+     :options #.(concatenate 'string "{\"hints\":{\"assignVariableTypes\":true,\"compositeLiteralFields\":true,"
+                                     "\"constantValues\":true,\"functionTypeParameters\":true,"
+                                     "\"parameterNames\":true,\"rangeVariableTypes\":true}}"))
     ("graphql-language-service" ("graphql-lsp" "server" "-m" "stream"))
     ("hare-lsp" ("hare-lsp" "-S"))
     ("harper-ls" ("harper-ls" "--stdio"))
@@ -102,15 +106,18 @@
     ("lean" ("lake" "serve"))
     ("ltex-ls" ("ltex-ls"))
     ("ltex-ls-plus" ("ltex-ls-plus"))
-    ("lua-language-server" ("lua-language-server") :options "{\"Lua\":{\"hint\":{\"enable\":true,\"arrayIndex\":\"Enable\",\"setType\":true,\"paramName\":\"All\",\"paramType\":true,\"await\":true}}}")
+    ("lua-language-server" ("lua-language-server")
+     :options #.(concatenate 'string "{\"Lua\":{\"hint\":{\"enable\":true,\"arrayIndex\":\"Enable\",\"setType\":true,"
+                                     "\"paramName\":\"All\",\"paramType\":true,\"await\":true}}}"))
     ("luau" ("luau-lsp" "lsp"))
     ("markdoc-ls" ("markdoc-ls" "--stdio"))
     ("markdown-oxide" ("markdown-oxide"))
     ("marksman" ("marksman" "server"))
     ("mesonlsp" ("mesonlsp" "--lsp"))
-    ("metals" ("metals") :options "{\"metals\":{\"inlayHints\":{\"typeParameters\":{\"enable\":true},\"hintsInPatternMatch\":{\"enable\":true}}}}")
+    ("metals" ("metals")
+     :options #.(concatenate 'string "{\"metals\":{\"inlayHints\":{\"typeParameters\":{\"enable\":true},"
+                                     "\"hintsInPatternMatch\":{\"enable\":true}}}}"))
     ("mint" ("mint" "tool" "ls"))
-    ("mojo-lsp-server" ("pixi" "run" "mojo-lsp-server"))
     ("neocmakelsp" ("neocmakelsp" "stdio"))
     ("nil" ("nil"))
     ("nimlangserver" ("nimlangserver"))
@@ -153,7 +160,14 @@
     ("ruby-lsp" ("ruby-lsp"))
     ("ruff" ("ruff" "server"))
     ("rumdl" ("rumdl" "server"))
-    ("rust-analyzer" ("rust-analyzer") :options "{\"inlayHints\":{\"bindingModeHints\":{\"enable\":false},\"closingBraceHints\":{\"minLines\":10},\"closureReturnTypeHints\":{\"enable\":\"with_block\"},\"discriminantHints\":{\"enable\":\"fieldless\"},\"lifetimeElisionHints\":{\"enable\":\"skip_trivial\"},\"typeHints\":{\"hideClosureInitialization\":false}},\"files\":{\"watcher\":\"server\"}}")
+    ("rust-analyzer" ("rust-analyzer")
+     :options #.(concatenate 'string "{\"inlayHints\":{\"bindingModeHints\":{\"enable\":false},"
+                                     "\"closingBraceHints\":{\"minLines\":10},"
+                                     "\"closureReturnTypeHints\":{\"enable\":\"with_block\"},"
+                                     "\"discriminantHints\":{\"enable\":\"fieldless\"},"
+                                     "\"lifetimeElisionHints\":{\"enable\":\"skip_trivial\"},"
+                                     "\"typeHints\":{\"hideClosureInitialization\":false}},"
+                                     "\"files\":{\"watcher\":\"server\"}}"))
     ("serve-d" ("serve-d"))
     ("slangd" ("slangd"))
     ("slint-lsp" ("slint-lsp"))
@@ -166,7 +180,19 @@
     ("starpls" ("starpls"))
     ("styx" ("styx" "lsp"))
     ("superhtml" ("superhtml" "lsp"))
-    ("svelteserver" ("svelteserver" "--stdio") :options "{\"configuration\":{\"typescript\":{\"inlayHints\":{\"parameterTypes\":{\"enabled\":true},\"variableTypes\":{\"enabled\":true},\"propertyDeclarationTypes\":{\"enabled\":true},\"functionLikeReturnTypes\":{\"enabled\":true},\"enumMemberValues\":{\"enabled\":true},\"parameterNames\":{\"enabled\":\"all\"}}},\"javascript\":{\"inlayHints\":{\"parameterTypes\":{\"enabled\":true},\"variableTypes\":{\"enabled\":true},\"propertyDeclarationTypes\":{\"enabled\":true},\"functionLikeReturnTypes\":{\"enabled\":true},\"enumMemberValues\":{\"enabled\":true},\"parameterNames\":{\"enabled\":\"all\"}}}}}")
+    ("svelteserver" ("svelteserver" "--stdio")
+     :options #.(concatenate 'string "{\"configuration\":{\"typescript\":{\"inlayHints\":{\"parameterTypes\":{"
+                                     "\"enabled\":true},\"variableTypes\":{\"enabled\":true},"
+                                     "\"propertyDeclarationTypes\":{\"enabled\":true},"
+                                     "\"functionLikeReturnTypes\":{\"enabled\":true},"
+                                     "\"enumMemberValues\":{\"enabled\":true},"
+                                     "\"parameterNames\":{\"enabled\":\"all\"}}},"
+                                     "\"javascript\":{\"inlayHints\":{\"parameterTypes\":{\"enabled\":true},"
+                                     "\"variableTypes\":{\"enabled\":true},"
+                                     "\"propertyDeclarationTypes\":{\"enabled\":true},"
+                                     "\"functionLikeReturnTypes\":{\"enabled\":true},"
+                                     "\"enumMemberValues\":{\"enabled\":true},"
+                                     "\"parameterNames\":{\"enabled\":\"all\"}}}}}"))
     ("svlangserver" ("svlangserver")
      :options "{\"systemverilog\":{\"includeIndexing\":[\"*.{v,vh,sv,svh}\",\"**/*.{v,vh,sv,svh}\"]}}")
     ("swipl" ("swipl" "-g" "use_module(library(lsp_server))" "-g" "lsp_server:main" "-t" "halt" "--" "stdio"))
@@ -183,7 +209,22 @@
     ("tombi" ("tombi" "lsp"))
     ("ts_query_ls" ("ts_query_ls"))
     ("ty" ("ty" "server"))
-    ("typescript-language-server" ("typescript-language-server" "--stdio") :options "{\"hostInfo\":\"tuatara\",\"typescript\":{\"inlayHints\":{\"includeInlayEnumMemberValueHints\":true,\"includeInlayFunctionLikeReturnTypeHints\":true,\"includeInlayFunctionParameterTypeHints\":true,\"includeInlayParameterNameHints\":\"all\",\"includeInlayParameterNameHintsWhenArgumentMatchesName\":true,\"includeInlayPropertyDeclarationTypeHints\":true,\"includeInlayVariableTypeHints\":true}},\"javascript\":{\"inlayHints\":{\"includeInlayEnumMemberValueHints\":true,\"includeInlayFunctionLikeReturnTypeHints\":true,\"includeInlayFunctionParameterTypeHints\":true,\"includeInlayParameterNameHints\":\"all\",\"includeInlayParameterNameHintsWhenArgumentMatchesName\":true,\"includeInlayPropertyDeclarationTypeHints\":true,\"includeInlayVariableTypeHints\":true}}}")
+    ("typescript-language-server" ("typescript-language-server" "--stdio")
+     :options #.(concatenate 'string "{\"hostInfo\":\"tuatara\","
+                                     "\"typescript\":{\"inlayHints\":{\"includeInlayEnumMemberValueHints\":true,"
+                                     "\"includeInlayFunctionLikeReturnTypeHints\":true,"
+                                     "\"includeInlayFunctionParameterTypeHints\":true,"
+                                     "\"includeInlayParameterNameHints\":\"all\","
+                                     "\"includeInlayParameterNameHintsWhenArgumentMatchesName\":true,"
+                                     "\"includeInlayPropertyDeclarationTypeHints\":true,"
+                                     "\"includeInlayVariableTypeHints\":true}},"
+                                     "\"javascript\":{\"inlayHints\":{\"includeInlayEnumMemberValueHints\":true,"
+                                     "\"includeInlayFunctionLikeReturnTypeHints\":true,"
+                                     "\"includeInlayFunctionParameterTypeHints\":true,"
+                                     "\"includeInlayParameterNameHints\":\"all\","
+                                     "\"includeInlayParameterNameHintsWhenArgumentMatchesName\":true,"
+                                     "\"includeInlayPropertyDeclarationTypeHints\":true,"
+                                     "\"includeInlayVariableTypeHints\":true}}}"))
     ("typespec" ("tsp-server" "--stdio"))
     ("vala-language-server" ("vala-language-server"))
     ("vale-ls" ("vale-ls"))
@@ -192,7 +233,13 @@
     ("vlang-language-server" ("v-analyzer"))
     ("vscode-css-language-server" ("vscode-css-language-server" "--stdio")
      :options "{\"provideFormatter\":true,\"css\":{\"validate\":{\"enable\":true}}}")
-    ("vscode-eslint-language-server" ("vscode-eslint-language-server" "--stdio") :options "{\"validate\":\"on\",\"experimental\":{\"useFlatConfig\":false},\"rulesCustomizations\":[],\"run\":\"onType\",\"problems\":{\"shortenToSingleLine\":false},\"nodePath\":\"\",\"codeAction\":{\"disableRuleComment\":{\"enable\":true,\"location\":\"separateLine\"},\"showDocumentation\":{\"enable\":true}},\"workingDirectory\":{\"mode\":\"location\"}}")
+    ("vscode-eslint-language-server" ("vscode-eslint-language-server" "--stdio")
+     :options #.(concatenate 'string "{\"validate\":\"on\",\"experimental\":{\"useFlatConfig\":false},"
+                                     "\"rulesCustomizations\":[],\"run\":\"onType\","
+                                     "\"problems\":{\"shortenToSingleLine\":false},\"nodePath\":\"\","
+                                     "\"codeAction\":{\"disableRuleComment\":{\"enable\":true,"
+                                     "\"location\":\"separateLine\"},\"showDocumentation\":{\"enable\":true}},"
+                                     "\"workingDirectory\":{\"mode\":\"location\"}}"))
     ("vscode-html-language-server" ("vscode-html-language-server" "--stdio") :options "{\"provideFormatter\":true}")
     ("vscode-json-language-server" ("vscode-json-language-server" "--stdio")
      :options "{\"provideFormatter\":true,\"json\":{\"validate\":{\"enable\":true}}}")
@@ -220,9 +267,7 @@
     ("fennel" :servers ("fennel-ls") :formatter ("fnlfmt" "-"))
     ("fish" :servers ("fish-lsp") :formatter ("fish_indent"))
     ("mint" :servers ("mint"))
-    ("mojo" :servers ("mojo-lsp-server")
-     :formatter ("pixi" "run" "mojo" "format" "-q" "-")
-     :roots ("pixi.toml" "pixi.lock"))
+    ("mojo" :roots ("pixi.toml" "pixi.lock"))
     ("janet" :formatter ("janet-format") :roots ("project.janet"))
     ("json" :servers ("vscode-json-language-server"))
     ("jsonc" :servers ("vscode-json-language-server"))
@@ -267,7 +312,9 @@
     ("php-only" :roots ("composer.json" "index.php"))
     ("blade" :roots ("composer.json" "index.php"))
     ("latex" :servers ("texlab"))
-    ("bibtex" :servers ("texlab") :formatter ("bibtex-tidy" "-" "--curly" "--drop-all-caps" "--remove-empty-fields" "--sort-fields" "--sort=year,author,id" "--strip-enclosing-braces" "--trailing-commas"))
+    ("bibtex" :servers ("texlab")
+     :formatter ("bibtex-tidy" "-" "--curly" "--drop-all-caps" "--remove-empty-fields" "--sort-fields"
+                 "--sort=year,author,id" "--strip-enclosing-braces" "--trailing-commas"))
     ("lean" :servers ("lean") :roots ("lakefile.lean" "lakefile.toml"))
     ("julia" :servers ("julia") :roots ("Manifest.toml" "Project.toml"))
     ("java" :servers ("jdtls") :roots ("pom.xml" "build.gradle" "build.gradle.kts"))
@@ -371,7 +418,7 @@
     ("dhall" :servers ("dhall-lsp-server") :formatter ("dhall" "format"))
     ("nasm" :servers ("asm-lsp"))
     ("gas" :servers ("asm-lsp"))
-    ("smithy" :servers ("cs") :roots ("smithy-build.json"))
+    ("smithy" :roots ("smithy-build.json"))
     ("hdl" :servers ("hdls"))
     ("vhdl" :servers ("vhdl_ls"))
     ("rego" :servers ("regols"))
@@ -428,7 +475,9 @@
     ("tlaplus" :formatter ("tlafmt" "--stdin"))
     ("debian" :servers ("debian-lsp"))
     ("clarity" :servers ("clarinet") :roots ("Clarinet.toml"))
-    ("luau" :servers ("luau") :roots ("aftman.toml" "default.project.json" "wally.toml" "rokit.toml" "selene.toml" ".darklua.json" "foreman.toml" ".luaurc"))
+    ("luau" :servers ("luau")
+     :roots ("aftman.toml" "default.project.json" "wally.toml" "rokit.toml" "selene.toml" ".darklua.json"
+             "foreman.toml" ".luaurc"))
     ("caddyfile" :formatter ("caddy" "fmt" "-"))
     ("cross-config" :servers ("taplo" "tombi"))
     ("git-cliff-config" :servers ("taplo" "tombi"))
@@ -437,7 +486,7 @@
     ("gitlab-ci" :servers ("yaml-language-server" "gitlab-ci-ls"))
     ("wikitext" :servers ("wikitext-lsp"))
     ("kcl" :servers ("kcl-lsp") :formatter ("zoo" "kcl" "fmt" "-"))
-    ("haxe" :servers ("haxe-language-server") :roots ("haxelib.json" "project.xml" "build.hxml"))
+    ("haxe" :roots ("haxelib.json" "project.xml" "build.hxml"))
     ("ripple" :servers ("ripple-lsp") :roots ("package.json"))
     ("woodpecker-ci" :servers ("yaml-language-server") :formatter ("yamlfmt" "-"))
     ("styx" :servers ("styx"))

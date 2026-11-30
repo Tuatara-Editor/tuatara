@@ -128,9 +128,7 @@ program (the desktop's primary selection); the mark at its start."
     (unless (and text (plusp (length text))) (refuse "Nothing is selected anywhere"))
     (mouse-set-point)
     (when (mouse-in-text-p)
-      (let ((p (point)))
-        (push-mark)
-        (goto (tuatara.buffer:buffer-insert (current-buffer) p (text-for-buffer text (current-buffer) p)))))))
+      (insert-with-mark-before (text-for-buffer text (current-buffer) (point))))))
 
 (defun send-to-primary-selection ()
   "Make the text selected in the current buffer the desktop's primary

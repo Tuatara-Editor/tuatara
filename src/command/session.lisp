@@ -570,7 +570,8 @@ Returns the editor."
                             (host-startup-buffer tuatara.runtime:*host*)
                             (tuatara.buffer:find-buffer "*scratch*")
                             (tuatara.buffer:make-buffer "*scratch*"))))
-             (select-window (tuatara.display:make-window first :width (max 1 width) :height (max 1 (- height 2))) editor)
+             (select-window (tuatara.display:make-window first :width (max 1 width) :height (max 1 (- height 2)))
+                            editor)
              (fit-windows editor)
              (note-selected-buffer first)
              ;; let per-command bookkeeping (modal state, gutters) see the buffer now shown

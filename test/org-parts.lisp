@@ -415,6 +415,8 @@ headline's title objects too), to tell two parses apart."
                (other (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "x.py"))))
            (unwind-protect
                 (progn (setf (tuatara.buffer:buffer-file other) #p"/tmp/x.py")
+                       ;; as visiting a file tells of it, by the hook the editor puts it on
+                       (tuatara.lsp::open-files-changed other)
                        (false (equal before (tuatara.lsp::org-block-specs-key note))))
              (tuatara.buffer:kill-buffer other)))
       (tuatara.buffer:kill-buffer note))))

@@ -5,26 +5,27 @@
 
 ;;; Mapped files
 
-(define-record (mapping (:constructor %make-mapping (sap length path fd resources
-                                                   &aux (sources (list (list 0 length fd 0)))))
-                       (:copier nil))
+(define-record (mapping (:constructor %make-mapping (sap length path sources resources)) (:copier nil))
   "A memory-mapped file. SAP addresses LENGTH octets of PATH, read-only,
-outside the Lisp heap, mapped from the open file descriptor (FD), which the
-mapping keeps (so saving can copy straight from it).
+outside the Lisp heap.
 SOURCES lists, in order, the stretches (START END FD DELTA) its octets are
-read from. Those from START below END come from FD at START + DELTA.
+read from: those from START below END come from the open file descriptor
+\(FD) at START + DELTA, which the mapping keeps, so that saving can copy
+straight from it.
 RETARGET-MAPPING-RANGE moves one stretch to another file. LIVE turns false when
 the mapping is closed.
 RESOURCES is a cons whose car lists every (ADDRESS LENGTH FD) the mapping has
-held. RETARGET-MAPPING adds one when the octets are moved to a snapshot, and
+held; once it is closed, the regions it held, made unreadable, FD NIL.
+RETARGET-MAPPING adds one when the octets are moved to a snapshot, and
 RETARGET-MAPPING-RANGE one with no ADDRESS, as the octets it moves lie within
 a region listed already.
 WANTED is the stretch (START . END) of its octets a window shows and reads
 ahead (READ-AHEAD), which a pass reading the file through leaves in memory
 \(WITH-READ-PASS). SEEN is where in the mapping the octets a window showed last
 began. ASKED is the stretch (START . END) asked about last outside a pass
-\(ASK-ABSENT). RELEASING is held while pieces of it are let go of, which
-closing it waits for (LET-GO-RELEASED). PIECES is, of each piece passes
+\(ASK-ABSENT). WANTED and ASKED are each a new cons when they change, so that
+a reader on another thread takes one stretch whole. RELEASING is held while
+pieces of it are let go of, which closing it waits for (LET-GO-RELEASED). PIECES is, of each piece passes
 reading it through hold (HOLD-PIECE), how many hold it and which of its pages
 the system held before.
 HOLES is the stretches (START . END) of a file still arriving from elsewhere
@@ -37,7 +38,6 @@ is asked (LARGE-MAPPING-ADVICE): its readers ask (NOTE-READ, READ-AHEAD)."
   (sap (sb-sys:int-sap 0) :type sb-sys:system-area-pointer :documentation "The foreign pointer to the mapped octets.")
   (length 0 :type fixnum :read-only t :documentation "Number of mapped octets.")
   (path nil :read-only t :documentation "The mapped file's path.")
-  (fd -1 :type fixnum :documentation "The open descriptor the mapped octets came from when last moved whole.")
   (sources '() :type list :documentation "The stretches (START END FD DELTA) a mapping's octets are read from.")
   (resources (list '()) :read-only t :documentation "A cons whose car lists the (ADDRESS LENGTH FD)
 the mapping holds, ADDRESS NIL for a descriptor alone.")
@@ -69,18 +69,28 @@ not arrived, or none can be trusted (MAPPING-TORN)."
         do (when (and (< from end) (> to start))
              (refuse-not-arrived))))
 
-(defun release-resources (resources)
+(defun release-resources (resources &key keep-addresses)
   "Unmap and close every (ADDRESS LENGTH file descriptor (FD)) in the car of
-RESOURCES, once: an FD listed with several stretches is closed once, and a
-region with no ADDRESS is not unmapped (it lies within another)."
-  (let ((closed '()))
+RESOURCES, once: an FD listed with several stretches is closed once, an FD of
+NIL is none, and a region with no ADDRESS is not unmapped (it lies within
+another). With KEEP-ADDRESSES, each region is made unreadable in place of
+being unmapped (anonymous, PROT_NONE) and left in RESOURCES, FD NIL, for a
+later call to unmap: a reader still at it then faults, and never reads
+another file the system has mapped at those addresses."
+  (let ((closed '()) (kept '()))
     (loop for (address length fd) in (shiftf (car resources) '())
           do (when address
-               (tuatara.runtime:ignoring-errors-reported ("unmapping ~d octets" length)
-                 (sb-posix:munmap (sb-sys:int-sap address) length)))
-             (unless (member fd closed)
+               (if (and keep-addresses
+                        (tuatara.runtime:ignoring-errors-reported ("making ~d octets unreadable" length)
+                          (sb-posix:mmap (sb-sys:int-sap address) length sb-posix:prot-none
+                                         (logior sb-posix:map-private sb-posix:map-anon sb-posix:map-fixed) -1 0)))
+                   (push (list address length nil) kept)
+                   (tuatara.runtime:ignoring-errors-reported ("unmapping ~d octets" length)
+                     (sb-posix:munmap (sb-sys:int-sap address) length))))
+             (unless (or (null fd) (member fd closed))
                (push fd closed)
-               (tuatara.runtime:close-fd-quietly fd "the mapped file's descriptor ~d" fd)))))
+               (tuatara.runtime:close-fd-quietly fd "the mapped file's descriptor ~d" fd)))
+    (setf (car resources) kept)))
 
 (sb-ext:defglobal **mapping-lock** (sb-thread:make-mutex :name "tuatara mappings")
   "Held while a mapping is moved or closed, which threads other than the
@@ -105,7 +115,7 @@ than is asked (LARGE-MAPPING-ADVICE)."
   (declare (type fixnum fd size))
   (let* ((sap (sb-posix:mmap nil size sb-posix:prot-read sb-posix:map-private fd 0))
          (resources (list (list (list (sb-sys:sap-int sap) size fd))))
-         (mapping (%make-mapping sap size path fd resources)))
+         (mapping (%make-mapping sap size path (list (list 0 size fd 0)) resources)))
     (large-mapping-advice mapping 0 size)
     (sb-thread:with-mutex (**mapping-lock**)
       (setf (gethash mapping **live-mappings**) t))
@@ -139,7 +149,7 @@ NIL (FD left open) when it was closed meanwhile."
     (when (mapping-live mapping)
       (let ((sap (sb-posix:mmap nil (mapping-length mapping) sb-posix:prot-read sb-posix:map-private fd 0)))
         (push (list (sb-sys:sap-int sap) (mapping-length mapping) fd) (car (mapping-resources mapping)))
-        (setf (mapping-sap mapping) sap (mapping-fd mapping) fd
+        (setf (mapping-sap mapping) sap
               (mapping-sources mapping) (list (list 0 (mapping-length mapping) fd 0)))
         (large-mapping-advice mapping 0 (mapping-length mapping))
         mapping))))
@@ -162,10 +172,14 @@ again and the error signalled, FD left open."
         (handler-bind ((sb-posix:syscall-error
                          (lambda (e)
                            (declare (ignore e))
-                           (multiple-value-bind (was at) (mapping-source mapping start)
-                             (tuatara.runtime:ignoring-errors-reported ("mapping ~a where it was"
-                                                                        (mapping-path mapping))
-                               (sb-posix:mmap address (- end start) sb-posix:prot-read flags was at))))))
+                           ;; each stretch from where it was read, as it may be from several files
+                           (loop for (s e f d) in (mapping-sources mapping)
+                                 for from = (max s start) and to = (min e end)
+                                 when (< from to)
+                                   do (tuatara.runtime:ignoring-errors-reported ("mapping ~a where it was"
+                                                                                 (mapping-path mapping))
+                                        (sb-posix:mmap (sb-sys:sap+ (mapping-sap mapping) from) (- to from)
+                                                       sb-posix:prot-read flags f (+ from d)))))))
           (sb-posix:mmap address (- end start) sb-posix:prot-read flags fd (+ start delta)))
         (large-mapping-advice mapping start end)
         ;; within the region mapped whole, which unmaps it
@@ -188,15 +202,16 @@ where that file's stretch ends."
         finally (error "Offset ~d is past the end of the mapping of ~a." offset (mapping-path mapping))))
 
 (defun close-mapping (mapping)
-  "Unmap MAPPING now, once pieces of it being let go of are (LET-GO-RELEASED).
-Ropes still referring to it signal an error when read."
+  "Close MAPPING now, once pieces of it being let go of are (LET-GO-RELEASED):
+its files are closed and its octets made unreadable, their addresses kept
+until MAPPING is collected (RELEASE-RESOURCES). Ropes still referring to it
+signal an error when read."
   (sb-thread:with-mutex ((mapping-releasing mapping))
     (sb-thread:with-mutex (**mapping-lock**)
       (when (mapping-live mapping)
         (setf (mapping-live mapping) nil)
         (remhash mapping **live-mappings**)
-        (sb-ext:cancel-finalization mapping)
-        (release-resources (mapping-resources mapping)))))
+        (release-resources (mapping-resources mapping) :keep-addresses t))))
   nil)
 
 (declaim (inline check-mapping))
@@ -433,8 +448,9 @@ for each 2 MB, not once a page.")
 with those +READ-AROUND+ about them, when any of them is not in memory; else
 nothing. Not asked about within the stretch asked about last (MAPPING-ASKED)
 or within what a window reads ahead (MAPPING-WANTED), as the octets a window
-shows are: those cost two comparisons. Makes no garbage for a stretch of up
-to 128 KB; a longer one is asked for whole."
+shows are: those cost two comparisons. Makes one cons when it asks, for the
+stretch asked about, and nothing else for a stretch of up to 128 KB; a longer
+one is asked for whole."
   (declare (type fixnum start end))
   (let ((asked (mapping-asked mapping)) (wanted (mapping-wanted mapping)))
     (unless (or (and (<= (the fixnum (car asked)) start) (<= end (the fixnum (cdr asked))))
@@ -455,7 +471,7 @@ to 128 KB; a longer one is asked for whole."
                   (progn (advise-memory (sb-sys:sap+ (mapping-sap mapping) around-from) (- around-to around-from) 3)
                          (setf from around-from length (- around-to around-from)))
                   (setf length (* page (ceiling length page))))))
-        (setf (car asked) from (cdr asked) (+ from length))))))
+        (setf (mapping-asked mapping) (cons from (+ from length)))))))
 
 (defun begin-passage (pass mapping)
   "A PASSAGE of PASS through MAPPING, kept in PASS. Called with PASS's lock
@@ -875,8 +891,7 @@ through the file leaves them in memory (WITH-READ-PASS). Only the latest
 stretch asked for is read, and only while it is the one wanted; the thread
 holds no mapping alive while it waits."
   (declare (type fixnum start end))
-  (let ((wanted (mapping-wanted mapping)))
-    (setf (car wanted) start (cdr wanted) end))
+  (setf (mapping-wanted mapping) (cons start end))
   (setf **read-ahead-request** (list (sb-ext:make-weak-pointer mapping) start end))
   (let ((thread **read-ahead-thread**))
     (unless (and thread (sb-thread:thread-alive-p thread))

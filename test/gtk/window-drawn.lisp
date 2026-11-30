@@ -191,4 +191,4 @@ note what they hold and how they differ."
 ;; given up on after ninety seconds, what was seen written all the same
 (run-steps #'steps (second (uiop:command-line-arguments)) :give-up 90)
 
-(tuatara.terminal:main (list "--gui" (first (uiop:command-line-arguments))))
+(tuatara.program:main (list "--gui" (first (uiop:command-line-arguments))))

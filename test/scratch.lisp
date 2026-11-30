@@ -124,6 +124,25 @@ the editor is busy, so that C-g can stop work and keys typed meanwhile are kept.
       (tuatara.defaults::keep-scratch-texts)
       (false (tuatara.defaults::state-list-entries tuatara.defaults::*scratch-texts*)))))
 
+(define-test (scratch text-grown-too-long-let-go)
+  ;; a text kept while short, then grown past the limit: the older text is let go, not brought back at the next
+  ;; start as if it were the last, and that is said
+  (with-fresh-state
+    (let ((tuatara-user:*scratch-text-kept* t))
+      (fresh-start "i x C-g")
+      (tuatara.defaults::keep-scratch-texts)
+      (true (assoc "*lisp-scratch*" (tuatara.defaults::state-list-entries tuatara.defaults::*scratch-texts*)
+                   :test #'string=))
+      (let ((tuatara.defaults::*rewrite-threshold* 10))
+        (fresh-start "i y z C-g")
+        (tuatara.defaults::keep-scratch-texts)
+        (false (assoc "*lisp-scratch*" (tuatara.defaults::state-list-entries tuatara.defaults::*scratch-texts*)
+                      :test #'string=))
+        (with-test-buffer (b "*scratch-too-long*" :text "more than ten octets")
+          (with-messages-said (said)
+            (tuatara.defaults::keep-scratch-text b)
+            (true (search "too long to keep between sessions: it starts afresh next time" (said)) "~a" (said))))))))
+
 (define-test (scratch shown-and-made-anew)
   ;; killed, M-x lisp-scratch makes a new one as at startup, and says so
   (multiple-value-bind (f editor) (fresh-start "C-x k M-x l i s p - s c r a t c h RET")
@@ -290,7 +309,8 @@ the editor is busy, so that C-g can stop work and keys typed meanwhile are kept.
                (true (search "z" (session-text editor)))
                (true (tuatara.frontend.fake:fake-frame-showing f "Not exited" "kept.txt"))
                (is string= "a" (file-text path))
-               (is string= "xa" (file-text (tuatara.defaults::auto-save-path path))))
+               ;; and what was typed after, too, as the session ended
+               (is string= (session-text editor) (file-text (tuatara.defaults::auto-save-path path))))
              (forget-file-buffers))
         (sb-posix:chmod (namestring shut) #o755)
         (sb-posix:chmod path #o644)))))
@@ -600,4 +620,36 @@ does not take: longer than the editor waits for an evaluation it stopped to end.
        (tuatara.defaults::make-evaluation :kind :values :count 1 :output "" :package *package*)))
   (is string= "#<a value that cannot be printed: no printing here>"
       (tuatara.defaults::value-preview (make-unprintable-sample)))
-  (is string= "(1 2 3) ; \"a b\"" (tuatara.defaults::format-values (list '(1 2 3) (format nil "a~%b")))))
+  (is string= "(1 2 3) ; \"a b\"" (tuatara.defaults::format-values (list '(1 2 3) (format nil "a~%b"))))
+  ;; a huge value is printed only as far as is shown, never whole first
+  (let ((big (make-string 20000000 :initial-element #\a)))
+    (dolist (show (list #'tuatara.defaults::format-values
+                        (lambda (values) (tuatara.defaults::value-preview (first values)))))
+      (let ((before (sb-ext:get-bytes-consed)))
+        (true (search "aaa" (funcall show (list (vector big)))))
+        (true (< (- (sb-ext:get-bytes-consed) before) 4000000) "~:d octets" (- (sb-ext:get-bytes-consed) before))))))
+
+(define-test (scratch too-long-let-go-once)
+  ;; a text too long to keep lets the kept one go once, not at every pause: the list's file is not written
+  ;; again for nothing; grown past the limit a second time, it is let go and said again
+  (with-fresh-state
+    (let ((tuatara.defaults::*rewrite-threshold* 10) (drops 0) (said 0))
+      (sb-int:encapsulate 'tuatara.defaults::state-list-drop 'count
+                          (lambda (function &rest arguments) (incf drops) (apply function arguments)))
+      (sb-int:encapsulate 'tuatara.command:message 'count
+                          (lambda (function control &rest arguments)
+                            (when (search "too long to keep" control) (incf said))
+                            (apply function control arguments)))
+      (unwind-protect
+           (with-test-buffer (b "*scratch-too-long*" :text "more than ten octets")
+             (dotimes (i 5) (tuatara.defaults::keep-scratch-text b))
+             (is = 1 drops)
+             (tuatara.buffer:buffer-replace b 0 (tuatara.buffer:buffer-size b) "short")
+             (tuatara.defaults::keep-scratch-text b)
+             (tuatara.buffer:buffer-replace b 0 (tuatara.buffer:buffer-size b) "more than ten octets again")
+             (tuatara.defaults::keep-scratch-text b)
+             (tuatara.defaults::keep-scratch-text b)
+             (is = 2 drops)
+             (is = 2 said))
+        (sb-int:unencapsulate 'tuatara.command:message 'count)
+        (sb-int:unencapsulate 'tuatara.defaults::state-list-drop 'count)))))

@@ -30,13 +30,14 @@ instead of in memory, so that it never holds the editor up.")
 *REWRITE-THRESHOLD*: work on it goes to the background."
   (> (abs (- end start)) *rewrite-threshold*))
 
-(defun too-large-here-p (start end what)
+(defun too-large-here-p (start end what &optional (limit *rewrite-threshold*))
   "True, saying so, when the text from START below END is more octets than
-*REWRITE-THRESHOLD*: more than WHAT (a phrase such as \"Indenting\") is done on
-at once, on the editor's thread, without holding it up."
-  (when (large-for-here-p start end)
+LIMIT (*REWRITE-THRESHOLD* unless given): more than WHAT (a phrase such as
+\"Indenting\") is done on at once, on the editor's thread, without holding
+it up."
+  (when (> (abs (- end start)) limit)
     (message "~a works on at most ~a at once, and this is ~a: it was not done"
-             what (octets-words *rewrite-threshold*) (octets-words (abs (- end start))))
+             what (octets-words limit) (octets-words (abs (- end start))))
     t))
 
 (defvar *rewrite-piece* (* 64 1024 1024)
@@ -44,7 +45,8 @@ at once, on the editor's thread, without holding it up."
 
 (defvar *rewrite-checkpoint* (* 256 1024)
   "Octets between the places a piece notes how far its input and output have
-got, so that a position is mapped onto the result by rescanning at most this much.")
+got, so that a position is mapped onto the result by rescanning at most this
+much.")
 
 (defvar *rewrite-piece-hook* nil
   "A function each worker calls before its piece, or NIL. Tests use it to keep a
@@ -170,10 +172,12 @@ lines of the text written.")
 NIL until worked out.")
   (regions-memo nil
                 :documentation "What REWRITE-REGIONS has worked out for JOB, NIL before: a cons of two EQUAL hash
-tables, the stretches edited meanwhile widened, by stretch, and the offsets mapped, by offset and bias.")
+tables, the stretches edited meanwhile widened, by stretch, and the offsets
+mapped, by offset and bias.")
   (stretches nil
              :documentation "The replaced matches of JOB between two of its checkpoints, each walked once and kept
-for REWRITE-MAP and REWRITE-UNMAP (MATCHES-BETWEEN-CHECKPOINTS), NIL until one is asked for.")
+for REWRITE-MAP and REWRITE-UNMAP (MATCHES-BETWEEN-CHECKPOINTS), NIL until one
+is asked for.")
   (checkpoint (* 256 1024) :documentation "The value of *REWRITE-CHECKPOINT* as JOB began.")
   (hook nil :documentation "The value of *REWRITE-PIECE-HOOK* as JOB began."))
 
@@ -492,8 +496,8 @@ files not mapped by then are closed."
                     (let ((counted (tuatara.text:index-rope written :progress counting :cancel (rewrite-cancel job)))
                           (dirties (rewrite-tracker job)))
                       (cond (counted
-                             ;; where the stretches edited so far stand, worked out here: the editor works out only those
-                             ;; edited from now on
+                             ;; where the stretches edited so far stand, worked out here: the editor works out only
+                             ;; those edited from now on
                              (when (consp dirties) (rewrite-regions job dirties))
                              (setf (rewrite-result job) counted (rewrite-status job) :done))
                             (t (setf (rewrite-status job) :stopped))))))))
@@ -629,17 +633,17 @@ list in the same order."
 
 (defun matches-between-checkpoints (job index offset &key output)
   "The replaced matches of JOB from the last checkpoint of its piece INDEX
-before OFFSET (CHECKPOINT-BEFORE), an offset in the text read or with OUTPUT in the text
-written, up to the next checkpoint or the piece's end, the empty match at the
-scope's end with the last: three values, a vector
-of fixnums holding S E OS OE for each in turn, S and E in the text read and OS
-and OE in the text written, and the offsets in either text where the stretch
-begins. Each stretch is walked once (REWRITE-WALK) and kept, so that offsets
-mapped one at a time, as anchors are, cost a walk a stretch and not a walk
-each. A walk asks the job's mapper for no more than the job's checkpoint
-interval of text from the checkpoint, where every match of the stretch
-starts, or the line it is on does (WRITE-PIECE), so it costs the same
-however far apart the matches are."
+before OFFSET (CHECKPOINT-BEFORE), an offset in the text read or with OUTPUT
+in the text written, up to the next checkpoint or the piece's end, the empty
+match at the scope's end with the last: three values, a vector of fixnums
+holding S E OS OE for each in turn, S and E in the text read and OS and OE in
+the text written, and the offsets in either text where the stretch begins.
+Each stretch is walked once (REWRITE-WALK) and kept, so that offsets mapped
+one at a time, as anchors are, cost a walk a stretch and not a walk each. A
+walk asks the job's mapper for no more than the job's checkpoint interval of
+text from the checkpoint, where every match of the stretch starts, or the line
+it is on does (WRITE-PIECE), so it costs the same however far apart the
+matches are."
   (let ((piece (aref (rewrite-pieces job) index))
         (piece-out (aref (rewrite-out-starts job) index)))
     (multiple-value-bind (in local allowed lo)
@@ -758,14 +762,17 @@ job read, START below END in the buffer's text now."
   "How many octets longer the stretch DIRTY is now than in the text the job read."
   (- (- (dirty-end dirty) (dirty-start dirty)) (- (dirty-base-end dirty) (dirty-base-start dirty))))
 
-(defun track-edits (dirties edits)
-  "DIRTIES, sorted DIRTY records in the coordinates before an edit batch, after
-the batch's EDITS (sorted, in the same coordinates): stretches that the edits
-touch or join are merged into one, which knows its extent in the text the job
-read and in the text now."
+(defun track-edits (dirties batch)
+  "DIRTIES, sorted DIRTY records in the coordinates before BATCH, after BATCH's
+edits: stretches that the edits touch or join are merged into one, which
+knows its extent in the text the job read and in the text now."
   (let ((items (sort (nconc (mapcar (lambda (d) (list (dirty-start d) (dirty-end d) d)) dirties)
-                            (map 'list (lambda (e) (list (tuatara.text:edit-start e) (tuatara.text:edit-end e) e))
-                                 edits))
+                            ;; an edit stands as how much longer it made the text
+                            (loop for k from 0 below (tuatara.text:batch-edit-count batch)
+                                  for start = (tuatara.text:batch-edit-start batch k)
+                                  for end = (tuatara.text:batch-edit-end batch k)
+                                  collect (list start end (- (tuatara.text:batch-edit-insert-length batch k)
+                                                             (- end start)))))
                      #'< :key #'first))
         (result '()) (before 0) (shift 0))
     ;; BEFORE: how much longer the stretches passed are now than in the text read;
@@ -780,7 +787,7 @@ read and in the text now."
                  (dolist (m members)
                    (if (dirty-p m)
                        (incf grown (dirty-growth m))
-                       (incf moved (- (tuatara.text:edit-insert-length m) (tuatara.text:edit-delete-length m)))))
+                       (incf moved m)))
                  (push (make-dirty (- start before) (- end before grown) (+ start shift) (+ end shift moved)) result)
                  (incf before grown)
                  (incf shift moved))))
@@ -793,7 +800,7 @@ read and in the text now."
       (setf (rewrite-tracker job)
             (if (tuatara.text:batch-swap batch)
                 :all
-                (track-edits tracker (tuatara.text:batch-edits batch)))))))
+                (track-edits tracker batch))))))
 
 ;;; Taking the result in
 
@@ -965,7 +972,7 @@ edited meanwhile as they are now, unless the buffer may no longer take it
                           (replaced-words (- matches taken) lines) (rewrite-words job) (job-done-words seconds taken)))
              (- matches taken))))))))
 
-(defmethod job-kind ((job rewrite))
+(defmethod tuatara.runtime:job-kind ((job rewrite))
   "Every rewrite, whatever it changes: a replacement, the lines, a rectangle's rows."
   'rewrite)
 
@@ -1179,19 +1186,20 @@ MAKE-PER-LINE gives says. MAKE-PER-LINE is called as the job begins with the
 text it changes (a rope) and FROM and TO on that text, where they stand when
 its turn comes. What it gives, PER-LINE, is a function of (FUNCTION SLICE)
 called for each line, SLICE a LINE-SLICE giving the line's start, its end
-\(before the line's end, that is its newline, or with carriage return and
-line feed (CRLF) the carriage return), the next line's start, and the octets
-read around the line (SLICE-OCTET, SLICE-OCTETS read them). It calls FUNCTION with (START END OCTETS) for each
-change it makes, in order, within the line and its line end. DOING names the
-work in a word and WHAT names it in full, for the list of jobs. VERB names it
-as a verb, for when it fails, and LEAVES says what stopping it leaves
-\(REWRITE). REPORT says how it ended. ANNOUNCE, the work in words, is said to go
-on in the background as it starts (SAY-IN-BACKGROUND). PREPARE, when given,
-runs first on the job's thread (LINE-REWRITE). GOAL, when given, a function of
-FROM as the job starts, gives the job's GOAL (REWRITE). One change for undo,
-edits made meanwhile kept, \\[stop-job] stops it. Returns the job, or :QUEUED
-when another job runs or waits in BUFFER, or its lines are still being
-counted: it then waits its turn, FROM and TO followed meanwhile."
+\(before the line's end, that is its newline, or with carriage return and line
+feed (CRLF) the carriage return), the next line's start, and the octets read
+around the line (SLICE-OCTET, SLICE-OCTETS read them). It calls FUNCTION with
+\(START END OCTETS) for each change it makes, in order, within the line and
+its line end. DOING names the work in a word and WHAT names it in full, for
+the list of jobs. VERB names it as a verb, for when it fails, and LEAVES says
+what stopping it leaves (REWRITE). REPORT says how it ended. ANNOUNCE, the
+work in words, is said to go on in the background as it starts
+\(SAY-IN-BACKGROUND). PREPARE, when given, runs first on the job's thread
+\(LINE-REWRITE). GOAL, when given, a function of FROM as the job starts, gives
+the job's GOAL (REWRITE). One change for undo, edits made meanwhile kept,
+\\[stop-job] stops it. Returns the job, or :QUEUED when another job runs or
+waits in BUFFER, or its lines are still being counted: it then waits its turn,
+FROM and TO followed meanwhile."
   (when (queue-if-busy buffer what (list (cons from :before) (cons to :after))
                        (lambda (from to)
                          (start-line-job buffer from to make-per-line :doing doing :what what :verb verb :leaves leaves

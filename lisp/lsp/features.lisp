@@ -184,23 +184,38 @@ two values (WORD-BOUNDS-AT); both POSITION when there is none."
 
 (defvar *completions-resolved* (make-hash-table :test 'eq :weakness :key)
   "The completions servers offered whose details have been asked for
-\(LSP-RESOLVE-COMPLETION), each kept only while the completion is.")
+\(LSP-RESOLVE-COMPLETION), each kept only while the completion is: :ASKED,
+then :ANSWERED once the answer came.")
 
-(defun lsp-resolve-completion (server item)
+(defvar *completion-origins* (make-hash-table :test 'eq :weakness :key)
+  "The completions servers offered, each kept only while the completion is,
+with what it was offered for: (DOC SERVER VERSION), VERSION the number of
+DOC's text it was asked of.")
+
+(defun completion-resolvable-p (server)
+  "True when SERVER gives what it leaves out of its completions when asked (completionItem/resolve)."
+  (tuatara.text:json-true-p (tuatara.text:json-get (lsp-server-capabilities server) "completionProvider"
+                                                   "resolveProvider")))
+
+(defun lsp-resolve-completion (server item &optional then)
   "Ask SERVER, once, for what it leaves out of ITEM, a completion it offered,
-until it is chosen (its documentation, what it is); put in ITEM once it comes,
-for the box beside the list to show."
-  (when (and (not (gethash item *completions-resolved*))
-             (tuatara.text:json-true-p (tuatara.text:json-get (lsp-server-capabilities server)
-                                                              "completionProvider"
-                                                              "resolveProvider")))
-    (setf (gethash item *completions-resolved*) t)
+until it is chosen (its documentation, what it is, the other edits it makes);
+put in ITEM once it comes, for the box beside the list to show. THEN, when
+given, is called with no arguments once it is put in; it is asked again for
+that when it was asked before and has not yet answered."
+  (when (and (completion-resolvable-p server)
+             (or (not (gethash item *completions-resolved*))
+                 (and then (eq (gethash item *completions-resolved*) :asked))))
+    (setf (gethash item *completions-resolved*) :asked)
     (lsp-request server "completionItem/resolve" item
                  (lambda (result error)
                    (when (and (null error) (hash-table-p result))
-                     (dolist (key '("documentation" "detail"))
+                     (setf (gethash item *completions-resolved*) :answered)
+                     (dolist (key '("documentation" "detail" "additionalTextEdits"))
                        (let ((value (tuatara.text:json-get result key)))
-                         (when value (setf (gethash key item) value)))))))))
+                         (when value (setf (gethash key item) value))))
+                     (when then (funcall then))))
+                 :seconds *lsp-wait*)))
 
 (defun completion-item-insert (item)
   "What ITEM, a completion a server offers, puts in: its edit's text, its text,
@@ -210,7 +225,7 @@ or its label."
 
 (defun lsp-completion-item-text (item)
   "What ITEM, a completion a server offers, is matched by and shown as: what
-it puts in; for a snippet (put in by LSP-SNIPPET-INSERTED), its label."
+it puts in; for a snippet (put in by LSP-COMPLETION-INSERTED), its label."
   (if (snippet-item-p item)
       (or (tuatara.text:json-text item "filterText") (tuatara.text:json-text item "label") "")
       (completion-item-insert item)))
@@ -219,13 +234,44 @@ it puts in; for a snippet (put in by LSP-SNIPPET-INSERTED), its label."
   "True when ITEM, a completion a server offers, is a snippet: text with fields to fill in."
   (and (hash-table-p item) (eql 2 (tuatara.text:json-get item "insertTextFormat"))))
 
-(defun lsp-snippet-inserted (buffer candidate start end)
+(defun put-completion-edits (buffer item)
+  "Make the other edits of ITEM, a server's completion just put in BUFFER
+\(an import of the name), as one change: placed in the text it was offered
+for (*COMPLETION-ORIGINS*), moved with what was typed since; true when they
+were made."
+  (let* ((origin (gethash item *completion-origins*))
+         (doc (first origin))
+         (then (and doc (member doc (buffer-docs buffer)) (doc-as-sent doc (third origin))))
+         (edits (and then (doc-text-edits then (second origin) (tuatara.text:json-get item "additionalTextEdits")))))
+    (and edits (plusp (put-in-edits buffer edits)))))
+
+(defun lsp-completion-inserted (buffer candidate start end)
   "After CANDIDATE was put in BUFFER from START below END: when it is a
-server's snippet, the snippet in its place, its fields to fill in."
-  (let ((item (candidate-value candidate)))
+server's snippet, the snippet in its place, its fields to fill in; then the
+other edits the completion makes (an import of the name), in the same step
+of undo. Those its server gives only when asked are put in once it answers,
+while nothing else has changed the text, joined to that step."
+  (let ((item (candidate-value candidate))
+        ;; the undo history before the candidate went in, which may be put in outside a command
+        (since (cdr (tuatara.buffer:buffer-undo-stack buffer))))
     (when (snippet-item-p item)
       (put-snippet buffer start end
-                   (make-snippet (tuatara.text:json-text item "label") nil (completion-item-insert item))))))
+                   (make-snippet (tuatara.text:json-text item "label") nil (completion-item-insert item))))
+    (let ((origin (and (hash-table-p item) (gethash item *completion-origins*))))
+      (cond ((null origin))
+            ((tuatara.text:json-get item "additionalTextEdits")
+             (when (put-completion-edits buffer item)
+               (tuatara.buffer:merge-undo-groups buffer since)))
+            ((not (eq (gethash item *completions-resolved*) :answered))
+             (let ((version (tuatara.buffer:buffer-version buffer)))
+               (lsp-resolve-completion (second origin) item
+                                       (lambda ()
+                                         (when (and (live-buffer-p buffer)
+                                                    (eq version (tuatara.buffer:buffer-version buffer))
+                                                    (tuatara.text:json-get item "additionalTextEdits"))
+                                           (let ((since (cdr (tuatara.buffer:buffer-undo-stack buffer))))
+                                             (when (put-completion-edits buffer item)
+                                               (tuatara.buffer:merge-undo-groups buffer since))))))))))))
 
 (defun completion-items (result)
   "The completions RESULT, a server's answer, offers, as a list: a list's
@@ -263,7 +309,10 @@ does not answer in time, what ELSE, a function of no arguments, gives."
   (with-lsp-server (doc server) (buffer "completionProvider" "completion" :position position :else (funcall else))
     (lsp-later doc server "textDocument/completion" (doc-params doc server position) "complete"
                (lambda (result)
-                 (let ((items (completion-items result)))
+                 (let ((items (completion-items result))
+                       (origin (list doc server (lsp-doc-version doc))))
+                   (dolist (item items)
+                     (setf (gethash item *completion-origins*) origin))
                    (when items
                      (values (lsp-completion-start buffer doc server items position) position
                              (mapcar (lambda (item) (make-candidate (lsp-completion-item-text item) :value item))
@@ -332,14 +381,20 @@ into strings but for the line shown."
           (when *location-files* (setf (gethash path *location-files*) rope))
           rope))))
 
+(defun shown-line-text (rope line)
+  "The 0-based LINE of ROPE as shown beside a place a server names: without
+the spaces and tabs about it, *LSP-LOCATION-LINE-LENGTH* characters at most,
+no more than four times as many octets of it read."
+  (let ((text (string-trim '(#\Space #\Tab) (rope-line-text rope line (* 4 *lsp-location-line-length*)))))
+    (subseq text 0 (min (length text) *lsp-location-line-length*))))
+
 (defun location-line (server path line)
   "The text of the 0-based LINE of the file at PATH, for a place SERVER names:
 from the buffer that has it open, else from the file (LOCATION-FILE-ROPE);
 empty otherwise. At most *LSP-LOCATION-LINE-LENGTH* characters of it."
   (let* ((open (buffer-visiting path))
-         (rope (if open (tuatara.buffer:buffer-text open) (location-file-rope server path)))
-         (text (if rope (rope-line-text rope line (* 4 *lsp-location-line-length*)) "")))
-    (string-trim '(#\Space #\Tab) (subseq text 0 (min (length text) *lsp-location-line-length*)))))
+         (rope (if open (tuatara.buffer:buffer-text open) (location-file-rope server path))))
+    (if rope (shown-line-text rope line) "")))
 
 (defun location-uri (location)
   "The uniform resource identifier (URI) of the file LOCATION, a place a
@@ -359,7 +414,7 @@ no place."
                   (rope (tuatara.buffer:buffer-text buffer))
                   (at (doc-byte doc server (tuatara.text:json-get range "start")))
                   (line (tuatara.text:byte->line rope at)))
-             (make-definition (format nil "~d: ~a" (1+ line) (string-trim '(#\Space #\Tab) (rope-line-text rope line)))
+             (make-definition (format nil "~d: ~a" (1+ line) (shown-line-text rope line))
                               (tuatara.buffer:buffer-name buffer)
                               (lambda ()
                                 (if (live-buffer-p buffer) (values buffer (min at (tuatara.buffer:buffer-size buffer)))
@@ -566,15 +621,17 @@ nothing else is said."
   (multiple-value-bind (doc server) (and *lsp-hover-echo* (lsp-word-at buffer position)
                                          (lsp-doc-at buffer position "hoverProvider" "hover"))
     (when server
-      (lsp-request server "textDocument/hover" (doc-params doc server position)
-                   (lambda (result error)
-                     (declare (ignore error))
-                     (let ((line (and (hash-table-p result) (hover-summary (tuatara.text:json-get result "contents")))))
-                       (when (and line
-                                  (eq (current-buffer) buffer)
-                                  (eql (point) position)
-                                  (null (editor-message *editor*)))
-                         (echo "~a" line))))))))
+      (lsp-ask-anew doc :hover server "textDocument/hover" (doc-params doc server position)
+                    (lambda (result error)
+                      (declare (ignore error))
+                      (let ((line (and (hash-table-p result)
+                                       (hover-summary (tuatara.text:json-get result "contents")))))
+                        (when (and line
+                                   (eq (current-buffer) buffer)
+                                   (eql (point) position)
+                                   (null (editor-message *editor*)))
+                          (echo "~a" line))))
+                    :seconds *lsp-wait*))))
 
 (defun lsp-echo-at (buffer position)
   "Say in the echo area the parameters of the call at POSITION of BUFFER, as
@@ -584,13 +641,14 @@ POSITION is (LSP-ECHO-HOVER)."
       (and *lsp-signature-help* (lsp-doc-at buffer position "signatureHelpProvider" "signature-help"))
     (if (null server)
         (lsp-echo-hover buffer position)
-        (lsp-request server "textDocument/signatureHelp" (doc-params doc server position)
-                     (lambda (result error)
-                       (declare (ignore error))
-                       (let ((words (and (hash-table-p result) (lsp-signature-words result))))
-                         (cond ((not (and (eq (current-buffer) buffer) (eql (point) position))))
-                               (words (when (null (editor-message *editor*)) (echo "~a" words)))
-                               (t (lsp-echo-hover buffer position)))))))))
+        (lsp-ask-anew doc :signature server "textDocument/signatureHelp" (doc-params doc server position)
+                      (lambda (result error)
+                        (declare (ignore error))
+                        (let ((words (and (hash-table-p result) (lsp-signature-words result))))
+                          (cond ((not (and (eq (current-buffer) buffer) (eql (point) position))))
+                                (words (when (null (editor-message *editor*)) (echo "~a" words)))
+                                (t (lsp-echo-hover buffer position)))))
+                      :seconds *lsp-wait*))))
 
 ;;; The name at the cursor, and its other uses
 
@@ -599,12 +657,16 @@ POSITION is (LSP-ECHO-HOVER)."
 
 (defun symbol-highlight-items (doc server result)
   "RESULT, SERVER's answer of a name's uses in DOC, as the places to show them
-in :symbol-highlight, each (START END FACE), *LSP-MOST-HIGHLIGHTS* at most."
-  (loop for h across (tuatara.text:json-items result)
-        for i below *lsp-most-highlights*
-        for (start end) = (multiple-value-list (doc-range-bytes doc server (tuatara.text:json-get h "range")))
-        when start
-        collect (list start end :symbol-highlight)))
+in :symbol-highlight, each (START END FACE), *LSP-MOST-HIGHLIGHTS* at most, a
+vector in order of place."
+  (sort (coerce (loop for h across (tuatara.text:json-items result)
+                      for i below *lsp-most-highlights*
+                      for (start end) = (multiple-value-list
+                                         (doc-range-bytes doc server (tuatara.text:json-get h "range")))
+                      when start
+                        collect (list start end :symbol-highlight))
+                'simple-vector)
+        #'< :key #'first))
 
 (defun lsp-ask-symbol-highlights (buffer position)
   "Ask the server of BUFFER that finds a name's uses for those of the name at
@@ -613,29 +675,39 @@ there."
   (multiple-value-bind (doc server) (and *lsp-highlight-symbol* (lsp-word-at buffer position)
                                          (lsp-doc-at buffer position "documentHighlightProvider" "document-highlight"))
     (when server
-      (lsp-request server "textDocument/documentHighlight" (doc-params doc server position)
-                   (lambda (result error)
-                     (when (and (null error) (live-buffer-p buffer)
-                                (eql (tuatara.buffer:buffer-point buffer) position))
-                       (setf (tuatara.buffer:buffer-local buffer 'lsp-symbol-highlights)
-                             (make-placed (tuatara.buffer:buffer-version buffer)
-                                          (symbol-highlight-items doc server result)))))))))
+      (lsp-ask-anew doc :highlight server "textDocument/documentHighlight" (doc-params doc server position)
+                    (lambda (result error)
+                      (when (and (null error) (live-buffer-p buffer)
+                                 (eql (tuatara.buffer:buffer-point buffer) position))
+                        (setf (tuatara.buffer:buffer-local buffer 'lsp-symbol-highlights)
+                              (make-placed (tuatara.buffer:buffer-version buffer)
+                                           (symbol-highlight-items doc server result)))))
+                    :seconds *lsp-wait*))))
 
 (defun symbol-highlights-here-p (buffer position)
-  "True when POSITION of BUFFER is within one of the uses of a name shown."
+  "True when POSITION of BUFFER is within one of the uses of a name shown.
+Only the use found there is moved with the text typed since (PLACED-ITEM).
+Complexity: O(log uses)."
   (let ((placed (tuatara.buffer:buffer-local buffer 'lsp-symbol-highlights)))
-    (and placed (some (lambda (h) (<= (first h) position (second h))) (placed-items-now placed buffer)))))
+    (and placed
+         (let ((i (placed-first placed buffer (lambda (h) (>= (second h) position)))))
+           (and (< i (length (placed-items placed)))
+                (<= (first (placed-item placed i buffer)) position))))))
 
 (defun symbol-highlights (editor window rows)
-  "The uses of the name the cursor rests on in ROWS of WINDOW."
+  "The uses of the name the cursor rests on in ROWS of WINDOW. Complexity:
+O(log uses + those shown)."
   (declare (ignore editor))
   (let* ((buffer (tuatara.display:window-buffer window))
          (placed (tuatara.buffer:buffer-local buffer 'lsp-symbol-highlights)))
     (when (and placed (plusp (length rows)))
       (let ((from (tuatara.display:row-start (aref rows 0)))
             (to (tuatara.display:row-end (aref rows (1- (length rows))))))
-        (loop for (start end face) in (placed-items-now placed buffer)
-              when (and (< start to) (> end from) (< start end)) collect (list start end face))))))
+        (loop for i from (placed-first placed buffer (lambda (h) (> (second h) from)))
+                below (length (placed-items placed))
+              for (start end face) = (placed-item placed i buffer)
+              while (< start to)
+              when (< start end) collect (list start end face))))))
 
 (defvar *lsp-rest* nil
   "Where the cursor last stopped in a buffer open in a language server, as
@@ -712,30 +784,48 @@ narrowed to another part, as a server's changes reach the whole file."
 
 (defun workspace-edit-changes (edit)
   "The changes of EDIT, a server's WorkspaceEdit, a file at a time: each (URI
-. EDITS) with the file's uniform resource identifier (URI) first; and as a
-second value how many files it would make, rename or delete."
+EDITS VERSION) with the file's uniform resource identifier (URI) first, and
+the number of the text they were worked out for, or NIL when they name none;
+and as a second value how many files it would make, rename or delete."
   (let ((changes '()) (others 0))
     (let ((by-uri (tuatara.text:json-get edit "changes")))
       (when (hash-table-p by-uri)
-        (maphash (lambda (uri edits) (push (cons uri edits) changes)) by-uri)))
+        (maphash (lambda (uri edits) (push (list uri edits nil) changes)) by-uri)))
     (loop for change across (tuatara.text:json-items edit "documentChanges")
           do (if (tuatara.text:json-get change "kind")
                  (incf others)
-                 (push (cons (tuatara.text:json-text change "textDocument" "uri")
-                             (tuatara.text:json-get change "edits"))
+                 (push (list (tuatara.text:json-text change "textDocument" "uri")
+                             (tuatara.text:json-get change "edits")
+                             (tuatara.text:json-integer change "textDocument" "version"))
                        changes)))
     (values (nreverse changes) others)))
 
-(defun lsp-apply-file-edits (server uri edits)
+(defun lsp-apply-file-edits (server uri edits &optional version)
   "Make EDITS, SERVER's TextEdits of what the address uniform resource
 identifier (URI) names, in its buffer as one change, the file opened when
 no buffer has it: true when it changed, NIL when there was nothing to
-change; else words saying why not."
+change; else words saying why not, among them a buffer with changes not
+saved that is not open in SERVER, whose edits are of the file as saved.
+VERSION, when given, is the number of the text sent that EDITS were worked
+out for: their places are read in that text (DOC-AS-SENT), and nothing is
+changed once it is no longer kept."
   (let ((path (uri-path uri)))
     (cond ((null path) (format nil "~a is no file here" uri))
-          ((untrusted-path-p path) (format nil "~a is untrusted (*untrusted-directories*)" (abbreviated-path path)))
+          ((let ((why (untrusted-reason path)))
+             (and why (format nil "~a is untrusted: ~a" (abbreviated-path path) why))))
           (t (multiple-value-bind (buffer doc) (uri-buffer uri :visit t)
+               ;; a document of another server's is not the text this one has: it read the file
+               (when (and doc (not (member server (lsp-doc-servers doc))))
+                 (setf doc nil))
+               (let ((then (and doc (doc-as-sent doc version))))
+                 (when (and doc (null then))
+                   (return-from lsp-apply-file-edits
+                     (format nil "~a has changed since its server worked out its changes"
+                             (tuatara.buffer:buffer-name buffer))))
+                 (setf doc then))
                (cond ((null buffer) (format nil "~a is not there (no file is made)" (abbreviated-path path)))
+                     ((and (null doc) (tuatara.buffer:buffer-modified-p buffer))
+                      (format nil "~a has changes its server has not seen" (tuatara.buffer:buffer-name buffer)))
                      ((or (buffer-read-only-p buffer) (tuatara.io:safe-visit-p buffer))
                       (format nil
                               "~a is ~:[read only~;opened safely~]"
@@ -782,8 +872,8 @@ what was left alone, or NIL."
                 (multiple-value-bind (prompt details) (workspace-edit-question server paths asked)
                   (y-or-n-p* prompt :fresh asked :details details)))
         (let ((done 0) (left '()))
-          (loop for (uri . edits) in changes
-                do (let ((outcome (lsp-apply-file-edits server uri edits)))
+          (loop for (uri edits version) in changes
+                do (let ((outcome (lsp-apply-file-edits server uri edits version)))
                      (cond ((stringp outcome) (push outcome left))
                            (outcome (incf done)))))
           (when (plusp others)
@@ -1050,10 +1140,10 @@ the parameters of the call, what the thing is; ask for the inlay hints of the
 lines shown as they are drawn; bind code's keys under \\`C-c'."
   (pushnew 'lsp-note-rest (editor-post-command-functions editor))
   (pushnew 'lsp-rest-tick *tick-functions*)
-  (pushnew 'symbol-highlights *highlight-functions*)
+  (add-highlight-function 'symbol-highlights :marks)
   (pushnew 'note-hint-view *view-change-functions*)
   (pushnew 'code-context-keys *key-hint-focus-functions*)
-  (pushnew 'lsp-snippet-inserted *popup-insert-functions*)
+  (pushnew 'lsp-completion-inserted *popup-insert-functions*)
   (let ((keymap (mode-keymap 'prog-mode)))
     (loop for (keys command label) in *code-context-keys*
           do (define-key keymap keys command)

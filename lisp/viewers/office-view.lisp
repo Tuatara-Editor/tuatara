@@ -61,9 +61,11 @@ text.
      :read pptx-read-note)
     (:kind :doc :words "Word document of before 2007" :names ("doc" "dot") :container :ole :kinds (:ole))
     (:kind :xls :words "Excel workbook of before 2007" :names ("xls" "xlt") :container :ole :kinds (:ole))
-    (:kind :ppt :words "PowerPoint presentation of before 2007" :names ("ppt" "pot" "pps") :container :ole :kinds (:ole))
+    (:kind :ppt :words "PowerPoint presentation of before 2007" :names ("ppt" "pot" "pps") :container :ole
+     :kinds (:ole))
     (:kind :odt :words "OpenDocument text" :names ("odt" "ott") :container :zip :kinds (:odt) :read odf-read-note)
-    (:kind :ods :words "OpenDocument spreadsheet" :names ("ods" "ots") :container :zip :kinds (:ods) :read odf-read-note)
+    (:kind :ods :words "OpenDocument spreadsheet" :names ("ods" "ots") :container :zip :kinds (:ods)
+     :read odf-read-note)
     (:kind :odp
      :words "OpenDocument presentation"
      :names ("odp" "otp")
@@ -159,7 +161,8 @@ drawing PDFs in it."
 (defun office-page-words ()
   "What shows Office documents here, as M-x check-health says it."
   (if (tuatara.io:sandbox-find-program *office-page-program*)
-      (format nil "Word, Excel, PowerPoint and OpenDocument files' pages (and those of before 2007) by ~a (LibreOffice: its Writer, Calc and Impress), their text by Tuatara"
+      (format nil "Word, Excel, PowerPoint and OpenDocument files' pages (and those of before 2007) by ~a ~
+                   (LibreOffice: its Writer, Calc and Impress), their text by Tuatara"
               *office-page-program*)
       (format nil "Word, Excel, PowerPoint and OpenDocument files' text by Tuatara, their pages by none (~a): ~a"
               *office-page-program* (outside-program-install-words :office))))
@@ -167,16 +170,16 @@ drawing PDFs in it."
 ;;; In rimu's preview
 
 (defun office-preview (fd path size office &key pixels cancel (read t))
-  "The preview of the Office document of the kind OFFICE (*OFFICE-FORMATS*) open as
-file descriptor (FD), PATH's, of SIZE octets, as three values: the document
-read as text by its kind's reader, or NIL for a kind shown only as its pages
-or with READ NIL (for a file from outside: the reader works outside the sandbox);
-notes for the line over it, each (TEXT . FACE): how many pages, or why they
-were not drawn; and with PIXELS, the most width and height in pixels, its
-first page drawn as large as fits there by LibreOffice shut in by the sandbox,
-when it is installed and *OFFICE-VIEW-PAGES* is true, or NIL. CANCEL, a cons,
-stops it when its car turns true. Waits for the programs: call it from a
-thread working in the background."
+  "The preview of the Office document of the kind OFFICE (*OFFICE-FORMATS*) open
+as file descriptor (FD), PATH's, of SIZE octets, as three values: the document
+read as text by its kind's reader, or NIL for a kind shown only as its pages or
+with READ NIL (for a file from outside, the reader working outside the sandbox);
+notes for the line over it, each (TEXT . FACE): how many pages, or why they were
+not drawn; and with PIXELS, the most width and height in pixels, its first page
+drawn as large as fits there by LibreOffice shut in by the sandbox, when it is
+installed and *OFFICE-VIEW-PAGES* is true, or NIL. CANCEL, a cons, stops it when
+its car turns true. Waits for the programs: call it from a thread working in the
+background."
   (let ((text (let ((reader (and read (getf office :read))))
                 (and reader
                      (funcall reader path :octets (fd-octets fd path size *docx-largest-file*) :cancel cancel))))
@@ -226,12 +229,13 @@ any. The file read is refused when it is another than the one the visit
 judged (PAGES' :VIEWED-STAMP, else FILE-VIEW-STAMP)."
   (let ((name (tuatara.io:native-file-name native))
         (same-as (or (and pages (tuatara.buffer:buffer-local pages :viewed-stamp)) (file-view-stamp))))
-    (reading-buffer '*office-readings* (lambda (b) (tuatara.buffer:buffer-local b 'office-reading)) native
+    (reading-buffer '*office-readings* (lambda (b) (tuatara.buffer:buffer-local b :viewed-file)) native
                     (format nil "~a (text)" name) (format nil "Reading ~a...~%" name) 'org-mode
                     (lambda (buffer)
-                      (setf (tuatara.buffer:buffer-local buffer 'office-reading) native
+                      ;; the file it shows, as every view keeps it (SHOWN-FILE)
+                      (setf (tuatara.buffer:buffer-local buffer :viewed-file) native
                             (tuatara.buffer:buffer-local buffer 'office-pages) pages)
-                      (when pages (setf (buffer-override-keymap buffer) *office-reading-keymap*))
+                      (when pages (setf (buffer-owned-keymap buffer 'office-reading) *office-reading-keymap*))
                       (tuatara.runtime:start-job-thread
                        (make-office-read-job buffer native office)
                        (lambda (job)

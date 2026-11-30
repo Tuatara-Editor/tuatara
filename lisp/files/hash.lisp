@@ -100,11 +100,11 @@ given, which stopping ends. SOURCE is closed at the end, however it comes
   (context :pointer) (digest :pointer) (engine :pointer))
 
 (tuatara.runtime:define-c-function ("EVP_DigestUpdate" evp-digest-update) :int
-  "Add the COUNT octets at DATA to the sum in CONTEXT."
+  "Add the COUNT octets at DATA to the sum in CONTEXT; 1 when they were added."
   (context :pointer) (data :pointer) (count :size))
 
 (tuatara.runtime:define-c-function ("EVP_DigestFinal_ex" evp-digest-final) :int
-  "Write the sum in CONTEXT at OUT, SIZE a null pointer."
+  "Write the sum in CONTEXT at OUT, SIZE a null pointer; 1 when it was written."
   (context :pointer) (out :pointer) (size :pointer))
 
 (defun library-sum (source buffer digest cancel done)
@@ -119,12 +119,14 @@ DONE as it has them, SOURCE left open."
              (refuse "~a could not start a ~:[SHA-256~;MD5~] sum" *hash-library* (eq digest :md5)))
            (loop for n = (if (car cancel) (return-from library-sum nil) (funcall source buffer))
                  while (plusp n)
-                 do (sb-sys:with-pinned-objects (buffer)
-                      (evp-digest-update ctx (sb-sys:vector-sap buffer) n))
+                 do (unless (= 1 (sb-sys:with-pinned-objects (buffer)
+                                   (evp-digest-update ctx (sb-sys:vector-sap buffer) n)))
+                      (refuse "~a could not add to a sum" *hash-library*))
                     (incf (car done) n))
            (let ((sum (make-array (if (eq digest :md5) 16 32) :element-type '(unsigned-byte 8))))
-             (sb-sys:with-pinned-objects (sum)
-               (evp-digest-final ctx (sb-sys:vector-sap sum) null))
+             (unless (= 1 (sb-sys:with-pinned-objects (sum)
+                            (evp-digest-final ctx (sb-sys:vector-sap sum) null)))
+               (refuse "~a could not end a sum" *hash-library*))
              (tuatara.text:octets-hex sum)))
       (evp-md-ctx-free ctx))))
 
@@ -180,23 +182,16 @@ in memory what was there; called with NIL, it lets go of that (CLOSE-SOURCE)."
                   (tuatara.text:end-file-read-pass (shiftf pass nil)))
               n))))))
 
-(defun vector-source (octets start end)
-  "A source for SUM-SOURCE of OCTETS from START below END."
-  (let ((at start))
+(defun range-source (octets start end)
+  "A source for SUM-SOURCE of OCTETS, a vector of octets or a rope, from START
+below END."
+  (let ((at start) (rope (tuatara.text:rope-p octets)))
     (lambda (buffer)
       (let ((n (if buffer (min (length buffer) (- end at)) 0)))
         (when (plusp n)
-          (replace buffer octets :start2 at :end2 (+ at n))
-          (incf at n))
-        n))))
-
-(defun text-source (rope start end)
-  "A source for SUM-SOURCE of ROPE's octets from START below END."
-  (let ((at start))
-    (lambda (buffer)
-      (let ((n (if buffer (min (length buffer) (- end at)) 0)))
-        (when (plusp n)
-          (tuatara.text:rope-copy-into rope at (+ at n) buffer)
+          (if rope
+              (tuatara.text:rope-copy-into octets at (+ at n) buffer)
+              (replace buffer octets :start2 at :end2 (+ at n)))
           (incf at n))
         n))))
 
@@ -228,25 +223,34 @@ here. Returns the job."
               (setf (hash-job-sum job) sum (hash-job-status job) (if sum :done :stopped)))))
      :name "tuatara sum" :details (format nil "~:d octets" total))))
 
-(defun hash-file (buffer path)
-  "Start summing the file at PATH as it is on disk, for BUFFER; or say why not
-and return NIL. A file that changes while it is summed has no one sum: that is
-said instead, except for the files the kernel makes up as they are read."
+(defun buffer-file-sum-name (buffer)
+  "What the sum of BUFFER's file is said to be of: its name and \"on disk\", or
+for a file on another machine the copy here of it."
+  (let ((remote (buffer-remote-name buffer)))
+    (if remote
+        (format nil "the copy here of ~a" remote)
+        (format nil "~a on disk" (abbreviated-path (tuatara.buffer:buffer-file buffer))))))
+
+(defun hash-file (buffer path called)
+  "Start summing the file at PATH as it is on disk, for BUFFER, CALLED so in
+what is said; or say why not and return NIL. A file that changes while it is
+summed has no one sum: that is said instead, except for the files the kernel
+makes up as they are read."
   (let ((fd (tuatara.io:open-for-reading path t)) (started nil) (source nil))
     (unwind-protect
          (let ((stamp (tuatara.io:fd-stamp fd path))
                (made-up (eq :pseudo (tuatara.io:file-system-class (tuatara.io:fd-file-system fd)))))
            (if (not (eq (tuatara.io:stamp-kind stamp) :regular))
-               (message "~a is not a regular file: nothing summed" (abbreviated-path path))
+               (message "~a is not a regular file: nothing summed" called)
                (setf started
-                     (start-hash buffer (format nil "~a on disk~:[~;, not the buffer's unsaved changes~]"
-                                                (abbreviated-path path) (tuatara.buffer:buffer-modified-p buffer))
+                     (start-hash buffer (format nil "~a~:[~;, not the buffer's unsaved changes~]"
+                                                called (tuatara.buffer:buffer-modified-p buffer))
                                  (tuatara.io:stamp-size stamp) (setf source (file-source fd path))
                                  (lambda (sum)
                                    (if sum
                                        (unless (or made-up
                                                    (tuatara.io:same-content-p stamp (tuatara.io:fd-stamp fd path)))
-                                         (refuse "~a changed while being summed; sum it again" (abbreviated-path path)))
+                                         (refuse "~a changed while being summed; sum it again" called))
                                        (sb-posix:close fd)))))))
       (unless started
         (when source (close-source source))
@@ -328,12 +332,19 @@ say) before anything is summed or copied; an error it signals stops the copy."
 from *HASH-LIBRARY*, else from *HASH-PROGRAM* or md5sum."
   (let* ((end (or end (length octets)))
          (buffer (make-array (max 1 (min *hash-piece* (- end start))) :element-type '(unsigned-byte 8))))
-    (sum-source (vector-source octets start end) buffer :digest digest)))
+    (sum-source (range-source octets start end) buffer :digest digest)))
 
 (defun octets-sha256 (octets &key (start 0) end)
   "The SHA-256 sum, in lower-case hex, of OCTETS from START below END (their
 end when NIL), summed as \\[sha256-sum] sums."
   (octets-sum octets start end :sha256))
+
+(defun text-digest-name (text)
+  "A name for TEXT, a string, to give a file or directory in the cache that
+stands for it: the first 32 characters of its SHA-256 sum (OCTETS-SHA256), in
+lower-case hex, of its UTF-8 octets. Two texts have the same name only if they
+are the same."
+  (subseq (octets-sha256 (tuatara.text:string-octets text)) 0 32))
 
 (defun octets-md5 (octets &key (start 0) end)
   "The MD5 digest (RFC 1321), in lower-case hex, of OCTETS from START below END
@@ -351,20 +362,19 @@ buffer was killed."
       ((:stopped :failed) (message "~a" (tuatara.runtime:job-ending-words job))))))
 
 (define-command sha256-sum ()
-  "Show the SHA-256 sum of the file the buffer visits as it is on disk, or with
-a selection of the octets selected, or in a buffer with no file of its whole
-text; keep it in *Messages* and put it on the kill ring. The file is read
-without changing its access time where the system allows. A large one is summed
-in the background with its progress in the mode line; \\[stop-job] stops it.
+  "Show the SHA-256 sum of the file the buffer visits as it is on disk (of a
+file on another machine, its copy here), or with a selection of the octets
+selected, or in a buffer with no file of its whole text; keep it in
+*Messages* and put it on the kill ring. The file is read without changing its
+access time where the system allows. A large one is summed in the background
+with its progress in the mode line; \\[stop-job] stops it.
 While another job runs in the buffer it waits its turn (\\[jobs-manager])."
   (let ((b (current-buffer)))
     (multiple-value-bind (start end) (and (tuatara.buffer:buffer-mark-active-p b) (tuatara.buffer:buffer-region b))
       (let ((selection (and start (< start end))))
         (unless (queue-if-busy b (cond (selection (format nil "Summing the selection (~:d octet~:p)" (- end start)))
                                        ((tuatara.buffer:buffer-file b)
-                                        (format nil
-                                                "Summing ~a on disk"
-                                                (abbreviated-path (tuatara.buffer:buffer-file b))))
+                                        (format nil "Summing ~a" (buffer-file-sum-name b)))
                                        (t (format nil "Summing ~a's text" (tuatara.buffer:buffer-name b))))
                                (and selection (list (cons start :before) (cons end :after)))
                                (lambda (&optional start end) (start-sum b start end)))
@@ -376,11 +386,11 @@ given, else of its file on disk, or of its whole text without one; say how it
 goes."
   (let ((job (cond (start
                     (start-hash b (format nil "the selection (~:d octet~:p)" (- end start)) (- end start)
-                                (text-source (tuatara.buffer:buffer-text b) start end)))
+                                (range-source (tuatara.buffer:buffer-text b) start end)))
                    ((tuatara.buffer:buffer-file b)
-                    (hash-file b (tuatara.buffer:buffer-file b)))
+                    (hash-file b (tuatara.buffer:buffer-file b) (buffer-file-sum-name b)))
                    (t (let ((size (tuatara.buffer:buffer-size b)))
                         (start-hash b (format nil "~a's text (~:d octet~:p)" (tuatara.buffer:buffer-name b) size) size
-                                    (text-source (tuatara.buffer:buffer-text b) 0 size)))))))
+                                    (range-source (tuatara.buffer:buffer-text b) 0 size)))))))
     (when job
       (take-in-soon job *hash-wait* (format nil "Summing ~a" (hash-job-what job))))))

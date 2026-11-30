@@ -14,9 +14,14 @@ cd "$(dirname "$0")/.."
 # the executable is dated by when its build began, so that a source changed
 # while it was built is newer than it, and tools/tuatara-tui.sh builds again
 start=$(date +%s)
-# no library is compiled whose archive is not the one tools/lisp-archives.sha256 lists
+# every word is NAME=VALUE, or env would run it as the program; and no library is
+# compiled whose archive is not the one tools/lisp-archives.sha256 lists
 for word in "$@"; do
-  case "$word" in QUICKLISP_SETUP=*) QUICKLISP_SETUP="${word#QUICKLISP_SETUP=}" ;; esac
+  case "$word" in
+    QUICKLISP_SETUP=*) QUICKLISP_SETUP="${word#QUICKLISP_SETUP=}" ;;
+    [A-Za-z_]*=*) ;;
+    *) echo "Usage: tools/build-image.sh [NAME=VALUE ...] (not $word)" >&2; exit 2 ;;
+  esac
 done
 QUICKLISP_SETUP="${QUICKLISP_SETUP:-}" tools/lisp-archives.sh check
 tools/grammars.sh
@@ -24,9 +29,10 @@ tools/terminal-library.sh
 # The heap it is saved with: half this machine's memory, at most 16 GB and at
 # least 2 GB, so that work held in memory has room (TUATARA_HEAP_MB overrides).
 # The executable decides again when it starts, by its own rule
-# (wanted-heap-mb in frontends/tui/main.lisp), which also counts a memory limit
+# (wanted-heap-mb in src/program/main.lisp), which also counts a memory limit
 # (a cgroup's) that this line does not: under one, it may start with less.
-heap_mb=${TUATARA_HEAP_MB:-$(awk '/MemTotal/ { mb = int($2 / 2048); if (mb > 16384) mb = 16384; if (mb < 2048) mb = 2048; print mb }' /proc/meminfo)}
+heap_mb=${TUATARA_HEAP_MB:-$(awk '/MemTotal/ { mb = int($2 / 2048); if (mb > 16384) mb = 16384;
+  if (mb < 2048) mb = 2048; print mb }' /proc/meminfo)}
 # what it is built from, for M-x version: the commit, whether the tree has
 # changes not committed, and the day
 commit=$(git rev-parse --short=7 HEAD 2>/dev/null || echo unknown)

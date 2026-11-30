@@ -43,38 +43,41 @@ car turns true."
             (setf (gethash name wanted) t)
             (incf left)))))
     (when (plusp left)
-      (let ((commit nil))
-        ;; names are NUL-ended (-z), so git quotes none; a line holds several pieces
+      (let* ((reader (git-commit-reader
+                      (lambda (commit piece)
+                        ;; the entry it is under: the path's first part
+                        (let ((name (subseq piece 0 (or (position #\/ piece) (length piece)))))
+                          (when (and (gethash name wanted) (not (gethash name found)))
+                            (setf (gethash name found) (list (git-commit-ago commit) (git-commit-subject commit)))
+                            (decf left))))))
+             (pending nil))
+        ;; names are NUL-ended (-z), so git quotes none; a line holds several pieces, and the last of
+        ;; one line goes on in the next, a new line between them
         (run-git directory (list "log" "--relative" "--name-only" "-z" *git-commit-format* "--" ".")
                  :cancel cancel :seconds *git-look-seconds*
                  :line (lambda (line)
-                         (dolist (piece (uiop:split-string line :separator (list (code-char 0))))
-                           (cond ((zerop (length piece)))
-                                 ((char= (char piece 0) (code-char #x1e))
-                                  (let ((fields (parse-git-commit-fields (subseq piece 1))))
-                                    (setf commit (and fields (list (git-commit-ago fields)
-                                                                   (git-commit-subject fields))))))
-                                 (commit
-                                  ;; the entry it is under: the path's first part
-                                  (let ((name (subseq piece 0 (or (position #\/ piece) (length piece)))))
-                                    (when (and (gethash name wanted) (not (gethash name found)))
-                                      (setf (gethash name found) commit)
-                                      (decf left))))))
+                         (let ((pieces (uiop:split-string line :separator (list (code-char 0)))))
+                           (when pending
+                             (setf (first pieces) (concatenate 'string pending (string #\Newline) (first pieces))))
+                           (setf pending (car (last pieces)))
+                           (mapc reader (butlast pieces)))
                          ;; every name has its commit: the rest of the history is not read
                          (zerop left)))
+        (when (and pending (plusp left)) (funcall reader pending))
         ;; what was found shows even when the time limit ended the reading
         found))))
 
-(defun rimu-git-cells (directory entries)
+(defun rimu-git-cells (directory entries buffer)
   "The git column's texts for ENTRIES of DIRECTORY: :PENDING, found on a
 thread of its own (RIMU-GIT-COMMITS) and given to the lists by
 RIMU-COLUMN-READY."
+  (declare (ignore buffer))
   (rimu-column-in-background
    :git entries "tuatara rimu git column"
    (lambda (names)
      (let* ((commits (rimu-git-commits directory names))
             ;; the messages lined up after the longest date
-            (widest (if commits (loop for (when) being the hash-values of commits maximize (text-columns when)) 0)))
+            (widest (if commits (loop for (ago) being the hash-values of commits maximize (text-columns ago)) 0)))
        (map 'vector
             (lambda (name)
               (let ((commit (and commits (gethash name commits))))
@@ -91,8 +94,8 @@ RIMU-COLUMN-READY."
 what is staged (GIT-STAMPS), for the repository or worktree DIRECTORY is in;
 NIL when it is in none, or none of those files is there."
   (let* ((top (repository-top directory))
-         (own (and top (git-real-directory top)))
-         (stamps (and own (git-stamps own))))
+         (stamps (and top (multiple-value-bind (own common) (git-real-directories-or-nil top)
+                            (and own (git-paths-stamps (git-watched-paths own common)))))))
     (and (some #'identity stamps) stamps)))
 
 (define-command rimu-toggle-git ()
@@ -108,10 +111,11 @@ git's history: when it was made and the first line of its message.
 from git; a longer one is shown with none.")
 
 (defun rimu-link-targets (top objects)
-  "Where each link of OBJECTS (git's names of blobs, as ls-tree gives them)
-leads, read from the repository at TOP by a git cat-file for every 500 of
-them: a hash table from an object to its text; an object git does not have,
-or one longer than *RIMU-LINK-LIMIT*, is not in it."
+  "Where each link of OBJECTS (git's names of blobs, as ls-tree gives them,
+each no longer than *RIMU-LINK-LIMIT* as it says) leads, read from the
+repository at TOP by a git cat-file for every 500 of them: a hash table from
+an object to its text; an object git does not have, or one longer after all,
+is not in it."
   (let ((targets (make-hash-table :test 'equal)))
     ;; 500 names at most go to one git: they fit in its input at once, so it
     ;; never waits on us to read while we wait on it to take them
@@ -189,8 +193,10 @@ directory can have (., .. or one holding a /) is left out."
                       (push (list name (or (parse-integer mode :radix 8 :junk-allowed t) #o100644) type object
                                   (or (and size (parse-integer size :junk-allowed t)) 0))
                             rows))))))))
-        (let ((targets (rimu-link-targets top (loop for (nil mode nil object) in rows
-                                                    when (link-p mode) collect object))))
+        ;; a link longer than any target read left out at once: its text would end the reading of the rest
+        (let ((targets (rimu-link-targets top (loop for (nil mode nil object size) in rows
+                                                    when (and (link-p mode) (<= size *rimu-link-limit*))
+                                                      collect object))))
           (make-rimu-listing
            directory
            (coerce (list* (entry "." #o40755 0) (entry ".." #o40755 0)
@@ -206,12 +212,13 @@ directory can have (., .. or one holding a /) is left out."
            (and (not ok) (format nil "it was not there as ~a left it" (subseq hash 0 (min 7 (length hash)))))))))))
 
 (defmethod rimu-source-call-with-entry ((source git-rewound) directory octets function &key cancel)
-  "The file as the commit left it, read from git into a file in memory."
-  (declare (ignore cancel))
+  "The file as the commit left it, read from git into a file in memory; CANCEL
+stops git."
   (let* ((top (git-rewound-top source))
          (path (concatenate 'string directory (tuatara.text:octets-string octets))))
     (multiple-value-bind (blob ok too-large)
-        (git-blob-octets top (git-rewound-hash source) (subseq path (length top)) :limit *git-shown-limit*)
+        (git-blob-octets top (git-rewound-hash source) (subseq path (length top)) :limit *git-shown-limit*
+                                                                                  :cancel cancel)
       (cond (too-large (refuse "~a is larger than ~a" (tuatara.io:native-file-name path)
                                (tuatara.text:octets-words *git-shown-limit*)))
             ((not ok) (refuse "~a could not be read from git" (tuatara.io:native-file-name path)))
@@ -221,32 +228,40 @@ directory can have (., .. or one holding a /) is left out."
 (defun rimu-rewind (list top)
   "Go through the history of the directory the rimu LIST lists, in the
 repository at TOP: in a new rimu list shown at once in its place, the directory
-as its latest commit left it, point on the entry it was on (\\[git-rewind])."
+as its latest commit left it, point on the entry it was on (\\[git-rewind]).
+Its history is read *GIT-LOG-LENGTH* commits at a time
+\(GIT-DIRECTORY-HISTORY-PAGE), more as they are gone back to."
   (let* ((directory (rimu-list-directory list))
          (dir (subseq directory (length top)))
          (entry (list-entry-at list (tuatara.buffer:buffer-point list)))
          (point-on (and entry (tuatara.io:listed-octets entry)))
+         (count *git-log-length*)
          (buffer (rimu-make-list directory :name (format nil "*git rewind: ~a*" (rimu-buffer-name directory))
                                            :like list)))
     (setf (tuatara.buffer:buffer-local buffer 'rimu-rewound) (make-git-rewound top)
           (tuatara.buffer:buffer-local buffer :git-top) top
-          (buffer-override-keymap buffer) *git-rewind-keymap*)
+          (buffer-owned-keymap buffer 'git-rewind) *git-rewind-keymap*)
     (show-buffer buffer)
     (rimu-show-layout buffer (rimu-reading-layout directory "Reading its history...") nil :fresh t)
     (start-git-job "Reading the directory's history"
                    (lambda (job)
                      (let ((path (if (string= dir "") "." dir)))
-                       (coerce (parse-git-commits (git-job-output job top (list "log" "--date=short" *git-commit-format*
-                                                                                "--" path))
-                                                  :path path)
-                               'simple-vector)))
-                   (lambda (revisions)
+                       (multiple-value-bind (revisions more) (git-directory-history-page job top path 0 count)
+                         (values revisions (git-rewind-candidates revisions) (and more path)))))
+                   (lambda (revisions candidates more)
+                     (setf (tuatara.buffer:buffer-local buffer 'git-rewind-candidates) candidates
+                           (tuatara.buffer:buffer-local buffer 'git-rewind-more) more)
                      (if (zerop (length revisions))
                          (progn (rimu-rewind-leave buffer)
                                 (message "~a has no history in git" (abbreviated-path directory)))
                          (progn
                            (setf (tuatara.buffer:buffer-local buffer 'git-rewind-revisions) revisions)
                            (rimu-rewind-show buffer 0 point-on))))
+                   ;; a history that could not be read leaves the directory as it is now
+                   :after (lambda ()
+                            (when (and (live-buffer-p buffer)
+                                       (null (tuatara.buffer:buffer-local buffer 'git-rewind-revisions)))
+                              (rimu-rewind-leave buffer)))
                    :quiet t :buffer buffer)))
 
 (defun rimu-rewind-show (buffer index &optional point-on)

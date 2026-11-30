@@ -28,7 +28,7 @@ settings, and some run code of the project's.
 - t: the project's directory and the formatter's own are seen, read only,
   nothing is written, no network.
 - nil: they run as any program, for one that cannot work shut in (it needs
-  its plugins from elsewhere)."
+  its plugins from elsewhere), and only for a project trusted."
   :values boolean)
 
 (define-setting *format-seconds* 30
@@ -84,8 +84,18 @@ machine."
   (let ((file (tuatara.buffer:buffer-file buffer)))
     (cond ((tuatara.io:safe-visit-p buffer) "it is opened safely")
           ((tuatara.buffer:buffer-local buffer :remote-file) "it is a file on another machine")
-          ((and file (untrusted-path-p (tuatara.io:native file))) "it is untrusted (*untrusted-directories*)")
+          ((and file (untrusted-reason (tuatara.io:native file))))
           ((tuatara.io:buffer-plaintext-p buffer) "its text is kept from other programs (an encrypted file)"))))
+
+(defun formatter-refusal (buffer language)
+  "Why BUFFER's text is not given to its formatter of LANGUAGE, in words, or
+NIL: kept from other programs (OUTSIDE-PROGRAM-REFUSAL), or, with
+*FORMAT-IN-SANDBOX* nil, its project not trusted (PROJECT-TRUSTED-P), as a
+formatter run outside the sandbox runs the project's settings and plugins."
+  (or (outside-program-refusal buffer)
+      (and (not *format-in-sandbox*)
+           (not (project-trusted-p (format-project-directory buffer language)))
+           "its project is not trusted, and *format-in-sandbox* is nil")))
 
 (defun formatter-output (program command input directory cancel)
   "What the formatter PROGRAM (its full name) of COMMAND (as chosen, the program
@@ -112,7 +122,8 @@ the sandbox when *FORMAT-IN-SANDBOX*."
                (:done (values output nil))
                (:unavailable (values nil (format nil "~a; *format-in-sandbox* nil runs formatters without it"
                                                  (sandbox-outcome-words outcome said :label "it"))))
-               (:failed (values nil (if (plusp (length said)) said "it failed")))
+               (:failed (values nil (format nil "~a~@[; ~a~]" (if (plusp (length said)) said "it failed")
+                                            (tuatara.io:place-unshown-words directory "the formatter"))))
                (t (values nil (sandbox-outcome-words outcome said :label "it" :seconds-setting '*format-seconds*))))))))
       (multiple-value-bind (output said code)
           (tuatara.io:filter-through-program (cons program (rest command))
@@ -150,7 +161,7 @@ formatter of the whole file is not run then, and that is said."
   (let* ((language (buffer-language buffer))
          (command (and language (language-formatter-command language)))
          (program (installed-program command))
-         (refusal (and program (outside-program-refusal buffer)))
+         (refusal (and program (formatter-refusal buffer language)))
          (narrowed (tuatara.buffer:buffer-narrowed-p buffer)))
     (cond
       ((or (tuatara.io:safe-visit-p buffer) (buffer-read-only-p buffer))
@@ -273,7 +284,7 @@ and has changed since it last was."
                   (member (symbol-name (language-name language)) *format-on-save* :key #'string :test #'string-equal)))
          (or (installed-program (language-formatter-command language))
              (lsp-server-offers buffer "documentFormattingProvider" "format"))
-         (null (outside-program-refusal buffer))
+         (null (formatter-refusal buffer language))
          (not (eql (tuatara.buffer:buffer-local buffer 'formatted-at) (tuatara.buffer:buffer-content-number buffer))))))
 
 (defun format-before-save (buffer)

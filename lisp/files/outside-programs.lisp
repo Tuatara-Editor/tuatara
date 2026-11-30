@@ -9,8 +9,8 @@
 
 (defun program-health-words (what program missing &key (how "shut in"))
   "What a program does here, as \\[check-health] says it: WHAT by PROGRAM,
-HOW (mailboxes by readpst, shut in), or with PROGRAM NIL, WHAT by none;
-MISSING, what to do about it (install readpst)."
+HOW (CSV timestamps converted by csvdt, shut in), or with PROGRAM NIL, WHAT
+by none: MISSING, what to do about it (install csvdt)."
   (if program
       (format nil "~a by ~a~@[, ~a~]" what program how)
       (format nil "~a by none: ~a" what missing)))

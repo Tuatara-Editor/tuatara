@@ -128,13 +128,20 @@ lets only a file's owner read it without setting its access time, so reading
 another person's file still sets it. Mount such a drive read-only if that
 matters. The mode line says =Safe= just before the buffer's name.
 
-Characters that draw nothing, such as a zero-width space, a soft hyphen or a
-mark that turns text right to left, are shown by their codes. Control characters
-and terminal escape sequences are shown as text, such as =^[=, and do nothing.
-That does not close every way of hiding text. Variation selectors, the blank
-Hangul and Braille characters and spaces such as the no-break space are drawn as
-they are, and a letter of another alphabet that looks like a Latin one is not
-marked.
+Characters that draw nothing, such as a zero-width space, a soft hyphen, the
+blank Hangul and Braille characters or a mark that turns text right to left,
+are shown by their codes. Control characters and terminal escape sequences are
+shown as text, such as =^[=, and do nothing. The line and paragraph separators
+are shown by their codes, =<2028>= and =<2029>=, in every buffer, so that no
+text is drawn on the row below. A file name from elsewhere shows each of these
+by its code in lists, prompts and messages, the tags of a flag apart. Text
+copied in Tuatara on another machine and pasted here loses only the marks that
+turn text round and the zero-width characters that belong to no language's
+text (U+200B, U+2060 to U+2064 and the byte-order mark). A soft hyphen or a
+blank Braille character in it is kept, and so is a file on a server whose name
+holds one. That does not close every way of hiding text. Variation selectors
+and spaces such as the no-break space are drawn as they are, and a letter of
+another alphabet that looks like a Latin one is not marked.
 
 There are four ways to open a file safely.
 
@@ -291,11 +298,17 @@ For the layout in Figure 12.1, the first entry is enough:
 
 Capital letters do not count in the comparison. A file is evidence by where it
 really is, with every link followed. A link in your work directory that leads
-into evidence does not make a loophole: the file behind the link is evidence. An
-entry that cannot be read is left out and reported in =*Messages*= and by ~M-x
-check-health~. The other entries still count. Give =:name= and =:regex= entries
-a =:within=. Without it, Tuatara cannot tell from the setting alone which
-repositories hold evidence and has to search for it.
+into evidence does not make a loophole: the file behind the link is evidence.
+The other way round holds too: when =~/cases/2026-0001= is a link to a drive,
+the drive's =evidence= directory is evidence under its own path as well, and
+~M-x check-health~ lists it. An entry that cannot be read, such as a typo or a
+broken pattern, is reported in =*Messages*= and by ~M-x check-health~. Until you
+mend it, every file counts as evidence but those of Tuatara's own configuration
+directory, =~/.config/tuatara/=: each opens safely and nothing is written, and
+the mode line says =Evidence: setting unread=. A mistyped entry can never let
+evidence be written, and you mend it in your init file as usual. Give =:name=
+and =:regex= entries a =:within=. Without it, Tuatara cannot tell from the
+setting alone which repositories hold evidence and has to search for it.
 
 *** What happens to a file of evidence
 
@@ -362,8 +375,10 @@ The guard is Tuatara's own. Be clear about its edges.
   file in place. It saves a new file and says so, and the other names keep what
   they held. Their link count and change time do change. If saving a new file is
   not possible, the save is refused. Such a file opens safely, ~M-x
-  end-safe-visit~ refuses, and ~M-x describe-evidence~ says maybe, but the mode
-  line does not show =Evidence=.
+  end-safe-visit~ refuses, ~M-x open-externally~ asks first and hands the
+  desktop's program a copy, and ~M-x describe-evidence~ says maybe, but the mode
+  line does not show =Evidence=. Tuatara finds such files by going through the
+  evidence directories, on drives mounted below where an entry starts too.
 - The access time of a file that is not yours cannot be kept (see Opening one
   file safely). Git itself sets the access time of directories it reads, so ~C-x
   g~ in a repository of evidence can change those. Mount evidence read-only if
@@ -467,8 +482,14 @@ PDF sees the document's directory, the TeX installation and your own fonts, all
 read-only, and writes only in its own working directory; so do biber, bibtex and
 makeindex when they make the document's bibliography and index. A directory is
 shown where it really is, a link followed first, and some are never shown: your
-home directory, one that holds it, and the places where programs outside the
-room keep the sockets they are reached through.
+home directory, one that holds it, the places where programs outside the
+room keep the sockets they are reached through, with every directory in them,
+and =/run=, where the system's services keep theirs, but for =/run/media=,
+where drives are mounted. A network share or a telephone the desktop mounts
+under =/run/user/=, and the files of the document portal, are among those.
+When a note's directory is left out so, TeX sees the note alone and its
+pictures named one by one, and a formatter runs from =/tmp=; the debug log, and
+a formatter's failure, say which directory was left out and why.
 Language grammars run in it too, where a sandbox exists. Without a sandbox, the
 setting =*syntax-helper-unconfined*= decides whether the grammars of projects
 you trust run on their own without one.
@@ -612,15 +633,43 @@ question says everything a yes would allow. There are three answers.
 In a look-only repository the git status works and shows branches, commits and
 changes. Git reads the working files and a private copy of the repository's
 settings and index. The repository's own settings, hooks and filters never reach
-git, and nothing in the repository is written, not even its index. Git does set
-the access time of the directories it reads. The mode line of every git buffer
-says =Look only= in the colour of warnings, and the first line of the status
-says why. Commands that would change the repository are refused. A command
-typed with ~M-x git-run-command~ is run only when every option it is given only
-shapes what git shows. An option that writes a file, such as =--output=, is
-refused wherever it stands before a lone =--=, after =--end-of-options= too.
+git, and nothing in the repository is written, not even its index. Git runs in
+the sandbox (see "The sandbox around decoders"): it sees the repository and its
+private copy, not your home directory, and has no network. A repository whose
+objects, or whose list of other repositories to borrow objects from
+(=objects/info/alternates=), name a place outside it that the sandbox never
+shows, such as your home directory, is not read at all.
+
+Where bubblewrap is missing, or the repository is your home directory or holds
+it, the kernel holds git instead (Landlock, through util-linux's setpriv). That
+is less than the sandbox. Git reads the system's programs and the repository,
+which for a repository at your home directory is all of your home, and writes
+only its private copy. It may make no socket at all, so it reaches no program
+of your session, such as its bus, your agents or the display, and no network.
+It may send no signal, so it cannot stop the editor or another program of
+yours. It runs among your own processes and can see them listed. Where
+systemd-run can make a scope, git and all it starts are held to 64 processes
+and threads together; without one, their number is not held. Where neither
+bubblewrap nor Landlock can hold git, it is not run, and the status says why.
+
+The git run is the system's own, found in =/usr/local/bin=, =/usr/bin= or
+=/bin=, never one in a directory of yours on the PATH. Each commit's parents
+are read from the commit itself: a commit-graph file the repository holds is
+not used, so the log of a very large repository opens more slowly. The
+worktrees listed are read from the repository's own files. The system's git
+must be 2.41 or newer; an older one is refused, saying so. Git does set the
+access time of the directories it reads. The mode
+line of every git buffer says =Look only= in the colour of warnings, and the
+first line of the status says why. Commands that would change the repository are
+refused. A command typed with ~M-x git-run-command~ is run only when every
+option it is given only shapes what git shows. An option that writes a file,
+such as =--output=, is refused wherever it stands before a lone =--=, after
+=--end-of-options= too. Words after a lone =--= are names to every command but
+those reading paths there, so =branch -- name= is refused as =branch name= is.
 =--format= and =--pretty= are taken only with their value after an equals sign,
-as in =--format=%h=; given alone, they are refused.
+as in =--format=%h=; given alone, they are refused. A format may not ask for a
+signature to be checked or a name to be mapped (=%G=, =%aN=, =:mailmap=); a
+search such as =--grep=100%Growth= is a pattern, not a format, and is run.
 
 ~M-x trust-project~ asks again, whatever you answered before. Use it to move a
 project from look-only to trusted once you have read what is in it, or the other

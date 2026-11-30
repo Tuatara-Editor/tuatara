@@ -114,8 +114,9 @@ with arguments as them ({{{R(John Otago)}}} as John Otago), while links are show
     (tuatara.display:string-columns shown)))
 
 (defun org-table-number-p (field)
-  "True when FIELD reads as a number."
-  (cl-ppcre:scan #.(concatenate 'string "(?i)^(?:[<>]?[-+^.0-9]*[0-9][-+^.0-9eEdDx()%:]*|[<>]?[-+]?0x[0-9a-f]+"
+  "True when FIELD reads as a number. Complexity: O(the length of FIELD)."
+  ;; the signs before the first digit hold no digit, so that no run of digits is tried split each way
+  (cl-ppcre:scan #.(concatenate 'string "(?i)^(?:[<>]?[-+^.]*[0-9][-+^.0-9eEdDx()%:]*|[<>]?[-+]?0x[0-9a-f]+"
                                 "|[<>]?[-+]?[0-9]+#[0-9a-z]+|nan|[-+u]?inf)$")
                  field))
 
@@ -141,7 +142,7 @@ not empty are numbers."
 
 (defun org-table-alignments (rows columns)
   "How each of COLUMNS columns of ROWS, each a vector of fields or :RULE, is
-aligned, :LEFT, :RIGHT or :CENTRE, as `org-column-alignment' decides."
+aligned, :LEFT, :RIGHT or :CENTRE, as ORG-COLUMN-ALIGNMENT decides."
   (loop for column below columns
         collect (org-column-alignment (loop for row in rows
                                             unless (eq row :rule)
@@ -273,23 +274,68 @@ table's, and the file is not parsed for it."
     (and row (not (eq row :rule)))))
 
 (defun org-table-insert-empty-row (model index)
-  "Put an empty row in MODEL's table before its row INDEX."
-  (let ((empty (make-list (max 1 (org-table-columns model)) :initial-element "")))
+  "Put an empty row in MODEL's table before its row INDEX, the formulas'
+references to the rows after it moved on one (ORG-TABLE-FIX-FORMULAS)."
+  (let ((empty (make-list (max 1 (org-table-columns model)) :initial-element ""))
+        (number (org-table-data-row-number model index)))
     (setf (org-table-rows model)
-          (append (subseq (org-table-rows model) 0 index) (list empty) (nthcdr index (org-table-rows model))))))
+          (append (subseq (org-table-rows model) 0 index) (list empty) (nthcdr index (org-table-rows model))))
+    (org-table-fix-formulas model "@" '() :limit (1- number) :delta 1)))
+
+(defun org-formula-fixed (formula key replace limit delta)
+  "FORMULA, the text of one of a table's formulas, with its references of KEY,
+\"$\" for columns or \"@\" for rows, renumbered as Org renumbers them when the
+table's columns or rows change: a number written after KEY that REPLACE, an
+alist of (OLD . NEW) strings, holds made NEW; else one above LIMIT moved by
+DELTA. A relative reference ($-1, @+2), one by its end ($>) or by a rule (@I)
+is left alone, as is any within remote() and one of more than nine digits."
+  (cl-ppcre:regex-replace-all (if (string= key "$") "remote\\([^)]*\\)|\\$([0-9]+)" "remote\\([^)]*\\)|@([0-9]+)")
+                              formula
+                              (lambda (match number)
+                                (cond ((null number) match)
+                                      ((assoc number replace :test #'string=)
+                                       (concatenate 'string key (cdr (assoc number replace :test #'string=))))
+                                      ;; a number of more digits than any table has rows or columns is left as written
+                                      ((and limit (<= (length number) 9) (> (parse-integer number) limit))
+                                       (format nil "~a~d" key (+ (parse-integer number) delta)))
+                                      (t match)))
+                              :simple-calls t))
+
+(defun org-table-fix-formulas (model key replace &key limit delta remove)
+  "Renumber the references of KEY, \"$\" or \"@\", in the formulas of MODEL's
+table after its columns or rows changed, as Org does (ORG-FORMULA-FIXED): with
+REMOVE, the number of a column or row deleted, the formulas filling a field of
+it are taken out first, and the references to it read $INVALID or @INVALID,
+which no formula reads. The #+TBLFM: line is written again when they changed."
+  (let* ((formulas (org-table-formulas model))
+         (kept (if remove
+                   (remove-if (lambda (formula)
+                                (cl-ppcre:scan (if (string= key "$")
+                                                   (format nil "^\\s*(?:@[0-9]+)?\\$~d\\s*=" remove)
+                                                   (format nil "^\\s*@~d\\$[0-9]+\\s*=" remove))
+                                               formula))
+                              formulas)
+                   formulas))
+         (fixed (mapcar (lambda (formula) (org-formula-fixed formula key replace limit delta)) kept)))
+    (unless (equal fixed formulas)
+      (setf (org-table-formulas model) fixed
+            (org-table-formulas-changed model) t))))
 
 (defun org-table-go (model row field)
   "Put MODEL's point at the start of field FIELD of row ROW, before the spaces that align its text."
   (setf (org-table-row model) row (org-table-field model) field (org-table-offset model) :start))
 
+(defun org-table-map-rows (model function)
+  "Put in place of each row of fields of MODEL's table what FUNCTION, given
+the row's fields as a list, returns, its rules left as they are."
+  (setf (org-table-rows model)
+        (loop for row in (org-table-rows model)
+              collect (if (eq row :rule) row (funcall function row)))))
+
 (defun org-table-pad-rows (model)
   "Give every row of MODEL's table as many fields as its longest has."
   (let ((columns (org-table-columns model)))
-    (setf (org-table-rows model)
-          (loop for row in (org-table-rows model)
-                collect (if (eq row :rule)
-                            row
-                            (append row (make-list (- columns (length row)) :initial-element "")))))))
+    (org-table-map-rows model (lambda (row) (append row (make-list (- columns (length row)) :initial-element ""))))))
 
 (defun org-table-field-text (text)
   "TEXT, Org text, as a field of an Org table holds it: on one line (an Org
@@ -365,16 +411,22 @@ A field holding =FORMULA or :=FORMULA makes it a formula of the table, worked ou
     (message "Not in a table")))
 
 (defun org-table-move-row (by)
-  "Move the row point is in BY rows (-1 up, 1 down) in the Org table; true when in one."
+  "Move the row point is in BY rows (-1 up, 1 down) in the Org table, the
+formulas' references to the two rows swapped; true when in one."
   (with-org-table (parse model)
     (let* ((rows (org-table-rows model)) (row (org-table-row model)) (other (+ row by)))
       (if (or (minusp other) (>= other (length rows)))
           (progn (message "Cannot move row further") :not-done)
-          (progn (rotatef (nth row rows) (nth other rows))
+          (progn (when (and (org-table-data-row-p model row) (org-table-data-row-p model other))
+                   (let ((from (princ-to-string (org-table-data-row-number model row)))
+                         (to (princ-to-string (org-table-data-row-number model other))))
+                     (org-table-fix-formulas model "@" (list (cons from to) (cons to from)))))
+                 (rotatef (nth row rows) (nth other rows))
                  (setf (org-table-row model) other))))))
 
 (defun org-table-move-column (by)
-  "Move the column point is in BY columns (-1 left, 1 right) in the Org table; true when in one."
+  "Move the column point is in BY columns (-1 left, 1 right) in the Org table,
+the formulas' references to the two columns swapped; true when in one."
   (with-org-table (parse model)
     (org-table-pad-rows model)
     (let* ((field (org-table-field model)) (other (+ field by)) (columns (org-table-columns model)))
@@ -382,36 +434,46 @@ A field holding =FORMULA or :=FORMULA makes it a formula of the table, worked ou
           (progn (message "Cannot move column further") :not-done)
           (progn (dolist (row (org-table-rows model))
                    (unless (eq row :rule) (rotatef (nth field row) (nth other row))))
+                 (let ((from (princ-to-string (1+ field))) (to (princ-to-string (1+ other))))
+                   (org-table-fix-formulas model "$" (list (cons from to) (cons to from))))
                  (org-table-go model (org-table-row model) other))))))
 
 (defun org-table-delete-column ()
-  "Delete the column point is in, in the Org table; true when in one."
+  "Delete the column point is in, in the Org table, with the formulas filling
+it; the references to it read $INVALID, those to the columns after it are
+moved back one. True when in one."
   (with-org-table (parse model)
     (org-table-pad-rows model)
     (let ((field (min (org-table-field model) (1- (org-table-columns model)))))
       (when (>= field 0)
-        (setf (org-table-rows model)
-              (loop for row in (org-table-rows model)
-                    collect (if (eq row :rule) row (append (subseq row 0 field) (nthcdr (1+ field) row)))))
+        (org-table-map-rows model (lambda (row) (append (subseq row 0 field) (nthcdr (1+ field) row))))
+        (org-table-fix-formulas model "$" (list (cons (princ-to-string (1+ field)) "INVALID"))
+                                :limit (1+ field) :delta -1 :remove (1+ field))
         (org-table-go model (org-table-row model) (max 0 (min field (1- (org-table-columns model)))))))))
 
 (defun org-table-insert-column ()
-  "Put an empty column before the one point is in, in the Org table; true when in one."
+  "Put an empty column before the one point is in, in the Org table, the
+formulas' references to it and those after it moved on one; true when in one."
   (with-org-table (parse model)
     (org-table-pad-rows model)
     (let ((field (min (org-table-field model) (org-table-columns model))))
-      (setf (org-table-rows model)
-            (loop for row in (org-table-rows model)
-                  collect (if (eq row :rule) row (append (subseq row 0 field) (list "") (nthcdr field row)))))
+      (org-table-map-rows model (lambda (row) (append (subseq row 0 field) (list "") (nthcdr field row))))
+      (org-table-fix-formulas model "$" '() :limit field :delta 1)
       (org-table-go model (org-table-row model) field))))
 
 (defun org-table-kill-row ()
-  "Delete the row point is in, in the Org table, point to the same field of the row after; true when in one."
+  "Delete the row point is in, in the Org table, point to the same field of the
+row after, with the formulas filling a field of it; the references to it read
+@INVALID, those to the rows after it are moved back one. True when in one."
   (with-org-table (parse model)
     (let ((row (org-table-row model)) (rows (org-table-rows model)))
       (if (= 1 (length rows))
           (progn (message "Cannot delete the only row of a table: delete the line instead") :not-done)
-          (progn (setf (org-table-rows model) (append (subseq rows 0 row) (nthcdr (1+ row) rows)))
+          (progn (when (org-table-data-row-p model row)
+                   (let ((number (org-table-data-row-number model row)))
+                     (org-table-fix-formulas model "@" (list (cons (princ-to-string number) "INVALID"))
+                                             :limit number :delta -1 :remove number)))
+                 (setf (org-table-rows model) (append (subseq rows 0 row) (nthcdr (1+ row) rows)))
                  (setf (org-table-row model) (min row (1- (length (org-table-rows model))))))))))
 
 (defun org-table-insert-row ()

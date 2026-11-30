@@ -1,5 +1,6 @@
 # tools/grammar-build.sh --- How a tree-sitter grammar is generated, compiled and known by what it compiles: sourced by
-# tools/grammars.sh and tools/fuzz-grammars.sh.
+# tools/grammars.sh, tools/grammars-inside.sh, tools/fuzz-grammars-inside.sh, tools/fuzz-helper-inside.sh and
+# tools/release.sh.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 #
 # The copies of the array.h of tree-sitter in many grammars read one struct
@@ -19,14 +20,15 @@ grammar_cflags=(-O2 -fPIC -shared -std=c11 -fno-strict-aliasing -DNDEBUG -includ
                 -include "$grammar_root/syntax/counted-memory.h")
 grammar_cxxflags=(-O2 -fPIC -fno-strict-aliasing -DNDEBUG -fvisibility=hidden)
 
-# grammar_sanitize_flags: what fuzzing compiles with in place of the
-# optimisation, and the assertions kept: the code is read by the address and
-# undefined-behaviour sanitizers. An empty copy from no memory (memcpy of 0
-# octets from NULL) and a number stored unaligned are left unreported: x86-64
-# does both safely, and many scanners do them, which would end the run before
+# sanitize_flags: what fuzzing compiles with in place of the optimisation, and
+# the assertions kept: the code is read by the address and undefined-behaviour
+# sanitizers, and the first fault ends the run. grammar_sanitize_flags: the
+# same for a grammar, but an empty copy from no memory (memcpy of 0 octets
+# from NULL) and a number stored unaligned are left unreported: x86-64 does
+# both safely, and many scanners do them, which would end the run before
 # anything else is found.
-grammar_sanitize_flags=(-g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined
-                        -fno-sanitize=nonnull-attribute,alignment -fno-sanitize-recover=undefined)
+sanitize_flags=(-g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+grammar_sanitize_flags=("${sanitize_flags[@]}" -fno-sanitize=nonnull-attribute,alignment)
 
 # compile_grammar SRC LIB [--assertions|--sanitize]: compile the grammar whose
 # parser.c (and scanner.c or scanner.cc) are in the directory SRC into the
@@ -79,6 +81,12 @@ grammar_manifest() {
   grep -v '^#' "$grammar_root/syntax/grammars.tsv" | grep -v '^[[:space:]]*$'
 }
 
+# grammar_listed NAME: true when NAME is a row of the manifest, the name taken
+# as it is written (a dot in it is a dot)
+grammar_listed() {
+  grammar_manifest | awk -F'\t' -v n="$1" '$1 == n { found = 1 } END { exit !found }'
+}
+
 # grammar_subpath NAME: the directory of its repository the grammar NAME is in
 # (the manifest's fifth column), or nothing
 grammar_subpath() {
@@ -109,13 +117,17 @@ generate_parser() {
     echo "$dir/src is, or holds, a link: the parser of $dir is not generated." >&2
     exit 1
   fi
-  rm -rf "$copy"; mkdir -p "$copy"
-  rm -f "$dir/src/parser.c"
-  (cd "$dir" && tar --exclude=.git --exclude='node_modules/*/.git' -cf - .) | tar -x -C "$copy"
-  rm -f "$copy/src/parser.c"
+  # each step is checked here: a caller may run this left of || or &&, where
+  # set -e is off
+  if ! { rm -rf "$copy" && mkdir -p "$copy" && rm -f "$dir/src/parser.c" &&
+         (cd "$dir" && tar --exclude=.git --exclude='node_modules/*/.git' -cf - .) | tar -x -C "$copy" &&
+         rm -f "$copy/src/parser.c"; }; then
+    echo "$dir could not be copied to generate its parser: nothing is compiled." >&2
+    exit 1
+  fi
   if ! run_shut_in "$cli" "$copy" "$cli" generate --js-runtime native > "$dir.generate.log" 2>&1 ||
      [ ! -f "$copy/src/parser.c" ]; then
-    cat "$dir.generate.log" >&2
+    shown < "$dir.generate.log" >&2
     rm -rf "$copy"
     echo "The parser of $dir could not be generated from its grammar.js: nothing is compiled." >&2
     exit 1
@@ -130,17 +142,21 @@ generate_parser() {
     real="$(realpath -e -- "$copy/src/$file" 2>/dev/null)" || continue
     if [ "$real" = "$top/src/$file" ] && [ -f "$real" ] && [ ! -L "$copy/src/$file" ]; then
       target="$(realpath -m -- "$dir/src/$file")"
-      if [ "$target" != "$top_dir/src/$file" ] || [ -L "$dir/src" ] || [ -L "$dir/src/tree_sitter" ] || [ -L "$dir/src/$file" ]; then
+      if [ "$target" != "$top_dir/src/$file" ] || [ -L "$dir/src" ] || [ -L "$dir/src/tree_sitter" ] ||
+         [ -L "$dir/src/$file" ]; then
         rm -rf "$copy"
         echo "$dir/src/$file is, or lies behind, a link: the parser of $dir is not taken from the copy." >&2
         exit 1
       fi
-      mkdir -p "$(dirname "$dir/src/$file")"
-      cp --remove-destination -- "$real" "$dir/src/$file"
+      if ! { mkdir -p "$(dirname "$dir/src/$file")" && cp --remove-destination -- "$real" "$dir/src/$file"; }; then
+        rm -rf "$copy"
+        echo "$dir/src/$file could not be written: nothing is compiled." >&2
+        exit 1
+      fi
     fi
   done
   rm -rf "$copy"
-  grep -v "single element" "$dir.generate.log" >&2 || true
+  grep -v "single element" "$dir.generate.log" | shown >&2 || true
 }
 
 # grammar_inputs REPO SRC [FILE...]: the files of the repository REPO that
@@ -148,7 +164,9 @@ generate_parser() {
 # REPO: its parser.c, its scanner and every header they include there, as the
 # compiler finds them (a header beside them, one in tree_sitter/, one a
 # relative path reaches), and the FILEs given (a grammar.js its parser is
-# generated from). Nothing of the grammar is run: the compiler only reads.
+# generated from). Nothing of the grammar is run: the compiler only reads. A
+# name with a space or a colon in it is read whole: the compiler writes the
+# space as "\ " and the colon only after the first, the target's.
 grammar_inputs() {
   local repo="$1" src="$2" file include=()
   shift 2
@@ -161,9 +179,11 @@ grammar_inputs() {
       case "$file" in
         *.cc) c++ -MM "${include[@]}" "$file" ;;
         *) cc -MM -std=c11 -D_POSIX_C_SOURCE=200112L -D_DEFAULT_SOURCE "${include[@]}" "$file" ;;
-      esac
-    done | sed 's/^[^:]*://; s/\\$//' | tr ' ' '\n'
-    for file in "$@"; do [ -f "$repo/$file" ] && echo "$repo/$file"; done
+      esac | sed '1s/^[^:]*://; s/\\$//; s/\\ /\x01/g' | tr ' ' '\n' | tr '\001' ' '
+    done
+    for file in "$@"; do
+      if [ -f "$repo/$file" ]; then echo "$repo/$file"; fi
+    done
   } | while IFS= read -r file; do
     [ -n "$file" ] || continue
     file="$(realpath -- "$file")"
@@ -173,34 +193,12 @@ grammar_inputs() {
 
 # grammar_inputs_hash REPO SRC [FILE...]: the SHA-256 of what compiling the
 # grammar in SRC reads (GRAMMAR_INPUTS): of the list of each file's path and
-# SHA-256, so that a file renamed, added or changed changes it
+# SHA-256, so that a file renamed, added or changed changes it; nothing when
+# a file cannot be read, which no record agrees with
 grammar_inputs_hash() {
-  local repo="$1"
-  grammar_inputs "$@" | (cd "$repo" && xargs -r -d '\n' sha256sum --) | sha256sum | cut -d' ' -f1
-}
-
-# commit_of DIR OBJECT: the commit OBJECT of the repository in DIR is or
-# points to (a tag names one through a tag object), or nothing when the
-# repository has no such object
-commit_of() { https_git -C "$1" rev-parse -q --verify "$2^{commit}" 2>/dev/null || true; }
-
-# fetch_grammar DIR URL COMMIT: DIR a checkout of the repository at URL at
-# COMMIT, fetched afresh unless it is one already (its HEAD that commit,
-# however the pin names it: a tag object names one). Its files are written
-# as the commit holds them: no line endings changed, no filter run, whatever
-# its .gitattributes say
-fetch_grammar() {
-  local dir="$1" url="$2" commit="$3" head verbatim="* -text -ident -filter -working-tree-encoding"
-  head="$(commit_of "$dir" HEAD)"
-  if [ -z "$head" ] || [ "$head" != "$(commit_of "$dir" "$commit")" ] ||
-     [ "$(https_git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$dir" ] ||
-     [ "$(cat "$dir/.git/info/attributes" 2>/dev/null)" != "$verbatim" ]; then
-    rm -rf "$dir"; mkdir -p "$dir"
-    https_git -C "$dir" init -q
-    mkdir -p "$dir/.git/info"; echo "$verbatim" > "$dir/.git/info/attributes"
-    https_git -C "$dir" fetch -q --depth 1 "$url" "$commit"
-    https_git -C "$dir" checkout -q FETCH_HEAD
-  fi
+  local repo="$1" sums
+  sums="$(grammar_inputs "$@" | (cd "$repo" && xargs -r -d '\n' sha256sum --))" || return 1
+  printf '%s\n' "$sums" | sha256sum | cut -d' ' -f1
 }
 
 # pristine_grammar DIR: the checkout in DIR put back to its commit, every
@@ -216,12 +214,18 @@ pristine_grammar() {
 # the file RECORDED has for it; else says why, false
 grammar_checked() {
   local name="$1" dir="$2" recorded="$3" found="$4"
-  if [ -n "$(https_git -C "$dir" status --porcelain --ignored --untracked-files=all 2>/dev/null | grep -v "^.. node_modules/" || true)" ]; then
+  local changes
+  changes="$(https_git -C "$dir" status --porcelain --ignored --untracked-files=all 2>/dev/null |
+               grep -v "^.. node_modules/" || true)"
+  if [ -n "$changes" ]; then
     echo "$dir has been changed, or has files of its own: delete it to fetch it again. Nothing is compiled." >&2
     return 1
   fi
-  if ! grep -qx "$found  $name" "$recorded" 2>/dev/null; then
-    echo "What $name compiles hashes as $found, which ${recorded##*/} does not record. When its pin has moved, read what changed (tools/check-grammar-sources.sh $name), then record it (tools/grammars.sh --record $name). Nothing is compiled." >&2
+  if [ -z "$found" ] || ! grep -qxF -- "$found  $name" "$recorded" 2>/dev/null; then
+    echo "What $name compiles hashes as ${found:-nothing (a file of it could not be read)}, which" \
+         "${recorded##*/} does not record. When its pin has moved, read what changed" \
+         "(tools/check-grammar-sources.sh $name), then record it (tools/grammars.sh --record $name)." \
+         "Nothing is compiled." >&2
     return 1
   fi
 }
@@ -234,9 +238,11 @@ grammar_inputs_of() {
   case "$name" in
     tree-sitter) grammar_inputs_hash "$dir" "$dir/lib/src" ;;
     */*) grammar_inputs_hash "$dir" "$dir/src" grammar.js ;;
-    *) grep -q "^diff --git a/grammar.js" "$root/syntax/patches/$name.patch" 2>/dev/null &&
-      extra=("${subpath:+$subpath/}grammar.js")
-       grammar_inputs_hash "$dir" "$dir/${subpath:+$subpath/}src" ${extra[@]+"${extra[@]}"} ;;
+    *)
+      if grep -q "^diff --git a/grammar.js" "$root/syntax/patches/$name.patch" 2>/dev/null; then
+        extra=("${subpath:+$subpath/}grammar.js")
+      fi
+      grammar_inputs_hash "$dir" "$dir/${subpath:+$subpath/}src" ${extra[@]+"${extra[@]}"} ;;
   esac
 }
 
@@ -250,12 +256,12 @@ grammar_inputs_of() {
 prepare_grammar() {
   local root="$1" name="$2" subpath="$3" cli="$4" dir="$1/build/grammar-sources/$2"
   local patch="$root/syntax/patches/$2.patch" recorded="$root/syntax/grammar-inputs.sha256" required
-  [ -f "$patch" ] && pristine_grammar "$dir"
+  if [ -f "$patch" ]; then pristine_grammar "$dir" || return 1; fi
   grammar_checked "$name" "$dir" "$recorded" "$(grammar_inputs_of "$root" "$name" "$subpath")" || return 1
   if [ -f "$patch" ]; then
     https_git -C "$dir" apply "$patch" || return 1
     if grep -q "^diff --git a/grammar.js" "$patch"; then
-      for required in $(grep -v "^#" "$root/syntax/grammars.tsv" | cut -f1 | grep "^$name/" || true); do
+      for required in $(grammar_manifest | awk -F'\t' -v n="$name/" 'index($1, n) == 1 { print $1 }'); do
         grammar_checked "$required" "$root/build/grammar-sources/$required" "$recorded" \
                         "$(grammar_inputs_of "$root" "$required" "")" || return 1
       done

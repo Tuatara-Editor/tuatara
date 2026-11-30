@@ -225,6 +225,61 @@ package repository's tests load theirs."
       (false (tuatara.io:path-kind (namestring (merge-pathnames "link" output)) :follow nil))
       (true (member 0 reports) "~a" reports))))
 
+(define-test (sandbox-call package-built-on-another)
+  ;; a package loaded after another (:after), built on it, runs shut in with that one loaded first
+  (with-test-directory (dir)
+    (let ((base (ensure-directories-exist (merge-pathnames "sbxbase/" dir)))
+          (top (ensure-directories-exist (merge-pathnames "sbxtop/" dir)))
+          (output (namestring (ensure-directories-exist (merge-pathnames "out/" dir)))))
+      (alexandria:write-string-into-file
+       (format nil "(defpackage #:sbxbase (:use #:cl) (:export #:greeting))~%(in-package #:sbxbase)~%~
+                    (defun greeting () \"kia ora\")~%")
+       (merge-pathnames "sbxbase.lisp" base))
+      (alexandria:write-string-into-file
+       (format nil "(defpackage #:sbxtop (:use #:cl #:tuatara))~%(in-package #:sbxtop)~%~
+                    (defun greet (inputs directory) (declare (ignore inputs directory)) (sbxbase:greeting))~%")
+       (merge-pathnames "sbxtop.lisp" top))
+      (unwind-protect
+           (let ((tuatara.packages::*package-after* '(("sbxtop" . "sbxbase"))))
+             (is eq nil (tuatara.packages:load-package-for-test "sbxbase" base))
+             (is eq nil (tuatara.packages:load-package-for-test "sbxtop" top))
+             (multiple-value-bind (result failure outcome)
+                 (tuatara:sandbox-call (find-symbol "GREET" "SBXTOP") '() output :seconds 120)
+               (is eq :done outcome "~a" failure)
+               (is equal "kia ora" result)))
+        (setf tuatara.packages::*loaded-package-directories*
+              (remove-if (lambda (name) (member name '("sbxbase" "sbxtop") :test #'string=))
+                         tuatara.packages::*loaded-package-directories* :key #'first))))))
+
+(define-test (sandbox-call lines-heard-in-runs)
+  ;; what the shut-in Tuatara says is taken a run of octets at a time: lines across pieces, a line past the
+  ;; bound let go, and a result of megabytes heard in a few milliseconds
+  (multiple-value-bind (take heard) (tuatara.packages::sandbox-call-listener nil)
+    (flet ((say (text)
+             (let ((octets (tuatara.text:string-octets text))) (funcall take octets (length octets)))))
+      (say "fail") (say (format nil "ed \"no\"~%"))
+      (let ((tuatara.packages::*sandbox-call-line-limit* 20))
+        (say (format nil "result \"~a\"~%res" (make-string 40 :initial-element #\a)))
+        (say (format nil "ult 7~%")))
+      (multiple-value-bind (result reported) (funcall heard)
+        (is equal '(7) result)
+        (is equal '(:failed . "no") reported))))
+  (multiple-value-bind (take heard) (tuatara.packages::sandbox-call-listener nil)
+    (let* ((line (tuatara.text:string-octets (format nil "result \"~a\"" (make-string (* 3 1024 1024)
+                                                                               :initial-element #\b))))
+           (piece (tuatara.text:make-octets 65536))
+           (start (get-internal-real-time)))
+      ;; the line's octets taken in, timed apart from reading it as JSON at its end
+      (loop for at from 0 below (length line) by 65536
+            do (let ((count (min 65536 (- (length line) at))))
+                 (replace piece line :start2 at :end2 (+ at count))
+                 (funcall take piece count)))
+      (let ((seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+        (setf (aref piece 0) 10)
+        (funcall take piece 1)
+        (is = (* 3 1024 1024) (length (first (funcall heard))))
+        (true (< seconds 0.015) "~,3f seconds" seconds)))))
+
 (define-test (sandbox-call function-of-tuatara-own)
   ;; a function of Tuatara's own runs shut in with no package loaded: an Office file's account of itself
   (with-test-directory (dir)

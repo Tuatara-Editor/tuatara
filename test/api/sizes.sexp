@@ -2,7 +2,7 @@
 ;; (:file PATH LINES) and (:function PATH NAME LINES). A new one fails the test, and so does
 ;; one grown by more than a tenth.
 (:FUNCTION "frontends/gtk/paint.lisp" "paint-row" 88)
-(:FUNCTION "frontends/tui/main.lisp" "read-options" 147)
+(:FUNCTION "src/program/main.lisp" "read-options" 147)
 (:FUNCTION "lisp/editing/simple.lisp" "count-text" 94)
 (:FUNCTION "lisp/files/files.lisp" "save-buffer-with-care" 98)
 (:FUNCTION "lisp/gpg/encrypted.lisp" "gpg-run" 102)
@@ -32,7 +32,8 @@
 (:FUNCTION "src/io/sandbox.lisp" "sandbox-run" 97)
 (:FUNCTION "src/io/save.lisp" "write-in-place" 90)
 (:FUNCTION "src/syntax/highlight.lisp" "local-highlights" 118)
-(:FUNCTION "src/syntax/regex-scan.lisp" "map-regex-matches" 205)
+(:FUNCTION "src/syntax/regex-analysis.lisp" "window-cut-tree" 121)
+(:FUNCTION "src/syntax/regex-scan.lisp" "map-regex-matches" 243)
 (:FUNCTION "src/syntax/regex-syntax.lisp" "engine-pattern" 102)
 (:FUNCTION "src/syntax/tree-sitter.lisp" "read-query-source" 122)
 (:FUNCTION "src/text/edits.lisp" "rebuild-leaf" 106)

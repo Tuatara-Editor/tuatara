@@ -31,10 +31,12 @@ character (TUATARA.TEXT:CONTROL-CODE-P), nor half of a UTF-16 pair."
 text (TYPABLE-CODE-P)."
   (remove-if-not (lambda (c) (typable-code-p (char-code c))) text))
 
-(defun gdk-key (keyval state &optional (unicode (and (< keyval #x1000000) (gdk-keyval-to-unicode keyval))))
+(defun gdk-key (keyval state &optional (unicode (gdk-keyval-to-unicode keyval)))
   "The key GDK's KEYVAL with the modifiers of STATE stands for, or NIL for one
 that is not a key of its own (a modifier pressed alone). UNICODE is the
-character KEYVAL types, as GDK says."
+character KEYVAL types, as GDK says, also for a keyval that is a character's
+code with #x1000000 added (Georgian and Armenian letters, among others); 0
+for one that types none."
   (multiple-value-bind (ctrl meta shift) (gdk-modifiers state)
     (let ((special (cdr (assoc keyval *special-keyvals*))))
       (cond (special
@@ -241,7 +243,7 @@ bottom mode line and the echo row, where holding it still keeps scrolling."
 (define-callback on-drag-repeat :boolean ((data :pointer))
   (let* ((f (data-window data)) (cell (and f (gtk-drag f) (gtk-drag-cell f))))
     (cond ((and cell (drag-past-text-p f (cdr cell)))
-           (when (queue-empty-p (gtk-queue f))
+           (when (queue-empty-p (frontend-queue f))
              (push-key f (tuatara.frontend:make-key :drag-mouse-1 :column (car cell) :row (cdr cell))))
            t)
           (t (when f (setf (gtk-drag-repeating f) nil))
@@ -270,7 +272,14 @@ bottom mode line and the echo row, where holding it still keeps scrolling."
           (g-timeout-add 50 (callback on-drag-repeat) (window-data f)))))))
 
 (define-callback on-drag-end :void ((gesture :pointer) (dx :double) (dy :double) (data :pointer))
+  ;; with no drag, the pointer's shape follows what it is over again, and the repeat past the text stops
   (declare (ignore gesture dx dy))
+  (let ((f (data-window data)))
+    (when f (setf (gtk-drag f) nil))))
+
+(define-callback on-drag-cancel :void ((gesture :pointer) (sequence :pointer) (data :pointer))
+  ;; GTK took the drag away (the grab broken, the window hidden): no drag-end comes for it
+  (declare (ignore gesture sequence))
   (let ((f (data-window data)))
     (when f (setf (gtk-drag f) nil))))
 

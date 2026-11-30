@@ -81,7 +81,8 @@ class; an empty string for none of them."
   "VALUE printed readably and short: a string's first 60 characters, other
 things cut to a line of 60."
   (let ((*print-length* 8) (*print-level* 3) (*print-circle* t))
-    (tuatara.display:shorten-string (printed-value (if (stringp value) (tuatara.display:shorten-string value 60) value))
+    (tuatara.display:shorten-string (printed-value (if (stringp value) (tuatara.display:shorten-string value 60) value)
+                                                   61)
                                     60 :one-line t)))
 
 (defun lisp-name-documentation (symbol)

@@ -58,10 +58,21 @@ a longer line is coloured up to here.")
 
 (defconstant +quote-octet+ 34 "The octet of the double quote that encloses fields.")
 
+(defun byte-order-mark-length (rope start)
+  "How many octets from START of ROPE are the UTF-8 byte-order mark a file may
+begin with, which is no part of its first line's first field: 3 when START is
+0 and ROPE begins EF BB BF, else 0."
+  (if (and (zerop start) (>= (tuatara.text:rope-octet-length rope) 3)
+           (= (tuatara.text:rope-octet rope 0) #xef) (= (tuatara.text:rope-octet rope 1) #xbb)
+           (= (tuatara.text:rope-octet rope 2) #xbf))
+      3
+      0))
+
 (defmacro do-csv-octets ((octet position quoted) (rope start end &key (quote '+quote-octet+) delimiter)
                          &body body)
   "Run BODY for each octet of ROPE from START below END, read where the text is
-kept and nothing copied: OCTET bound to it and POSITION to where it is.
+kept and nothing copied, a byte-order mark at the start of the text passed
+over (BYTE-ORDER-MARK-LENGTH): OCTET bound to it and POSITION to where it is.
 QUOTED names a variable of the caller's, true inside quotes: BODY sees it as
 it was before the octet. QUOTE is the octet of the quote that encloses fields.
 Without DELIMITER every quote turns QUOTED over after it. With DELIMITER, the
@@ -77,6 +88,7 @@ whole with RETURN, whose value the form then has; else NIL."
              ;; the octet before, NIL at START; whether it closed a quoted field
              (,before nil) (,closed nil))
          (declare (type fixnum ,at) (type (unsigned-byte 8) ,q) (type (or null (unsigned-byte 8)) ,d ,before))
+         (incf ,at (byte-order-mark-length ,rope ,at))
          (flet ((,visit (,node ,from ,to)
                   (declare (type fixnum ,from ,to))
                   (loop for ,i of-type fixnum from ,from below ,to
@@ -173,7 +185,8 @@ it has none."
   "True when BATCH, the change that made ROPE, touched its first line."
   (or (tuatara.text:batch-swap batch)
       (let ((first-end (or (tuatara.text:rope-find-line-end rope) (tuatara.text:rope-octet-length rope))))
-        (some (lambda (edit) (<= (tuatara.text:edit-start edit) first-end)) (tuatara.text:batch-edits batch)))))
+        ;; the edits are in order: the first starts soonest
+        (and (plusp (tuatara.text:batch-edit-count batch)) (<= (tuatara.text:batch-edit-start batch 0) first-end)))))
 
 (defun csv-note-change (buffer batch)
   "After an edit of BUFFER, whose separator is detected: while its first line
@@ -226,8 +239,9 @@ as CSV-SCAN gives them: read where the text is kept, nothing copied."
   "Scan ROPE from byte START below END (at most +CSV-SCAN-LIMIT+ octets) as
 delimited data, its fields separated by DELIMITER, an octet, FIELD and QUOTED
 being the column index and quoting at START, which begins a field. A quote
-opens a quoted field only where a field begins (DO-CSV-OCTETS). Returns three values: the column ranges (START END FACE) when RANGES is true,
-and the column index and quoting at the end of the scan."
+opens a quoted field only where a field begins (DO-CSV-OCTETS). Returns three
+values: the column ranges (START END FACE) when RANGES is true, and the column
+index and quoting at the end of the scan."
   (declare (type fixnum start end field))
   (unless ranges
     (multiple-value-bind (field quoted) (csv-count-fields rope start end delimiter field quoted)
@@ -321,8 +335,8 @@ known, VERSION not before NOW or the text swapped whole."
     (unless (eq batches :whole)
       (dolist (batch batches low)
         (when (tuatara.text:batch-swap batch) (return nil))
-        (loop for edit across (tuatara.text:batch-edits batch)
-              do (setf low (min low (tuatara.text:edit-start edit))))))))
+        (when (plusp (tuatara.text:batch-edit-count batch))
+          (setf low (min low (tuatara.text:batch-edit-start batch 0))))))))
 
 (defun csv-record-start (buffer line-start)
   "Where the record holding the line of BUFFER starting at LINE-START begins: a
@@ -464,31 +478,42 @@ of ROWS in turn, two places a row."
              always (and (= (aref bounds i) (tuatara.display:row-start row))
                          (= (aref bounds (1+ i)) (tuatara.display:row-shown-end row))))))
 
+(defparameter *csv-colour-sets-kept* 16
+  "The most sets of rows whose colours a CSV buffer keeps at once: one for
+each window on it and each header line shown over one.")
+
 (defmethod mode-syntax-highlights ((mode csv-mode) buffer rows)
   "Colour the fields ROWS of BUFFER show, each column its own colour, as
-*CSV-COLOURING* says. The colours of the last two sets of rows are kept, the
-window's and its header line's, for as long as the text, the rows, the
-separator and the style are as they were: a frame with nothing changed reads
-nothing."
+*CSV-COLOURING* says. The colours of each set of rows asked for are kept, a
+window's and its header line's, for every window on the buffer
+\(*CSV-COLOUR-SETS-KEPT* at most), for as long as the text, the separator and
+the style are as they were: a frame with nothing changed reads nothing."
   (let ((style (csv-colouring mode)))
     (unless (eq style :none)
-      (let ((version (tuatara.buffer:buffer-version buffer))
-            (delimiter (csv-delimiter buffer))
-            ;; each (version delimiter style bounds ranges), the latest first
-            (kept (tuatara.buffer:buffer-local buffer 'csv-colours)))
+      (let* ((version (tuatara.buffer:buffer-version buffer))
+             (delimiter (csv-delimiter buffer))
+             ;; each (version delimiter style bounds colours), the latest first
+             (kept (tuatara.buffer:buffer-local buffer 'csv-colours)))
         (dolist (entry kept)
-          (destructuring-bind (v d s bounds ranges) entry
+          (destructuring-bind (v d s bounds colours) entry
             (when (and (eq v version) (eql d delimiter) (eq s style) (rows-match-p bounds rows))
-              (return-from mode-syntax-highlights (list ranges)))))
-        (let ((ranges (csv-colours buffer rows delimiter (eq style :sparse)))
+              (return-from mode-syntax-highlights colours))))
+        (let ((colours (list (csv-colours buffer rows delimiter (eq style :sparse))))
               (bounds (make-array (* 2 (length rows)) :element-type 'fixnum)))
           (loop for row across rows
                 for i from 0 by 2
                 do (setf (aref bounds i) (tuatara.display:row-start row)
                          (aref bounds (1+ i)) (tuatara.display:row-shown-end row)))
+          ;; the sets kept for text as it was, or another separator or style, let go
           (setf (tuatara.buffer:buffer-local buffer 'csv-colours)
-                (cons (list version delimiter style bounds ranges) (and kept (list (first kept)))))
-          (list ranges))))))
+                (cons (list version delimiter style bounds colours)
+                      (loop for entry in kept
+                            for count from 1 below *csv-colour-sets-kept*
+                            when (destructuring-bind (v d s &rest more) entry
+                                   (declare (ignore more))
+                                   (and (eq v version) (eql d delimiter) (eq s style)))
+                              collect entry)))
+          colours)))))
 
 (defun csv-field-spans (text start end delimiter spans &optional (first 0) last)
   "Put where the fields of the record in TEXT, a string, from START below END
@@ -496,10 +521,10 @@ begin and end, as written, quotes kept, into SPANS, a vector of fixnums with
 two places to a field: from field FIRST (from 0) on, as many as it has room
 for. A DELIMITER (a character, or its code) inside double quotes is no
 field's end; a double quote opens a quoted field only where a field begins,
-and two inside a quoted field stand for one. How many fields the record has; with LAST, a field's number,
-the record is read no further than that field's end, and one more than LAST
-is the answer when the record has it. Makes nothing, for work on every line
-of a large file."
+and two inside a quoted field stand for one. How many fields the record has;
+with LAST, a field's number, the record is read no further than that field's
+end, and one more than LAST is the answer when the record has it. Makes
+nothing, for work on every line of a large file."
   (declare (type simple-string text) (type fixnum start end first)
            (type (or null fixnum) last)
            (type (simple-array fixnum (*)) spans) (optimize speed))
@@ -581,10 +606,10 @@ value."
          (delimiter (csv-delimiter buffer))
          (end (record-text-end rope (min (csv-record-end rope 0 :delimiter delimiter) +csv-scan-limit+)
                                (buffer-crlf-p buffer)))
-         (text (tuatara.text:lenient-string (tuatara.text:rope-octets rope :start 0 :end end)))
-         (start (if (and (plusp (length text)) (char= (char text 0) (code-char #xfeff))) 1 0)))
+         (text (tuatara.text:lenient-string
+                (tuatara.text:rope-octets rope :start (byte-order-mark-length rope 0) :end end))))
     (values (map 'list (lambda (field) (csv-field-value text (car field) (cdr field)))
-                 (csv-fields text start (length text) delimiter))
+                 (csv-fields text 0 (length text) delimiter))
             end)))
 
 (defun csv-header-name (buffer index)

@@ -409,13 +409,13 @@ use to group digits (100,000,000); NIL when there is none."
   (parse-integer (remove-if (lambda (c) (find c ",_ ")) string) :junk-allowed t))
 
 (define-command goto-line ()
-  "Move point to the start of a line number read from the minibuffer (1-based),
-the mark left where it was unless the region is active. Digits may be grouped as
-the mode line shows them: 100,000,000. In the hex view, go to an offset instead (0x
-for hex). While a large file's lines are still being counted, a line in its
-first 64 MB is found at once; one further in waits until the count has passed
-it, not for the whole file. A line outside the part shown of a narrowed buffer
-widens it, and that is said."
+  "Move point to the start of a line number read from the minibuffer
+\(1-based), the mark left where it was unless the region is active. Digits may
+be grouped as the mode line shows them: 100,000,000. In the hex view, go to an
+offset instead (0x for hex). While a large file's lines are still being
+counted, a line in its first 64 MB is found at once; one further in waits
+until the count has passed it, not for the whole file. A line outside the part
+shown of a narrowed buffer widens it, and that is said."
   (if (hex-view-here-p)
       (hex-goto-offset)
       (let ((n (parse-line-number (read-string "Go to line: ")))
@@ -639,8 +639,14 @@ parse under way; NIL when BUFFER is not parsed."
   "POSITION of BUFFER moved over spaces, tabs and line ends, or over the
 characters of OCTETS, a list of ASCII codes: forward to the first character
 that is none of them, or the end of the text; with BACKWARD, back to just after
-the last one before it that is none of them, or the start."
-  (tuatara.text:rope-skip-octets (tuatara.buffer:buffer-text buffer) position octets :backward backward))
+the last one before it that is none of them, or the start. In a narrowed
+buffer, the end and start of the part shown; POSITION itself when it is past
+them already. O(log n + distance moved)."
+  (let ((bound (if backward (tuatara.buffer:buffer-start buffer) (tuatara.buffer:buffer-end buffer))))
+    (if (if backward (<= position bound) (>= position bound))
+        position
+        (tuatara.text:rope-skip-octets (tuatara.buffer:buffer-text buffer) position octets
+                                       :backward backward :bound bound))))
 
 (defun sexp-end-at (buffer position)
   "Where the balanced expression after POSITION in BUFFER ends, as
@@ -918,17 +924,22 @@ the kill in the same command, or NIL for nothing more.")
     (declare (ignore mode buffer start end))
     nil))
 
-(defun kill-span (buffer start end &key prepend)
+(defun kill-span (buffer start end &key prepend split-at)
   "Kill the text of BUFFER from START below END (kill-text, PREPEND as it
 takes it) and delete it, unless that would take part of the text a fold
 hides (REFUSE-HIDDEN-DELETION); a carriage return and the newline after it
-that an edge would part go together (TUATARA.BUFFER:WHOLE-LINE-ENDS). What
-the buffer's mode does after a kill follows it (MODE-KILL-FOLLOW-UP).
-Returns where the text killed was, START moved by what the mode changed."
+that an edge would part go together (TUATARA.BUFFER:WHOLE-LINE-ENDS). With
+SPLIT-AT, a position between them, the text before it goes at the front of
+the kill and the rest after it, so that kills made on both sides of point
+read in order. What the buffer's mode does after a kill follows it
+\(MODE-KILL-FOLLOW-UP). Returns where the text killed was, START moved by
+what the mode changed."
   (multiple-value-setq (start end) (tuatara.buffer:whole-line-ends buffer start end))
   (refuse-hidden-deletion buffer start end)
   (let ((follow-up (mode-kill-follow-up (buffer-major-mode buffer) buffer start end)))
-    (kill-text (region-text buffer start end) :prepend prepend)
+    (if (and split-at (< start split-at end))
+        (kill-text (region-text buffer split-at end) :before (region-text buffer start split-at))
+        (kill-text (region-text buffer start end) :prepend (or prepend (eql split-at end))))
     (tuatara.buffer:buffer-delete buffer start end)
     (if follow-up
         (let ((before (tuatara.buffer:buffer-version buffer)))
@@ -993,6 +1004,17 @@ the newline it ends at."
 starts work that would end in that edit."
   (tuatara.buffer:check-not-read-only buffer))
 
+(defun places-after-spans (spans first-length)
+  "Where each of SPANS, a list of (START . END) in order and apart, is once
+they are all taken away and FIRST-LENGTH octets put in at the first: a
+vector, the position just after the first's new text, then each other's
+start less the octets the spans before it lost. O(spans)."
+  (let ((lost 0))
+    (map 'vector (lambda (span)
+                   (prog1 (+ (- (car span) lost) first-length)
+                     (incf lost (- (cdr span) (car span)))))
+         spans)))
+
 (defun delete-spans (buffer spans &key replacements folds-checked before group)
   "Delete SPANS of BUFFER, each (START . END) or (START END ...), in order and
 apart, as one change for undo: how text is taken away or replaced at many
@@ -1024,8 +1046,9 @@ spans."
                       (tuatara.text:rope first)
                       (string (tuatara.text:string->rope first))
                       ((array (unsigned-byte 8) (*)) (tuatara.text:octets->rope (coerce first 'tuatara.text:octets))))))
-          (vector (tuatara.buffer:buffer-splice-spans
-                   buffer spans (and rope (plusp (tuatara.text:rope-octet-length rope)) rope))))
+          (and (tuatara.buffer:buffer-splice-spans
+                buffer spans (and rope (plusp (tuatara.text:rope-octet-length rope)) rope))
+               (places-after-spans spans (if rope (tuatara.text:rope-octet-length rope) 0))))
         (let ((edits (loop for (s . e) in spans
                            for rest = replacements then (rest rest)
                            for octets = (let ((text (first rest)))
@@ -1038,14 +1061,15 @@ spans."
           (when (some (lambda (edit) (or (< (tuatara.text:edit-start edit) (tuatara.text:edit-end edit))
                                          (plusp (tuatara.text:edit-insert-length edit))))
                       edits)
-            (tuatara.buffer:buffer-edit buffer (coerce (if replacements
-                                                           edits
-                                                           (remove-if (lambda (edit)
-                                                                        (= (tuatara.text:edit-start edit)
-                                                                           (tuatara.text:edit-end edit)))
-                                                                      edits))
-                                                       'simple-vector)
-                                        :group group))))))
+            (if replacements
+                (tuatara.buffer:buffer-edit buffer (coerce edits 'simple-vector) :group group)
+                (and (tuatara.buffer:buffer-edit buffer (coerce (remove-if (lambda (edit)
+                                                                             (= (tuatara.text:edit-start edit)
+                                                                                (tuatara.text:edit-end edit)))
+                                                                           edits)
+                                                                'simple-vector)
+                                                 :group group)
+                     (places-after-spans spans 0))))))))
 
 (defun delete-characters (buffer count)
   "Delete COUNT characters of BUFFER after point (a negative COUNT, before
@@ -1061,11 +1085,11 @@ the fold is shown instead."
 
 (define-command delete-char ()
   "Delete the character after point (with a count, that many; a negative one,
-before point), a letter with its accents or an emoji with its skin tone
-whole (CLUSTER-FORWARD), a carriage return and a newline both
-\(TUATARA.BUFFER:WHOLE-LINE-ENDS). Typing and deleting one after another undo together.
-Text a fold hides is not deleted unseen: the fold is shown instead, and the
-key pressed again deletes."
+before point), a letter with its accents or an emoji with its skin tone whole
+\(CLUSTER-FORWARD), a carriage return and a newline both
+\(TUATARA.BUFFER:WHOLE-LINE-ENDS). Typing and deleting one after another undo
+together. Text a fold hides is not deleted unseen: the fold is shown instead,
+and the key pressed again deletes."
   (delete-characters (current-buffer) (prefix)))
 
 (define-command delete-backward-char ()
@@ -1233,17 +1257,20 @@ made a string."
 each with the buffers it came from: they leave the kill ring with any of
 those buffers (FORGET-PLAINTEXT-COPIES).")
 
-(defun kill-text (text &key (append (kill-command-p (editor-last-command *editor*))) (prepend nil))
+(defun kill-text (text &key (append (kill-command-p (editor-last-command *editor*))) (prepend nil) (before nil))
   "Put TEXT on the kill ring, a string, or a rope for a kill too large for the
 system clipboard (REGION-TEXT); appending or prepending to the last kill when
 the previous command was a kill too, and on the system clipboard
-(SEND-TO-CLIPBOARD). A kill from a decrypted file's text is noted with its
-buffer, to leave the ring with it (*PLAINTEXT-KILLS*)."
+(SEND-TO-CLIPBOARD). BEFORE, a text too, goes in front: of the last kill when
+TEXT is appended to it, else of TEXT, so that a kill made on both sides of
+point changes the ring once. A kill from a decrypted file's text is noted with
+its buffer, to leave the ring with it (*PLAINTEXT-KILLS*)."
   (let* ((ring (editor-kill-ring *editor*))
          (sources (and append ring (gethash (first ring) *plaintext-kills*))))
-    (cond ((and append ring)
-           (setf (first ring) (if prepend (kill-join text (first ring)) (kill-join (first ring) text))))
-          (t (push-kill text)))
+    (flet ((in-front (kill) (if before (kill-join before kill) kill)))
+      (cond ((and append ring)
+             (setf (first ring) (in-front (if prepend (kill-join text (first ring)) (kill-join (first ring) text)))))
+            (t (push-kill (in-front text)))))
     (when (tuatara.io:buffer-plaintext-p (current-buffer))
       (pushnew (current-buffer) sources))
     (when sources
@@ -1251,19 +1278,27 @@ buffer, to leave the ring with it (*PLAINTEXT-KILLS*)."
     (send-to-clipboard (first (editor-kill-ring *editor*)))))
 
 (define-command kill-line ()
-  "Kill the rest of the current line; at the end of a line, kill the newline.
-On a line whose end a fold hides (a folded headline), nothing is killed: the
-fold is shown instead, and the key pressed again kills what can then be seen.
-In a narrowed buffer, no further than the end of the part shown."
+  "Kill the rest of the current line; at the end of a line, or with only
+spaces and tabs after point, kill the newline too. With a count N, kill from
+point to the start of the line N lines on; with 0, back to the start of the
+line; with a negative count, back to the start of the line -N lines up. On a
+line whose end a fold hides (a folded headline), nothing is killed: the fold
+is shown instead, and the key pressed again kills what can then be seen. In a
+narrowed buffer, no further than the end of the part shown."
   (let* ((b (current-buffer))
          (p (point))
-         (end (tuatara.buffer:within-narrowing b (tuatara.buffer:buffer-line-end b p))))
-    (let ((fold (tuatara.display:fold-hiding b end nil)))
-      (when fold
-        (show-fold-and-refuse b fold
-                              "The rest of this line is hidden, shown now: the same key again kills to its end")))
-    (when (= end p) (setf end (tuatara.buffer:within-narrowing b (tuatara.buffer:buffer-forward-char b p))))
-    (when (> end p) (kill-span b p end))))
+         (n (and (prefix-argument) (prefix))))
+    (if n
+        (let ((other (tuatara.buffer:buffer-forward-line b p n)))
+          (when (/= other p) (goto (kill-span b (min p other) (max p other) :prepend (< other p)))))
+        (let ((end (tuatara.buffer:within-narrowing b (tuatara.buffer:buffer-line-end b p))))
+          (let ((fold (tuatara.display:fold-hiding b end nil)))
+            (when fold
+              (show-fold-and-refuse
+               b fold "The rest of this line is hidden, shown now: the same key again kills to its end")))
+          (when (= end (skip-blanks b p :octets '(32 9)))
+            (setf end (tuatara.buffer:within-narrowing b (tuatara.buffer:next-line-start b p))))
+          (when (> end p) (kill-span b p end))))))
 
 (defvar *kill-parts* nil
   "The last kill made of parts, and its parts, as (KILL SHAPE . PARTS): SHAPE
@@ -1340,10 +1375,12 @@ hide were left out of it (LEFT-OUT-NOTE)."
 
 (defun insert-with-mark-before (text)
   "Put TEXT, ready for the buffer (TEXT-FOR-BUFFER), in at point, point after
-it and the mark at its start, the mark before on the mark ring."
-  (let ((p (point)))
-    (push-mark)
-    (goto (tuatara.buffer:buffer-insert (current-buffer) p text))))
+it and the mark at its start, the mark before on the mark ring; mark and point
+left as they were when the buffer refuses it."
+  (let* ((p (point))
+         (end (tuatara.buffer:buffer-insert (current-buffer) p text)))
+    (push-mark :position p)
+    (goto end)))
 
 (define-command yank ()
   "Insert the most recently killed text at point, or what another program
@@ -1351,12 +1388,11 @@ copied to the system clipboard since, its lines ending as the buffer's do. A
 rectangle killed or copied with \\[kill-region] or \\[kill-ring-save] goes in
 as a block. The mark is left at its start, the mark before on the mark ring."
   (take-in-clipboard)
-  (let* ((kill (first (editor-kill-ring *editor*)))
-         (text (and kill (text-for-buffer kill (current-buffer) (point)))))
-    (cond ((eq (nth-value 1 (kill-parts kill)) :block)
-           (funcall 'paste-rows-at-point (kill-parts kill)))
-          (text (insert-with-mark-before text))
-          (t (message "The kill ring is empty")))))
+  (let ((kill (first (editor-kill-ring *editor*))))
+    (multiple-value-bind (parts shape) (kill-parts kill)
+      (cond ((eq shape :block) (funcall 'paste-rows-at-point parts))
+            (kill (insert-with-mark-before (text-for-buffer kill (current-buffer) (point))))
+            (t (message "The kill ring is empty"))))))
 
 ;;; Mark
 
@@ -1375,13 +1411,12 @@ FUNCTION one of no arguments making the same selection from point.")
 (define-command repeat ()
   "Run the last command again, other than repeat itself, with the prefix
 argument it had, a count typed still a count (one given to repeat is used
-instead), and as the key that ran
-it (C-x C-- shrinks again, it does not grow); repeat again, and it runs that
-command once more, as often as you like. A command that acted on a selection
-has that selection made again first, as large, from point: the same number of
-whole lines, of characters, the same text object, or a rectangle as many rows
-by as many columns. Only that selection and that command: a longer run of keys
-is a keyboard macro's work."
+instead), and as the key that ran it (C-x C-- shrinks again, it does not
+grow); repeat again, and it runs that command once more, as often as you like.
+A command that acted on a selection has that selection made again first, as
+large, from point: the same number of whole lines, of characters, the same
+text object, or a rectangle as many rows by as many columns. Only that
+selection and that command: a longer run of keys is a keyboard macro's work."
   (let ((entry (editor-repeatable *editor*)))
     (if (or (null entry) (eq (car entry) 'repeat))
         (message "There is no command to repeat")
@@ -1569,18 +1604,29 @@ when neither has a key."
 
 ;;; Undo
 
+(defun fill-windows-to-end (buffer)
+  "Have each window showing BUFFER leave no rows empty below the end of its
+text while text is hidden above (TUATARA.DISPLAY:WINDOW-FILL-TO-END)."
+  (dolist (window (buffer-windows buffer))
+    (tuatara.display:window-fill-to-end window)))
+
 (define-command undo ()
   "Undo the last change. In a narrowed buffer a change outside the part shown
-is undone too, and that is said."
+is undone too, and that is said. A window left showing the end of a shorter
+text with rows empty below it shows as much of the text as fits."
   (multiple-value-bind (group outside) (tuatara.buffer:buffer-undo (current-buffer))
+    (when group (fill-windows-to-end (current-buffer)))
     (cond ((null group) (message "Nothing to undo"))
           (outside (message "Undid a change outside the part shown")))))
 
 (define-command redo ()
   "Redo the last undone change: the cursor goes after what it makes again, but
 for a change made in the background (a large replacement, a sort), after which
-it stays where it is."
-  (unless (tuatara.buffer:buffer-redo (current-buffer)) (message "Nothing to redo")))
+it stays where it is. A window left showing the end of a shorter text with rows
+empty below it shows as much of the text as fits."
+  (if (tuatara.buffer:buffer-redo (current-buffer))
+      (fill-windows-to-end (current-buffer))
+      (message "Nothing to redo")))
 
 (defun say-undo-let-go (buffer)
   "Say that the oldest changes of BUFFER can no longer be undone, its undo
@@ -1610,11 +1656,7 @@ none. Whole characters are taken, however many octets each is."
          (from (tuatara.text:rope-char-start rope (max 0 (- position reach))))
          (to (tuatara.text:rope-char-start rope (min (tuatara.text:rope-octet-length rope) (+ position reach))))
          (text (tuatara.buffer:buffer-string buffer :start from :end (max to position)))
-         (here (loop with at = from
-                     for i from 0
-                     while (and (< at position) (< i (length text)))
-                     do (incf at (tuatara.text:char-octet-length (char text i)))
-                     finally (return i))))
+         (here (tuatara.text:string-octet-char-index text (- position from))))
     (multiple-value-bind (start end) (text-word-bounds text here part-p)
       (let ((start-byte (- position (tuatara.text:string-octet-length text :start start :end here))))
         (values start-byte (+ position (tuatara.text:string-octet-length text :start here :end end)))))))

@@ -596,7 +596,7 @@ window draws them with (set-face :org-level-1 :height 2)."
              (differences '()) (compared 0))
         (when crlf (setf (tuatara.buffer:buffer-local b :line-ending) :crlf))
         (tuatara.defaults::set-major-mode b 'tuatara.defaults::org-mode)
-        (tuatara.frontend.fake:fake-queue-action
+        (tuatara.frontend.fake:fake-queue-event
          f (lambda ()
              (let ((rope (tuatara.buffer:buffer-text b)))
                (loop for line = 0 then (1+ (tuatara.text:rope-line-end rope line))
@@ -947,10 +947,13 @@ window draws them with (set-face :org-level-1 :height 2)."
                            - State \"DONE\"       from \"TODO\"       [2026-10-24 Sat 09:00]~%* Next~%"))
         (tuatara-user:*org-startup-indented* nil) (tuatara-user:*org-bullets* nil) (tuatara-user:*org-fold-metadata* t))
     (flet ((head (lines) (mapcar (lambda (l) (subseq l 0 (min 24 (length l)))) lines)))
-      ;; the notes' line, longer than the 60 columns, has its ... on the row after; a note alone is no fold
-      (is equal '("* TODO Review [0/1]" "SCHEDULED: <2026-10-28 W" ":PROPERTIES:..." "- State \"DONE\"       fro" "..."
+      ;; the notes' line, longer than the 60 columns, ends in its ... at the edge; a note alone is no fold
+      (is equal '("* TODO Review [0/1]" "SCHEDULED: <2026-10-28 W" ":PROPERTIES:..." "- State \"DONE\"       fro"
                   "- [ ] hello" "  :LOGBOOK:..." "- State \"DONE\"       fro" "* Next")
-          (head (subseq (org-screen "" :text text) 0 9)))
+          (head (subseq (org-screen "" :text text) 0 8)))
+      (let ((notes (fourth (org-screen "" :text text))))
+        (is = 60 (length notes))
+        (is string= "..." (subseq notes 57)))
       ;; TAB on the notes' first line opens them, again folds them
       (is equal '("- State \"DONE\"       fro" "- Note taken on [2026-10" "  Called back" "CLOCK: [2026-10-25 Sun 1")
           (head (subseq (org-screen "j j j TAB" :text text) 3 7)))
@@ -1175,10 +1178,50 @@ window draws them with (set-face :org-level-1 :height 2)."
       (true (tuatara.frontend.fake:fake-frame-showing f "Made 1 dynamic block again")))
     (let ((f (run-keys "M-x o r g - m o d e RET SPC O b" :text unknown :width 100 :height 20)))
       (true (tuatara.frontend.fake:fake-frame-showing f "No writer for the dynamic block nosuch-writer"))
-      (false (tuatara.frontend.fake:fake-frame-showing f "No dynamic block here")))))
+      (false (tuatara.frontend.fake:fake-frame-showing f "No dynamic block here")))
+    ;; a block whose writer fails is not counted among those made
+    (setf (gethash "failing-writer" tuatara.defaults::*dblock-writers*)
+          (lambda (params) (declare (ignore params)) (error "it fails")))
+    (unwind-protect
+         (let ((f (run-keys "M-x o r g - m o d e RET SPC O b"
+                            :text (concatenate 'string made (format nil "#+BEGIN: failing-writer~%old~%#+END:~%"))
+                            :width 100 :height 20)))
+           (true (tuatara.frontend.fake:fake-frame-showing f "Made 1 of 2 dynamic blocks again")))
+      (remhash "failing-writer" tuatara.defaults::*dblock-writers*))))
 
 (define-modal-test (org repeat-time-asked-with-its-forms-beside)
   ;; the repeat menu's time is asked with a short prompt, the forms it takes shown beside it
   (let ((f (run-keys "M-x o r g - m o d e RET C-c C-s C-r t" :text (format nil "* TODO Thing~%") :width 120 :height 24)))
     (true (tuatara.frontend.fake:fake-frame-showing f "a time it begins and ends, 10:00-11:00"))
     (false (tuatara.frontend.fake:fake-frame-showing f "(10:00 or 10:00-11:00)"))))
+
+(define-modal-test (org hidden-markup-read-around-point-alone)
+  ;; after a key on a long line of links, only the octets around point are looked through for a hidden part
+  (let ((text (format nil "~{[[t~d][label]] ~}~%" (loop for i below 2000 collect i))))
+    (multiple-value-bind (f editor) (run-keys "M-x o r g - m o d e RET C-u 5 0 0 l" :text text :width 60 :height 12)
+      (declare (ignore f))
+      (let ((asked '()))
+        (flet ((counted (function buffer start end &rest keys)
+                 (push (- end start) asked)
+                 (apply function buffer start end keys)))
+          (sb-int:encapsulate 'tuatara.defaults::org-hidden-ranges 'counted #'counted)
+          (unwind-protect (tuatara.defaults::keep-point-out-of-hidden-markup editor)
+            (sb-int:unencapsulate 'tuatara.defaults::org-hidden-ranges 'counted)))
+        (true asked)
+        (true (every (lambda (octets) (<= octets 2)) asked) "~s" asked)))))
+
+(define-modal-test (org signs-read-their-settings-once)
+  ;; the signs of headlines and items shown read their settings once for the part painted, not once for each
+  (let ((text (format nil "~{* Head ~d~%- [ ] item~%- b~%~}" (loop for i below 40 collect i))))
+    (multiple-value-bind (f editor) (run-keys "M-x o r g - m o d e RET" :text text :width 60 :height 12)
+      (declare (ignore f))
+      (let* ((buffer (session-buffer editor))
+             (size (tuatara.buffer:buffer-size buffer))
+             (tuatara-user:*org-bullets* '("◉" "○"))
+             (tuatara-user:*org-list-bullets* '(("-" . "•")))
+             (tuatara-user:*org-checkbox-signs* '(("[ ]" . "☐"))))
+        (multiple-value-bind (signs calls) (counting-calls (tuatara.defaults::setting-in-force)
+                                             (append (tuatara.defaults::org-headline-signs buffer 0 size)
+                                                     (tuatara.defaults::org-item-signs buffer 0 size)))
+          (true (> (length signs) 80))
+          (true (<= calls 3) "~d calls" calls))))))

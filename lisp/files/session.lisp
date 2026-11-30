@@ -47,21 +47,21 @@ or session-daemon-NAME for the daemon NAME, whose session is its own.")
 
 (defun session-entry (buffer)
   "What the session keeps of BUFFER, as (KIND POINT TARGET). KIND is :FILE,
-:SAFE (a file opened safely), :DIRECTORY (a rimu list) or :SCRATCH (one of the
-scratch buffers, by name). A view of a file (a PDF's pages, a picture, an
-Office document) is kept as its file, opened again as it opens. It is NIL for
-a buffer not kept (help, lists, terminals, buffers with no file, an encrypted
-file's text, a file on another machine)."
+:SAFE (a file opened safely), :DIRECTORY (a rimu list), :SAFE-DIRECTORY (a
+rimu list opened safely) or :SCRATCH (one of the scratch buffers, by name). A
+view of a file (a PDF's pages, a picture, an Office document) is kept as its
+file, opened again as it opens. It is NIL for a buffer not kept (help, lists,
+terminals, buffers with no file, an encrypted file's text, a file on another
+machine)."
   (let* ((point (tuatara.buffer:buffer-point buffer))
          (directory (rimu-list-directory buffer))
          ;; a view (a PDF's pages, a picture, an Office document's pages or text) kept by the file it shows
          (file (and (not directory)
                     (or (tuatara.buffer:buffer-file buffer)
                         (ignoring-errors-reported ("finding the file ~a shows" (tuatara.buffer:buffer-name buffer))
-                          (shown-file buffer))
-                        (tuatara.buffer:buffer-local buffer 'office-reading)))))
+                          (shown-file buffer))))))
     (cond ((or (tuatara.io:buffer-plaintext-p buffer) (buffer-remote buffer)) nil)
-          (directory (list :directory 0 directory))
+          (directory (list (if (tuatara.io:safe-visit-p buffer) :safe-directory :directory) 0 directory))
           (file (list (if (tuatara.io:safe-visit-p buffer) :safe :file) point (tuatara.io:native file)))
           ((member (tuatara.buffer:buffer-name buffer) '("*lisp-scratch*" "*org-scratch*" "*scratch*") :test #'string=)
            (list :scratch point (tuatara.buffer:buffer-name buffer))))))
@@ -212,7 +212,7 @@ It returns NIL when it could not write."
         (when (> number (cdr *session-numbers*))
           (setf (cdr *session-numbers*) number)
           (ignoring-errors-reported ("writing the session")
-            (tuatara.io:write-private-file path (format nil "~{~a~%~}" lines))
+            (tuatara.io:write-private-file path (format nil "~{~a~%~}" lines) :follow-links t)
             t))))))
 
 (defvar *session-looked* nil
@@ -253,7 +253,8 @@ done since the last look (*LAST-INPUT-TIME*): the editor sleeps then."
   "The entry of the session WORDS write, KIND POINT TARGET, the target the
 rest of the line, as (KIND POINT TARGET); NIL when they write none."
   (destructuring-bind (kind point &rest target) words
-    (let ((kind (cdr (assoc kind '(("file" . :file) ("safe" . :safe) ("directory" . :directory) ("scratch" . :scratch))
+    (let ((kind (cdr (assoc kind '(("file" . :file) ("safe" . :safe) ("directory" . :directory)
+                                   ("safe-directory" . :safe-directory) ("scratch" . :scratch))
                             :test #'string=)))
           (point (parse-integer point :junk-allowed t)))
       (and kind point (>= point 0) target
@@ -353,10 +354,11 @@ it cannot be (a file no longer there)."
                     (case kind
                       ((:file :safe) (and (tuatara.io:path-stamp target)
                                           (nth-value 0 (visit-path target :safe (eq kind :safe) :show #'identity))))
-                      (:directory (and (tuatara.io:path-stamp target)
-                                       (nth-value 0 (visit-path target :show #'identity))))
+                      ((:directory :safe-directory)
+                       (and (tuatara.io:path-stamp target)
+                            (nth-value 0 (visit-path target :safe (eq kind :safe-directory) :show #'identity))))
                       (:scratch (tuatara.buffer:find-buffer target))))))
-      (when (and buffer (not (eq kind :directory)))
+      (when (and buffer (not (member kind '(:directory :safe-directory))))
         (setf (tuatara.buffer:buffer-point buffer)
               (tuatara.text:rope-char-start (tuatara.buffer:buffer-text buffer)
                                             (min point (tuatara.buffer:buffer-size buffer)))))
@@ -447,7 +449,7 @@ the other frames' sections as they were (*SESSION-SECTIONS-KEPT*)."
                                              (cons tree (subseq others 0 (min (length others) (1- *most-frames*))))))))
           (opened 0))
       (dolist (entry entries)
-        (unless (and (member (first entry) '(:file :safe :directory)) (session-entry-buffer entry))
+        (unless (and (member (first entry) '(:file :safe :directory :safe-directory)) (session-entry-buffer entry))
           (when (session-open entry) (incf opened))))
       (when (plusp opened)
         (message "~d file~:p of the session kept opened again, behind those named" opened)))))

@@ -65,7 +65,13 @@ them, and the fixnum vector of byte positions APPLY-EDITS should return."
                     (ins-octets (to-octets ins))
                     (start-byte (aref offsets start))
                     (end-byte (aref offsets (+ start del))))
-               (push (tuatara.text:make-edit start-byte end-byte (if (plusp (length ins-octets)) ins-octets nil)) edits)
+               ;; one insert in two put in as a part of a longer vector, as undo and redo put theirs in
+               (push (cond ((zerop (length ins-octets)) (tuatara.text:make-edit start-byte end-byte nil))
+                           ((zerop (random 2)) (tuatara.text:make-edit start-byte end-byte ins-octets))
+                           (t (let ((around (concatenate 'tuatara.text:octets (to-octets "é<") ins-octets
+                                                         (to-octets ">"))))
+                                (tuatara.text:make-edit start-byte end-byte around 3 (- (length around) 1)))))
+                     edits)
                (push (subseq string pos start) pieces)
                (push ins pieces)
                (push (+ start-byte delta (length ins-octets)) positions)
@@ -130,15 +136,29 @@ them, and the fixnum vector of byte positions APPLY-EDITS should return."
            (rope (tuatara.text:string->rope s)))
       (dotimes (step 25)
         (multiple-value-bind (edits expected expected-positions) (random-batch s)
-          (multiple-value-bind (new positions) (tuatara.text:apply-edits rope edits)
+          (multiple-value-bind (new batch positions) (tuatara.text:edits-batch rope edits)
             (check-rope-matches new expected)
             (is equalp expected-positions positions)
             ;; the old rope is untouched
             (is string= s (tuatara.text:rope-string rope))
             ;; undo restores the old text
-            (let ((inverse (tuatara.text:inverse-edits edits positions)))
-              (is string= s (tuatara.text:rope-string (tuatara.text:apply-edits new inverse))))
+            (is string= s (tuatara.text:rope-string (tuatara.text:batch-rope-before batch new)))
             (setf rope new s expected)))))))
+
+(define-test (rope large-insert-counted-once)
+  ;; octets put in that make a leaf too large to keep are counted once, as the leaves cut from it
+  (let ((counted 0)
+        (octets (make-array (* 4 1024 1024) :element-type '(unsigned-byte 8) :initial-element 97)))
+    (sb-int:encapsulate 'tuatara.text::summarise 'counting
+                        (lambda (function octets start end)
+                          (incf counted (- end start))
+                          (funcall function octets start end)))
+    (unwind-protect
+         (let ((rope (tuatara.text:rope-insert (tuatara.text:string->rope "abc") 1
+                                               (coerce octets 'tuatara.text:octets))))
+           (is = (+ 3 (length octets)) (tuatara.text:rope-chars rope))
+           (true (< counted (* 1.2 (length octets))) "~:d octets counted for ~:d put in" counted (length octets)))
+      (sb-int:unencapsulate 'tuatara.text::summarise 'counting))))
 
 (define-test (rope edge-cases)
   (let ((r (tuatara.text:make-rope)))
@@ -405,6 +425,122 @@ were before MAP-LINE-SLICES: (LINE START END START-COLUMN END-COLUMN LINE-END)."
         (is equal '(0 10 20 10 20 20) (list line s e sc ec line-end))
         (true (< block-end 100000) "read to ~:d" block-end))
       (is = 1000020 (sixth (row 1000000 1000020))))))
+
+(define-test (rope line-slices-block-held-to-a-megabyte)
+  ;; the block a row is read through is as large as the lines, never as large as the column asked
+  ;; for: a short line asked about at column ten million makes nothing
+  (let ((rope (tuatara.text:string->rope (format nil "aaa~%bbb~%"))) (found nil))
+    (multiple-value-bind (result seconds made)
+        (measuring (tuatara.text:map-line-slices (lambda (&rest row) (setf found row)) rope 0 1 10000000 10000000
+                                                 :to-line-end nil))
+      (declare (ignore result seconds))
+      (true (< made 100000) "~:d octets made" made))
+    (is equal '(0 3 3 3 3 3) found))
+  ;; lines longer than a block, of characters of every width, read on across the blocks: the
+  ;; slices of the plain model
+  (let* ((random (sb-ext:seed-random-state 1703))
+         (lines (list (map 'string (lambda (c) (declare (ignore c)) (char "aé中" (random 3 random)))
+                           (make-string 1300000))
+                      "short"
+                      (map 'string (lambda (c) (declare (ignore c)) (char "aé" (random 2 random)))
+                           (make-string 600000))))
+         (rope (tuatara.text:string->rope (format nil "~{~a~^~%~}" lines)))
+         ;; each line's start in the text and the octets before each of its characters
+         (starts (loop for line in lines
+                       for start = 0 then (+ start (length (to-octets before)) 1)
+                       for before = line
+                       collect start))
+         (offsets (mapcar (lambda (line)
+                            (let ((v (make-array (1+ (length line)) :element-type 'fixnum)) (at 0))
+                              (dotimes (i (length line))
+                                (setf (aref v i) at)
+                                (incf at (utf8-length (char line i))))
+                              (setf (aref v (length line)) at)
+                              v))
+                          lines))
+         (wrong 0) (first-wrong nil))
+    (dotimes (trial 12)
+      (let* ((left (random 1400000 random))
+             (right (+ left (random (if (evenp trial) 100 1200000) random)))
+             (rows '()))
+        (tuatara.text:map-line-slices (lambda (&rest row) (push (subseq row 0 9) rows)) rope 0
+                                      (1+ (tuatara.text:rope-octet-length rope)) left right :octets t)
+        (unless (= 3 (length rows)) (incf wrong))
+        (loop for (line s e sc ec line-end block block-start block-end) in (nreverse rows)
+              for text in lines
+              for start in starts
+              for v in offsets
+              do (let ((l (min left (length text))) (r (min right (length text))))
+                   (unless (and (= line start) (= s (+ start (aref v l))) (= e (+ start (aref v r)))
+                                (= sc l) (= ec r) (= line-end (+ start (aref v (length text))))
+                                ;; a line shorter than a block is in the block given with it
+                                (or (> (- line-end line) 1000000)
+                                    (and (<= block-start s) (<= e block-end)
+                                         (equalp (subseq block (- s block-start) (- e block-start))
+                                                 (to-octets (subseq text l r))))))
+                     (incf wrong)
+                     (unless first-wrong
+                       (setf first-wrong (list left right line s e sc ec line-end block-start block-end))))))))
+    (is = 0 wrong "first: ~s" first-wrong)))
+
+;; a line longer than a block that begins one to three octets after the block does, or a slice that begins
+;; so, has the character at the block's end read whole: its columns as the plain model counts them
+(define-test (rope line-slices-character-at-a-block-end)
+  (dolist (case '((1 0) (2 0) (3 0) (0 1) (0 2) (0 3)))
+    (destructuring-bind (before left) case
+      (let* ((line (concatenate 'string "xx" (make-string 3000 :initial-element (code-char #x4e2d))))
+             (text (format nil "~a~a~%" (make-string before :initial-element #\Newline) line))
+             (row (let ((found '()))
+                    (tuatara.text:map-line-slices (lambda (&rest row) (push (subseq row 0 6) found))
+                                                  (tuatara.text:string->rope text) 0 (1+ before) left 100000)
+                    (first found))))
+        (is equal (list before (+ before (if (<= left 2) left (+ 2 (* 3 (- left 2))))) (+ before 2 9000)
+                        left 3002 (+ before 2 9000))
+            row
+            "~d line ends before, from column ~d" before left)))))
+
+(define-test (rope rows-as-newlines-count-them)
+  ;; where each row begins, newlines alone ending rows, as the plain model has it, over text with
+  ;; carriage returns alone and before newlines, in leaves large and small; and found a word at a
+  ;; time, about as quickly as a line's start
+  (let ((random (sb-ext:seed-random-state 4417)))
+    (dolist (pieces '(1 7 40))
+      (let* ((text (with-output-to-string (o)
+                     (dotimes (i 30000)
+                       (loop repeat (random 6 random) do (write-char #\a o))
+                       (write-string (elt (list (string #\Newline) (format nil "~c~%" #\Return) (string #\Return))
+                                          (random 3 random))
+                                     o))))
+             (rope (reduce (lambda (rope piece)
+                             (tuatara.text:splice-rope rope (tuatara.text:rope-octet-length rope)
+                                                       (tuatara.text:rope-octet-length rope)
+                                                       (tuatara.text:string->rope piece)))
+                           (loop with step = (ceiling (length text) pieces)
+                                 for from from 0 below (length text) by step
+                                 collect (subseq text from (min (length text) (+ from step))))
+                           :initial-value (tuatara.text:string->rope "")))
+             (starts (cons 0 (loop for i from 0 below (length text)
+                                   when (char= (char text i) #\Newline) collect (1+ i))))
+             (wrong 0))
+        (loop for start in starts
+              for row from 0
+              unless (= start (tuatara.text:row->byte rope row)) do (incf wrong))
+        (is = (length text) (tuatara.text:row->byte rope (length starts)))
+        (is = 0 wrong "~d pieces" pieces))))
+  (let* ((rope (tuatara.text:string->rope (with-output-to-string (o) (dotimes (i 200000) (write-line "kea" o)))))
+         (rows (loop for i below 4000 collect (* 13 i))))
+    (flet ((seconds (function)
+             (loop repeat 3 minimize (nth-value 1 (measuring (dolist (row rows) (funcall function rope row)))))))
+      (let ((by-row (seconds #'tuatara.text:row->byte))
+            (by-line (seconds #'tuatara.text:line->byte)))
+        (true (< by-row (* 3 by-line)) "rows ~,4f s, lines ~,4f s" by-row by-line)))))
+
+(define-test (rope made-from-anything)
+  ;; a rope is made from a string, from octets, or is the rope given itself
+  (let ((rope (tuatara.text:make-rope "kea é")))
+    (is eq rope (tuatara.text:make-rope rope))
+    (is equalp (tuatara.text:rope-octets rope) (tuatara.text:rope-octets (tuatara.text:make-rope (to-octets "kea é"))))
+    (is = 0 (tuatara.text:rope-octet-length (tuatara.text:make-rope)))))
 
 (define-test (rope uncounted-scans-make-no-blocks)
   ;; the line and character scans read into a kept block: no 64 KB made per call

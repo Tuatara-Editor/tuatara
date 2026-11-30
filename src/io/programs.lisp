@@ -279,9 +279,10 @@ it sees of one, NAME=VALUE strings (else PROGRAM-ENVIRONMENT). PRESERVE-FDS is
 descriptors it is given besides.
 SESSION NIL leaves it in a process group of its own. T starts it in a session
 of its own (setsid), so that it stays when the editor or its terminal goes,
-the process given back being setsid's, which may end at once. :TERMINAL as
-well makes its pseudo-terminal its controlling terminal and gives back a
-process that ends when it ends (setsid -w -c).
+the process given back being setsid's, which may end at once. :WAIT does the
+same but gives back a process that ends when it ends, with its exit status
+\(setsid -w). :TERMINAL as well makes its pseudo-terminal its controlling
+terminal and gives back a process that ends when it ends (setsid -w -c).
 WITH-EDITOR true has it killed when the editor ends, killed or not
 \(SETPRIV-COMMAND). It is started from the one thread kept for that
 \(IN-STARTER), since it would be killed when the thread starting it ends. It is
@@ -320,7 +321,8 @@ pipes."
     (unwind-protect
          (multiple-value-bind (program arguments)
              (if session
-                 (apply #'setsid-command (first command) (rest command) (and (eq session :terminal) '("-w" "-c")))
+                 (apply #'setsid-command (first command) (rest command)
+                        (case session (:terminal '("-w" "-c")) (:wait '("-w"))))
                  (values (first command) (rest command)))
            (apply #'sb-ext:run-program program arguments
                   :wait nil :search nil :input input :output output :error error :pty pty
@@ -405,9 +407,11 @@ leave a process behind (END-SANDBOXES)."
       (let ((result (handler-case (list (funcall (second work))) (serious-condition (e) (list nil e)))))
         (sb-thread:with-mutex (**starter-lock**)
           (if (eq (car (car work)) :abandoned)
-              ;; given up on: a program it started meanwhile is ended, not left behind
+              ;; given up on: a program it started meanwhile is ended, not left behind; what goes
+              ;; wrong in that costs this work alone, never the thread
               (when (sb-ext:process-p (first result))
-                (end-sandbox (first result)))
+                (tuatara.runtime:ignoring-errors-reported ("ending a program started for work given up on")
+                  (end-sandbox (first result))))
               (setf (gethash (car work) **starter-done**) result))
           (sb-thread:condition-broadcast **starter-wake**))))))
 
@@ -427,10 +431,12 @@ it is left to finish in the background (IN-STARTER :AT-ONCE).")
 editor are started from (made the first time, and again when it has died or
 not done its last work within *STARTER-WAIT*, that one then retired, its
 programs left running), and the condition that stopped it, if one did, as a
-second value. FUNCTION owns what it opens: given up on, it may still run
-later. AT-ONCE: when another start is under way, :BUSY at once, FUNCTION not
-called; and given up on after *AT-ONCE-WAIT* (:BUSY), the thread not
-retired, what FUNCTION started then ended. HELD when the caller holds the
+second value. That thread, and so what it starts, stands below the editor as
+background work does, whichever thread made it. FUNCTION owns what it opens:
+given up on, it may still run later. AT-ONCE: when another start is under
+way, :BUSY at once, FUNCTION not called; and given up on after
+*AT-ONCE-WAIT* (:BUSY), the thread not retired, what FUNCTION started then
+ended. HELD when the caller holds the
 start already (HOLDING-STARTER). UNTAKEN, a function, is called when
 FUNCTION was given up on before it was ever called. START-PROGRAM with
 :WITH-EDITOR starts one program so; this is for a start that does more
@@ -449,7 +455,10 @@ an earlier asker left there untaken, gone without waiting, is let go of in
 its place, its UNTAKEN called."
   (sb-thread:with-mutex (**starter-lock**)
     (unless (and **starter** (sb-thread:thread-alive-p **starter**))
-      (setf **starter** (sb-thread:make-thread #'starter-loop :name "tuatara program starting"))
+      ;; guarded, and standing below the editor as background work does whichever thread makes
+      ;; it, so that the programs started from it stand alike in every session
+      (setf **starter** (tuatara.runtime:make-guarded-thread #'starter-loop :name "tuatara program starting"
+                                                                            :secret nil))
       (push **starter** **starters**))
     (let ((token (list :work))
           (starter **starter**)
@@ -525,7 +534,7 @@ starts. COMMAND as it is when setsid is not there."
     (cons program arguments)))
 
 (defun program-output (command &key input (capture t) (seconds 1) wait (environment nil environment-p) directory
-                                    (most *program-output-limit*))
+                                    (most *program-output-limit*) preserve-fds)
   "Run COMMAND, a program's full name and its arguments (never through a
 shell), giving it INPUT (a string, through a pipe: never written to a file;
 written while what it writes is read, so that a program answering as it reads
@@ -537,7 +546,8 @@ may take, then it is stopped; one still being started then is ended as it
 starts. WAIT, when given, does the waiting instead of
 this thread blocking: a function of the thread doing the work and SECONDS (the
 editor's interruptible wait, say). ENVIRONMENT, when given, is all the program
-sees of one. DIRECTORY is where it runs.
+sees of one. DIRECTORY is where it runs. PRESERVE-FDS is descriptors it is
+given besides, at their own numbers.
 Two values: its output (with CAPTURE) and true when it ended well. A program
 that stays behind (wl-copy, serving the clipboard) is not waited for: only the
 one started."
@@ -579,7 +589,7 @@ one started."
                               (list (and octets (tuatara.text:octets-string octets))
                                     (and (not too-much) (eql 0 (sb-ext:process-exit-code process)))))))
                         :input (and input :stream) :output (and capture :stream)
-                        :directory directory
+                        :directory directory :preserve-fds preserve-fds
                         :environment environment))))
                   :name "program")))
     (if wait

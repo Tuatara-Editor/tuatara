@@ -171,29 +171,24 @@ about is left without marks."
 touched: a list of (FIRST . LAST) line ranges, from 0, in order, ranges that
 meet or touch joined. Complexity: O(edits × log lines)."
   (let ((size (tuatara.buffer:buffer-size buffer)) (ranges '()))
-    (loop for e across (tuatara.text:batch-edits batch)
-          for p of-type fixnum across (tuatara.text:batch-positions batch)
+    (loop for k from 0 below (tuatara.text:batch-edit-count batch)
+          for p of-type fixnum = (tuatara.text:batch-edit-position batch k)
           do (let ((first (tuatara.buffer:buffer-line-number
-                           buffer (min size (max 0 (- p (tuatara.text:edit-insert-length e))))))
+                           buffer (min size (max 0 (- p (tuatara.text:batch-edit-insert-length batch k))))))
                    (last (tuatara.buffer:buffer-line-number buffer (min size p))))
                (if (and ranges (<= first (1+ (cdar ranges))))
                    (setf (cdar ranges) (max last (cdar ranges)))
                    (push (cons first last) ranges))))
     (nreverse ranges)))
 
-(defun first-mark-ending-at-or-after (marks version byte)
-  "The index of the first of MARKS, a vector in order of place, whose last
-line starts at or after BYTE of the text at VERSION; its length when none.
-Complexity: O(log marks)."
+(declaim (inline first-mark-at-or-after))
+(defun first-mark-at-or-after (marks version byte edge)
+  "The index of the first of MARKS, a vector in order of place, whose EDGE, the
+anchor VC-MARK-ANCHOR (where it starts) or VC-MARK-LAST (where its last line
+starts) gives, is at or after BYTE of the text at VERSION; its length when
+none. Complexity: O(log marks)."
   (tuatara.runtime:bisect (mid 0 (length marks))
-                          (< (tuatara.text:anchor-position (vc-mark-last (svref marks mid)) version) byte)))
-
-(defun first-mark-starting-at-or-after (marks version byte)
-  "The index of the first of MARKS, a vector in order of place, that starts at
-or after BYTE of the text at VERSION; its length when none. Complexity:
-O(log marks)."
-  (tuatara.runtime:bisect (mid 0 (length marks))
-                          (< (tuatara.text:anchor-position (vc-mark-anchor (svref marks mid)) version) byte)))
+                          (< (tuatara.text:anchor-position (funcall edge (svref marks mid)) version) byte)))
 
 (defun mark-lines (buffer mark)
   "The first and the last line MARK covers in BUFFER's text as it is now, two values."
@@ -220,10 +215,10 @@ marks are put in among them."
            (added '()))
       ;; each range's lines no mark covers, marked, with the index among MARKS each goes before
       (loop for (first . last) in (touched-lines buffer batch)
-            do (let ((high (first-mark-starting-at-or-after marks version (line-after-start buffer last)))
+            do (let ((high (first-mark-at-or-after marks version (line-after-start buffer last) #'vc-mark-anchor))
                      (next first))
-                 (loop for j from (first-mark-ending-at-or-after marks version
-                                                                 (tuatara.buffer:buffer-goto-line buffer first))
+                 (loop for j from (first-mark-at-or-after marks version (tuatara.buffer:buffer-goto-line buffer first)
+                                                          #'vc-mark-last)
                          below high
                        do (multiple-value-bind (from to) (mark-lines buffer (svref marks j))
                             (when (< next from)
@@ -249,8 +244,9 @@ Complexity: O(log marks + the marks there)."
   (let ((marks (tuatara.buffer:buffer-local buffer 'vc-marks))
         (version (tuatara.buffer:buffer-version buffer)))
     (when marks
-      (loop for j from (first-mark-ending-at-or-after marks version (tuatara.buffer:buffer-line-start buffer from))
-              below (first-mark-starting-at-or-after marks version (1+ to))
+      (loop for j from (first-mark-at-or-after marks version (tuatara.buffer:buffer-line-start buffer from)
+                                               #'vc-mark-last)
+              below (first-mark-at-or-after marks version (1+ to) #'vc-mark-anchor)
             collect (multiple-value-bind (first last) (mark-lines buffer (svref marks j))
                       (list first last (vc-mark-kind (svref marks j))))))))
 
@@ -295,14 +291,20 @@ VISIBLE, the marks of the frame VC-GUTTER-PREPARE gives, when given."
 (defun vc-attach (buffer)
   "Start tracking BUFFER if its file is in git: whether it is, and its marks,
 worked out in the background (VC-START-REFRESH), again after every save;
-edits marked as they are made."
-  (when (and *vc-gutter-enabled* (tuatara.buffer:buffer-file buffer))
+edits marked as they are made. Never for a file whose surroundings may not
+be looked at (SURROUNDINGS-REFUSAL), as one opened safely."
+  (when (and *vc-gutter-enabled* (not (surroundings-refusal buffer)))
     (vc-start-refresh buffer)))
 
 (define-command vc-gutter-refresh ()
-  "Recompute the version-control marks of the current buffer from git."
-  (vc-attach (current-buffer))
-  (message "Version-control marks being worked out again"))
+  "Recompute the version-control marks of the current buffer from git; none
+for a buffer with no file, or one whose file's repository may not be read, as
+one opened safely."
+  (let ((why (surroundings-refusal (current-buffer))))
+    (if why
+        (message "No version-control marks for ~a: ~a" (tuatara.buffer:buffer-name (current-buffer)) why)
+        (progn (vc-attach (current-buffer))
+               (message "Version-control marks being worked out again")))))
 
 (define-command vc-gutter-mode ()
   "Switch the version-control gutter on or off for all buffers; with a count,

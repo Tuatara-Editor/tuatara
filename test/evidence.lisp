@@ -135,16 +135,31 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
         (is eq 'tuatara.defaults::org-mode (preview-mode work))))))
 
 (define-test (evidence entries-read-or-said)
-  ;; an entry that cannot be read is left out and said; the others still count
+  ;; an entry that cannot be read is said, and fails closed: while it stands every file is evidence, opened
+  ;; safely and never written, the entries read still naming their own directories
   (with-case-directory (root evidence work)
     (with-evidence-directories (`("relative/evidence/" (:regex "([" :within "/") (:name "a/b") (:then "x") 42
                              ,(concatenate 'string root "cases/*/evidence/")))
       (let ((problems (tuatara.defaults::evidence-problems-words)))
         (is = 5 (length problems))
-        (true (every (lambda (words) (search "is left out" words)) problems))
+        (true (every (lambda (words) (search "counts as evidence until it is mended" words)) problems))
         (true (find-if (lambda (words) (search ":regex \"([\" cannot be used" words)) problems)))
       (is string= evidence (evidence-directory-of (concatenate 'string evidence "a.txt")))
-      (true (find-if (lambda (line) (search "not read, left out" line)) (tuatara.defaults::evidence-health-lines))))
+      (let ((elsewhere (concatenate 'string work "notes.txt")))
+        (is string= "/" (evidence-directory-of elsewhere))
+        (true (search "cannot be read" (tuatara.defaults::evidence-writing-refusal elsewhere)))
+        (true (tuatara.defaults::evidence-reason-p (tuatara.defaults::evidence-visit-reason elsewhere)))
+        (true (tuatara.defaults::directory-holds-evidence-p work))
+        ;; but Tuatara's own configuration, where the entry is mended
+        (let ((init (tuatara.defaults::config-path "init.lisp")))
+          (false (evidence-directory-of init))
+          (false (tuatara.defaults::evidence-writing-refusal init))
+          (false (tuatara.defaults::directory-holds-evidence-p (tuatara.defaults::config-path "")))))
+      (true (find-if (lambda (line) (search "cannot be read, every file evidence" line))
+                     (tuatara.defaults::evidence-health-lines))))
+    ;; a setting that is no list of entries fails closed too
+    (with-evidence-directories ("~/cases/")
+      (is string= "/" (evidence-directory-of (concatenate 'string work "notes.txt"))))
     ;; check-health: none (off), or each entry with what it matches
     (with-evidence-directories ('())
       (is equal '("Evidence directories: none (off)") (tuatara.defaults::evidence-health-lines)))
@@ -1301,3 +1316,227 @@ moves it only now and then (relatime)."
           (false written)
           (true (search "evidence" why) "~a" why))
         (false (probe-file (concatenate 'string evidence "config/")))))))
+
+(defmacro with-drive-mounted-at ((directory) &body body)
+  "Run BODY with the directory DIRECTORY (a native name with no / at its end)
+listed as if a drive were mounted there: its stamp in its parent's listing
+gives another device."
+  (let ((original (gensym "ORIGINAL")))
+    `(let ((,original (fdefinition 'tuatara.io:directory-entries)))
+       (with-functions-replaced
+           ((tuatara.io:directory-entries
+             (lambda (listed &rest keys)
+               (mapcar (lambda (entry)
+                         (let ((stamp (fifth entry)))
+                           (if (and stamp (string= (concatenate 'string (string-right-trim "/" (namestring listed))
+                                                                "/" (first entry))
+                                                   ,directory))
+                               (list* (first entry) (second entry) (third entry) (fourth entry)
+                                      (list (tuatara.io:make-stamp (1+ (tuatara.io:stamp-dev stamp))
+                                                                   (tuatara.io:stamp-ino stamp)
+                                                                   (tuatara.io:stamp-size stamp)
+                                                                   (tuatara.io:stamp-mtime stamp)
+                                                                   (tuatara.io:stamp-nlink stamp)
+                                                                   (tuatara.io:stamp-mode stamp)
+                                                                   (tuatara.io:stamp-uid stamp)
+                                                                   (tuatara.io:stamp-gid stamp))))
+                               entry)))
+                       (apply ,original listed keys)))))
+         ,@body))))
+
+(define-test (evidence drive-mounted-below-the-start-looked-through)
+  ;; mnt/*/evidence/ with a drive at mnt/usb: its evidence directory is found, and a second name of a file
+  ;; there, elsewhere on the drive, is told
+  (with-test-directory (dir)
+    (let* ((root (namestring dir))
+           (evidence (namestring (ensure-directories-exist (merge-pathnames "mnt/usb/evidence/" dir))))
+           (doc (put-file (concatenate 'string evidence "doc") "evidence"))
+           (copy (concatenate 'string (namestring (ensure-directories-exist (merge-pathnames "mnt/usb/work/" dir)))
+                              "copy")))
+      (sb-posix:link (tuatara.io:native doc) copy)
+      (with-drive-mounted-at ((concatenate 'string root "mnt/usb"))
+        (with-evidence-directories ((list (concatenate 'string root "mnt/*/evidence/")))
+          (let* ((rules (tuatara.defaults::evidence-rules))
+                 (entry (first (tuatara.defaults::evidence-rules-entries rules))))
+            (multiple-value-bind (found whole) (tuatara.defaults::entry-directories-found entry)
+              (is equal (list evidence) found)
+              (true whole))
+            (let ((look (tuatara.defaults::look-for-evidence-inodes rules))
+                  (stamp (tuatara.io:path-stamp copy)))
+              (true (car look))
+              (true (gethash (cons (tuatara.io:stamp-dev stamp) (tuatara.io:stamp-ino stamp)) (cdr look))))
+            (false (find-if (lambda (line) (search "matches nothing" line))
+                            (tuatara.defaults::evidence-health-lines)))))))))
+
+(define-test (evidence links-found-below-a-front-reached-through-a-link)
+  ;; c/*/evidence/ with c a link to real/deep/er/cases: the link cases/1/evidence is met, and the directory it
+  ;; leads to is evidence by its own path
+  (with-test-directory (dir)
+    (let* ((root (namestring dir))
+           (drive (namestring (ensure-directories-exist (merge-pathnames "drive/x/" dir))))
+           (cases (namestring (ensure-directories-exist (merge-pathnames "real/deep/er/cases/1/" dir)))))
+      (sb-posix:symlink (string-right-trim "/" drive) (concatenate 'string cases "evidence"))
+      (sb-posix:symlink (concatenate 'string root "real/deep/er/cases") (concatenate 'string root "c"))
+      (let ((entry (tuatara.defaults::read-evidence-entry (concatenate 'string root "c/*/evidence/"))))
+        (multiple-value-bind (targets how) (tuatara.defaults::entry-link-targets entry)
+          (true (find-if (lambda (target) (search "drive/x" target)) targets) "~s" targets)
+          (is eq :whole how))))))
+
+(define-test (evidence link-learnt-begins-a-generation)
+  ;; a link named as an evidence directory, learnt as it is gone through, makes what is kept by generation
+  ;; worked out again: a buffer on the directory it leads to says Evidence
+  (with-test-directory (dir)
+    (let* ((root (namestring dir))
+           (drive (namestring (ensure-directories-exist (merge-pathnames "drive/x/" dir))))
+           (cases (namestring (ensure-directories-exist (merge-pathnames "cases/1/" dir))))
+           (searched tuatara.defaults::*evidence-link-search-directories*)
+           (real (put-file (concatenate 'string drive "file") "x")))
+      (sb-posix:symlink (string-right-trim "/" drive) (concatenate 'string cases "evidence"))
+      (let ((buffer (tuatara.buffer:make-buffer "file" :file (tuatara.io:expand-path real))))
+        (unwind-protect
+             (progn
+               ;; the links not found beforehand, as past the cap; set for every thread
+               (setf tuatara.defaults::*evidence-link-search-directories* 0)
+               (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
+                 (wait-for-evidence-links)
+                 (false (tuatara.defaults::buffer-evidence buffer))
+                 (true (tuatara.defaults::evidence-path-p (concatenate 'string cases "evidence/file") :follow t))
+                 (true (tuatara.defaults::buffer-evidence buffer))))
+          (setf tuatara.defaults::*evidence-link-search-directories* searched)
+          (tuatara.buffer:kill-buffer buffer))))))
+
+(define-test (evidence save-as-into-evidence-refused-first)
+  ;; saving as a file in an evidence directory that another buffer shows: refused before anything is asked,
+  ;; that buffer kept
+  (with-case-directory (root evidence work)
+    (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
+      (wait-for-evidence-links)
+      (let* ((a (concatenate 'string evidence "a.txt"))
+             (other (tuatara.io:visit-file a))
+             (mine (tuatara.buffer:make-buffer "mine" :text "my text"))
+             (asked 0))
+        (unwind-protect
+             (with-functions-replaced ((tuatara.command:yes-or-no-p* (lambda (&rest arguments)
+                                                                       (declare (ignore arguments))
+                                                                       (incf asked) t))
+                                       (tuatara.command:y-or-n-p* (lambda (&rest arguments)
+                                                                    (declare (ignore arguments))
+                                                                    (incf asked) t)))
+               (false (tuatara.defaults::save-buffer-with-care mine :path a))
+               (is = 0 asked)
+               (true (tuatara.buffer:live-buffer-p other))
+               (is string= "kept as found" (file-text a)))
+          (tuatara.buffer:kill-buffer mine))))))
+
+(define-test (evidence safe-visit-kept-only-by-evidence-reasons)
+  ;; a file opened safely stays so for an evidence reason alone: an untrusted directory whose name holds
+  ;; *evidence-directories* keeps nothing safe, and text from standard input, with no file, opens as usual
+  (with-test-directory (dir)
+    (let* ((odd (concatenate 'string (tuatara.io:native dir) "*evidence-directories*/"))
+           (file (concatenate 'string odd "f.txt"))
+           (buffer (progn (sb-posix:mkdir odd #o700)
+                          (put-file (sb-ext:parse-native-namestring file) "words")
+                          (tuatara.io:visit-file file :safe t)))
+           (piped (tuatara.buffer:make-buffer "*stdin* of a test" :text "piped text")))
+      (unwind-protect
+           (progn
+             (setf (tuatara.io:safe-visit-p buffer) (format nil "it is in ~a (*untrusted-directories*)" odd))
+             (false (tuatara.defaults::safe-visit-kept-reason buffer))
+             (true (tuatara.defaults::evidence-reason-p
+                    (format nil "~a/x/ (*evidence-directories*: \"/x/\")" tuatara.defaults::*in-evidence-words*)))
+             (setf (tuatara.defaults::buffer-read-only-p piped) t
+                   (tuatara.io:safe-visit-p piped) "it came from standard input")
+             (tuatara.command:with-buffer-current (piped)
+               (tuatara.defaults::end-safe-visit))
+             (false (tuatara.io:safe-visit-p piped)))
+        (tuatara.buffer:kill-buffer buffer)
+        (tuatara.buffer:kill-buffer piped)))))
+
+(define-test (evidence directory-reached-through-a-link-in-the-wildcard)
+  ;; cases/*/evidence/ with cases/1 a link to drive/x: drive/x/evidence is evidence by its own path too, found
+  ;; beforehand or learnt as it is gone through, refused by either name, opened safely through the link and
+  ;; listed by check-health
+  (with-test-directory (dir)
+    (let* ((root (namestring dir))
+           (real (namestring (ensure-directories-exist (merge-pathnames "drive/x/evidence/" dir))))
+           (cases (namestring (ensure-directories-exist (merge-pathnames "cases/3/evidence/" dir))))
+           (file (put-file (concatenate 'string real "notes.org") "* as seized"))
+           (by-link (concatenate 'string root "cases/1/evidence/notes.org"))
+           (searched tuatara.defaults::*evidence-link-search-directories*))
+      (declare (ignore cases))
+      (sb-posix:symlink "../drive/x" (concatenate 'string root "cases/1"))
+      (unwind-protect
+           (progn
+             (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
+               (wait-for-evidence-links)
+               (is string= real (evidence-directory-of file))
+               (true (tuatara.defaults::evidence-writing-refusal file))
+               (refused (tuatara.io:replace-file file "changed"))
+               (is string= "* as seized" (file-text file))
+               (let* ((rules (tuatara.defaults::evidence-rules))
+                      (entry (first (tuatara.defaults::evidence-rules-entries rules))))
+                 (is eq :whole (tuatara.defaults::evidence-entry-links entry))
+                 (true (member real (tuatara.defaults::entry-directories-found entry) :test #'string=))))
+             ;; the links not found beforehand, as past the cap: learnt by the name as written, and a visit
+             ;; through the link opens safely though only the file as it really is is asked of first
+             (setf tuatara.defaults::*evidence-link-search-directories* 0)
+             (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence")))
+               (wait-for-evidence-links)
+               (let ((buffer (tuatara.io:visit-file by-link)))
+                 (unwind-protect (true (tuatara.io:safe-visit-p buffer))
+                   (tuatara.buffer:kill-buffer buffer)))
+               (true (tuatara.defaults::evidence-path-p file))))
+        (setf tuatara.defaults::*evidence-link-search-directories* searched)
+        (setf tuatara-user:*evidence-directories* nil)))))
+
+(define-test (evidence matched-root-not-entered)
+  ;; an entry that matches the directory it is held to: nothing within that directory is looked through
+  (with-test-directory (dir)
+    (let* ((root (namestring dir))
+           (evidence (namestring (ensure-directories-exist (merge-pathnames "case/evidence/x/evidence/" dir))))
+           (top (concatenate 'string root "case/evidence/")))
+      (declare (ignore evidence))
+      (with-evidence-directories ((list (list :name "evidence" :within (concatenate 'string root "case/evidence"))))
+        (let ((entry (first (tuatara.defaults::evidence-rules-entries (tuatara.defaults::evidence-rules)))))
+          (is equal (list top) (tuatara.defaults::entry-directories-found entry)))))))
+
+(define-test (evidence untrusted-asked-without-reading-links-in-evidence)
+  ;; whether a file through a link in an evidence directory is untrusted is told without reading that link
+  (with-case-directory (root evidence work)
+    (let ((link (concatenate 'string evidence "latest"))
+          (control (concatenate 'string work "control")))
+      (sb-posix:symlink "sub" link)
+      (sb-posix:symlink "nowhere" control)
+      (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
+        (wait-for-evidence-links)
+        (put-link-access-time-back control)
+        (sb-posix:readlink control)
+        (if (= 946684800 (link-access-time control))
+            (skip "this file system does not move a link's access time when it is read" (true nil))
+            (dolist (question (list #'tuatara.defaults::untrusted-path-p #'tuatara.defaults::read-here-p
+                                    #'tuatara.defaults::visit-safely-reason))
+              (put-link-access-time-back link)
+              (funcall question (concatenate 'string link "/c.txt"))
+              (is = 946684800 (link-access-time link) "~a" question)))))))
+
+(define-test (evidence save-as-a-link-to-evidence-refused-first)
+  ;; saving as a name outside evidence that is a link to an evidence file: refused before anything is asked
+  (with-case-directory (root evidence work)
+    (let ((link (concatenate 'string work "l.txt"))
+          (a (concatenate 'string evidence "a.txt")))
+      (sb-posix:symlink a link)
+      (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
+        (wait-for-evidence-links)
+        (let ((mine (tuatara.buffer:make-buffer "mine" :text "my text"))
+              (asked 0))
+          (unwind-protect
+               (with-functions-replaced ((tuatara.command:yes-or-no-p* (lambda (&rest arguments)
+                                                                         (declare (ignore arguments))
+                                                                         (incf asked) t))
+                                         (tuatara.command:y-or-n-p* (lambda (&rest arguments)
+                                                                      (declare (ignore arguments))
+                                                                      (incf asked) t)))
+                 (false (tuatara.defaults::save-buffer-with-care mine :path link))
+                 (is = 0 asked)
+                 (is string= "kept as found" (file-text a)))
+            (tuatara.buffer:kill-buffer mine)))))))

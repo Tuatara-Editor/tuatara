@@ -39,7 +39,14 @@ back and C-M-, goes forward again.")
          (summaries (mapcar #'tuatara.defaults::definition-summary found)))
     (true (member "(defgeneric mode-completion-at-point)" summaries :test #'string=))
     (true (member "(defmethod mode-completion-at-point (lisp-mode t t))" summaries :test #'string=))
-    (false (member "(defun mode-completion-at-point)" summaries :test #'string=)))
+    (false (member "(defun mode-completion-at-point)" summaries :test #'string=))
+    ;; what a method is for is read from the methods themselves, no name SB-INTROSPECT keeps to itself
+    (true (member "(defmethod mode-name-at-point (lisp-mode t t))" (mapcar #'tuatara.defaults::definition-summary
+                                                                         (tuatara.defaults::lisp-definitions
+                                                                          'tuatara.defaults::mode-name-at-point))
+                  :test #'string=))
+    (false (search "sb-introspect::" (uiop:read-file-string
+                                      (asdf:system-relative-pathname :tuatara "lisp/modes/lisp-xref.lisp")))))
   ;; a command says so
   (true (member "(define-command goto-line)" (mapcar #'tuatara.defaults::definition-summary
                                                      (tuatara.defaults::lisp-definitions 'tuatara.defaults::goto-line))

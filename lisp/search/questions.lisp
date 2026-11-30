@@ -88,7 +88,7 @@ escaped, a line break or a tab in it as it is."
         (pattern (pattern-entry-pattern entry))
         (replacement (pattern-entry-replacement entry)))
     (when (or regex (not typed-as-regex))
-      (let* ((pattern (cond ((and regex (not typed-as-regex)) (cl-ppcre:quote-meta-chars pattern))
+      (let* ((pattern (cond ((and regex (not typed-as-regex)) (search-quote pattern t :parsed parsed))
                             ((and parsed regex) (escape-separators pattern t))
                             ((and (not regex) (or parsed prefix)) (escape-plain pattern "\\/"))
                             (t pattern)))
@@ -169,28 +169,11 @@ true, else literal text; NIL when it can, or is empty."
   (and (plusp (length text)) regex
        (nth-value 1 (make-pattern-matcher text :regex t))))
 
-(defun refused-pattern-words (problem abort-keys)
-  "What a prompt says when a pattern was refused for PROBLEM (PATTERN-PROBLEM):
-the problem, to finish the pattern when it is incomplete or else to mend it,
-or ABORT-KEYS, a key description, to give up."
-  (format nil "~a; ~:[mend~;finish~] it, or ~a gives up" problem (string= problem "incomplete") abort-keys))
-
-(defun refusable-pattern-prompt (regex words problem refused)
-  "The prompt of a question that takes a pattern (PATTERN-PROMPT) for what
-WORDS says is done with it, PROBLEM why what is typed cannot be used
-\(PATTERN-PROBLEM) or NIL: once REFUSED, with what to do about it
-\(REFUSED-PATTERN-WORDS)."
-  (pattern-prompt regex words
-                  (and problem
-                       (if refused
-                           (refused-pattern-words problem
-                                                  (substitute-command-keys "\\<minibuffer>\\[minibuffer-cancel]"))
-                           problem))))
-
 (defun pattern-regex (text regex)
   "TEXT, a pattern READ-PATTERN read, as a regular expression: as it is when
-REGEX is true, else literal text with every special character escaped."
-  (if regex text (cl-ppcre:quote-meta-chars text)))
+REGEX is true, else literal text with every special character escaped
+\(SEARCH-QUOTE)."
+  (if regex text (search-quote text t :parsed nil)))
 
 (defun pattern-prefix (text)
   "The prefix TEXT, typed at \\<normal>\\[split-selection] or a replacement's
@@ -227,7 +210,7 @@ and returns two values, as PATTERN-COUNT-UPDATE does: true while it counts,
 and what to show before the prompt. Returns what was typed, kept among the
 patterns typed before, and as a second value whether it is a regular
 expression."
-  (let* ((editor *editor*) (regex t) (refused nil)
+  (let* ((editor *editor*) (regex t)
          ;; the last text and kind looked at, and why it cannot be used: worked out once
          (checked (list nil)))
     (labels ((typed () (editor-minibuffer-text editor))
@@ -236,18 +219,15 @@ expression."
                  (if (equal (car checked) key)
                      (cdr checked)
                      (cdr (setf checked (cons key (pattern-problem text regex)))))))
-             (prompt (text) (refusable-pattern-prompt regex words (problem text) refused)))
-      (let ((text (let ((*toggle-pattern-kind* (lambda () (setf regex (not regex) refused nil)))
-                        (*pattern-finish* (lambda ()
-                                          (if (problem (typed))
-                                              (setf refused t)
-                                              (finish-minibuffer)))))
+             (prompt (text) (pattern-prompt regex words (problem text))))
+      (let ((text (let ((*toggle-pattern-kind* (lambda () (setf regex (not regex))))
+                        (*pattern-finish* (lambda () (unless (problem (typed)) (finish-minibuffer)))))
                     (read-string (prompt initial)
                                  :initial initial :keymap *pattern-answer-keymap*
                                  :history (lambda () (patterns-as-asked :regex regex :prefix prefix))
                                  :changed (lambda (text)
                                             (declare (ignore text))
-                                            (setf *last-typed* (get-internal-real-time) refused nil))
+                                            (setf *last-typed* (get-internal-real-time)))
                                  :update (lambda ()
                                            (multiple-value-bind (going shown)
                                                (if count (funcall count (typed) regex) (values nil nil))

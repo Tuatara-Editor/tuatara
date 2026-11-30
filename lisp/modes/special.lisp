@@ -57,18 +57,98 @@ special-mode, read as special-mode's buffers are in modal editing (moving,
 selecting, copying, nothing that edits), coloured as its mode colours it,
 \\`q' closing it (*MADE-TEXT-KEYMAP*). Returns BUFFER."
   (setf (tuatara.buffer:buffer-local buffer :modal-class) :support
-        (buffer-override-keymap buffer) *made-text-keymap*)
+        (buffer-owned-keymap buffer 'made-text) *made-text-keymap*)
   buffer)
 
-(defun span-ends (spans)
-  "For SPANS, a vector of (START END FACE) in the order of their starts, the
-furthest end reached by each span and those before it, as a vector of the
-same length: what MADE-SPANS-BETWEEN halves. O(n)."
-  (let ((ends (make-array (length spans) :element-type 'fixnum)) (furthest 0))
-    (loop for i from 0 below (length spans)
+(tuatara.runtime:define-record (made-spans (:constructor make-made-spans (spans ends count owned)) (:copier nil))
+  "The face spans of a buffer's made text (SET-MADE-TEXT): the first COUNT of
+SPANS, each (START END FACE) in the order of their starts, with ENDS beside
+them, and whether they are the buffer's own to move (MOVE-MADE-SPANS)."
+  (spans #() :type simple-vector :documentation "The spans, the first COUNT of them in use, each (START END FACE).")
+  (ends (make-array 0 :element-type 'fixnum) :type (simple-array fixnum (*))
+        :documentation "For each span in use, the furthest end it and those before it reach: what is halved.")
+  (count 0 :type fixnum :documentation "How many of SPANS are in use.")
+  (owned nil :documentation "True when SPANS and its lists are the buffer's own, to be changed in place; else
+they may be its maker's, and are copied before the first change."))
+
+(defun made-spans-ends-from (made from)
+  "Set the ends of MADE, a MADE-SPANS, from index FROM on, to the furthest end
+reached by each span and those before it: what MADE-SPANS-BETWEEN halves.
+O(spans after FROM), nothing made."
+  (let* ((spans (made-spans-spans made)) (ends (made-spans-ends made))
+         (furthest (if (plusp from) (aref ends (1- from)) 0)))
+    (loop for i from from below (made-spans-count made)
           do (setf furthest (max furthest (second (svref spans i)))
-                   (aref ends i) furthest))
-    ends))
+                   (aref ends i) furthest))))
+
+(defun made-spans-of (spans)
+  "SPANS, each (START END FACE), a list or a vector, as a MADE-SPANS in the
+order of their starts, not its own (they stay its maker's); NIL for none.
+O(spans) when they are in order, as they are made."
+  (let ((spans (coerce spans 'simple-vector)))
+    (when (plusp (length spans))
+      (unless (loop for i from 1 below (length spans)
+                    always (<= (first (svref spans (1- i))) (first (svref spans i))))
+        (setf spans (stable-sort (copy-seq spans) #'< :key #'first)))
+      (let ((made (make-made-spans spans (make-array (length spans) :element-type 'fixnum) (length spans) nil)))
+        (made-spans-ends-from made 0)
+        made))))
+
+(defun made-spans-room (made size)
+  "Have MADE, a MADE-SPANS, its own vectors with room for SIZE spans, its lists
+its own copies, before it is changed in place: copied once when they were its
+maker's, and again only when it needs more room, twice what it has."
+  (let ((count (made-spans-count made)))
+    (unless (and (made-spans-owned made) (<= size (length (made-spans-spans made))))
+      (let* ((room (max size (if (made-spans-owned made) (* 2 count) count)))
+             (spans (make-array room :initial-element nil))
+             (ends (make-array room :element-type 'fixnum :initial-element 0))
+             (old (made-spans-spans made)))
+        (if (made-spans-owned made)
+            (replace spans old :end2 count)
+            (dotimes (i count) (setf (svref spans i) (copy-list (svref old i)))))
+        (replace ends (made-spans-ends made) :end2 count)
+        (setf (made-spans-spans made) spans (made-spans-ends made) ends (made-spans-owned made) t)))))
+
+(defun move-made-spans (buffer from to change new)
+  "Put NEW, face spans each (START END FACE) in the order of their starts, in
+place of those of BUFFER's made text (SET-MADE-TEXT) that start from FROM below
+TO, and move those after them by CHANGE octets: what a part of that text made
+again in place needs (a row of a list, a row of a terminal). NEW's lists are
+kept as they are, to be moved later: lists made for it. The spans kept are
+moved where they are; nothing is made but, the first time, copies of spans
+that were their maker's (MADE-SPANS-ROOM), and now and then more room.
+O(log spans + spans after TO)."
+  (let ((made (or (tuatara.buffer:buffer-local buffer 'made-spans)
+                  (setf (tuatara.buffer:buffer-local buffer 'made-spans)
+                        (make-made-spans #() (make-array 0 :element-type 'fixnum) 0 t)))))
+    (let* ((count (made-spans-count made))
+           (i (tuatara.runtime:bisect (middle 0 count) (< (first (svref (made-spans-spans made) middle)) from)))
+           (j (tuatara.runtime:bisect (middle i count) (< (first (svref (made-spans-spans made) middle)) to)))
+           (added (length new))
+           (size (+ count (- added (- j i)))))
+      (made-spans-room made size)
+      (let ((spans (made-spans-spans made)))
+        (unless (= added (- j i))
+          (replace spans spans :start1 (+ i added) :start2 j :end2 count)
+          (fill spans nil :start size :end (max size count)))
+        (loop for span in new for at from i do (setf (svref spans at) span))
+        (setf (made-spans-count made) size)
+        (unless (zerop change)
+          (loop for at from (+ i added) below size
+                do (let ((span (svref spans at)))
+                     (incf (first span) change)
+                     (incf (second span) change))))
+        (made-spans-ends-from made i)
+        (when (zerop size)
+          (setf (tuatara.buffer:buffer-local buffer 'made-spans) nil))))))
+
+(defun made-spans-list (buffer)
+  "The face spans of BUFFER's made text (SET-MADE-TEXT), each (START END FACE),
+as a new list of them, in the order of their starts: lent, to be given to
+SET-MADE-TEXT again or read, never changed."
+  (let ((made (tuatara.buffer:buffer-local buffer 'made-spans)))
+    (and made (loop for i below (made-spans-count made) collect (svref (made-spans-spans made) i)))))
 
 (defun shown-list-kind (buffer)
   "The entry of *SHOWN-LISTS* for BUFFER's major mode, or NIL when it is not a
@@ -91,12 +171,7 @@ number of SPANS)."
   (tuatara.buffer:widen-buffer buffer)
   (tuatara.buffer:with-read-only-lifted (buffer :after t)
     (tuatara.buffer:buffer-replace buffer 0 (tuatara.buffer:buffer-size buffer) text))
-  (let ((spans (coerce spans 'simple-vector)))
-    (unless (loop for i from 1 below (length spans)
-                  always (<= (first (svref spans (1- i))) (first (svref spans i))))
-      (setf spans (stable-sort (copy-seq spans) #'< :key #'first)))
-    (setf (tuatara.buffer:buffer-local buffer 'made-spans)
-          (and (plusp (length spans)) (cons spans (span-ends spans)))))
+  (setf (tuatara.buffer:buffer-local buffer 'made-spans) (made-spans-of spans))
   (setf (tuatara.buffer:buffer-local buffer :buttons) buttons
         (tuatara.buffer:buffer-local buffer 'list-key)
         (if key-p key (let ((kind (shown-list-kind buffer))) (and kind (funcall (second kind) buffer)))))
@@ -109,15 +184,17 @@ number of SPANS)."
 (defun made-spans-between (buffer from to)
   "The parts of BUFFER's made text (SET-MADE-TEXT) shown in a face that reach
 between the octets FROM and TO, each (START END FACE), in the order of their
-starts; the first found by halves, so O(log n + those found)."
+starts; the first found by halves, so O(log n + those found). The lists are
+lent, good until the text next changes: a part made again in place moves
+those after it where they are (MOVE-MADE-SPANS)."
   (let ((made (tuatara.buffer:buffer-local buffer 'made-spans)))
     (when made
-      (destructuring-bind (spans . ends) made
-        (let ((low (tuatara.runtime:bisect (middle 0 (length spans)) (<= (aref ends middle) from))))
-          (loop for i from low below (length spans)
-                for span = (svref spans i)
-                while (< (first span) to)
-                when (> (second span) from) collect span))))))
+      (let* ((spans (made-spans-spans made)) (ends (made-spans-ends made)) (count (made-spans-count made))
+             (low (tuatara.runtime:bisect (middle 0 count) (<= (aref ends middle) from))))
+        (loop for i from low below count
+              for span = (svref spans i)
+              while (< (first span) to)
+              when (> (second span) from) collect span)))))
 
 (defun made-spans-shown (buffer rows)
   "The parts of BUFFER's made text shown in a face within ROWS, the rows laid

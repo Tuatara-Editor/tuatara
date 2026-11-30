@@ -71,6 +71,20 @@
   ;; background leaves the editor's thread room
   (is = (max 1 (floor (* 9 (tuatara.runtime:cpu-count)) 10)) (tuatara.runtime::pool-size (tuatara.runtime::ensure-pool))))
 
+(define-test (pool batch-leaves-room)
+  ;; one batch runs on no more threads than the pool has workers, the calling thread among them,
+  ;; so that a batch asked for by a job in the background leaves the editor's thread a processor
+  (let* ((lock (sb-thread:make-mutex :name "threads seen"))
+         (seen '()))
+    (tuatara.runtime:run-tasks (coerce (loop repeat 64
+                                             collect (lambda ()
+                                                       (sb-thread:with-mutex (lock)
+                                                         (pushnew sb-thread:*current-thread* seen))
+                                                       (sleep 0.02)))
+                                       'vector))
+    (true (<= (length seen) (tuatara.runtime::worker-count))
+          "~d threads for ~d workers" (length seen) (tuatara.runtime::worker-count))))
+
 (define-test (pool stoppable-work)
   ;; a call that never looks whether to stop is cut short once its work is stopped, on the
   ;; pool's workers as on the thread that runs the work
@@ -310,3 +324,50 @@ asleep), as Linux counts it."
                         0 128 (sb-alien:addr mask)))
             (setf counted (tuatara.runtime::count-processors)))))))
     (is eql 1 counted)))
+
+(define-test (pool watch-told-seldom-by-short-calls)
+  ;; work given seconds that makes many short stoppable calls, a little work between them, tells
+  ;; the watching thread of itself about once for each few milliseconds, not for each call
+  (let ((told 0))
+    (tuatara.runtime:stoppable-work ((list nil) :slow 10)
+      (tuatara.runtime:stoppable nil))
+    (sb-int:encapsulate 'sb-thread:signal-semaphore 'told
+                        (lambda (function semaphore &rest arguments)
+                          (when (eq semaphore tuatara.runtime::**stop-watch-wake**)
+                            (incf told))
+                          (apply function semaphore arguments)))
+    (unwind-protect
+         (tuatara.runtime:stoppable-work ((list nil) :slow 10)
+           (dotimes (i 5000)
+             (tuatara.runtime:stoppable (loop repeat 200 sum i))
+             (loop repeat 40000 sum i)))
+      (sb-int:unencapsulate 'sb-thread:signal-semaphore 'told))
+    (true (< 0 told 500) "the watching thread was told ~d times" told)))
+
+(define-test (pool inner-work-left-whole-when-outer-stopped)
+  ;; stoppable work begun inside a stoppable call of other work, the other work stopped: the inner
+  ;; work's leaving is never cut short by the interrupts that stop the outer, its entry gone
+  (let* ((outer (list nil)) (inner (list nil)) (ready (sb-thread:make-semaphore))
+         (thread (sb-thread:make-thread
+                  (lambda ()
+                    (tuatara.runtime:stoppable-work (outer)
+                      (tuatara.runtime:stoppable
+                        (tuatara.runtime:stoppable-work (inner)
+                          (sb-thread:signal-semaphore ready)
+                          (tuatara.runtime:stoppable (sleep 10))))))
+                  :name "tuatara test nested work")))
+    (sb-thread:wait-on-semaphore ready)
+    (sleep 0.05)
+    ;; the inner work's leaving waits for the lock while the outer is stopped and the thread
+    ;; interrupted a second time, as the watch does
+    (sb-thread:with-mutex (tuatara.runtime::**stop-lock**)
+      (setf (car outer) t)
+      (sb-thread:interrupt-thread thread #'tuatara.runtime::stop-stoppable-call)
+      (sleep 0.1)
+      (sb-thread:interrupt-thread thread #'tuatara.runtime::stop-stoppable-call)
+      (sleep 0.1))
+    (sb-thread:join-thread thread :default nil :timeout 5)
+    (false (sb-thread:thread-alive-p thread))
+    (sb-thread:with-mutex (tuatara.runtime::**stop-lock**)
+      (false (gethash inner tuatara.runtime::**stop-entries**) "the inner work's entry is gone")
+      (false (gethash outer tuatara.runtime::**stop-entries**) "the outer work's entry is gone"))))

@@ -36,7 +36,7 @@ list, has the frontend show pictures. Returns the frontend and the editor."
                                                         (apply #'tuatara.frontend:make-key base
                                                                :column column
                                                                :row row modifiers))))
-                        (tuatara.frontend.fake:fake-queue-action f
+                        (tuatara.frontend.fake:fake-queue-event f
                                                                  (lambda ()
                                                                    (take (rest steps) (get-internal-real-time)))))
                        ((and (consp step) (eq (first step) :do))
@@ -49,11 +49,11 @@ list, has the frontend show pictures. Returns the frontend and the editor."
                                (waited-in-vain (second step) 10)
                                (take (rest steps) (get-internal-real-time)))
                               (t (sleep 0.02)
-                                 (tuatara.frontend.fake:fake-queue-action f (lambda () (take steps start))))))
+                                 (tuatara.frontend.fake:fake-queue-event f (lambda () (take steps start))))))
                        (t (queue-test-keys f (list step))
-                          (tuatara.frontend.fake:fake-queue-action
+                          (tuatara.frontend.fake:fake-queue-event
                            f (lambda () (take (rest steps) (get-internal-real-time)))))))))
-      (tuatara.frontend.fake:fake-queue-action f (lambda () (take steps (get-internal-real-time))))
+      (tuatara.frontend.fake:fake-queue-event f (lambda () (take steps (get-internal-real-time))))
       (unwind-protect
            (values f (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults))
         (loop for emulator being the hash-values of tuatara.terminal-emulator::*emulators*
@@ -693,13 +693,13 @@ list, has the frontend show pictures. Returns the frontend and the editor."
                                                     (true (find (search "https://example.org/x" text) links
                                                                 :key #'first))))))))
                                   '(:mouse :down-mouse-1 1 0 :ctrl t)
-                                  ;; asked first, the file it leads to named
-                                  (list :until #'question-asked) "y"
+                                  ;; asked first, the file it leads to named beside the question while it is open
+                                  (list :until #'question-asked) (list :until (frame-showing file)) "y"
                                   (list :until (lambda (buffer)
                                                  (equal "linked.txt" (tuatara.buffer:buffer-name buffer)))))
                             :width 250
                             :program (list "sh" "-c" (format nil "printf '\\033]8;;file://~a\\033\\\\name\\033]8;;\\033\\\\\\nsee: https://example.org/x.\\nready\\n'; exec cat" file)))
-        (true (tuatara.frontend.fake:fake-frame-showing f (format nil "Open ~a in Tuatara?" file)))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Open this file in Tuatara?"))
         (is equal "linked.txt" (tuatara.buffer:buffer-name (session-buffer editor)))))))
 
 (defun question-asked (buffer)
@@ -708,6 +708,18 @@ the minibuffer or by a key in the echo area (Y-OR-N-P*)."
   (declare (ignore buffer))
   (or (tuatara.command:editor-minibuffer-active tuatara.command:*editor*)
       tuatara.command::*key-question*))
+
+(defun frame-showing (text)
+  "A function for TERMINAL-SESSION's :until: true once the session's frame
+shows TEXT, which has no spaces (a path), whole or wrapped onto the rows
+after, each begun with the soft wrap sign."
+  (lambda (buffer)
+    (declare (ignore buffer))
+    (some (lambda (screen)
+            (search text (remove-if (lambda (c) (member c '(#\Space #\↪)))
+                                    (apply #'concatenate 'string (coerce screen 'list)))))
+          (tuatara.frontend.fake::fake-history
+           (tuatara.command::frame-frontend (tuatara.command::editor-frame tuatara.command:*editor*))))))
 
 (defun file-link-program (file)
   "A program for TERMINAL-SESSION writing a link (OSC 8) to FILE that shows a
@@ -730,10 +742,10 @@ web address, then ready, and reading what is typed."
       (multiple-value-bind (f editor)
           (terminal-session (list "M-x t e r m i n a l RET" (list :until (buffer-holding "ready"))
                                   '(:mouse :down-mouse-1 1 0 :ctrl t)
-                                  (list :until #'question-asked) "n"
+                                  (list :until #'question-asked) (list :until (frame-showing file)) "n"
                                   (list :until (lambda (buffer) (declare (ignore buffer)) (not (question-asked nil)))))
                             :width 250 :program (file-link-program file))
-        (true (tuatara.frontend.fake:fake-frame-showing f (format nil "Open ~a in Tuatara?" file)))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Open this file in Tuatara?"))
         (true (uiop:string-prefix-p "*terminal*" (tuatara.buffer:buffer-name (session-buffer editor))))
         (false (find "other.txt" tuatara.buffer:*buffers* :key #'tuatara.buffer:buffer-name :test #'equal))))))
 
@@ -752,6 +764,21 @@ web address, then ready, and reading what is typed."
         (let ((buffer (session-buffer editor)))
           (is equal "other.txt" (tuatara.buffer:buffer-name buffer))
           (true (tuatara.io:safe-visit-p buffer)))))))
+
+(define-test (terminal starts-at-home-from-another-machine)
+  ;; from a buffer standing in a directory on another machine, the shell starts at home, saying so
+  (let ((place (tuatara.buffer:make-buffer "*there*")))
+    (setf (tuatara.buffer:buffer-local place :directory) "/ssh:box:/srv/")
+    (unwind-protect
+         (multiple-value-bind (f editor)
+             (terminal-session (list (list :do (lambda (buffer) (declare (ignore buffer))
+                                                 (tuatara.command:show-buffer place)))
+                                     "M-x t e r m i n a l RET" (list :until (buffer-holding "at:")))
+                               :width 120 :program '("sh" "-c" "echo at:$(pwd)/; exec cat"))
+           (true (search (format nil "at:~a" (tuatara.io:home-directory))
+                         (tuatara.buffer:buffer-string (session-buffer editor))))
+           (true (tuatara.frontend.fake:fake-frame-showing f "on another machine")))
+      (tuatara.buffer:kill-buffer place))))
 
 (define-test (terminal starts-at-home-from-a-safe-visit)
   ;; from a file opened safely, or a directory of *safe-directories*: the shell starts at home
@@ -1032,6 +1059,34 @@ be shown 4 columns by 2 rows, then prints ready and waits."
            (each (/ (- (seconds large) (seconds small)) 24000)))
       (true (< each 0.000005) "~,2f µs for each more prompt" (* each 1000000)))))
 
+(define-test (terminal new-colours-keep-the-faces-generation)
+  ;; the faces of a program's new colours leave the faces' generation alone, so every painter keeps what it
+  ;; holds, and are counted for frontends that send faces elsewhere
+  (let ((before tuatara.display:*face-generation*) (version (tuatara.display:faces-version)))
+    (dotimes (i 40)
+      (tuatara.terminal-emulator::terminal-faces
+       (tuatara.terminal-emulator::make-look
+        (tuatara.terminal-emulator::rgb-code (* 17 (mod i 8)) (* 17 (floor i 8)) 51) 0)))
+    (is = before tuatara.display:*face-generation*)
+    (true (> (tuatara.display:faces-version) version))))
+
+(define-test (terminal row-looks-counted-once)
+  ;; a row whose every cell has a look of its own is laid out in time linear in its length, its spans in octets
+  ;; right past a character of two octets
+  (let* ((row (format nil "~c~a" (code-char #xe9) (make-string 399 :initial-element #\a)))
+         (looks (loop for i below 400 collect (list i (1+ i) 0)))
+         (counted 0))
+    (sb-int:encapsulate 'tuatara.text:string-octet-length 'counted
+                        (lambda (function string &rest arguments &key (start 0) (end (length string)))
+                          (incf counted (- end start))
+                          (apply function string arguments)))
+    (let ((spans (third (unwind-protect (tuatara.terminal-emulator::terminal-row-shown row looks 0)
+                          (sb-int:unencapsulate 'tuatara.text:string-octet-length 'counted)))))
+      (true (< counted (* 3 400)) "~d characters counted" counted)
+      (is equal '(0 2) (subseq (first spans) 0 2))
+      (is equal '(2 3) (subseq (second spans) 0 2))
+      (is equal '(400 401) (subseq (car (last spans)) 0 2)))))
+
 (define-test (terminal one-character-lines-shown)
   ;; a row holding one character, or one before spaces, is shown, the spaces after it left out
   (let ((rows (vector "a   " "bb  " "c   " " x  " "y   " "    "))
@@ -1044,7 +1099,7 @@ be shown 4 columns by 2 rows, then prints ready and waits."
 
 (define-test (terminal refresh-makes-changed-rows-only)
   ;; a screen of 200 by 50 in colours with addresses, one row changing: the other rows' text,
-  ;; addresses and faces are not made again, as they were for every refresh
+  ;; addresses and faces are not read from the library nor made again, as they were for every refresh
   (true (tuatara.terminal-emulator::terminal-library-p))
   (with-test-directory (dir)
     (let ((file (namestring (merge-pathnames "screen.txt" dir))))
@@ -1065,22 +1120,111 @@ be shown 4 columns by 2 rows, then prints ready and waits."
                      do (tuatara.terminal-emulator::terminal-refresh buffer e :all t)
                         (sleep 1/50))
                (true (search "example.org/48" (tuatara.buffer:buffer-string buffer)))
-               (flet ((typed (all)
-                        ;; a character typed, echoed on the cursor's row, then the screen refreshed
-                        (tuatara.terminal-emulator::emulator-input e "x")
-                        (let ((deadline (tuatara.runtime:deadline-in 5)))
-                          (loop until (or (tuatara.terminal-emulator::emulator-changed e)
-                                          (<= (tuatara.runtime:seconds-left deadline) 0))
-                                do (sleep 1/100)))
-                        (let ((before (sb-ext:get-bytes-consed)))
-                          (tuatara.terminal-emulator::terminal-refresh buffer e :all all)
-                          (- (sb-ext:get-bytes-consed) before))))
-                 (let ((every (loop repeat 3 minimize (typed t)))
-                       (one (loop repeat 3 minimize (typed nil))))
-                   (true (< (* 4 one) every) "~:d octets for one row changed, ~:d for the whole screen" one every)
-                   (true (search "xxxxxx" (tuatara.buffer:buffer-string buffer))))))
+               (labels ((type-one ()
+                          ;; a character typed, echoed on the cursor's row
+                          (tuatara.terminal-emulator::emulator-input e "x")
+                          (let ((deadline (tuatara.runtime:deadline-in 5)))
+                            (loop until (or (tuatara.terminal-emulator::emulator-changed e)
+                                            (<= (tuatara.runtime:seconds-left deadline) 0))
+                                  do (sleep 1/100))))
+                        (typed (all)
+                          ;; the rows read from the library, and the rows whose text and faces are made
+                          (type-one)
+                          (multiple-value-bind (read made)
+                              (counting-calls (tuatara.terminal-emulator::terminal-row-shown)
+                                (nth-value 1 (counting-calls (tuatara.terminal-emulator::read-frame-row)
+                                               (tuatara.terminal-emulator::terminal-refresh buffer e :all all))))
+                            (list read made)))
+                        (octets (rows)
+                          ;; the garbage of a refresh with no row changed, one or all, the least of three
+                          (loop repeat 3
+                                minimize (progn
+                                           (unless (eq rows :none) (type-one))
+                                           (let ((before (tuatara.bench::bytes-consed)))
+                                             (tuatara.terminal-emulator::terminal-refresh buffer e :all (eq rows :all))
+                                             (- (tuatara.bench::bytes-consed) before))))))
+                 (is equal '(50 50) (typed t))
+                 (loop repeat 3
+                       do (destructuring-bind (read made) (typed nil)
+                            (true (<= 1 read 2) "~d rows read for one row changed" read)
+                            (true (<= 1 made 2) "~d rows made for one row changed" made)))
+                 (true (search "xxxx" (tuatara.buffer:buffer-string buffer)))
+                 ;; the text and faces of the rows not changed are not put together again either
+                 (let ((every (octets :all)) (one (octets :one)) (none (octets :none)))
+                   (true (and (< (* 10 one) every) (< (* 40 none) every))
+                         "~:d octets for no row changed, ~:d for one, ~:d for the whole screen" none one every)
+                   ;; output scrolling, every row changed: the whole screen put in at once, not row by row
+                   (tuatara.terminal-emulator::emulator-input
+                    e (format nil "~{~a~%~}" (loop for i below 60 collect (format nil "line ~d" i))))
+                   (let ((deadline (tuatara.runtime:deadline-in 5)))
+                     (loop until (or (search "line 59" (tuatara.terminal-emulator::emulator-text e))
+                                     (<= (tuatara.runtime:seconds-left deadline) 0))
+                           do (sleep 1/100)))
+                   (is = 1 (nth-value 1 (counting-calls (tuatara.terminal-emulator::terminal-screen-replaced)
+                                          (tuatara.terminal-emulator::terminal-refresh buffer e))))
+                   ;; and what one row's refresh shows is what the whole screen's does
+                   (type-one)
+                   (tuatara.terminal-emulator::terminal-refresh buffer e)
+                   (let ((text (tuatara.buffer:buffer-string buffer)))
+                     (tuatara.terminal-emulator::terminal-refresh buffer e :all t)
+                     (is string= (tuatara.buffer:buffer-string buffer) text)))))
           (tuatara.terminal-emulator::stop-emulator e)
           (tuatara.buffer:kill-buffer buffer))))))
+
+(defun random-terminal-output ()
+  "A random piece of a program's output for a terminal 40 columns by 12 rows, as printf's %b reads it: colours,
+reverse, cursor moves, line clears, new lines that scroll, now and then a clear of the screen, wide characters
+and letters."
+  (with-output-to-string (out)
+    (dotimes (i (1+ (random 6)))
+      (case (random 9)
+        (0 (format out "\\033[~dm" (nth (random 6) '(0 1 31 32 44 7))))
+        (1 (format out "\\033[~d;~dH" (1+ (random 12)) (1+ (random 40))))
+        (2 (format out "\\033[K"))
+        (3 (format out "\\r\\n"))
+        (4 (format out "~a" (nth (random 5) '("中文" "😀x" "éé" "wide中" "ab"))))
+        (5 (when (zerop (random 8)) (format out "\\033[2J")))
+        (t (dotimes (k (1+ (random 12))) (write-char (code-char (+ 97 (random 26))) out)))))))
+
+(define-test (terminal rows-refreshed-as-the-whole-screen)
+  ;; a screen refreshed a row at a time shows what one refreshed whole does: text, faces and point, after each
+  ;; burst of output, the width changed now and then as a window's is
+  (flet ((spans (buffer)
+           (sort (copy-list (tuatara.defaults::made-spans-list buffer))
+                 (lambda (a b) (or (< (first a) (first b)) (and (= (first a) (first b)) (< (second a) (second b))))))))
+    (dotimes (seed 3)
+      (let* ((*random-state* (sb-ext:seed-random-state seed))
+             (e (tuatara.terminal-emulator::start-emulator
+                 "sh" (list "-c" "stty -echo; while IFS= read -r l; do printf '%b' \"$l\"; done") :columns 40 :rows 12))
+             (rows (tuatara.buffer:make-buffer (format nil "*rows ~d*" seed)))
+             (whole (tuatara.buffer:make-buffer (format nil "*whole ~d*" seed))))
+        (flet ((refreshed (buffer &rest options)
+                 (loop while (eq :busy (apply #'tuatara.terminal-emulator::terminal-refresh buffer e options))
+                       do (sleep 1/100))))
+          (unwind-protect
+               (progn
+                 (sleep 0.3)
+                 (refreshed rows :all t)
+                 (dotimes (step 25)
+                   (when (zerop (random 15))
+                     (tuatara.terminal-emulator::emulator-resize e (+ 30 (random 20)) 12))
+                   (tuatara.terminal-emulator::emulator-input
+                    e (tuatara.text:string-octets (format nil "~a~%" (random-terminal-output))))
+                   (let ((deadline (tuatara.runtime:deadline-in 3)))
+                     (loop until (or (tuatara.terminal-emulator::emulator-changed e)
+                                     (<= (tuatara.runtime:seconds-left deadline) 0))
+                           do (sleep 1/100)))
+                   (sleep 0.05)
+                   (refreshed rows)
+                   (refreshed whole :all t)
+                   (is string= (tuatara.buffer:buffer-string whole) (tuatara.buffer:buffer-string rows)
+                       "seed ~d step ~d" seed step)
+                   (is equal (spans whole) (spans rows) "seed ~d step ~d" seed step)
+                   (is = (tuatara.buffer:buffer-point whole) (tuatara.buffer:buffer-point rows)
+                       "seed ~d step ~d" seed step)))
+            (tuatara.terminal-emulator::stop-emulator e)
+            (tuatara.buffer:kill-buffer rows)
+            (tuatara.buffer:kill-buffer whole)))))))
 
 (define-test (terminal unknown-key-reported)
   ;; a key written wrongly in a list of keys matches nothing, the others still do; debug mode keeps why in its log
@@ -1178,3 +1322,21 @@ be shown 4 columns by 2 rows, then prints ready and waits."
   (is equal '("abcd")
       (tuatara.terminal-emulator:ansi-pieces (format nil "a~cb~c2Kc~cd" (code-char 127) (code-char #x9b)
                                                      (code-char #x85)))))
+
+(define-test (terminal file-link-to-another-machine-asked-first)
+  ;; a program's file link naming a file on another machine connects there only after a yes to connecting
+  (let ((asked '()) (visited '()))
+    (with-functions-replaced ((tuatara.command:y-or-n-p* (lambda (&rest arguments)
+                                                           (declare (ignore arguments))
+                                                           t))
+                              (tuatara.command:yes-or-no-p* (lambda (prompt &key details)
+                                                              (declare (ignore details))
+                                                              (push prompt asked)
+                                                              nil))
+                              (tuatara.defaults::visit-remote (lambda (name safe show)
+                                                                (declare (ignore safe show))
+                                                                (push name visited)
+                                                                nil)))
+      (tuatara.terminal-emulator::open-terminal-link "file:///ssh:beacon.invalid:/x"))
+    (is equal '("Connect to beacon.invalid?") asked)
+    (is equal '() visited)))

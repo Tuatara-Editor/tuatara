@@ -246,3 +246,21 @@ the selection, and the last row of the screen."
         (loop for (letter . control) in pairs
               do (is eq (second (assoc letter keys :test #'string=)) (second (assoc control keys :test #'string=))
                      "~a and ~a" letter control))))))
+
+(define-test (prefix-keys unbinding-makes-no-prefix)
+  ;; unbinding a key sequence makes none of its prefixes: a prefix that is a command elsewhere,
+  ;; or in the same map, stays a command
+  (let* ((global (tuatara.command:make-keymap :name "global"))
+         (mode (tuatara.command:make-keymap :name "mode")))
+    (flet ((lookup (keys)
+             (tuatara.command:keymaps-lookup (list mode global) (tuatara.frontend:parse-key-sequence keys))))
+      (tuatara.command:define-key global "C-c x" 'global-command)
+      (tuatara.command:define-key mode "C-c x y" nil)
+      (is eq 'global-command (lookup "C-c x"))
+      (tuatara.command:define-key mode "C-c z" 'mode-command)
+      (tuatara.command:define-key mode "C-c z w" nil)
+      (is eq 'mode-command (lookup "C-c z"))
+      ;; where the prefix is a keymap of its own, the key is taken out of it
+      (tuatara.command:define-key mode "C-c v w" 'mode-command)
+      (tuatara.command:define-key mode "C-c v w" nil)
+      (false (lookup "C-c v w")))))

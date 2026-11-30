@@ -160,7 +160,7 @@ a heading (SET-SEARCH-FILTERING)."
   (let ((filtering (list-filtering list)))
     (if filtering
         (heading-entry-p filtering entry)
-        (and (consp entry) (eq (first entry) :section)))))
+        (section-entry-p entry))))
 
 (defgeneric list-entry-stepped (mode list entry)
   (:documentation "What a list of major mode MODE does once \\[list-next-entry] or

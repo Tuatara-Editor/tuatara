@@ -9,13 +9,12 @@
 # from its build/manual/ on its gh-pages; REMOTE is then one of its remotes.
 # Usage: tools/manual-publish.sh REMOTE [PACKAGE-DIRECTORY] [--no-push]
 set -euo pipefail
-cd "$(dirname "$0")/.."
-. tools/inside.sh
 usage="Usage: tools/manual-publish.sh REMOTE [PACKAGE-DIRECTORY] [--no-push]"
 remote="${1:?$usage}"
 shift
 push=yes
 package=
+# a package's directory is taken from where the script is started
 for argument in "$@"; do
   case $argument in
     --no-push) push=no ;;
@@ -23,6 +22,8 @@ for argument in "$@"; do
     *) package=$(cd "$argument" && pwd) ;;
   esac
 done
+cd "$(dirname "$0")/.."
+. tools/inside.sh
 tools/manual-html.sh ${package:+"$package"}
 # the repository whose pages these are: Tuatara's own or the package's
 repository="${package:-$PWD}"
@@ -30,24 +31,21 @@ name=$(basename "$repository")
 [ -z "$package" ] && name=Tuatara
 site="$repository/build/manual"
 [ -f "$site/index.html" ] || { echo "No $site/index.html: the build made no pages" >&2; exit 1; }
-names=0
-while IFS= read -r -d '' file; do
-  if names_this_machine "$file"; then names=1; fi
-done < <(find "$site" -type f -print0)
-[ "$names" = 0 ] || { echo "The pages name this machine: not published" >&2; exit 1; }
+mapfile -d '' -t built < <(find "$site" -type f -print0)
+if names_this_machine "${built[@]}"; then echo "The pages name this machine: not published" >&2; exit 1; fi
 cd "$repository"
 version="$(git describe --tags --always)"
 pages="$(mktemp -d "$repository/build/.manual-pages.XXXXXX")"
 # the branch a first publish starts from nothing, gone again when this ends
 branch="manual-pages-$$"
-trap 'git worktree remove --force "$pages" 2> /dev/null || rm -rf "$pages"
+trap 'git worktree remove --force "$pages" 2> /dev/null || { rm -rf "$pages"; git worktree prune; }
       git branch -D --quiet "$branch" 2> /dev/null || true' EXIT
 status=0
 git ls-remote --exit-code --heads "$remote" gh-pages > /dev/null || status=$?
 case $status in
   0) git fetch --quiet "$remote" gh-pages
      git worktree add --quiet --detach "$pages" FETCH_HEAD ;;
-  2) git worktree add --quiet --detach "$pages"
+  2) git worktree add --quiet --detach --no-checkout "$pages"
      git -C "$pages" checkout --quiet --orphan "$branch" ;;
   *) echo "Could not read the branches of $remote" >&2; exit 1 ;;
 esac

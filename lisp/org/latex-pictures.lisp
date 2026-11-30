@@ -25,7 +25,7 @@ The file is written into one array of its size, made once."
   (let* ((width (tuatara.frontend:image-width image))
          (height (tuatara.frontend:image-height image))
          (channels (tuatara.frontend:image-channels image))
-         (pixels (tuatara.frontend:image-pixels image))
+         (pixels (coerce (tuatara.frontend:image-pixels image) '(simple-array (unsigned-byte 8) (*))))
          (row (* width channels))
          (raw-length (* height (1+ row)))
          (blocks (max 1 (ceiling raw-length 65535)))
@@ -33,7 +33,7 @@ The file is written into one array of its size, made once."
          (z-length (+ 2 (* 5 blocks) raw-length 4))
          (out (make-array (+ 8 (+ 12 13) (+ 12 z-length) 12) :element-type '(unsigned-byte 8)))
          (at 0))
-    (declare (type (simple-array (unsigned-byte 8) (*)) out) (type fixnum at))
+    (declare (type (simple-array (unsigned-byte 8) (*)) out pixels) (type fixnum at))
     (labels ((put (&rest octets) (dolist (o octets) (setf (aref out at) o) (incf at)))
              (put-integer (n count &key big-endian)
                (tuatara.text:octets-put-integer out n count :at at :big-endian big-endian)
@@ -55,22 +55,31 @@ The file is written into one array of its size, made once."
                ;; the Adler-32 sums taken modulo 65521 only every 5552 octets, the most before B could pass 32 bits
                (let ((a 1) (b 0) (done 0) (pending 0) (x 0) (row-start 0))
                  (declare (type fixnum a b done pending x row-start))
-                 (flet ((data (octet)
-                          (setf (aref out at) octet)
-                          (incf at)
-                          (setf a (+ a octet) b (+ b a))
-                          (when (= (incf pending) 5552)
-                            (setf a (mod a 65521) b (mod b 65521) pending 0))))
+                 (flet ((sum (from to)
+                          ;; the Adler-32 sums over the octets of OUT from FROM below TO, written already
+                          (loop for i of-type fixnum from from below to
+                                do (setf a (+ a (aref out i)) b (+ b a))
+                                   (when (= (incf pending) 5552)
+                                     (setf a (mod a 65521) b (mod b 65521) pending 0)))))
                    (dotimes (k blocks)
                      (let ((length (min 65535 (- raw-length done))))
                        (put (if (= k (1- blocks)) 1 0))
                        (put-integer length 2)
                        (put-integer (logxor length #xFFFF) 2)
-                       ;; the rows' octets of this block: each row its filter (none), then its pixels
-                       (loop repeat length
-                             do (data (if (zerop x) 0 (aref pixels (+ row-start x -1))))
-                             (when (> (incf x) row)
-                               (setf x 0 row-start (+ row-start row))))
+                       ;; the rows' octets of this block: each row its filter (none), then its pixels, a run at a time
+                       (loop with left of-type fixnum = length
+                             while (plusp left)
+                             do (if (zerop x)
+                                    (progn (setf (aref out at) 0)
+                                           (sum at (1+ at))
+                                           (incf at) (decf left) (setf x 1))
+                                    (let ((n (min left (- (1+ row) x)))
+                                          (from (+ row-start x -1)))
+                                      (declare (type fixnum n from))
+                                      (replace out pixels :start1 at :start2 from :end2 (+ from n))
+                                      (sum at (+ at n))
+                                      (incf at n) (decf left n) (incf x n)
+                                      (when (> x row) (setf x 0 row-start (+ row-start row))))))
                        (incf done length))))
                  (put-integer (logior (ash (mod b 65521) 16) (mod a 65521)) 4 :big-endian t))))
       (chunk "IEND" 0 (lambda ())))
@@ -96,7 +105,8 @@ header's bit depth), which not every PDF reader draws once in a PDF."
   "The picture at PATH as the LaTeX programs can take it: PATH itself for a
 PNG of 8 bits a colour, a JPEG or a PDF; else a PNG of 8 bits a colour made
 of it in the sandbox (kept in LATEX-PICTURES-DIRECTORY while PATH is
-unchanged, and marked as used each time it is taken); as a second value why there is none (NIL then)."
+unchanged, and marked as used each time it is taken); as a second value why
+there is none (NIL then)."
   (multiple-value-bind (words kind why) (file-kind path)
     (declare (ignore words))
     (cond (why (values nil (format nil "~a cannot be read: ~a" (tuatara.io:native-file-name path) why)))
@@ -105,10 +115,12 @@ unchanged, and marked as used each time it is taken); as a second value why ther
            (values nil (format nil "~a is no picture Tuatara can show" (tuatara.io:native-file-name path))))
           (t
            (let* ((stamp (tuatara.io:path-stamp path))
+                  ;; named by a digest of the picture's path, size and time, so that no other file's is taken
                   (png (tuatara.io:path-join (latex-pictures-directory)
-                                             (format nil "~36r.png"
-                                                     (sxhash (format nil "~a ~a ~a" path (tuatara.io:stamp-size stamp)
-                                                                     (tuatara.io:stamp-mtime stamp)))))))
+                                             (format nil "~a.png"
+                                                     (text-digest-name (format nil "~a ~a ~a" path
+                                                                               (tuatara.io:stamp-size stamp)
+                                                                               (tuatara.io:stamp-mtime stamp)))))))
              (if (tuatara.io:path-stamp png)
                  (progn (ignoring-errors-reported ("marking ~a as used" png) (tuatara.io:touch-path png))
                         png)

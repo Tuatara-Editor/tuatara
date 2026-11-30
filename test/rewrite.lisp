@@ -562,7 +562,7 @@ FACE)) in a job's face, as (ROW START END FACE)."
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (let ((b (tuatara.buffer:make-buffer "*scratch*" :text (format nil "aa x~%aa x~%aa x~%"))))
       (tuatara.frontend.fake:fake-queue-keys f "r r % a / b RET")
-      (tuatara.frontend.fake:fake-queue-action
+      (tuatara.frontend.fake:fake-queue-event
        f (lambda ()
            (sleep 0.1)
            (let ((job (find b tuatara.runtime:*jobs* :key #'tuatara.runtime:job-buffer)))

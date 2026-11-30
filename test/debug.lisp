@@ -34,6 +34,13 @@ reports not yet shown."
     (false evaluated)
     (true (sb-concurrency:queue-empty-p tuatara.runtime:*debug-reports*))))
 
+(define-test (debug-reports stops-go-past-ignored-errors)
+  ;; a job's stop is no error that work giving up quietly swallows; a step of a cleanup goes past it
+  (fail (tuatara.runtime:ignoring-errors-reported ("a step") (error 'tuatara.runtime:job-stopped))
+        'tuatara.runtime:job-stopped)
+  (is eq nil (tuatara.runtime:ignoring-errors-reported ("a step") (error "it failed")))
+  (is eq nil (tuatara.runtime:ignoring-errors-and-stops ("a step") (error 'tuatara.runtime:job-stopped))))
+
 (define-test (debug-reports tick-without-reports-makes-no-buffer)
   (drain-debug-reports)
   (let ((b (tuatara.buffer:find-buffer "*Debug*"))) (when b (tuatara.buffer:kill-buffer b)))
@@ -194,6 +201,55 @@ reports not yet shown."
     (drain-debug-reports)))
 
 
+(define-test (debug-reports thread-ended-with-its-calls)
+  ;; an error that ends a thread of work reaches the log with the calls under way; work left
+  ;; running is said with the seconds it was given
+  (drain-debug-reports)
+  (unwind-protect
+       (progn
+         (tuatara.runtime:set-debug t)
+         (sb-thread:join-thread (tuatara.runtime:make-guarded-thread (lambda () (error "a thread gone wrong"))
+                                                                     :name "test thread")
+                                :default nil)
+         (tuatara.runtime:left-running sb-thread:*current-thread* "Test work" 7)
+         (let ((texts (loop for report = (sb-concurrency:dequeue tuatara.runtime:*debug-reports*)
+                            while report collect (fourth report))))
+           (true (find-if (lambda (text) (and (search "a thread gone wrong" text) (search "    (" text))) texts)
+                 "~a" texts)
+           (true (find-if (lambda (text) (search "Test work did not stop within 7 s" text)) texts) "~a" texts)))
+    (drain-debug-reports)))
+
+(define-test (debug-reports logs-rotated-one-session-at-a-time)
+  ;; a session putting a log aside holds its directory from the look to the new log's lock, so
+  ;; one beginning at the same moment waits and then finds the new log in use
+  (with-test-directory (dir)
+    (let* ((log (tuatara.io:native (merge-pathnames "shared.log" dir)))
+           (before (concatenate 'string log ".1"))
+           (directory (sb-posix:open (tuatara.io:native dir) sb-posix:o-rdonly))
+           (thread nil))
+      (put-file log (format nil "the session before~%"))
+      (unwind-protect
+           (progn
+             (true (tuatara.runtime:lock-fd directory))
+             (setf thread (sb-thread:make-thread (lambda () (tuatara.runtime:open-rotated-log log :rotate t))))
+             (sleep 0.3)
+             (false (probe-file before))
+             (tuatara.runtime:unlock-fd directory)
+             (let ((fd (sb-thread:join-thread thread)))
+               (setf thread nil)
+               (unwind-protect
+                    (progn (true (probe-file before))
+                           (true (tuatara.runtime:lock-held-p log :shared t)))
+                 (sb-posix:close fd))))
+        (when thread (ignore-errors (sb-posix:close (sb-thread:join-thread thread :default -1))))
+        (sb-posix:close directory)))))
+
+(define-test (debug-reports lock-refused-for-a-bad-descriptor)
+  ;; a lock that fails for another reason than another holder is an error, not "held"
+  (let ((fd (sb-posix:open "/dev/null" sb-posix:o-rdonly)))
+    (sb-posix:close fd)
+    (fail (tuatara.runtime:lock-fd fd))))
+
 (define-test (debug-reports log-private-and-kept-while-live)
   ;; the debug log is made readable by you alone from the start; while another session
   ;; writes to it, a session beginning writes after its lines, never putting it aside
@@ -302,6 +358,56 @@ reports not yet shown."
       (setf going nil)
       (funcall watch)
       (sb-thread:join-thread rest :default nil :timeout 5))))
+
+(define-test (debug-reports hang-watch-looks-once-a-second-while-keys-come)
+  ;; keys coming fast while the editor works wake the hang watch from its rest once, then it looks once
+  ;; a second, not at each key
+  (let* ((looks 0) (going t)
+         (rest (sb-thread:make-thread (lambda () (loop while going do (sleep 0.05))) :name "typing test"))
+         (watch nil))
+    (tuatara.runtime:note-editor-busy nil)
+    (setf watch (tuatara.runtime:start-hang-watch rest :while (lambda () (incf looks) going)))
+    (unwind-protect
+         (progn
+           (loop repeat 200
+                 do (tuatara.runtime:note-editor-busy t)
+                    (sleep 0.01)
+                    (tuatara.runtime:note-editor-busy nil))
+           (true (<= 1 looks 8) "~d looks for 200 keys in two seconds" looks))
+      (setf going nil)
+      (funcall watch)
+      (sb-thread:join-thread rest :default nil :timeout 5))))
+
+(define-test (debug-reports left-out-said-after-a-short-burst)
+  ;; failures left out in the second the timer fires in are said once that second has passed, though
+  ;; no failure comes after them
+  (drain-debug-reports)
+  (clrhash tuatara.runtime::*error-report-places*)
+  (unwind-protect
+       (flet ((fraction ()
+                (/ (mod (get-internal-real-time) internal-time-units-per-second)
+                   (float internal-time-units-per-second)))
+              (burst ()
+                (dotimes (i 8)
+                  (tuatara.runtime:ignoring-errors-reported ("failing in a burst ~a" "here") (error "boom")))))
+         (tuatara.runtime:set-debug t)
+         (loop until (< 0.5 (fraction) 0.55) do (sleep 0.002))
+         (burst)
+         (loop until (< 0.1 (fraction) 0.15) do (sleep 0.002))
+         (burst)
+         (sleep 2.5)
+         (is = 0 (loop for place being the hash-values of tuatara.runtime::*error-report-places* sum (third place))
+             "failures left out and never said"))
+    (drain-debug-reports)))
+
+(define-test (debug-reports report-times-keep-their-thousandths)
+  ;; the time of a report is given to the thousandth of a second however long the session has run
+  (let ((start tuatara.runtime::*debug-start*))
+    (flet ((at (seconds)
+             (let ((time (+ start (round (* seconds internal-time-units-per-second)))))
+               (subseq (tuatara.runtime:debug-report-line (list time "editor" :error "x")) 0 10))))
+      (is string= "100000.123" (string-trim " " (at 100000.123d0)))
+      (is string= "300000.127" (string-trim " " (at 300000.127d0))))))
 
 (define-test (debug-reports hang-watch-ends-with-its-session)
   ;; a session's hang watch ends as the session does, not up to a minute later, so that sessions one

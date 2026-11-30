@@ -417,6 +417,13 @@ time you open, save or revert it, Tuatara puts the old contents back from the
 journal and tells you that a save was cut short. Another program that reads
 the file before then, a backup for one, may see it half saved.
 
+A journal is used only when Tuatara itself began that save: each save of this
+kind leaves a note in =journals/= in Tuatara's state directory while its
+journal is there. A file of that name that no save here made, one put on a
+drive or a share by whoever made it, is left alone, and you are told; the
+file is not saved until you remove it. While the state directory is kept in
+memory for want of its drive, such saves write a new file instead.
+
 Leave the setting off if other programs read your large files, or if you do
 not mind the minute.
 

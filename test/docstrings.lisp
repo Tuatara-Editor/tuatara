@@ -147,7 +147,10 @@ package's settings left out."
     (is eq :no (fits -1 '(integer 0 *)))
     (is eq :no (fits 1.5 '(integer 0 *)))
     (is eq :yes (fits 1.5 '(number 0 *)))
-    (is eq :yes (fits "GH" '(member "gh" "org")))
+    ;; a member exactly as the code reading the setting compares it: case and kind of number count
+    (is eq :yes (fits "gh" '(member "gh" "org")))
+    (is eq :no (fits "GH" '(member "gh" "org")))
+    (is eq :no (fits 1.0 '(member 1 2)))
     (is eq :yes (fits '("a" "b") '(list-of string)))
     (is eq :no (fits '("a" b) '(list-of string)))
     (is eq :no (fits "a" '(list-of string)))

@@ -49,7 +49,7 @@ are passed over \(STATE-LINE-FIELDS)."
 (defun package-signers-file (where)
   "The allowed signers file git checks the secure shell (SSH) signatures of
 the source WHERE against, kept beside its packages."
-  (format nil "~a~a/.allowed-signers" (packages-directory) (tuatara.io:path-file-name where)))
+  (format nil "~a.allowed-signers" (package-source-directory where)))
 
 (defun write-package-signers-file (where)
   "Write the allowed signers file of the source WHERE (PACKAGE-SIGNERS-FILE)
@@ -87,8 +87,9 @@ NIL when it has none."
   (multiple-value-bind (begin end) (signature-block text kind)
     (let ((mark "-----BEGIN SSH SIGNATURE-----"))
       (when (and begin (string= mark text :start2 begin :end2 (min (length text) (+ begin (length mark)))))
-        (let* ((octets (tuatara.text:base64-octets (tuatara.text:string-octets (subseq text (+ begin (length mark))
-                                                                                     (search "-----END" text :start2 begin :end2 end)))))
+        (let* ((octets (tuatara.text:base64-octets
+                        (tuatara.text:string-octets (subseq text (+ begin (length mark))
+                                                            (search "-----END" text :start2 begin :end2 end)))))
                (size (tuatara.text:octets-integer octets 10 4 :big-endian t)))
           (when (and size (tuatara.text:octets-at-p octets "SSHSIG") (<= (+ 14 size) (length octets)))
             (let* ((blob (subseq octets 14 (+ 14 size)))
@@ -144,9 +145,9 @@ that holds but has expired (EXPSIG) or was made by a key that has (EXPKEYSIG).
 A tag holds one signature: one with more is :BAD when any of them does not
 hold, else :ERROR."
   (if (ssh-signature-p object :tag)
-      (let ((good (nth-value 1
-                             (cl-ppcre:scan-to-strings "(?m)^Good \"git\" signature (?:for \\S+ )?with \\S+ key (SHA256:[A-Za-z0-9+/=]+)$"
-                                                       said))))
+      (let ((good (nth-value 1 (cl-ppcre:scan-to-strings
+                                "(?m)^Good \"git\" signature (?:for \\S+ )?with \\S+ key (SHA256:[A-Za-z0-9+/=]+)$"
+                                said))))
         (if good
             (list :status :good :fingerprint (aref good 0) :key (ssh-signature-key object :tag))
             (list :status :bad)))
@@ -192,23 +193,35 @@ line, before the blank line that ends the header), whatever its message says."
   "The most seconds checking who signed a package's version may take, git
 with gpg or ssh-keygen, before it is ended and the version not taken.")
 
+(defun fetched-by-tag-p (directory tag)
+  "True when the repository in DIRECTORY was last fetched by the tag TAG, as
+its FETCH_HEAD says: one checked out by its tag; NIL for one fetched by its
+commit or by another name."
+  (let* ((file (format nil "~a.git/FETCH_HEAD" directory))
+         (text (tuatara.io:file-text file :missing nil))
+         (line (and text (subseq text 0 (or (position #\Newline text) (length text)))))
+         (after (and line (position #\Tab line))))
+    (and after (uiop:string-prefix-p (format nil "~c~ctag '~a' of " #\Tab #\Tab tag) (subseq line after)))))
+
 (defun package-signature (directory commit tag where)
-  "Who signed COMMIT of the repository at WHERE, kept in DIRECTORY: the tag TAG it
-was fetched by now when that is signed (its object, FETCH_HEAD, naming TAG and
-COMMIT), else the commit. Git does the check, with gpg and your keyring for a
-GNU Privacy Guard (GPG) signature, and with ssh-keygen and the allowed signers
-file of the key trusted for WHERE for a secure shell (SSH) one
-\(WRITE-PACKAGE-SIGNERS-FILE). Nothing of the repository is run. Returns a list.
-:STATUS is :GOOD, :BAD (it does not hold, or its key is revoked), :EXPIRED (it
-holds, but :EXPIRED, :SIGNATURE or :KEY, has expired), :UNCHECKED (by a GPG key
-your keyring lacks, its fingerprint :KEY-ID), :NONE (unsigned) or :ERROR
-\(signed, but git could not say by whom). The list also has :FINGERPRINT
-\(the primary key's), :SUBKEY and :NAME. For an SSH key it has :KEY of a good
-one, the key seen to have made the signature."
+  "Who signed COMMIT of the repository at WHERE, kept in DIRECTORY: the tag
+TAG it was fetched by now when that is signed (its object, FETCH_HEAD, naming
+TAG and COMMIT), else the commit. With TAG, a repository not fetched by TAG
+\(FETCHED-BY-TAG-P) is not checked: it gives :ERROR, never the commit's own
+signature in the tag's place. Git does the check, with gpg and your keyring
+for a GNU Privacy Guard (GPG) signature, and with ssh-keygen and the allowed
+signers file of the key trusted for WHERE for a secure shell (SSH) one
+\(WRITE-PACKAGE-SIGNERS-FILE). Nothing of the repository is run. Returns a
+list. :STATUS is :GOOD, :BAD (it does not hold, or its key is revoked),
+:EXPIRED (it holds, but :EXPIRED, :SIGNATURE or :KEY, has expired), :UNCHECKED
+\(by a GPG key your keyring lacks, its fingerprint :KEY-ID), :NONE (unsigned)
+or :ERROR (signed, but git could not say by whom). The list also has
+:FINGERPRINT (the primary key's), :SUBKEY and :NAME. For an SSH key it has
+:KEY of a good one, the key seen to have made the signature."
   (labels ((git (allowed &rest arguments)
              (multiple-value-bind (octets ok too-large said)
                  (run-git-program (git-for-packages) directory arguments
-                                  :environment (git-network-environment (list "gpg.ssh.allowedSignersFile" allowed))
+                                  :environment (git-network-environment `(("gpg.ssh.allowedSignersFile" ,allowed)))
                                   :errors t :seconds *package-check-seconds*)
                (declare (ignore ok too-large))
                (values (if octets (tuatara.text:octets-string octets) "") (or said ""))))
@@ -220,6 +233,8 @@ one, the key seen to have made the signature."
                                                                     "--format=%G?%x00%GF%x00%GP%x00%GS%x00%GK" commit))
                                                       :separator (list (code-char 0)))
                                    (git allowed "cat-file" "commit" commit)))))
+    (when (and tag (not (fetched-by-tag-p directory tag)))
+      (return-from package-signature (list :status :error :why (format nil "it was not fetched by its tag ~a" tag))))
     (let* ((allowed (write-package-signers-file where))
            (object (and tag (string= "tag" (trimmed (git allowed "cat-file" "-t" "FETCH_HEAD")))
                         (git allowed "cat-file" "tag" "FETCH_HEAD")))
@@ -309,8 +324,8 @@ whoever signed it, and nothing is remembered."
     (cond ((member status '(:bad :expired :error)) (values :refuse words nil))
           (named (cond ((and good (member fingerprint named :test #'string=)) (values :take words remember))
                        ((and good (member (getf signature :subkey) named :test #'equal))
-                        (values :refuse (format nil
-                                                "~a; its :signers name the key's signing subkey, ~a: name the key's own fingerprint, ~a"
+                        (values :refuse (format nil "~a; its :signers name the key's signing subkey, ~a: name the ~
+                                                     key's own fingerprint, ~a"
                                                 words (getf signature :subkey) fingerprint)
                                 nil))
                        (t (values :refuse (format nil "~a, by none of the signers its :signers name" words) nil))))

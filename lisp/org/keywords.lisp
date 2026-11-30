@@ -59,8 +59,8 @@
     ("#+ARCHIVE: %s_archive::" nil "where the clock table looks for archived entries; %s stands for the file's name")
     ("#+PROPERTY: name value" nil "a property every heading of the note has")
     ("#+CAPTION: text" nil "the caption of the table, picture or block after it; #+NAME: names it for links")
-    ("#+ATTR_ORG: :width 50%" nil "sizes and places the picture after it; see M-x describe-inline-picture-settings")
-    ("#+TBLFM: $3=$1+$2" nil "the formulas of the table above it; see M-x describe-table-formula-settings")
+    ("#+ATTR_ORG: :width 50%" nil "sizes and places the picture after it; see \\[describe-inline-picture-settings]")
+    ("#+TBLFM: $3=$1+$2" nil "the formulas of the table above it; see \\[describe-table-formula-settings]")
     ("#+BEGIN: name" nil "a dynamic block, up to #+END:; the lists of formatted names and the clock table are such
      blocks"))
   "The keyword lines of an Org note that Tuatara acts on, each as it is
@@ -98,12 +98,6 @@ in parentheses.")
 or a text without quotes, in lower case."
   (format nil "~(~a~)" value))
 
-(defun org-latex-engine-default ()
-  "The program that makes the PDF of a note with no #+LATEX_COMPILER:: the first
-of *LATEX-ENGINES*."
-  (let ((engines (symbol-value 'tuatara.export::*latex-engines*)))
-    (if (listp engines) (first engines) engines)))
-
 (defparameter *org-keyword-defaults*
   (list (cons "TITLE" (lambda () "the note's name without its ending"))
         (cons "AUTHOR" (lambda () "your name"))
@@ -120,7 +114,8 @@ of *LATEX-ENGINES*."
         (cons "LATEX_CLASS" (lambda () *org-latex-default-class*))
         (cons "LATEX_CLASS_OPTIONS" (lambda () *org-latex-default-class-options*))
         (cons "LATEX_COMPILER" (lambda ()
-                                 (format nil "~a, the first of *LATEX-ENGINES*" (org-latex-engine-default))))
+                                 (format nil "~a, the first of *LATEX-ENGINES*"
+                                         (first (tuatara.export:latex-engine-names)))))
         (cons "CITE_EXPORT" (lambda () "none; the document sets up no bibliography"))
         (cons "TEMPLATE" (lambda () "the enhanced PDF has the article look for the classes article, report and book
 or none, else the org template; the plain PDF has the org template"))

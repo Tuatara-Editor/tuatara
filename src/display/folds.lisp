@@ -22,20 +22,31 @@ that overlap or touch made one, those emptied by edits left out (FOLD-VECTOR):
 a new list each time, its ranges never to be changed in place."
   (coerce (fold-vector buffer) 'list))
 
+(defun put-fold-range (out members w start end folds)
+  "Put the range from START below END, made by FOLDS, after the W ranges of
+OUT, a vector of (START . END) in order, and MEMBERS, the folds of each: joined
+to the last when it overlaps or touches it. Returns how many ranges OUT holds
+then. O(1) besides the folds joined."
+  (if (and (plusp w) (<= start (cdr (svref out (1- w)))))
+      (progn (setf (svref out (1- w)) (cons (car (svref out (1- w))) (max end (cdr (svref out (1- w)))))
+                   (svref members (1- w)) (append (svref members (1- w)) folds))
+             w)
+      (progn (setf (svref out w) (cons start end)
+                   (svref members w) folds)
+             (1+ w))))
+
 (defun merge-fold-ranges (ranges)
   "RANGES, each (START END FOLDS), START below END and FOLDS the folds of the
 buffer that make the range, in order of their starts: those that overlap or
-touch made one, as two vectors in order, the ranges (START . END) and the
-folds that make each."
-  (let ((merged '()) (members '()))
-    (dolist (range ranges)
-      (destructuring-bind (start end folds) range
-        (if (and merged (<= start (cdr (first merged))))
-            (setf (first merged) (cons (car (first merged)) (max end (cdr (first merged))))
-                  (first members) (append folds (first members)))
-            (progn (push (cons start end) merged)
-                   (push folds members)))))
-    (values (coerce (nreverse merged) 'simple-vector) (coerce (nreverse members) 'simple-vector))))
+touch made one (PUT-FOLD-RANGE), as two vectors in order, the ranges
+\(START . END) and the folds that make each."
+  (let* ((n (length ranges))
+         (out (make-array n))
+         (members (make-array n))
+         (w 0))
+    (loop for (start end folds) in ranges
+          do (setf w (put-fold-range out members w start end folds)))
+    (values (subseq out 0 w) (subseq members 0 w))))
 
 (defun fold-ranges-at (folds version)
   "Each of FOLDS, a list of a buffer's folds, as (START END (FOLD)) in the text
@@ -53,14 +64,12 @@ vectors, or the same ones when every range ends before the first edit. Those
 starting after the last edit move by what the edits add, those about the
 edits are worked out again from their folds' ends, and those before them are
 copied: O(ranges) at most, nothing for a change below every fold."
-  (let* ((edits (tuatara.text:batch-edits batch))
-         (n (length edits)))
+  (let ((n (tuatara.text:batch-edit-count batch)))
     (when (zerop n)
       (return-from carry-fold-vector (values ranges members)))
-    (let* ((low (tuatara.text:edit-start (svref edits 0)))
-           (high (tuatara.text:edit-end (svref edits (1- n))))
-           (deltas (tuatara.text:batch-deltas batch))
-           (delta (aref deltas (1- (length deltas))))
+    (let* ((low (tuatara.text:batch-edit-start batch 0))
+           (high (tuatara.text:batch-edit-end batch (1- n)))
+           (delta (tuatara.text:batch-growth batch))
            (first (fold-index ranges (lambda (range) (>= (cdr range) low))))
            (after (fold-index ranges (lambda (range) (> (car range) high)))))
       (when (= first (length ranges))
@@ -74,12 +83,7 @@ copied: O(ranges) at most, nothing for a change below every fold."
             (replace out ranges :end2 first)
             (replace out-members members :end2 first)
             (flet ((put (start end folds)
-                     (if (and (plusp w) (<= start (cdr (svref out (1- w)))))
-                         (setf (svref out (1- w)) (cons (car (svref out (1- w))) (max end (cdr (svref out (1- w)))))
-                               (svref out-members (1- w)) (append (svref out-members (1- w)) folds))
-                         (setf (svref out w) (cons start end)
-                               (svref out-members w) folds
-                               w (1+ w)))))
+                     (setf w (put-fold-range out out-members w start end folds))))
               (loop for range across middle
                     for folds across middle-members
                     do (put (car range) (cdr range) folds))
@@ -102,13 +106,7 @@ ellipsis in their place."
 (defun unfold-region (buffer start end)
   "Show again what BUFFER's folds hide from START below END: the folds
 overlapping it go."
-  (let ((version (tuatara.buffer:buffer-version buffer)))
-    (setf (tuatara.buffer:buffer-local buffer :folds)
-          (remove-if (lambda (fold)
-                       (let ((s (tuatara.text:anchor-position (car fold) version))
-                             (e (tuatara.text:anchor-position (cdr fold) version)))
-                         (or (>= s e) (and (< s end) (> e start)))))
-                     (tuatara.buffer:buffer-local buffer :folds)))))
+  (unfold-ranges buffer (vector (cons start end))))
 
 (defun unfold-ranges (buffer ranges)
   "Show again what BUFFER's folds hide in RANGES, a vector of (START . END) in
@@ -154,27 +152,26 @@ ending the last line it hides. NIL or an empty vector hides nothing."
              (make-hidden-ranges (or version (tuatara.buffer:buffer-version buffer))
                                  (coerce bounds '(simple-array fixnum (*)))))))
 
-(defun hidden-edit-p (edit start end rope)
-  "True when EDIT, to be made to ROPE, would change a line hidden by the
-stretch from START to END (HIDE-RANGES): an insertion inside it, or at its
-end unless what goes in begins a line of its own; a deletion or replacement
-reaching into it or taking the newline after it. The newline it starts at
-may go with whole lines shown before it, deleted from a line's start or put
-in place by whole lines, as when a line shown is killed whole or the lines
-shown are sorted."
-  (let* ((a (tuatara.text:edit-start edit))
-         (z (tuatara.text:edit-end edit))
-         (insert (tuatara.text:edit-insert edit))
-         (inserts (and insert (plusp (length insert)))))
+(defun hidden-edit-p (a z start end rope &optional octets (from 0) (to (length octets)))
+  "True when an edit to be made to ROPE, taking away the octets from A below
+Z and putting in the octets of OCTETS from FROM below TO (none when OCTETS is
+NIL), would change a line hidden by the stretch from START to END
+\(HIDE-RANGES): an insertion inside it, or at its end unless what goes in
+begins a line of its own; a deletion or replacement reaching into it or
+taking the newline after it. The newline it starts at may go with whole
+lines shown before it, deleted from a line's start or put in place by whole
+lines, as when a line shown is killed whole or the lines shown are sorted."
+  (let ((first (and octets (< from to) (aref octets from)))
+        (last (and octets (< from to) (aref octets (1- to)))))
     (if (= a z)
-        (and inserts
+        (and first
              (or (< start a end)
-                 (and (= a end) (not (member (aref insert 0) '(10 13))))))
+                 (and (= a end) (not (member first '(10 13))))))
         (let ((reach (if (< end (tuatara.text:rope-octet-length rope)) (1+ end) end)))
           (and (< a reach) (> z start)
                (not (and (= z (1+ start)) (< 0 a start)
                          (= (1- a) (tuatara.text:rope-line-end rope (1- a)))
-                         (or (not inserts) (member (aref insert (1- (length insert))) '(10 13))))))))))
+                         (or (not first) (member last '(10 13))))))))))
 
 (defun map-hidden-bounds (bounds batch rope)
   "BOUNDS, as HIDE-RANGES takes them, in ROPE, carried through BATCH, the
@@ -186,14 +183,12 @@ those emptied go. The stretches before the first edit are copied as they
 are, those after the last moved by what the edits add, and only those about
 the edits mapped one by one: O(stretches + edits × log edits)."
   (declare (type (simple-array fixnum (*)) bounds))
-  (let* ((edits (tuatara.text:batch-edits batch))
-         (n (length edits)))
+  (let ((n (tuatara.text:batch-edit-count batch)))
     (if (zerop n)
         (values bounds nil)
-        (let* ((low (tuatara.text:edit-start (svref edits 0)))
-               (high (tuatara.text:edit-end (svref edits (1- n))))
-               (deltas (tuatara.text:batch-deltas batch))
-               (delta (aref deltas (1- (length deltas))))
+        (let* ((low (tuatara.text:batch-edit-start batch 0))
+               (high (tuatara.text:batch-edit-end batch (1- n)))
+               (delta (tuatara.text:batch-growth batch))
                (out (make-array (length bounds) :element-type 'fixnum))
                (w (* 2 (hidden-index bounds (lambda (s e) (declare (ignore s)) (>= e low)))))
                (k 0) (touched nil))
@@ -211,16 +206,18 @@ the edits mapped one by one: O(stretches + edits × log edits)."
                   for e of-type fixnum = (aref bounds (1+ i))
                   do (cond ((< e low) (put s e))
                            ((> s high) (put (+ s delta) (+ e delta)))
-                           (t (loop while (and (< k n) (< (tuatara.text:edit-end (svref edits k)) s)) do (incf k))
+                           (t (loop while (and (< k n) (< (tuatara.text:batch-edit-end batch k) s)) do (incf k))
                               (let ((ns (tuatara.text:map-position s batch :after))
                                     (ne (tuatara.text:map-position e batch :before)))
                                 (loop for j from k below n
-                                      for edit = (svref edits j)
-                                      while (<= (tuatara.text:edit-start edit) e)
-                                      do (cond ((hidden-edit-p edit s e rope) (setf touched t))
+                                      for a = (tuatara.text:batch-edit-start batch j)
+                                      for z = (tuatara.text:batch-edit-end batch j)
+                                      while (<= a e)
+                                      do (cond ((multiple-value-call #'hidden-edit-p a z s e rope
+                                                  (tuatara.text:batch-edit-insert batch j))
+                                                (setf touched t))
                                                ;; the newline it starts at went with the lines before it
-                                               ((and (< (tuatara.text:edit-start edit) s)
-                                                     (= (tuatara.text:edit-end edit) (1+ s)))
+                                               ((and (< a s) (= z (1+ s)))
                                                 (setf ns (1- ns)))))
                                 (put ns ne))))))
           (values (if (= w (length out)) out (subseq out 0 w)) touched)))))
@@ -512,12 +509,11 @@ in the folds."
                 unless (and (<= start (car fold)) (<= (cdr fold) end)) return fold)
           (let ((bounds (fold-set-bounds now)))
             (when bounds
-              (let ((edit (tuatara.text:make-edit start end)))
-                (loop for k from (hidden-index bounds (lambda (s e) (declare (ignore s)) (>= (1+ e) start)))
-                      for stretch = (hidden-stretch bounds k)
-                      while (and stretch (< (car stretch) end))
-                      when (hidden-edit-p edit (car stretch) (cdr stretch) (fold-set-rope now))
-                        return (values stretch :hidden)))))))))
+              (loop for k from (hidden-index bounds (lambda (s e) (declare (ignore s)) (>= (1+ e) start)))
+                    for stretch = (hidden-stretch bounds k)
+                    while (and stretch (< (car stretch) end))
+                    when (hidden-edit-p start end (car stretch) (cdr stretch) (fold-set-rope now))
+                      return (values stretch :hidden))))))))
 
 (defun folds-hiding (now start end)
   "The first fold of NOW, a FOLD-SET as FOLDS-NOW gives it, that hides any of

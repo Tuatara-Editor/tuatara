@@ -1,4 +1,4 @@
-;;;; frontends/tui/man-pages.lisp --- The manual pages tuatara(1) and tuatara-init(5), made from the program.
+;;;; src/program/man-pages.lisp --- The manual pages tuatara(1) and tuatara-init(5), made from the program.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; The pages are written by hand in data/man/*.in, in man's own macros, with
@@ -9,7 +9,7 @@
 ;;;; that are kept (test/api/kept-files.sexp). tools/build-image.lisp writes
 ;;;; them to build/man/.
 
-(in-package #:tuatara.terminal)
+(in-package #:tuatara.program)
 
 (defun roff-text (text)
   "TEXT as roff reads it back the same: backslashes and hyphens written so
@@ -175,7 +175,8 @@ the text first names it."
 sub-heading, then each setting with the first paragraph of its documentation."
   (with-output-to-string (out)
     (dolist (group (starter-settings))
-      (format out ".SS ~s~%" (roff-text (car group)))
+      ;; one argument in double quotes, a double quote in it written as roff names it
+      (format out ".SS \"~{~a~}\"~%" (map 'list (lambda (c) (if (char= c #\") "\\(dq" c)) (roff-text (car group))))
       (dolist (symbol (cdr group))
         (format out ".TP~%.B ~a~%~a" (roff-text (string-downcase (symbol-name symbol)))
                 (roff-fill (documentation-paragraph (or (documentation symbol 'variable) ""))))))))

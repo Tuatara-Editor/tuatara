@@ -43,7 +43,7 @@
            (setf (tuatara.frontend.fake:fake-pending f) (lambda (f) (tuatara.frontend.fake::fake-events f)))
            (let ((old (tuatara.buffer:find-buffer "*scratch*"))) (when old (tuatara.buffer:kill-buffer old)))
            (tuatara.buffer:make-buffer "*scratch*" :text "")
-           (tuatara.frontend.fake:fake-queue-action
+           (tuatara.frontend.fake:fake-queue-event
             f (lambda ()
                 (let ((job (tuatara.io::%make-save-job :buffer
                                                        (tuatara.buffer:find-buffer "*scratch*")

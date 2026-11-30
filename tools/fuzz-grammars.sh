@@ -2,34 +2,35 @@
 # tools/fuzz-grammars.sh --- Fuzz the tree-sitter grammars.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Fuzz the grammars of syntax/grammars.tsv, or those named, with the fuzzer of
-# the pinned tree-sitter program (in the toolbox when there is one): each case of a grammar's
-# own test corpus is edited at random, parsed again after every edit, and the
-# tree compared with the one the corpus expects once the edits are undone. A
-# crash, a hang or a tree that differs is a failure; a case whose first parse
-# already differs (a corpus written for another version of tree-sitter) is
-# counted apart, not fuzzed. The samples of a grammar's languages in
-# test/languages.lisp are cases too, each expecting the tree the grammar gives
-# it now: a grammar without a corpus of its own is fuzzed on them alone. The grammar is compiled as
-# tools/grammars.sh compiles it (tools/grammar-build.sh, a scanner in C++ too),
-# its assertions kept to find more.
+# the pinned tree-sitter program (in the toolbox when there is one): each case
+# of a grammar's own test corpus is edited at random, parsed again after every
+# edit, and the tree compared with the one the corpus expects once the edits are
+# undone. A crash, a hang or a tree that differs is a failure; a case whose
+# first parse already differs (a corpus written for another version of
+# tree-sitter) is counted apart, not fuzzed. The samples of a grammar's
+# languages in test/languages.lisp are cases too, each expecting the tree the
+# grammar gives it now: a grammar without a corpus of its own is fuzzed on them
+# alone. The grammar is compiled as tools/grammars.sh compiles it
+# (tools/grammar-build.sh, a scanner in C++ too), its assertions kept to find
+# more.
 # A grammar's pin is moved only after this passes for it.
 #
-# With --hostile, each grammar with a scanner (or each named) is compiled as
-# it is built, its patches applied, but with AddressSanitizer and
+# With --hostile, each grammar with a scanner (or each named) is compiled as it
+# is built, its patches applied, but with AddressSanitizer and
 # UndefinedBehaviorSanitizer, as are tree-sitter and tools/grammar-hostile.c,
 # which parses texts made to be hard on a scanner (ROUNDS of them, 300 by
 # default: random octets, text not UTF-8, nesting thousands deep, a line of a
-# megabyte, the samples and the corpus cut and spliced), each edited and
-# parsed again. The first fault a sanitizer sees fails the grammar, the log
-# saying where (an empty copy from a null pointer and an unaligned number
-# aside, which this processor does safely). Each run is held to 30 minutes of the processor, 4 GB of
-# memory as the sanitizer counts it, an hour in all, at a low priority.
+# megabyte, the samples and the corpus cut and spliced), each edited and parsed
+# again. The first fault a sanitizer sees fails the grammar, the log saying
+# where (an empty copy from a null pointer and an unaligned number aside, which
+# this processor does safely). Each run is held to 30 minutes of the processor,
+# 4 GB of memory as the sanitizer counts it, an hour in all, at a low priority.
 # Each grammar is first put back to its pinned commit, checked against
-# syntax/grammar-inputs.sha256 and patched, as tools/grammars.sh does; its
-# code runs in bubblewrap, with no network, the sources to read and nothing
-# but a scratch directory to write. The hostile texts are made from SEED (the
-# time unless given, or $FUZZ_SEED), said with each result, so that a failure
-# is made again with --seed.
+# syntax/grammar-inputs.sha256 and patched, as tools/grammars.sh does; its code
+# runs in bubblewrap, with no network, the sources to read and nothing but a
+# scratch directory to write. The hostile texts are made from SEED (the time
+# unless given, or $FUZZ_SEED), said with each result, so that a failure is made
+# again with --seed.
 # Usage: tools/fuzz-grammars.sh [-n ITERATIONS] [NAME...]
 #        tools/fuzz-grammars.sh --hostile [-n ROUNDS] [--seed SEED] [NAME...]
 set -euo pipefail
@@ -37,9 +38,17 @@ cd "$(dirname "$0")/.."
 . tools/inside.sh
 . tools/grammar-build.sh
 iterations=200 hostile="" seed="${FUZZ_SEED:-$(date +%s)}"
-if [ "${1:-}" = "--hostile" ]; then hostile=1; iterations=300; shift; fi
-if [ "${1:-}" = "-n" ]; then iterations=$2; shift 2; fi
-if [ "${1:-}" = "--seed" ]; then seed=$2; shift 2; fi
+counted=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --hostile) hostile=1 ;;
+    -n) iterations=$2 counted=1; shift ;;
+    --seed) seed=$2; shift ;;
+    *) break ;;
+  esac
+  shift
+done
+if [ -n "$hostile" ] && [ -z "$counted" ]; then iterations=300; fi
 tools/grammars.sh
 mkdir -p build/fuzz/cases build/tools/fuzz-lib
 names=("$@")
@@ -56,7 +65,7 @@ if [ ${#names[@]} -eq 0 ]; then
 fi
 # the samples of test/languages.lisp, by grammar: build/fuzz/samples/GRAMMAR/LANGUAGE.txt
 rm -rf build/fuzz/samples
-python3 - <<'EOF'
+python3 -I - <<'EOF'
 import glob, os, re
 grammar_of = {}
 for path in ['lisp/modes/languages.lisp'] + sorted(glob.glob('lisp/modes/more-languages-*.lisp')):
@@ -95,9 +104,8 @@ failed=0
 if [ -n "$hostile" ]; then
   work="$PWD/build/fuzz/hostile"
   mkdir -p "$work"
-  sanitize=(-g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined)
   inside bash -euo pipefail tools/fuzz-grammars-inside.sh harness "$PWD/build/grammar-sources/tree-sitter" "$work" \
-    "${sanitize[@]}"
+    "${sanitize_flags[@]}"
   for name in "${names[@]}"; do
     subpath=$(grammar_subpath "$name")
     src="$PWD/build/grammar-sources/$name${subpath:+/$subpath}/src"
@@ -115,7 +123,8 @@ if [ -n "$hostile" ]; then
     else
       status=$?
       why=$(grep -a -m1 -E "ERROR: AddressSanitizer|runtime error:|SUMMARY:" "$log" || true)
-      echo "$name: FAILED with seed $seed ($([ "$status" -eq 124 ] && echo "no end in an hour" || echo "exit $status")${why:+: $why}), see $log"
+      echo "$name: FAILED with seed $seed" \
+        "($([ "$status" -eq 124 ] && echo "no end in an hour" || echo "exit $status")${why:+: $why}), see $log"
       failed=1
     fi
   done
@@ -167,7 +176,8 @@ for name in "${names[@]}"; do
     echo "$name: FAILED, $edited of $total cases parsed wrongly after edits$aside, see $log"
     failed=1
   else
-    echo "$name: passed, $iterations rounds of edits on each of $((total - first)) cases$aside, ${corpus:+its corpus}${corpus:+${samples:+ and }}${samples:+the samples} ($(( $(date +%s) - start )) s)"
+    echo "$name: passed, $iterations rounds of edits on each of $((total - first)) cases$aside," \
+      "${corpus:+its corpus}${corpus:+${samples:+ and }}${samples:+the samples} ($(( $(date +%s) - start )) s)"
   fi
 done
 exit $failed

@@ -63,7 +63,7 @@ where it ends, before its newline."
 with it; NIL before the first headline."
   (declare (ignore mode))
   (let* ((parse (org-parse-now buffer))
-         (headline (and parse (org-current-headline (org-parse-tree parse) (org-parse-char parse position)))))
+         (headline (org-current-headline (org-parse-tree parse) (org-parse-char parse position))))
     (when headline
       (values (org-parse-octet parse (org-node-begin headline))
               (org-parse-octet parse (org-node-end headline))))))
@@ -137,21 +137,18 @@ text after) when given. Each line keeps the line end it had
 (defmacro with-org-structure ((parse buffer tree text position &key part) &body body)
   "Run BODY with PARSE the ORG-PARSE of the current Org buffer as it is now,
 BUFFER that buffer, TREE and TEXT the parse's tree and text and POSITION
-point as a character of it; said instead when the buffer has no Org
-structure. With PART true, for a command that changes only what is around
-point, PARSE in a large note is of the part holding point alone
-\(ORG-PARSE-AT-NOW), so that no parse of the whole note is waited for."
+point as a character of it. With PART true, for a command that changes only
+what is around point, PARSE in a large note is of the part holding point
+alone (ORG-PARSE-AT-NOW), so that no parse of the whole note is waited for."
   `(let* ((,parse ,(if part
                        '(org-parse-at-now (current-buffer) (point))
-                       '(org-parse-now (current-buffer)))))
-     (if (null ,parse)
-         (message "No Org structure here")
-         (let ((,buffer (org-parse-buffer ,parse))
-               (,tree (org-parse-tree ,parse))
-               (,text (org-parse-text ,parse))
-               (,position (org-parse-point ,parse)))
-           (declare (ignorable ,buffer ,tree ,text ,position))
-           ,@body))))
+                       '(org-parse-now (current-buffer))))
+          (,buffer (org-parse-buffer ,parse))
+          (,tree (org-parse-tree ,parse))
+          (,text (org-parse-text ,parse))
+          (,position (org-parse-point ,parse)))
+     (declare (ignorable ,buffer ,tree ,text ,position))
+     ,@body))
 
 (defun org-entry-from-lines (headline lines final-newline)
   "The entry made of HEADLINE, its headline's line, and LINES under it, ending
@@ -180,7 +177,8 @@ point going with it, each kept folded when it was."
                        (first-text (subseq text from (org-node-end first)))
                        (second-text (subseq text (org-node-begin second) to))
                        (ended (and (plusp to) (char= (char text (1- to)) #\Newline)))
-                       (moved (concatenate 'string (ensure-final-newline second-text) (ensure-final-newline first-text)))
+                       (moved (concatenate 'string (ensure-final-newline second-text)
+                                           (ensure-final-newline first-text)))
                        (moved (if ended moved (subseq moved 0 (1- (length moved)))))
                        ;; folded before: folded after, where each went
                        (first-folded (let ((r (org-fold-range first text))) (and r (org-folded-p parse r))))
@@ -194,7 +192,7 @@ point going with it, each kept folded when it was."
                   (when (or first-folded second-folded)
                     (let ((after (org-parse-now buffer)))
                       (flet ((refold (begin)
-                               (let ((h (find begin (org-headlines (org-parse-tree after)) :key #'org-node-begin)))
+                               (let ((h (org-headline-on-line (org-parse-tree after) (org-parse-text after) begin)))
                                  (when h
                                    (let ((r (org-fold-range h (org-parse-text after))))
                                      (when r (org-fold-chars after (car r) (cdr r))))))))
@@ -243,7 +241,7 @@ demotes), with SUBTREE all the headlines under it too."
 
 ;;; TODO states
 
-(define-setting *org-todo-keywords-not-cycled* '("CANCELLED" "CANCELED")
+(define-setting *org-todo-keywords-not-cycled* (copy-list *org-cancel-keywords*)
   "The TODO keywords passed over as a task's keyword goes round to the next.
 The keyword goes round by \\<org-mode>\\[org-todo], \\[org-next-state] and \\[org-previous-state], by RET on a task's
 headline and by the agenda's \\<org-agenda-mode>\\[org-agenda-todo]. With the standard
@@ -273,15 +271,17 @@ is (NOT-DONE . DONE), as ORG-PARSE-TODO-KEYWORDS gives them."
 
 (defun org-entry-lines-with (lines property value)
   "LINES, those of an entry after its headline, with PROPERTY set to VALUE in
-its property drawer, made after its planning line when it has none."
+its property drawer, made after its planning line when it has none. A
+:PROPERTIES: line with no :END: after it is no drawer, as in Org."
   (let* ((planning (and lines (org-planning-line-p (first lines))))
          (head (if planning (list (first lines)) '()))
          (rest (if planning (rest lines) lines))
+         (end (and rest (string-equal (string-trim *org-blanks* (first rest)) ":PROPERTIES:")
+                   (position-if (lambda (l) (string-equal (string-trim *org-blanks* l) ":END:")) rest)))
          (drawer '()))
-    (if (and rest (string-equal (string-trim *org-blanks* (first rest)) ":PROPERTIES:"))
-        (let ((end (position-if (lambda (l) (string-equal (string-trim *org-blanks* l) ":END:")) rest)))
-          (setf drawer (subseq rest 0 (if end (1+ end) (length rest)))
-                rest (if end (subseq rest (1+ end)) '())))
+    (if end
+        (setf drawer (subseq rest 0 (1+ end))
+              rest (subseq rest (1+ end)))
         (setf drawer (list ":PROPERTIES:" ":END:")))
     (let* ((key (format nil ":~a:" property))
            (line (format nil "~10a ~a" key value))
@@ -363,13 +363,26 @@ LINE-END, its line's end, at the latest."
   (or (position-if-not #'space-or-tab-char-p text :start (min line-end (+ begin level)) :end line-end)
       line-end))
 
+(defun org-verbatim-lines (lines)
+  "For each of LINES, lines of Org, whether it is inside a block whose contents
+are not prose (*ORG-LAID-OUT-BLOCKS*), a source or example block, as a list
+in their order. A headline ends such a block, as it does in Org."
+  (let ((verbatim nil))
+    (mapcar (lambda (line)
+              (prog1 verbatim
+                (setf verbatim (and (not (cl-ppcre:scan *org-headline-line-scanner* line))
+                                    (org-verbatim-after line verbatim)))))
+            lines)))
+
 (defun org-boxes-cleared (lines)
   "LINES, an entry's, with every list item's checkbox cleared ([X] and [-]
 made [ ]) and the counts on the lines of items with checkboxes made nought
-\([0/3], [0%]), and whether a checkbox was cleared, as two values."
+\([0/3], [0%]), and whether a checkbox was cleared, as two values. The lines
+of source and example blocks are left as they are (ORG-VERBATIM-LINES)."
   (let ((changed nil))
-    (values (mapcar (lambda (line)
-                      (multiple-value-bind (start end starts) (cl-ppcre:scan *org-checkbox-line-scanner* line)
+    (values (mapcar (lambda (line verbatim)
+                      (multiple-value-bind (start end starts)
+                          (and (not verbatim) (cl-ppcre:scan *org-checkbox-line-scanner* line))
                         (declare (ignore end))
                         (if (null start)
                             line
@@ -377,7 +390,7 @@ made [ ]) and the counts on the lines of items with checkboxes made nought
                               (unless (char= (char line (1+ box)) #\Space) (setf changed t))
                               (org-cookies-nought
                                (concatenate 'string (subseq line 0 box) "[ ]" (subseq line (+ box 3))))))))
-                    lines)
+                    lines (org-verbatim-lines lines))
             changed)))
 
 (defun org-cookies-nought (text)
@@ -394,9 +407,11 @@ made [ ]) and the counts on the lines of items with checkboxes made nought
 (defun org-boxes-ticked (lines)
   "How many of the checkboxes of LINES, an entry's, that are least indented
 \(those its headline's counts count) are ticked, and how many there are, as
-two values."
+two values. The lines of source and example blocks are not read."
   (let ((boxes (loop for line in lines
-                     for (start nil starts) = (multiple-value-list (cl-ppcre:scan *org-checkbox-line-scanner* line))
+                     for verbatim in (org-verbatim-lines lines)
+                     for (start nil starts) = (multiple-value-list
+                                               (and (not verbatim) (cl-ppcre:scan *org-checkbox-line-scanner* line)))
                      when start
                        collect (cons (org-leading-blanks line 0) (char= (char line (1+ (aref starts 0))) #\X)))))
     (let ((least (loop for box in boxes minimize (car box))))
@@ -429,7 +444,7 @@ sub-tasks were opened, as a second value."
                      out))
               ((and after-opened (cl-ppcre:scan "^[ \\t]*CLOSED: \\[[^]\\n]*\\]" line))
                (setf after-opened nil)
-               (let ((rest (cl-ppcre:regex-replace "CLOSED: \\[[^]\\n]*\\][ \\t]*" line "")))
+               (let ((rest (org-planning-closed line nil)))
                  (unless (string= (string-trim *org-blanks* rest) "") (push rest out))))
               (t (setf after-opened nil)
                  (push (if (cl-ppcre:scan *org-headline-line-scanner* line) (org-cookies-nought line) line) out)))))
@@ -594,8 +609,7 @@ next date instead, unless REPEAT is NIL."
       (return-from org-put-todo (org-repeat-entry parse headline position old new now)))
     ;; the planning line under the headline: CLOSED: added or taken away
     (multiple-value-bind (keyword-at old-end) (org-keyword-span text headline old)
-      (let* ((position (if (>= position old-end) (+ position (- (length inserted) (- old-end keyword-at))) position))
-             (next-line (min (length text) (1+ line-end)))
+      (let* ((next-line (min (length text) (1+ line-end)))
              (planning (and (< next-line (length text))
                             (org-planning-line-p text :start next-line :end (string-line-end text next-line))))
              (planning-end (and planning (string-line-end text next-line)))
@@ -603,13 +617,8 @@ next date instead, unless REPEAT is NIL."
              (new-planning
               (cond ((and now-done (not was-done) (not *org-log-done*)) nil)
                     ((and now-done (not was-done))
-                     (if planning
-                         (cl-ppcre:regex-replace "^([ \\t]*)" planning-text
-                                                 (format nil "\\1CLOSED: ~a " (org-timestamp-text now)))
-                         :new))
-                    ((and was-done (not now-done) planning)
-                     (string-right-trim " " (cl-ppcre:regex-replace "CLOSED:[ \\t]*\\[[^]]*\\][ \\t]*"
-                                                                    planning-text "")))
+                     (if planning (org-planning-closed planning-text (org-timestamp-text now)) :new))
+                    ((and was-done (not now-done) planning) (org-planning-closed planning-text nil))
                     (t nil))))
         (let* ((headline-text (concatenate 'string (subseq text begin keyword-at) inserted
                                            (subseq text old-end line-end)))
@@ -625,8 +634,29 @@ next date instead, unless REPEAT is NIL."
                        (setf region-end (min (length text) (1+ planning-end)))
                        (format nil "~a~%" headline-text))
                       (t (format nil "~a~%~a" headline-text new-planning)))))
-          (org-replace-chars parse begin region-end replacement :point position)
+          (org-replace-chars parse begin region-end replacement
+                             :point (cond ((<= position line-end)
+                                           ;; on the headline's line: moved by the keyword's change of length
+                                           (if (>= position old-end)
+                                               (+ position (- (length inserted) (- old-end keyword-at)))
+                                               position))
+                                          ;; after what is replaced: moved by its change of length
+                                          ((>= position region-end)
+                                           (+ position (- (length replacement) (- region-end begin))))
+                                          ;; in the planning line changed: kept within it
+                                          (t (min position (+ begin (length replacement))))))
           (message "~:[No keyword~;~:*~a~]" new))))))
+
+(defun org-planning-closed (line stamp)
+  "LINE, a planning line, with its CLOSED: taken out, and with STAMP, an
+inactive timestamp's text, given, CLOSED: STAMP put first: one CLOSED: on the
+line at most. Trailing blanks left out."
+  (let ((without (string-right-trim *org-blanks* (cl-ppcre:regex-replace-all "CLOSED:[ \\t]*\\[[^]\\n]*\\][ \\t]*"
+                                                                             line ""))))
+    (if stamp
+        (string-right-trim *org-blanks* (cl-ppcre:regex-replace "^([ \\t]*)" without
+                                                                (format nil "\\1CLOSED: ~a " stamp)))
+        without)))
 
 (define-command org-todo ()
   "Change the TODO keyword of the headline point is in to the next of the
@@ -672,8 +702,8 @@ what is open. True when it handled the line."
   (when (and *org-return-cycles-todo* (typep (buffer-major-mode buffer) 'org-mode)
              (cl-ppcre:scan *org-headline-line-scanner* (buffer-line-head buffer (tuatara.buffer:buffer-point buffer))))
     (let* ((parse (org-parse-now buffer))
-           (text (and parse (org-parse-text parse)))
-           (headline (and parse (org-headline-on-line (org-parse-tree parse) text (org-parse-point parse))))
+           (text (org-parse-text parse))
+           (headline (org-headline-on-line (org-parse-tree parse) text (org-parse-point parse)))
            (keyword (and headline (org-property headline :todo-keyword))))
       (when keyword
         (let* ((sequence (org-keyword-sequence (org-parse-todo-keywords parse)))
@@ -821,15 +851,15 @@ listed on TO's day, and a task done there done for the time it was."
     (multiple-value-bind (cancelled moved) (org-entry-notes headline text)
       (let* ((from (let ((at (or occurrence (org-open-occurrence headline text now task))))
                      (and at (org-moved-target moved at))))
-             (to (and from (cons (car to) (or (cdr to) (cdr from))))))
+             (target (and from (cons (car to) (or (cdr to) (cdr from))))))
         (cond ((null from) (message "No time of it is left to move"))
               ((org-cancelled-p cancelled (car from) (cdr from))
                (message "~a is cancelled already" (org-occurrence-words from)))
-              ((equal from to) (message "~a is where it is already" (org-occurrence-words from)))
-              (t (org-log-note parse headline position (org-occurrence-note :moved from to now))
+              ((equal from target) (message "~a is where it is already" (org-occurrence-words from)))
+              (t (org-log-note parse headline position (org-occurrence-note :moved from target now))
                  (message "Moved ~a to ~a; the rest of it goes on"
                           (org-occurrence-words from)
-                          (org-occurrence-words to))))))))
+                          (org-occurrence-words target))))))))
 
 (defun org-occurrence-choice (verb)
   "For the headline point is under, whose date repeats, ask as VERB (Cancel,
@@ -854,13 +884,20 @@ does not repeat."
 
 (defun org-move-asked ()
   "Ask for the day to move one time of the repeating entry point is under to,
-its time too if it changes (READ-ORG-DATE), and move it (ORG-MOVE-OCCURRENCE)."
-  (let ((ts (read-org-date "Move this time to: ")))
-    (if (org-ts-p ts)
-        (with-org-structure (parse buffer tree text position)
-          (org-move-occurrence parse (org-current-headline tree position) position *org-agenda-occurrence*
-                               (cons (org-ts-day-number ts) (org-ts-time-of-day ts))))
-        (org-no-date))))
+its time too if it changes (READ-ORG-DATE), and move it (ORG-MOVE-OCCURRENCE).
+Refused when the headline is gone once the date is given."
+  (with-org-structure (parse buffer tree text position)
+    (let ((headline (org-current-headline tree position)))
+      (if (null headline)
+          (message "Not in a subtree")
+          (multiple-value-bind (ts parse headline position)
+              (org-ask-about-headline parse headline (lambda () (read-org-date "Move this time to: "))
+                                      "The headline is no longer there: nothing moved"
+                                      :skip (lambda (ts) (not (org-ts-p ts))))
+            (if (org-ts-p ts)
+                (org-move-occurrence parse headline position *org-agenda-occurrence*
+                                     (cons (org-ts-day-number ts) (org-ts-time-of-day ts)))
+                (org-no-date)))))))
 
 (defun org-ask-about-headline (parse headline ask refusal &key skip find)
   "Ask by calling ASK (see ORG-ASK-KEEPING-PLACES) about HEADLINE of PARSE, then

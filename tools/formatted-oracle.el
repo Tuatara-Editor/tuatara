@@ -17,8 +17,10 @@
 
 (let ((elpa (pop command-line-args-left)))
   (dolist (package '("denote" "denote-org" "denote-sequence"))
-    (add-to-list 'load-path (car (last (seq-filter #'file-directory-p
-                                                  (file-expand-wildcards (expand-file-name (concat package "-[0-9]*") elpa))))))))
+    (add-to-list 'load-path
+                 (car (last (seq-filter #'file-directory-p
+                                        (file-expand-wildcards
+                                         (expand-file-name (concat package "-[0-9]*") elpa))))))))
 
 (require 'denote)
 (require 'denote-org)

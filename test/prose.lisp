@@ -58,3 +58,26 @@ buffer in MODE holding TEXT, asked by PROSE-P and by PROSE-TEST, as two values."
   ;; every part of a document that is not prose is named by the pattern, the last one too
   (dolist (name '("code" "fence" "metadata" "html_block"))
     (true (cl-ppcre:scan (format nil "^(?:~a)$" tuatara.defaults::*laid-out-node-names*) name) "~a" name)))
+
+(define-test (prose org-unclosed-prose-block-is-prose)
+  ;; a quote block not closed before the next headline is prose, as it is at the end of the text
+  (flet ((ranges (text) (tuatara.defaults::org-laid-out-ranges (tuatara.defaults::org-parse text) text)))
+    (is equalp #() (ranges (format nil "#+begin_quote~%words~%* Next~%")))
+    (is equalp #() (ranges (format nil "#+begin_quote~%words~%")))
+    (is equalp (vector (cons 0 20)) (ranges (format nil "#+begin_src sh~%echo~%* Next~%")))))
+
+(define-test (prose org-laid-out-ranges-asked-by-halves)
+  ;; whether a place is laid out is found by halves among the ranges, nested ones made one
+  (let ((ranges (vector (cons 0 10) (cons 20 30) (cons 40 50))))
+    (true (tuatara.defaults::within-ranges-p ranges 5))
+    (false (tuatara.defaults::within-ranges-p ranges 10))
+    (false (tuatara.defaults::within-ranges-p ranges 15))
+    (true (tuatara.defaults::within-ranges-p ranges 49))
+    (false (tuatara.defaults::within-ranges-p ranges 60))
+    (false (tuatara.defaults::within-ranges-p #() 0)))
+  (let* ((text (with-output-to-string (s) (dotimes (i 20000) (format s "[[a~d]] ~~c~d~~ " i i))))
+         (ranges (tuatara.defaults::org-laid-out-ranges (tuatara.defaults::org-parse text) text))
+         (start (get-internal-real-time)))
+    (true (simple-vector-p ranges))
+    (dotimes (i 20000) (tuatara.defaults::within-ranges-p ranges (- (length text) 2)))
+    (true (< (- (get-internal-real-time) start) (* 1/2 internal-time-units-per-second)))))

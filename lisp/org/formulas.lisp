@@ -68,6 +68,19 @@ number too large to work out.")
 it is within *ORG-CALC-LARGEST*; else an error for the field (#ERROR)."
   (if (> (abs n) *org-calc-largest*) (org-calc-error) n))
 
+(defun org-calc-bounded-number (text)
+  "The whole number TEXT, a sign perhaps and digits, as ORG-CALC-BOUNDED
+takes it; an error for the field (#ERROR) when it is larger, its digits past
+the bound not read."
+  (org-calc-bounded (or (whole-number text :most-digits 9) (org-calc-error))))
+
+(defun org-reference-number (designator kind)
+  "The whole number DESIGNATOR, the part of a reference after @ or $, a sign
+perhaps and digits; refused, naming KIND (Row or Column), when it has more
+digits than any table has rows or columns."
+  (or (whole-number designator :most-digits 9)
+      (org-formula-fail "~a descriptor ~a leads outside the table" kind designator)))
+
 (defun org-calc-number-p (x)
   "True when X is a number of the formulas: an integer or a decimal number."
   (or (integerp x) (org-calc-float-p x)))
@@ -83,7 +96,7 @@ it is within *ORG-CALC-LARGEST*; else an error for the field (#ERROR)."
         (let* ((sign (if (string= (aref groups 0) "-") -1 1))
                (whole (if (plusp (length (aref groups 1))) (parse-integer (aref groups 1)) 0))
                (fraction (or (aref groups 2) ""))
-               (exponent (if (aref groups 3) (org-calc-bounded (parse-integer (aref groups 3))) 0))
+               (exponent (if (aref groups 3) (org-calc-bounded-number (aref groups 3)) 0))
                (value (* sign (+ whole (if (plusp (length fraction))
                                            (/ (parse-integer fraction) (expt 10 (length fraction)))
                                            0))
@@ -277,7 +290,7 @@ strings beginning @ or $), names, operators and brackets."
     (loop while (< i n)
           do (let ((c (char text i)))
                (cond
-                 ((member c '(#\Space #\Tab)) (incf i))
+                 ((space-or-tab-char-p c) (incf i))
                  ((or (digit-char-p c) (and (char= c #\.) (< (1+ i) n) (digit-char-p (char text (1+ i)))))
                   (multiple-value-bind (s e) (cl-ppcre:scan "^[0-9]*(?:\\.[0-9]*)?(?:[eE][-+]?[0-9]+)?" text :start i)
                     (declare (ignore s))
@@ -402,7 +415,10 @@ rules left out.")
   (columns nil :documentation "How many columns the table of ORG-FORMULA-CONTEXT has.")
   (row nil :documentation "The row of the field being worked out, from 0, in the grid of ORG-FORMULA-CONTEXT.")
   (column nil :documentation "The column of the field being worked out, from 0, in the grid of ORG-FORMULA-CONTEXT.")
-  (flags nil :documentation "The flags of ORG-FORMULA-CONTEXT, a list of :N and :E."))
+  (flags nil :documentation "The flags of ORG-FORMULA-CONTEXT, a list of :N and :E.")
+  (readings (make-hash-table :test 'eq)
+            :documentation "Each field's text of the grid of ORG-FORMULA-CONTEXT read so far, the very string, to its
+text trimmed and the number it is or NIL (ORG-FIELD-READING)."))
 
 (defun org-reference-row (context designator &key (as :start))
   "The data row (a place in the context's GRID) DESIGNATOR, the part of a
@@ -417,6 +433,7 @@ after it, or AS :END the row before it."
              row))
       (cond
         ((null designator) current)
+        ((zerop count) (org-formula-fail "The table has no rows for ~a" designator))
         ((every (lambda (c) (char= c #\<)) designator) (check (1- (length designator))))
         ((every (lambda (c) (char= c #\>)) designator) (check (- count (length designator))))
         ((cl-ppcre:scan "^[-+]?I+$" designator)
@@ -434,8 +451,8 @@ after it, or AS :END the row before it."
              (check (if (eq as :end) (1- next) next)))))
         ((not (cl-ppcre:scan "^[-+]?[0-9]+$" designator))
          (org-formula-fail "Row descriptor ~a is no row formulas know here" designator))
-        ((find (char designator 0) "-+") (check (+ current (parse-integer designator))))
-        (t (let ((n (parse-integer designator)))
+        ((find (char designator 0) "-+") (check (+ current (org-reference-number designator "Row"))))
+        (t (let ((n (org-reference-number designator "Row")))
              (check (if (zerop n) current (1- n)))))))))
 
 (defun org-reference-column (context designator)
@@ -451,8 +468,8 @@ after it, or AS :END the row before it."
             ((every (lambda (c) (char= c #\>)) designator) (check (- columns (length designator))))
             ((not (cl-ppcre:scan "^[-+]?[0-9]+$" designator))
              (org-formula-fail "Column descriptor $~a is no column formulas know here" designator))
-            ((find (char designator 0) "-+") (check (+ current (parse-integer designator))))
-            (t (let ((n (parse-integer designator))) (check (if (zerop n) current (1- n)))))))))
+            ((find (char designator 0) "-+") (check (+ current (org-reference-number designator "Column"))))
+            (t (let ((n (org-reference-number designator "Column"))) (check (if (zerop n) current (1- n)))))))))
 
 (defun org-reference-parts (reference)
   "The row and column designators of REFERENCE (@3$2, @-1, $<), each NIL when absent."
@@ -464,15 +481,28 @@ after it, or AS :END the row before it."
   "The text of the field at data row ROW and COLUMN of CONTEXT's table."
   (svref (svref (org-context-grid context) row) column))
 
+(defun org-field-reading (context text)
+  "TEXT, the text of a field of CONTEXT's grid, without its blanks, and the
+number it is or NIL, as two values: read once for each field's text, so that
+a range a column formula takes for every row costs a look-up a field."
+  (let ((kept (gethash text (org-context-readings context))))
+    (if kept
+        (values (car kept) (cdr kept))
+        (let* ((trimmed (string-trim '(#\Space #\Tab) text))
+               (number (and (plusp (length trimmed)) (org-calc-read-number trimmed))))
+          (setf (gethash text (org-context-readings context)) (cons trimmed number))
+          (values trimmed number)))))
+
 (defun org-field-value (context text &key in-range)
   "The value of a field holding TEXT: its number; an empty one 0 (in a range
 left out, unless the flags have E); text not a number as it is (0 with N)."
-  (let ((flags (org-context-flags context)) (trimmed (string-trim '(#\Space #\Tab) text)))
-    (cond ((string= trimmed "")
-           (if (and in-range (not (member :e flags))) :empty 0))
-          ((org-calc-read-number trimmed))
-          ((member :n flags) 0)
-          (t trimmed))))
+  (multiple-value-bind (trimmed number) (org-field-reading context text)
+    (let ((flags (org-context-flags context)))
+      (cond ((string= trimmed "")
+             (if (and in-range (not (member :e flags))) :empty 0))
+            (number)
+            ((member :n flags) 0)
+            (t trimmed)))))
 
 (defun org-reference-value (context reference)
   "The value of REFERENCE (@R$C, @R, $C) where CONTEXT is."
@@ -508,8 +538,11 @@ left out, unless the flags have E); text not a number as it is (0 with N)."
                         (:not (if (org-calc-true-p (value (second tree))) 0 1))
                         (:name (org-formula-fail "~a is no reference or function formulas know here" (second tree)))
                         (:call (if (string-equal (second tree) "if")
-                                   (destructuring-bind (test then &optional (else 0)) (third tree)
-                                     (if (org-calc-true-p (value test)) (value then) (value else)))
+                                   (progn
+                                     (unless (<= 2 (length (third tree)) 3)
+                                       (org-formula-fail "if takes a test, a value, and perhaps a value otherwise"))
+                                     (destructuring-bind (test then &optional (else 0)) (third tree)
+                                       (if (org-calc-true-p (value test)) (value then) (value else))))
                                    (org-calc-function (second tree) (mapcar #'value (third tree)))))
                         (:op (let ((op (second tree)))
                                (case op
@@ -532,13 +565,15 @@ left out, unless the flags have E); text not a number as it is (0 with N)."
 
 (defun org-printf (control value)
   "VALUE formatted by CONTROL, a format as a table formula writes it, for a
-number: %.2f, %d, %5.1f%%, %e, %g, %s."
+number: %.2f, %d, %5.1f%%, %e, %g, %s; the flags - (to the left), + (a sign
+always), a space (a space for no sign) and 0 (zeros after the sign to the
+width) as C's printf has them."
   (let ((number (and (org-calc-number-p value) (org-calc-value value))))
     (cl-ppcre:regex-replace-all
      "%([-+ 0#]*)([0-9]*)(?:\\.([0-9]+))?([dfeEgGs%])" control
      (lambda (match flags width precision conversion)
        (declare (ignore match))
-       (let* ((precision (and (plusp (length precision)) (org-calc-bounded (parse-integer precision))))
+       (let* ((precision (and (plusp (length precision)) (org-calc-bounded-number precision)))
               (text (cond
                       ((string= conversion "%") "%")
                       ((or (null number) (string= conversion "s")) (org-calc-text value))
@@ -552,12 +587,22 @@ number: %.2f, %d, %5.1f%%, %e, %g, %s."
                       ((member conversion '("e" "E") :test #'string=)
                        (let ((text (format nil "~,v,2,,,,'eE" (or precision 6) (org-calc-double number))))
                          (if (string= conversion "E") (string-upcase text) text)))
-                      (t (org-format-calc-float (rational number) (max 1 (or precision 6)))))))
+                      (t (org-format-calc-float (rational number) (max 1 (or precision 6))))))
+              (numeric (and number (not (member conversion '("%" "s") :test #'string=))))
+              (text (if (and numeric (plusp (length text)) (char/= (char text 0) #\-))
+                        (cond ((find #\+ flags) (concatenate 'string "+" text))
+                              ((find #\Space flags) (concatenate 'string " " text))
+                              (t text))
+                        text)))
          (if (plusp (length width))
-             (let ((width (org-calc-bounded (parse-integer width))))
-               (if (find #\- flags)
-                   (format nil "~va" width text)
-                   (format nil "~v@a" width text)))
+             (let ((width (org-calc-bounded-number width)))
+               (cond ((find #\- flags) (format nil "~va" width text))
+                     ((and numeric (find #\0 flags))
+                      (let ((sign (if (and (plusp (length text)) (find (char text 0) "+- ")) 1 0)))
+                        (concatenate 'string (subseq text 0 sign)
+                                     (make-string (max 0 (- width (length text))) :initial-element #\0)
+                                     (subseq text sign))))
+                     (t (format nil "~v@a" width text))))
              text)))
      :simple-calls t)))
 
@@ -573,8 +618,9 @@ ORG-CALC-TEXT takes it), :DIGITS (;p20), :PRINTF (%.2f...), :UNSUPPORTED."
           do (let ((c (char text i)))
                (multiple-value-bind (s e) (cl-ppcre:scan "^[0-9]+" text :start (1+ i))
                  (declare (ignore s))
-                 (let ((n (and e (parse-integer text :start (1+ i) :end e))))
-                   (case c
+                 (let ((n (and e (whole-number text :start (1+ i) :end e :most-digits 9))))
+                   (case (if (and e (not n)) :too-large c)
+                     (:too-large (setf unsupported (format nil "The number after ;~a is too large" c) i (1- e)))
                      (#\N (push :n flags))
                      (#\E (push :e flags))
                      (#\p (when n (setf digits n)))
@@ -637,8 +683,8 @@ as texts; none when it has no such line."
   (multiple-value-bind (match groups) (cl-ppcre:scan-to-strings "^(?:@([0-9]+))?(?:\\$?([0-9]+))?" text)
     (declare (ignore match))
     (format nil "~:[~;@~:*~5,'0d~]~:[~;$~:*~5,'0d~]~a"
-            (and (aref groups 0) (parse-integer (aref groups 0)))
-            (and (aref groups 1) (parse-integer (aref groups 1)))
+            (and (aref groups 0) (whole-number (aref groups 0) :most-digits 9))
+            (and (aref groups 1) (whole-number (aref groups 1) :most-digits 9))
             (if (or (aref groups 0) (aref groups 1)) "" (concatenate 'string "~" text)))))
 
 (defun org-context-for (model)
@@ -931,8 +977,8 @@ with small examples. The lines are filled to *HELP-COLUMN*."
                          is run."
                          :example "| 2 | 3 |   |
 | 4 | 5 |   |
-#+TBLFM: $3=$1+$2
-#+TBLFM: @3$3=vsum(@1$3..@2$3) :: $4=$1*10;%.1f")
+|   |   |   |
+#+TBLFM: $3=$1+$2 :: @3$3=vsum(@1$3..@2$3);%.1f")
      (write-help-section s "What a formula fills"
                          :rows '("$3=..." "the third column, in every row (columns count from 1)"
                                  "$<=..., $>=..." "the first and the last column"

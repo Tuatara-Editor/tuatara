@@ -228,6 +228,10 @@ Word documents are, and in rimu's preview.")
               (true (tuatara.buffer:buffer-local buffer :read-only))
               (true (tuatara.command::buffer-mode-named-p buffer 'tuatara.defaults::org-mode))
               (true (search text (tuatara.buffer:buffer-string buffer)))
+              ;; the file it shows told as every view's, kept so by the session
+              (is string= (tuatara.io:native path) (tuatara.defaults::shown-file buffer))
+              (is equal (list :file (tuatara.buffer:buffer-point buffer) (tuatara.io:native path))
+                  (tuatara.defaults::session-entry buffer))
               (tuatara.buffer:kill-buffer buffer))))))))
 
 (defun office-pages-made-p (path)

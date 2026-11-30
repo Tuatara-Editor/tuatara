@@ -52,7 +52,7 @@ fits an i9-13900KF. On another machine, set `TUATARA_REFERENCE_CPUS` and
 
 - Every editor runs in its terminal mode in the same 120 by 40
   pseudo-terminal, driven by the same harness, on the same files.
-- Every editor runs in a systemd user scope whose memory is capped at 16 GB,
+- Every editor runs in a systemd user scope whose memory is capped at 16 GiB,
   pinned by `taskset` to the same processors. The harness itself runs on
   other processors.
 - Each editor gets an empty home of its own, made afresh for every run, so
@@ -103,17 +103,16 @@ dog" into it. Then it goes back to the file, saves it and undoes the
 replacement. The harness types each step's keys one every 150 ms, as a
 person types.
 
-The report gives each editor's typing while the replacement runs, each key
-timed until it shows, with any freezes, and the time to switch to the new
-buffer and back. It gives the time until the
-replacement is finished, from its last key until the file's lines show cat
-and the editor has stopped using the processor and the disk. It gives the
-time to save, after which the whole file is read to check that no fox is
-left, and the time to undo, until the lines show fox again.
+The report gives each editor's typing while the replacement runs, each key timed
+until it shows, with any freezes, and the time to switch to the new buffer and
+back. It gives the time until the replacement is finished, from its last key
+until the file's lines show cat and the editor has stopped using the processor
+and the disk. It gives the time to save, after which the whole file is read to
+check that no fox is left, and the time to undo, until the lines show fox again.
 
 The terminal is 192 by 54, the size a full-screen terminal has on a screen
 of 1920 by 1080. Each editor runs once, and each step is given an hour. An
-editor still busy after that, or one that runs out of its 16 GB, is
+editor still busy after that, or one that runs out of its 16 GiB, is
 reported so. The report gives the memory charged against the cap, and the
 resident memory, which also counts the pages of a file an editor maps from
 disk. The copy needs about 11 GiB of free disk. The report goes to

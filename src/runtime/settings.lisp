@@ -162,7 +162,7 @@ that a setting may be checked each time it is given a value."
                  :no))
       ((:file :directory) (yes-if (or (stringp value) (pathnamep value))))
       (:function (yes-if (or (functionp value) (and value (symbolp value)))))
-      (:member (yes-if (member value (rest description) :test #'equalp)))
+      (:member (yes-if (member value (rest description) :test #'equal)))
       (:integer (yes-if (and (integerp value)
                              (or (atom description) (in-range (second description) (third description))))))
       (:number (yes-if (and (realp value)
@@ -194,12 +194,12 @@ that a setting may be checked each time it is given a value."
 1024 times the one before it, K being 1024 octets.")
 
 (defun octets-in-words (words)
-  "The whole number of octets WORDS, a string, gives: a number, perhaps with
-a fraction, then perhaps a unit of *SIZE-UNITS*, with or without B or iB
-after it, any letter in either case and spaces around: \"20G\", \"1.5 GB\",
-\"512MiB\", \"300\". Units count in 1024s, whichever is written: 1 GB is
-1073741824 octets. A fraction of an octet left is rounded to the nearest. NIL
-when WORDS is not such a size."
+  "The whole number of octets WORDS, a string, gives. WORDS is a number,
+perhaps with a fraction, then perhaps a unit of *SIZE-UNITS*, with or without
+B or iB after it, any letter in either case, spaces allowed around; for
+example \"20G\", \"1.5 GB\", \"512MiB\" or \"300\". Units count in 1024s,
+whichever is written, so 1 GB is 1073741824 octets. A fraction of an octet
+left is rounded to the nearest. NIL when WORDS is not such a size."
   (multiple-value-bind (match groups)
       (cl-ppcre:scan-to-strings "^\\s*([0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)\\s*(?:([KMGTPEkmgtpe])(?:[iI]?[bB])?|[bB])?\\s*$"
                                 words)
@@ -223,12 +223,12 @@ point among them (\"1.5\", \".25\", \"20\"), writes."
 it stands for: milliseconds, seconds, minutes, hours and days.")
 
 (defun seconds-in-words (words)
-  "The seconds WORDS, a string, gives, as an exact rational number: a number,
-perhaps with a fraction, then perhaps a unit of *TIME-UNITS*, in either case,
-spaces allowed around: \"500ms\", \"90s\", \"1.5h\", \"30 m\", \"14d\"; or
-several such, each with its unit, added up: \"1h30m\", \"1h 3m 10s\". A second
-value is true when WORDS has a unit. NIL when WORDS is not such a time.
-O(length of WORDS)."
+  "The seconds WORDS, a string, gives, as an exact rational number. WORDS is a
+number, perhaps with a fraction, then perhaps a unit of *TIME-UNITS*, in
+either case, spaces allowed around, as in \"500ms\", \"90s\", \"1.5h\", \"30 m\"
+or \"14d\"; or several such, each with its unit, added up, as in \"1h30m\" or
+\"1h 3m 10s\". A second value is true when WORDS has a unit. NIL when WORDS is
+not such a time. O(length of WORDS)."
   (let ((words (string-trim '(#\Space #\Tab #\Newline #\Return #\Page) words)))
     (multiple-value-bind (match groups)
         (cl-ppcre:scan-to-strings "^([0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?>\\s*)([A-Za-z]*)$" words)

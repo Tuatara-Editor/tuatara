@@ -388,6 +388,11 @@ whatever this is.
 \((MODE-NAME . MAP) . KEYMAP), MAP being :normal, :insert, :support or :leader;
 each consulted in its state before that state's keys.")
 
+(defvar *mode-layer-index* (make-hash-table :test 'eq)
+  "The keymaps of *MODE-LAYERS* by mode name, each a property list from the
+kind (:normal, :insert, :support or :leader) to a list of the keymap alone,
+for HOST-STATE-KEYMAPS to give without making anything.")
+
 (defun leader-hosts ()
   "The keymaps the leader key opens the leader's keys in, each (KEYMAP .
 LEADER): NORMAL and support states, lists and the calendar, and the modes'
@@ -447,7 +452,8 @@ leader key in the mode's NORMAL and support keys, and by \\`C-x SPC' in the
 mode's own keys."
   (or (gethash (cons name kind) *mode-layers*)
       (let ((map (make-keymap :name (format nil "~(~a~) ~(~a~)" name kind))))
-        (setf (gethash (cons name kind) *mode-layers*) map)
+        (setf (gethash (cons name kind) *mode-layers*) map
+              (getf (gethash name *mode-layer-index*) kind) (list map))
         (when (eq kind :leader)
           (dolist (state '(:normal :support))
             (define-key (mode-layer name state) (or *leader-key-in-force* *leader-key*) map))
@@ -464,8 +470,8 @@ the state whose keys are STATE-KEYMAP: a list of one keymap, or none."
                       ((eq state-keymap *tuatara-support-keymap*) :support))))
       (when kind
         (loop for name in (mode-precedence (buffer-major-mode buffer))
-              for map = (gethash (cons name kind) *mode-layers*)
-              when map return (list map))))))
+              for maps = (getf (gethash name *mode-layer-index*) kind)
+              when maps return maps)))))
 
 (defun copy-normal-keys (keys keymap)
   "Bind each of KEYS, keys as written, in KEYMAP to the command NORMAL state

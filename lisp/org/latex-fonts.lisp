@@ -43,10 +43,10 @@ article).
     (:mono "JetBrains Mono" "Cascadia Code" "Noto Sans Mono" "Source Code Pro" "Liberation Mono" "DejaVu Sans Mono"))
   "The fonts tried for each part of a document, in order, when none is set.")
 
-(defparameter *latex-assumed-characters* '((#x20 . #x7e) (#xa0 . #x24f) (#x2000 . #x206f))
+(defparameter *latex-assumed-characters* #((#x20 . #x7e) (#xa0 . #x24f) (#x2000 . #x206f))
   "The characters taken to be in a document's fonts when fontconfig cannot
 say (the fonts LaTeX has by standard, which fontconfig may not list): Latin
-and its punctuation, as ranges of code points.")
+and its punctuation, as a vector of ranges of code points in order.")
 
 (defvar *fontconfig-answers* (make-hash-table :test 'equal)
   "What fontconfig has printed, by its program and arguments, while the fonts
@@ -137,14 +137,16 @@ them."
                        (and charsets (list (charset-ranges (subseq line (1+ file-end))))))))
 
 (defun charset-ranges (text)
-  "TEXT, a charset as fontconfig writes it (20-7e a0-17f), as a list of
-\(FIRST . LAST) code points; what is not a range of hexadecimal numbers
-passed over."
-  (loop for range in (uiop:split-string text :separator '(#\Space #\Newline))
-        for dash = (position #\- range)
-        for first = (whole-number range :end dash :radix 16)
-        for last = (if dash (whole-number range :start (1+ dash) :radix 16) first)
-        when (and first last) collect (cons first last)))
+  "TEXT, a charset as fontconfig writes it (20-7e a0-17f), as a vector of
+\(FIRST . LAST) code points in order; what is not a range of hexadecimal
+numbers passed over."
+  (coerce (sort (loop for range in (uiop:split-string text :separator '(#\Space #\Newline))
+                      for dash = (position #\- range)
+                      for first = (whole-number range :end dash :radix 16 :most-digits 8)
+                      for last = (if dash (whole-number range :start (1+ dash) :radix 16 :most-digits 8) first)
+                      when (and first last) collect (cons first last))
+                #'< :key #'car)
+          'simple-vector))
 
 (defun installed-font-families (&key every-kind)
   "The families of the fonts installed that the LaTeX programs can use (not
@@ -163,20 +165,24 @@ fontconfig finds it by, or NIL when fontconfig is not here."
           (setf (gethash (car font) table) (car font))))))
 
 (defun font-characters (family)
-  "The characters FAMILY has, as fontconfig says, a list of (FIRST . LAST) code
-points; NIL when it does not know the family."
+  "The characters FAMILY has, as fontconfig says, a vector of (FIRST . LAST)
+code points in order (CHARSET-RANGES); NIL when it does not know the family."
   (let ((output (fontconfig-match family "%{family}|%{familylang}|%{charset}")))
     (when output
       (let* ((bar (position #\| output))
              (languages-end (and bar (position #\| output :start (1+ bar))))
              (matched (and languages-end (own-family (subseq output 0 bar) (subseq output (1+ bar) languages-end)))))
-        ;; fontconfig answers with another font when it has not this one
-        (when (and matched (search (string-downcase family) (string-downcase matched)))
-          (charset-ranges (subseq output (1+ languages-end))))))))
+        ;; fontconfig answers with another font when it has not this one: Noto Sans Mono for Noto Sans
+        (when (and matched (member family (uiop:split-string (subseq output 0 bar) :separator '(#\,))
+                                   :test (lambda (asked name) (string-equal asked (string-trim " " name)))))
+          (let ((ranges (charset-ranges (subseq output (1+ languages-end)))))
+            (and (plusp (length ranges)) ranges)))))))
 
 (defun characters-have-p (ranges code)
-  "True when the character with CODE is in RANGES, as FONT-CHARACTERS gives them."
-  (some (lambda (r) (<= (car r) code (cdr r))) ranges))
+  "True when the character with CODE is in RANGES, a vector of ranges in order
+as FONT-CHARACTERS gives them, found by halves."
+  (let ((i (tuatara.runtime:bisect (mid 0 (length ranges)) (< (cdr (svref ranges mid)) code))))
+    (and (< i (length ranges)) (<= (car (svref ranges i)) code))))
 
 (defun fallback-fonts ()
   "The fonts installed that the LaTeX programs can set a character in, not

@@ -65,7 +65,7 @@ line or the next item. Any other lines run on into one paragraph."
              (push line lines)))
       (dolist (line (uiop:split-string doc :separator '(#\Newline)))
         (let ((item (list-item-head line)))
-          (cond ((every (lambda (c) (member c '(#\Space #\Tab))) line)
+          (cond ((tuatara.text:blank-text-p line)
                  (flush) (push (list :blank) parts))
                 (item (flush)
                       (setf head (subseq line 0 item) indent item)

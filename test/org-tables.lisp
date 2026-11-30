@@ -465,3 +465,54 @@ echo commented
         (true (search "t.org came from outside" (tuatara.defaults::code-files-origin-words org))))
       (let ((tuatara-user:*untrusted-directories* '()))
         (false (tuatara.defaults::code-files-origin-words org))))))
+
+(define-test (org table-long-field-almost-a-number-quick)
+  ;; a field of many digits ending in a letter is told not a number at once: no run of digits tried split each way
+  (let ((field (concatenate 'string (make-string 20000 :initial-element #\7) "z"))
+        (start (get-internal-real-time)))
+    (false (tuatara.defaults::org-table-number-p field))
+    (true (< (- (get-internal-real-time) start) (* 1/2 internal-time-units-per-second))))
+  (true (tuatara.defaults::org-table-number-p "-1.5e3"))
+  (true (tuatara.defaults::org-table-number-p "+.5"))
+  (true (tuatara.defaults::org-table-number-p "12:30"))
+  (false (tuatara.defaults::org-table-number-p "-.")))
+
+(define-modal-test (org table-formulas-follow-columns-and-rows)
+  ;; moving, putting in or deleting a column or row renumbers the #+TBLFM: references as Org 9.7 does
+  (flet ((tblfm (moves keys text)
+           (let ((after (session-text (nth-value 1 (run-keys (format nil "M-x o r g - m o d e RET ~a~a" moves keys)
+                                                             :text text :width 80 :height 12)))))
+             (subseq after (search "#+TBLFM:" after)))))
+    (let ((columns (format nil "| 1 | 2 | 3 |~%| 4 | 5 | 9 |~%#+TBLFM: $3=$1+$2::@2$1=$>+$-1~%")))
+      ;; a column put in before the first: every absolute column on one; $> and $-1 as they were
+      (is string= (format nil "#+TBLFM: $4=$2+$3::@2$2=$>+$-1~%") (tblfm "l l " "M-L" columns))
+      ;; the second column deleted: the references to it invalid, those after it back one
+      (is string= (format nil "#+TBLFM: $2=$1+$INVALID::@2$1=$>+$-1~%") (tblfm "C-u 6 l " "M-H" columns))
+      ;; the first column moved right: the first and the second swapped
+      (is string= (format nil "#+TBLFM: $3=$2+$1::@2$2=$>+$-1~%") (tblfm "l l " "M-l" columns))
+      ;; a column deleted takes the formulas filling it along
+      (is string= (format nil "#+TBLFM: $2=$1*2~%")
+          (tblfm "C-u 1 0 l " "M-H" (format nil "| 1 | 2 | 3 |~%#+TBLFM: $3=$1+$2::$2=$1*2~%"))))
+    (let ((rows (format nil "| a |~%| b |~%| c |~%#+TBLFM: @3$1=@1$1~%")))
+      ;; the first row moved down: rows one and two swapped
+      (is string= (format nil "#+TBLFM: @3$1=@2$1~%") (tblfm "l l " "M-j" rows))
+      ;; a row put in above the second: the rows from the second on one
+      (is string= (format nil "#+TBLFM: @4$1=@1$1~%") (tblfm "j l l " "M-S-<down>" rows))
+      ;; the first row deleted: references to it invalid, those after it back one
+      (is string= (format nil "#+TBLFM: @2$1=@INVALID$1~%") (tblfm "l l " "M-S-<up>" rows)))))
+
+(define-test (org tangle-through-a-link-to-a-sibling-said-outside)
+  ;; a code file a link leads into a sibling directory whose name begins as the Org file's directory's is outside it
+  (with-test-directory (dir)
+    (let* ((notes (namestring (merge-pathnames "notes/" dir)))
+           (org-file (concatenate 'string notes "a.org")))
+      (ensure-directories-exist (merge-pathnames "notes-other/" dir))
+      (ensure-directories-exist notes)
+      (sb-posix:symlink "../notes-other" (concatenate 'string notes "link"))
+      (let ((file (first (mapcar #'tuatara.defaults::check-code-file
+                                 (tuatara.defaults::org-code-files
+                                  (tuatara.defaults::org-parse
+                                   (format nil "#+begin_src sh :tangle link/y.sh~%echo hi~%#+end_src~%"))
+                                  org-file)))))
+        (true (tuatara.defaults::code-file-real file))
+        (false (tuatara.defaults::code-file-inside-p file notes))))))

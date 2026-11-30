@@ -131,7 +131,7 @@ that failed in the health report (\\[check-health])." :fg :red :bold t)
 a directory on this computer." :fg :green :bold t)
 (define-face :rimu-directory-remote "The directory's name on the first line of a rimu list of
 a directory on another machine (/ssh:HOST:/directory/), in the colour of
-warnings." :inherit :warning)
+warnings, or orange where the theme has one." :inherit :warning)
 (define-face :rimu-perm-write "The permission to write (w) of the group and of
 others, among the details of an entry in a rimu list." :fg :bright-black)
 (define-face :rimu-set-id "The set-user, set-group and sticky letters (s, S, t,
@@ -139,7 +139,12 @@ T) among the permissions of an entry in a rimu list." :fg :red :bold t)
 
 ;;; Editing
 
-(define-face :region "The active region (selection)." :reverse t)
+(define-face :region "The active region (selection), and what the real cursor selects
+among a split's cursors." :reverse t)
+(define-face :region-secondary "What the cursors of a split other than the real one select
+\(\\<normal>\\[split-selection], \\[add-cursor-below]): in a softer shade of
+the region's colour where the theme gives one, else with a line under it."
+  :underline t)
 (define-face :banked-line "Lines banked with NORMAL state's \\<normal>\\[bank-lines],
 set aside for \\[copy-selection-or-char], \\[delete-selection-or-char] or \\[yank-over-selection] to take together."
   :fg :white :bg :blue :extend t)
@@ -151,9 +156,6 @@ selected, or the selected one while the minibuffer or a question in the echo
 area waits for typing, the cursor standing there. A box round the character
 in a window of its own, a line under it in a terminal."
   :underline :box)
-(define-face :split-place "The places a split holds: the matches of
-\\<normal>\\[split-selection], what the cursors select."
-  :fg :black :bg :magenta)
 (define-face :split-cursor "The cursors of a split other than the real one, in NORMAL state." :reverse t)
 (define-face :split-cursor-insert "The cursors of a split other than the real one, in INSERT state."
   :fg :white :bg :red)
@@ -358,6 +360,13 @@ their work is not going on: faint, barely seen. Unless set, its colour is
 worked out from the mode line's as the theme in force has it, its ground moved
 a sixth of the way towards its text; dim where the mode line's colours are not
 known." :dim t)
+(define-face :mode-line-state "The mode line's signs of state after P, U, S and D: L while a
+language server serves the buffer (*language-server-indicator*), T while its
+tree-sitter grammar parses it (*syntax-tree-indicator*); in the mode line's own
+colours.")
+(define-face :mode-line-state-failed "The mode line's L or T once the language server that served
+the buffer died, or its grammar went wrong on its text: in the theme's error
+colour, so that a failure never looks like none." :inherit :error)
 (define-face :mode-line-recording "Rec in the mode line while keys are recorded (\\[start-recording-keys]),
 and how many plays are done while recorded keys play over and over (\\[play-recorded-keys]);
 as the signs of work, in the theme's warning colour." :inherit :mode-line-sign)
@@ -550,7 +559,7 @@ window paints where nothing else gives a colour."
   (:mode-line-alarm :reverse nil :bold t :underline t)
   (:region :reverse t) (:banked-line :reverse t :dim t) (:completion-selected :reverse t)
   (:minibuffer-deletion-mark :underline t :bold t)
-  (:split-place :underline t) (:split-cursor :reverse t) (:split-cursor-insert :reverse t :underline t)
+  (:region-secondary :underline t) (:split-cursor :reverse t) (:split-cursor-insert :reverse t :underline t)
   (:cursor :reverse t)
   (:search-current :reverse t :bold t) (:search-other :underline t :bold nil) (:search-outside-scope :dim t)
   (:paren-match :bold t :underline t) (:paren-mismatch :reverse t)
@@ -614,8 +623,9 @@ steel-blue mode line. From the Ao theme by the same author."
    (mode-line-ground twilight-blue) (mode-line-text winter-sky) (mode-line-inactive-ground pitch-black)
    (mode-line-directory crystal-blue) (completion-ground twilight-blue)
    (selection light-purple) (selection-text ao-white) (selection-secondary deep-purple)
+   (selection-other-ground selection-secondary)
    (search-ground lemon-zest) (search-text deep-abyss) (search-other-ground twilight-blue) (highlight-text winter-sky)
-   (match-ground "#2a1740") (error-ground rustic-red) (split-ground "#4a3a6a")
+   (match-ground "#2a1740") (error-ground rustic-red)
    (cursor blaze-orange) (paren-ground pitch-black)
    (line-number-current blaze-orange) (line-number-current-ground pitch-black)
    (yellow-subtle "#3a2a12") (blue-subtle "#12253a") (teal-subtle "#10302b"))
@@ -651,16 +661,16 @@ steel-blue mode line. From the Ao theme by the same author."
   (:list-date :fg blue) (:list-size :fg blue-cooler) (:list-note :fg text-dim) (:list-name :bold t :fg blue-warmer)
   (:list-label :fg text) (:list-good :fg added :bold t) (:list-bad :fg removed :bold t) (:font-list-line :fg blue)
   (:rimu-symlink :fg blue) (:rimu-broken-symlink :fg red) (:rimu-special :fg magenta) (:rimu-perm-write :fg text-dim)
-  (:rimu-directory-local :fg green :bold t)
+  (:rimu-directory-local :fg green :bold t) (:rimu-directory-remote :inherit nil :fg orange :bold t)
   (:rimu-set-id :bold t :fg red)
   (:region :reverse nil :fg selection-text :bg selection)
+  (:region-secondary :underline nil :bg selection-other-ground)
   (:current-line :bg current-line) (:symbol-highlight :bg active-ground)
   (:diagnostic-error-ground :fg nil :bg error-ground) (:diagnostic-warning-ground :fg nil :bg yellow-subtle)
   (:diagnostic-info-ground :fg nil :bg blue-subtle) (:diagnostic-hint-ground :dim nil :bg ground-dim)
   (:wrap-indicator :fg comment)
   (:display-fill-column :bg active-ground)
   (:banked-line :fg selection-text :bg selection-secondary)
-  (:split-place :fg nil :bg split-ground)
   (:split-cursor :reverse nil :fg mode-line-text :bg mode-line-ground)
   (:split-cursor-insert :fg nil :bg error-ground)
   (:search-current :reverse nil :bold nil :fg search-text :bg search-ground)
@@ -757,7 +767,7 @@ steel-blue mode line. From the Ao theme by the same author."
    (dreamy-blue "#0a66c2") (crystal-blue "#0a4fa8") (ruby-glow "#c5210f") (walnut-brown "#906c48")
    (slate-purple "#7d2ae8") (light-purple "#7529c7") (deep-purple "#4c0f8d") (slate-gray "#6a7282")
    (blaze-orange-pure "#ff9000") (twilight-blue "#2c5484") (winter-sky "#f3f4f6") (pitch-black "#000000")
-   (selection-purple "#7533bd")
+   (selection-purple "#7533bd") (violet-wash-dim "#ede2fc")
    ;; text and its grounds
    (ground docs-white) (ground-dim docs-smoke-30) (active-ground docs-smoke-90) (current-line docs-smoke-blue)
    (text docs-jet-70) (text-dim docs-gray-70) (text-alt docs-jet-30) (comment slate-gray) (divider docs-gray-30)
@@ -772,8 +782,9 @@ steel-blue mode line. From the Ao theme by the same author."
    (mode-line-ground twilight-blue) (mode-line-text winter-sky) (mode-line-inactive-ground pitch-black)
    (mode-line-directory "#99c7ff") (completion-ground blue-subtle)
    (selection selection-purple) (selection-text docs-white) (selection-secondary deep-purple)
+   (selection-other-ground violet-wash-dim)
    (search-ground "#ffd666") (search-text docs-jet-70) (search-other-ground "#cfe0f7") (highlight-text docs-jet-70)
-   (match-ground "#f3e8fd") (error-ground "#f8cfcb") (split-ground "#ded0ff")
+   (match-ground "#f3e8fd") (error-ground "#f8cfcb")
    (cursor blaze-orange-pure) (paren-ground docs-white)
    (line-number-current "#8a4e00") (line-number-current-ground docs-smoke-70)
    (yellow-subtle "#fdf3e0") (blue-subtle "#e7f0fb") (teal-subtle "#e2f4f0")))
@@ -790,7 +801,8 @@ DARK-ROLE is left out.")
   '(("screen" ground ground-dim) ("screen-fg" text text) ("screen-soft" text-dim text-dim))
   "Each (NAME LIGHT DARK): the variable a web page's stylesheet names NAME, for a
 picture of the screen, and the role giving it in a light page and in a dark
-page, both taken from the dark Ao theme: a picture of the screen is dark in either.")
+page. Both are taken from the dark Ao theme, so that a picture of the screen
+is dark in either.")
 
 (defun web-page-colours (style)
   "The colours of a web page made from an Org document, in STYLE, :LIGHT or

@@ -139,11 +139,11 @@ when the reach did."
 
 (defun paren-ranges (buffer point)
   "The ranges (START END FACE) that show the bracket at POINT of BUFFER and
-its partner (see *SHOW-MATCHING-BRACKET*): the bracket before POINT when it closes,
-else the one after it when it opens; NIL when neither is a bracket, when it is
-in a string or comment, or when its partner cannot be found near enough. Where
-BUFFER's language has a grammar the tree says where the partner is
-(TREE-BRACKET-PARTNER); else, and where the tree has an error around the
+its partner (see *SHOW-MATCHING-BRACKET*): the bracket before POINT when it
+closes, else the one after it when it opens; NIL when neither is a bracket,
+when it is in a string or comment, or when its partner cannot be found near
+enough. Where BUFFER's language has a grammar the tree says where the partner
+is (TREE-BRACKET-PARTNER); else, and where the tree has an error around the
 bracket, the brackets are counted within *SHOW-PAREN-REACH* octets."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (size (tuatara.text:rope-octet-length rope))
@@ -175,15 +175,23 @@ and whether it is of AT's kind, or :TEXT or :NONE, as the syntax tree says
           (values partner same)))))
 
 (defvar *paren-shown* nil
-  "What PAREN-HIGHLIGHTS found last, kept until point or the text changes: the
-buffer, its version, point and the ranges, as a list. One variable, so that
-redisplay while an evaluation runs writes no table the evaluation may write.")
+  "What PAREN-HIGHLIGHTS found last, kept until point, the text or its syntax
+tree changes: the buffer, its version, point, the ranges and the tree they
+were found with (NIL for none), as a list. One variable, so that redisplay
+while an evaluation runs writes no table the evaluation may write.")
+
+(defun buffer-tree-now (buffer)
+  "The syntax tree BUFFER has now, without waiting for a parse under way;
+NIL when there is none yet."
+  (let ((syntax (tuatara.syntax:buffer-syntax buffer)))
+    (and syntax (tuatara.syntax:syntax-tree syntax))))
 
 (defun paren-highlights (editor window rows)
   "Highlight function: in the selected window, the bracket at point and its
-partner (PAREN-RANGES), while *SHOW-MATCHING-BRACKET* is on; not in the hex view or
-a special-mode buffer (lists, help). What was found is kept (*PAREN-SHOWN*)
-until point or the text changes."
+partner (PAREN-RANGES), while *SHOW-MATCHING-BRACKET* is on; not in the hex
+view or a special-mode buffer (lists, help). What was found is kept
+\(*PAREN-SHOWN*) until point or the text changes, or a parse brings a syntax
+tree in, which may tell a bracket in a string from one that counts."
   (declare (ignore rows))
   (let ((buffer (tuatara.display:window-buffer window)))
     (when (and *show-matching-bracket*
@@ -192,11 +200,13 @@ until point or the text changes."
                (not (typep (buffer-major-mode buffer) 'special-mode)))
       (let ((version (tuatara.buffer:buffer-version buffer))
             (point (tuatara.buffer:buffer-point buffer))
+            (tree (buffer-tree-now buffer))
             (kept *paren-shown*))
-        (if (and kept (eq (first kept) buffer) (eq (second kept) version) (= (third kept) point))
+        (if (and kept (eq (first kept) buffer) (eq (second kept) version) (= (third kept) point)
+                 (eq (fifth kept) tree))
             (fourth kept)
             (let ((ranges (paren-ranges buffer point)))
-              (setf *paren-shown* (list buffer version point ranges))
+              (setf *paren-shown* (list buffer version point ranges tree))
               ranges))))))
 
 (define-command show-matching-bracket-mode ()
@@ -218,26 +228,35 @@ sight (\"Matches (defun foo ()\"), or that it has none.
 (defun open-bracket-line-text (buffer position)
   "What shows the opening bracket at POSITION of BUFFER: its line up to it
 when text comes before it there, else its line from it when text comes after
-it, else the line before with text, \"...\" and the bracket, else the bracket
-alone."
-  (let* ((line (tuatara.buffer:buffer-line-start buffer position))
+it, else the line with text before it, \"...\" and the bracket, else the
+bracket alone. At most a few hundred octets of a line are read either side of
+the bracket, \"...\" where it is cut, and at most a few lines back: a long line
+is never read whole on the key that typed its partner."
+  (let* ((rope (tuatara.buffer:buffer-text buffer))
+         (reach 256)
+         (line (tuatara.buffer:buffer-line-start buffer position))
          (end (tuatara.buffer:buffer-line-end buffer position))
-         (next (tuatara.buffer:buffer-forward-char buffer position)))
-    (cond ((not (blank-text-p (tuatara.buffer:buffer-string buffer :start line :end position)))
-           (tuatara.buffer:buffer-string buffer :start line :end next))
-          ((not (blank-text-p (tuatara.buffer:buffer-string buffer :start next :end end)))
-           (tuatara.buffer:buffer-string buffer :start position :end end))
-          (t
-           (let ((before (loop for l = line then (tuatara.buffer:buffer-line-start buffer (1- l))
-                               while (plusp l)
-                               do (let* ((prev (tuatara.buffer:buffer-line-start buffer (1- l)))
-                                         (text (tuatara.buffer:buffer-string
-                                                buffer :start prev :end (tuatara.buffer:buffer-line-end buffer prev))))
-                                    (unless (blank-text-p (string-right-trim '(#\Return) text))
-                                      (return (string-right-trim '(#\Space #\Tab #\Return) text)))))))
-             (if before
-                 (concatenate 'string before "..." (tuatara.buffer:buffer-string buffer :start position :end next))
-                 (tuatara.buffer:buffer-string buffer :start position :end next)))))))
+         (next (tuatara.buffer:buffer-forward-char buffer position))
+         (from (if (<= (- position line) reach) line (tuatara.text:rope-char-start rope (- position reach))))
+         (to (if (<= (- end next) reach) end (tuatara.text:rope-char-start rope (+ next reach))))
+         (bracket (tuatara.buffer:buffer-string buffer :start position :end next)))
+    (flet ((cut (text start-cut end-cut)
+             (concatenate 'string (if start-cut "..." "") text (if end-cut "..." ""))))
+      (let ((before (tuatara.buffer:buffer-string buffer :start from :end position)))
+        (if (not (blank-text-p before))
+            (cut (concatenate 'string before bracket) (> from line) nil)
+            (let ((after (tuatara.buffer:buffer-string buffer :start next :end to)))
+              (if (not (blank-text-p after))
+                  (cut (concatenate 'string bracket after) nil (< to end))
+                  (let ((above (loop for lines from 1 to 8
+                                     for l = line then prev
+                                     for prev = (and (plusp l) (tuatara.buffer:buffer-line-start buffer (1- l)))
+                                     while prev
+                                     do (let ((text (string-right-trim '(#\Space #\Tab #\Return)
+                                                                       (tuatara.buffer:buffer-line-head
+                                                                        buffer prev reach))))
+                                          (unless (blank-text-p text) (return text))))))
+                    (if above (concatenate 'string above "..." bracket) bracket)))))))))
 
 (defun blink-matching-open (buffer char)
   "After CHAR was typed into BUFFER: when it is a closing bracket that counts,
@@ -261,5 +280,5 @@ has none or one of another kind."
 (defun install-show-paren ()
   "Show the bracket that pairs with the one at point (*SHOW-MATCHING-BRACKET*),
 and say what a closing bracket typed pairs with (*SAY-MATCHING-BRACKET*)."
-  (pushnew 'paren-highlights *highlight-functions*)
+  (add-highlight-function 'paren-highlights :marks)
   (pushnew 'blink-matching-open *post-self-insert-functions*))

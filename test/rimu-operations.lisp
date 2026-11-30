@@ -164,7 +164,7 @@ that follow: typed ahead, they would find the list as it was."
                                             (tuatara.io:native (here many (format nil "f~d.txt" i))) #\>)))
                                        (asked-then (format nil "C C-a C-k ~a C-j" (rimu-typed there)) "n RET"))
                                  :width 200)))
-             (true (tuatara.frontend.fake:fake-frame-showing f "f0.txt is there already: replace"))
+             (true (tuatara.frontend.fake:fake-frame-showing f "Replace f0.txt?"))
              (true (tuatara.frontend.fake:fake-frame-showing f "Copied 299 files to"))
              (true (> looked 300))
              (is = 0 on-editor))
@@ -343,12 +343,13 @@ that follow: typed ahead, they would find the list as it was."
                                                 (rimu-typed (namestring (here dir "there/"))))
                                         "n RET")
                             :width 300)))
-        (true (tuatara.frontend.fake:fake-frame-showing f "b.txt is there already")))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Replace b.txt?")))
       ;; again: asked whether to replace; no leaves them; a directory there is not merged
       (let ((f (ops-session dir (asked-then (format nil "g f b . t x t RET m g f s u b RET m C C-a C-k ~a C-j"
                                                     (rimu-typed there))
                                             "n RET"))))
-        (true (tuatara.frontend.fake:fake-frame-showing f "b.txt is there already: replace, the old to the trash?"))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Replace b.txt?"))
+        (true (tuatara.frontend.fake:fake-frame-showing f "It is there already; the old one goes to the trash."))
         (true (tuatara.frontend.fake:fake-frame-showing f "sub (a directory is there)")))
       (alexandria:write-string-into-file "old beta" (here there "b.txt") :if-exists :supersede)
       (let ((f (ops-session dir (asked-then (format nil "g f b . t x t RET C C-a C-k ~a C-j" (rimu-typed there))
@@ -556,6 +557,45 @@ that follow: typed ahead, they would find the list as it was."
         (tuatara.buffer:kill-buffer buffer))
       (true (probe-file (here dir "notes.txt"))))))
 
+(define-test (rimu-operations formatted-rename-leaves-a-file-visited-safely)
+  ;; a file another buffer visits safely keeps its name, as M-x rename-visited-file leaves it
+  (with-test-directory (dir)
+    (alexandria:write-string-into-file (format nil "#+title: old~%~%body~%") (here dir "note.org"))
+    (let* ((path (tuatara.io:native (here dir "note.org")))
+           (buffer (tuatara.io:visit-file path :safe t)))
+      (unwind-protect
+           (progn (fail (tuatara.defaults::rename-file-formatted path "My notes" '("work")))
+                  (true (probe-file (here dir "note.org")))
+                  (true (search "#+title: old" (alexandria:read-file-into-string (here dir "note.org")))))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rimu-operations formatted-renames-read-the-directory-once)
+  ;; many files renamed at once read their directory once for the identifiers taken; given up midway, the
+  ;; lists are told of those renamed
+  (with-test-directory (dir)
+    (let ((paths (loop for name in '("a.txt" "b.txt" "c.txt")
+                       collect (tuatara.io:native (put-file (namestring (here dir name)) name))))
+          (listings 0) (told '()) (this-thread sb-thread:*current-thread*))
+      (sb-int:encapsulate 'tuatara.io:directory-entries 'counted
+                          (lambda (function &rest arguments)
+                            (when (eq sb-thread:*current-thread* this-thread) (incf listings))
+                            (apply function arguments)))
+      (unwind-protect (tuatara.defaults::rename-paths-formatted paths (lambda (path) (declare (ignore path))
+                                                                         (values "same" nil)))
+        (sb-int:unencapsulate 'tuatara.io:directory-entries 'counted))
+      (is = 1 listings)
+      (is = 3 (count-if (lambda (name) (search "--same" name)) (mapcar #'file-namestring (uiop:directory-files dir))))
+      (let ((more (loop for name in '("d.txt" "e.txt")
+                        collect (tuatara.io:native (put-file (namestring (here dir name)) name)))))
+        (sb-int:encapsulate 'tuatara.defaults::paths-changed 'noted
+                            (lambda (function paths) (setf told paths) (funcall function paths)))
+        (unwind-protect
+             (catch 'given-up
+               (tuatara.defaults::rename-paths-formatted
+                more (lambda (path) (if (search "e.txt" path) (throw 'given-up nil) (values "later" nil)))))
+          (sb-int:unencapsulate 'tuatara.defaults::paths-changed 'noted))
+        (true told)))))
+
 (define-test (rimu-operations copies-whole-or-said)
   (with-operations-tree (dir)
     ;; a directory into itself through a symbolic link to it: left alone, never copied on and on
@@ -686,6 +726,16 @@ that follow: typed ahead, they would find the list as it was."
                    (ignore-errors (tuatara.io:delete-tree there))))))
         (sb-int:unencapsulate 'tuatara.io::%readdir 'failing)))))
 
+(define-test (rimu-operations copied-directory-keeps-attributes)
+  ;; a directory copied keeps its extended attributes, as a file copied does
+  (with-operations-tree (dir)
+    (let ((from (namestring (ensure-directories-exist (here dir "from/"))))
+          (to (namestring (here dir "to"))))
+      (put-file (here dir "from/file") "x")
+      (when (tuatara.io::set-path-xattr (string-right-trim "/" from) "user.tuatara-test" "d")
+        (tuatara.io:copy-path-tree (string-right-trim "/" from) to)
+        (true (tuatara.io::path-xattr-p to "user.tuatara-test"))))))
+
 (define-test (rimu-operations copy-time-refused-said)
   ;; a copy whose modification time the file system refuses to set fails, as a refused mode does
   (with-operations-tree (dir)
@@ -729,6 +779,24 @@ that follow: typed ahead, they would find the list as it was."
         (false (tuatara.io:drive-trash-sound-p shared top))
         (sb-posix:chmod (format nil "~a.Trash" top) #o1777)
         (true (tuatara.io:drive-trash-sound-p shared top)))))
+  ;; a .Trash-UID put on a drive as a link: nothing is made where it leads, and it is not used (your
+  ;; own trash put on another file system, /dev/shm, so that the file's drive is another)
+  (when (probe-file "/dev/shm/")
+    (with-operations-tree (dir)
+      (let* ((top (namestring (ensure-directories-exist (here dir "stick/"))))
+             (file (namestring (put-file (here dir "stick/x.txt") "x")))
+             (elsewhere (namestring (ensure-directories-exist (here dir "home/Documents/"))))
+             (own (format nil "/dev/shm/tuatara-test-trash-~d/" (random 1000000))))
+        (sb-posix:symlink (string-right-trim "/" elsewhere) (format nil "~a.Trash-~d" top (sb-posix:getuid)))
+        (unwind-protect
+             (with-functions-replaced ((tuatara.io::home-trash (lambda () own))
+                                       (tuatara.io::mount-top (lambda (directory) (declare (ignore directory)) top)))
+               (fail (tuatara.io::trash-for file))
+               (false (probe-file (concatenate 'string elsewhere "files/")))
+               (false (probe-file (concatenate 'string elsewhere "info/"))))
+          (uiop:delete-directory-tree (pathname own)
+                                      :validate (lambda (p) (search "tuatara-test-trash-" (namestring p)))
+                                      :if-does-not-exist :ignore)))))
   ;; where a drive's thing was: within the drive, its . and .. taken as written
   (true (tuatara.io:path-within-p "/run/media/u/USB/a/b" "/run/media/u/USB/"))
   (false (tuatara.io:path-within-p "/run/media/u/USB/../../../home/u/.bashrc" "/run/media/u/USB/"))
@@ -817,13 +885,13 @@ it did."
                         (setf start (get-internal-real-time))
                         (sleep 0.3)                      ; the watch in place
                         (funcall change)
-                        (tuatara.frontend.fake:fake-queue-action f #'check))
+                        (tuatara.frontend.fake:fake-queue-event f #'check))
                        ((and list (search shown (tuatara.buffer:buffer-string list)))
                         (setf seen t))
                        ((< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second))
                         (sleep 0.05)
-                        (tuatara.frontend.fake:fake-queue-action f #'check))))))
-      (tuatara.frontend.fake:fake-queue-action f #'check))
+                        (tuatara.frontend.fake:fake-queue-event f #'check))))))
+      (tuatara.frontend.fake:fake-queue-event f #'check))
     (let ((editor (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)))
       (values f editor seen))))
 
@@ -888,7 +956,8 @@ it did."
       (let ((f (ops-session dir (asked-then (format nil "g f b . t x t RET Y C-a C-k ~a C-j" (rimu-typed there))
                                             "n RET")
                             :width 300)))
-        (true (tuatara.frontend.fake:fake-frame-showing f "b.txt is there already: replace, the old to the trash?"))))))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Replace b.txt?"))
+        (true (tuatara.frontend.fake:fake-frame-showing f "It is there already; the old one goes to the trash."))))))
 
 (define-test (rimu-operations archives-made-and-extracted)
   (with-operations-tree (dir)
@@ -1951,7 +2020,7 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
   (with-operations-tree (dir)
     ;; a: an empty file made there, the list on it
     (multiple-value-bind (f editor) (ops-session dir "a f r e s h . t x t RET" :width 300)
-      (true (tuatara.frontend.fake:fake-frame-showing f "Touch in"))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Touch:"))
       (true (tuatara.frontend.fake:fake-frame-showing f "Made"))
       (is = 0 (length (alexandria:read-file-into-string (here dir "fresh.txt"))))
       (let ((list (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
@@ -1975,11 +2044,11 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
       ;; RET alone touches the entry on the line, or those marked
       (let ((path (age "a.txt")))
         (let ((f (ops-session dir "g f a . t x t RET a RET" :width 300)))
-          (true (tuatara.frontend.fake:fake-frame-showing f "(RET: a.txt)")))
+          (true (tuatara.frontend.fake:fake-frame-showing f "RET alone touches a.txt.")))
         (true (> (modified path) 1000000000)))
       (let ((one (age "a.txt")) (two (age "b.txt")))
         (let ((f (ops-session dir "g f a . t x t RET m g f b . t x t RET m a RET" :width 300)))
-          (true (tuatara.frontend.fake:fake-frame-showing f "(RET: 2 files)"))
+          (true (tuatara.frontend.fake:fake-frame-showing f "RET alone touches 2 files."))
           (true (tuatara.frontend.fake:fake-frame-showing f "Touched 2 entries")))
         (true (> (modified one) 1000000000))
         (true (> (modified two) 1000000000))))
@@ -2388,7 +2457,7 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
   ;; the prompt of the touch command shows, beside it, how many marked files the filter hides
   (with-operations-tree (dir)
     (let ((f (ops-session dir "g f a . t x t RET m m C-x / s b RET a" :width 200)))
-      (true (tuatara.frontend.fake:fake-frame-showing f "Touch in"))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Touch:"))
       (true (tuatara.frontend.fake:fake-frame-showing f "1 of them is hidden by the filter.")))))
 
 (define-test (rimu-operations filters-and-directories)

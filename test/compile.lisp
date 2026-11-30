@@ -218,6 +218,25 @@ force; *compile* killed afterwards."
     (true (search "look only" (cdr (second choices))))
     (true (search "not now" (cdr (third choices))))))
 
+(define-test (compiling long-line-kept-as-far-as-read)
+  ;; of a line going on into the next piece, only as much is kept as is read for a place
+  (let ((scan (tuatara.compile::make-output-scan nil 0))
+        (piece (tuatara.text:string-octets (make-string 3000 :initial-element #\a))))
+    (tuatara.compile::scan-output scan piece)
+    (is = tuatara.compile::*compile-line-read* (fill-pointer (tuatara.compile::output-scan-line scan)))))
+
+(define-test (compiling nothing-run-from-another-machine)
+  ;; from a buffer standing in a directory on another machine, nothing is asked and nothing runs
+  (let ((place (tuatara.buffer:make-buffer "*there*")))
+    (setf (tuatara.buffer:buffer-local place :directory) "/ssh:box:/srv/")
+    (unwind-protect
+         (let ((f (auto-save-session (list (format nil "C-x b ~a RET" (typed-keys "*there*"))
+                                           "M-x c o m p i l e RET" (said "Not run:"))
+                                     :width 200)))
+           (true (tuatara.frontend.fake:fake-frame-showing f "a compile runs on this machine, not on box"))
+           (false (compile-running-p)))
+      (tuatara.buffer:kill-buffer place))))
+
 (define-test (compiling run-only-when-trusted)
   ;; a project not trusted: asked first, the question saying all a yes allows, answered by one key; with n nothing runs
   (with-compile-session (dir (format nil "touch ran~%") :trusted nil)

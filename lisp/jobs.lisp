@@ -5,11 +5,11 @@
 ;;;; a replacement or a count, a sort or a filter, a sum, a count of words, a
 ;;;; split's search, a change at a large rectangle or at cursors past their
 ;;;; limit, dynamic blocks made, a save, a list's files copied, an agenda
-;;;; worked out, a calendar's days marked. Here the editor takes them in as they end, lights
-;;;; P in the mode line while the buffer has its own, stops one with C-x J
-;;;; (stop-job), asks once about all of them before a buffer is killed or the
-;;;; editor left, asks before an edit spoils the work of one running over the
-;;;; text edited, and lists them with C-x j (jobs-manager).
+;;;; worked out, a calendar's days marked. Here the editor takes them in as
+;;;; they end, lights P in the mode line while the buffer has its own, stops
+;;;; one with C-x J (stop-job), asks once about all of them before a buffer is
+;;;; killed or the editor left, asks before an edit spoils the work of one
+;;;; running over the text edited, and lists them with C-x j (jobs-manager).
 ;;;;
 ;;;; A buffer runs one job of most kinds at a time. Another asked for meanwhile
 ;;;; waits its turn instead of being refused, first in first out, and starts
@@ -158,11 +158,6 @@ change made meanwhile, for a job that waits its turn."
 typed meanwhile is answered first, the work going on behind it: work quicker
 than this is done before the key, as if it had taken no time.")
 
-(defgeneric job-kind (job)
-  (:documentation "The kind of work JOB does, as jobs that have ended are taken in
-together (TAKE-IN-SOON): a type every job of that kind is of.")
-  (:method (job) (type-of job)))
-
 (defun take-in-soon (job seconds &optional words then)
   "Wait up to SECONDS for JOB, just started, to end, or, after
 *GIVE-WAY-AFTER*, until a key is pressed, whichever comes first. When it has
@@ -180,7 +175,7 @@ work."
           do (sb-thread:join-thread (tuatara.runtime:job-thread job) :timeout (min left 1/100) :default nil)))
   (if (tuatara.runtime:job-running-p job)
       (when words (say-in-background words then))
-      (let ((kind (job-kind job)))
+      (let ((kind (tuatara.runtime:job-kind job)))
         (tuatara.runtime:take-in-jobs (lambda (other) (typep other kind))))))
 
 (defun result-refused-p (buffer what &optional (change 0))
@@ -478,15 +473,15 @@ waited for to the end as the buffer's file is let go."
 asking. The work may be a replacement or count, a search for a split, a change
 at a rectangle or at cursors past their limit, a sort or filter, a SHA-256
 sum, a count of words, dynamic blocks made, a save, a list's copying, moving
-or deleting, an agenda worked out, a calendar's days marked. The buffer stays as it is, and a
-file being saved as it was (a file written in place is finished first, since
-stopping half-way would spoil it). The jobs waiting their turn behind it then
-start, one after another; \\[jobs-manager] lists them, and drops those not
-wanted. Changing the text a sort, a filter or dynamic blocks being made work
-on asks first whether to stop them, since the change would spoil their work. A
-job already asked to stop, and ending, is not asked about again. A buffer
-that is the output of its own work (*compile*) has that work stopped first
-\(its buffer-local :STOPPED-FIRST, a job type)."
+or deleting, an agenda worked out, a calendar's days marked. The buffer stays
+as it is, and a file being saved as it was (a file written in place is
+finished first, since stopping half-way would spoil it). The jobs waiting
+their turn behind it then start, one after another; \\[jobs-manager] lists
+them, and drops those not wanted. Changing the text a sort, a filter or
+dynamic blocks being made work on asks first whether to stop them, since the
+change would spoil their work. A job already asked to stop, and ending, is not
+asked about again. A buffer that is the output of its own work (*compile*) has
+that work stopped first (its buffer-local :STOPPED-FIRST, a job type)."
   (let* ((running (remove-if (lambda (job) (car (tuatara.runtime:job-cancel job)))
                              (jobs-of (current-buffer) :running t)))
          (first-type (tuatara.buffer:buffer-local (current-buffer) :stopped-first))
@@ -642,6 +637,13 @@ window and go there, the list staying in its own."
           (other (pop-to-buffer buffer :other t))
           (t (show-buffer buffer)))))
 
+(defun jobs-ended-words (waiting running)
+  "What is said after WAITING jobs were dropped and RUNNING ones stopped:
+\"Dropped 1 waiting job; stopping 2 jobs\", each part left out for none."
+  (format nil "~@(~{~a~^; ~}~)"
+          (remove nil (list (and (plusp waiting) (format nil "dropped ~d waiting job~:p" waiting))
+                            (and (plusp running) (format nil "stopping ~d job~:p" running))))))
+
 (defmethod delete-entries ((mode jobs-mode) list jobs mark)
   "Drop JOBS waiting their turn and stop those running, after asking: a job
 dropped never runs, one stopped leaves the text as it was. The jobs waiting
@@ -658,8 +660,7 @@ after one stopped move up."
       (mapc #'drop-queued-job waiting)
       (mapc #'tuatara.runtime:job-stop running)
       (unmark-list list)
-      (message "~@[Dropped ~d waiting job~:p~]~:[~;; ~]~@[stopping ~d~]"
-               (and waiting (length waiting)) (and waiting running) (and running (length running))))))
+      (message "~a" (jobs-ended-words (length waiting) (length running))))))
 
 (defun install-jobs ()
   "Have the jobs in the background be taken in as they end. Have the jobs

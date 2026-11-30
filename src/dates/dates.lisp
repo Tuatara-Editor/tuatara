@@ -759,11 +759,6 @@ when it gives none; NIL when it names no date."
     (multiple-value-bind (after day nanos zone) (date-time-at text 0 end :iso)
       (cond (after
              (values (- (+ (* 86400 day) (floor nanos 1000000000)) (* 60 (or zone 0))) zone))
-            ;; a date running into more digits, or into a time that is not one, is none
-            ((let ((at (nth-value 3 (written-date-at text 0 end :iso))))
-               (and at (not (ascii-digit text at end)) (not (char-at-p text at end "Tt"))))
-             (multiple-value-bind (year month day) (written-date-at text 0 end :iso)
-               (values (utc-universal-time year month day) nil)))
             ;; a month alone: its first day
             (t (let ((year (fixed-digits text 0 4 end))
                      (month (and (char-at-p text 4 end "-") (fixed-digits text 5 2 end))))

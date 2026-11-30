@@ -38,7 +38,8 @@ jobs:
       - name: The tag is the version
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          version=$(sed -n 's/^ *:version "\(.*\)"$/\1/p' tuatara.asd)
+          . tools/inside.sh
+          version=$(tuatara_version .)
           if [ "$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::The tag is $GITHUB_REF_NAME but tuatara.asd says $version."
             exit 1
@@ -106,10 +107,13 @@ jobs:
       - name: Draft
         env:
           GH_TOKEN: ${{ github.token }}
+          PRE_RELEASE: >-
+            is a pre-release**, for trying it and telling us what breaks: its interfaces may still change until
+            1.0.0, the first stable release.
         run: |
           version="$GITHUB_REF_NAME"
           case "$version" in
-            0.*) status="**$version is a pre-release**, for trying it and telling us what breaks: its interfaces may still change until 1.0.0, the first stable release."
+            0.*) status="**$version $PRE_RELEASE"
                  title="Tuatara $version (pre-release)"; pre=--prerelease ;;
             *)   status="Version $version."; title="Tuatara $version"; pre= ;;
           esac

@@ -28,17 +28,22 @@
 ;;;; that read the file before then see it part saved. A save that fails, or
 ;;;; is stopped, while it writes the file puts the old one back at once.
 ;;;;
-;;;; A journal is used only when it is a file of its own (one name, written by
-;;;; its owner alone, who owns the file and runs Tuatara), no save or putting
-;;;; back holds it (each holds a lock on it throughout), and it fits the file:
-;;;; the same file, born when it was, its length between the old and the new,
-;;;; last changed by the save. While a save writes, it marks its journal with the
-;;;; time every few seconds, so that a change to the file after the save was
-;;;; cut short is told from one the save made. Anything else, such as
-;;;; another program having written the file since, is said and nothing
-;;;; written, and the file is not saved while the journal is there. A journal
-;;;; held by a save going on, or a putting back, is waited for a little; the
-;;;; file is not opened meanwhile.
+;;;; A journal is used only when a save begun here made it: before step 1 the
+;;;; save notes the file, and a token no one can guess, in a file of its own in
+;;;; journals/ in the state directory, and writes the token in the journal's
+;;;; header; the note goes with the journal. A file named as a journal that has
+;;;; no such note, one put beside the file by whoever made the drive or the
+;;;; share it is on, is said and left alone. The journal must also be a file of
+;;;; its own (one name, written by its owner alone, who owns the file and runs
+;;;; Tuatara), no save or putting back holds it (each holds a lock on it
+;;;; throughout), and it fits the file: the same file, born when it was, its
+;;;; length between the old and the new, last changed by the save. While a save
+;;;; writes, it marks its journal with the time every few seconds, so that a
+;;;; change to the file after the save was cut short is told from one the save
+;;;; made. Anything else, such as another program having written the file since,
+;;;; is said and nothing written, and the file is not saved while the journal is
+;;;; there. A journal held by a save going on, or a putting back, is waited for
+;;;; a little; the file is not opened meanwhile.
 ;;;; FALLOC_FL_INSERT_RANGE and COLLAPSE_RANGE, which open or close a gap of
 ;;;; whole blocks, are not used: an edit of text is almost never a whole
 ;;;; number of blocks long and at a block boundary.
@@ -69,9 +74,11 @@ during such a save, another program that reads the file before Tuatara
 opens it again may find it half saved. Tuatara itself always gets the old
 file or the new one. The next time it opens, saves or reverts the file, it
 puts the old file back exactly from the journal, whatever this setting is
-then. It does so only when the journal is surely that save's. One the file
-has been changed after is left, said, and the file not saved until you
-remove it.
+then. It does so only when the journal is surely that save's: one begun
+here, as a note of it in journals/ in the state directory says, and not
+changed after. Any other is left, said, and the file not saved until you
+remove it. While the state directory is kept in memory for want of its drive,
+a save writes a new file instead, as the note would not outlast a power cut.
 On a file system that keeps no birth time for files (ext4 made with 128-octet
 inodes), a new file may be made under the old name and be given the old one's
 number by the system. It is told apart from the old file only by its times.
@@ -94,7 +101,7 @@ reached, in order: :JOURNAL-WRITTEN, :JOURNAL-FLUSHED, :JOURNAL-NAMED,
 written), :FILE-WRITTEN, :FILE-FLUSHED, :JOURNAL-REMOVED and
 :DIRECTORY-FLUSHED again. Tests stop a save at each, as a crash would.")
 
-(defconstant +journal-version+ 2
+(defconstant +journal-version+ 3
   "The version of the journal's header this release writes and reads.")
 
 (defconstant +journal-header-most+ (* 1024 1024)
@@ -212,14 +219,16 @@ in order and apart."
 
 ;;; The journal
 
-(defun journal-header (existing born made new-size ranges data)
+(defun journal-header (existing born made new-size ranges data token)
   "The header of the journal of a save in place of the file EXISTING
 describes, born at BORN (NIL where the file system keeps no birth time), made
 at MADE (in nanoseconds), to be NEW-SIZE long, keeping RANGES of it from
-offset DATA on, as octets."
+offset DATA on, as octets. TOKEN is the save's note of it in the state
+directory (RECORD-JOURNAL-TOKEN)."
   (tuatara.text:string-octets
-   (format nil "~a ~d~%data ~d~%file ~d ~d~%born ~d~%made ~d~%size ~d~%new ~d~%time ~d~%~:{range ~d ~d~%~}end~%"
-           *journal-heading* +journal-version+ data (stamp-dev existing) (stamp-ino existing) (or born 0) made
+   (format nil "~a ~d~%data ~d~%token ~a~%file ~d ~d~%born ~d~%made ~d~%size ~d~%new ~d~%time ~d~%~
+                ~:{range ~d ~d~%~}end~%"
+           *journal-heading* +journal-version+ data token (stamp-dev existing) (stamp-ino existing) (or born 0) made
            (stamp-size existing) new-size (stamp-mtime existing)
            (mapcar (lambda (range) (list (car range) (cdr range))) ranges))))
 
@@ -238,13 +247,24 @@ second line says how long the header is (\"data N\"), up to
                         (parse-integer data :start 5))))
       (if (and octets (< 4096 octets) (<= octets +journal-header-most+)) (head octets) start))))
 
+(defun journal-unread-why (fd path)
+  "Why the journal open as file descriptor (FD), which READ-JOURNAL-HEADER does
+not read, is left alone, in words: an older release wrote it, or this release
+cannot read it. PATH names it in messages."
+  (let ((older (nth-value 1 (read-journal-header fd path))))
+    (if (and older (< older +journal-version+))
+        "an older release of Tuatara wrote it, which can put the file back"
+        "this release cannot read it")))
+
 (defun read-journal-header (fd path)
   "What the journal open as file descriptor (FD) says, as a property list:
 :DEV, :INO, :BORN (0 for none), :SIZE and :MTIME of the file it is of, :MADE,
 when the journal was made, :NEW, the length the save gave it, :DATA, where
-its octets begin, and :RANGES, the
-stretches (START . END) of the file they are; NIL when it is not a journal
-this release reads. PATH names it in messages."
+its octets begin, :TOKEN, the save's note in the state directory, and
+:RANGES, the stretches (START . END) of the file they are; NIL when it is not
+a journal this release reads, and then as a second value the version a
+journal of another release names in its heading, if it is one. PATH names it
+in messages."
   (let* ((lines (journal-header-lines fd path))
          (fields '()) (ranges '()))
     (flet ((numbers (line words)
@@ -253,7 +273,11 @@ this release reads. PATH names it in messages."
                     (every (lambda (part) (and (plusp (length part)) (every #'digit-char-p part))) (rest parts))
                     (mapcar #'parse-integer (rest parts))))))
       (unless (equal (first lines) (format nil "~a ~d" *journal-heading* +journal-version+))
-        (return-from read-journal-header nil))
+        ;; a journal of another release: its version said
+        (return-from read-journal-header
+          (values nil (let ((prefix (format nil "~a " *journal-heading*)) (line (first lines)))
+                        (and line (uiop:string-prefix-p prefix line)
+                             (parse-integer line :start (length prefix) :junk-allowed t))))))
       (dolist (line (rest lines) nil)
         (let* ((word (subseq line 0 (or (position #\Space line) (length line))))
                (key (cdr (assoc word
@@ -261,8 +285,13 @@ this release reads. PATH names it in messages."
                                   ("time" . :mtime))
                                 :test #'string=))))
           (cond ((string= word "end")
-                 (return (and (every (lambda (key) (getf fields key)) '(:dev :born :made :size :new :mtime :data))
+                 (return (and (every (lambda (key) (getf fields key))
+                                     '(:dev :born :made :size :new :mtime :data :token))
                               (list* :ranges (nreverse ranges) fields))))
+                ((string= word "token")
+                 (let ((token (subseq line (min (length line) 6))))
+                   (unless (token-name-p token) (return nil))
+                   (setf (getf fields :token) token)))
                 ((string= word "file")
                  (let ((n (numbers line 2)))
                    (unless n (return nil))
@@ -295,15 +324,102 @@ is the account Tuatara runs as (*JOURNAL-OWNER*)."
 JOURNAL-STAMP's time, is of the file STAMP describes, born at BORN, as a save
 cut short left it. That means the same file, its length between the old and
 the new, not changed since the save began, or changed while the save went on,
-no later than a few seconds after its last mark."
+no later than a few seconds after its last mark; and a journal made at a
+time, no later than its last mark."
   (let ((old (getf header :size)) (new (getf header :new)) (changed (stamp-mtime stamp))
-        (second 1000000000))
-    (and (= (getf header :dev) (stamp-dev stamp)) (= (getf header :ino) (stamp-ino stamp))
+        (made (getf header :made)) (second 1000000000))
+    (and (plusp made)
+         ;; the system's clock for files lags the one read by a tick at most
+         (<= made (+ (stamp-mtime journal-stamp) second))
+         (= (getf header :dev) (stamp-dev stamp)) (= (getf header :ino) (stamp-ino stamp))
          (= (getf header :born) (or born 0))
          (<= (min old new) (stamp-size stamp) (max old new))
          (or (= changed (getf header :mtime))
-             (<= (- (getf header :made) (* 2 second)) changed
+             (<= (- made (* 2 second)) changed
                  (+ (stamp-mtime journal-stamp) (* (+ +journal-heartbeat+ 3) second)))))))
+
+;;; Notes of the saves begun here
+
+(defun token-name-p (token)
+  "True when TOKEN, a string, may be the name of a save's note (RANDOM-NAME):
+1 to 13 digits and capital letters A-Z."
+  (and (<= 1 (length token) 13) (every (lambda (c) (find c "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")) token)))
+
+(defun journal-token-path (token)
+  "Where the note TOKEN of a save in place begun here is kept: journals/ in
+the state directory, as a native name."
+  (native (merge-pathnames (concatenate 'string "journals/" token) (state-directory))))
+
+(defun journal-token-record (real dev ino)
+  "What the note of a save in place of the file at the native name REAL, on
+device DEV with inode INO, holds, as octets."
+  (tuatara.text:string-octets (format nil "file ~d ~d~%~a" dev ino real)))
+
+(defvar *journal-notes-swept* nil
+  "True once this session has taken away the notes of saves in place whose
+journals are gone (SWEEP-JOURNAL-NOTES).")
+
+(defconstant +journal-note-stale-seconds+ (* 24 60 60)
+  "How old a note of a save in place must be before it is taken away for
+having no journal beside its file: a save of another session may have noted
+itself and not yet written its journal.")
+
+(defun sweep-journal-notes ()
+  "Take away, once a session, the notes of saves in place in journals/ of the
+state directory that are older than +JOURNAL-NOTE-STALE-SECONDS+ and whose
+file has no journal beside it any more: a journal left alone and then removed
+by hand, as the message about it asks, leaves its note behind. Nothing is
+said when it cannot be done."
+  (unless *journal-notes-swept*
+    (setf *journal-notes-swept* t)
+    (tuatara.runtime:ignoring-errors-reported ("taking away the notes of saves in place whose journals are gone")
+      (let ((oldest (- (now-nanoseconds) (* +journal-note-stale-seconds+ 1000000000))))
+        (dolist (entry (directory-entries (parent-path (journal-token-path "X")) :stamps t))
+          (destructuring-bind (name kind size own stamp) entry
+            (declare (ignore size))
+            (when (and (token-name-p name) (eq kind :regular) (eq own :regular) stamp (< (stamp-mtime stamp) oldest))
+              (let* ((path (journal-token-path name))
+                     (record (tuatara.text:octets-string (file-octets path :limit 65536 :follow nil)))
+                     (real (let ((newline (position #\Newline record))) (and newline (subseq record (1+ newline))))))
+                (when (and real (plusp (length real)) (not (journal-there-p real)))
+                  (forget-journal-token name))))))))))
+
+(defun record-journal-token (real existing)
+  "Note on the disk that a save in place of the file at the native name REAL,
+which EXISTING describes, is begun here: a file of its own in journals/ in
+the state directory, for you alone, named by a token no one can guess, which
+the journal's header names. The notes whose journals are gone are taken away
+first, once a session (SWEEP-JOURNAL-NOTES). Returns the token; NIL when no
+note can be kept that outlasts a power cut, such as while the state directory
+is kept in memory."
+  (unless (directory-in-memory-p '*state-directory*)
+    (sweep-journal-notes)
+    (tuatara.runtime:ignoring-errors-reported ("noting a save in place of ~a" real)
+      (let* ((token (string-upcase (random-name)))
+             (path (journal-token-path token)))
+        (ensure-private-directory (parent-path path))
+        (write-new-file path (journal-token-record real (stamp-dev existing) (stamp-ino existing)) :mode #o600 :sync t)
+        (sync-directory (parent-path path))
+        token))))
+
+(defun journal-token-recorded-p (real header)
+  "True when the token a journal's HEADER (READ-JOURNAL-HEADER) names is the
+note of a save in place begun here of the file at the native name REAL, the
+file the header names."
+  (let* ((token (getf header :token))
+         (path (and token (token-name-p token) (journal-token-path token)))
+         (stamp (and path (path-stamp path :follow nil :failure nil))))
+    (and stamp (eq (stamp-kind stamp) :regular)
+         (equalp (tuatara.runtime:ignoring-errors-reported ("reading the note of a save in ~a" path)
+                   (file-octets path :limit 65536 :follow nil))
+                 (journal-token-record real (getf header :dev) (getf header :ino))))))
+
+(defun forget-journal-token (token)
+  "Take away the note TOKEN of a save in place begun here, once its journal is
+gone. Nothing is said when it cannot be: a note without its journal is never
+used."
+  (tuatara.runtime:ignoring-errors-reported ("removing the note of a save in place")
+    (remove-file-if-there (journal-token-path token))))
 
 (defun now-nanoseconds ()
   "The time now, in nanoseconds since 1970, as a stamp has it."
@@ -328,17 +444,18 @@ called."
         (sb-thread:signal-semaphore stop)
         (when thread (sb-thread:join-thread thread :default nil))))))
 
-(defun write-journal (journal file existing new-size ranges target cancel progress)
+(defun write-journal (journal file existing new-size ranges token target cancel progress)
   "Copy RANGES of the file open as FILE, which EXISTING describes and a save
 leaves NEW-SIZE long, into JOURNAL, a new file with no name, after its
-header, and flush it. Returns where its octets begin; NIL when CANCEL's car
-turned true first. PROGRESS is called with the octets copied so far."
+header naming the save's note TOKEN, and flush it. Returns where its octets
+begin; NIL when CANCEL's car turned true first. PROGRESS is called with the
+octets copied so far."
   (let* ((born (fd-birth-time file))
          (made (now-nanoseconds))
-         (header (journal-header existing born made new-size ranges 0))
+         (header (journal-header existing born made new-size ranges 0 token))
          (data (let ((page (sb-posix:getpagesize))) (* page (ceiling (+ (length header) 64) page))))
          (done 0))
-    (write-octets journal (journal-header existing born made new-size ranges data) :path target)
+    (write-octets journal (journal-header existing born made new-size ranges data token) :path target)
     (loop for (start . end) in ranges
           for length = (- (min end (stamp-size existing)) start)
           do (sb-posix:lseek journal (+ data start) sb-posix:seek-set)
@@ -434,18 +551,51 @@ octets."
            (size (tuatara.text:rope-octet-length rope))
            (ranges (journal-ranges changes (stamp-size existing) size)))
       (when (and (< (+ (ranges-octets changes) (ranges-octets ranges)) (* *in-place-most* (max 1 size)))
-                 (< (+ 4096 (length (journal-header existing 0 0 size ranges 0))) +journal-header-most+))
+                 (< (+ 4096 (length (journal-header existing 0 0 size ranges 0 "ZZZZZZZZZZZZZ")))
+                    +journal-header-most+))
         (list :changes changes :ranges ranges)))))
+
+(defun put-back-after-failure (target existing out journal data ranges)
+  "After a save in place over TARGET, which EXISTING describes, failed with its
+journal named: put the file back from JOURNAL, whose octets begin at DATA and
+keep RANGES, when the writing had begun (OUT, TARGET open for writing, else
+NIL), then take the journal away. What cannot be done is said in words
+\(TELL-WRITING), and the journal then left for the file's next opening. True
+when the journal was taken away."
+  (cond ((not (or (not out)
+                  (tuatara.runtime:ignoring-errors-reported ("putting back ~a from its journal" target)
+                    (put-back out journal (list :size (stamp-size existing) :mtime (stamp-mtime existing)
+                                                :data data :ranges ranges)
+                              target)
+                    t)))
+         (tell-writing (format nil "The save of ~a failed part way; its old content is kept in ~a and put back ~
+                                    when it is next opened"
+                               (native target) (journal-path target)))
+         nil)
+        ((tuatara.runtime:ignoring-errors-reported ("removing the journal of ~a" target)
+           (remove-journal (parent-path target) target)
+           t))
+        ((journal-there-p target)
+         (tell-writing (format nil "The save of ~a failed; the file is as it was, but its journal ~a could not ~
+                                    be removed: it is used, and removed, when the file is next opened"
+                               (native target) (journal-path target)))
+         nil)
+        (t (tell-writing (format nil "The save of ~a failed; the file is as it was, but its directory could not ~
+                                      be flushed: after a power cut now, its journal may be beside it again, and ~
+                                      is used when the file is next opened"
+                                 (native target)))
+           nil)))
 
 (defun write-changes-in-place (rope target existing plan &key mappings cancel progress)
   "Save ROPE over TARGET, which EXISTING describes, by writing only the
 changes PLAN (from IN-PLACE-PLAN) gives, in place, after a journal of what
 they overwrite, put on disk first, so that a save cut short is put right from
-it the next time the file is opened, saved or reverted. MAPPINGS read TARGET's own octets and
-read the journal for those after.
+it the next time the file is opened, saved or reverted. MAPPINGS read
+TARGET's own octets and read the journal for those after.
 Returns :DONE; :STOPPED with the file as it was; or NIL, the file untouched,
 for a new file to be written instead. NIL comes when the file system takes no
-file without a name or no lock, a journal of it is there already, the text
+file without a name or no lock, no note of the save can be kept in the state
+directory (RECORD-JOURNAL-TOKEN), a journal of it is there already, the text
 cannot be moved onto the journal, or the file was replaced, changed or about
 to be written by another program meanwhile. A failure puts the file back as it
 was before it is signalled."
@@ -455,7 +605,9 @@ was before it is signalled."
          (journalled (ranges-octets ranges))
          (changed (ranges-octets changes))
          (file (open-for-reading target t :accept '(:regular) :operation "save"))
-         (journal nil) (data 0) (named nil) (writing nil) (out nil) (leases '()) (heartbeat nil))
+         (journal nil) (data 0) (named nil) (writing nil) (out nil) (leases '()) (heartbeat nil)
+         ;; the save's note in the state directory, kept while its journal may be beside the file
+         (token nil) (token-needed nil))
     (labels ((report (octets)
                ;; counted in the text's octets, as every save's progress is
                (when progress (funcall progress (floor (* size octets) (max 1 (+ journalled changed))) size)))
@@ -463,27 +615,8 @@ was before it is signalled."
                ;; the file as it was and no journal; said when that cannot be
                (when named
                  (setf named nil)
-                 (cond ((not (or (not writing)
-                                 (tuatara.runtime:ignoring-errors-reported ("putting back ~a from its journal" target)
-                                   (put-back out journal (list :size (stamp-size existing) :mtime (stamp-mtime existing)
-                                                               :data data :ranges ranges)
-                                             target)
-                                   t)))
-                        (tell-writing (format nil "The save of ~a failed part way; its old content is kept in ~a and ~
-                                                   put back when it is next opened"
-                                              (native target) (journal-path target))))
-                       ((tuatara.runtime:ignoring-errors-reported ("removing the journal of ~a" target)
-                          (remove-journal directory target)
-                          t))
-                       ((journal-there-p target)
-                        (tell-writing (format nil "The save of ~a failed; the file is as it was, but its journal ~a ~
-                                                   could not be removed: it is used, and removed, when the file is ~
-                                                   next opened"
-                                              (native target) (journal-path target))))
-                       (t (tell-writing (format nil "The save of ~a failed; the file is as it was, but its directory ~
-                                                     could not be flushed: after a power cut now, its journal may be ~
-                                                     beside it again, and is used when the file is next opened"
-                                                (native target))))))))
+                 (when (put-back-after-failure target existing (and writing out) journal data ranges)
+                   (setf token-needed nil)))))
       (unwind-protect
            (handler-bind ((error (lambda (e) (declare (ignore e)) (give-back))))
              (unless (fd-content-same-p file existing target)
@@ -492,11 +625,16 @@ was before it is signalled."
              ;; held throughout, so that no other save or putting back uses the journal meanwhile
              (unless (and journal (tuatara.runtime:lock-fd journal))
                (return-from write-changes-in-place nil))
-             (setf data (write-journal journal file existing size ranges target cancel #'report))
+             (setf token (record-journal-token (or (fd-real-path file) (native target)) existing))
+             (unless token
+               (return-from write-changes-in-place nil))
+             (setf data (write-journal journal file existing size ranges token target cancel #'report))
              (unless data
                (return-from write-changes-in-place :stopped))
              ;; a journal there already is another save's: this one writes a new file instead
+             (setf token-needed t)
              (unless (name-journal journal directory target)
+               (setf token-needed nil)
                (return-from write-changes-in-place nil))
              (setf named t
                    heartbeat (start-heartbeat journal target))
@@ -527,10 +665,13 @@ was before it is signalled."
              (flush-fd out target)
              (saving-step :file-flushed)
              (remove-journal directory target)
-             (setf named nil)
+             (setf named nil
+                   token-needed nil)
              (report (+ journalled changed))
              :done)
         (when heartbeat (funcall heartbeat))
+        (when (and token (not token-needed))
+          (forget-journal-token token))
         (when out (tuatara.runtime:close-fd-quietly out "~a" target))
         (take-back-leases leases)
         (when journal
@@ -541,6 +682,17 @@ was before it is signalled."
 
 ;;; A save cut short
 
+(defun tell-journal-left (target journal-path how begun-here)
+  "Say that the journal at JOURNAL-PATH beside the file TARGET is HOW (\"left
+as it is, as ...\"), in words (TELL-WRITING). Only when BEGUN-HERE, a save
+begun here known to have made it, is the file said to be part saved by a save
+cut short: until then whoever made the drive may have put the journal there."
+  (tell-writing (if begun-here
+                    (format nil "~a may be part saved: a save of it was cut short, and its journal ~a is ~a; once ~
+                                 you have made sure the file is right, remove the journal"
+                            target journal-path how)
+                    (format nil "~a has a journal beside it, ~a, which is ~a" target journal-path how))))
+
 (defun recover-from-journal (fd path &key safe (operation "open"))
   "Put back the file open as file descriptor (FD), at PATH, as it was before
 a save in place that was cut short (by a crash or a power cut), when its
@@ -548,7 +700,9 @@ journal is beside it. The file is then exactly the old one, and the journal
 gone. This is said in words (TELL-WRITING).
 Nothing is written, and that is said, in these cases. The file is opened SAFE
 \(the journal not even read). Nothing may be written (WRITING-REFUSAL). The
-system refuses. The journal may not be used (JOURNAL-REFUSAL). The journal is
+system refuses. The journal may not be used (JOURNAL-REFUSAL). No save begun
+here made it: the state directory keeps no note of it (RECORD-JOURNAL-TOKEN),
+as of a file put beside this one by whoever made the drive. The journal is
 one of another file or does not fit the file as a save cut short left it
 \(JOURNAL-FITS-P). This release cannot read the journal. The file is replaced
 meanwhile.
@@ -560,15 +714,10 @@ when the file was put back, or changed by the one waited for."
     (when (path-stamp journal-path :follow nil :failure nil)
       (let ((refusal (if safe "it is opened safely" (writing-refusal target :fd fd))))
         (when refusal
-          (tell-writing (format nil "~a may be part saved: a save of it was cut short, and its journal ~a is not used ~
-                                     here, as ~a"
-                                target journal-path refusal))
+          (tell-journal-left target journal-path (format nil "not used here, as ~a" refusal) nil)
           (return-from recover-from-journal nil)))
-      (flet ((left-alone (why)
-               (tell-writing (format nil "~a may be part saved: a save of it was cut short, and its journal ~a is ~
-                                          left as it is, as ~a; once you have made sure the file is right, remove the ~
-                                          journal"
-                                     target journal-path why))
+      (flet ((left-alone (why &key begun-here)
+               (tell-journal-left target journal-path (format nil "left as it is, as ~a" why) begun-here)
                (return-from recover-from-journal nil)))
         (handler-case
             (let ((journal (handler-case (sb-posix:open journal-path (logior sb-posix:o-rdonly sb-posix:o-nonblock
@@ -587,20 +736,28 @@ when the file was put back, or changed by the one waited for."
                          (return-from recover-from-journal t)))
                      (let ((stamp (fd-stamp fd path))
                            (header (read-journal-header journal journal-path)))
-                       (unless header (left-alone "this release cannot read it"))
+                       (unless header (left-alone (journal-unread-why journal journal-path)))
+                       (unless (journal-token-recorded-p target header)
+                         (tell-writing (format nil "~a is named as the journal of a save of ~a, but no save begun here ~
+                                                    made it: it is left as it is, and ~a not saved while it is there"
+                                               journal-path target (native-file-name target)))
+                         (return-from recover-from-journal nil))
                        (unless (journal-fits-p header (fd-stamp journal journal-path) stamp (fd-birth-time fd))
-                         (left-alone "the file has been changed or replaced since the save was cut short"))
+                         (left-alone "the file has been changed or replaced since the save was cut short"
+                                     :begun-here t))
                        (let ((out (handler-case (sb-posix:open target
                                                                (logior sb-posix:o-wronly +o-nofollow+ +o-cloexec+))
                                     (sb-posix:syscall-error (e)
                                       (fail "open for writing" target (sb-posix:syscall-errno e))))))
                          (unwind-protect
                               (progn (unless (fd-content-same-p out stamp target)
-                                       (left-alone "the file was replaced while it was being put back"))
+                                       (left-alone "the file was replaced while it was being put back"
+                                                   :begun-here t))
                                      (check-writing target "put back" :fd out)
                                      (put-back out journal header target))
                            (sb-posix:close out))
                          (remove-journal (parent-path target) target)
+                         (forget-journal-token (getf header :token))
                          (tell-writing (format nil "A save of ~a was cut short: the file is put back as it was before ~
                                                     it" target))
                          t)))
@@ -678,8 +835,8 @@ saying why)."
              (when (journal-there-p target)
                (error 'file-system-error
                       :operation "save" :path target
-                      :reason (format nil "a save of it was cut short and its journal ~a is still beside it (see ~
-                                           above); once you have made sure the file is right, remove the journal"
+                      :reason (format nil "the file named as its journal, ~a, is still beside it (see above); ~
+                                           once you have made sure the file is right, remove that file"
                                       (journal-path target))))
              (fd-stamp fd target))
         (sb-posix:close fd)))))

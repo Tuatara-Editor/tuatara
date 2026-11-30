@@ -309,7 +309,7 @@ when given."
                  (substitute (and second (format nil "-&~d" second)) :second-input arguments))))
 
 (defun gpg-run (arguments &key input input-path passphrase cancel seconds (asker (gpg-asker))
-                                second-input second-path)
+                                second-input second-path output-fd)
   "Run gpg with ARGUMENTS, never through a shell, giving it INPUT (octets),
 or the file at INPUT-PATH a block at a time, through a pipe and taking what
 it writes the same way, so that nothing it reads or writes touches the disk;
@@ -320,16 +320,17 @@ the run refused (a keyring locked, an agent that does not answer). ASKER
 \(GPG-ASKER) says how a passphrase gpg needs is asked for: by the minibuffer
 \(loopback, PASSPHRASE given), by gpg-agent in the terminal lent it (call it
 within WITH-GPG-TERMINAL), or by its window.
-SECOND-INPUT, more octets (a detached signature), or the file at
-SECOND-PATH, reach gpg through a pipe of their own, named in ARGUMENTS by
-:SECOND-INPUT (made -&N, gpg's name for a descriptor). Its status lines come
-through a pipe of their own too, apart from what it says, which a file could
-put words in. More output than GPG-MOST-OUTPUT stops it. Four values: the
-octets it wrote, its status lines (\"ENC_TO ...\"), true when it ended well,
-and what it said besides. An error meanwhile writes no passphrase or text
-to the debug log (*SECRET-AT-HAND*). It runs with an environment of its own
-\(GPG-ENVIRONMENT) and fetches nothing over the network
-\(*GPG-STAYING-HOME-OPTIONS*)."
+SECOND-INPUT, more octets (a detached signature), or the file at SECOND-PATH,
+reach gpg through a pipe of their own, named in ARGUMENTS by :SECOND-INPUT (made
+-&N, gpg's name for a descriptor). Its status lines come through a pipe of their
+own too, apart from what it says, which a file could put words in. More output
+than GPG-MOST-OUTPUT stops it. Four values: the octets it wrote, its status
+lines (\"ENC_TO ...\"), true when it ended well, and what it said besides. With
+OUTPUT-FD, an open file descriptor (FD), what it writes goes there a block at a
+time, never whole in memory, and the first value is how many octets that was. An
+error meanwhile writes no passphrase or text to the debug log
+\(*SECRET-AT-HAND*). It runs with an environment of its own (GPG-ENVIRONMENT)
+and fetches nothing over the network (*GPG-STAYING-HOME-OPTIONS*)."
   (let* ((tuatara.runtime:*secret-at-hand* t)
          (program (or (gpg-path) (tuatara.io:program-missing "gpg" :why (outside-program-install-words :gpg))))
          (environment (gpg-environment asker))
@@ -386,10 +387,13 @@ to the debug log (*SECRET-AT-HAND*). It runs with an environment of its own
                     (listener (gpg-line-reader "tuatara gpg messages" (sb-ext:process-error process) 1024 200
                                                #'identity))
                     (cancelled nil))
-                ;; what was decrypted is kept only in OUTPUT
+                ;; what was decrypted is kept only in OUTPUT, or only in the file of OUTPUT-FD
                 (setf (values output too-much cancelled)
-                      (tuatara.io:read-stream-octets (sb-ext:process-output process)
-                                                     :limit most :cancel cancel :wipe t))
+                      (if output-fd
+                          (tuatara.io:copy-descriptor (sb-sys:fd-stream-fd (sb-ext:process-output process)) output-fd
+                                                      :path "gpg" :limit most :cancel cancel :wipe t)
+                          (tuatara.io:read-stream-octets (sb-ext:process-output process)
+                                                         :limit most :cancel cancel :wipe t)))
                 (when (or too-much cancelled) (sb-ext:process-kill process 15))
                 (unless output (setf output (make-array 0 :element-type '(unsigned-byte 8))))
                 (when writer (sb-thread:join-thread writer :default nil))
@@ -513,14 +517,17 @@ and gpg --edit-key ~a trust sets it" key key))
 
 ;;; Decrypting
 
-(defun gpg-decrypt (octets &key passphrase cancel)
-  "OCTETS, an encrypted file's, decrypted by gpg, as octets; as a second value
+(defun gpg-decrypt (input &key passphrase cancel)
+  "INPUT, an encrypted file's octets, or the path of the file (a string) fed to
+gpg a block at a time, decrypted by gpg, as octets; as a second value
 a plist of what is known of how: :KEYS, the IDs of the keys it is encrypted
 to; :SYMMETRIC, true when a passphrase opens it; :NEEDS-PASSPHRASE, true when
 it failed for want of one; :ERROR, why it failed (NIL when it did not)."
   (let ((tuatara.runtime:*secret-at-hand* t))
     (multiple-value-bind (output statuses ok said)
-        (gpg-run (list "--decrypt" "--output" "-") :input octets :passphrase passphrase :cancel cancel)
+        (gpg-run (list "--decrypt" "--output" "-") :input (and (not (stringp input)) input)
+                                                   :input-path (and (stringp input) input)
+                                                   :passphrase passphrase :cancel cancel)
       (let ((keys (loop for s in statuses
                         when (uiop:string-prefix-p "ENC_TO " s)
                           collect (second (uiop:split-string s :separator '(#\Space)))))
@@ -537,12 +544,12 @@ it failed for want of one; :ERROR, why it failed (NIL when it did not)."
                                              t)
                       :error (and (not decrypted) (gpg-failure-words statuses said))))))))
 
-(defun decrypt-naming-keys (octets &key passphrase cancel)
-  "OCTETS decrypted as GPG-DECRYPT does, its plist of how with :KEY-WORDS
-besides, the keys it is encrypted to as words (ENCRYPTION-KEY-WORDS), looked
-up once it is decrypted."
+(defun decrypt-naming-keys (input &key passphrase cancel)
+  "INPUT, octets or a file's path, decrypted as GPG-DECRYPT does, its plist of
+how with :KEY-WORDS besides, the keys it is encrypted to as words
+\(ENCRYPTION-KEY-WORDS), looked up once it is decrypted."
   (let ((tuatara.runtime:*secret-at-hand* t))
-    (multiple-value-bind (text info) (gpg-decrypt octets :passphrase passphrase :cancel cancel)
+    (multiple-value-bind (text info) (gpg-decrypt input :passphrase passphrase :cancel cancel)
       (values text (if (and text (getf info :keys))
                        (list* :key-words (encryption-key-words (getf info :keys)) info)
                        info)))))
@@ -629,7 +636,9 @@ first where it would write it as it is (TUATARA.IO:HOST-SAVE-TRANSFORM)."
   "Keys of an encrypted file's buffer waiting for its passphrase: \\`RET' asks for it.")
 
 (defun encrypted-placeholder (buffer text)
-  "Show TEXT, what is happening to it, in BUFFER, an encrypted file's buffer, read only."
+  "Show TEXT, what is happening to it, in BUFFER, an encrypted file's buffer,
+read only, in place of its text until it is decrypted (DECRYPTED-IN)."
+  (setf (tuatara.buffer:buffer-local buffer :encrypted-placeholder) t)
   (tuatara.buffer:widen-buffer buffer)
   (tuatara.buffer:with-read-only-lifted (buffer :after t)
     (tuatara.buffer:buffer-replace buffer 0 (tuatara.buffer:buffer-size buffer) text))
@@ -676,7 +685,8 @@ gone."
         (when text (fill text 0))
         (cond
           (text
-           (setf (buffer-read-only-p buffer) nil)
+           (setf (buffer-read-only-p buffer) nil
+                 (tuatara.buffer:buffer-local buffer :encrypted-placeholder) nil)
            (tuatara.buffer:widen-buffer buffer)
            (tuatara.buffer:buffer-replace buffer 0 (tuatara.buffer:buffer-size buffer) text)
            (fill text 0)
@@ -689,7 +699,7 @@ gone."
                  (tuatara.buffer:detect-line-ending (tuatara.buffer:buffer-text buffer))
                  (tuatara.buffer:buffer-local buffer :encrypted)
                  (list :keys (getf info :keys) :symmetric (getf info :symmetric))
-                 (buffer-override-keymap buffer) nil)
+                 (buffer-owned-keymap buffer 'gpg-passphrase) nil)
            (tuatara.buffer:buffer-mark-saved buffer)
            (set-major-mode buffer (tuatara.modes:mode-for-file path))
            (unless (tuatara.io:writable-p path)
@@ -701,11 +711,31 @@ gone."
           ((getf info :needs-passphrase)
            (encrypted-placeholder buffer (format nil "~a needs its passphrase: ~a asks for it.~%" name
                                                  (substitute-command-keys "\\[gpg-decrypt-with-passphrase]")))
-           (setf (buffer-override-keymap buffer) *encrypted-waiting-keymap*)
+           (setf (buffer-owned-keymap buffer 'gpg-passphrase) *encrypted-waiting-keymap*)
            (message "~a needs its passphrase: RET asks for it" name))
           (t
            (encrypted-placeholder buffer (format nil "~a could not be decrypted: ~a~%"
                                          name (or (getf info :error) ending "gpg failed"))))))))
+
+(defun decrypt-file (path &key passphrase cancel)
+  "The encrypted file at PATH decrypted as DECRYPT-NAMING-KEYS does, fed to gpg
+a block at a time, never read whole into memory, as three values: the
+octets, the plist of how, and the file's stamp, taken before it is read, so
+that a change meanwhile is seen as one. PASSPHRASE is wiped once handed to
+gpg; CANCEL, a cons, stops it when its car turns true. A file larger than
+the heap has room for twice over is not decrypted, the plist's :ERROR saying
+why."
+  (let ((tuatara.runtime:*secret-at-hand* t))
+    (unwind-protect
+         (let ((stamp (tuatara.io:path-stamp path))
+               (size (or (tuatara.io:path-size path) 0)))
+           (if (heap-room-p (* 2 size))
+               (multiple-value-bind (text info) (decrypt-naming-keys path :passphrase passphrase :cancel cancel)
+                 (values text info stamp))
+               (values nil (list :error (format nil "it is ~a, more than there is room for decrypted"
+                                                (octets-words size)))
+                       stamp)))
+      (wipe-string passphrase))))
 
 (defun start-decrypting (buffer path &optional passphrase)
   "Decrypt the file at PATH into BUFFER in the background, with PASSPHRASE when
@@ -713,48 +743,37 @@ given (wiped once handed to gpg); at once, the terminal lent to gpg-agent's
 pinentry, when it asks there (WITH-GPG-TERMINAL)."
   (encrypted-placeholder buffer (format nil "Decrypting ~a with gpg...~%" (tuatara.io:native-file-name path)))
   (if (eq (gpg-asker) :terminal)
-      (tuatara.io:call-with-file
-       path
-       (lambda (fd native size)
-         (let ((tuatara.runtime:*secret-at-hand* t)
-               (octets (tuatara.io:read-fd-octets fd :path native :size-hint (1+ size)))
-               (stamp (tuatara.io:fd-stamp fd native)))
-           (multiple-value-bind (text info)
-               (unwind-protect (with-gpg-terminal (format nil "decrypting ~a" (tuatara.io:native-file-name native))
-                                                  (lambda () (decrypt-naming-keys octets :passphrase passphrase)))
-                 (wipe-string passphrase))
-             (fill octets 0)
-             (decrypted-in buffer native text info stamp)))))
-      (start-decrypting-job buffer path passphrase)))
-
-(defun start-decrypting-job (buffer path passphrase)
-  "Decrypt the file at PATH into BUFFER on a job, with PASSPHRASE when given (wiped once handed to gpg)."
-  (tuatara.runtime:start-job-thread
-   (make-decrypt-job buffer path passphrase)
-   (lambda (job)
-     (let ((tuatara.runtime:*secret-at-hand* t))
-       (tuatara.io:call-with-file
-        (decrypt-job-path job)
-        (lambda (fd native size)
-          (let ((octets (tuatara.io:read-fd-octets fd :path native :size-hint (1+ size))))
-            (setf (decrypt-job-stamp job) (tuatara.io:fd-stamp fd native))
-            (multiple-value-bind (text info)
-                (unwind-protect (decrypt-naming-keys octets :passphrase (decrypt-job-passphrase job)
-                                                            :cancel (tuatara.runtime:job-cancel job))
-                  (wipe-string (decrypt-job-passphrase job)))
-              (setf (decrypt-job-text job) text (decrypt-job-info job) info)))))))
-   :name "tuatara decrypt"))
+      (multiple-value-bind (text info stamp)
+          ;; wiped even when the terminal cannot be lent and gpg never runs
+          (unwind-protect
+               (with-gpg-terminal (format nil "decrypting ~a" (tuatara.io:native-file-name path))
+                                  (lambda () (decrypt-file path :passphrase passphrase)))
+            (wipe-string passphrase))
+        (decrypted-in buffer path text info stamp))
+      (tuatara.runtime:start-job-thread
+       (make-decrypt-job buffer path passphrase)
+       (lambda (job)
+         (setf (values (decrypt-job-text job) (decrypt-job-info job) (decrypt-job-stamp job))
+               (decrypt-file (decrypt-job-path job) :passphrase (decrypt-job-passphrase job)
+                                                    :cancel (tuatara.runtime:job-cancel job))))
+       :name "tuatara decrypt")))
 
 (define-command gpg-decrypt-with-passphrase ()
-  "Decrypt again the encrypted file this buffer waits for, its passphrase
-asked as *GPG-PASSPHRASE-FROM* says: in the minibuffer, shown as stars, or by
-gpg-agent's pinentry."
+  "Decrypt again the encrypted file this buffer shows no text of yet, its
+passphrase asked as *GPG-PASSPHRASE-FROM* says: in the minibuffer, shown as
+stars, or by gpg-agent's pinentry. That is a file waiting for its
+passphrase, or one that could not be decrypted (gpg-agent gave no answer in
+time, a card was not in its reader). A buffer holding its text, decrypted or
+new, or being decrypted, is left as it is."
   (let* ((buffer (current-buffer))
          (path (tuatara.buffer:buffer-file buffer)))
-    (if (not (and path (encrypted-buffer-p buffer)))
-        (message "This buffer waits for no passphrase")
-        (start-decrypting buffer (tuatara.io:native path)
-                          (gpg-passphrase-for (tuatara.io:native-file-name path))))))
+    (cond ((not (and path (encrypted-buffer-p buffer) (tuatara.buffer:buffer-local buffer :encrypted-placeholder)))
+           (message "This buffer waits for no passphrase"))
+          ((some (lambda (job) (and (decrypt-job-p job) (eq (tuatara.runtime:job-buffer job) buffer)))
+                 tuatara.runtime:*jobs*)
+           (message "~a is being decrypted" (tuatara.buffer:buffer-name buffer)))
+          (t (start-decrypting buffer (tuatara.io:native path)
+                               (gpg-passphrase-for (tuatara.io:native-file-name path)))))))
 
 (defun encrypted-visit (path show)
   "Show the encrypted file at PATH (a name ending in .gpg), decrypted in the
@@ -841,12 +860,23 @@ saying why, when gpg gives nothing."
 stopped and the listing refused, rather than the editor kept waiting on a
 locked keyring or an agent that does not answer.")
 
+(defun gpg-colons-text (field)
+  "FIELD, a user ID as gpg's --with-colons listing writes it, with the \\xNN
+escapes it writes in it (\\x3a for a colon, \\x5c for a backslash, others for
+control characters) made the characters they stand for."
+  (cl-ppcre:regex-replace-all "\\\\x([0-9A-Fa-f]{2})" field
+                              (lambda (match code)
+                                (declare (ignore match))
+                                (string (code-char (parse-integer code :radix 16))))
+                              :simple-calls t))
+
 (defun gpg-keys (&key all cancel)
-  "The keys gpg has that can encrypt, each a plist of :ID, :NAME, :VALIDITY (words),
-:EXPIRES (a universal time or NIL), :SECRET (true for one of yours) and
-:SUBKEYS (the IDs of its subkeys, which a file names it by), :FINGERPRINT and
-:CAPABILITIES (gpg's letters: e encrypts, s signs, c certifies); with ALL, the
-keys that cannot encrypt too. Refused, saying why, when gpg gives no answer
+  "The keys gpg has that can encrypt, each a plist of :ID, :NAME (its control
+characters written as the editor shows them, ESCAPE-CONTROLS), :VALIDITY
+\(words), :EXPIRES (a universal time or NIL), :SECRET (true for one of yours)
+and :SUBKEYS (the IDs of its subkeys, which a file names it by), :FINGERPRINT
+and :CAPABILITIES (gpg's letters: e encrypts, s signs, c certifies); with ALL,
+the keys that cannot encrypt too. Refused, saying why, when gpg gives no answer
 within *GPG-LISTING-SECONDS*, or fails and lists nothing (a listing given with
 warnings is kept); stopped when CANCEL, a cons, has a true car."
   (flet ((lines (arguments)
@@ -881,7 +911,8 @@ warnings is kept); stopped when CANCEL, a cons, has a true car."
                  (push (fifth f) (getf current :subkeys))
                  (setf (first keys) current))
                 ((and current (string= (first f) "uid") (null (getf current :name)))
-                 (setf (getf current :name) (tenth f))
+                 ;; a name from a key given from outside: its control characters never reach a message
+                 (setf (getf current :name) (escape-controls (gpg-colons-text (tenth f))))
                  (setf (first keys) current)))))
       (nreverse keys))))
 
@@ -897,7 +928,8 @@ name as your keyring has it, as (ID . NAME); those you do not have left out."
   "IDS, keys' or subkeys' IDs a file is encrypted to, as words: each its
 owner's name as your keyring has it, else the ID (a key you do not have)."
   (let ((owners (key-owners ids)))
-    (mapcar (lambda (id) (or (cdr (assoc id owners :test #'string-equal)) (format nil "~a (a key you do not have)" id)))
+    (mapcar (lambda (id) (let ((owner (cdr (assoc id owners :test #'string-equal))))
+                           (or owner (format nil "~a (a key you do not have)" id))))
             ids)))
 
 (defun encryption-choice (entry)

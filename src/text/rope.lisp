@@ -43,8 +43,9 @@ becomes in-memory leaves of +TARGET-LEAF+.")
 (define-record (node (:constructor nil) (:copier nil) (:predicate nil))
   "Summary slots shared by all nodes: the counts of the text below the node.
 BYTES is always known; CHARS, UTF16, LINES, INVALID (raw bytes), RETURNS
-\(carriage returns) and NEWLINES (newlines alone, as tree-sitter and git count
-lines) are -1 while unknown (unindexed spans)."
+\(carriage returns) and NEWLINES (every newline, after a carriage return or
+not, as tree-sitter and git count lines) are -1 while unknown (unindexed
+spans)."
   (bytes 0 :type fixnum :read-only t :documentation "How many octets of text lie below NODE.")
   (chars -1 :type fixnum :read-only t :documentation "How many characters lie below NODE, or -1 while unknown.")
   (utf16 -1 :type fixnum :read-only t :documentation "How many UTF-16 code units lie below NODE, or -1 while unknown.")
@@ -53,7 +54,7 @@ lines) are -1 while unknown (unindexed spans)."
            :documentation "How many raw bytes, octets that are no UTF-8, lie below NODE, or -1 while unknown.")
   (returns -1 :type fixnum :read-only t :documentation "How many carriage returns lie below NODE, or -1 while unknown.")
   (newlines -1 :type fixnum :read-only t
-            :documentation "How many newlines alone, not after a carriage return, lie below NODE, or -1 while
+            :documentation "How many newlines lie below NODE, those after a carriage return too, or -1 while
 unknown."))
 
 (declaim (inline node-indexed-p))
@@ -186,17 +187,21 @@ words of eight ASCII octets passed at once."
                      (incf i length)))
           (- i base))))))
 
-(defun piece-line-octets (node lines)
+(defun piece-line-octets (node lines &optional newlines)
   "How many octets of NODE's content come before the start of its LINES-th
 line from 1, just after its LINES-th line end (LINE-END-OCTET-P); NIL when it
-has fewer. Read in place, words of eight octets with fewer line ends than are
-left passed at once."
+has fewer. With NEWLINES, newlines alone end lines, as rows are counted
+\(BYTE->ROW). Read in place, words of eight octets with fewer line ends than
+are left passed at once."
   (declare (type fixnum lines) (optimize speed (safety 1)))
   (let ((n (node-bytes node)) (remaining lines))
     (declare (type fixnum n remaining))
     (with-piece-sap (sap base) node
       (let ((i base) (end (+ base n))
-            (returns (if (node-indexed-p node) (plusp (node-returns node)) (sap-holds-return-p sap base (+ base n)))))
+            (returns (and (not newlines)
+                          (if (node-indexed-p node)
+                              (plusp (node-returns node))
+                              (sap-holds-return-p sap base (+ base n))))))
         (declare (type fixnum i end))
         (if returns
             (progn
@@ -214,7 +219,7 @@ left passed at once."
                            (decf remaining)
                            (when (zerop remaining) (return (- (1+ i) base)))))
                        (incf i)))
-            ;; no carriage return: newlines alone, two words at a time while fewer than are left
+            ;; newlines alone (no carriage return, or rows): two words at a time while fewer than are left
             (progn
               (loop while (<= (+ i 16) end)
                     do (let ((count (word-pair-newlines (sb-sys:sap-ref-64 sap i) (sb-sys:sap-ref-64 sap (+ i 8)))))
@@ -340,8 +345,10 @@ which must not be modified afterwards. Complexity: O(END - START), one scan, no 
   (octets->rope (string-octets string)))
 
 (defun make-rope (&optional (text ""))
-  "Return a rope holding TEXT, a string or an octet vector of UTF-8; empty by default."
+  "Return a rope holding TEXT, a string or an octet vector of UTF-8; empty by
+default. A rope given is returned as it is."
   (etypecase text
+    (rope text)
     (string (string->rope text))
     ((array (unsigned-byte 8) (*)) (octets->rope (coerce text 'octets)))))
 
@@ -367,6 +374,14 @@ START and END should be character boundaries. Complexity: O(log n + leaves)."
                        (push (if (and (zerop s) (= e (node-bytes node))) node (slice-piece node s e)) out))
                      rope :start start :end end)
     (nreverse out)))
+
+(declaim (inline check-piece-arrived))
+(defun check-piece-arrived (node start end)
+  "Refuse a read of octets START below END of NODE's content when any of them
+is part of a file that has not arrived (NOT-ARRIVED)."
+  (declare (type fixnum start end))
+  (when (and (span-p node) (or (mapping-holes (span-mapping node)) (mapping-torn (span-mapping node))))
+    (check-holes (span-mapping node) (+ (span-offset node) start) (+ (span-offset node) end))))
 
 (defun rope-slice (rope start end)
   "A rope holding ROPE's text from byte START below END, sharing its leaves and
@@ -564,26 +579,41 @@ simple-vector of its spans in DONOR, in order of their offsets."
              table)
     table))
 
-(defun run-pieces (start end spans)
-  "The pieces a run of a mapping's octets from START below END, both character
-boundaries, is made of when SPANS (a donor's indexed spans of the mapping, by
+(defun run-pieces (mapping start end spans)
+  "The pieces a run of MAPPING's octets from START below END, both character
+boundaries, is made of when SPANS (a donor's indexed spans of MAPPING, by
 offset) are to be reused: a list of spans taken whole and (START . END) ranges
-to read, in order."
+to read, in order. Each piece after the first begins where the octets may be
+cut (SAP-CUT-P); a donor's span that begins elsewhere, at a newline whose
+carriage return the donor's text parted from it, is read with the piece
+before it, so that the two count one line end."
+  (check-mapping mapping)
   (let ((pieces '()) (pos start)
+        (sap (mapping-sap mapping)) (length (mapping-length mapping))
         ;; the first span that ends after START
         (i (tuatara.runtime:bisect (mid 0 (length spans))
                                    (<= (+ (span-offset (aref spans mid)) (node-bytes (aref spans mid))) start))))
-    (flet ((read-to (to) (when (< pos to) (push (cons pos to) pieces) (setf pos to))))
+    (declare (type fixnum pos))
+    (flet ((add (to span)
+             ;; the piece from POS below TO: SPAN taken whole, or with SPAN NIL a range to read
+             (if (and pieces (not (sap-cut-p sap pos 0 length)))
+                 (let ((before (pop pieces)))
+                   (push (cons (if (consp before) (car before) (span-offset before)) to) pieces))
+                 (push (or span (cons pos to)) pieces))
+             (setf pos to)))
       (loop while (and (< i (length spans)) (< pos end))
             do (let* ((span (aref spans i))
                       (s (span-offset span))
                       (e (+ s (node-bytes span))))
                  (cond ((>= s end) (return))
-                       ((and (= s pos) (<= e end)) (push span pieces) (setf pos e))
-                       ;; a span cut by the run's start or end, or after a gap: read what the run has of it
-                       (t (read-to (min e end))))
+                       ;; a span the run holds whole, after what is read of the gap before it
+                       ((and (>= s pos) (<= e end))
+                        (when (< pos s) (add s nil))
+                        (add e span))
+                       ;; a span cut by the run's start or end: read what the run has of it
+                       ((< pos (min e end)) (add (min e end) nil)))
                  (incf i)))
-      (read-to end))
+      (when (< pos end) (add end nil)))
     (nreverse pieces)))
 
 ;;; What is counted so far, while a text is being counted
@@ -819,7 +849,7 @@ O(leaves + the octets of the pieces read)."
                 (loop for item in items
                       append (if (and (consp item) donated (gethash (first item) donated))
                                  (destructuring-bind (mapping start end) item
-                                   (loop for piece in (run-pieces start end (gethash mapping donated))
+                                   (loop for piece in (run-pieces mapping start end (gethash mapping donated))
                                          collect (if (consp piece) (list mapping (car piece) (cdr piece)) piece)))
                                  (list item))))
           (loop for item in items
@@ -1040,11 +1070,7 @@ fewer. Complexity: O(log n + leaf size)."
       (multiple-value-bind (node bytes rows)
           (descend-to-leaf (rope child bytes rows node-newlines) (<= row (+ rows (node-newlines child))))
         (declare (type fixnum bytes rows))
-        (with-piece-sap (sap base) node
-          (loop for i fixnum from base below (+ base (node-bytes node))
-                do (when (and (= 10 (sb-sys:sap-ref-8 sap i)) (= row (incf rows)))
-                     (return (+ bytes (- i base) 1)))
-                finally (return (+ bytes (node-bytes node))))))))
+        (+ bytes (or (piece-line-octets node (- row rows) t) (node-bytes node))))))
 
 (defmacro with-rope-window ((window base end) (rope from to size) &body body)
   "Run BODY with WINDOW holding ROPE's octets from FROM below TO, both clipped
@@ -1173,14 +1199,6 @@ uses it to let the kernel copy what comes from files."
                                        (progn (flush) (setf pending (list mapping offset (- e s)))))))))
                        rope)
       (flush))))
-
-(declaim (inline check-piece-arrived))
-(defun check-piece-arrived (node start end)
-  "Refuse a read of octets START below END of NODE's content when any of them
-is part of a file that has not arrived (NOT-ARRIVED)."
-  (declare (type fixnum start end))
-  (when (and (span-p node) (or (mapping-holes (span-mapping node)) (mapping-torn (span-mapping node))))
-    (check-holes (span-mapping node) (+ (span-offset node) start) (+ (span-offset node) end))))
 
 (defun rope-check-arrived (rope start end)
   "Refuse (NOT-ARRIVED) when any of ROPE's octets from START below END is part of a file not arrived yet."
@@ -1869,8 +1887,7 @@ each octet. Complexity: O(END - START + the length of the last line)."
   (declare (type function function) (type fixnum start end left right)
            (optimize speed))
   (let* ((total (rope-octet-length rope))
-         (size (max (+ 16 (* 4 right))
-                    (min (* 1024 1024) (- total start) (max 4096 (* 2 (- (min end total) start))))))
+         (size (max 16 (min (* 1024 1024) (- total start) (max 4096 (* 2 (- (min end total) start))))))
          (block-start 0) (block-end 0)
          (pos start))
     (declare (type fixnum total size block-start block-end pos))
@@ -1886,6 +1903,20 @@ each octet. Complexity: O(END - START + the length of the last line)."
                  (setf block-start at
                        block-end (min total (+ at size)))
                  (rope-copy-into rope block-start block-end block 0 t))
+               (read-on (pos at slice-start)
+                 ;; the slice of the line at POS has reached the block's end at AT, the text going
+                 ;; on: read from the line's start where the block began before it, else from the
+                 ;; slice's start, else from AT, so that what the slice has is in the block when it can
+                 ;; be, and always the four octets from AT that a character can take
+                 (declare (type fixnum pos at slice-start))
+                 (flet ((holds-p (from)
+                          (declare (type fixnum from))
+                          (and (> from block-start) (>= (min total (+ from size)) (min total (+ at 4))))))
+                   (declare (inline holds-p))
+                   (fill-from (cond ((holds-p pos) pos)
+                                    ((holds-p slice-start) slice-start)
+                                    (t at))))
+                 (- at block-start))
                (ends-line-p (i avail stop-at-pair)
                  ;; the octet at I of the block, a newline or a carriage return, ends the
                  ;; line's text: as a line end, or with STOP-AT-PAIR before a newline
@@ -1893,8 +1924,7 @@ each octet. Complexity: O(END - START + the length of the last line)."
                  (or stop-at-pair (block-line-end-p block i avail rope block-start))))
         (declare (inline ends-line-p))
         (loop while (and (< pos end) (<= pos total))
-              do ;; a slice takes at most four octets a character, and a line end two
-                 (when (or (< pos block-start) (> (min total (+ pos (* 4 right) 5)) block-end))
+              do (when (or (< pos block-start) (>= pos block-end))
                    (fill-from pos))
                  (let ((i (- pos block-start))
                        (avail (- block-end block-start))
@@ -1904,7 +1934,11 @@ each octet. Complexity: O(END - START + the length of the last line)."
                        (loop
                          (when (and (= column left) (< slice-start 0))
                            (setf slice-start (+ block-start i) start-column column))
-                         (when (or (= column right) (>= i avail)) (return))
+                         (when (= column right) (return))
+                         ;; a character may be cut by the block's end: read on
+                         (when (and (> (+ i 4) avail) (< block-end total))
+                           (setf i (read-on pos (+ block-start i) slice-start) avail (- block-end block-start)))
+                         (when (>= i avail) (return))
                          (let ((b (aref block i)))
                            (when (and (or (= b 10) (= b 13)) (ends-line-p i avail crlf))
                              (return))
@@ -1919,10 +1953,7 @@ each octet. Complexity: O(END - START + the length of the last line)."
                          ;; characters of no width can fill the block before RIGHT: read on, the
                          ;; line from its start where the block began before it
                          (when (and (> (+ i 4) avail) (< block-end total))
-                           (let ((at (+ block-start i)))
-                             (declare (type fixnum at))
-                             (fill-from (if (> pos block-start) pos at))
-                             (setf i (- at block-start) avail (- block-end block-start))))
+                           (setf i (read-on pos (+ block-start i) slice-start) avail (- block-end block-start)))
                          (when (>= i avail) (return))
                          (let* ((b (aref block i))
                                 (tab (= b 9)))
@@ -2152,6 +2183,7 @@ parting a carriage return from the newline after it."
                          (unless (and (= (node-chars node) (reduce #'+ children :key #'node-chars))
                                       (= (node-utf16 node) (reduce #'+ children :key #'node-utf16))
                                       (= (node-lines node) (reduce #'+ children :key #'node-lines))
+                                      (= (node-invalid node) (reduce #'+ children :key #'node-invalid))
                                       (= (node-returns node) (reduce #'+ children :key #'node-returns))
                                       (= (node-newlines node) (reduce #'+ children :key #'node-newlines)))
                            (error "Branch counts disagree with its children."))

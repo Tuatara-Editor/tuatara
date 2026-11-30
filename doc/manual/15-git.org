@@ -258,8 +258,9 @@ last commit, another beside each changed line, and one where lines were
 deleted. The marks are worked out in the background when the file is first
 shown and after each save. ~M-x vc-gutter-mode~ turns them off everywhere, or
 on again. ~M-x vc-gutter-refresh~ works them out anew, which you may want
-after a commit made in a terminal. =(setf *vc-gutter-enabled* nil)= in the
-init file starts with the marks off.
+after a commit made in a terminal. A file opened safely never gets marks, as
+git would read its repository: the command says so there. =(setf
+*vc-gutter-enabled* nil)= in the init file starts with the marks off.
 
 #+table: commands git-stage-hunk git-unstage-hunk git-stage-file git-unstage-file vc-gutter-mode vc-gutter-refresh
 
@@ -271,8 +272,10 @@ init file starts with the marks off.
 
 When what is staged is one finished piece of work, commit it. ~c c~ opens a
 buffer for the message, with a list of what is staged under it on lines that
-begin with =#=. Those lines are for you to read and are left out of the
-commit. The buffer starts in INSERT state, so you can type at once.
+begin with =#=. Those lines, from the one that says so, are for you to read
+and are left out of the commit; a line of your message that begins with =#=
+(=#123 fixed=) is kept. The buffer starts in INSERT state, so you can type at
+once.
 
 A good message has a short first line that says what changed, such as
 =Lower the oven temperature for scones=. If there is more to say, leave an
@@ -897,7 +900,10 @@ that have since been deleted. ~p~ and ~n~ step through the commits as before.
 ~RET~ on a file there goes through that file's history from that commit, and ~q~
 comes back to the directory. Commands that would change files, such as copying
 or renaming, are refused in such a listing, because the files in it are from the
-past.
+past. A directory's history is read =*git-log-length*= commits at a time, 200
+as standard: when ~p~ goes past the oldest read so far, the next are read, and
+until the first commit is reached the count has a + after it, such as =3/200+=.
+~r~ offers the commits read so far.
 
 #+begin_try Try it, with the recipes
 1. Open =~/recipes/scones.txt=, which by now has several commits. Put the

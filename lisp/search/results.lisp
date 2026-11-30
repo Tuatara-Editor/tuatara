@@ -147,7 +147,10 @@ puts a line break in it."
                           (>= start (+ (tuatara.buffer:buffer-line-start buffer start)
                                        (result-line-prefix-octets entry)))
                           (<= (tuatara.text:edit-end edit) (tuatara.buffer:buffer-line-end buffer start))
-                          (notany (lambda (octet) (member octet '(10 13))) (tuatara.text:edit-insert edit)))
+                          (not (find-if (lambda (octet) (member octet '(10 13)))
+                                        (tuatara.text:edit-insert edit)
+                                        :start (tuatara.text:edit-insert-start edit)
+                                        :end (tuatara.text:edit-insert-end edit))))
                (refuse "Only the text after path:line: of a line that is not cut short changes here, ~
                        and a line stays one")))))
 

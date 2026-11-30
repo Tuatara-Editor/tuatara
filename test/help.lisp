@@ -373,6 +373,16 @@
     (true (search "(cut short)" text)))
   (is string= "(1 2 3)" (tuatara.defaults::variable-value-text (list 1 2 3))))
 
+(define-test (help variable-value-printed-only-as-shown)
+  ;; a text of millions of characters is printed only as far as it is shown, not whole and then cut
+  (let* ((value (list (make-string (* 20 1000 1000) :initial-element #\x)))
+         (before (sb-ext:get-bytes-consed))
+         (text (tuatara.defaults::variable-value-text value))
+         (made (- (sb-ext:get-bytes-consed) before)))
+    (true (< made (* 1024 1024)) "~:d octets made" made)
+    (true (search "(cut short)" text))
+    (true (uiop:string-prefix-p "(\"xxx" text))))
+
 (define-test (help editor-variables-listed)
   ;; the variables of the editor's packages, your settings in TUATARA-USER too
   (let ((variables (tuatara.defaults::tuatara-variables)))

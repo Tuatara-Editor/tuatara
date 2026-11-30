@@ -155,17 +155,24 @@ surrogates is one character; one alone stands as U+FFFD."
 
 (defun json-scan-string (scan read)
   "Move SCAN past a string: with READ, return the string; else two values,
-the index after its opening mark and that of its closing one."
+the index after its opening mark and that of its closing one. A string with
+no escape, as most are, is cut out of the text where it lies."
   (json-expect scan #\")
   (with-json-scan (scan)
-    (let ((out (and read (make-string-output-stream))) (from i))
+    (let ((from i) (out nil))
       (loop
         (when (>= i end) (json-fail scan "a string not ended"))
         (let ((c (char text i)))
           (incf i)
           (case c
-            (#\" (return (if read (get-output-stream-string out) (values from (1- i)))))
-            (#\\ (json-escape scan out))
+            (#\" (return (cond (out (get-output-stream-string out))
+                               (read (subseq text from (1- i)))
+                               (t (values from (1- i))))))
+            (#\\ (when (and read (null out))
+                    ;; the first escape: what came before it written out, the rest after it
+                    (setf out (make-string-output-stream))
+                    (write-string text out :start from :end (1- i)))
+                  (json-escape scan out))
             (t (when (< (char-code c) 32) (json-fail scan "a control character in a string"))
                (when out (write-char c out)))))))))
 

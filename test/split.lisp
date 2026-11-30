@@ -162,7 +162,7 @@ whether the buffer has changes not saved; the frontend fourth."
         (let ((scratch (tuatara.buffer:find-buffer "*scratch*"))) (when scratch (tuatara.buffer:kill-buffer scratch)))
         (tuatara.buffer:make-buffer "*scratch*" :text "")
         (tuatara.frontend.fake:fake-queue-keys f "l v j j j t i X C-g C-g C-x C-s")
-        (tuatara.frontend.fake:fake-queue-action
+        (tuatara.frontend.fake:fake-queue-event
          f (lambda ()
              (setf during (list (file-text path) (tuatara.buffer:buffer-modified-p (tuatara.command:current-buffer)))
                    release t)
@@ -471,6 +471,14 @@ background."
     (multiple-value-bind (f editor) (background-split '("% f - f o o RET" "C-d") text)
       (true (tuatara.frontend.fake:fake-frame-showing f "Split ended: 3 cursors left alone"))
       (is string= (format nil "oo bar~%foo baz~%foo~%") (session-text editor)))))
+
+(define-modal-test (split ended-cursors-brought-back)
+  ;; cursors that end, by j or C-g, are one entry of the position ring: S brings every one back, and the
+  ;; keys act at them all again
+  (let ((three (format nil "abc~%abc~%abc")))
+    (is string= (format nil "ac~%ac~%ac") (split-text "l t t j S d" three))
+    (is string= (format nil "ac~%ac~%ac") (split-text "l t t C-g S d" three))
+    (true (search "3 cursors back" (split-echo "l t t j S" three)))))
 
 (define-modal-test (split split-cursors)
   (let ((three (format nil "abc~%abc~%abc")))
@@ -834,7 +842,7 @@ end its lines with a carriage return and a newline."
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (tuatara.buffer:make-buffer "*scratch*" :text (format nil "ab~%ab~%ab~%"))
     (tuatara.frontend.fake:fake-queue-keys f "% f - a RET")
-    (tuatara.frontend.fake:fake-queue-action
+    (tuatara.frontend.fake:fake-queue-event
      f (lambda ()
          (let* ((split tuatara.defaults::*split*)
                 (first (tuatara.defaults::split-hint split))
@@ -859,7 +867,7 @@ end its lines with a carriage return and a newline."
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (tuatara.buffer:make-buffer "*scratch*" :text (tuatara.defaults::repeated-text (format nil "ab~%") (1+ n)))
     (tuatara.frontend.fake:fake-queue-keys f (format nil "C-u ~{~a~^ ~} t" (coerce (princ-to-string (1- n)) 'list)))
-    (tuatara.frontend.fake:fake-queue-action
+    (tuatara.frontend.fake:fake-queue-event
      f (lambda ()
          (let ((split tuatara.defaults::*split*))
            (tuatara.defaults::settle-cursors split)
@@ -890,7 +898,7 @@ three, and how many cursors stand."
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (tuatara.buffer:make-buffer "*scratch*" :text (format nil "~v@{~a~%~:*~}" lines "a a a a a a a a a a"))
     (tuatara.frontend.fake:fake-queue-keys f "% f - a RET C-g")
-    (tuatara.frontend.fake:fake-queue-action
+    (tuatara.frontend.fake:fake-queue-event
      f (lambda ()
          (let* ((editor tuatara.command:*editor*)
                 (window (tuatara.command:current-window))
@@ -1734,3 +1742,73 @@ read at once; no more than CAP cursors are made."
   ;; the verbs of the split of matches are gone, with no other names
   (dolist (name '("split-insert" "split-append" "split-change" "split-delete" "split-quit"))
     (false (tuatara.command:find-command name) "~a is still a command" name)))
+
+(defun split-selections-painted (keys text)
+  "How the selections stand after KEYS are typed on TEXT: the real cursor's
+span as a list of its start and end, whether the buffer's mark is active, and
+the spans painted in :region or :region-secondary, each (START END FACE), in
+order."
+  (let ((result nil))
+    (flet ((look ()
+             (let* ((editor tuatara.command:*editor*)
+                    (window (tuatara.command:current-window))
+                    (buffer (tuatara.display:window-buffer window))
+                    (split tuatara.defaults::*split*)
+                    (rows (tuatara.display:window-rows window))
+                    (layers (tuatara.command::window-highlights-for editor window rows)))
+               (setf result
+                     (list (and split (multiple-value-list (tuatara.defaults::place-bounds
+                                                            buffer (tuatara.defaults::split-primary split))))
+                           (tuatara.buffer:buffer-mark-active-p buffer)
+                           (sort (loop for layer in layers
+                                       nconc (loop for (start end face) in layer
+                                                   when (member face '(:region :region-secondary))
+                                                     collect (list start end face)))
+                                 #'< :key #'first))))))
+      (run-keys (list keys #'look "C-g C-g C-g") :text text :width 60 :height 10))
+    result))
+
+(define-modal-test (split selections-painted-in-region-faces)
+  ;; after f, and at cursors made by t selecting characters or lines or made from a rectangle, the real
+  ;; cursor's selection is painted once, in :region, and every other cursor's in :region-secondary, in NORMAL
+  ;; state and in INSERT state
+  (let ((text (format nil "abc abc~%abc abc~%abc abc~%"))
+        (matches '((0 1) nil ((0 1 :region) (4 5 :region-secondary))))
+        (characters '((0 1) nil ((0 1 :region) (8 9 :region-secondary) (16 17 :region-secondary))))
+        (lines '((0 7) nil ((0 7 :region) (8 15 :region-secondary) (16 23 :region-secondary)))))
+    (loop for (keys expected) in `(("f - a RET" ,matches) ("f - a RET i" ,matches)
+                                   ("t t v l" ,characters) ("t t v l i" ,characters)
+                                   ("t t V" ,lines) ("t t V i" ,lines)
+                                   ("m v j j l t v l" ((18 19) nil ((2 3 :region-secondary) (10 11 :region-secondary)
+                                                                    (18 19 :region)))))
+          do (is equal expected (split-selections-painted keys text) "~a" keys))))
+
+(defun split-selections-painted-in-sight (lines)
+  "What one frame's look at the selections of the cursors makes, with ten
+cursors that select on each of LINES lines and twenty lines in sight: the
+octets SPLIT-HIGHLIGHTS makes, the least of three, and how many ranges it
+gives."
+  (let ((result nil))
+    (flet ((look ()
+             (let* ((editor tuatara.command:*editor*)
+                    (window (tuatara.command:current-window))
+                    (rows (tuatara.display:window-rows window)))
+               (setf result
+                     (list (loop repeat 3
+                                 minimize (let ((before (tuatara.bench::bytes-consed)))
+                                            (tuatara.defaults::split-highlights editor window rows)
+                                            (- (tuatara.bench::bytes-consed) before)))
+                           (length (tuatara.defaults::split-highlights editor window rows)))))))
+      (let ((tuatara-user:*cursors-limit* 100000))
+        (run-keys (list "% f - a RET" #'look "C-g C-g")
+                  :text (format nil "~v@{~a~%~:*~}" lines "a a a a a a a a a a") :width 100 :height 22)))
+    result))
+
+(define-modal-test (split selections-painted-only-in-sight)
+  ;; the selections painted in a frame are those of the lines in sight: a buffer twenty times as long makes
+  ;; the same ranges and no more garbage
+  (destructuring-bind (octets-few ranges-few) (split-selections-painted-in-sight 100)
+    (destructuring-bind (octets-many ranges-many) (split-selections-painted-in-sight 2000)
+      (true (<= 100 ranges-few 220) "~d ranges painted" ranges-few)
+      (is = ranges-few ranges-many)
+      (true (< (abs (- octets-many octets-few)) 512) "~:d octets at 100 lines, ~:d at 2,000" octets-few octets-many))))

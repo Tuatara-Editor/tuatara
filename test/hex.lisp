@@ -293,14 +293,14 @@
       (declare (ignore editor))
       (true (tuatara.frontend.fake:fake-frame-showing f "Could not sum *scratch*'s text (3 octets): false failed"))))
   ;; stopped at the start, nothing is summed
-  (let ((job (tuatara.defaults::start-hash nil "nothing" 3 (tuatara.defaults::text-source (tuatara.text:string->rope "abc") 0 3))))
+  (let ((job (tuatara.defaults::start-hash nil "nothing" 3 (tuatara.defaults::range-source (tuatara.text:string->rope "abc") 0 3))))
     (tuatara.runtime:job-stop job)
     (sb-thread:join-thread (tuatara.defaults::hash-job-thread job) :default nil)
     (true (member (tuatara.defaults::hash-job-status job) '(:stopped :done)))
     (tuatara.runtime:forget-job job))
   ;; a file the kernel makes up as it is read: summed to its end, not its size (0)
   (let* ((b (tuatara.buffer:make-buffer "hash-test" :text ""))
-         (job (tuatara.defaults::hash-file b #p"/proc/self/cmdline")))
+         (job (tuatara.defaults::hash-file b #p"/proc/self/cmdline" "/proc/self/cmdline")))
     (sb-thread:join-thread (tuatara.defaults::hash-job-thread job) :default nil)
     (is eq :done (tuatara.defaults::hash-job-status job))
     (true (plusp (car (tuatara.defaults::hash-job-done job))))
@@ -347,3 +347,34 @@
     (is string= "0000001f" (tuatara.display::hex-digits 31 8))
     (is string= "123456789a" (tuatara.display::hex-digits #x123456789a 8))
     (is string= "00000000" (tuatara.display::hex-digits 0 8))))
+
+(define-test (hex-and-sums holes-looked-up-once-a-row)
+  ;; octets of a file not arrived yet show as -- and ?, and many holes elsewhere in the file cost
+  ;; the rows shown nothing
+  (with-test-directory (dir)
+    (let* ((file (put-file (merge-pathnames "arriving.bin" dir) (make-string 200000 :initial-element #\A)))
+           (mapping (tuatara.text:map-file (namestring file)))
+           (rope (tuatara.text:mapping-rope mapping)))
+      (unwind-protect
+           (hex-holes-checked mapping rope)
+        (tuatara.text:close-mapping mapping)))))
+
+(defun hex-holes-checked (mapping rope)
+  "The checks of HOLES-LOOKED-UP-ONCE-A-ROW on ROPE, the text of the file
+MAPPING maps, given holes."
+  (flet ((holes (n)
+           (cons (cons 5 7) (loop for i from 0 below n collect (cons (+ 1000 (* 2 i)) (+ 1001 (* 2 i))))))
+         (seconds ()
+           (loop repeat 5
+                 minimize (let ((start (get-internal-real-time)))
+                            (tuatara.display::hex-layout rope 0 16)
+                            (tuatara.runtime:seconds-since start)))))
+    (setf (tuatara.text:mapping-holes mapping) (holes 10))
+    (let ((row (tuatara.display:row-string (svref (tuatara.display::hex-layout rope 0 1) 0))))
+      (true (search "41 41 41 41 41 -- -- 41" row) "~a" row)
+      (true (search "AAAAA??A" row) "~a" row))
+    (setf (tuatara.text:mapping-holes mapping) (holes 2000))
+    (let ((few (seconds)))
+      (setf (tuatara.text:mapping-holes mapping) (holes 8000))
+      (let ((many (seconds)))
+        (true (< (- many few) 1/500) "~,4f s with 2000 holes, ~,4f s with 8000" few many)))))

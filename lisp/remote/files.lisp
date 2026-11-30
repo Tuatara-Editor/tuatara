@@ -107,7 +107,8 @@ ending in /, as DIRECTORY-CANDIDATES gives those of a directory here:
 directories first, each with what is known of it; read from the server on
 the thread asking, those read for it within *REMOTE-CANDIDATES-SECONDS* given
 again instead, older ones let go of as new ones are kept. A name that would
-not show as it is (REMOTE-CLEAN-NAME-P) is left out. CANCEL, a cons whose car
+not show as it is (REMOTE-CLEAN-NAME-P), or is no name of one entry, as one
+holding a / (TUATARA.IO:ENTRY-NAME-P), is left out. CANCEL, a cons whose car
 turns true once they are no longer wanted, stops the reading then, waiting
 for the connection too (*REMOTE-CANCEL*), and none are given."
   (let ((*remote-cancel* cancel)
@@ -132,7 +133,7 @@ asked to put a question to you for them (*SSH-MAY-ASK*)."
                            #'tuatara.text:natural-string-lessp
                            :key #'car))
         (destructuring-bind (name . attributes) entry
-          (when (remote-clean-name-p name)
+          (when (and (remote-clean-name-p name) (tuatara.io:entry-name-p name))
             (let ((fields (stamp-fields (remote-stamp attributes) now)))
               (if (eq (remote-kind attributes) :directory)
                   (push (make-candidate (concatenate 'string name "/") :annotation fields) directories)
@@ -299,6 +300,26 @@ some directory; for work in the background."
 (defun remote-trusted-p (host)
   "True when HOST is on the list of trusted servers (\\[server-manager])."
   (and (state-list-find *trusted-servers* host) t))
+
+(defun remote-link-agreed-p (name)
+  "True when NAME, a path read from text (a link in a note) rather than typed,
+may be visited: a file here always; a file on another machine (/ssh:HOST:PATH)
+when HOST is a trusted server, a buffer here visits a file of it already, or
+you say yes to connecting to it, asked with the whole name in the details. A
+text from outside so cannot make Tuatara connect to a machine unasked."
+  (or (not (remote-name-p name))
+      (let ((host (remote-name-host name)))
+        (or (remote-trusted-p host)
+            (some (lambda (buffer)
+                    (let ((remote (buffer-remote buffer)))
+                      (and remote (string= (remote-file-host remote) host))))
+                  tuatara.buffer:*buffers*)
+            (yes-or-no-p* (format nil "Connect to ~a?" (escape-controls host))
+                          :details (format nil "~a~%~%The link leads to a file on that machine. Following it ~
+                                                connects there over ssh, which tells the machine your address ~
+                                                and offers it your account name and keys.~%"
+                                           (escape-controls name)))
+            (progn (message "Not followed") nil)))))
 
 (defun remote-find-file-functions (trusted)
   "The functions of TUATARA.BUFFER:*FIND-FILE-FUNCTIONS* run on the copy of a
@@ -913,7 +934,8 @@ holds (REMOTE-COPY-COMPARED)."
                                :missing (and arrival (format nil "~a has not all arrived" (remote-name host path))))
                         (setf said *file-view-said*)))))
          (buffer (or view
-                     (let ((tuatara.buffer:*find-file-functions* (remote-find-file-functions (remote-file-trusted remote)))
+                     (let ((tuatara.buffer:*find-file-functions*
+                             (remote-find-file-functions (remote-file-trusted remote)))
                            ;; read where it is being written: nothing need keep others' changes from it
                            (tuatara.io:*lease-large-files* (and (not arrival) tuatara.io:*lease-large-files*))
                            (tuatara.io:*clone-large-files* (and (not arrival) tuatara.io:*clone-large-files*))
@@ -1043,9 +1065,9 @@ how much is here and how to get the rest; NIL when all of it is here."
              (arrival (and remote (remote-file-arrival remote)))
              (mapping (tuatara.buffer:buffer-mapping buffer)))
         (when (or arrival (and mapping (tuatara.text:mapping-holes mapping)))
-          (format nil "~a has not all arrived~@[: ~a here~]; visiting it again or \\[revert-buffer] goes on ~
-                       with the rest"
-                  (buffer-remote-name buffer) (and arrival (arrival-amount-words arrival)))))))
+          (format nil "~a has not all arrived~@[: ~a here~]; visiting it again or ~a goes on with the rest"
+                  (buffer-remote-name buffer) (and arrival (arrival-amount-words arrival))
+                  (substitute-command-keys "\\[revert-buffer]"))))))
 
 (defun remote-waiting-text (job)
   "The text of the buffer of JOB, reading the rest of a file it waits for,
@@ -1265,19 +1287,20 @@ may be in it. The sum of what was sent is taken likewise."
     (let ((fd (tuatara.io:open-for-reading copy nil :accept '(:regular))))
       (unwind-protect
            (let ((size (tuatara.io:stamp-size (tuatara.io:fd-stamp fd copy))))
-             (handler-bind ((serious-condition (lambda (condition)
-                                                 (declare (ignore condition))
-                                                 (when (car partly) (setf (remote-write-job-partly job) t)))))
-               (setf (values (remote-write-job-attributes job) (remote-write-job-in-place job))
-                     (remote-upload host path fd size
-                                    :permissions (let ((mode (getf then :permissions))) (and mode (logand mode #o7777)))
-                                    :expected (lambda (attributes)
-                                                (and (not whole) (remote-changed-words remote attributes)))
-                                    :like then
-                                    :linked-refusal (let ((rules (evidence-rules)))
-                                                      (and rules (remote-machine-entries rules host)
-                                                           "one of them may be in an evidence directory"))
-                                    :partly partly)))
+             ;; told once the write is left, when what it leaves there is known
+             (unwind-protect
+                 (setf (values (remote-write-job-attributes job) (remote-write-job-in-place job))
+                       (remote-upload host path fd size
+                                      :permissions (let ((mode (getf then :permissions)))
+                                                     (and mode (logand mode #o7777)))
+                                      :expected (lambda (attributes)
+                                                  (and (not whole) (remote-changed-words remote attributes)))
+                                      :like then
+                                      :linked-refusal (let ((rules (evidence-rules)))
+                                                        (and rules (remote-machine-entries rules host)
+                                                             "one of them may be in an evidence directory"))
+                                      :partly partly))
+               (when (car partly) (setf (remote-write-job-partly job) t)))
              (when (<= size +remote-hash-most+)
                (setf (remote-write-job-sum job) (file-sha256 copy))))
         (sb-posix:close fd)))))
@@ -1397,7 +1420,9 @@ buffer is read again from it, one step that undo takes back."
 (defun remote-read-again-in (buffer job)
   "Put the new copy JOB read in the place of the one BUFFER visits, and read BUFFER again from it."
   (let ((remote (buffer-remote buffer)) (new (remote-read-job-remote job)) (copy (remote-read-job-copy job)))
-    (cond ((null copy)
+    (cond ((and (null copy) (eq :directory (remote-read-job-kind job)))
+           (message "~a is a directory on the server now" (buffer-remote-name buffer)))
+          ((null copy)
            (message "~a is not on the server any more" (buffer-remote-name buffer)))
           (t (tuatara.io:rename-path copy (tuatara.io:native (tuatara.buffer:buffer-file buffer)) :replace t)
              (when (remote-file-arrival remote)

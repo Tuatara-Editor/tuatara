@@ -251,7 +251,7 @@ there would not use what is in it."
 
 (defun refuse-on-evidence (host)
   "Refuse when the directory language servers are kept in on HOST is evidence
-(REMOTE-EVIDENCE-WORDS), named from the root there, as it may not exist yet."
+\(REMOTE-EVIDENCE-WORDS), named from the root there, as it may not exist yet."
   (when (evidence-rules)
     (let ((why (remote-evidence-words host (concatenate 'string (string-right-trim "/" (remote-real-path host "")) "/"
                                                         tuatara.lsp:*brought-language-servers-directory*))))
@@ -328,7 +328,7 @@ among what was brought, after OTHERS, the rest of that list."
 (defun copy-language-server (job fd size found ours entries others)
   "For JOB, send its program, open as file descriptor (FD), SIZE octets of sum
 OURS, to its server, where FOUND are the attributes of what has its name
-(NIL for nothing), to take its name only once its sum there is OURS. It is
+\(NIL for nothing), to take its name only once its sum there is OURS. It is
 listed among what was brought (ENTRIES) first, and the list put back when it
 does not take its name; once it does, it is listed after OTHERS, the rest
 of that list."
@@ -420,9 +420,9 @@ directory too once nothing is left in it."
                  (let ((left (remove name entries :key #'first :test #'string=)))
                    (write-server-manifest host left)
                    (unless left
-                     (handler-case (remote-change host :rmdir (string-right-trim "/"
-                                                                                 tuatara.lsp:*brought-language-servers-directory*))
-                       (sftp-refusal () nil)))))
+                     (let ((directory (string-right-trim "/" tuatara.lsp:*brought-language-servers-directory*)))
+                       (handler-case (remote-change host :rmdir directory)
+                         (sftp-refusal () nil))))))
                (setf (server-program-job-words job) (format nil "~a taken away from ~a" name host))))))))
 
 (defun start-server-program-job (host program path work)

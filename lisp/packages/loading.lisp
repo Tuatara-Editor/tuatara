@@ -66,13 +66,21 @@ yours."
   (package-cache-place (tuatara.io:slash-ended (tuatara.io:native directory))))
 
 (defun tuatara-user:package-file (name)
-  "The file NAME (\"helper.sh\") of the package being loaded: in its
-directory, or the directory of the file being loaded when no package is. A package
-names its own files so, as where it is loaded from is the cache's."
-  (merge-pathnames name (or *package-directory*
+  "The path of the file NAME (\"helper.sh\") of the package being loaded, a
+native name: in its directory, or the directory of the file being loaded when
+no package is. A package names its own files so, as where it is loaded from
+is the cache's."
+  (tuatara.io:path-join (or *package-directory*
                             (and *load-truename*
                                  (make-pathname :name nil :type nil :version nil :defaults *load-truename*))
-                            *default-pathname-defaults*)))
+                            *default-pathname-defaults*)
+                        name))
+
+(defun native-pathname (name)
+  "The pathname of the file or directory NAME, a native name (a pathname is
+returned as it is), in which [, *, ? and \\ are only characters, for the
+functions that take a pathname."
+  (if (pathnamep name) name (uiop:parse-native-namestring name)))
 
 (defun compile-failure-words (report)
   "Why compiling a file failed, on one line, from REPORT, what the compiler
@@ -147,7 +155,8 @@ only you may read."
 (defun read-kept-list (file)
   "The list WRITE-KEPT-LIST wrote to FILE, nothing in it evaluated, and true
 as a second value; NIL when there is none or it cannot be read."
-  (let ((text (ignoring-errors-reported ("reading ~a" file) (and (probe-file file) (tuatara.io:file-text file)))))
+  (let ((text (ignoring-errors-reported ("reading ~a" file)
+                (and (tuatara.io:path-kind file) (tuatara.io:file-text file)))))
     (when text
       (handling-errors-reported ("reading ~a" file)
           (with-standard-io-syntax
@@ -231,10 +240,11 @@ labels. The places they gave commands to run in (COMMANDS-FOR-MODE) go,
 Tuatara's own among them. Their ways of showing text (DEFINE-DISPLAY-TOGGLE)
 go. Their functions on the lists of functions Tuatara calls (*FILE-VIEWS*,
 *TICK-FUNCTIONS* and the rest) go, and so do the hooks they added to modes
-(ADD-MODE-HOOK) and their methods of Tuatara's generic functions. Their settings are settings no more, their values kept for
-when they load again. Their faces stay, doing nothing. A function is theirs
-when one of their symbols names it, or it was made in one of their functions
-or by a file of DIRECTORY."
+\(ADD-MODE-HOOK) and their methods of Tuatara's generic functions. Their
+settings are settings no more, their values kept for when they load again.
+Their faces stay, doing nothing. A function is theirs when one of their
+symbols names it, or it was made in one of their functions or by a file of
+DIRECTORY."
   (when own
     (labels ((own-p (name)
                (typecase name
@@ -341,18 +351,20 @@ compiled apart (REFUSE-PACKAGE)."
         (let* ((needs (handler-case (getf kept :needs) (type-error () nil)))
                (sources (handler-case (getf kept :sources) (type-error () nil)))
                (missing (and (listp needs) (remove-if #'needed-name-present-p (remove-if-not #'needed-name-p needs))))
-               (kept-at (or (ignoring-errors-reported ("reading the time of ~a" file) (file-write-date file)) 0)))
+               (kept-at (or (ignoring-errors-reported ("reading the time of ~a" file)
+                              (file-write-date (native-pathname file)))
+                            0)))
           ;; file times are whole seconds: a file of the refusal's second may have changed after it
           (if (and missing (consp sources) (handler-case (list-length sources) (type-error () nil))
                    (every (lambda (source)
                             (and (consp source) (stringp (car source)) (integerp (cdr source))
                                  (eql (ignoring-errors-reported ("reading the time of ~a" (car source))
-                                                                (file-write-date (car source)))
+                                                                (file-write-date (native-pathname (car source))))
                                       (cdr source))
                                  (< (cdr source) kept-at)))
                           sources))
               (refuse-package check missing)
-              (handler-case (delete-file file) (file-error () nil))))))))
+              (handler-case (delete-file (native-pathname file)) (file-error () nil))))))))
 
 (defun compile-package-file (file fasl)
   "Compile FILE, of a package, into FASL, and keep beside it the names its
@@ -381,7 +393,8 @@ finds the old one or the new, and the new one's names with it."
                            (note-package-compiling file)
                            ;; a compilation unit of its own: what it finds undefined is said at its end
                            (with-compilation-unit (:override t)
-                             (compile-file file :output-file temporary :verbose nil :print nil))))))
+                             (compile-file (native-pathname file) :output-file (native-pathname temporary)
+                                                                  :verbose nil :print nil))))))
            (unless output
              (refuse "~a could not be compiled~@[: ~a~]" (abbreviated-path (tuatara.io:native file))
                      (or (compile-failure-words (get-output-stream-string report)) (first said))))
@@ -392,7 +405,8 @@ finds the old one or the new, and the new one's names with it."
              (log-message (format nil "~a compiled with ~d warning~:p: ~a" (abbreviated-path (tuatara.io:native file))
                                   (length said) (first (last said)))))
            needed)
-      (when (probe-file temporary) (handler-case (delete-file temporary) (file-error () nil))))))
+      (when (tuatara.io:path-kind temporary)
+        (handler-case (delete-file (native-pathname temporary)) (file-error () nil))))))
 
 (defvar *package-load-stop* nil
   "While a package loads in the background (START-PACKAGE-LOAD), a cons whose
@@ -442,13 +456,14 @@ the loading was asked to stop (*PACKAGE-LOAD-STOP*)."
                     ;; be older than the file's last change, and is made again, unless it was
                     ;; just made apart for this very load (made again at the next one)
                     (if (and read (handler-case (every #'needed-name-p kept) (type-error () nil))
-                             (probe-file fasl)
+                             (tuatara.io:path-kind fasl)
                              (funcall (if (eq *package-compiling* :refused) #'>= #'>)
-                                      (file-write-date fasl) (file-write-date file)))
+                                      (file-write-date (native-pathname fasl))
+                                      (file-write-date (native-pathname file))))
                         kept
                         (compile-package-file file fasl)))))
       (when check
-        (push (cons (namestring file) (file-write-date file)) (package-check-sources check))
+        (push (cons file (file-write-date (native-pathname file))) (package-check-sources check))
         (when needed
           (let* ((own (package-check-own check))
                  (missing (remove-if (lambda (n) (or (not (outside-name-p n check own)) (needed-name-present-p n)))
@@ -456,9 +471,9 @@ the loading was asked to stop (*PACKAGE-LOAD-STOP*)."
             (when missing (refuse-package check missing))))
         (setf (package-check-needs check) (union needed (package-check-needs check) :test #'equal)))
       (let ((*package* (find-package :tuatara-user))
-            (*package-directory* (make-pathname :name nil :type nil :version nil :defaults file)))
+            (*package-directory* (make-pathname :name nil :type nil :version nil :defaults (native-pathname file))))
         (when check (setf (package-check-begun check) t))
-        (load fasl)))))
+        (load (native-pathname fasl))))))
 
 (defun tuatara-user:load-package-file (name)
   "Compile, when it has changed since, and load the file NAME (\"example.lisp\")
@@ -488,7 +503,7 @@ editor, a buffer, or changes outside Tuatara (files written, programs
 started). Where it fails there, the package is compiled as it loads in the
 editor instead."
   (let ((file (tuatara-user:package-file name)))
-    (unless (probe-file file) (refuse "The package has no file ~a" (abbreviated-path (tuatara.io:native file))))
+    (unless (tuatara.io:path-kind file) (refuse "The package has no file ~a" (abbreviated-path file)))
     (if (or *package-check* (not *loading-package-name*))
         (load-checked-file file *package-check*)
         (let* ((check (make-package-check *loading-package-name* (beside-fasl (package-fasl file) "refused")))
@@ -511,15 +526,16 @@ DIRECTORY FILE), FILE its entry when named, the one loaded last first: never
 deleted while the editor runs.")
 
 (defun load-package-for-test (name directory &key (tests t))
-  "Load the package NAME from DIRECTORY as load-package loads one fetched anew:
-each of its files compiled afresh, its names checked; then, with TESTS (as
-standard), DIRECTORY's test.lisp, its tests, when there is one. For a package
-repository's tests, or its manual, made against a Tuatara source tree. NIL when it loaded; else why Tuatara
-refused it, a string: it uses a name this Tuatara lacks. It is counted
-among the packages loaded from their directory (*LOADED-PACKAGE-DIRECTORIES*),
-so that its functions can be run shut in (SANDBOX-CALL)."
-  (dolist (file (uiop:directory-files directory "*.lisp"))
-    (uiop:delete-file-if-exists (package-fasl file)))
+  "Load the package NAME from DIRECTORY as load-package loads one fetched
+anew: each of its files compiled afresh, its names checked; then, with TESTS
+\(as standard), DIRECTORY's test.lisp, its tests, when there is one. For a
+package repository's tests, or its manual, made against a Tuatara source tree.
+NIL when it loaded; else why Tuatara refused it, a string: it uses a name this
+Tuatara lacks. It is counted among the packages loaded from their directory
+\(*LOADED-PACKAGE-DIRECTORIES*), so that its functions can be run shut in
+\(SANDBOX-CALL)."
+  (dolist (file (uiop:directory-files (tuatara.io:directory-pathname directory) "*.lisp"))
+    (uiop:delete-file-if-exists (native-pathname (package-fasl file))))
   (handler-case
       (let ((*package-directory* directory)
             (*loading-package-name* name))
@@ -527,8 +543,8 @@ so that its functions can be run shut in (SANDBOX-CALL)."
         (setf *loaded-package-directories*
               (cons (list name (tuatara.io:native directory) nil)
                     (remove name *loaded-package-directories* :key #'first :test #'string=)))
-        (let ((file (merge-pathnames "test.lisp" directory)))
-          (when (and tests (probe-file file)) (load file)))
+        (let ((file (tuatara.io:path-join directory "test.lisp")))
+          (when (and tests (tuatara.io:path-kind file)) (load (native-pathname file))))
         nil)
     (package-lacks-names (refusal) (princ-to-string refusal))))
 
@@ -599,7 +615,7 @@ looked for on the PATH."
 (defun package-entry (directory name file)
   "The file a package called NAME in DIRECTORY is loaded by: FILE when given,
 else NAME.lisp, else load.lisp; NIL when there is none."
-  (some (lambda (entry) (and entry (probe-file (merge-pathnames entry directory)) entry))
+  (some (lambda (entry) (and entry (tuatara.io:path-kind (tuatara.io:path-join directory entry)) entry))
         (list file (concatenate 'string name ".lisp") "load.lisp")))
 
 ;;; The version of Tuatara a package needs

@@ -23,7 +23,8 @@ for path in "$@"; do
   cp -L "$path" "$out/lib/$name"
   real="$(readlink -f "$path")"
   # dpkg lists a file under /lib where the library's real path is under /usr/lib
-  package="$({ dpkg -S "$real" "${real#"${USR_ROOT:-/usr}"}" 2>/dev/null || true; } | head -1 | sed 's/: .*//; s/:[a-z0-9]*$//')"
+  package="$({ dpkg -S "$real" "${real#"${USR_ROOT:-/usr}"}" 2>/dev/null || true; } | head -1 |
+    sed 's/: .*//; s/:[a-z0-9]*$//')"
   [ -n "$package" ] || { echo "$path belongs to no package" >&2; exit 1; }
   [ -f "$docs/$package/copyright" ] || { echo "$package has no copyright file" >&2; exit 1; }
   cp -L "$docs/$package/copyright" "$out/copyright/$package.copyright"

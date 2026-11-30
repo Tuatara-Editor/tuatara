@@ -52,7 +52,8 @@ TEXTS = [
 ]
 
 # rules large enough to take a while to answer, many patterns and tests each
-LARGE_RULES = b' '.join(b'((identifier) @c%d (#match? @c%d "^x%d$") (#set! k "v%d"))' % (i, i, i, i) for i in range(400))
+LARGE_RULES = b' '.join(
+    b'((identifier) @c%d (#match? @c%d "^x%d$") (#set! k "v%d"))' % (i, i, i, i) for i in range(400))
 
 u = lambda *xs: struct.pack('<%dI' % len(xs), *[x & 0xffffffff for x in xs])
 padded = lambda b: b + b'\0' * (-len(b) % 4)
@@ -202,7 +203,8 @@ def made_request():
         body = u(a([parser, word()]))
     elif op == OP_PARSE:
         text = rnd.choice(TEXTS)
-        body = u(parser, a([tree, 0, word()]), rnd.choice([0, 1, 2000])) + struct.pack('<Q', rnd.choice([0, 1 << 20, 1 << 40]))
+        body = (u(parser, a([tree, 0, word()]), rnd.choice([0, 1, 2000]))
+                + struct.pack('<Q', rnd.choice([0, 1 << 20, 1 << 40])))
     elif op in (OP_COPY, OP_TREE_DELETE, OP_HAS_ERROR):
         body = u(a([tree, word()]))
     elif op == OP_QUERY:

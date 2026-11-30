@@ -142,13 +142,17 @@ otherwise (TUATARA.DISPLAY:ADD-REPLACEMENTS)."
   "The document a key of a buffer's hints is for: the key, or for code lenses its first."
   (if (consp key) (car key) key))
 
-(defun forget-hints (buffer &optional doc)
-  "BUFFER's inlay hints and code lenses let go, those of DOC alone when given;
-its display as its mode has it once none are left."
-  (setf (tuatara.buffer:buffer-local buffer 'lsp-hints)
-        (and doc (remove doc (tuatara.buffer:buffer-local buffer 'lsp-hints) :key #'hints-doc)))
-  (unless (tuatara.buffer:buffer-local buffer 'lsp-hints)
+(defun drop-hints (buffer test)
+  "Let go of those of BUFFER's inlay hints and code lenses whose key TEST, a
+function, is true of; its display as its mode has it once none are left."
+  (unless (setf (tuatara.buffer:buffer-local buffer 'lsp-hints)
+                (remove-if test (tuatara.buffer:buffer-local buffer 'lsp-hints) :key #'car))
     (tuatara.display:remove-replacements buffer :hints)))
+
+(defun forget-hints (buffer &optional doc)
+  "BUFFER's inlay hints let go, its code lenses kept; with DOC, the hints and
+code lenses of DOC alone."
+  (drop-hints buffer (if doc (lambda (key) (eq (hints-doc key) doc)) #'atom)))
 
 (defun toggle-server-showing (setting ask forget words)
   "Turn SETTING (a variable's symbol), what servers show in buffers, on or
@@ -278,10 +282,9 @@ without their title on the lines the windows show, what they say asked for
                                                                         (tuatara.display:window-rows window))))))))))))
 
 (defun forget-lenses (buffer)
-  "BUFFER's code lenses let go."
-  (setf (tuatara.buffer:buffer-local buffer 'lsp-hints)
-        (remove-if #'consp (tuatara.buffer:buffer-local buffer 'lsp-hints) :key #'car)
-        (tuatara.buffer:buffer-local buffer 'lsp-lenses) nil
+  "BUFFER's code lenses let go, its inlay hints kept."
+  (drop-hints buffer #'consp)
+  (setf (tuatara.buffer:buffer-local buffer 'lsp-lenses) nil
         (tuatara.buffer:buffer-local buffer 'lsp-lens-lines) nil
         (tuatara.buffer:buffer-local buffer 'lsp-lenses-asked) nil))
 

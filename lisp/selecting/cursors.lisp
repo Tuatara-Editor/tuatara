@@ -220,27 +220,27 @@ answer now, MOOD as SPLIT-HINT-MOOD gave it."
   (cond ((eq (split-phase split) :edit)
          (split-edit-hint split kept "back to the cursors"))
         ((split-virtual split)
-         (split-say "Split: ~a, those out of sight written in the background; ~
+         (format-with-keys nil "Split: ~a, those out of sight written in the background; ~
 \\<*tuatara-normal-keymap*>\\[backward-char] \\[forward-char] \\[beginning-of-line] \\[end-of-line] move all; ~
 \\<*virtual-cursor-keymap*>\\[cursors-insert] \\[cursors-append] \\[cursors-insert-line] \\[cursors-append-line] ~
 \\[cursors-change] \\[cursors-delete], \\[cursors-quit]"
-                    (split-places-phrase split)))
+                           (split-places-phrase split)))
         ((eq mood :running)
-         (split-say "Split: ~a, mark run; ~
+         (format-with-keys nil "Split: ~a, mark run; ~
 \\<*mark-run-keymap*>\\[select-word] \\[select-symbol] \\[select-word-backward] \\[select-symbol-backward] ~
 \\[select-sentence] \\[select-sentence-backward] grow, \\[backward-char] \\[forward-char] ~
 \\[mark-run-line-start] \\[mark-run-line-end] \\[mark-run-exchange] adjust, \\[repeat] again, ~
 \\[mark-run-step-back] \\[mark-run-step-forward] step, \\[mark-run-cancel] or \\<*cursor-keymap*>\\[cursors-quit] ends"
-                    (places-phrase (length (split-places split)))))
+                           (places-phrase (length (split-places split)))))
         (t
-         (split-say "Split: ~a~:[~; selecting~]~a; ~
+         (format-with-keys nil "Split: ~a~:[~; selecting~]~a; ~
 \\<*cursor-keymap*>\\[add-cursor-below] \\[add-cursor-above] add, \\[drop-last-cursor] drop, ~
 \\[align-cursors] line up, \\[cursors-select] \\[cursors-select-lines] \\`m' \\[cursors-run-toggle] select, ~
 \\[cursors-insert] \\[cursors-append] \\[cursors-insert-line] \\[cursors-append-line] ~
 \\[cursors-open-below] \\[cursors-open-above] \\[cursors-change] \\[cursors-delete] ~
 \\[cursors-copy] \\[cursors-yank] \\[cursors-kill-line], \\[split-selection] find, \\[cursors-quit]"
-                    (places-phrase (length (split-places split))) (eq mood :selecting)
-                    (hidden-left-words (split-hidden split))))))
+                           (places-phrase (length (split-places split))) (eq mood :selecting)
+                           (hidden-left-words (split-hidden split))))))
 
 (defun split-edit-primary (split)
   "Make SPLIT ready for the typing a verb starts, noting whether its cursors
@@ -305,6 +305,33 @@ there may be (PAST-LIMIT-CHOICE, which may ask)."
     (arm-split split *cursor-keymap*)
     split))
 
+(defun bring-back-cursors (buffer entry words)
+  "Make the cursors ENTRY keeps, a CURSORS-PLACE of BUFFER's position ring, the
+cursors in force again, each with its selection, wherever the edits since have
+moved them, those that now meet made one (SETTLE-CURSORS), point at the real
+one, in NORMAL state; said with WORDS, which name the position."
+  (let* ((split (begin-cursor-split buffer (cursors-place-column entry)))
+         (kept (cursors-place-places entry))
+         ;; places of their own, so that the entry stays as the cursors ended however these move
+         (places (map 'simple-vector
+                      (lambda (place)
+                        (multiple-value-bind (start end) (place-bounds buffer place)
+                          (let ((copy (make-place buffer start end)))
+                            (setf (place-at-end copy) (place-at-end place)
+                                  (place-anchored copy) (place-anchored place)
+                                  (place-line copy) (place-line place)
+                                  (place-offset copy) (place-offset place))
+                            copy)))
+                      kept)))
+    (setf (split-places split) places
+          (split-primary split) (aref places (or (position (cursors-place-primary entry) kept) 0))
+          *split* split)
+    (arm-split split *cursor-keymap*)
+    (settle-cursors split)
+    (when (and *modal-editing* (not (eq (modal-state buffer) :normal)))
+      (set-modal-state :normal buffer))
+    (message "~a back, ~a" (string-capitalize (split-places-phrase split) :end 1) words)))
+
 (defun begin-cursor-split (buffer column)
   "A new split of cursors in BUFFER whose new cursors go to COLUMN, its keys
 made from those NORMAL state has now (BEGIN-SPLIT)."
@@ -323,12 +350,13 @@ made from those NORMAL state has now (BEGIN-SPLIT)."
 
 (defun cursor-spots (buffer from column n above)
   "The N positions at COLUMN on the screen on the lines after FROM's, or
-before it when ABOVE, nearest first (TUATARA.DISPLAY:BUFFER-MOVE-TO-SCREEN-COLUMN,
-as moving a line down finds them); a shorter line gives its end. The lines are those a
-window shows: the text a fold hides is passed over with the line whose end it
-hides, and a narrowed buffer has none outside the part shown. Refuses when
-there are not N lines that way; the empty line after the last newline is not
-one, nor is the line that starts where the part shown ends."
+before it when ABOVE, nearest first
+\(TUATARA.DISPLAY:BUFFER-MOVE-TO-SCREEN-COLUMN, as moving a line down finds
+them); a shorter line gives its end. The lines are those a window shows: the
+text a fold hides is passed over with the line whose end it hides, and a
+narrowed buffer has none outside the part shown. Refuses when there are not N
+lines that way; the empty line after the last newline is not one, nor is the
+line that starts where the part shown ends."
   (multiple-value-bind (low high) (tuatara.buffer:buffer-bounds buffer)
     (let ((line (tuatara.display:visible-line-start buffer from))
           (way (if above "above" "below"))
@@ -371,8 +399,8 @@ than CAP, not exact."
   "Where a cursor goes on each of the ROWS lines of BUFFER from START, a line
 start, below END, but the line starting at HERE: at COLUMN on the screen
 \(TUATARA.DISPLAY:BUFFER-MOVE-TO-SCREEN-COLUMN), or at the line's end where it
-is shorter; top first. The lines are read a block at a
-time, or, when they are long, each found by its number."
+is shorter; top first. The lines are read a block at a time, or, when they are
+long, each found by its number."
   (let ((rope (tuatara.buffer:buffer-text buffer)))
     (if (and (tuatara.text:rope-indexed-p rope) (> (- end start) (* 4096 (max 1 rows))))
         (loop with first = (tuatara.text:byte->line rope start)
@@ -698,9 +726,10 @@ then waits its turn, its rows and SKIP's places followed."
   "Put a cursor on each of the ROWS lines of BUFFER from START, a line start,
 below END (more, unless EXACT), at COLUMN, the real one on the line starting
 at HERE; with SHOWN, the lines a fold or a search filter hides are passed over
-and not counted in ROWS. These are more than there may be (PLACE-LIMIT of *CURSORS-LIMIT*), so
-those in sight are held, as many as there may be, and the others are written
-in the background once a verb is done at those held. Returns what to say."
+and not counted in ROWS. These are more than there may be (PLACE-LIMIT of
+*CURSORS-LIMIT*), so those in sight are held, as many as there may be, and the
+others are written in the background once a verb is done at those held.
+Returns what to say."
   (multiple-value-bind (limit why) (place-limit)
     (let ((version (tuatara.buffer:buffer-version buffer))
           (bottom (tuatara.buffer:buffer-line-start buffer (max start (1- end)))))
@@ -1097,9 +1126,9 @@ cursor its own part back, top to bottom. Another kill with as many lines as
 there are cursors gives each its own line. Else each gets the whole kill. A
 count pastes that many copies, one at least. A selection of lines is replaced
 as whole lines: a paste that ends with a newline slots in as complete lines,
-one that does not keeps the line's newline. One change. When a selection replaced would
-take part of the text a fold hides, but not all of it, nothing is pasted: the
-fold is shown instead, and the key pressed again pastes."
+one that does not keeps the line's newline. One change. When a selection
+replaced would take part of the text a fold hides, but not all of it, nothing
+is pasted: the fold is shown instead, and the key pressed again pastes."
   (take-in-clipboard)
   (let* ((split (live-cursors)) (b (split-buffer split))
          (text (first (editor-kill-ring *editor*)))
@@ -1153,9 +1182,9 @@ a selected line with its newline, the selection, or nothing at the cursor."
 (define-command cursors-kill-line ()
   "Kill from every cursor to the end of its line, or as far as the next cursor
 on the line, as one kill and one change; a cursor at its line's end kills
-nothing. When that would take part of the
-text a fold hides, but not all of it, nothing is killed: the fold is shown
-instead, and the key pressed again kills."
+nothing. When that would take part of the text a fold hides, but not all of
+it, nothing is killed: the fold is shown instead, and the key pressed again
+kills."
   (let* ((split (live-cursors)) (b (split-buffer split))
          (places (split-places split))
          (spans (loop for i below (length places)

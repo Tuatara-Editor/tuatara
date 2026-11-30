@@ -67,11 +67,6 @@ from its standard output.
 - nil: every language keeps its usual formatter, as standard."
   :values (list-of "(LANGUAGE PROGRAM ARGUMENT...)"))
 
-(defun language-key (language)
-  "The name of LANGUAGE (a language, or a symbol or string naming one) in
-lower case, as its tools are known by: python, rust."
-  (string-downcase (string (if (language-p language) (language-name language) language))))
-
 (defun language-tools (language)
   "What is known of LANGUAGE's tools (a language, or a symbol or string naming
 one), as *KNOWN-LANGUAGE-TOOLS* keeps it, or NIL."

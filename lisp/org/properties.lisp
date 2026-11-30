@@ -57,7 +57,8 @@ of TREE."
 
 (defun org-file-properties-read (tree name)
   "The value TREE's #+PROPERTY: lines give property NAME, read from them, as
-ORG-FILE-PROPERTIES gives it."
+ORG-FILE-PROPERTIES gives it: those under headlines too, as in Org, each in
+the order of the text."
   (let ((value nil))
     (labels ((walk (node)
                (when (and (eq (org-node-type node) 'keyword) (string= (org-property node :key) "PROPERTY"))
@@ -66,7 +67,7 @@ ORG-FILE-PROPERTIES gives it."
                         (key (subseq text 0 space))
                         (rest (if space (string-trim *org-blanks* (subseq text space)) "")))
                    (setf value (org-property-with value name key rest))))
-               (when (member (org-node-type node) '(org-data section))
+               (when (member (org-node-type node) '(org-data section headline))
                  (mapc #'walk (org-node-children node)))))
       (walk tree))
     value))
@@ -112,7 +113,7 @@ away (a tab counting to the next eighth column)."
 
 (defun org-block-code (block)
   "The code of BLOCK, a source block, as it is tangled and exported: its lines
-unescaped and their common indentation taken away (`org-remove-common-indentation')."
+unescaped and their common indentation taken away (ORG-REMOVE-COMMON-INDENTATION)."
   (org-remove-common-indentation (or (org-property block :value) "")))
 
 (defun org-trim-code (code)

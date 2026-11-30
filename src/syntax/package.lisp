@@ -11,10 +11,12 @@
 background, colouring and moving by syntax.")
   (:export #:url-pattern #:search-forward #:search-backward #:case-fold-p #:*serial-window* #:*parallel-piece*
            #:by-pattern-p #:named-pattern-p #:own-named-pattern-p #:forget-own-named-pattern
-           #:compile-regex #:compile-pattern #:*regex-thorough* #:regex-search-forward #:regex-search-backward
-           #:regex-search-all #:regex-within-line-p #:regex-line-alone-p #:fold-class
-           #:literal-pattern-p #:regex-case-fold-p #:map-regex-matches #:matched-text #:map-slice-matches #:make-decoder
-           #:with-decoder #:*regex-longest-match*
+           #:compile-regex #:compile-pattern #:compile-pattern-or-why #:*regex-thorough* #:regex-search-forward
+           #:regex-search-backward
+           #:regex-search-all #:regex-within-line-p #:regex-line-alone-p #:regex-reach #:fold-class
+           #:literal-pattern-p #:regex-special-char-p #:regex-case-fold-p #:map-regex-matches #:matched-text
+           #:map-slice-matches #:make-decoder
+           #:with-decoder #:*regex-longest-match* #:+regex-overlap+
            #:map-literal-matches #:collect-matches #:join-pieces #:bracket-end #:pattern-refused #:pattern-refused-words
            #:pattern-group-count
            ;; tree-sitter: grammars, parsing, queries
@@ -24,7 +26,7 @@ background, colouring and moving by syntax.")
            #:buffer-helper-soon #:kept-helper #:forget-buffer-helper #:helper-memory #:*syntax-helper-memory*
            #:*syntax-helper-wait* #:host-trusted-text-p #:host-say-helper-ended #:host-say-helper-refused
            #:host-buffer-shown-p #:host-must-not-wait-p #:helper-parsing #:helper-kind #:helper #:helper-p
-           #:helper-alive #:helper-shared #:helper-ended #:stop-helpers #:tree #:tree-p #:parser #:parser-p
+           #:helper-alive #:helper-shared-p #:helper-ended #:stop-helpers #:tree #:tree-p #:parser #:parser-p
            #:*grammar-directories* #:grammar-directories #:user-grammar-directory #:user-grammar-store
            #:store-refused-why #:user-grammar-file #:user-grammar-p #:grammar-name-p
            #:host-user-grammar-allowed-p
@@ -34,8 +36,8 @@ background, colouring and moving by syntax.")
            #:query-error-grammar
            #:map-query-matches #:query-non-local #:disable-query-pattern #:query-starts #:query-source
            ;; syntax trees of buffers, and their colours
-           #:syntax #:syntax-p #:syntax-buffer #:buffer-syntax #:attach-syntax #:detach-syntax #:syntax-tree
-           #:syntax-grammar
+           #:syntax #:syntax-p #:syntax-buffer #:buffer-syntax #:parse-state #:attach-syntax #:detach-syntax
+           #:syntax-tree #:syntax-grammar
            #:syntax-rope #:syntax-broken #:parse-memory-limit #:parse-time-limit #:host-say-syntax-fault
            #:host-say-syntax-slow #:*syntax-time-limit* #:*syntax-time-per-megabyte* #:*syntax-memory-limit*
            #:*syntax-memory-per-octet* #:grammar-faulted #:grammar-failure #:parsers-let-go #:syntax-too-big

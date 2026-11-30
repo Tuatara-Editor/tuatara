@@ -116,6 +116,8 @@ directory on another machine: only a question for a file reads one there."
               (chosen (and *last-used-first* (chosen-paths))))
           (when expanded
             (when *path-listing* (stop-gathering (fourth *path-listing*)))
+            ;; the entries read afresh for each path typed: their sizes and ages as they are now
+            (setf *file-candidates-kept* nil)
             (setf *path-listing*
                   (list buffer start directory
                         (start-gathering "tuatara path completion"
@@ -188,7 +190,7 @@ nothing is there."
 (define-command open-path-at-point ()
   "Open the file or directory whose path is at the cursor in the text, as
 \\[find-file] opens it: a directory (/etc/, ~/notes/) in a list of it, a file
-\\(~/notes/todo.org, ./README.org, or a file: link's) in its buffer. A path not
+\(~/notes/todo.org, ./README.org, or a file: link's) in its buffer. A path not
 starting with / or ~ is taken from the directory the buffer stands in. With a
 prefix argument (\\[universal-argument] \\[open-path-at-point]), open it safely, as
 \\[find-file-safely] does; a path written in a buffer opened safely is always

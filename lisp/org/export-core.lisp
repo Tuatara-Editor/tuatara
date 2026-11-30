@@ -70,9 +70,9 @@ where they may not come, left out.")
   (macro-room *org-macro-limit*
               :documentation "How many more characters the macro calls of ORG-EXPORT may add, below 0 once they would
 pass *ORG-MACRO-LIMIT*.")
-  (macro-definitions nil
-                     :documentation "The macros the keywords of ORG-EXPORT define, as (KEYWORDS . DEFINITIONS), made
-again when its keywords change (ORG-MACRO-DEFINITIONS)."))
+  (memos (make-hash-table :test 'eq)
+         :documentation "What ORG-EXPORT has worked out from its keywords, by name, each as (KEYWORDS . VALUE),
+made again when its keywords change (ORG-EXPORT-PER-KEYWORDS)."))
 
 (defparameter *export-list-styles*
   '(("bullets" :bullet nil nil) ("none" :none nil "no bullets") ("numbers" :decimal "\\arabic{~a}." nil)
@@ -93,6 +93,16 @@ the one written as WORD is, else one in any case (NUMBERS, None); NIL for none."
 (defvar *org-export* nil
   "The ORG-EXPORT of the note being exported: an ORG-LATEX when it is written
 as LaTeX.")
+
+(defun org-export-per-keywords (name make &optional (export *org-export*))
+  "What MAKE, a function of no arguments, gives for the note EXPORT reads:
+worked out once for its keywords and kept under NAME, a symbol, until they
+change, so that what the keywords decide is not worked out again for each
+headline or character asked about."
+  (let ((made (gethash name (org-export-memos export))))
+    (if (and made (eq (car made) (org-export-keywords export)))
+        (cdr made)
+        (cdr (setf (gethash name (org-export-memos export)) (cons (org-export-keywords export) (funcall make)))))))
 
 (defun export-note (format &rest arguments)
   "Say, after the document being exported (*ORG-EXPORT*) is made, FORMAT with
@@ -341,7 +351,7 @@ another is given, when not given."
         default
         (cond ((string-equal value "t") t)
               ((string-equal value "nil") nil)
-              ((every #'digit-char-p value) (parse-integer value))
+              ((and (every #'digit-char-p value) (whole-number value :most-digits 9)))
               (t value)))))
 
 (defun org-export-headline-levels ()
@@ -444,23 +454,27 @@ its arguments in."
             ((string= key "keyword") (or (org-export-keyword (string-upcase (or (first args) ""))) ""))
             ((string= key "input-file")
              (if (org-export-file *org-export*) (tuatara.io:native-file-name (org-export-file *org-export*)) ""))
-            ((string= key "time") (format-time (or (first args) "%Y-%m-%d") (get-universal-time)))
+            ((string= key "time") (format-time (or (first args) "%Y-%m-%d") (org-now)))
             ((string= key "modification-time")
              (let ((stamp (and (org-export-file *org-export*) (tuatara.io:path-stamp (org-export-file *org-export*)))))
                (format-time (or (first args) "%Y-%m-%d")
-                            (if stamp (mtime-universal-time (tuatara.io:stamp-mtime stamp)) (get-universal-time)))))
+                            (if stamp (mtime-universal-time (tuatara.io:stamp-mtime stamp)) (org-now)))))
             ((string= key "n")
              (let* ((name (or (first args) ""))
                     (counters (org-export-macro-counters *org-export*)))
                (cond ((equal (second args) "-") (princ-to-string (gethash name counters 0)))
-                     ((and (second args) (every #'digit-char-p (second args)) (plusp (length (second args))))
-                      (princ-to-string (setf (gethash name counters) (parse-integer (second args)))))
+                     ((and (second args) (every #'digit-char-p (second args))
+                           (whole-number (second args) :most-digits 9))
+                      (princ-to-string (setf (gethash name counters) (whole-number (second args)))))
                      (t (princ-to-string (incf (gethash name counters 0)))))))
             (t
              (let ((definition (assoc key (org-macro-definitions) :test #'string-equal)))
                (when (and (null definition) (org-hiding-kind key))
-                 (refuse "{{{~a(...)}}} hides text only in the enhanced export (M-x org-export-latex-pdf-enhanced), ~
-                         or with a #+macro: ~a line of your own" key key))
+                 (refuse (substitute-command-keys "{{{~a(...)}}} hides text only in the enhanced export ~
+                                                   (\\[org-export-latex-pdf-enhanced]), or with a #+macro: ~a ~
+                                                   line of your own"
+                                                  :for-format t)
+                         key key))
                (when definition
                  (let ((body (cdr definition)))
                    ;; a value that is code is never run
@@ -531,18 +545,17 @@ DIRECTORY the note's directory for setup files named relative to it."
   "The macros the note EXPORT reads defines with #+MACRO: lines, its setup
 files' too, as (NAME . BODY), each name once with its last definition, in
 the order of their first."
-  (let ((made (org-export-macro-definitions export)))
-    (if (and made (eq (car made) (org-export-keywords export)))
-        (cdr made)
-        (let ((definitions '()))
-          (dolist (line (org-export-keyword-all "MACRO" export))
-            (let ((name (first (tuatara.text:split-words line))))
-              (when name
-                (let ((body (string-trim '(#\Space #\Tab) (subseq line (+ (search name line) (length name)))))
-                      (known (assoc name definitions :test #'string-equal)))
-                  (if known (setf (cdr known) body) (push (cons name body) definitions))))))
-          (cdr (setf (org-export-macro-definitions export)
-                     (cons (org-export-keywords export) (nreverse definitions))))))))
+  (org-export-per-keywords
+   'macro-definitions
+   (lambda ()
+     (let ((definitions '()))
+       (dolist (line (org-export-keyword-all "MACRO" export) (nreverse definitions))
+         (let ((name (first (tuatara.text:split-words line))))
+           (when name
+             (let ((body (string-trim '(#\Space #\Tab) (subseq line (+ (search name line) (length name)))))
+                   (known (assoc name definitions :test #'string-equal)))
+               (if known (setf (cdr known) body) (push (cons name body) definitions))))))))
+   export))
 
 (defparameter *redacted-words* "[redacted]"
   "What stands for hidden text where only plain words can be: a PDF's
@@ -551,9 +564,15 @@ bookmarks and facts, a Word document's contents, links and properties.")
 (defparameter *org-redaction-scanner*
   (cl-ppcre:create-scanner
    (concatenate 'string "(?:@@latex:\\\\texorpdfstring\\{\\\\redactedbox\\{n*\\}\\}\\{[^}]*\\}@@)?"
-                "@@docx:redacted:(\\d+)@@"))
+                "@@docx:redacted:(\\d{1,9})@@"))
   "Hidden text as ORG-EXPORT-REDACTION writes it, how many characters it hid a
 group; the Word document's part alone too.")
+
+(defparameter *org-export-most-redacted* 10000
+  "The most characters wide the black bar of a redaction is, in every export
+alike: in a Word document, on a web page, and as a table cell is counted when
+the table's columns are measured. A note may write the redaction's marker
+itself, with any number in it.")
 
 (defun org-export-redaction (kind text)
   "What {{{KIND(TEXT)}}} stands for, KIND redact or protect: TEXT as it is when
@@ -566,6 +585,19 @@ in neither, nor in what is made from them. What is made so is read back by
       (format nil "@@latex:\\texorpdfstring{\\redactedbox{~a}}{~a}@@@@docx:redacted:~d@@"
               (make-string (max 1 (length text)) :initial-element #\n) *redacted-words* (max 1 (length text)))
       text))
+
+(defun org-redaction-width (value)
+  "How many characters wide the black bar of VALUE, the text of an export
+snippet redacted:N, is: N, from 1 to *ORG-EXPORT-MOST-REDACTED*; the most for
+digits too many to read, 1 when N is not a whole number. A note from outside
+may write the snippet itself, so N is never taken as it is, nor a number of any
+length read."
+  (let* ((start (length "redacted:"))
+         (n (whole-number value :start start :most-digits 9)))
+    (cond (n (max 1 (min *org-export-most-redacted* n)))
+          ((and (< start (length value)) (not (find-if-not #'digit-char-p value :start start)))
+           *org-export-most-redacted*)
+          (t 1))))
 
 (defun org-export-plain (string)
   "STRING, the value of a keyword, as plain text for the PDF's facts: the
@@ -693,7 +725,9 @@ web, mail or news (ORG-LINK-ADDRESS); :FILE and the file's name as written;
 :HEADING or :TARGET and the heading or the element it leads to in the
 document (ORG-EXPORT-LINK-TARGET); :PLAIN and the words it shows when it has
 no description, the identifier of a note for denote:ID, else its target as
-written."
+written. A link to a heading, id or target the document does not have is
+:PLAIN, the words of its target without the * of a heading's, and said after
+the export (EXPORT-NOTE)."
   (let ((type (org-property node :type))
         (path (org-property node :path)))
     (cond ((funcall picture-p node) :picture)
@@ -701,7 +735,13 @@ written."
           ((string= type "file") (values :file path))
           (t (let ((target (org-export-link-target node)))
                (cond ((null target)
-                      (values :plain (if (uiop:string-prefix-p "denote:" path) (subseq path 7) path)))
+                      (when (member type '("id" "custom-id" "fuzzy") :test #'string=)
+                        (export-note "~a leads to nothing in the document: written as its words"
+                                     (org-export-written node)))
+                      (values :plain (cond ((uiop:string-prefix-p "denote:" path) (subseq path 7))
+                                           ((and (string= type "fuzzy") (uiop:string-prefix-p "*" path))
+                                            (string-left-trim " " (subseq path 1)))
+                                           (t path))))
                      ((eq (org-node-type target) 'headline) (values :heading target))
                      (t (values :target target))))))))
 
@@ -912,15 +952,22 @@ EXCLUDE_TAGS ...), or DEFAULT when none is given."
   (let ((values (mapcan #'org-export-keyword-all settings)))
     (if values (mapcan #'tuatara.text:split-words values) default)))
 
+(defun org-export-excluded-tags ()
+  "The tags of #+EXCLUDE_TAGS and #+EXPORT_EXCLUDE_TAGS of the note exported,
+or *ORG-EXPORT-DEFAULT-EXCLUDE-TAGS* when it gives none; worked out once for
+its keywords, not for each headline asked about."
+  (org-export-per-keywords 'excluded-tags
+                           (lambda ()
+                             (org-export-tag-list '("EXCLUDE_TAGS" "EXPORT_EXCLUDE_TAGS")
+                                                  *org-export-default-exclude-tags*))))
+
 (defun org-export-skipped-p (headline)
   "True when HEADLINE and what is under it are left out: commented, a tag of
 #+EXCLUDE_TAGS or #+EXPORT_EXCLUDE_TAGS (noexport), or not among those kept by
 #+SELECT_TAGS or #+EXPORT_SELECT_TAGS (export) when some headline has one."
   (let ((tags (org-property headline :tags)))
     (or (org-property headline :commentedp)
-        (intersection tags (org-export-tag-list '("EXCLUDE_TAGS" "EXPORT_EXCLUDE_TAGS")
-                                                *org-export-default-exclude-tags*)
-                      :test #'string=)
+        (and tags (intersection tags (org-export-excluded-tags) :test #'string=))
         (and (org-property headline :archivedp) (not (eq (org-export-option "arch") t)))
         (let ((kept (org-export-kept *org-export*)))
           (and kept (not (gethash headline kept)))))))
@@ -1018,7 +1065,9 @@ a link its description, markup without its marks."
   (let ((text (cl-ppcre:regex-replace-all *org-redaction-scanner* text
                                           (lambda (match count)
                                             (declare (ignore match))
-                                            (make-string (parse-integer count) :initial-element #\n))
+                                            (make-string (org-redaction-width (concatenate 'string "redacted:"
+                                                                                           count))
+                                                         :initial-element #\n))
                                           :simple-calls t)))
     (org-plain-text (cl-ppcre:regex-replace-all *org-export-snippet-re* text ""))))
 
@@ -1045,6 +1094,24 @@ between the places LATEX-CODE-BREAK-P allows."
                                     (length text))))
                (when (latex-code-break-p text i run word-start word-end) (setf run 0)))))))
 
+(defun org-export-written (node &optional (from (org-node-begin node)))
+  "The text of NODE as the note writes it, from FROM (where it begins unless
+given) to its end, the blanks after it left out: what a back end writes,
+escaped its own way, for what it has no form of its own for."
+  (subseq *org-export-text* from (- (org-node-end node) (org-node-post-blank node))))
+
+(defun org-export-contents-text (node between)
+  "The contents of NODE, text and objects, as BETWEEN writes them, the line
+breaks at their end left out; \"\" for a node with none. BETWEEN is a back end's
+writer of a stretch of text, a function of its objects, its start and end,
+and the stream."
+  (if (org-node-contents-begin node)
+      (string-right-trim '(#\Newline)
+                         (with-output-to-string (s)
+                           (funcall between (org-node-children node) (org-node-contents-begin node)
+                                    (org-node-contents-end node) s)))
+      ""))
+
 (defun org-export-objects-between (objects begin end out &key text object blank)
   "Write the note's text from BEGIN below END to OUT, OBJECTS the objects in
 it: the text between them as TEXT, a function of a string, gives it, each
@@ -1070,9 +1137,11 @@ BLANK, a function of how many, gives them."
         (write-string (funcall text (subseq *org-export-text* p end)) out)))))
 
 (defun replaced-type (path type)
-  "PATH with the ending of its name (after its last dot) replaced by TYPE, or TYPE added when it has none."
-  (let ((dot (position #\. path :start (length (tuatara.io:parent-path path)) :from-end t)))
-    (concatenate 'string (subseq path 0 (or dot (length path))) "." type)))
+  "PATH with the ending of its name (after its last dot) replaced by TYPE, or
+TYPE added when it has none; a name whose only dot is its first (.notes) has
+no ending."
+  (concatenate 'string (subseq path 0 (1+ (or (position #\/ path :from-end t) -1))) (tuatara.io:native-file-stem path)
+               "." type))
 
 (defun org-export-file-name (text file)
   "Where the Org note TEXT, a string or a rope, of FILE or NIL, says its export goes: its
@@ -1099,4 +1168,4 @@ its #+AUTHOR:, else your name (USER-FULL-NAME); NIL when not shown."
 
 (defun org-export-created ()
   "The time the document is being written, as its {{{created}}} place says it."
-  (format-time "%Y-%m-%d %a %H:%M" (get-universal-time)))
+  (format-time "%Y-%m-%d %a %H:%M" (org-now)))

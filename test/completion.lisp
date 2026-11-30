@@ -253,12 +253,35 @@
     (true quit)
     (is string= "typed" answer)))
 
+(tuatara.command:define-command question-key-fails-test-command ()
+  "Fail, as a command a question's own key runs may."
+  (error "failed for a test"))
+
+;; a key of a question whose command fails says so, and the question goes on
+(define-test (completion failing-key-leaves-the-question-asked)
+  (let ((answer nil) (keymap (tuatara.command:make-keymap)))
+    (tuatara.command:define-key keymap "C-c" 'question-key-fails-test-command)
+    (run-keys (list (lambda () (setf answer (tuatara.command:read-string "Name: " :initial "typed" :keymap keymap)))
+                    "C-c" "a" "RET"))
+    (is string= "typeda" answer)))
+
+;; a key sequence begun in a question and left unfinished when it ends is not taken up after it
+(define-test (completion question-leaves-no-keys-pending)
+  (let ((pending :unread) (keymap (tuatara.command:make-keymap)))
+    (tuatara.command:define-key keymap "C-c x" 'tuatara.command::minibuffer-submit-input)
+    (run-keys (list (lambda ()
+                      (handler-case (tuatara.command:read-string "Name: " :keymap keymap)
+                        (tuatara.runtime:quit () nil))
+                      (setf pending (tuatara.command::editor-pending tuatara.command:*editor*)))
+                    "C-c"))
+    (is eq nil pending)))
+
 ;; C-y over the text a question offers, selected, takes its place
 (define-test (completion paste-replaces-the-offered-text)
   (let ((answer nil)
         (f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 8)))
     (setf (tuatara.frontend.fake:fake-clipboard f) "pasted")
-    (tuatara.frontend.fake:fake-queue-action
+    (tuatara.frontend.fake:fake-queue-event
      f (lambda () (setf answer (tuatara.command:read-string "Name: " :initial "offered" :select-initial t))))
     (tuatara.frontend.fake:fake-queue-keys f "C-y RET")
     (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)
@@ -729,7 +752,7 @@
       (run-keys "M-x m e n u - t e s t - d e f a u l t - r e a d e r - m e n u RET = d 3 RET = d 4 RET"
                 :width 100 :height 16)
     (declare (ignore f))
-    (is equal '("--depth=34") (second (tuatara.command:editor-menu editor)))))
+    (is equal '("--depth=34") (tuatara.command::menu-state-arguments (tuatara.command:editor-menu editor)))))
 
 (define-test (completion menu-taller-than-its-room-says-where-the-rest-is)
   ;; a group's title is not shown with none of its keys: the last row kept says C-h lists them all
@@ -768,3 +791,10 @@
     (is = 0 calls)
     (is = 5 (tuatara.command:candidate-rank ranked))
     (is equal "note" (tuatara.command:candidate-annotation ranked))))
+
+(define-test (completion case-matched-as-search-matches)
+  ;; a word typed matches case when it holds an upper-case letter, as a search does: one rule for
+  ;; completion, search and a search of names
+  (dolist (word '("kea" "Kea" "École" "école" "k1" "_x" "aBc"))
+    (let ((folded (tuatara.syntax:case-fold-p word)))
+      (is eq folded (and (tuatara.command::component-match word (string-upcase word)) t) "~a" word))))

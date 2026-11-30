@@ -12,7 +12,7 @@
 
 (in-package #:tuatara.defaults)
 
-(define-major-mode lisp-mode prog-mode
+(define-major-mode lisp-mode lisp-family-mode
   "Common Lisp source. \\<lisp-mode>\\[eval-last-expression] evaluates the
 expression before point in the running editor and shows the value; with
 \\[universal-argument] it inserts the value instead. \\[eval-top-level-form]
@@ -26,16 +26,6 @@ evaluates the top-level form around point."
 before point and puts what it printed and its value on the lines after it."
   :lighter "Lisp Interaction")
 
-(defparameter *lisp-family-modes*
-  '(lisp-mode emacs-lisp-mode clojure-mode scheme-mode racket-mode fennel-mode janet-mode hy-mode)
-  "The major modes of the languages of the Lisp family: hyphens join the words
-of their names, and their headings are comments of three semicolons or more
-and top-level forms.")
-
-(defun lisp-family-mode-p (mode)
-  "True when MODE, a major mode, is one of *LISP-FAMILY-MODES* or made from one."
-  (some (lambda (name) (typep mode name)) *lisp-family-modes*))
-
 ;;; Lisp text: where expressions begin and end
 
 (declaim (inline lisp-symbol-octet-p))
@@ -45,6 +35,14 @@ quote mark, a comma, a semicolon or a double quote."
   (case octet
     ((32 9 10 12 13 34 39 40 41 44 59 96) nil)
     (t t)))
+
+(declaim (inline lisp-blank-octet-p))
+(defun lisp-blank-octet-p (octet)
+  "True when OCTET is a blank between Lisp expressions: a space, a tab, a line
+feed, a form feed or a carriage return."
+  (case octet
+    ((32 9 10 12 13) t)
+    (t nil)))
 
 (defun lisp-name-part-p (char)
   "True when CHAR can be part of a Lisp name as it is written
@@ -91,10 +89,15 @@ further back, NIL and :FAR."
 bracket at START, looked for in the 4 MB after it; NIL when no open bracket is
 at START, or the form is not closed there."
   (when (and (< start (tuatara.text:rope-octet-length rope)) (= (tuatara.text:rope-octet rope start) 40))
-    (let* ((end (min (tuatara.text:rope-octet-length rope) (+ start (* 4 1024 1024))))
-           (form (find-if (lambda (e) (and (zerop (first e)) (zerop (third e))))
-                          (lisp-elements (tuatara.text:rope-octets rope :start start :end end)))))
-      (when form (values start (+ start (second form)))))))
+    (let ((end (min (tuatara.text:rope-octet-length rope) (+ start (* 4 1024 1024)))))
+      ;; read where the text is kept, leaving at the form's end: the first expression at depth 0 is the form
+      (block found
+        (advance-scan (make-lisp-scan rope start :elements-kept nil :size end
+                                                 :on-element (lambda (from to depth)
+                                                               (when (zerop depth)
+                                                                 (return-from found (values from to)))))
+                      end)
+        nil))))
 
 (defun top-level-form-bounds (buffer position)
   "Two values: the start and end of the top-level form around POSITION in
@@ -109,16 +112,81 @@ when there is none, or it is not closed. Looked for no more than
 
 ;;; Symbols: what a name in Lisp text stands for
 
+(defun lisp-name-parts (name)
+  "The parts of NAME, a Lisp symbol as text writes one (name, package:name,
+package::name or :keyword, with \\ and |...| escapes), as the standard reader
+takes them: the package's name, :KEYWORD for a keyword or NIL when none is
+written, then the symbol's name; letters not escaped in upper case."
+  (let ((package nil) (part (make-string-output-stream)) (escaped nil) (marked nil) (i 0) (n (length name)))
+    (loop while (< i n)
+          do (let ((c (char name i)))
+               (cond ((char= c #\\) (when (< (incf i) n) (write-char (char name i) part)))
+                     ((char= c #\|) (setf escaped (not escaped)))
+                     (escaped (write-char c part))
+                     ((char= c #\:) (unless marked
+                                      (setf marked t
+                                            package (get-output-stream-string part))
+                                      (when (string= package "") (setf package :keyword))))
+                     (t (write-char (char-upcase c) part))))
+             (incf i))
+    (values package (get-output-stream-string part))))
+
+(defun map-lisp-tokens (function text)
+  "Call FUNCTION with the start and end of each token of TEXT, Lisp text as
+the standard reader reads it: the names and numbers, in order, but not what
+lies in strings, comments, characters (#\\x), names of no package (#:name) or
+bit vectors (#*101). Linear in TEXT's length."
+  (let ((i 0) (n (length text)))
+    (labels ((ends-token-p (c)
+               (or (blank-char-p c) (find c "\"'(),;`")))
+             (token-end (from)
+               ;; past the token going on at FROM, its escapes taken whole
+               (let ((j from) (escaped nil))
+                 (loop while (< j n)
+                       do (let ((c (char text j)))
+                            (cond ((char= c #\\) (incf j 2))
+                                  ((char= c #\|) (setf escaped (not escaped)) (incf j))
+                                  ((and (not escaped) (ends-token-p c)) (return))
+                                  (t (incf j)))))
+                 (min j n)))
+             (comment-end (from)
+               ;; past the block comment whose #| ends before FROM, nested ones within it
+               (let ((j from) (depth 1))
+                 (loop while (and (< j n) (plusp depth))
+                       do (cond ((and (< (1+ j) n) (char= (char text j) #\|) (char= (char text (1+ j)) #\#))
+                                 (decf depth) (incf j 2))
+                                ((and (< (1+ j) n) (char= (char text j) #\#) (char= (char text (1+ j)) #\|))
+                                 (incf depth) (incf j 2))
+                                (t (incf j))))
+                 j)))
+      (loop while (< i n)
+            do (let ((c (char text i)))
+                 (cond ((or (blank-char-p c) (find c "'()`")) (incf i))
+                       ((char= c #\,) (incf i) (when (and (< i n) (find (char text i) "@.")) (incf i)))
+                       ((char= c #\;) (setf i (or (position #\Newline text :start i) n)))
+                       ((char= c #\")
+                        (incf i)
+                        (loop while (and (< i n) (char/= (char text i) #\"))
+                              do (incf i (if (char= (char text i) #\\) 2 1)))
+                        (setf i (min n (1+ i))))
+                       ((char= c #\#)
+                        (let ((j (or (position-if-not #'digit-char-p text :start (1+ i)) n)))
+                          (setf i (cond ((>= j n) n)
+                                        ((char= (char text j) #\|) (comment-end (1+ j)))
+                                        ((char= (char text j) #\\) (token-end (min n (+ j 2))))
+                                        ((find (char text j) ":*") (token-end (1+ j)))
+                                        (t (1+ j))))))
+                       (t (let ((end (token-end i)))
+                            (funcall function i end)
+                            (setf i end)))))))))
+
 (defun lisp-symbol-named (name package)
   "The symbol NAME, written as Lisp text writes one (name, package:name,
 package::name or :keyword), stands for read in PACKAGE, or NIL when there is
 none: nothing is made, as reading would."
-  (let ((colon (position #\: name)))
-    (flet ((find-it (string in) (and in (find-symbol (string-upcase string) in))))
-      (cond ((null colon) (find-it name package))
-            ((zerop colon) (find-it (string-left-trim ":" name) :keyword))
-            (t (find-it (string-left-trim ":" (subseq name colon))
-                        (find-package (string-upcase (subseq name 0 colon)))))))))
+  (multiple-value-bind (package-name symbol-name) (lisp-name-parts name)
+    (let ((in (if package-name (find-package package-name) package)))
+      (and in (values (find-symbol symbol-name in))))))
 
 (defun lisp-signature (symbol)
   "SYMBOL's name and parameters as Lisp text, (name parameter ...) in lower
@@ -174,9 +242,8 @@ for it. On the editor's thread only."
         (tuatara.text:rope-copy-into rope start position octets)
         (let ((open (first (nth-value 1 (lisp-elements octets :elements nil :end n)))))
           (when (and open (= (aref octets open) 40))
-            (let* ((from (position-if-not (lambda (b) (member b '(32 9 10 12 13))) octets :start (1+ open) :end n))
-                   (to (and from (position-if (lambda (b) (member b '(32 9 10 12 13 40 41 34 59 39 96)))
-                                              octets :start from :end n))))
+            (let* ((from (position-if-not #'lisp-blank-octet-p octets :start (1+ open) :end n))
+                   (to (and from (position-if-not #'lisp-symbol-octet-p octets :start from :end n))))
               (when (and from (not (member (aref octets from) '(40 41 34 59 39 96 35 44))))
                 (tuatara.text:octets-string octets :start from :end (or to n))))))))))
 
@@ -372,10 +439,11 @@ the debugger. Returns an EVALUATION, its backtrace the calls under way at an
 error when *BACKTRACE-ON-ERROR* is on (CAPTURE-BACKTRACE). A setting it gives a
 value the setting does not take is put back as it was, and said in the
 EVALUATION (PUT-BACK-MISFIT-SETTINGS); when it was stopped and its thread
-had not ended, they are looked at again, and said, once it has. Unless TYPED (at \\[eval-expression]), TEXT is BUFFER's,
-and the definitions in it are remembered as BUFFER's, for \\[xref-find-definitions].
-The Lisp evaluated finds CURRENT the current buffer, when given, as the Lisp REPL's
-working buffer; else the one shown in the selected window."
+had not ended, they are looked at again, and said, once it has. Unless TYPED
+\(at \\[eval-expression]), TEXT is BUFFER's, and the definitions in it are
+remembered as BUFFER's, for \\[xref-find-definitions]. The Lisp evaluated
+finds CURRENT the current buffer, when given, as the Lisp REPL's working
+buffer; else the one shown in the selected window."
   (let* ((editor *editor*)
          (box (list (lisp-package buffer)))
          (result nil)
@@ -458,11 +526,12 @@ working buffer; else the one shown in the selected window."
       (setf (evaluation-put-back result) put-back))
     result))
 
-(defun printed-value (value)
+(defun printed-value (value &optional most)
   "VALUE printed readably, or #<a value that cannot be printed: WHY> when
-printing it fails."
+printing it fails. With MOST, at most MOST characters of it, the printing
+stopped there (PRINTED-WITHIN), so that a huge value costs no more than that."
   (handling-errors-reported ("printing a value")
-      (prin1-to-string value)
+      (if most (values (printed-within value most)) (prin1-to-string value))
     (error (e) (format nil "#<a value that cannot be printed: ~a>" (tuatara.runtime:failure-words e :said t)))))
 
 (defun write-output-and-values (out output values)
@@ -484,7 +553,9 @@ row; ; No values for none."
   (if (null values)
       "; No values"
       (let ((*print-length* 40) (*print-level* 6) (*print-circle* t))
-        (tuatara.display:shorten-string (format nil "~{~a~^ ; ~}" (mapcar #'printed-value values)) 200 :one-line t))))
+        (tuatara.display:shorten-string (format nil "~{~a~^ ; ~}" (mapcar (lambda (value) (printed-value value 201))
+                                                                       values))
+                                        200 :one-line t))))
 
 (defun expression-summary (text)
   "TEXT, the expressions evaluated, on one line for saying what gave a value:
@@ -517,9 +588,7 @@ setting given a value it does not take is said last, kept as it was."
                                               (and lines (not printing)
                                                    (format nil "printed ~d line~:p" (length lines)))))))
                  ;; an argument to MESSAGE, which writes in the keys of its control string only
-                 (and parts (format nil (substitute-command-keys "  (~{~a~^, ~}: \\[view-echo-area-messages])"
-                                                                 :marks t :for-format t)
-                                    parts)))))
+                 (and parts (format-with-keys nil "  (~{~a~^, ~}: \\[view-echo-area-messages])" parts)))))
     (unless printing
       (dolist (line lines) (log-message line)))
     (setf (tuatara.buffer:buffer-local buffer :lisp-package) (package-name (evaluation-package result)))
@@ -624,9 +693,9 @@ selection nothing is evaluated, nor with one of more than 32 MB."
 
 (define-command eval-buffer ()
   "Evaluate every Lisp form in the current buffer one after another, as a
-file's are, and show the last one's value; not a buffer of more than 32 MB. In the init file, the packages it loads are
-loaded as at the start, each before the forms after it are evaluated
-\(CALL-WITH-START-PACKAGES)."
+file's are, and show the last one's value; not a buffer of more than 32 MB.
+In the init file, the packages it loads are loaded as at the start, each
+before the forms after it are evaluated (CALL-WITH-START-PACKAGES)."
   (let ((b (current-buffer)))
     (unless (too-large-here-p 0 (tuatara.buffer:buffer-size b) "Evaluating")
       (flet ((evaluate () (evaluate-and-report b (tuatara.buffer:buffer-string b))))

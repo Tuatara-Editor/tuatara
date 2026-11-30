@@ -37,13 +37,13 @@
 
 (check-reaches)
 
-(tuatara.defaults:install-defaults (tuatara.command::make-editor (tuatara.frontend.fake:make-fake-frontend)))
+(tuatara.defaults:install-defaults (tuatara.command:make-editor (tuatara.frontend.fake:make-fake-frontend)))
 
 ;;; What each end says, recorded
 
 (defun outbox-octets (box)
   "The octets of the messages BOX holds."
-  (subseq (tuatara.frontend::outbox-octets box) 0 (tuatara.frontend::outbox-fill box)))
+  (subseq (tuatara.frontend:outbox-octets box) 0 (tuatara.frontend:outbox-fill box)))
 
 (defun editor-messages ()
   "What an editor sends a client over a few frames, as octets, from the
@@ -91,7 +91,7 @@ first message after its hello."
 (defun client-messages ()
   "What a client sends an editor, as octets: its hello, its screen, events of
 every kind, a paste in pieces and answers."
-  (let ((box (tuatara.frontend::make-outbox)))
+  (let ((box (tuatara.frontend:make-outbox)))
     (tuatara.frontend::put-hello box)
     (tuatara.frontend::put-facts-message
      box (tuatara.frontend.fake:make-fake-frontend
@@ -106,7 +106,8 @@ every kind, a paste in pieces and answers."
     (tuatara.frontend::put-facts-message box (tuatara.frontend.fake:make-fake-frontend :desktop-style :dark) :facts)
     (dolist (event (list (tuatara.frontend:make-event :key :key (tuatara.frontend:make-key #\a :ctrl t :meta t))
                          (tuatara.frontend:make-event :key :key (tuatara.frontend:make-key (code-char #x1F95D)))
-                         (tuatara.frontend:make-event :key :key (tuatara.frontend:make-key :drag-mouse-1 :column 9 :row 3))
+                         (tuatara.frontend:make-event :key :key
+                                                      (tuatara.frontend:make-key :drag-mouse-1 :column 9 :row 3))
                          (tuatara.frontend:make-event :key :key (tuatara.frontend:make-key :f12 :shift t))
                          (tuatara.frontend:make-event :resize :width 90 :height 30)
                          (tuatara.frontend:make-event :drop :files '("/tmp/a b" "/tmp/c") :column 2 :row 2)
@@ -142,57 +143,35 @@ every kind, a paste in pieces and answers."
         do (incf at (+ 4 (tuatara.text:octets-integer octets at 4)))))
 
 (defun spoil (octets)
-  "A copy of OCTETS spoilt in one to four ways at random."
-  (let ((out (copy-seq octets)))
-    (dotimes (k (1+ (random 4 *random*)) out)
-      (let ((starts (message-starts out)) (n (length out)))
-        (when (zerop n) (return out))
-        (setf out
-              (case (random 9 *random*)
-                ;; octets changed
-                (0 (dotimes (i (1+ (random 8 *random*)) out)
-                     (setf (aref out (random n *random*)) (random 256 *random*))))
-                ;; cut short
-                (1 (subseq out 0 (random n *random*)))
-                ;; octets put in
-                (2 (let ((at (random n *random*)))
-                     (concatenate 'tuatara.text:octets (subseq out 0 at)
-                                  (map 'tuatara.text:octets (lambda (x) (declare (ignore x)) (random 256 *random*))
-                                       (make-list (1+ (random 16 *random*))))
-                                  (subseq out at))))
-                ;; a length or a count made huge, or zero
-                (3 (let ((at (random n *random*)))
-                     (dotimes (i (min 4 (- n at)) out)
-                       (setf (aref out (+ at i)) (if (zerop (random 3 *random*)) 0 255)))))
-                ;; a message's length made wrong
-                (4 (if starts
-                       (let ((at (nth (random (length starts) *random*) starts)))
-                         (tuatara.text:octets-put-integer out (random (ash 1 (+ 3 (random 29 *random*)))
-                                                                    *random*) 4 :at at))
-                       out))
-                ;; a message's kind changed
-                (5 (if starts
-                       (let ((at (nth (random (length starts) *random*) starts)))
-                         (setf (aref out (+ at 4)) (random 32 *random*))
-                         out)
-                       out))
-                ;; a message repeated, or taken out
-                (6 (if (cdr starts)
-                       (let* ((i (random (1- (length starts)) *random*)) (start (nth i starts))
-                              (end (nth (1+ i) starts)))
-                         (if (zerop (random 2 *random*))
-                             (concatenate 'tuatara.text:octets
-                                          (subseq out 0 end)
-                                          (subseq out start end)
-                                          (subseq out end))
-                             (concatenate 'tuatara.text:octets (subseq out 0 start) (subseq out end))))
-                       out))
-                ;; the other side's messages mixed in
-                (7 (let* ((other (cdr (nth (random 2 *random*) *seeds*))) (at (random n *random*)))
-                     (concatenate 'tuatara.text:octets (subseq out 0 at) other (subseq out at))))
-                ;; made up whole
-                (t (map 'tuatara.text:octets (lambda (x) (declare (ignore x)) (random 256 *random*))
-                        (make-list (random 200 *random*))))))))))
+  "A copy of OCTETS spoilt in one to four ways at random: the ways every fuzzer
+has (SPOIL-OCTETS), and a message's length made wrong, its kind changed, a
+message repeated or taken out, the other side's messages mixed in, or the
+whole made up."
+  (flet ((at-a-message (out function)
+           (let ((starts (message-starts out)))
+             (if starts (funcall function (nth (pick (length starts)) starts)) out))))
+    (spoil-octets
+     octets
+     :own (list (lambda (out)
+                  (at-a-message out (lambda (at)
+                                      (tuatara.text:octets-put-integer out (pick (ash 1 (+ 3 (pick 29)))) 4 :at at))))
+                (lambda (out)
+                  (at-a-message out (lambda (at) (setf (aref out (+ at 4)) (pick 32)) out)))
+                (lambda (out)
+                  (let ((starts (message-starts out)))
+                    (if (cdr starts)
+                        (let* ((i (pick (1- (length starts)))) (start (nth i starts)) (end (nth (1+ i) starts)))
+                          (if (zerop (pick 2))
+                              (concatenate 'tuatara.text:octets (subseq out 0 end) (subseq out start end)
+                                           (subseq out end))
+                              (concatenate 'tuatara.text:octets (subseq out 0 start) (subseq out end))))
+                        out)))
+                (lambda (out)
+                  (let ((other (cdr (nth (pick 2) *seeds*))) (at (pick (length out))))
+                    (concatenate 'tuatara.text:octets (subseq out 0 at) other (subseq out at))))
+                (lambda (out)
+                  (declare (ignore out))
+                  (random-octets (pick 200)))))))
 
 ;;; Reading
 
@@ -214,17 +193,16 @@ every kind, a paste in pieces and answers."
             ;; no one takes the events here, so none is waited for; a question awaits its answer
             (setf (tuatara.frontend::remote-closing remote) t
                   (tuatara.frontend::remote-asked remote)
-                  (list (tuatara.frontend::make-asked (random 4 *random*)
+                  (list (tuatara.frontend::make-asked (pick 4)
                                                       (svref tuatara.frontend::*questions*
-                                                             (random (length tuatara.frontend::*questions*)
-                                                                     *random*)))))
+                                                             (pick (length tuatara.frontend::*questions*))))))
             (loop for kind = (tuatara.frontend::read-message inbox)
                   while kind
                   do (case kind
                        (:hello (tuatara.frontend::take-hello inbox))
                        (:attach (tuatara.frontend::take-facts inbox :whole t)
                         (tuatara.frontend::take-request inbox)
-                        (tuatara.frontend::message-read inbox))
+                        (tuatara.frontend:message-read inbox))
                        (t (unless (tuatara.frontend::take-from-client remote kind inbox) (return)))))))
     (tuatara.frontend:malformed-message () nil)))
 
@@ -232,18 +210,26 @@ every kind, a paste in pieces and answers."
   "Read OCTETS as SIDE (:CLIENT or :EDITOR) reads what the other end sends,
 acting on each message as it does, a client painting on a fake frontend; the
 settings a client takes from them are this run's only while it reads."
-  (let ((inbox (tuatara.frontend::make-inbox nil side :octets (copy-seq octets) :end (length octets)))
+  (let ((inbox (tuatara.frontend:make-inbox nil side :octets (copy-seq octets) :end (length octets)))
         (settings (mapcar #'first tuatara.frontend::*display-settings*)))
     (progv settings (mapcar (lambda (name) (and (boundp name) (symbol-value name))) settings)
       (read-as-side inbox side))))
+
+(defparameter *socket-wait* 5
+  "The seconds OVER-A-SOCKET waits at each of its three steps: for the hello to be taken, for the connection to end
+and for the client's reading thread to end.")
+
+(defun socket-round-p (round)
+  "True when round number ROUND goes over a real socket (OVER-A-SOCKET), one round in fifty."
+  (zerop (mod round 50)))
 
 (defun over-a-socket (octets side descriptor with-hello)
   "Send OCTETS, spoilt, after a good hello, to a remote frontend (SIDE
 :EDITOR) or a client (:CLIENT) with its threads, DESCRIPTOR (an open pipe's
 end, or NIL) passed with them, or WITH-HELLO with the hello; true when its
-connection ended, or the hello was refused, within five seconds."
+connection ended, or the hello was refused, within *SOCKET-WAIT* seconds of each of its steps."
   (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
-    (let ((box (tuatara.frontend::make-outbox)) (vector (coerce octets 'tuatara.text:octets)))
+    (let ((box (tuatara.frontend:make-outbox)) (vector (coerce octets 'tuatara.text:octets)))
       (when (and descriptor with-hello)
         (push (cons 0 (sb-posix:dup descriptor)) (tuatara.frontend::outbox-descriptors box))
         (setf descriptor nil))
@@ -256,13 +242,14 @@ connection ended, or the hello was refused, within five seconds."
                  (progn
                    (tuatara.frontend::put-hello box)
                    (tuatara.frontend::put-facts-message box (tuatara.frontend.fake:make-fake-frontend) :attach)
-                   (tuatara.frontend::send-outbox theirs box 5)
+                   (tuatara.frontend:send-outbox theirs box *socket-wait*)
                    (let ((remote (handler-case (tuatara.frontend:make-remote-frontend mine)
                                    (tuatara.frontend:remote-refused () (sb-posix:close mine) nil))))
                      (or (null remote)
                          (progn
                            (send)
-                           (prog1 (loop for event = (tuatara.frontend:queue-pop (tuatara.frontend::remote-queue remote) 5)
+                           (prog1 (loop for event = (tuatara.frontend:queue-pop
+                                                     (tuatara.frontend:frontend-queue remote) *socket-wait*)
                                         while event
                                         thereis (eq (tuatara.frontend:event-kind event) :detached))
                              (tuatara.frontend:frontend-stop remote))))))
@@ -275,7 +262,7 @@ connection ended, or the hello was refused, within five seconds."
                    (let ((at (tuatara.frontend::begin-message box :settings)))
                      (tuatara.frontend::put-settings box)
                      (tuatara.frontend::end-message box at))
-                   (tuatara.frontend::send-outbox theirs box 5)
+                   (tuatara.frontend:send-outbox theirs box *socket-wait*)
                    (let ((client (sb-thread:join-thread maker)))
                      (unless client
                        (sb-posix:close mine)
@@ -283,7 +270,7 @@ connection ended, or the hello was refused, within five seconds."
                      (send)
                      ;; the fake frontend reads no keys: the client's reading thread ends by itself
                      (let ((reader (tuatara.frontend::remote-client-reader client)))
-                       (prog1 (not (eq :late (sb-thread:join-thread reader :timeout 5 :default :late)))
+                       (prog1 (not (eq :late (sb-thread:join-thread reader :timeout *socket-wait* :default :late)))
                          (tuatara.frontend::paint-arrived client)
                          (tuatara.frontend::close-remote-client client))))))
           (ignore-errors (sb-posix:close theirs)))))))
@@ -298,31 +285,31 @@ connection ended, or the hello was refused, within five seconds."
   "A remote frontend and the client's end of its socket, the client's hello
 and screen said by hand: two values."
   (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
-    (let ((box (tuatara.frontend::make-outbox)))
+    (let ((box (tuatara.frontend:make-outbox)))
       (tuatara.frontend::put-hello box)
       (tuatara.frontend::put-facts-message
        box (tuatara.frontend.fake:make-fake-frontend :width width :height height :cell-pixels '(8 16)) :attach)
-      (tuatara.frontend::send-outbox theirs box 5)
+      (tuatara.frontend:send-outbox theirs box 5)
       (values (tuatara.frontend:make-remote-frontend mine) theirs))))
 
 (defun send-events (fd events)
   "Send EVENTS over FD as a client does, a paste in pieces; true when all were sent."
-  (let ((box (tuatara.frontend::make-outbox)))
+  (let ((box (tuatara.frontend:make-outbox)))
     (dolist (event events)
       (if (eq (tuatara.frontend:event-kind event) :paste)
           (loop for (piece . more) on (tuatara.frontend::text-pieces (tuatara.frontend:event-text event))
                 do (tuatara.frontend::put-event box event :text piece :more more))
           (tuatara.frontend::put-event box event)))
-    (tuatara.frontend::send-outbox fd box 30)))
+    (tuatara.frontend:send-outbox fd box 30)))
 
 (defun paste-past-the-most ()
   "A paste a few octets past +MOST-TEXT+: NIL when it is left out and said, else what went wrong."
   (multiple-value-bind (remote theirs) (peer-editor-frontend)
     (unwind-protect
-         (let* ((text (make-string (+ tuatara.frontend::+most-text+ 1 (random 100 *random*)) :initial-element #\p))
+         (let* ((text (make-string (+ tuatara.frontend::+most-text+ 1 (pick 100)) :initial-element #\p))
                 (sender (sb-thread:make-thread
                          (lambda () (send-events theirs (list (tuatara.frontend:make-event :paste :text text))))))
-                (event (tuatara.frontend:queue-pop (tuatara.frontend::remote-queue remote) 30)))
+                (event (tuatara.frontend:queue-pop (tuatara.frontend:frontend-queue remote) 30)))
            (sb-thread:join-thread sender :timeout 30 :default nil)
            (unless (and event (eq (tuatara.frontend:event-kind event) :said))
              (format nil "a paste past the most came as ~s" (and event (tuatara.frontend:event-kind event)))))
@@ -343,8 +330,8 @@ connected and keeps at most +MOST-PICTURES+, else what went wrong."
              (progn
                (dotimes (frame 3)
                  (tuatara.frontend:frontend-begin-frame remote)
-                 (loop repeat (+ 17 (random 8 *random*)) for row from 0
-                       do (tuatara.frontend:frontend-put-image remote (nth (random 40 *random*) images) row 0 1 1))
+                 (loop repeat (+ 17 (pick 8)) for row from 0
+                       do (tuatara.frontend:frontend-put-image remote (nth (pick 40) images) row 0 1 1))
                  (tuatara.frontend:frontend-end-frame remote))
                (sleep 0.3)
                (cond ((tuatara.frontend::remote-client-ended client) "the client's connection ended")
@@ -372,13 +359,13 @@ connected and keeps at most +MOST-PICTURES+, else what went wrong."
 NIL when the connection survives and every event comes once it takes them,
 else what went wrong."
   (multiple-value-bind (remote theirs) (peer-editor-frontend)
-    (let* ((count (+ 2000 (random 2000 *random*)))
+    (let* ((count (+ 2000 (pick 2000)))
            (key (tuatara.frontend:make-event :key :key (tuatara.frontend:make-key #\b)))
            (sender (sb-thread:make-thread (lambda () (send-events theirs (make-list count :initial-element key))))))
       (sleep (+ 2 (random 1.0 *random*)))
       (prog1 (cond ((tuatara.frontend::remote-ended remote) "the connection ended while the editor was busy")
                    ((/= count (loop repeat count
-                                    count (tuatara.frontend:queue-pop (tuatara.frontend::remote-queue remote) 2)))
+                                    count (tuatara.frontend:queue-pop (tuatara.frontend:frontend-queue remote) 2)))
                     "events were lost")
                    ((tuatara.frontend::remote-ended remote) "the connection ended once events were taken"))
         (tuatara.frontend:frontend-stop remote)
@@ -408,7 +395,8 @@ what went wrong."
                                    (key :drag-mouse-1 :column 0 :row 65535)
                                    ;; pasted into *scratch*, before the file dropped is visited: nothing to save
                                    (tuatara.frontend:make-event :paste :text "kiwi")
-                                   (tuatara.frontend:make-event :drop :files '("/nonexistent/fuzz") :column 65535 :row 0)
+                                   (tuatara.frontend:make-event :drop :files '("/nonexistent/fuzz")
+                                                                      :column 65535 :row 0)
                                    (tuatara.frontend:make-event :focus)
                                    (tuatara.frontend:make-event :close)
                                    (tuatara.frontend:make-event :resize :width 80 :height 24))
@@ -507,7 +495,7 @@ descriptor passed is closed once the frontend is gone; else what went wrong."
         (request-keys (loop for (key value) on keys by #'cddr unless (eq key :descriptors) append (list key value))))
     (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
       (let ((pipes (loop repeat count collect (multiple-value-list (sb-posix:pipe))))
-            (box (tuatara.frontend::make-outbox)))
+            (box (tuatara.frontend:make-outbox)))
         (tuatara.frontend::put-hello box)
         (let ((at (tuatara.frontend::begin-message box :attach)))
           (tuatara.frontend::put-facts box (tuatara.frontend.fake:make-fake-frontend) :whole t)
@@ -517,7 +505,7 @@ descriptor passed is closed once the frontend is gone; else what went wrong."
           (loop for pipe in pipes for k from 0
                 do (push (cons (+ at k) (sb-posix:dup (second pipe))) (tuatara.frontend::outbox-descriptors box))))
         (unwind-protect
-             (let* ((sender (sb-thread:make-thread (lambda () (tuatara.frontend::send-outbox theirs box 5))))
+             (let* ((sender (sb-thread:make-thread (lambda () (tuatara.frontend:send-outbox theirs box 5))))
                     (remote (handler-case (tuatara.frontend:make-remote-frontend mine)
                               ;; refused, the socket is the caller's to close
                               (tuatara.frontend:remote-refused () (sb-posix:close mine) nil)))
@@ -545,46 +533,39 @@ refused as it should be and leaves no descriptor open, else what went wrong."
 
 ;;; The run
 
-(defun fail (round octets side control &rest arguments)
-  "Say ROUND failed reading OCTETS as SIDE, for the reason CONTROL and ARGUMENTS make, and end the run."
-  (failed round octets "~(~a~): ~?" side control arguments))
-
-(defun run ()
-  "Read *ROUNDS* spoilt streams, each as the side its seed is read by."
-  (let ((sockets 0) (hostile 0) (descriptors nil))
-    (dotimes (round *rounds*)
-      (when (zerop (mod (1+ round) 5000))
-        (let* ((check (nth (mod hostile (length *hostile-rounds*)) *hostile-rounds*))
-               (failure (handler-case (funcall check) (error (condition) (princ-to-string condition)))))
-          (incf hostile)
-          (when failure (fail round (tuatara.text:make-octets 0) :hostile "~a: ~a" check failure))))
-      (destructuring-bind (side . seed) (nth (random 2 *random*) *seeds*)
-        (let ((octets (spoil seed)))
-          (if (zerop (mod round 50))
-              (multiple-value-bind (in out) (if (zerop (random 3 *random*)) (sb-posix:pipe) (values nil nil))
-                (incf sockets)
-                (unless (over-a-socket octets side out (and out (zerop (random 2 *random*))))
-                  (fail round octets side "its connection did not end"))
-                (when in (sb-posix:close in) (sb-posix:close out)))
-              (let ((began (get-internal-real-time)))
-                (handler-case (sb-ext:with-timeout *deadline* (read-as octets side))
-                  (sb-ext:timeout () (fail round octets side "no end in ~d s" *deadline*))
-                  (error (condition) (fail round octets side "~a" condition)))
-                (when (> (tuatara.runtime:seconds-since began) *deadline*)
-                  (fail round octets side "~,1f s" (tuatara.runtime:seconds-since began))))))
-        (when (zerop (mod (1+ round) 10000))
-          (sb-ext:gc :full t)
-          (when (> (sb-kernel:dynamic-usage) *heap-cap*)
-            (fail round (tuatara.text:make-octets 0) side "~d octets of heap in use" (sb-kernel:dynamic-usage)))
-          ;; descriptors passed are all closed: as many open as after the first ten thousand rounds
-          (let ((open (open-descriptors)))
-            (if descriptors
-                (when (> open (+ descriptors 16))
-                  (fail round (tuatara.text:make-octets 0) side "~d descriptors open, ~d before" open descriptors))
-                (setf descriptors open)))
-          (format t "~&~:d rounds~%" (1+ round))
-          (finish-output))))
-    (format t "~&~:d spoilt streams read, ~:d of them over a socket, ~:d hostile rounds, seed ~d~%"
-            *rounds* sockets hostile *seed*)))
-
-(run)
+(let ((sockets 0) (hostile 0) (descriptors nil))
+  (run-rounds
+   (lambda (round)
+     (declare (ignore round))
+     (destructuring-bind (side . seed) (nth (pick 2) *seeds*)
+       (values (spoil seed) side)))
+   (lambda (octets side round)
+     ;; now and then with a descriptor passed
+     (if (socket-round-p round)
+         (multiple-value-bind (in out) (if (zerop (pick 3)) (sb-posix:pipe) (values nil nil))
+           (incf sockets)
+           (unwind-protect
+                (unless (over-a-socket octets side out (and out (zerop (pick 2))))
+                  (error "its connection did not end"))
+             (when in (sb-posix:close in) (sb-posix:close out))))
+         (read-as octets side)))
+   :what "streams"
+   ;; the rounds over a socket may take their waits (three of them) and still be sound
+   :deadline (lambda (round)
+               (and *deadline* (if (socket-round-p round) (max *deadline* (* 3 *socket-wait*)) *deadline*)))
+   ;; every 5,000 rounds one of the hostile but well-made rounds, in turn
+   :before (lambda (round)
+             (when (zerop (mod (1+ round) 5000))
+               (let* ((check (nth (mod hostile (length *hostile-rounds*)) *hostile-rounds*))
+                      (failure (handler-case (funcall check) (error (condition) (princ-to-string condition)))))
+                 (incf hostile)
+                 (when failure
+                   (failed round (tuatara.text:make-octets 0) "hostile: ~a: ~a" check failure)))))
+   ;; descriptors passed are all closed: as many open as after the first ten thousand rounds
+   :every (lambda (round)
+            (let ((open (open-descriptors)))
+              (if descriptors
+                  (when (> open (+ descriptors 16))
+                    (failed round (tuatara.text:make-octets 0) "~d descriptors open, ~d before" open descriptors))
+                  (setf descriptors open))))
+   :summary (lambda () (format nil "~:d of them over a socket, ~:d hostile rounds" sockets hostile))))

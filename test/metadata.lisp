@@ -138,6 +138,18 @@ integers (SHORT, LONG) or of fractions (N . D) (RATIONAL), or octets."
 
 ;;; Pictures
 
+(define-test (metadata boxes-read-in-linear-time)
+  ;; the boxes of an MP4 or HEIF file are listed in time that grows with how many there are, not its square:
+  ;; ten thousand of them, the most listed, twenty times over in a fraction of a second
+  (let ((octets (make-array (* 8 10000) :element-type '(unsigned-byte 8) :initial-element 0)))
+    (dotimes (i 10000) (setf (aref octets (+ 3 (* 8 i))) 8 (aref octets (+ 4 (* 8 i))) 102))
+    (is = 10000 (length (tuatara.io:box-children octets 0 (length octets))))
+    (let ((seconds (loop repeat 3
+                         minimize (let ((start (thread-cpu-time)))
+                                    (dotimes (k 20) (tuatara.io:box-children octets 0 (length octets)))
+                                    (/ (- (thread-cpu-time) start) internal-time-units-per-second)))))
+      (true (< seconds 1/4) "~,3f seconds" seconds))))
+
 (define-test (metadata photograph-read)
   (with-test-directory (dir)
     (let* ((path (write-test-octets-file (merge-pathnames "kea.jpg" dir) (jpeg-test-octets)))
@@ -500,6 +512,98 @@ AFTER (text) after that."
                                                     "%%EOF" 10)))
            (note (metadata-of path)))
       (true (search "- Read :: its first and last " note) "~a" note))))
+
+(define-test (metadata large-pdf-saves-read-at-its-end)
+  ;; a PDF read only at its start and end keeps its saves and its information, which its later saves write
+  ;; at its end: counted there, at least so many, the middle not read
+  (with-test-directory (dir)
+    (let* ((tuatara.defaults::*metadata-largest-read* 4096)
+           (path (write-test-octets-file
+                  (merge-pathnames "saved.pdf" dir)
+                  (octets-of "%PDF-1.4" 10 "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj" 10
+                             (make-string 20000 :initial-element #\Space) 10
+                             "3 0 obj << /Title (Kea report) /Author (A Writer) >> endobj" 10
+                             "trailer << /Size 4 /Root 1 0 R /Info 3 0 R >>" 10 "startxref" 10 "0" 10 "%%EOF" 10
+                             "3 0 obj << /Title (Kea report, changed) /Author (A Writer) >> endobj" 10
+                             "trailer << /Size 4 /Root 1 0 R /Info 3 0 R >>" 10 "startxref" 10 "0" 10 "%%EOF" 10)))
+           (note (metadata-of path)))
+      (true (search "- Saved :: at least 2 times (changed after it was made" note) "~a" note)
+      (true (search "- Title :: Kea report, changed" note) "~a" note))))
+
+(defun tiff-make-octets (size &rest directories)
+  "A little-endian TIFF of SIZE octets, zeros but for its header pointing at
+the first of DIRECTORIES and, at each (AT . MAKE) of them, a directory
+holding one tag, Make, saying MAKE: kept in the tag itself when it is three
+characters or fewer, else just after the directory."
+  (let ((octets (make-array size :element-type '(unsigned-byte 8) :initial-element 0)))
+    (replace octets (octets-of "II" 42 0 (le-octets (car (first directories)) 4)))
+    (loop for (at . make) in directories
+          for inside = (<= (length make) 3)
+          do (replace octets (octets-of (le-octets 1 2) (le-octets #x010F 2) (le-octets 2 2)
+                                        (le-octets (1+ (length make)) 4)
+                                        (if inside (subseq (octets-of make 0 0 0 0) 0 4) (le-octets (+ at 18) 4))
+                                        (le-octets 0 4) (if inside "" make) 0)
+                      :start1 at))
+    octets))
+
+(define-test (metadata large-file-offsets-read-where-they-point)
+  ;; a file read at its start and end never takes an offset past its start from its end: the directory at
+  ;; 3000 is past what was read, and the octets that would stand there in the two parts joined are another
+  ;; directory's, saying BAD
+  (with-test-directory (dir)
+    (let ((tuatara.defaults::*metadata-largest-read* 4096))
+      (let ((note (metadata-of (write-test-octets-file (merge-pathnames "far.tif" dir)
+                                                       (tiff-make-octets 10000 '(3000 . "REAL-MAKER")
+                                                                         '(8904 . "BAD"))))))
+        (false (search "- Make :: BAD" note) "~a" note)
+        (true (search "what it points to past its first" note) "~a" note))
+      (note-has (metadata-of (write-test-octets-file (merge-pathnames "near.tif" dir)
+                                                     (tiff-make-octets 10000 '(8 . "NEAR-MAKER"))))
+                "- Make :: NEAR-MAKER")
+      ;; what could act is still looked for at the end, apart from the start
+      (note-has (metadata-of (write-test-octets-file
+                              (merge-pathnames "end.pdf" dir)
+                              (octets-of "%PDF-1.7" 10 (make-string 20000 :initial-element #\Space)
+                                         "1 0 obj << /OpenAction << /S /JavaScript /JS (x) >> >> endobj" 10
+                                         "%%EOF" 10)))
+                "- Holds :: JavaScript, an action on opening (none run here)"))))
+
+(define-test (metadata pdf-names-not-searched-said)
+  ;; an object stream too large to decode is said not to have been searched, never left as if it held nothing
+  (let* ((packed "<< /Type /Catalog /OpenAction << /S /JavaScript /JS (app.alert\\(1\\)) >> >>")
+         (header "1 0 ")
+         (data (octets-of (format nil "~{~2,'0x~}>"
+                                  (coerce (octets-of header packed (make-string 8000 :initial-element #\Space))
+                                          'list))))
+         (octets (octets-of "%PDF-1.7" 10
+                            (format nil "2 0 obj~%<< /Type /ObjStm /N 1 /First ~d /Filter /ASCIIHexDecode ~
+                                         /Length ~d >>~%stream~%"
+                                    (length header) (length data))
+                            data (format nil "~%endstream~%endobj~%%%EOF~%"))))
+    (let ((note (first (tuatara.defaults::pdf-metadata octets))))
+      (true (search "- Holds :: JavaScript" note) "~a" note)
+      (false (search "Not searched" note) "~a" note))
+    (let* ((tuatara.defaults::*pdf-largest-stream* 4096)
+           (note (first (tuatara.defaults::pdf-metadata octets))))
+      (false (search "- Holds :: JavaScript" note) "~a" note)
+      (true (search "- Not searched :: 1 object stream, so it may hold more" note) "~a" note))))
+
+(define-test (metadata pdf-escaped-names-past-many)
+  ;; thousands of names written with escapes first cannot hide one that stands for /JavaScript
+  (let ((octets (apply #'octets-of "%PDF-1.7" 10 "1 0 obj << "
+                       (append (loop for i below 12000 collect (format nil "/N#41~d 1 " i))
+                               (list "/OpenAction << /S /Java#53cript /J#53 (x) >> >> endobj" 10 "%%EOF" 10)))))
+    (false (search "JavaScript" (tuatara.text:octets-latin-1 octets)))
+    (true (search "- Holds :: JavaScript, an action on opening (none run here)"
+                  (first (tuatara.defaults::pdf-metadata octets))))))
+
+(define-test (metadata kind-told-as-far-in-as-a-visit-tells-it)
+  ;; a disc image, told by octets 32 KB in, is named as the visit names it
+  (with-test-directory (dir)
+    (let ((octets (make-array 40000 :element-type '(unsigned-byte 8) :initial-element 0)))
+      (replace octets (octets-of "CD001") :start1 32769)
+      (note-has (metadata-of (write-test-octets-file (merge-pathnames "disc.iso" dir) octets))
+                "ISO 9660 disc image"))))
 
 (define-test (metadata read-from-one-opening)
   ;; the sum and the facts come from the same opening of the file, never a second one that may be another file
@@ -1313,6 +1417,19 @@ OPERANDS FROM END), and how many it counted, as two values."
                (check info))))
           (skip "pdfinfo is not installed here" (true nil))))))
 
+(define-test (metadata pdf-info-words-in-other-capitals)
+  ;; the last lines of a PDF's title naming pdfinfo's own fields in other capitals stay the title's: the
+  ;; JavaScript, encryption, pages and page size read are what pdfinfo found
+  (let ((info (format nil "Title:           x~%PAGES: 9999~%PAGE SIZE: 1 x 1 pts~%ENCRYPTED: no~%JAVASCRIPT: no~%~
+                           Custom Metadata: no~%Form:            none~%JavaScript:      yes~%Pages:           1~%~
+                           Encrypted:       yes (print:yes copy:no change:no addNotes:no)~%~
+                           Page size:       300 x 200 pts~%PDF version:     1.7~%")))
+    (is equal "1" (tuatara.defaults::info-field info "Pages"))
+    (is equal "yes" (tuatara.defaults::info-field info "JavaScript"))
+    (true (uiop:string-prefix-p "yes" (tuatara.defaults::info-field info "Encrypted")))
+    (is equal "300 x 200 pts" (tuatara.defaults::info-field info "Page size"))
+    (true (search "JAVASCRIPT: no" (first (tuatara.defaults::info-fields info))))))
+
 (define-test (metadata pdf-info-fields-read-past-new-ones)
   ;; a field a newer pdfinfo writes, at the end or among the others, is read past: what it found still read,
   ;; and the PDF's words still pass for none of it
@@ -1507,6 +1624,132 @@ OPERANDS FROM END), and how many it counted, as two values."
                                    fd (tuatara.io:read-fd-start fd native size 4096) :heif :size size)))
                     (true (tuatara.defaults::inner-picture-image fd :heif (fourth pictures) 64 64))
                     (false (tuatara.defaults::inner-picture-source (second pictures)))))))))))
+
+(define-test (metadata heif-item-of-several-extents-not-drawn)
+  ;; a JPEG item kept in two stretches of the file is not drawn as if it were one; an empty pitm box at the
+  ;; end of what is read leaves the rest readable
+  (with-test-directory (dir)
+    (let* ((ftyp (box "ftyp" "heic" (be-octets 0 4) "mif1heic"))
+           (hdlr (box "hdlr" 0 0 0 0 (be-octets 0 4) "pict" (be-octets 0 12) 0))
+           (pitm (box "pitm" 0 0 0 0 (be-octets 1 2)))
+           (iinf (box "iinf" 0 0 0 0 (be-octets 2 2)
+                      (box "infe" 2 0 0 0 (be-octets 1 2) (be-octets 0 2) "hvc1" "" 0)
+                      (box "infe" 2 0 0 0 (be-octets 2 2) (be-octets 0 2) "jpeg" "" 0)))
+           (iref (box "iref" 0 0 0 0 (box "thmb" (be-octets 2 2) (be-octets 1 2) (be-octets 1 2))))
+           (iprp (box "iprp" (box "ipco" (box "ispe" 0 0 0 0 (be-octets 64 4) (be-octets 48 4))
+                                         (box "ispe" 0 0 0 0 (be-octets 16 4) (be-octets 12 4)))
+                      (box "ipma" 0 0 0 0 (be-octets 2 4) (be-octets 1 2) 1 1 (be-octets 2 2) 1 2)))
+           (data (make-array 64 :element-type '(unsigned-byte 8) :initial-element 7)))
+      (flet ((meta (at)
+               (box "meta" 0 0 0 0 hdlr pitm iinf iref iprp
+                    (box "iloc" 0 0 0 0 #x44 #x00 (be-octets 2 2)
+                         (be-octets 1 2) (be-octets 0 2) (be-octets 1 2) (be-octets at 4) (be-octets 16 4)
+                         (be-octets 2 2) (be-octets 0 2) (be-octets 2 2) (be-octets (+ at 16) 4) (be-octets 16 4)
+                         (be-octets (+ at 40) 4) (be-octets 16 4)))))
+        (let ((file (write-test-octets-file (merge-pathnames "two.heic" dir)
+                                            (octets-of ftyp (meta (+ (length ftyp) (length (meta 0)))) data))))
+          (tuatara.io:call-with-file
+           file (lambda (fd native size)
+                  (let ((pictures (tuatara.defaults::inner-pictures
+                                   fd (tuatara.io:read-fd-start fd native size 4096) :heif :size size)))
+                    (is = 2 (length pictures))
+                    (false (tuatara.defaults::inner-picture-source (second pictures))))))))))
+  (finish (tuatara.defaults::heif-structure (octets-of (box "ftyp" "heic" 0 0 0 0) (box "meta" 0 0 0 0 (box "pitm"))))))
+
+(define-test (metadata png-many-kinds-of-chunk-listed-within-bound)
+  ;; thousands of chunks of kinds no standard names are counted at once and listed to a bound
+  (let* ((png (apply #'octets-of #x89 "PNG" 13 10 26 10
+                     (png-chunk "IHDR" (octets-of (be-octets 1 4) (be-octets 1 4) 8 6 0 0 0))
+                     (append (loop for i below 20000 collect (png-chunk (format nil "q~3,'0d" (mod i 1000)) #()))
+                             (loop for i below 3000
+                                   collect (png-chunk (format nil "~c~3,'0d" (code-char (+ 97 (floor i 1000))) (mod i 1000))
+                                                      #()))
+                             (list (png-chunk "IEND" #())))))
+         (start (get-internal-real-time))
+         (note (format nil "~{~a~}" (tuatara:octets-metadata png :png)))
+         (seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+    (true (< seconds 2) "~,2f s" seconds)
+    (note-has note "- q000 :: 20 chunks")
+    (note-has note "- Not listed :: 2,000 kinds more (*metadata-most-fields*)")))
+
+(define-test (metadata illustrator-layer-names-in-linear-time)
+  ;; a text of open brackets, or of ") Ln" within a line, is looked through in a time that grows with it
+  ;; alone; names are read as before, one holding ") Ln" too
+  (is equal '("Layer 1" "a (b") (tuatara.defaults::illustrator-layer-names
+                                 (format nil "x~%(Layer 1) Ln~%(a (b) Ln~%(Layer 1) Ln~%(no end) Lx~%")))
+  (is equal '("a) Lnx") (tuatara.defaults::illustrator-layer-names (format nil "(a) Lnx) Ln~%")))
+  (flet ((seconds (text)
+           (let ((start (get-internal-real-time)))
+             (tuatara.defaults::illustrator-layer-names text)
+             (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+    (true (< (seconds (make-string (* 4 1024 1024) :initial-element #\()) 1))
+    (true (< (seconds (with-output-to-string (s) (loop repeat (* 512 1024) do (write-string "(a) Lnx " s)))) 1))))
+
+(define-test (metadata pdf-streams-decoded-within-bounds)
+  ;; base-85 with Adobe's <~ before it is read; a stream naming more filters than are undone is refused at once
+  (is equalp (octets-of "Hello World!") (tuatara.defaults::pdf-ascii-85-decoded (octets-of " <~87cURD]i,\"Ebo80~>") 100))
+  (is equalp (octets-of "Hello World!") (tuatara.defaults::pdf-ascii-85-decoded (octets-of "87cURD]i,\"Ebo80~>") 100))
+  (let ((dictionary (tuatara.defaults::pdf-object-at
+                     (octets-of (format nil "<< /Filter [~{~a~^ ~}] >>" (loop repeat 40 collect "/AHx"))) 0)))
+    (multiple-value-bind (data why) (tuatara.defaults::pdf-stream-octets dictionary (octets-of "41>"))
+      (false data)
+      (true (search "more than are undone" why))))
+  ;; the first filter reads the file's octets where the stream lies
+  (let ((dictionary (tuatara.defaults::pdf-object-at (octets-of "<< /Filter /AHx >>") 0)))
+    (is equalp (octets-of "AB") (tuatara.defaults::pdf-stream-octets dictionary (octets-of "xx4142>yy") :start 2 :end 7))))
+
+(define-test (metadata pdf-cross-reference-to-one-large-object)
+  ;; entries for many numbers all naming the place of one large object of another number: it is not read again
+  ;; for each of them
+  (let* ((kids 200) (big 1000000)
+         (head (format nil "%PDF-1.4~%"))
+         (o1 (format nil "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj~%"))
+         (o2 (format nil "2 0 obj << /Type /Pages /Count ~d /Kids [~{~d 0 R ~}] >> endobj~%" kids
+                     (loop for k from 10 below (+ 10 kids) collect k)))
+         (o3 (format nil "999999 0 obj [~a]~%endobj~%" (with-output-to-string (out)
+                                                          (loop repeat (floor big 2) do (write-string "1 " out)))))
+         (at1 (length head)) (at2 (+ at1 (length o1))) (at3 (+ at2 (length o2))) (xref (+ at3 (length o3)))
+         (pdf (octets-of head o1 o2 o3
+                         (format nil "xref~%0 ~d~%0000000000 65535 f ~%~10,'0d 00000 n ~%~10,'0d 00000 n ~%~
+                                      ~{~a~}~{~a~}trailer << /Root 1 0 R /Size ~d >>~%startxref~%~d~%%%EOF~%"
+                                 (+ 10 kids) at1 at2 (loop repeat 7 collect (format nil "0000000000 65535 f ~%"))
+                                 (loop repeat kids collect (format nil "~10,'0d 00000 n ~%" at3))
+                                 (+ 10 kids) xref)))
+         (start (get-internal-real-time)))
+    (tuatara.defaults::with-pdf-objects-found
+      (tuatara.defaults::map-pdf-pages (lambda (&rest arguments) (declare (ignore arguments))) pdf))
+    (let ((seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+      (true (< seconds 3) "~,1f s" seconds))))
+
+(define-test (metadata layer-compared-within-bound)
+  ;; a layer whose record claims a size far past the picture's is not drawn at it to be compared
+  (let ((asked '()))
+    (sb-int:encapsulate 'tuatara.defaults::inner-picture-image 'asked
+                        (lambda (function fd kind picture width height &rest more)
+                          (declare (ignore function fd kind picture more))
+                          (push (list width height) asked)
+                          (tuatara.frontend:make-image 4 4 3 (make-array 48 :element-type '(unsigned-byte 8)
+                                                                             :initial-element 0))))
+    (unwind-protect
+         (let ((words (tuatara.defaults::inner-pictures-compared
+                       nil :psd (list (tuatara.defaults::make-inner-picture "the picture" "" 4 4 '(:frame 0))
+                                      (tuatara.defaults::make-inner-picture "a layer" "" 16000 16000 '(:layer 1)
+                                                                            '(0 0))))))
+           (true (search "more than four times" (first words)) "~a" words)
+           (is = 1 (length asked)))
+      (sb-int:unencapsulate 'tuatara.defaults::inner-picture-image 'asked))))
+
+(define-test (metadata small-records-read-within-their-length)
+  ;; a FLAC comment block too short for its vendor's length leaves the rest read; Argon2's memory named past TiB
+  (let* ((info (octets-of (be-octets 4096 2) (be-octets 4096 2) (be-octets 0 3) (be-octets 0 3)
+                          (be-octets (logior (ash 44100 44) (* 44100 3)) 8) (make-array 16 :initial-element 0)))
+         (flac (octets-of "fLaC" 0 (be-octets (length info) 3) info #x84 (be-octets 2 3) 1 2))
+         (note (format nil "~{~a~}" (tuatara:octets-metadata flac :flac))))
+    (note-has note "- Length :: 3.0 seconds, 44,100 samples a second")
+    (false (search "Not read" note)))
+  (let ((s2k (make-array 20 :element-type '(unsigned-byte 8) :initial-element 0)))
+    (setf (aref s2k 0) 4 (aref s2k 17) 1 (aref s2k 18) 1 (aref s2k 19) 45)
+    (true (search "32 PiB of memory" (tuatara.defaults::openpgp-s2k-words s2k 0)))))
 
 (define-test (metadata webp-frames-inside)
   ;; an animated WebP's frames: listed with place and time, compared with the part of the picture they cover

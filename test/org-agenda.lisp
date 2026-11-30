@@ -326,6 +326,29 @@ help left out."
           (true (every (lambda (part) (member (second part) '(:org-agenda-done :org-done))) (faces "Booked"))
                 "~s" (faces "Booked")))))))
 
+(define-test (org time-range-ending-before-it-starts-runs-past-midnight)
+  (let ((ts (tuatara.defaults::org-read-ts "<2026-12-01 Tue 22:00-06:00>"))
+        (rule (tuatara.defaults::org-read-rule "<%%(diary-float t 1 1) 22:00-06:00>")))
+    (true (tuatara:org-ts-get ts :ends-next-day))
+    (true (tuatara:org-rule-get rule :ends-next-day))
+    (false (tuatara:org-ts-get (tuatara.defaults::org-read-ts "<2026-12-01 Tue 09:00-10:00>") :ends-next-day))
+    (false (tuatara:org-ts-get (tuatara.defaults::org-read-ts "<2026-12-01 Tue 22:00-24:00>") :ends-next-day))
+    (false (tuatara:org-ts-get (tuatara.defaults::org-read-ts "<2026-12-01 Tue 22:00>") :ends-next-day)))
+  (uiop:with-temporary-file (:pathname path :type "org")
+    (alexandria:write-string-into-file (format nil "* Night shift~%<2026-10-26 Mon 22:00-06:00>~%") path
+                                       :if-exists :supersede)
+    (let* ((tuatara.defaults::*org-agenda-files* nil)
+           (day (tuatara.dates:day-number 2026 10 26))
+           (item (find "timestamp" (tuatara.defaults::org-agenda-day day :files (list (namestring path)) :log nil)
+                       :key #'tuatara.defaults::org-item-type :test #'string=)))
+      (flet ((face-at (hour day-of-month)
+               (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 hour day-of-month 10 2026)))
+                 (tuatara.defaults::org-agenda-item-face item (tuatara.dates:day-number 2026 10 day-of-month)))))
+        (is eq :org-agenda-calendar-event (face-at 23 26) "still on at 23:00 of its day")
+        (is eq :org-agenda-calendar-event (face-at 5 27) "still on at 05:00 the next day")
+        (is eq :org-agenda-done (face-at 7 27) "over at 07:00 the next day")
+        (is eq :org-agenda-done (face-at 0 28) "over two days on")))))
+
 (define-test (org timestamps-read-and-found-alike)
   ;; every way of finding a timestamp finds what ORG-READ-TS reads, whole, and nothing it does not
   (let ((stamps '("<2026-10-05 Mon>" "[2026-10-05 Mon]" "<2026-10-05>" "<2026-10-05 Mon 09:00>"
@@ -488,7 +511,7 @@ help left out."
             (dolist (face '(:org-agenda-structure :org-agenda-date-today :org-agenda-date-weekend :org-scheduled-today
                             :org-scheduled-previously :org-imminent-deadline :org-upcoming-deadline :org-agenda-done
                             :org-time-grid :org-agenda-current-time :org-todo))
-              (true (find face (car (tuatara.buffer:buffer-local b 'tuatara.defaults::made-spans)) :key #'third) "~a used" face)))
+              (true (find face (tuatara.defaults::made-spans-list b) :key #'third) "~a used" face)))
           ;; the next week and back, the day, the log
           (showing "SPC a a a l" "Week-agenda (W41):" "Monday      5 October 2026 W41")
           (showing "SPC a a a l h h" "Week-agenda (W39):")
@@ -642,18 +665,18 @@ help left out."
                                   (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))
                              (progn
                                (sleep 0.02)
-                               (tuatara.frontend.fake:fake-queue-action f (lambda () (wait-for text then))))
+                               (tuatara.frontend.fake:fake-queue-event f (lambda () (wait-for text then))))
                              (funcall then)))
                        (wait-for-next ()
                          (wait-for "NEXT Plain scheduled"
                                    (lambda () (setf shown (tuatara.frontend.fake:fake-frame-showing f "NEXT Plain scheduled"))))))
                 (tuatara.frontend.fake:fake-queue-keys f "SPC a a t")
-                (tuatara.frontend.fake:fake-queue-action
+                (tuatara.frontend.fake:fake-queue-event
                  f (lambda ()
                      (wait-for "TODO Plain scheduled"
                                (lambda ()
                                  (tuatara.frontend.fake:fake-queue-keys f "C-c C-t")
-                                 (tuatara.frontend.fake:fake-queue-action f #'wait-for-next))))))
+                                 (tuatara.frontend.fake:fake-queue-event f #'wait-for-next))))))
               (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
                                             :buffer (or (tuatara.buffer:find-buffer "*scratch*")
                                                         (tuatara.buffer:make-buffer "*scratch*" :text "")))
@@ -760,14 +783,14 @@ help left out."
              (holds (text) (and (agenda) (search text (tuatara.buffer:buffer-string (agenda)))))
              (wait (text rest)
                (if (and (not (holds text)) (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
-                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-action f (lambda () (wait text rest))))
+                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f (lambda () (wait text rest))))
                    (progn (push (list text (and (holds text) t) (point-line)) seen)
                           (steps rest))))
              (steps (list)
                (when list
                  (destructuring-bind (keys text) (first list)
                    (tuatara.frontend.fake:fake-queue-keys f keys)
-                   (tuatara.frontend.fake:fake-queue-action f (lambda () (wait text (rest list))))))))
+                   (tuatara.frontend.fake:fake-queue-event f (lambda () (wait text (rest list))))))))
       (let ((old (agenda))) (when old (tuatara.buffer:kill-buffer old)))
       (unwind-protect
            (progn
@@ -779,8 +802,8 @@ help left out."
                      (apply compose arguments)))
              (tuatara.frontend.fake:fake-queue-keys f "SPC a a a")
              ;; while it is worked out, the agenda says so
-             (tuatara.frontend.fake:fake-queue-action f (lambda () (setf placeholder (holds "Working out the agenda"))))
-             (tuatara.frontend.fake:fake-queue-action f (lambda () (wait "Week-agenda (W40):"
+             (tuatara.frontend.fake:fake-queue-event f (lambda () (setf placeholder (holds "Working out the agenda"))))
+             (tuatara.frontend.fake:fake-queue-event f (lambda () (wait "Week-agenda (W40):"
                                                                          '(("l" "Week-agenda (W41):")
                                                                            ("g h" "Week-agenda (W40):")
                                                                            ("h" "Week-agenda (W39):")
@@ -849,17 +872,17 @@ help left out."
                                                  (format nil
                                                          "SPC a a a C-x 2 C-x o C-x C-f C-a C-k ~a RET g g o"
                                                          (rimu-typed (namestring file))))
-          (tuatara.frontend.fake:fake-queue-action f #'stamp)
+          (tuatara.frontend.fake:fake-queue-event f #'stamp)
           (dolist (key '("N" "e" "w" "T" "a" "s" "k"))
             (tuatara.frontend.fake:fake-queue-keys f key)
-            (tuatara.frontend.fake:fake-queue-action f #'stamp))
+            (tuatara.frontend.fake:fake-queue-event f #'stamp))
           (tuatara.frontend.fake:fake-queue-keys f "C-g")
           (let ((start (get-internal-real-time)))
             (labels ((wait () (if (and (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second))
                                        (not (tuatara.frontend.fake:fake-frame-showing f "NewTask")))
-                                  (progn (sleep 0.05) (tuatara.frontend.fake:fake-queue-action f #'wait))
+                                  (progn (sleep 0.05) (tuatara.frontend.fake:fake-queue-event f #'wait))
                                   (tuatara.frontend.fake:fake-queue-keys f ""))))
-              (tuatara.frontend.fake:fake-queue-action f #'wait)))
+              (tuatara.frontend.fake:fake-queue-event f #'wait)))
           (let ((old (tuatara.buffer:find-buffer "*scratch*"))) (when old (tuatara.buffer:kill-buffer old)))
           (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
                                         :buffer (tuatara.buffer:make-buffer "*scratch*" :text ""))
@@ -1195,6 +1218,28 @@ help left out."
         ;; processors shared with other programs
         (true (< (- (thread-cpu-time) start) (* 3 internal-time-units-per-second)))))))
 
+(define-modal-test (org schedule-keeps-point-in-the-entry-text)
+  ;; C-c C-s with point in the text under a task leaves point there, not on the headline's first star
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 18 1 10 2026)))
+    (multiple-value-bind (f editor) (run-keys "M-x o r g - m o d e RET j l l C-c C-s 2 0 2 6 - 1 0 - 0 5 RET"
+                                              :text (format nil "* TODO Task~%Body text~%") :width 100 :height 10)
+      (declare (ignore f))
+      (is string= "Body text" (org-line-of-point editor))
+      (is = (+ 2 (length (format nil "* TODO Task~%SCHEDULED: <2026-10-05 Mon>~%"))) (session-point editor)))))
+
+(define-test (org date-marks-outside-the-date-question)
+  ;; marking a day with no date question open does nothing, and fails in nothing
+  (let ((tuatara.defaults::*org-date-choosing* nil) (tuatara.defaults::*org-date-calendar* nil))
+    (false (tuatara.defaults::org-date-choose-mark))
+    (false (tuatara.defaults::org-date-choose-unmark))))
+
+(define-modal-test (org rule-deadline-refusal-names-its-own-key)
+  ;; a deadline by rule given one date is refused, the key that takes a deadline away named
+  (let ((f (run-keys "M-x o r g - m o d e RET C-c C-d 2 0 2 6 - 1 0 - 0 5 RET"
+                     :text (format nil "* TODO Pay~%DEADLINE: <%%(diary-cyclic 7 10 27 2026)>~%")
+                     :width 400 :height 10)))
+    (true (tuatara.frontend.fake:fake-frame-showing f "C-c C-d takes it away"))))
+
 (define-modal-test (org checkbox-tasks-in-agenda)
   ;; the agenda's TODO list holds checkbox items, their TODO in a colour of their own; T ticks one, logged; d is refused
   (with-test-directory (dir)
@@ -1219,12 +1264,11 @@ help left out."
         (true (tuatara.frontend.fake:fake-frame-showing (run-keys "SPC a a t C-c C-d" :width 100 :height 20)
                                                         "checkbox has no deadline"))
         (fresh)
-        ;; refiling from a checkbox's line is refused: its heading would go with it
+        ;; refiling from a checkbox's line is refused: its heading would go with it; refused before its file is read
         (true (tuatara.frontend.fake:fake-frame-showing (run-keys "SPC a a t C-c C-w" :width 100 :height 20)
                                                         "checkbox is not refiled"))
-        (is string=
-            (format nil "* Errands~%- [ ] call Anna~%")
-            (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "errands.org")))
+        (false (tuatara.buffer:find-buffer "errands.org"))
+        (is string= (format nil "* Errands~%- [ ] call Anna~%") (alexandria:read-file-into-string file))
         (fresh)))))
 
 (define-test (org agenda-g-e)
@@ -1391,15 +1435,15 @@ help left out."
                                 (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))
                            (progn
                              (sleep 0.02)
-                             (tuatara.frontend.fake:fake-queue-action f (lambda () (wait-for text then))))
+                             (tuatara.frontend.fake:fake-queue-event f (lambda () (wait-for text then))))
                            (funcall then))))
               (tuatara.frontend.fake:fake-queue-keys f "SPC a a a")
-              (tuatara.frontend.fake:fake-queue-action
+              (tuatara.frontend.fake:fake-queue-event
                f (lambda ()
                    (wait-for "Week-agenda"
                              (lambda ()
                                (tuatara.frontend.fake:fake-queue-keys f "C-x / s m e e t i n g RET")
-                               (tuatara.frontend.fake:fake-queue-action
+                               (tuatara.frontend.fake:fake-queue-event
                                 f (lambda ()
                                     (let ((b (tuatara.io:visit-file (namestring tasks))))
                                       (tuatara.buffer:buffer-insert b (tuatara.buffer:buffer-size b)
@@ -2052,6 +2096,46 @@ help left out."
                                                            "None of no-such-player is installed")))
         (setf tuatara.defaults::**org-notify-sound-said** nil)))))
 
+(define-test (org notify-alarms-in-debug-log)
+  ;; in debug mode an alarm says in the debug log which alarms went, the player and file started for the
+  ;; sound and the player's status when it fails; a sound with no player says why none was started
+  (with-test-directory (dir)
+    (let ((player (merge-pathnames "player" dir))
+          (sound (merge-pathnames "chime.oga" dir)))
+      (alexandria:write-string-into-file (format nil "#!/bin/sh~%exit 3~%") player)
+      (sb-posix:chmod (namestring player) #o755)
+      (alexandria:write-string-into-file "" sound)
+      (flet ((reports-after (players until)
+               (let ((tuatara-user:*org-notify-alarms* (list :bell (namestring sound)))
+                     (tuatara.defaults::*org-notify-sound-players* players)
+                     (tuatara.command:*editor* nil)
+                     (texts '()))
+                 (drain-debug-reports)
+                 (unwind-protect
+                      (progn
+                        ;; said already: no message wanted with no editor
+                        (setf tuatara.defaults::**org-notify-sound-said** t)
+                        (tuatara.runtime:set-debug t)
+                        (tuatara.defaults::org-notify-alarm)
+                        (loop repeat 500
+                              do (loop for report = (sb-concurrency:dequeue tuatara.runtime:*debug-reports*)
+                                       while report
+                                       when (eq :alarm (third report))
+                                         do (push (fourth report) texts))
+                              until (find-if (lambda (text) (search until text)) texts)
+                              do (sleep 0.01))
+                        (reverse texts))
+                   (setf tuatara.defaults::**org-notify-sound-said** nil)
+                   (drain-debug-reports)))))
+        (let ((texts (reports-after (list (namestring player)) "status 3")))
+          (is equal (list "the agenda's alarms went: bell, sound"
+                          (format nil "the alarm's sound: ~a started on ~a" (namestring player) (namestring sound))
+                          (format nil "the alarm's player ~a ended with status 3 playing ~a"
+                                  (namestring player) (namestring sound)))
+              texts))
+        (is equal (list "the agenda's alarms went: bell, sound" "the alarm's sound not played: no player")
+            (reports-after (list "no-such-player") "not played"))))))
+
 (define-test (org notify-tagged-entries)
   ;; entries tagged :notify: told on the desktop: before their time and at it, a date alone
   ;; in the morning, each once, a task done never; by the program, given -- before the title
@@ -2298,8 +2382,10 @@ help left out."
       (is equal "Next    Fri 23 Oct · Mon 23 Oct 2028 · Wed 23 Oct 2030 · Sat 23 Oct 2032"
           (third (summary "start=2026-10-23" "repeats=yearly" "every=2" "ends=2032-12-31")))
       ;; what cannot be written says why
-      (is equal '("Cannot be written: Every 5 months has no end date: 12 must be a multiple of it")
+      (is equal '("Cannot be written: Every 5 months cannot be given an end: only every 1, 2, 3, 4, 6 or 12 months can")
           (summary "start=2026-10-23" "repeats=monthly-day" "every=5" "ends=2027-10-31"))
+      ;; a repeat whose times may lie further apart than a date by rule is looked ahead is refused, not written
+      (true (search "4,200 days apart" (first (summary "start=2026-11-30" "repeats=daily" "every=600" "mon"))))
       (is equal '("Cannot be written: It ends before it starts")
           (summary "start=2026-10-23" "repeats=daily" "ends=2026-10-01")))
     ;; the choices named from the day it starts on
@@ -2556,7 +2642,8 @@ help left out."
              (progn
                (setf tuatara.defaults::**org-notify-state** (list nil 0))
                (tuatara.defaults::org-notify-tick nil)
-               (loop repeat 200 while (first tuatara.defaults::**org-notify-state**) do (sleep 0.02))
+               (let ((thread (first tuatara.defaults::**org-notify-state**)))
+                 (when thread (sb-thread:join-thread thread :default nil :timeout 4)))
                (is = 0 here)
                (true (plusp there)))
           (sb-int:unencapsulate 'tuatara.io:path-stamp 'counted)
@@ -2701,7 +2788,7 @@ help left out."
 (define-test (org match-regex-read-as-a-search-reads-it)
   ;; a match's {regex} is read as a search reads a pattern, case ignored
   (flet ((matches (regex text)
-           (let ((scanner (tuatara.defaults::org-match-scanner regex))) (and scanner (cl-ppcre:scan scanner text) t))))
+           (let ((scanner (tuatara.syntax:compile-pattern-or-why regex :case-fold t))) (and scanner (cl-ppcre:scan scanner text) t))))
     (true (matches "kea\\hhut" "Kea hut"))
     (false (matches "kea\\hhut" "keahhut"))
     (true (matches "\\Qa.b\\E" "A.B"))
@@ -2943,6 +3030,67 @@ buffer of FILE killed first."
         (is = 600 after-wait))
       (fresh-agenda-file file ""))))
 
+(define-modal-test (org agenda-drawn-again-as-a-line-turns-faint)
+  ;; an agenda shown is drawn again at the next moment a line of it changes face or the now line moves past
+  ;; it: a reminder over from its own minute, an event once its end is past, not a second before; with no
+  ;; minutes set, not left until midnight
+  (with-test-directory (dir)
+    (let* ((file (namestring (merge-pathnames "jobs.org" dir)))
+           (start (encode-universal-time 30 50 22 29 11 2026))
+           (tuatara.defaults::*org-agenda-files* (list file))
+           (tuatara.defaults::*org-now* start)
+           (tuatara-user:*org-agenda-refresh-minutes* nil)
+           (seen '()))
+      (fresh-agenda-file file (format nil "* Ring Ngaio :reminder:~%<2026-11-29 Sun 22:55>~%~
+                                           * Call Anna~%<2026-11-29 Sun 23:10-23:20>~%~
+                                           * DONE Feed the cat~%<2026-11-29 Sun 23:00>~%"))
+      (labels ((at (hour minute second) (encode-universal-time second minute hour 29 11 2026))
+               (note () (push (tuatara.defaults::org-agenda-refresh-tick tuatara.command:*editor*) seen))
+               (now-line (time) (search (format nil "~a ┄┄┄┄┄ ← now" time) (agenda-text)))
+               (step-to (hour minute second)
+                 (lambda () (setf tuatara.defaults::*org-now* (at hour minute second)) (note))))
+        (auto-save-session
+         (list "SPC a a a" (list :until (lambda () (now-line "22:50")))
+               #'note
+               (step-to 22 54 59)
+               (lambda () (true (now-line "22:50") "not drawn again before the reminder is over"))
+               (step-to 22 55 0)
+               (list :until (lambda () (now-line "22:55")))
+               #'note
+               (step-to 22 56 0)
+               (list :until (lambda () (now-line "22:56")))
+               #'note
+               (step-to 23 1 0)
+               (list :until (lambda () (now-line "23:01")))
+               #'note
+               (step-to 23 11 0)
+               (list :until (lambda () (now-line "23:11")))
+               #'note
+               (step-to 23 21 0)
+               (list :until (lambda () (now-line "23:21")))
+               #'note)
+         :width 100 :height 40))
+      ;; the reminder over at 22:55, the now line past it at 22:56, past the cat at 23:01 and past the call at
+      ;; 23:11, the call over at 23:21, then midnight
+      (is equal (list 270 1 60 60 300 300 600 600 600 600 2340 2340) (reverse seen))
+      ;; the reminder faint from 22:55:00, not a second before
+      (flet ((reminder-face (hour minute second)
+               (let ((tuatara.defaults::*org-now* (encode-universal-time second minute hour 29 11 2026)))
+                 (loop for (pieces) in (tuatara.defaults::org-agenda-view-lines
+                                        (list :kind :agenda :span :day :start (tuatara.dates:day-number 2026 11 29))
+                                        100)
+                       thereis (loop for (text . face) in pieces
+                                     when (search "Ring Ngaio" text) return face)))))
+        (isnt eq :org-agenda-done (reminder-face 22 54 59))
+        (is eq :org-agenda-done (reminder-face 22 55 0)))
+      ;; with no now line, only faces: the cat's line, done, never changes
+      (let ((tuatara.defaults::*org-agenda-time-grid* nil)
+            (tuatara.defaults::*org-now* (encode-universal-time 0 56 22 29 11 2026)))
+        (is = (encode-universal-time 0 21 23 29 11 2026)
+            (nth-value 3 (tuatara.defaults::org-agenda-compose
+                          (list :kind :agenda :span :day :start (tuatara.dates:day-number 2026 11 29)) 100))))
+      (fresh-agenda-file file ""))))
+
 (define-modal-test (org agenda-checkbox-tags-inherited-plain)
   ;; a checkbox item's line shows its headline's tags plain, as it has none of its own; a headline shows
   ;; those it inherits, then ::, then its own
@@ -3046,7 +3194,7 @@ buffer of FILE killed first."
              (true (sb-concurrency:queue-empty-p tuatara.runtime:*debug-reports*))
              (tuatara.runtime:set-debug t)
              (false (tuatara.defaults::org-read-file-text path))
-             (false (tuatara.defaults::org-match-scanner "("))
+             (false (tuatara.syntax:compile-pattern-or-why "(" :case-fold t))
              (let ((texts (loop for report = (sb-concurrency:dequeue tuatara.runtime:*debug-reports*)
                                 while report collect (princ-to-string (fourth report)))))
                (true (find-if (lambda (text) (search (format nil "reading ~a for the agenda failed" path) text)) texts)
@@ -3243,3 +3391,122 @@ buffer of FILE killed first."
         (setf tuatara.defaults::*org-clock* nil)
         (let ((buffer (tuatara.buffer:find-buffer "bold.org")))
           (when buffer (tuatara.buffer:buffer-mark-saved buffer) (tuatara.buffer:kill-buffer buffer)))))))
+
+(define-test (org agenda-file-functions-on-the-editor-thread)
+  ;; a package's agenda-file function is called on the editor's thread alone, never on one working the agenda out
+  (with-test-directory (dir)
+    (let ((added (namestring (merge-pathnames "added.org" dir)))
+          (threads '()) (editor nil) (seen nil)
+          ;; set where the agenda's own thread sees them too, put back after
+          (was (list tuatara.defaults::*org-agenda-files-added* tuatara.defaults::*org-agenda-files-added-seconds*
+                     tuatara:*org-agenda-file-functions*)))
+      (alexandria:write-string-into-file (format nil "* Added~%") added)
+      (unwind-protect
+           (progn
+             (setf tuatara.defaults::*org-agenda-files-added* nil
+                   tuatara.defaults::*org-agenda-files-added-seconds* 0
+                   tuatara:*org-agenda-file-functions*
+                   (list (lambda () (push sb-thread:*current-thread* threads) (list added))))
+             (run-keys (list (lambda ()
+                               (setf editor sb-thread:*current-thread*)
+                               (sb-thread:join-thread
+                                (tuatara.defaults::org-agenda-in-background
+                                 "tuatara test agenda"
+                                 (lambda (snapshot)
+                                   (declare (ignore snapshot))
+                                   (setf seen (tuatara.defaults::org-agenda-files-added)))))))
+                       :width 80 :height 12))
+        (setf tuatara.defaults::*org-agenda-files-added* (first was)
+              tuatara.defaults::*org-agenda-files-added-seconds* (second was)
+              tuatara:*org-agenda-file-functions* (third was)))
+      (true threads)
+      (true (every (lambda (thread) (eq thread editor)) threads))
+      (is equal (list added) seen))))
+
+(define-test (org notify-goes-on-after-its-thread-fails-early)
+  ;; a notifications thread that ends before its work begins (its snapshot failed) leaves the tick free to start
+  ;; another, rather than busy for the rest of the session
+  (let* ((tuatara.defaults::*org-notify-tag* "notify")
+         (kept (copy-list tuatara.defaults::**org-notify-state**))
+         (started 0))
+    (sb-int:encapsulate 'tuatara.defaults::org-agenda-snapshot-with 'failing
+                        (lambda (function &rest arguments)
+                          (declare (ignore function arguments))
+                          (error "no snapshot here")))
+    (sb-int:encapsulate 'tuatara.defaults::org-agenda-in-background 'counted
+                        (lambda (function &rest arguments) (incf started) (apply function arguments)))
+    (unwind-protect
+         (progn
+           (setf tuatara.defaults::**org-notify-state** (list nil 0))
+           (tuatara.defaults::org-notify-tick nil)
+           (let ((thread (first tuatara.defaults::**org-notify-state**)))
+             (when (typep thread 'sb-thread:thread) (sb-thread:join-thread thread :default nil :timeout 4)))
+           ;; time to look again, nothing told yet
+           (setf (second tuatara.defaults::**org-notify-state**) 0
+                 (fourth tuatara.defaults::**org-notify-state**) 0)
+           (tuatara.defaults::org-notify-tick nil)
+           (let ((thread (first tuatara.defaults::**org-notify-state**)))
+             (when (typep thread 'sb-thread:thread) (sb-thread:join-thread thread :default nil :timeout 4)))
+           (is = 2 started))
+      (sb-int:unencapsulate 'tuatara.defaults::org-agenda-in-background 'counted)
+      (sb-int:unencapsulate 'tuatara.defaults::org-agenda-snapshot-with 'failing)
+      (setf tuatara.defaults::**org-notify-state** kept))))
+
+(define-test (org repeat-of-a-day-past-the-months-end)
+  ;; 31 January a month on is 3 March: on 1 and 2 March that is the next repeat, and 31 January the one before
+  (let* ((ts (tuatara.defaults::org-read-ts "<2026-01-31 Sat +1m>"))
+         (repeater (list ts 1 #\m (tuatara.defaults::org-ts-day-number ts))))
+    (dolist (day '(1 2))
+      (let ((current (tuatara.dates:day-number 2026 3 day)))
+        (is = (tuatara.dates:day-number 2026 3 3) (tuatara.defaults::org-repeat-day repeater current :future))
+        (is = (tuatara.dates:day-number 2026 1 31) (tuatara.defaults::org-repeat-day repeater current :past))))
+    (is = (tuatara.dates:day-number 2026 3 3)
+        (tuatara.defaults::org-repeat-day repeater (tuatara.dates:day-number 2026 3 3) :past))
+    (is = (tuatara.dates:day-number 2026 3 31)
+        (tuatara.defaults::org-repeat-day repeater (tuatara.dates:day-number 2026 3 4) :future))))
+
+(define-test (org deadline-lines-know-their-days)
+  ;; a deadline by rule is drawn as a plain one is, imminent on its day and after; a line stands for one time of
+  ;; a series on the deadline's own day by its days, not the words it shows
+  (with-test-directory (dir)
+    (let* ((file (merge-pathnames "due.org" dir))
+           (tuatara.defaults::*org-agenda-files* (list (namestring file)))
+           (tuatara.defaults::*org-now* (encode-universal-time 0 0 9 27 10 2026))
+           (today (tuatara.dates:day-number 2026 10 27)))
+      (alexandria:write-string-into-file
+       (format nil "* TODO Plain~%DEADLINE: <2026-10-27 Tue>~%* TODO Ruled~%DEADLINE: <%%(diary-cyclic 7 10 27 2026)>~%~
+                    * TODO Soon~%DEADLINE: <2026-10-29 Thu>~%")
+       file)
+      (flet ((item (title day)
+               (find-if (lambda (item) (and (search title (tuatara.defaults::org-item-title item))
+                                            (tuatara.defaults::org-item-type-in item "deadline" "upcoming-deadline")))
+                        (tuatara.defaults::org-agenda-day day :files (list (namestring file)) :log nil))))
+        (let ((plain (item "Plain" today)) (ruled (item "Ruled" today)) (soon (item "Soon" today))
+              (next-time (item "Ruled" (+ today 7))))
+          (is eq :org-imminent-deadline (tuatara.defaults::org-agenda-deadline-face plain))
+          (is eq :org-imminent-deadline (tuatara.defaults::org-agenda-deadline-face ruled))
+          (is eql 2 (tuatara.defaults::org-item-deadline-days soon))
+          (true (tuatara.defaults::org-agenda-item-occurrence ruled))
+          (true (tuatara.defaults::org-agenda-item-occurrence next-time))
+          (false (tuatara.defaults::org-agenda-item-occurrence soon))
+          ;; the words shown are not read
+          (setf (tuatara.defaults::org-item-extra plain) "Due:")
+          (true (tuatara.defaults::org-agenda-item-occurrence plain)))))))
+
+(define-test (org snapshot-of-other-files-not-the-agenda)
+  ;; work given a snapshot of files other than the agenda's (refile targets) still finds the agenda files in
+  ;; force; work given the agenda's finds the snapshot's
+  (with-test-directory (dir)
+    (let* ((agenda (namestring (merge-pathnames "agenda.org" dir)))
+           (other (namestring (merge-pathnames "other.org" dir)))
+           (tuatara.defaults::*org-agenda-files* (list agenda)))
+      (alexandria:write-string-into-file (format nil "* A~%") agenda)
+      (alexandria:write-string-into-file (format nil "* B~%") other)
+      (is equal (list agenda)
+          (funcall (tuatara.defaults::org-agenda-work (lambda () (tuatara.defaults::org-agenda-file-paths))
+                                                      :paths (list other))))
+      (is equal (list other)
+          (funcall (tuatara.defaults::org-agenda-work (lambda () (mapcar #'first tuatara.defaults::*org-agenda-snapshot*))
+                                                      :paths (list other))))
+      (is equal (list agenda)
+          (funcall (tuatara.defaults::org-agenda-work (lambda () (tuatara.defaults::org-agenda-file-paths))))))))

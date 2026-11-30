@@ -34,14 +34,13 @@ hooks, no submodules, no attributes file of yours, and none of the system's,
 so that none of your own git's programs runs on a package. Symbolic links in a
 package are checked out as small files of their target's name, never leading
 outside it. The filters of git-lfs, which would ask other servers, are left
-out. ftp is never used, and http:// and git:// are not unless
-*PACKAGE-PLAIN-TRANSPORT*, however a server redirects."
-  (append (apply #'git-network-environment
-                 '("core.symlinks" "false") '("filter.lfs.smudge" "") '("filter.lfs.process" "")
-                 '("filter.lfs.required" "false") '("core.hooksPath" "/dev/null") '("submodule.recurse" "false")
-                 '("core.attributesFile" "/dev/null") '("protocol.ftp.allow" "never") '("protocol.ftps.allow" "never")
-                 (unless *package-plain-transport*
-                   '(("protocol.http.allow" "never") ("protocol.git.allow" "never"))))
+out. Git goes only over https, ssh and to directories on this computer, and
+over http:// and git:// as well while *PACKAGE-PLAIN-TRANSPORT*, however a
+server redirects."
+  (append (git-network-environment '(("core.symlinks" "false") ("filter.lfs.smudge" "") ("filter.lfs.process" "")
+                                     ("filter.lfs.required" "false") ("core.hooksPath" "/dev/null")
+                                     ("submodule.recurse" "false") ("core.attributesFile" "/dev/null"))
+                                   (if *package-plain-transport* "https:ssh:file:http:git" "https:ssh:file"))
           (list "GIT_LFS_SKIP_SMUDGE=1" "GIT_ATTR_NOSYSTEM=1")))
 
 (defparameter *package-attributes*
@@ -57,9 +56,8 @@ more than *PACKAGE-GIT-SECONDS*. A package's own scratch repository may fetch
 the files a sparse checkout needs from its address as it goes. A repository
 made by init is given *PACKAGE-ATTRIBUTES* as its own."
   (multiple-value-bind (octets ok too-large said)
-      (let ((*git-safety* (remove "--no-lazy-fetch" *git-safety* :test #'string=)))
-        (run-git-program (git-for-packages) directory arguments :environment (package-git-environment) :errors t
-                         :seconds *package-git-seconds*))
+      (run-git-program (git-for-packages) directory arguments :environment (package-git-environment) :errors t
+                       :seconds *package-git-seconds* :lazy-fetch t)
     (declare (ignore too-large))
     (unless ok
       (refuse "~a" (git-failure-words (first arguments) (or said ""))))
@@ -474,12 +472,12 @@ failure: it stays the one taken, loaded at the next start. One that failed
 part of the way over the version running (*PACKAGES-MIXED*) leaves parts of
 both running: the version before it is remembered again as the one taken,
 loaded at the next start, and you are told to restart. Gives :TAKEN and the
-file loaded, :RESTART for one loaded at the next start, said when THEN is
-not given, :MIXED for one that failed part of the way, :PREVIOUS when the
-version before it is being checked, or NIL. When THEN is given, a function of them, it is called with them once the
-package has loaded, which may be later, in the background
-\(LOAD-PACKAGE-DIRECTORY). A loading stopped on purpose falls back on nothing.
-It returns what THEN returns. Without THEN it returns them, or NIL
+file loaded, :RESTART for one loaded at the next start, said when THEN is not
+given, :MIXED for one that failed part of the way, :PREVIOUS when the version
+before it is being checked, or NIL. When THEN is given, a function of them, it
+is called with them once the package has loaded, which may be later, in the
+background (LOAD-PACKAGE-DIRECTORY). A loading stopped on purpose falls back
+on nothing. It returns what THEN returns. Without THEN it returns them, or NIL
 when it loads later."
   (load-package-directory
    directory name file

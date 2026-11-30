@@ -256,59 +256,63 @@
 
 (define-test (syntax reply-too-large-refused-cleanly)
   ;; a helper whose reply would be past its most refuses it whole, writes
-  ;; nothing past it, and goes on; built here with a small most
-  (with-test-directory (directory)
-    (let* ((ts (namestring (asdf:system-relative-pathname :tuatara "build/grammar-sources/tree-sitter/")))
-           (root (namestring (asdf:system-relative-pathname :tuatara "")))
-           (program (namestring (merge-pathnames "tuatara-syntax-helper" directory))))
-      (multiple-value-bind (output error code)
-          (uiop:run-program (list "cc" "-O1" "-std=c11" "-DNDEBUG" "-D_POSIX_C_SOURCE=200112L" "-D_DEFAULT_SOURCE"
-                                  "-DREPLY_MOST=16384u"
-                                  (format nil "-I~alib/include" ts) (format nil "-I~alib/src" ts)
-                                  (format nil "~alib/src/lib.c" ts) (format nil "~asyntax/syntax.c" root)
-                                  (format nil "~asyntax/helper.c" root)
-                                  "-rdynamic" "-lpthread" "-ldl" "-o" program)
-                            :output :string :error-output :output :ignore-error-status t)
-        (declare (ignore error))
-        (is = 0 code "~a" output))
-      (let* ((tuatara.syntax:*grammar-directories* (cons (namestring directory) (tuatara.syntax:grammar-directories)))
-             (helper (tuatara.syntax::start-helper (tuatara.syntax:grammar-directories) :own))
-             (grammar (tuatara.syntax:find-grammar "rust"))
-             (query (tuatara.syntax:compile-query grammar "(identifier) @name"))
-             (rope (tuatara.text:string->rope (format nil
-                                                      "~{fn f~d(a: i32, b: i32) -> i32 { a + b }~%~}"
-                                                      (loop for i below 400 collect i)))))
-        (unwind-protect
-             (let* ((parser (tuatara.syntax:make-parser grammar helper))
-                    (tree (tuatara.syntax:parse-rope parser rope))
-                    (seen 0) (began (get-internal-real-time)))
-               (true tree)
-               (tuatara.syntax:map-query-matches (lambda (pattern captures count)
-                                                   (declare (ignore pattern captures count))
-                                                   (incf seen))
-                                                 query tree rope 0 (tuatara.text:rope-octet-length rope))
-               (is = 0 seen)
-               (true (< (tuatara.runtime:seconds-since began) 1))
-               (true (tuatara.syntax:helper-alive helper))
-               ;; and a small one is answered as before
-               (tuatara.syntax:map-query-matches (lambda (pattern captures count)
-                                                   (declare (ignore pattern captures count))
-                                                   (incf seen))
-                                                 query tree rope 0 40)
-               (true (plusp seen))
-               (true (tuatara.syntax:helper-alive helper))
-               ;; text in another language whose matches are too many: its trees let go
-               (let ((held (tuatara.syntax:helper-memory helper)))
-                 (dotimes (i 5)
-                   (tuatara.syntax::parse-texts rope (list (tuatara.syntax::make-text-parse
-                                                            grammar
-                                                            (list (cons 0 (tuatara.text:rope-octet-length rope))) nil
-                                                            (list (list query 0 (tuatara.text:rope-octet-length rope))) 2 nil))
-                                                (lambda (trees) (declare (ignore trees)))
-                                                :helper helper))
-                 (true (< (tuatara.syntax:helper-memory helper) (+ held (* 64 1024))) "~d held, ~d before"
-                       (tuatara.syntax:helper-memory helper) held)))
-          (when helper (tuatara.syntax::stop-helper helper)))))))
+  ;; nothing past it, and goes on; built here with a small most, from the
+  ;; grammar sources a build fetches (a fresh checkout has none: skipped then)
+  (if (not (probe-file (asdf:system-relative-pathname :tuatara "build/grammar-sources/tree-sitter/lib/src/lib.c")))
+      (skip "build/grammar-sources is not there" (true nil))
+      (with-test-directory (directory)
+        (let* ((ts (namestring (asdf:system-relative-pathname :tuatara "build/grammar-sources/tree-sitter/")))
+               (root (namestring (asdf:system-relative-pathname :tuatara "")))
+               (program (namestring (merge-pathnames "tuatara-syntax-helper" directory))))
+          (multiple-value-bind (output error code)
+              (uiop:run-program (list "cc" "-O1" "-std=c11" "-DNDEBUG" "-D_POSIX_C_SOURCE=200112L" "-D_DEFAULT_SOURCE"
+                                      "-DREPLY_MOST=16384u"
+                                      (format nil "-I~alib/include" ts) (format nil "-I~alib/src" ts)
+                                      (format nil "~alib/src/lib.c" ts) (format nil "~asyntax/syntax.c" root)
+                                      (format nil "~asyntax/helper.c" root)
+                                      "-rdynamic" "-lpthread" "-ldl" "-o" program)
+                                :output :string :error-output :output :ignore-error-status t)
+            (declare (ignore error))
+            (is = 0 code "~a" output))
+          (let* ((tuatara.syntax:*grammar-directories*
+                   (cons (namestring directory) (tuatara.syntax:grammar-directories)))
+                 (helper (tuatara.syntax::start-helper (tuatara.syntax:grammar-directories) :own))
+                 (grammar (tuatara.syntax:find-grammar "rust"))
+                 (query (tuatara.syntax:compile-query grammar "(identifier) @name"))
+                 (rope (tuatara.text:string->rope (format nil
+                                                          "~{fn f~d(a: i32, b: i32) -> i32 { a + b }~%~}"
+                                                          (loop for i below 400 collect i)))))
+            (unwind-protect
+                 (let* ((parser (tuatara.syntax:make-parser grammar helper))
+                        (tree (tuatara.syntax:parse-rope parser rope))
+                        (seen 0) (began (get-internal-real-time)))
+                   (true tree)
+                   (tuatara.syntax:map-query-matches (lambda (pattern captures count)
+                                                       (declare (ignore pattern captures count))
+                                                       (incf seen))
+                                                     query tree rope 0 (tuatara.text:rope-octet-length rope))
+                   (is = 0 seen)
+                   (true (< (tuatara.runtime:seconds-since began) 1))
+                   (true (tuatara.syntax:helper-alive helper))
+                   ;; and a small one is answered as before
+                   (tuatara.syntax:map-query-matches (lambda (pattern captures count)
+                                                       (declare (ignore pattern captures count))
+                                                       (incf seen))
+                                                     query tree rope 0 40)
+                   (true (plusp seen))
+                   (true (tuatara.syntax:helper-alive helper))
+                   ;; text in another language whose matches are too many: its trees let go
+                   (let ((held (tuatara.syntax:helper-memory helper)))
+                     (dotimes (i 5)
+                       (let ((size (tuatara.text:rope-octet-length rope)))
+                         (tuatara.syntax::parse-texts rope (list (tuatara.syntax::make-text-parse
+                                                                  grammar (list (cons 0 size)) nil
+                                                                  (list (list query 0 size)) 2 nil))
+                                                      (lambda (trees) (declare (ignore trees)))
+                                                      :helper helper)))
+                     (true (< (tuatara.syntax:helper-memory helper) (+ held (* 64 1024))) "~d held, ~d before"
+                           (tuatara.syntax:helper-memory helper) held)))
+              (when helper (tuatara.syntax::stop-helper helper))))))))
 
 (define-test (syntax showing-text-never-waits-for-its-helper)
   ;; on the editor's own thread, a buffer's helper is set going at once when
@@ -876,3 +880,40 @@
                (true (and wait (< wait 3)) "~a" wait))))
       (tuatara.buffer:kill-buffer slow)
       (tuatara.buffer:kill-buffer quick))))
+
+(define-test (syntax faults-noted-at-once-all-kept)
+  ;; grammars gone wrong noted on several threads at once, for a helper and for a buffer, are
+  ;; every one kept
+  (let ((helper (tuatara.syntax::%make-helper nil -1 '() :own))
+        (buffer (tuatara.buffer:make-buffer " faults-at-once")))
+    (unwind-protect
+         (let ((threads (loop for n below 4
+                              collect (let ((n n))
+                                        (sb-thread:make-thread
+                                         (lambda ()
+                                           (dotimes (i 500)
+                                             (let ((name (format nil "grammar-~d-~d" n i)))
+                                               (tuatara.syntax::note-faulted helper name)
+                                               (tuatara.syntax::note-faulted buffer name)))))))))
+           (mapc #'sb-thread:join-thread threads)
+           (is = 2000 (length (tuatara.syntax::faulted-names helper)))
+           (is = 2000 (length (tuatara.syntax::faulted-names buffer))))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax reply-waited-for-without-waking)
+  ;; a call that asks nothing while it waits for its reply sleeps until the reply or its deadline,
+  ;; not waking every few milliseconds
+  (multiple-value-bind (mine theirs) (tuatara.io::socket-pair)
+    (let* ((helper (tuatara.syntax::%make-helper nil mine '() :own))
+           (call (tuatara.syntax::make-call helper mine))
+           (polls 0))
+      (unwind-protect
+           (progn
+             (sb-int:encapsulate 'tuatara.io:poll-fd 'count
+                                 (lambda (original &rest arguments) (incf polls) (apply original arguments)))
+             (unwind-protect
+                  (is eq :late (tuatara.syntax::call-reply call (tuatara.runtime:deadline-in 0.3) 1024 :late :drop))
+               (sb-int:unencapsulate 'tuatara.io:poll-fd 'count))
+             (true (< polls 6) "~d looks in 0.3 s" polls))
+        (tuatara.syntax::close-call call)
+        (tuatara.runtime:close-fd-quietly theirs)))))

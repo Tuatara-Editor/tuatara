@@ -385,7 +385,7 @@ the section."
 \(D) marks every buffer of the group; the cursor moves down as it does
 anywhere."
   (let* ((section (list-section-at list))
-         (group (and (eq mark :deletion) (ended-group-p section) (eq (first (list-entry-at list)) :section))))
+         (group (and (eq mark :deletion) (ended-group-p section) (section-entry-p (list-entry-at list)))))
     (when group
       (dolist (b (section-members (buffer-sections (buffers-in-order list)) section))
         (set-entry-mark list b :deletion)))
@@ -422,7 +422,7 @@ buffer on the current line."
                (lambda (list targets)
                  (let ((files (remove-if-not #'tuatara.buffer:buffer-file targets)))
                    (if (null files)
-                       (message "~:[~a has~;~*None of them has~] no file"
+                       (message "~:[~a has no file~;~*None of them has a file~]"
                                 (rest targets)
                                 (tuatara.buffer:buffer-name (first targets)))
                        (progn (save-buffers-saying files (and (rest files) "Saved ~d buffers"))
@@ -486,7 +486,7 @@ are in each group of the buffer list (\"3 of client 2\")."
 that project or client's group, or of that client's project for a project's
 section within its group, after asking."
   (let ((entry (list-entry-at list)))
-    (if (and (eq mark :marked) (eq (first entry) :section) (null (list-marked list :marked)))
+    (if (and (eq mark :marked) (section-entry-p entry) (null (list-marked list :marked)))
         (kill-project-buffers-asked (second entry) list)
         (call-next-method))))
 
@@ -522,4 +522,4 @@ each has."
   (define-keys *buffers-keymap* '(("s" buffers-save) ("C-c K" buffers-keep-client)))
   (define-keys *global-keymap* '(("C-x C-b" buffer-manager) ("C-x p k" kill-project-buffers))))
 
-(commands-for-mode 'buffers-mode "the buffer list (\\[buffer-manager])" 'buffers-save)
+(commands-for-mode 'buffers-mode "the buffer list (\\[buffer-manager])" 'buffers-save 'buffers-keep-client)

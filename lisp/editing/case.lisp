@@ -3,15 +3,21 @@
 
 (in-package #:tuatara.defaults)
 
+(defun apostrophe-p (c)
+  "True for an apostrophe, which a word may hold between its letters (don't, it’s)."
+  (or (char= c #\') (char= c #\RIGHT_SINGLE_QUOTATION_MARK)))
+
 (defun capitalised (text)
-  "TEXT with each word's first letter in upper case and the rest in lower."
+  "TEXT with each word's first letter in upper case and the rest in lower: an
+apostrophe between two letters is part of the word (don't, it’s, o'clock)."
   (let ((result (copy-seq text)) (in-word nil))
     (dotimes (i (length result) result)
       (let ((c (char result i)))
-        (if (word-char-p c)
-            (setf (char result i) (if in-word (char-downcase c) (char-upcase c))
-                  in-word t)
-            (setf in-word nil))))))
+        (cond ((word-char-p c)
+               (setf (char result i) (if in-word (char-downcase c) (char-upcase c))
+                     in-word t))
+              ((and in-word (apostrophe-p c) (< (1+ i) (length result)) (word-char-p (char result (1+ i)))))
+              (t (setf in-word nil)))))))
 
 (defun case-changed (text how)
   "TEXT in HOW's case: :UP, :DOWN, or :CAPITAL."
@@ -69,7 +75,10 @@ puts it, as new octets; NIL when that changes nothing."
         (:down (each (b) (if (<= 65 b 90) (+ b 32) b)))
         (:capital
          (let ((in-word nil))
-           (each (b) (let ((word (word-char-p (code-char b))))
+           (each (b) (let ((word (or (word-char-p (code-char b))
+                                     ;; an apostrophe between letters goes on with the word
+                                     (and in-word (= b 39) (< (1+ p) end)
+                                          (word-char-p (code-char (aref octets (1+ p))))))))
                        (prog1 (cond ((not word) b)
                                     (in-word (if (<= 65 b 90) (+ b 32) b))
                                     (t (if (<= 97 b 122) (- b 32) b)))
@@ -95,20 +104,20 @@ changed octet by octet, another read as text."
 
 (defun region-case (how command)
   "Change the case of the selected text, or say that COMMAND, the command's
-name, was not run, nothing being selected (SELECTED-REGION-OR-SAY). A
-selection of more than *REWRITE-THRESHOLD* octets is changed in the
-background, a line at a time."
+name, was not run, nothing being selected (SELECTED-REGION-OR-SAY), point
+staying by its character. A selection of more than *REWRITE-THRESHOLD*
+octets is changed a line at a time where that fits (CHANGE-LINES-FITTING)."
   (let ((b (current-buffer)))
     (multiple-value-bind (start end) (selected-region-or-say b command :change t)
       (cond ((null start) nil)
             ((large-for-here-p start end)
              (setf (tuatara.buffer:buffer-mark-active-p b) nil)
-             (start-line-job b start end
-                             (lambda (rope from to) (declare (ignore rope)) (case-line how from to))
-                             :doing "Changing case" :what "Changing the case of the region"
-                             :verb "change the case" :leaves "the case is as it was"
-                             :report (case-report how)
-                             :announce "Changing the case of the region"))
+             (change-lines-fitting b start end
+                                   (lambda (rope from to) (declare (ignore rope)) (case-line how from to))
+                                   :doing "Changing case" :what "Changing the case of the region"
+                                   :verb "change the case" :leaves "the case is as it was"
+                                   :report (case-report how)
+                                   :announce "Changing the case of the region"))
             (t (change-case b start end how))))))
 
 (define-command upcase-word ()

@@ -42,11 +42,23 @@ be."
          (or (not (latex-template-path-p value)) (template-path-allowed-p dir directory))
          dir)))
 
+(defvar *docx-part-texts* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "The texts of the parts of each Word template read so far, by its list of
+parts: a table of each part's text by its name, made the first time one is
+asked for (DOCX-PART-TEXT), kept for as long as the list is.")
+
 (defun docx-part-text (parts name)
   "The part NAME of PARTS as text (UTF-8, an octet that is not UTF-8 kept as
-its raw byte's character, so that it is written back as it was), or NIL."
-  (let ((part (assoc name parts :test #'string=)))
-    (and part (tuatara.text:octets-string (coerce (cdr part) 'tuatara.text:octets)))))
+its raw byte's character, so that it is written back as it was), or NIL;
+turned into text once however often it is asked for (*DOCX-PART-TEXTS*)."
+  (let ((texts (or (gethash parts *docx-part-texts*)
+                   (setf (gethash parts *docx-part-texts*) (make-hash-table :test 'equal)))))
+    (multiple-value-bind (text found) (gethash name texts)
+      (if found
+          text
+          (setf (gethash name texts)
+                (let ((part (assoc name parts :test #'string=)))
+                  (and part (tuatara.text:octets-string (coerce (cdr part) 'tuatara.text:octets)))))))))
 
 ;;; The text of runs
 
@@ -103,11 +115,17 @@ picture is as HEIGHT or WIDTH (twentieths of a point) say, when given."
                              (docx-picture link '() :height height :width width :asked t)))))))))
 
 (defparameter *template-place-re*
-  "\\{\\{\\{([#^/])?([A-Za-z][-\\w]*)(?::(text|raw|path|date=([^}]*)))?(?::(height|width)=([^}]*))?\\}\\}\\}"
+  (concatenate 'string "\\{\\{\\{([#^/])?([A-Za-z][-\\w]{0,63})"
+               "(?::(text|raw|path|date=([^}]{0,80})))?(?::(height|width)=([^}]{0,80}))?\\}\\}\\}")
   "A place of a template, as both halves read it: {{{NAME}}}, {{{NAME:WAY}}}
 (text, raw, path), a date's {{{NAME:date=d MMMM yyyy}}}, a picture's
 {{{NAME:path:height=1.8cm}}} (or width=), and the marks of a condition,
-{{{#NAME}}}, {{{^NAME}}} and {{{/NAME}}}.")
+{{{#NAME}}}, {{{^NAME}}} and {{{/NAME}}}; a name of at most 64 characters, a
+date's pattern and a size of at most 80, so that a place is never longer than
+*TEMPLATE-PLACE-LONGEST*.")
+
+(defparameter *template-place-longest* 256
+  "The most characters a place of a template (*TEMPLATE-PLACE-RE*) may have.")
 
 (defun template-refused-pictures (text)
   "The names of the pictures TEXT, a template's, asks the note for
@@ -153,8 +171,8 @@ is refused, or with UNCLOSED :SKIP, only its mark is dropped."
   (let ((n (length text)))
     (labels ((place-at (i)
                (when (and (<= (+ i 3) n) (string= "{{{" text :start2 i :end2 (+ i 3)))
-                 (let ((place (template-place (subseq text i (min n (+ i 120))))))
-                   (when (and place (< (getf place :end) 100))
+                 (let ((place (template-place (subseq text i (min n (+ i *template-place-longest*))))))
+                   (when place
                      (values place (+ i (getf place :end)))))))
              (walk (start end)
                (let ((i start) (from start))
@@ -444,12 +462,17 @@ in lower case, sorted, each once."
       (pushnew (string-downcase (subseq text (aref group-starts 1) (aref group-ends 1))) names :test #'string=))
     (sort names #'string<)))
 
+(defun docx-header-part-p (name)
+  "True when NAME, a part of a Word template, is one of its headers or
+footers (word/header1.xml), in any case."
+  (and (cl-ppcre:scan "(?i)^word/(header|footer)\\d*\\.xml$" name) t))
+
 (defun docx-template-text (parts)
   "The text of the template PARTS' document, headers and footers, together,
 where its places are."
   (format nil "~{~a~^ ~}"
           (loop for (name) in parts
-                when (cl-ppcre:scan "^word/(document|header\\d*|footer\\d*)\\.xml$" name)
+                when (or (string= name "word/document.xml") (docx-header-part-p name))
                 collect (docx-xml-text (docx-part-text parts name)))))
 
 (defun docx-template-places (parts)
@@ -524,8 +547,8 @@ only when they are digits."
     (dolist (line (and text (uiop:split-string text :separator '(#\Newline))) design)
       (let ((colon (position #\: line)))
         (when colon
-          (let ((name (string-downcase (string-trim '(#\Space #\Tab) (subseq line 0 colon))))
-                (value (string-trim '(#\Space #\Tab) (subseq line (1+ colon)))))
+          (let ((name (string-downcase (string-trim *blank-characters* (subseq line 0 colon))))
+                (value (string-trim *blank-characters* (subseq line (1+ colon)))))
             (when (plusp (length value))
               (cond ((string= name "table style") (setf (getf design :table-style) value))
                     ((string= name "table position") (setf (getf design :table-position) value))
@@ -550,7 +573,7 @@ the template's."
                         for end = (and at (search "</w:style>" styles :start2 at))
                         for found = (and end
                                          (nth-value 1 (cl-ppcre:scan-to-strings
-                                                       "<w:tblCellMar>.*?<w:(?:left|start) w:w=\"(\\d+)\""
+                                                       "(?s)<w:tblCellMar>.*?<w:(?:left|start) w:w=\"(\\d+)\""
                                                        (subseq styles at end))))
                         when found return (parse-integer (aref found 0)))
                   108))))
@@ -725,7 +748,7 @@ note adds pictures to it; the template's design for Tuatara left out."
   (loop for (name . octets) in parts
         ;; what the template says of its design for Tuatara, never in the document
         unless (string= name *docx-template-design-file*)
-        append (if (cl-ppcre:scan "(?i)^word/(header|footer)\\d*\\.xml$" name)
+        append (if (docx-header-part-p name)
                    ;; a picture in a header is named in the header's own relations
                    (let ((saved (docx-relations *docx*)))
                      (setf (docx-relations *docx*) '())

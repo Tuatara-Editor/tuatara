@@ -99,19 +99,6 @@ written to none; from the note's last parse, NIL before there is one."
       (when tree (walk tree)))
     (nreverse found)))
 
-(define-record (code-block (:constructor make-code-block (first last octets &optional name)) (:copier nil))
-  "A stretch of a note's lines that is the code of a source block: the
-0-based lines FIRST below LAST; OCTETS, a vector of the octets left out at
-the start of each line in what a document shows of it, NIL for a block of
-another language, or one read again whose language is not looked at yet;
-NAME, for one read again, the language as its header names it."
-  (first nil :documentation "The first line of CODE-BLOCK, counted from 0, the line of its code below its header.")
-  (last nil :documentation "The last line of CODE-BLOCK, counted from 0, below the last line of its code.")
-  (octets nil
-          :documentation "A vector of the octets left out at the start of each line of CODE-BLOCK in what a document
-shows of it; NIL for a block of another language or one read again whose language is not looked at yet.")
-  (name nil :documentation "The language of CODE-BLOCK as its header names it, for a block read again."))
-
 (define-record (line-stretch (:constructor make-line-stretch (old-first old-last new-first new-last)))
   "Lines of a note changed since its text was last sent: OLD-FIRST to
 OLD-LAST of the text then, NEW-FIRST to NEW-LAST of the text now, each the
@@ -137,8 +124,8 @@ shows it, its indentation and Org's escaping commas left out: a list of the
 text of its lines, and a vector of the octets left out at the start of each."
   (let* ((lines (loop for n from first below last collect (rope-line-text rope n)))
          (indent (loop for line in lines
-                       unless (zerop (length (string-trim '(#\Space #\Tab) line)))
-                       minimize (or (position-if-not (lambda (c) (member c '(#\Space #\Tab))) line) 0)))
+                       unless (tuatara.text:blank-text-p line)
+                         minimize (tuatara.text:indentation-end line)))
          (skipped (make-array (length lines))))
     (values (loop for line in lines
                   for n from 0
@@ -448,15 +435,23 @@ the headline lines that may begin a commented subtree."
                    (pushnew language languages)))))
     (nreverse languages)))
 
+(defvar *open-files-changes* 0
+  "A number counted up whenever a buffer may have taken or lost its file: a
+file opened, a buffer killed, saved under another name or its file renamed.")
+
+(defun open-files-changed (&rest arguments)
+  "Note that the files open in buffers may have changed (*OPEN-FILES-CHANGES*);
+ARGUMENTS, what the hook it is on gives, are not looked at."
+  (declare (ignore arguments))
+  (incf *open-files-changes*))
+
 (defun org-block-specs-key (buffer)
   "What ORG-BLOCK-DOC-SPECS's answer for BUFFER, a note, depends on, as data
 to compare: its blocks (ORG-BLOCKS-KEY) and the files open in buffers, as
-a block written to a file open in one is seen by the note's own name."
-  (cons (sort (loop for other in tuatara.buffer:*buffers*
-                    for file = (tuatara.buffer:buffer-file other)
-                    when file collect (namestring file))
-              #'string<)
-        (org-blocks-key buffer)))
+a block written to a file open in one is seen by the note's own name, by
+the count of their changes (*OPEN-FILES-CHANGES*). Complexity: that of
+ORG-BLOCKS-KEY, nothing for each buffer."
+  (cons *open-files-changes* (org-blocks-key buffer)))
 
 (defun org-blocks-size (buffer blocks language)
   "About the octets of the code of LANGUAGE's source blocks of BUFFER, a note
@@ -509,7 +504,12 @@ later are seen by their servers too (in a trusted project)."
     (pushnew 'lsp-note-change (tuatara.buffer:buffer-change-functions buffer))))
 
 (defun install-org-blocks ()
-  "Have notes' source blocks seen by their languages' servers."
+  "Have notes' source blocks seen by their languages' servers, the files open
+followed for those written to one (OPEN-FILES-CHANGED)."
   (pushnew 'org-block-doc-specs *lsp-doc-spec-functions*)
+  (pushnew 'open-files-changed tuatara.buffer:*find-file-functions*)
+  (pushnew 'open-files-changed tuatara.buffer:*kill-buffer-functions*)
+  (pushnew 'open-files-changed *after-save-functions*)
+  (pushnew 'open-files-changed *file-renamed-functions*)
   (setf tuatara.buffer:*find-file-functions*
         (append (remove 'org-blocks-visit tuatara.buffer:*find-file-functions*) (list 'org-blocks-visit))))

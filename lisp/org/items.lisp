@@ -78,7 +78,7 @@ and the checkboxes of STATES as it gives them (ORG-CHECKBOX-STATE)."
   "A statistics cookie written as VALUE is, a share ([66%]) or a count
 \([2/3]), for DONE of TOTAL."
   (if (find #\% value)
-      (format nil "[~d%]" (if (zerop total) 0 (round (* 100 done) total)))
+      (format nil "[~d%]" (if (zerop total) 0 (floor (* 100 done) total)))
       (format nil "[~d/~d]" done total)))
 
 (defun org-cookies-of (node text)
@@ -572,7 +572,7 @@ True when point was on such an item."
 
 (defun org-update-cookie (parse position cookie)
   "Bring COOKIE, of PARSE (an ORG-PARSE), up to date with what the item or
-headline it is on counts (`org-cookie-counts'), point left at POSITION."
+headline it is on counts (ORG-COOKIE-COUNTS), point left at POSITION."
   (let ((owner (loop for node = (org-node-parent cookie) then (org-node-parent node)
                      while node
                      when (member (org-node-type node) '(item headline)) return node)))
@@ -583,12 +583,6 @@ headline it is on counts (`org-cookie-counts'), point left at POSITION."
                                              (org-cookie-text value done total)))
                            :point position))))))
 
-(defun org-cookie-at (tree position)
-  "The statistics cookie of TREE holding the character POSITION, or NIL."
-  (org-node-at tree position
-               (lambda (node) (and (eq (org-node-type node) 'statistics-cookie) (org-before-blank-p node position)))
-               :titles t))
-
 (define-command org-act-here ()
   "Do what Org's C-c C-c does where point is: on a dynamic block's #+BEGIN:
 line, make the block again (\\[org-dblock-update]). On an item with a checkbox,
@@ -596,7 +590,7 @@ tick it or clear it, the counts above brought up to date. On a statistics
 cookie, bring it up to date. In a table, align it. On its #+TBLFM: line, work
 its formulas out. On a CLOCK: line, write its duration again."
   (with-org-structure (parse buffer tree text position :part t)
-    (let ((cookie (org-cookie-at tree position))
+    (let ((cookie (org-node-of-type-at tree position 'statistics-cookie :titles t))
           (item (org-current-item tree text position)))
       (cond ((let ((block (dblock-at tree text position)))
                ;; on a dynamic block's #+BEGIN: line: the block made again, from the whole note
@@ -611,16 +605,10 @@ its formulas out. On a CLOCK: line, write its duration again."
             ((org-table-at tree text position) (org-table-align))
             (cookie (org-update-cookie parse position cookie))
             ((and item (org-property item :checkbox)) (org-toggle-checkbox parse position item))
-            (item (message "This item has no checkbox: C-c C-c ticks one ([ ])"))
-            (t (message "Nothing for C-c C-c to do here"))))))
+            (item (message "This item has no checkbox: \\<org-mode>\\[org-act-here] ticks one ([ ])"))
+            (t (message "Nothing for \\<org-mode>\\[org-act-here] to do here"))))))
 
 ;;; What C-c's key hints show first
-
-(defun org-src-block-at (tree position)
-  "The source block of TREE holding the character POSITION, from its
-#+begin_src line to its #+end_src line, or NIL."
-  (org-node-at tree position (lambda (node)
-                               (and (eq (org-node-type node) 'src-block) (org-before-blank-p node position)))))
 
 (defun org-context-keys (editor prefix)
   "For \\`C-c' in an Org buffer: what the cursor is on, as
@@ -641,9 +629,9 @@ of the part point is in is behind its text."
                  (text (org-parse-text parse))
                  (position (org-parse-point parse))
                  (line-start (string-line-start text position)))
-            (cond ((org-link-at tree position) '("link at point" "C-o" "C-l"))
+            (cond ((org-node-of-type-at tree position 'link :titles t) '("link at point" "C-o" "C-l"))
                   ((org-table-at tree text position) '("table at point" "C-c" "*" "=" "-"))
-                  ((org-src-block-at tree position) '("source block at point" "C-v" "C-c"))
+                  ((org-node-of-type-at tree position 'src-block) '("source block at point" "C-v" "C-c"))
                   ((org-current-item tree text position) '("list item at point" "C-c" "-"))
                   ((and (< line-start (length text)) (char= (char text line-start) #\*)
                         (cl-ppcre:scan *org-headline-line-scanner* text :start line-start))
@@ -665,9 +653,12 @@ pairs writes, make it the checkbox [ ] and a space, point after them
     (let* ((p (point))
            (line (tuatara.buffer:buffer-line-start buffer p))
            (end (tuatara.buffer:buffer-line-end buffer p))
-           (before (tuatara.buffer:buffer-string buffer :start line :end p))
-           (after (tuatara.buffer:buffer-string buffer :start p :end end)))
-      (when (and (member after '("" "]") :test #'string=)
+           ;; told from the sizes first, so that a [ typed in a long line copies none of it
+           (near (and (<= (- end p) 1) (<= (- p line) 256)))
+           (before (and near (tuatara.buffer:buffer-string buffer :start line :end p)))
+           (after (and near (tuatara.buffer:buffer-string buffer :start p :end end))))
+      (when (and near
+                 (member after '("" "]") :test #'string=)
                  (cl-ppcre:scan (load-time-value (cl-ppcre:create-scanner (format nil "^~a \\[$" *org-bullet-re*)))
                                 before))
         (tuatara.buffer:buffer-edit buffer

@@ -5,29 +5,28 @@
 # program and what it reads beside it, so that the directory runs wherever it
 # is copied, nothing compiled there: grammars/ (the grammars, and
 # tuatara-syntax-helper, the program with tree-sitter in it that runs them),
-# terminal/ (the terminal library, its layout, Ghostty's license and in
-# terminal/licenses/ those of what the library compiles in), syntax/
-# (the grammars' rules), source/ (the Lisp sources, which help links to), icons/,
-# the license and the README; grammars/licenses/
-# holds each grammar's licence (tools/grammars.sh), man/ the manual pages
-# (tuatara.1, tuatara-init.5), licenses/ those of SBCL and
-# of the Lisp libraries the program carries. Beside it,
-# build/release/tuatara-sources.tar.zst holds what the release is made from, to
-# go with it wherever it is given: Tuatara at the last commit, the Lisp
-# libraries as Quicklisp gave them, Ghostty at the
-# commit of lisp/terminal/library.pin, and tree-sitter and every grammar at
-# the commit of syntax/grammars.tsv, each repository without its history.
+# terminal/ (the terminal library, its layout, Ghostty's licence and in
+# terminal/licenses/ those of what the library compiles in), syntax/ (the
+# grammars' rules), source/ (the Lisp sources, which help links to), icons/,
+# the licence and the README; grammars/licenses/ holds each grammar's licence
+# (tools/grammars.sh), man/ the manual pages (tuatara.1, tuatara-init.5),
+# licenses/ those of SBCL and of the Lisp libraries the program carries.
+# Beside it, build/release/tuatara-sources.tar.zst holds what the release is
+# made from, to go with it wherever it is given: Tuatara at the last commit,
+# the Lisp libraries as Quicklisp gave them, Ghostty at the commit of
+# lisp/terminal/library.pin, and tree-sitter and every grammar at the commit
+# of syntax/grammars.tsv, each repository without its history.
 # The program is built from the last commit, put with a Quicklisp of its own
-# (tools/lisp-archives.sh install: the pinned client and the listed libraries,
-# nothing of this machine's Quicklisp; the downloads are kept in
+# (tools/lisp-archives.sh install: the pinned client and the listed
+# libraries, nothing of this machine's Quicklisp; the downloads are kept in
 # build/lisp-downloads/) into a new directory,
-# /tmp/tuatara-release-build.XXXXXX/, so that the places of its
-# sources it keeps are that directory's; it is refused when it still names this
-# machine's home directory or user, as is the release when any file of it does.
-# The grammars and the terminal library are
-# built here first and copied there, never compiled again. build/tuatara, the
-# program of this checkout, is left as it is. tools/appimage.sh and
-# tools/distro-packages.sh make their packages of the release.
+# /tmp/tuatara-release-build.XXXXXX/, so that the places of its sources it
+# keeps are that directory's; it is refused when it still names this
+# machine's home directory or user, as is the release when any file of it
+# does. The grammars and the terminal library are built here first and
+# copied there, never compiled again. build/tuatara, the program of this
+# checkout, is left as it is. tools/appimage.sh and tools/distro-packages.sh
+# make their packages of the release.
 # Usage: tools/release.sh  (does nothing when the release is up to date)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -43,9 +42,9 @@ tools/terminal-library.sh
 # changed since it, with these scripts, the same grammars and terminal
 # library, the same Lisp libraries and the same SBCL
 stamp="$root/build/release/.built-from"
-wanted="$(git rev-parse HEAD) $( (cat "$0" tools/lisp-archives.sh tools/lisp-archives.sha256 tools/build-image.lisp \
-            tools/build-image.sh tools/inside.sh tools/fetch.sh build/grammars/.built-from \
-            build/terminal/.built-from; inside sbcl --version) | sha256sum | cut -c1-16)"
+wanted="$(git rev-parse HEAD) $(stamp_of tools/release.sh tools/lisp-archives.sh tools/lisp-archives.sha256 \
+            tools/build-image.lisp tools/build-image.sh tools/inside.sh tools/fetch.sh tools/licence-names.sh \
+            build/grammars/.built-from build/terminal/.built-from)"
 if [ -z "$(git status --porcelain --untracked-files=no)" ] &&
    [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$wanted" ] && [ -x build/release/tuatara/tuatara ] &&
    [ -f build/release/tuatara-sources.tar.zst ]; then
@@ -103,7 +102,7 @@ while IFS=$'\t' read -r name directory; do
   if [ ! -d "$kept" ]; then
     found=""
     if [ -n "$directory" ]; then
-      found=$(find "$directory" -maxdepth 1 -type f -iregex '.*/\(licen[cs]e\|copying\|copyright\)[^/]*' | sort)
+      found="$(bash tools/licence-names.sh --files "$directory")"
     fi
     if [ -n "$found" ]; then
       mkdir -p "$kept"
@@ -134,7 +133,7 @@ strip --strip-debug "$out/terminal/libghostty-vt.so" "$out/terminal/libtuatara-t
 for kind in rules indents textobjects injections locals tags; do
   cp -r "syntax/$kind" "$out/syntax/$kind"
 done
-# each grammar's repository, commit and license
+# each grammar's repository, commit and licence
 cp syntax/grammars.tsv "$out/syntax/"
 cp -r data/icons "$out/icons"
 # tuatara(1) and tuatara-init(5), made by the program just built (tools/build-image.lisp)
@@ -143,11 +142,8 @@ cp -r "$work/src/build/man" "$out/man"
 cp -r "$work/src/build/completion" "$out/completion"
 cp LICENSE README.org TRADEMARKS.md "$out/"
 # nothing given to others names this machine, the program checked above
-named=0
-while IFS= read -r -d '' file; do
-  if names_this_machine "$file"; then named=1; fi
-done < <(find "$out" -type f ! -path "$out/tuatara" -print0)
-if [ "$named" = 1 ]; then
+mapfile -d '' -t given < <(find "$out" -type f ! -path "$out/tuatara" -print0)
+if names_this_machine "${given[@]}"; then
   echo "tools/release.sh: files of $out name this machine's home directory or user, where shown above: not released" >&2
   exit 1
 fi
@@ -178,25 +174,23 @@ while IFS=$'\t' read -r name url commit licence subpath; do
   https_git -C "build/grammar-sources/$name" archive HEAD | tar -x -C "$top/grammars/$name"
 done < <(grammar_manifest)
 cat > "$top/README" <<EOF
-The sources of Tuatara $(sed -n 's/^ *:version "\(.*\)"$/\1/p' tuatara.asd) ($(git rev-parse --short=7 HEAD)) and of
-what its release is built with: tuatara/ (GPL-3.0-or-later), lisp/ (the Lisp libraries
-compiled into the program, each under the licence in its directory), ghostty/
-(the terminal library, MIT, with simdutf in its pkg/; Highway, Wuffs and
-uucode, which it compiles in too, are fetched by its build.zig.zon and are
-not in it, their licences in the release's terminal/licenses/), and grammars/, tree-sitter and each grammar at the
-commit tuatara/syntax/grammars.tsv names, under the licence it names there, which the
-build patches as tuatara/syntax/patches/ says. tuatara/HACKING.org says how to
-build it.
+The sources of Tuatara $(tuatara_version .) ($(git rev-parse --short=7 HEAD)) and of what its
+release is built with: tuatara/ (GPL-3.0-or-later), lisp/ (the Lisp
+libraries compiled into the program, each under the licence in its
+directory), ghostty/ (the terminal library, MIT, with simdutf in its pkg/;
+Highway, Wuffs and uucode, which it compiles in too, are fetched by its
+build.zig.zon and are not in it, their licences in the release's
+terminal/licenses/), and grammars/, tree-sitter and each grammar at the
+commit tuatara/syntax/grammars.tsv names, under the licence it names there,
+which the build patches as tuatara/syntax/patches/ says. tuatara/HACKING.org
+says how to build it.
 EOF
 # the sources are given to others too: nothing in them names this machine. The
 # terminal library and the grammars are archives of the commits they are pinned
 # at, the same on every machine, so a path they name is their authors' own (a
 # CI runner's home among them) and is let be.
-named=0
-while IFS= read -r -d '' file; do
-  if names_this_machine "$file"; then named=1; fi
-done < <(find "$pack" -type f ! -path "$top/ghostty/*" ! -path "$top/grammars/*" -print0)
-if [ "$named" = 1 ]; then
+mapfile -d '' -t given < <(find "$pack" -type f ! -path "$top/ghostty/*" ! -path "$top/grammars/*" -print0)
+if names_this_machine "${given[@]}"; then
   echo "tools/release.sh: files of the sources name this machine's home directory or user, where shown above:" \
        "not released" >&2
   exit 1

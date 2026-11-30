@@ -64,7 +64,7 @@
   ;; C-s finds every match up to 1 MB whole, across lines; slower.
   ;; (bind-key "C-s" 'regex-search-forward-thorough)
 
-  ;; f the same; M-x replace-regexp-thorough and the rest too.
+  ;; f the same.
   ;; (bind-key "f" 'split-selection-thorough :map :normal)
 
   ;; How r r and r q show a replacement while it is typed: the text going and
@@ -880,6 +880,14 @@
   ;; The sign lit while the editor runs as a daemon. Not set: "D"; nil: none.
   ;; (setf *daemon-indicator* "")
 
+  ;; The sign shown while a language server serves the buffer, in the error
+  ;; colour once it died. Not set: "L"; nil: none.
+  ;; (setf *language-server-indicator* "")
+
+  ;; The sign shown while a tree-sitter grammar parses the buffer, in the error
+  ;; colour once it went wrong. Not set: "T"; nil: none.
+  ;; (setf *syntax-tree-indicator* "")
+
   ;;; Messages and debugging
 
   ;; Lines *Messages* keeps. Not set: 1000.
@@ -1248,7 +1256,8 @@
   ;; (setf *org-agenda-current-time-string* nil)
 
   ;; An agenda shown is drawn again every 5 minutes, and at midnight; nil only
-  ;; at midnight and when an agenda file changes. Not set: 10.
+  ;; at midnight, when an agenda file changes and when a line turns faint.
+  ;; Not set: 10.
   ;; (setf *org-agenda-refresh-minutes* 5)
 
   ;; C-x a a w: the tasks tagged work (u: untagged tasks)
@@ -1351,8 +1360,8 @@
   ;; formatter; none.
   ;; (setf *format-on-save* '(rust python))
 
-  ;; Formatters run as any program. Not set: t: shut in the sandbox, the project
-  ;; read only.
+  ;; Formatters run as any program, in trusted projects only. Not set: t: shut
+  ;; in the sandbox, the project read only.
   ;; (setf *format-in-sandbox* nil)
 
   ;; A formatter stopped after 60 seconds, nothing changed. Not set: 30.
@@ -1425,7 +1434,8 @@
   ;; The status shows the 20 latest commits. Not set: 10.
   ;; (setf *git-recent-commits* 20)
 
-  ;; L there lists the 1000 latest. Not set: 200.
+  ;; L there lists the 1000 latest, and C-x G reads a directory's history
+  ;; 1000 commits at a time. Not set: 200.
   ;; (setf *git-log-length* 1000)
 
   ;; TAB on a file shows the first 3000 lines of its changes, and TAB on the

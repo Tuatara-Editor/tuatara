@@ -355,11 +355,22 @@ only, as a terminal is.")
 (defgeneric frontend-measure-drawing (frontend renderer)
   (:documentation "Measure how FRONTEND draws the editor when drawn as RENDERER says
 \(one of FRONTEND-RENDERERS), as a list: :RENDERER, the name of what drew it;
-:KEYS given and :FRAMES drawn while a key was held; :MEDIAN and :SLOWEST
-\(the slowest of every twenty) milliseconds from a key to the frame showing
-it; NIL when it could not be measured. Takes a few seconds; called on a
-thread of its own.")
+:INSTEAD, that name too when it is not RENDERER, the frontend having fallen
+back to another; :KEYS given and :FRAMES drawn while a key was held; :MEDIAN
+and :SLOWEST (the slowest of every twenty) milliseconds from a key to the
+frame showing it; NIL when it could not be measured. Takes a few seconds;
+called on a thread of its own.")
   (:method (frontend renderer) (declare (ignore frontend renderer)) nil))
+
+(defun renderer-name (renderer)
+  "GTK's name (GSK_RENDERER) for RENDERER, a way of drawing the window as
+*GUI-RENDERER* names it; NIL for GTK's own choice."
+  (case renderer (:gl "gl") (:vulkan "vulkan") (:cairo "cairo") (t nil)))
+
+(defun renderer-words (renderer)
+  "RENDERER, a way of drawing the window as *GUI-RENDERER* names it, in words:
+\"GL\", \"Vulkan\", \"the processor\" or \"GTK's choice\"."
+  (case renderer (:gl "GL") (:vulkan "Vulkan") (:cairo "the processor") (t "GTK's choice")))
 
 (defgeneric frontend-terminal-device (frontend)
   (:documentation "The device of the terminal FRONTEND shows the editor in
@@ -551,6 +562,33 @@ or read from the clipboard there is yours to give. The default answers T: a
 terminal does not say when it is left.")
   (:method (frontend) (declare (ignore frontend)) t))
 
+;;; A frontend whose events wait in a queue
+
+(defclass queued-frontend ()
+  ((queue :initarg :queue :initform (make-event-queue) :reader frontend-queue
+          :documentation "Where the frontend's events wait for the editor; the frames that share a source of
+events share it."))
+  (:documentation "A frontend whose events are put in a queue (MAKE-EVENT-QUEUE) by threads of its own, and
+read, waited for and woken from there."))
+
+(tuatara.runtime:document-accessors 'queued-frontend)
+
+(defmethod frontend-read-event ((f queued-frontend))
+  "The next event of F's queue, waiting for one."
+  (queue-pop (frontend-queue f) nil))
+
+(defmethod frontend-read-event-timeout ((f queued-frontend) seconds)
+  "The next event of F's queue, or a :TICK when none comes in SECONDS."
+  (or (queue-pop (frontend-queue f) seconds) (make-event :tick)))
+
+(defmethod frontend-wake ((f queued-frontend))
+  "Wake the editor reading F's queue, a :TICK put in it."
+  (queue-push (frontend-queue f) (make-event :tick)))
+
+(defmethod frontend-input-pending-p ((f queued-frontend))
+  "True when F's queue holds an event of input."
+  (queue-input-p (frontend-queue f)))
+
 ;;; Pictures
 
 (define-record (image (:constructor %make-image (width height channels pixels id)) (:copier nil))
@@ -576,13 +614,17 @@ unless given)."
 
 (defun make-image (width height channels pixels)
   "A picture of WIDTH by HEIGHT pixels of CHANNELS octets each (3 or 4), from
-PIXELS, row after row from the top left, with an ID of its own. Refused when
-CHANNELS is neither or PIXELS holds fewer octets than that, so that no
-frontend reads past them."
+PIXELS, a simple vector of octets, row after row from the top left, with an
+ID of its own. Refused when CHANNELS is neither, or PIXELS is no such vector
+or holds fewer octets than that, so that no frontend reads past them, as
+those handing them to C do."
   (unless (member channels '(3 4))
     (tuatara.runtime:refuse "A picture of ~a octets a pixel came: not shown" channels))
-  (unless (and (typep width '(integer 0)) (typep height '(integer 0))
-               (vectorp pixels) (>= (length pixels) (* width height channels)))
+  (unless (and (typep width '(integer 0)) (typep height '(integer 0)))
+    (tuatara.runtime:refuse "A picture of ~s by ~s pixels came: not shown" width height))
+  (unless (typep pixels '(simple-array (unsigned-byte 8) (*)))
+    (tuatara.runtime:refuse "A picture whose pixels are not octets came: not shown"))
+  (unless (>= (length pixels) (* width height channels))
     (tuatara.runtime:refuse "A picture of ~a by ~a pixels came with too few octets for them: not shown" width height))
   (%make-image width height channels pixels (sb-ext:atomic-incf (car **image-count**))))
 

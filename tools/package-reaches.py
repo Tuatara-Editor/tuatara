@@ -25,19 +25,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lisp_text import code_only
 from repositories import lisp_files, report
 
+OWN = re.compile(r"\(in-package\s+#?:?([^\s)]+)", re.I)
+REACH = re.compile(r"(?<![\w:.-])#?:?([A-Za-z][\w.-]*)::([^\s()'`,\"]+)")
+
+
 def program_files(root):
     """The Lisp files of ROOT that are part of the program or a package: those of lisp_files, but tools/."""
     return [name for name in lisp_files(root) if not name.startswith("tools/")]
 
 
-OWN = re.compile(r"\(in-package\s+#?:?([^\s)]+)", re.I)
-REACH = re.compile(r"(?<![\w:.-])#?:?([A-Za-z][\w.-]*)::([^\s()'`,\"]+)")
 def reaches(text):
-    """The (line number, reference) pairs in TEXT that name a package other than the file's own."""
-    own = OWN.search(text)
+    """The (line number, reference) pairs in TEXT that name a package other than the file's own, the one its first
+    IN-PACKAGE form in code (not in a comment or a string) names."""
+    code = code_only(text)
+    own = OWN.search(code)
     own = own.group(1).lower() if own else ""
     found = []
-    for number, code in enumerate(code_only(text).splitlines(), 1):
+    for number, code in enumerate(code.splitlines(), 1):
         for match in REACH.finditer(code):
             if match.group(1).lower() != own:
                 found.append((number, f"{match.group(1)}::{match.group(2)}"))

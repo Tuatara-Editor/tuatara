@@ -243,9 +243,18 @@ and the value lent, for CARRY-RENAMED-SETTINGS."
         for symbol = (intern old :tuatara-user)
         collect (list symbol new (setf (symbol-value symbol) (and (symbolp new) (symbol-value new))))))
 
+(defun added-entries (list given)
+  "LIST with the entries of GIVEN (a list, or one entry) it lacks added at its
+end, compared by EQUAL."
+  (append list (remove-if (lambda (entry) (member entry list :test #'equal)) (if (listp given) given (list given)))))
+
 (defun carry-renamed-settings (lent)
   "Give each setting the init file changed by its old name that value, and say
-which name to write there instead; add what it gave a setting taken away
+which name to write there instead; when the file set the setting by its new
+name too, add the entries the old name has that the new lacks where either
+holds entries, else keep the new name's value, and say so (a new name given
+the value it already had cannot be told from one left alone, and counts as not
+set); add what it gave a setting taken away
 into its successor, and say so; or say that a setting it changed is gone and
 what decides instead. LENT is what LEND-RENAMED-SETTINGS lent before the file
 was read; the old names are then let go. A value the setting does not take
@@ -254,18 +263,26 @@ is put back, and said (PUT-BACK-MISFIT-SETTINGS)."
     (loop for (symbol new value) in lent
           for name = (string-downcase (symbol-name symbol))
           when (and (boundp symbol) (not (eq (symbol-value symbol) value)))
-            do (cond ((symbolp new)
+            do (cond ((and (symbolp new) (eq (symbol-value new) value))
                       (setf (symbol-value new) (symbol-value symbol))
                       (message "Your init file sets ~a, now called ~(~a~): its value is used; rename it there"
+                               name (symbol-name new)))
+                     ((and (symbolp new) (listp (symbol-value new)) (listp (symbol-value symbol))
+                           (or (consp (symbol-value new)) (consp (symbol-value symbol))))
+                      ;; set by both names: what the old name has that the new one lacks is added
+                      (setf (symbol-value new) (added-entries (symbol-value new) (symbol-value symbol)))
+                      (message "Your init file sets both ~a and ~(~a~): the entries of the first are added to ~
+                                the second; move them there"
+                               name (symbol-name new)))
+                     ((symbolp new)
+                      (message "Your init file sets both ~a and ~(~a~): the value of the second is used; take ~
+                                the first out there"
                                name (symbol-name new)))
                      ((stringp new)
                       (message "Your init file sets ~a, which is gone: ~a; take it out there" name new))
                      (t
                       (let ((into (second new)) (given (symbol-value symbol)))
-                        (setf (symbol-value into)
-                              (append (symbol-value into)
-                                      (remove-if (lambda (entry) (member entry (symbol-value into) :test #'equal))
-                                                 (if (listp given) given (list given)))))
+                        (setf (symbol-value into) (added-entries (symbol-value into) given))
                         (message "Your init file sets ~a, which is gone: its directories are added to ~(~a~); ~
                                   move them there"
                                  name (symbol-name into)))))
@@ -325,7 +342,7 @@ from 1. NIL when the whole of TEXT was read; else where reading stopped, as
       (multiple-value-bind (form next)
           (handling-errors-reported ("reading the form on line ~d" line)
               (read-from-string text nil text :start at)
-            (error (e) (return (cons line e))))
+            (serious-condition (e) (return (cons line e))))
         (when (eq form text) (return nil))
         (funcall function form line)
         (setf at next)))))
@@ -354,7 +371,8 @@ defined in FILE (NOTE-INIT-FILE-DEFINITION), where help shows them."
                                                (handling-errors-reported ("the init file's line ~d" line)
                                                    (progn (eval form)
                                                           (note-init-file-definition form path line))
-                                                 (error (e) (fail line e)))
+                                                 ;; running out of stack or heap included
+                                                 (serious-condition (e) (fail line e)))
                                                (dolist (words (put-back-misfit-settings settings))
                                                  (fail line words)))))))
         (when stopped (fail (car stopped) (cdr stopped)))))))

@@ -7,9 +7,10 @@
 ;;;; document gives the same octets. ZIP-ENTRIES and ZIP-ENTRY-OCTETS read
 ;;;; one, stored or deflated (INFLATE, deflate.lisp), each file no larger
 ;;;; unpacked than *ZIP-LARGEST-ENTRY* nor *ZIP-LARGEST-RATIO* times its
-;;;; packed size, its CRC checked; a locked or damaged archive is refused
-;;;; with a ZIP-ERROR. ZIP-LOCKED-P tells, from the directory at its end alone,
-;;;; whether an archive of any size holds an entry locked with a password.
+;;;; packed size, its cyclic redundancy check (CRC) checked; a locked or
+;;;; damaged archive is refused with a ZIP-ERROR. ZIP-LOCKED-P tells, from the
+;;;; directory at its end alone, whether an archive of any size holds an entry
+;;;; locked with a password.
 
 (in-package #:tuatara.io)
 
@@ -96,23 +97,24 @@ or zip64, which are not read."
       (when parts (zip-fail "an archive in parts, which is not read: its other parts are separate files"))
       (when zip64 (zip-fail "a zip64 archive, which is not read"))
       (let ((entries '()))
-      (dotimes (i count (nreverse entries))
-        (unless (and (<= (+ at 46) n) (= (octets-integer octets at 4) #x02014b50))
-          (zip-fail "a damaged zip archive: its directory's entry ~d" (1+ i)))
-        (let* ((flags (octets-integer octets (+ at 8) 2))
-               (name-length (octets-integer octets (+ at 28) 2))
-               (extra (octets-integer octets (+ at 30) 2))
-               (comment (octets-integer octets (+ at 32) 2))
-               (local (octets-integer octets (+ at 42) 4))
-               (name (tuatara.text:octets-string (subseq octets (+ at 46) (min n (+ at 46 name-length))))))
-          (when (logbitp 0 flags) (zip-fail "~a in the archive is locked with a password" name))
-          (unless (and (<= (+ local 30) n) (= (octets-integer octets local 4) #x04034b50))
-            (zip-fail "a damaged zip archive: ~a's header" name))
-          (push (list :name name :method (octets-integer octets (+ at 10) 2) :crc (octets-integer octets (+ at 16) 4)
-                      :packed (octets-integer octets (+ at 20) 4) :size (octets-integer octets (+ at 24) 4)
-                      :data (+ local 30 (octets-integer octets (+ local 26) 2) (octets-integer octets (+ local 28) 2)))
-                entries)
-          (setf at (+ at 46 name-length extra comment))))))))
+        (dotimes (i count (nreverse entries))
+          (unless (and (<= (+ at 46) n) (= (octets-integer octets at 4) #x02014b50))
+            (zip-fail "a damaged zip archive: its directory's entry ~d" (1+ i)))
+          (let* ((flags (octets-integer octets (+ at 8) 2))
+                 (name-length (octets-integer octets (+ at 28) 2))
+                 (extra (octets-integer octets (+ at 30) 2))
+                 (comment (octets-integer octets (+ at 32) 2))
+                 (local (octets-integer octets (+ at 42) 4))
+                 (name (tuatara.text:octets-string (subseq octets (+ at 46) (min n (+ at 46 name-length))))))
+            (when (logbitp 0 flags) (zip-fail "~a in the archive is locked with a password" name))
+            (unless (and (<= (+ local 30) n) (= (octets-integer octets local 4) #x04034b50))
+              (zip-fail "a damaged zip archive: ~a's header" name))
+            (push (list :name name :method (octets-integer octets (+ at 10) 2) :crc (octets-integer octets (+ at 16) 4)
+                        :packed (octets-integer octets (+ at 20) 4) :size (octets-integer octets (+ at 24) 4)
+                        :data (+ local 30 (octets-integer octets (+ local 26) 2)
+                                 (octets-integer octets (+ local 28) 2)))
+                  entries)
+            (setf at (+ at 46 name-length extra comment))))))))
 
 ;;; Whether a zip archive is locked, read from its directory at its end
 
@@ -143,8 +145,9 @@ than *ZIP-LARGEST-DIRECTORY*. Only the directory is read."
 
 (defun zip-entry-octets (octets entry)
   "The unpacked octets of ENTRY (ZIP-ENTRIES) of the zip archive OCTETS,
-checked by its CRC; refused (ZIP-ERROR) when larger than *ZIP-LARGEST-ENTRY*,
-growing by more than *ZIP-LARGEST-RATIO*, packed in a way not read, or damaged."
+checked by its cyclic redundancy check (CRC); refused (ZIP-ERROR) when larger
+than *ZIP-LARGEST-ENTRY*, growing by more than *ZIP-LARGEST-RATIO*, packed in
+a way not read, or damaged."
   (destructuring-bind (&key name method crc packed size data) entry
     (when (> size *zip-largest-entry*)
       (zip-fail "~a unpacks to ~:d octets, more than ~:d" name size *zip-largest-entry*))

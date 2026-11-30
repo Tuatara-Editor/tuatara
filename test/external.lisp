@@ -227,6 +227,22 @@ DOWNLOADS, the directory downloads/ in DIR, the download directory
         (true (tuatara.frontend.fake:fake-frame-showing f "a copy of this evidence whatever its kind"))
         (true (copy-opened-p record))))))
 
+;; a second name of an evidence file, in a place trusted, is evidence all the same: asked, a copy opened,
+;; the file itself never handed on
+(define-test (external second-name-of-evidence-asked-and-copied)
+  (with-untrusted-places (dir record downloads)
+    (let ((case (merge-pathnames "case/" dir)))
+      (ensure-directories-exist case)
+      (alexandria:write-byte-vector-into-file *tiny-png* (merge-pathnames "exhibit.png" case))
+      (sb-posix:link (namestring (merge-pathnames "exhibit.png" case)) (namestring (merge-pathnames "copy.png" dir)))
+      (setf tuatara-user:*evidence-directories* (list (namestring case)))
+      (true (tuatara.defaults::untrusted-path-p (namestring (merge-pathnames "copy.png" dir))))
+      ;; a directory's count of names is no second name
+      (false (tuatara.defaults::untrusted-path-p (namestring dir)))
+      (let ((f (rimu-session dir "g f c o p y . p n g RET O y RET" :width 240)))
+        (true (tuatara.frontend.fake:fake-frame-showing f "(y, n or e, then RET)"))
+        (true (copy-opened-p record))))))
+
 (define-test (external opened-in-place-only-as-looked-at)
   ;; a file changed, become untrusted, or changed while summed after it was looked at is not opened
   (with-untrusted-places (dir record downloads)
@@ -508,6 +524,20 @@ those that read in the sandbox too when SANDBOXED."
             (true (tuatara.frontend.fake:fake-frame-showing f "no-such-xdg-open was not found"))))
         (delete-file (merge-pathnames "photo.png" dir))))))
 
+(define-test (external container-named-as-no-kind-refused)
+  ;; a file of a kind made of many formats, an OLE document, named with an ending no kind is known by, is not
+  ;; handed to the desktop's program even where that kind may be opened: its name is not one the kind has
+  (with-test-directory (dir)
+    (let ((file (namestring (merge-pathnames "x.sh" dir))))
+      (alexandria:write-byte-vector-into-file
+       (concatenate '(vector (unsigned-byte 8)) #(#xD0 #xCF #x11 #xE0 #xA1 #xB1 #x1A #xE1)
+                    (make-array 504 :element-type '(unsigned-byte 8) :initial-element 0))
+       file)
+      (multiple-value-bind (why words kind) (tuatara.defaults::open-externally-refusal file :also '(:ole))
+        (declare (ignore words))
+        (is eq :ole kind)
+        (true (search "not what its name says" why) "~a" why)))))
+
 (define-test (external only-web-and-mail-addresses-handed-on)
   ;; an address that is no web or mail address (file:, smb:, none) is refused
   ;; by the opener itself, never asked about nor handed to the desktop
@@ -538,7 +568,10 @@ those that read in the sandbox too when SANDBOXED."
   (is string= "https://example.org" (tuatara.defaults::address-shown "https://example.org/a/b?c=d"))
   (is string= "mailto:a@b" (tuatara.defaults::address-shown "mailto:a@b?subject=Hi"))
   (let ((long (concatenate 'string "mailto:" (make-string 100 :initial-element #\a) "@b")))
-    (is = 60 (length (tuatara.defaults::address-shown long)))))
+    (is = 60 (length (tuatara.defaults::address-shown long))))
+  ;; cut by columns: a host of wide characters takes no more than 60 either
+  (let ((wide (concatenate 'string "https://" (make-string 50 :initial-element (code-char #x6f22)) ".example")))
+    (true (<= (tuatara.display:string-columns (tuatara.defaults::address-shown wide)) 60))))
 
 (define-test (external from-a-pdf-view)
   (with-test-directory (dir)
@@ -845,3 +878,31 @@ cat \"$2\" && echo \" $*\" && echo \"$4 is gone\" >&2 && exit 1
            (true (stringp words)))
       (sb-int:unencapsulate 'tuatara.defaults::octets-kind-of-file 'test-failing)
       (delete-file path))))
+
+(define-test (external untrusted-places-followed-once)
+  ;; where each untrusted directory really is is worked out once while it stays the same directory, and again
+  ;; once its name leads to another
+  (with-test-directory (dir)
+    (let* ((root (namestring dir))
+           (names (loop for name in '("a/" "b/" "c/")
+                        collect (namestring (ensure-directories-exist (merge-pathnames name dir)))))
+           (x (namestring (ensure-directories-exist (merge-pathnames "x/" dir))))
+           (y (namestring (ensure-directories-exist (merge-pathnames "y/" dir))))
+           (link (concatenate 'string root "d"))
+           (tuatara-user:*untrusted-directories* (append names (list link)))
+           (file (put-file (concatenate 'string root "f.txt") "words"))
+           (here sb-thread:*current-thread*)
+           (calls 0))
+      (sb-posix:symlink (string-right-trim "/" x) link)
+      (tuatara.defaults::untrusted-directory-of file)
+      (sb-int:encapsulate 'tuatara.io:real-path-so-far 'counted
+                          (lambda (inner &rest arguments)
+                            (when (eq sb-thread:*current-thread* here) (incf calls))
+                            (apply inner arguments)))
+      (unwind-protect (false (tuatara.defaults::untrusted-directory-of file))
+        (sb-int:unencapsulate 'tuatara.io:real-path-so-far 'counted))
+      (is = 1 calls "the file's own links only")
+      (true (tuatara.defaults::untrusted-directory-of (put-file (concatenate 'string x "in-x.txt") "x")))
+      (sb-posix:unlink link)
+      (sb-posix:symlink (string-right-trim "/" y) link)
+      (true (tuatara.defaults::untrusted-directory-of (put-file (concatenate 'string y "in-y.txt") "y"))))))

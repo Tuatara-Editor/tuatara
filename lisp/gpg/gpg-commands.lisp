@@ -77,26 +77,59 @@ ASKER is :TERMINAL (GPG-ASKER)."
          (setf (gpg-job-results job) (multiple-value-list (funcall work (tuatara.runtime:job-cancel job)))))
        :name "tuatara gpg")))
 
+(define-condition gpg-output-not-kept (error) ()
+  (:documentation "Signalled to leave the file gpg was writing to as it was
+\(GPG-RUN-TO-FILE), what gpg gave being no file to keep."))
+
+(defun gpg-run-to-file (target keep private arguments &rest keys)
+  "Run gpg as GPG-RUN does with ARGUMENTS and KEYS, what it writes going a
+block at a time into a new file beside TARGET, never whole in memory; that
+file is renamed over TARGET (TUATARA.IO:REPLACE-FILE, for you alone with
+PRIVATE) when KEEP, a function of gpg's status lines, whether it ended well
+and the octets it wrote, says to keep it, else taken away, TARGET left as
+it was. GPG-RUN's four values, the first how many octets gpg wrote."
+  (let ((results '()))
+    (handler-case
+        (tuatara.io:replace-file target
+                                 (lambda (fd)
+                                   (setf results (multiple-value-list (apply #'gpg-run arguments :output-fd fd keys)))
+                                   (destructuring-bind (count statuses ok &rest more) results
+                                     (declare (ignore more))
+                                     (unless (funcall keep statuses ok count)
+                                       (error 'gpg-output-not-kept))))
+                                 :private private)
+      (gpg-output-not-kept () nil))
+    (values-list results)))
+
 (defun run-gpg-work (words arguments then &key input-path input passphrase second-path (asker (gpg-asker))
-                                               (buffer (current-buffer)) quiet after)
+                                               (buffer (current-buffer)) quiet after output-to)
   "Run gpg with ARGUMENTS on WORDS's behalf (words for the job, decrypting
 FILE), its input the file at INPUT-PATH or the octets INPUT, a detached
 signature at SECOND-PATH given as its second input; THEN called with what it
-gave (its output, status lines, whether it ended well and what it said). In
-the background, or at once with the terminal lent to gpg-agent's pinentry
-when ASKER (GPG-ASKER) says it asks there (GPG-IN-BACKGROUND, BUFFER, QUIET
-and AFTER as it takes them). INPUT, a copy made for gpg, and PASSPHRASE, for
-the minibuffer's loopback, are wiped once gpg has them, and in any case once
-the job is taken in, as when no thread could be had for it."
+gave (its output, status lines, whether it ended well and what it said). With
+OUTPUT-TO, a list of a path, a function and PRIVATE as GPG-RUN-TO-FILE takes its
+first three arguments, what gpg writes goes into that file, and the output given
+THEN is how many octets it wrote. In the background, or at once with the
+terminal lent to gpg-agent's pinentry when ASKER (GPG-ASKER) says it asks there
+\(GPG-IN-BACKGROUND, BUFFER, QUIET and AFTER as it takes them). INPUT, a copy
+made for gpg, and PASSPHRASE, for the minibuffer's loopback, are wiped once gpg
+has them, and in any case once the job is taken in, as when no thread could be
+had for it."
   (flet ((wipe ()
            (when input (fill input 0))
            (wipe-string passphrase)))
     (gpg-in-background words
                        (lambda (cancel)
                          ;; the files read by gpg's pipes a block at a time, never whole in memory
-                         (unwind-protect (gpg-run arguments :input input :input-path (and (null input) input-path)
-                                                            :passphrase passphrase :cancel cancel
-                                                            :second-path second-path :asker asker)
+                         (unwind-protect
+                              (if output-to
+                                  (apply #'gpg-run-to-file
+                                         (append output-to (list arguments :input-path input-path
+                                                                           :passphrase passphrase :cancel cancel
+                                                                           :second-path second-path :asker asker)))
+                                  (gpg-run arguments :input input :input-path (and (null input) input-path)
+                                                     :passphrase passphrase :cancel cancel
+                                                     :second-path second-path :asker asker))
                            (wipe)))
                        then :asker asker :buffer buffer :quiet quiet
                             :after (lambda (done)
@@ -144,17 +177,11 @@ when gpg-agent's pinentry asks."
     (let ((typed (gpg-read-passphrase (format nil "Passphrase of your key for ~a (RET: gpg-agent has it): " what))))
       (if (zerop (length typed)) nil typed))))
 
-(defun write-gpg-output (path octets &key private from)
-  "Write OCTETS, what gpg gave, as the file at PATH (never through a link),
-for you alone with PRIVATE; and show it in the lists of its directory. Made
-FROM a file come from outside, it is marked as come from outside too
-\(KEEPING-UNTRUSTED)."
-  (flet ((write-it ()
-           (tuatara.io:write-text-file (tuatara.text:octets->rope (coerce octets 'tuatara.text:octets)) path
-                                       :expected :any :follow-links nil :mode (and private (constantly #o600)))))
-    (if from
-        (keeping-untrusted (from path) (write-it))
-        (write-it)))
+(defun write-gpg-output (path octets)
+  "Write OCTETS, what gpg gave (keys exported), as the file at PATH, never
+through a link; and show it in the lists of its directory."
+  (tuatara.io:write-text-file (tuatara.text:octets->rope (coerce octets 'tuatara.text:octets)) path
+                              :expected :any :follow-links nil)
   (paths-changed (list path)))
 
 (defun gpg-target-free-p (path)
@@ -185,25 +212,25 @@ what the answer does."
 (defun gpg-file-to (path target verb arguments said &key status private passphrase then after)
   "Run gpg with ARGUMENTS to VERB (encrypt, decrypt, sign) the file at PATH,
 PASSPHRASE, for the minibuffer's loopback, wiped once gpg has it (RUN-GPG-WORK,
-AFTER as it takes it). When gpg ends well, and has said STATUS when given
-\(else given back anything), write what it gave as the file TARGET, for you
-alone and then wiped from memory when PRIVATE; say SAID (words) and call
-THEN, a function of no arguments, when given. Else say that the file was not
-VERBed, and why, what gpg gave wiped."
+AFTER as it takes it). What gpg gives goes a block at a time into a new file
+beside TARGET, never whole in memory; when gpg ends well, and has said
+STATUS when given (else given back anything), that file takes TARGET's
+place, for you alone when PRIVATE, and is shown in the lists of its
+directory, marked as come from outside when PATH was; say SAID (words) and
+call THEN, a function of no arguments, when given. Else TARGET is left as
+it was, and the file is said not to be VERBed, and why."
   (let ((name (tuatara.io:native-file-name path)))
-    (run-gpg-work (format nil "~aing ~a" verb name) arguments
-                  (lambda (output statuses ok words)
-                    (if (and ok (if status (gpg-status-p statuses status) (plusp (length output))))
-                        (progn
-                          ;; what was decrypted wiped whether or not it could be written; it is the
-                          ;; octets the file is written from, never copied (TUATARA.TEXT:OCTETS->ROPE)
-                          (unwind-protect (progn (write-gpg-output target output :private private :from path)
-                                                 (message "~a" said))
-                            (when private (fill output 0)))
-                          (when then (funcall then)))
-                        (progn (fill output 0)
-                               (message "~a was not ~aed: ~a" name verb (gpg-failure-words statuses words)))))
-                  :input-path path :passphrase passphrase :after after)))
+    (flet ((keep-p (statuses ok count) (and ok (if status (gpg-status-p statuses status) (plusp count)))))
+      (run-gpg-work (format nil "~aing ~a" verb name) arguments
+                    (lambda (count statuses ok words)
+                      (if (keep-p statuses ok count)
+                          (progn (keeping-untrusted (path target))
+                                 (paths-changed (list target))
+                                 (message "~a" said)
+                                 (when then (funcall then)))
+                          (message "~a was not ~aed: ~a" name verb (gpg-failure-words statuses words))))
+                    :input-path path :passphrase passphrase :after after
+                    :output-to (list target #'keep-p private)))))
 
 (defun encrypt-file-to (path encryption &key then after (passphrase nil passphrase-p))
   "Encrypt the file at PATH as ENCRYPTION says (:KEYS, :SYMMETRIC, and the keys'
@@ -418,19 +445,38 @@ and how far that key is trusted. Neither file's access time changes."
   (gpg-files-in-turn (gpg-files-argument "Verify file: " "verify")
                      (lambda (path after) (verify-file-at path :after after))))
 
+(defun clear-signed-file-p (path)
+  "True when the file at PATH is clear-signed text, its signature its own
+\(-----BEGIN PGP SIGNED MESSAGE-----)."
+  (search "-----BEGIN PGP SIGNED MESSAGE-----" (tuatara.text:lenient-string (or (tuatara.io:file-head path 200) #()))))
+
+(defun detached-signature-file-p (path)
+  "True when the file at PATH begins as a detached OpenPGP signature does:
+armoured (-----BEGIN PGP SIGNATURE-----), or a signature packet."
+  (let ((head (or (tuatara.io:file-head path 200) #())))
+    (or (search "-----BEGIN PGP SIGNATURE-----" (tuatara.text:lenient-string head))
+        (eql 2 (tuatara.io:openpgp-packet-header head 0)))))
+
 (defun verify-file-at (path &key after)
-  "Check the signature of the file at PATH, as \\[gpg-verify-file] does;
-AFTER as RUN-GPG-WORK takes it."
-  (let* ((data (gpg-stripped-name path '(".sig" ".asc")))
-         (detached (and data (tuatara.io:path-stamp data)
-                        (not (search "-----BEGIN PGP SIGNED MESSAGE-----"
-                                     (tuatara.text:lenient-string (or (tuatara.io:file-head path 200) #())))))))
+  "Check the signature of the file at PATH, as \\[gpg-verify-file] does: a
+detached signature (.sig, .asc) against the file it is beside, a file that
+has one beside it against that, else the signature the file holds itself:
+clear-signed text, or one with a file beside it that is no signature, is
+checked by its own."
+  (let* ((stripped (gpg-stripped-name path '(".sig" ".asc")))
+         (beside (and (null stripped) (not (clear-signed-file-p path))
+                      (find-if (lambda (name) (and (tuatara.io:path-stamp name) (detached-signature-file-p name)))
+                               (list (concatenate 'string path ".sig") (concatenate 'string path ".asc")))))
+         (signature (or beside path))
+         (data (or stripped (and beside path)))
+         (detached (and data (tuatara.io:path-stamp data) (not (clear-signed-file-p signature)))))
     (run-gpg-work (format nil "verifying ~a" (tuatara.io:native-file-name path))
                   (if detached (list "--verify" "--" :second-input "-") (list "--verify" "--" "-"))
                   (lambda (output statuses ok said)
                     (declare (ignore output))
-                    (message "~a: ~a" (tuatara.io:native-file-name path) (signature-words statuses said ok)))
-                  :input-path (if detached data path) :second-path (and detached path) :after after)))
+                    (message "~a~@[ (by ~a)~]: ~a" (tuatara.io:native-file-name path)
+                             (and beside (tuatara.io:native-file-name beside)) (signature-words statuses said ok)))
+                  :input-path (if detached data signature) :second-path (and detached signature) :after after)))
 
 ;;; The region
 
@@ -443,9 +489,11 @@ error when no text is selected."
   "Replace BUFFER's text from START below END with TEXT (octets) as one edit, when
 the buffer is still at VERSION, the selection ending with the text it held,
 BEFORE, a function of no arguments, called first when given; else say that
-WORDS was not put in, the text having changed. True when it was put in."
+WORDS was not put in, the text having changed. A buffer made read-only
+meanwhile is refused before BEFORE is called. True when it was put in."
   (if (and (live-buffer-p buffer) (eq (tuatara.buffer:buffer-version buffer) version))
-      (progn (when before (funcall before))
+      (progn (check-writable buffer)
+             (when before (funcall before))
              (tuatara.buffer:buffer-replace buffer start end text)
              (drop-selection buffer)
              t)
@@ -455,6 +503,7 @@ WORDS was not put in, the text having changed. True when it was put in."
   "Encrypt the text selected in place, as an armoured block (-----BEGIN PGP
 MESSAGE-----), to the keys or with a passphrase chosen in the minibuffer."
   (let ((buffer (current-buffer)))
+    (check-writable buffer)
     (multiple-value-bind (start end) (region-or-error buffer)
       (let ((version (tuatara.buffer:buffer-version buffer)))
         (choose-encryption "the selection" '()
@@ -473,74 +522,93 @@ MESSAGE-----), to the keys or with a passphrase chosen in the minibuffer."
                                                    (message "Not encrypted: ~a" (gpg-failure-words statuses said))))
                                              :input plain :passphrase passphrase))))))))
 
-(defun armoured-block-at (rope kind begin limit)
+(defun armoured-block-at (rope kind begin limit stop)
   "The armoured block of KIND (MESSAGE, SIGNED MESSAGE) whose opening line is
 at BEGIN in ROPE, as (START . END), the line end after it with it, its closing
-line ending at or before LIMIT; NIL when there is none, or the search for it
-was stopped (OCTETS-STOPPER)."
+line ending at or before LIMIT; NIL when there is none, or STOP, the search's
+function asked whether to stop, said to."
   (multiple-value-bind (stop after)
       (tuatara.syntax:search-forward rope (format nil "-----END PGP ~a-----"
                                                   (if (string= kind "SIGNED MESSAGE") "SIGNATURE" kind))
-                                     :start begin :end limit :case-fold nil :stop (octets-stopper))
+                                     :start begin :end limit :case-fold nil :stop stop)
     (when (and stop (integerp after))
       (cons begin (if (and (< after (tuatara.text:rope-octet-length rope))
                            (= 10 (tuatara.text:rope-octet rope after)))
                       (1+ after)
                       after)))))
 
-(defun armoured-block (buffer kind)
-  "The armoured block of KIND (MESSAGE, SIGNED MESSAGE) to work on in BUFFER,
-as two values, where it starts and ends; NIL when there is none. With text
-selected, the first in the selection; else the one point is in, or else the
-one nearest to point, before or after it. Looked for in BUFFER's text from
-point outward, a search \\[keyboard-quit] stops, only the block found taken."
-  (let* ((rope (tuatara.buffer:buffer-text buffer))
-         (size (tuatara.text:rope-octet-length rope))
-         (opening (format nil "-----BEGIN PGP ~a-----" kind))
-         (stop (octets-stopper)))
+(defun armoured-block (rope kind point &key region stop)
+  "The armoured block of KIND (MESSAGE, SIGNED MESSAGE) to work on in ROPE, as
+two values, where it starts and ends; NIL when there is none, or STOP, a
+function the search asks, said to stop. With REGION, a selection (START .
+END), the first in it; else the one POINT is in, or else the one nearest to
+POINT, before or after it. Looked for from POINT outward, only the block
+found taken."
+  (let* ((size (tuatara.text:rope-octet-length rope))
+         (opening (format nil "-----BEGIN PGP ~a-----" kind)))
     (flet ((opening-after (from end) (tuatara.syntax:search-forward rope opening :start from :end end :case-fold nil
                                                                                :stop stop)))
       (let ((found
-              (if (region-active-p buffer)
-                  (multiple-value-bind (start end) (tuatara.buffer:buffer-region buffer)
+              (if region
+                  (destructuring-bind (start . end) region
                     (let ((begin (opening-after start end)))
-                      (and (integerp begin) (armoured-block-at rope kind begin end))))
-                  (let* ((point (tuatara.buffer:buffer-point buffer))
-                         (before (tuatara.syntax:search-backward rope opening :start (min size (1+ point))
+                      (and (integerp begin) (armoured-block-at rope kind begin end stop))))
+                  (let* ((before (tuatara.syntax:search-backward rope opening :start (min size (1+ point))
                                                                               :case-fold nil :stop stop))
-                         (behind (and (integerp before) (armoured-block-at rope kind before size)))
+                         (behind (and (integerp before) (armoured-block-at rope kind before size stop)))
                          (after (and (not (and behind (<= point (cdr behind))))
                                      (opening-after (if behind (cdr behind) point) size)))
-                         (ahead (and (integerp after) (armoured-block-at rope kind after size))))
+                         (ahead (and (integerp after) (armoured-block-at rope kind after size stop))))
                     (cond ((and behind (<= point (cdr behind))) behind)
                           ((and behind ahead) (if (<= (- point (cdr behind)) (- (car ahead) point)) behind ahead))
                           (t (or behind ahead)))))))
         (and found (values (car found) (cdr found)))))))
 
+(defun armoured-block-then (buffer kind words then)
+  "Look for the armoured block of KIND (MESSAGE, SIGNED MESSAGE) to work on in
+BUFFER (ARMOURED-BLOCK, from its point or in its selection) in the
+background, \\[keyboard-quit] stopping the search, WORDS naming it for the
+job; then call THEN on the editor's thread, BUFFER current, with the
+buffer's version searched and where the block starts and ends in it, or the
+version alone when there is none."
+  (let* ((version (tuatara.buffer:buffer-version buffer))
+         (rope (tuatara.text:version-rope version))
+         (point (tuatara.buffer:buffer-point buffer))
+         (region (and (region-active-p buffer)
+                      (multiple-value-bind (start end) (tuatara.buffer:buffer-region buffer) (cons start end)))))
+    (start-viewer-search buffer words
+                         (lambda (stop) (armoured-block rope kind point :region region :stop stop))
+                         (lambda (&optional start end) (funcall then version start end)))))
+
 (define-command gpg-decrypt-region ()
   "Decrypt in place the armoured block (-----BEGIN PGP MESSAGE-----) in the text
 selected, or without a selection the one point is in, else the one nearest to
-point. The buffer's text is then kept from the disk as an encrypted file's is
-\(no auto-save, no clipboard but on request), and a save asks before writing the
-decrypted text to the file unencrypted."
+point, looked for in the background. The buffer's text is then kept from the
+disk as an encrypted file's is (no auto-save, no clipboard but on request),
+and a save asks before writing the decrypted text to the file unencrypted."
   (let ((buffer (current-buffer)))
-    (multiple-value-bind (start end) (armoured-block buffer "MESSAGE")
-      (if (null start)
-          (message "No encrypted block (-----BEGIN PGP MESSAGE-----) here")
-          (let ((version (tuatara.buffer:buffer-version buffer))
-                (cipher (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer) :start start :end end)))
-            (run-gpg-work "decrypting the block" (list "--decrypt" "--output" "-")
-                          (lambda (output statuses ok said)
-                            (if (and ok (gpg-status-p statuses "DECRYPTION_OKAY"))
-                                ;; kept from the disk before the decrypted text goes in
-                                (when (replace-region-when-unchanged buffer start end version output "Decrypting"
-                                                                     :before (lambda () (keep-from-disk buffer)))
-                                  (message "Decrypted in place: not auto-saved, and a save asks before ~
-                                            writing it unencrypted"))
-                                (message "Not decrypted: ~a" (gpg-failure-words statuses said)))
-                            (fill output 0))
-                          :input cipher
-                          :passphrase (block-passphrase cipher)))))))
+    (check-writable buffer)
+    (armoured-block-then
+     buffer "MESSAGE" "an encrypted block"
+     (lambda (version &optional start end)
+       (if (null start)
+           (message "No encrypted block (-----BEGIN PGP MESSAGE-----) here")
+           (let ((cipher (tuatara.text:rope-octets (tuatara.text:version-rope version) :start start :end end)))
+             (run-gpg-work "decrypting the block" (list "--decrypt" "--output" "-")
+                           (lambda (output statuses ok said)
+                             ;; wiped however the replacement ends, refused for a buffer made read only too
+                             (unwind-protect
+                                  (if (and ok (gpg-status-p statuses "DECRYPTION_OKAY"))
+                                      ;; kept from the disk before the decrypted text goes in
+                                      (when (replace-region-when-unchanged buffer start end version output
+                                                                           "Decrypting"
+                                                                           :before (lambda () (keep-from-disk buffer)))
+                                        (message "Decrypted in place: not auto-saved, and a save asks before ~
+                                                  writing it unencrypted"))
+                                      (message "Not decrypted: ~a" (gpg-failure-words statuses said)))
+                               (fill output 0)))
+                           :input cipher
+                           :passphrase (block-passphrase cipher))))))))
 
 (defun block-passphrase (cipher)
   "With the minibuffer asking for passphrases (GPG-MINIBUFFER-P), the
@@ -555,6 +623,7 @@ else your key's (GPG-OWN-PASSPHRASE). NIL when gpg-agent's pinentry asks."
 (define-command gpg-sign-region ()
   "Clear-sign the text selected in place (-----BEGIN PGP SIGNED MESSAGE-----), with your key."
   (let ((buffer (current-buffer)))
+    (check-writable buffer)
     (multiple-value-bind (start end) (region-or-error buffer)
       (let ((plain (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer) :start start :end end))
             (version (tuatara.buffer:buffer-version buffer)))
@@ -569,17 +638,18 @@ else your key's (GPG-OWN-PASSPHRASE). NIL when gpg-agent's pinentry asks."
 (define-command gpg-verify-region ()
   "Check the signature of the clear-signed block (-----BEGIN PGP SIGNED
 MESSAGE-----) in the text selected, or without a selection the one point is
-in, else the one nearest to point: who signed it, when, and how far that key
-is trusted."
-  (let ((buffer (current-buffer)))
-    (multiple-value-bind (start end) (armoured-block buffer "SIGNED MESSAGE")
-      (if (null start)
-          (message "No signed block (-----BEGIN PGP SIGNED MESSAGE-----) here")
-          (run-gpg-work "verifying the block" (list "--verify" "-")
-                        (lambda (output statuses ok said)
-                          (declare (ignore output))
-                          (message "~a" (signature-words statuses said ok)))
-                        :input (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer) :start start :end end))))))
+in, else the one nearest to point, looked for in the background: who signed
+it, when, and how far that key is trusted."
+  (armoured-block-then
+   (current-buffer) "SIGNED MESSAGE" "a signed block"
+   (lambda (version &optional start end)
+     (if (null start)
+         (message "No signed block (-----BEGIN PGP SIGNED MESSAGE-----) here")
+         (run-gpg-work "verifying the block" (list "--verify" "-")
+                       (lambda (output statuses ok said)
+                         (declare (ignore output))
+                         (message "~a" (signature-words statuses said ok)))
+                       :input (tuatara.text:rope-octets (tuatara.text:version-rope version) :start start :end end))))))
 
 ;;; The keys
 
@@ -627,7 +697,7 @@ before those of others, point on line POINT or kept."
            (getf key :validity)
            (or (getf key :capabilities) "")
            (let ((e (getf key :expires))) (if e (format-time "%F" e) ""))
-           (escape-controls (or (getf key :name) ""))))
+           (or (getf key :name) "")))
    :sections t :section-title (lambda (section) (if (eq section :yours) "Yours" "Others'"))
    :marked-by (lambda (key section) (declare (ignore section)) (gpg-key-id key))
    :after (list (format nil "~%   ~[No keys~;1 key~:;~:*~d keys~], ~d yours~%" (length keys)
@@ -649,7 +719,7 @@ marked."
   (let ((from (current-buffer))
         (buffer (buffer-in-mode "*GnuPG keys*" 'gpg-keys-mode)))
     (unless (eq from buffer) (setf (tuatara.buffer:buffer-local buffer 'gpg-keys-from) from))
-    (setf (buffer-override-keymap buffer) *gpg-keys-keymap*)
+    (setf (buffer-owned-keymap buffer 'gpg-keys) *gpg-keys-keymap*)
     (gpg-keys-show buffer 3)
     (show-buffer buffer)))
 
@@ -706,14 +776,25 @@ STATUSES, OK and SAID, and list the keys again where they are shown."
   (refill-open-list "*GnuPG keys*" 'gpg-keys-mode))
 
 (defun import-words (statuses said)
-  "What an import did, as words, from gpg's STATUSES."
+  "What an import did, as words, from gpg's STATUSES: the keys new,
+unchanged, changed (held already, more came with them) and not imported."
   (let ((result (gpg-status-p statuses "IMPORT_RES")))
     (if result
         (let ((n (mapcar (lambda (w) (or (whole-number w) 0)) (rest (uiop:split-string result :separator '(#\Space))))))
-          ;; IMPORT_RES count no-user-id imported imported-rsa unchanged uids subkeys signatures revocations
-          ;; secrets-read secrets-imported ...
-          (format nil "Keys imported: ~d new, ~d unchanged~@[, ~d secret~]" (nth 2 n) (nth 4 n)
-                  (and (plusp (nth 10 n)) (nth 10 n))))
+          (flet ((field (k) (or (nth k n) 0)))
+            ;; IMPORT_RES count no-user-id imported imported-rsa unchanged uids subkeys signatures revocations
+            ;; secrets-read secrets-imported secrets-unchanged skipped-new not-imported skipped-v3; a key held
+            ;; already that came with more is neither new, unchanged nor left out
+            (let* ((left-out (+ (field 1) (field 12) (field 13) (field 14)))
+                   (changed (max 0 (- (field 0) (field 2) (field 4) left-out)))
+                   (added (loop for (k word) in '((5 "name") (6 "subkey") (7 "signature") (8 "revocation"))
+                                for count = (field k)
+                                when (plusp count) collect (format nil "~d ~a~:[s~;~]" count word (= count 1)))))
+              (format nil "Keys imported: ~d new, ~d unchanged~@[, ~a~]~@[, ~d not imported~]~@[, ~d secret~]"
+                      (field 2) (field 4)
+                      (and (plusp changed) (format nil "~d changed~@[ (~{~a~^, ~} added)~]" changed added))
+                      (and (plusp left-out) left-out)
+                      (and (plusp (field 10)) (field 10))))))
         (format nil "Nothing imported: ~a" (gpg-failure-words statuses said)))))
 
 (defun with-exported-keys (keys then)
@@ -745,7 +826,8 @@ at point in the buffer the list was opened from."
         (target (tuatara.buffer:buffer-local (current-buffer) 'gpg-keys-from)))
     (cond ((null keys) (message "No key on this line"))
           ((not (live-buffer-p target)) (message "The buffer the list was opened from is gone"))
-          (t (with-exported-keys keys
+          (t (check-writable target)
+             (with-exported-keys keys
                (lambda (octets)
                  (if (not (live-buffer-p target))
                      (message "The buffer the list was opened from is gone")
@@ -765,7 +847,7 @@ yours with its secret part, asked twice."
     (cond ((null keys) (message "No key on this line"))
           ((not (yes-or-no-p* (format nil "Delete ~d key~:p from your keyring?" (length keys))
                               :details (format nil "~{~a~^~%~}"
-                                               (mapcar (lambda (k) (escape-controls (or (getf k :name) (getf k :id))))
+                                               (mapcar (lambda (k) (or (getf k :name) (getf k :id)))
                                                        keys))))
            (message "Nothing deleted"))
           ((and (some (lambda (k) (getf k :secret)) keys)

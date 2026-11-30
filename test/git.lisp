@@ -42,6 +42,18 @@ jobs' too, set back after."
   "The buffer the test running made whose name begins with PREFIX, when there is one."
   (find-if (lambda (b) (uiop:string-prefix-p prefix (tuatara.buffer:buffer-name b))) (test-buffers)))
 
+(define-test (git end-waited-for-asleep)
+  ;; git that shuts its output and goes on is waited for without waking again and again while it runs
+  (flet ((switches ()
+           (with-open-file (in "/proc/thread-self/status")
+             (loop for line = (read-line in nil)
+                   while line
+                   when (uiop:string-prefix-p "voluntary_ctxt_switches:" line)
+                     return (parse-integer line :start 24)))))
+    (let ((before (switches)))
+      (tuatara.git::run-git-process (list "/bin/sh" "-c" "exec >&-; sleep 0.5") nil)
+      (true (< (- (switches) before) 50) "~d wakes" (- (switches) before)))))
+
 (define-test (git look-ended-in-time)
   ;; a repository whose settings take in a named pipe leaves git waiting: the gutter's and rimu's looks end it
   (with-test-directory (dir)
@@ -318,10 +330,11 @@ DIR is visited and its status read, the project trusted. Returns the frontend."
            (with-environment-variable ("SSH_ASKPASS" askpass)
              (with-environment-variable ("DISPLAY" display)
                (with-environment-variable ("WAYLAND_DISPLAY" nil)
-                 (tuatara.git:git-network-environment))))))
+                 (let ((tuatara.defaults::*ssh-program* "/bin/true"))
+                   (tuatara.git:git-network-environment '())))))))
     (let ((tuatara.io:*askpass-programs* '()))
       (let ((env (with-env "/bin/true" ":0")))
-        (true (member "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=yes" env :test #'string=)
+        (true (member "GIT_SSH_COMMAND=/bin/true -o StrictHostKeyChecking=yes" env :test #'string=)
               "a server whose key is not known yet is still refused")
         (true (member "SSH_ASKPASS=/bin/true" env :test #'string=))
         (true (member "SSH_ASKPASS_REQUIRE=force" env :test #'string=))
@@ -329,7 +342,7 @@ DIR is visited and its status read, the project trusted. Returns the frontend."
         (true (member "GIT_ALLOW_PROTOCOL=https:ssh:git:file" env :test #'string=)))
       (dolist (env (list (with-env "/bin/true" nil) (with-env "/bin/true" "") (with-env "/nonexistent/askpass" ":0")
                          (with-env nil ":0")))
-        (true (member "GIT_SSH_COMMAND=ssh -o BatchMode=yes" env :test #'string=))
+        (true (member "GIT_SSH_COMMAND=/bin/true -o BatchMode=yes" env :test #'string=))
         (false (member "SSH_ASKPASS_REQUIRE=force" env :test #'string=))))
     ;; with SSH_ASKPASS naming none, OpenSSH's own, where the system put it, as ssh-agent finds it
     (let ((tuatara.io:*askpass-programs* '("/nonexistent/ssh-askpass" "/bin/true")))
@@ -413,9 +426,46 @@ DIR is visited and its status read, the project trusted. Returns the frontend."
     (true (member "SSH_ASKPASS=/c/ask" env :test #'string=))
     (false (find-if (lambda (setting) (search "BatchMode" setting)) env))
     (true (member "GIT_ALLOW_PROTOCOL=https:ssh:git:file" env :test #'string=)))
-  ;; a path the shell would read otherwise is not put in git's ssh command
-  (is equal "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=ask"
+  ;; a path the shell would read otherwise is quoted in git's ssh command, never left to PATH
+  (is equal "GIT_SSH_COMMAND='/a b/ssh' -o StrictHostKeyChecking=ask"
       (first (tuatara.git::git-network-variables '("/a b/ssh" "-o" "StrictHostKeyChecking=ask") '() '()))))
+
+(define-test (git repository-ssh-never-run)
+  ;; git's ssh is the system's, by its full path: an ssh in the repository, with . on PATH, never runs; 127.0.0.1
+  ;; port 1, where nothing listens, so nothing leaves this machine. The system's ssh is the fence's stand-in, which
+  ;; refuses: each run of it is the one asked for here, not a reach into ~/.ssh
+  (with-test-directory (dir)
+    (let* ((repo (namestring (ensure-directories-exist (merge-pathnames "repo/" dir))))
+           (ran (namestring (merge-pathnames "ran" dir)))
+           (git (tuatara.io:find-program "git")))
+      (put-program (merge-pathnames "repo/ssh" dir) (format nil "#!/bin/sh~%echo ran > '~a'~%exit 1~%" ran))
+      (dolist (env (list (tuatara.git:git-network-environment '())
+                         (tuatara.git::git-network-variables nil nil '())))
+        (let ((command (find-if (lambda (e) (uiop:string-prefix-p "GIT_SSH_COMMAND=" e)) env))
+              (before *real-home-reached*))
+          (false (uiop:string-prefix-p "GIT_SSH_COMMAND=ssh" command) "~a" command)
+          (sb-ext:run-program git (list "ls-remote" "ssh://127.0.0.1:1/x.git") :directory repo :output nil :error nil
+                              :environment (append (list "PATH=.:/usr/bin:/bin" "GIT_TERMINAL_PROMPT=0"
+                                                         (format nil "HOME=~a" (namestring dir)))
+                                                   env))
+          (false (probe-file ran) "the repository's ssh ran")
+          (note-system-ssh-runs)
+          (let ((reached (ldiff *real-home-reached* before)))
+            (sb-thread:with-mutex (*real-home-lock*)
+              (setf *real-home-reached* (set-difference *real-home-reached* reached)))
+            (is = 1 (length reached) "the system's ssh ran once: ~s" reached)))))))
+
+(define-test (git run-command-reaches-a-server-only-when-it-must)
+  ;; the ssh machinery (a private directory, a pipe, a thread) is set up for the commands that reach a server, not
+  ;; for log or status; options before the command do not hide it
+  (flet ((reaches (&rest words) (tuatara.git::git-reaches-server-p words)))
+    (dolist (words '(("fetch") ("pull" "--rebase") ("push" "origin" "main") ("clone" "x" "y") ("ls-remote" "origin")
+                     ("submodule" "update") ("remote" "update") ("remote" "show" "origin") ("-c" "a.b=c" "fetch")
+                     ("-C" "/tmp" "push")))
+      (true (apply #'reaches words) "~s" words))
+    (dolist (words '(("log" "--oneline" "-5") ("status") ("remote" "add" "x" "y") ("remote") ("branch" "-a")
+                     ("--no-pager" "diff") ("fetchish") ()))
+      (false (apply #'reaches words) "~s" words))))
 
 (define-test (git work-is-a-job)
   ;; git's work is a job: listed, and stopped by M-x stop-job, a commit not made
@@ -1531,6 +1581,47 @@ beside it."
                            (list :until (lambda () (search "Made in a terminal" (status-text))))))
         (true (search "Made in a terminal" (status-text)))))))
 
+(define-test (git status-with-an-upstream-read-once)
+  ;; a status opened on a branch with an upstream is read once, not again at the first look for its upstream
+  (with-test-directory (dir)
+    (with-test-directory (remote)
+      (scratch-repository dir)
+      (git-output remote "init" "--bare" "-q")
+      (git-output dir "remote" "add" "origin" (namestring remote))
+      (git-output dir "push" "-q" "-u" "origin" "main")
+      (let ((tuatara-user:*git-watch-seconds* 0.2) (reads 0))
+        (sb-int:encapsulate 'tuatara.git::git-read-state 'counted
+                            (lambda (function &rest arguments) (incf reads) (apply function arguments)))
+        (unwind-protect
+             (git-session dir "a.txt"
+                          (list (list :until (lambda () (tuatara.buffer:buffer-local (git-status-here)
+                                                                                      'tuatara.git:git-stamps)))
+                                (list :wait 1)))
+          (sb-int:unencapsulate 'tuatara.git::git-read-state 'counted))
+        (is = 1 reads)))))
+
+(define-test (git status-follows-a-local-upstream)
+  ;; a branch following one of its own repository's is told of a commit to that branch made elsewhere
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (git-output dir "checkout" "-q" "-b" "topic")
+    (git-output dir "branch" "-q" "--set-upstream-to=main")
+    (let ((job (tuatara.defaults::%make-hash-job :what "git"))
+          (tuatara-user:*git-watch-seconds* 0.2))
+      (is equal "refs/heads/main"
+          (tuatara.git::git-upstream-reference job (namestring dir) (namestring (merge-pathnames ".git/" dir))))
+      (git-session dir "a.txt"
+                   (list (list :until (lambda () (tuatara.buffer:buffer-local (git-status-here)
+                                                                                'tuatara.git:git-stamps)))
+                         (lambda ()
+                           ;; a commit made on main, topic left checked out, as from a terminal
+                           (let ((commit (string-trim '(#\Newline)
+                                                      (git-output dir "commit-tree" "-p" "main" "-m" "Elsewhere"
+                                                                  "main^{tree}"))))
+                             (git-output dir "update-ref" "refs/heads/main" commit)))
+                         (list :until (lambda () (eql 1 (tuatara.git::git-state-behind (git-state-here)))))))
+      (is eql 1 (tuatara.git::git-state-behind (git-state-here))))))
+
 (define-test (git status-at-rest-asks-no-wakes)
   ;; a status shown, its repository unchanged, asks the editor to wake for
   ;; nothing: the directories of git's own files are watched on disk instead
@@ -2131,6 +2222,36 @@ beside it."
           (true back-to-list)
           (is equal '(nil t) back))))))
 
+(define-test (git rewind-directory-reads-on-past-a-page)
+  ;; a directory's history is read *git-log-length* commits at a time: p past the oldest read reads the next,
+  ;; the count saying + while there are more, and the first commit is reached
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (dolist (subject '("Second" "Third" "Fourth"))
+      (git-commit-file dir "a.txt" (format nil "~a~%" subject) subject))
+    (let ((tuatara.defaults::*modal-editing* t)
+          (tuatara-user:*untrusted-directories* '())
+          (tuatara-user:*git-log-length* 2)
+          (seen '()))
+      (labels ((rewound () (find-if #'tuatara.defaults::rimu-source tuatara.buffer:*buffers*))
+               (at (index)
+                 (lambda ()
+                   (and (rewound) (eql index (tuatara.buffer:buffer-local (rewound) 'tuatara.git::git-rewind-at))))))
+        (auto-save-session
+         (list (format nil "C-x d C-a C-k ~a C-j" (rimu-typed (namestring dir)))
+               (list :wait 0.3) "M-x g i t - r e w i n d RET" (list :until (at 0))
+               (lambda () (push (tuatara.git::git-rewind-mode-line-place nil (rewound)) seen))
+               "p" (list :until (at 1)) "p" (list :until (at 2)) "p" (list :until (at 3))
+               (lambda () (push (tuatara.git::git-rewind-mode-line-place nil (rewound)) seen))
+               "p" (list :wait 0.3)
+               (lambda () (push (tuatara.command:editor-message tuatara.command:*editor*) seen)))
+         :width 120 :height 30))
+      (destructuring-bind (first last end) (reverse seen)
+        (true (search "1/2+" first) "~s" first)
+        (true (search "4/4" last) "~s" last)
+        (false (search "+" last))
+        (true (search "first commit of the directory" (format nil "~a" end)) "~s" end)))))
+
 (define-test (git rewind-directory-reads-git)
   ;; a directory as a commit left it is read from git, not the disk: its entries,
   ;; their kinds and sizes, and a file's text then, for the preview
@@ -2167,41 +2288,31 @@ beside it."
 (define-test (git rewind-log-read)
   ;; each commit of a file's log, with the name it had then; one naming none left out
   (flet ((record (hash short date author subject &optional name)
-           (format nil "~c~{~a~^~c~}~c~@[~%~a~c~]" (code-char #x1e)
-                   (list hash (code-char #x1f) short (code-char #x1f) date (code-char #x1f) author (code-char #x1f)
-                         "2 days ago" (code-char #x1f) "" (code-char #x1f) subject)
-                   (code-char 0) name (code-char 0))))
+           (format nil "~c~{~a~^~c~}~@[~c~%~a~]"
+                   (code-char 0)
+                   (list hash (code-char 0) short (code-char 0) date (code-char 0) author (code-char 0) "2 days ago"
+                         (code-char 0) "" (code-char 0) subject)
+                   (and name (code-char 0)) name)))
     (let* ((h1 (make-string 40 :initial-element #\a)) (h3 (make-string 40 :initial-element #\c))
            (revisions (tuatara.git::git-file-history
-                       (concatenate 'string (record h1 "s1" "2026-10-15" "Ann" "Four" "b.txt")
-                                    (record (make-string 40 :initial-element #\b) "s2" "2026-10-14" "Bo" "Merge")
-                                    (record h3 "s3" "2026-10-13" "Bo" "One" "a.txt")))))
+                       (format nil "~a~c~a~c~a~c"
+                               (record h1 "abcdef1" "2026-10-15" "Ann" "Four" "b.txt") (code-char 0)
+                               (record (make-string 40 :initial-element #\b) "abcdef2" "2026-10-14" "Bo" "Merge")
+                               (code-char 0) (record h3 "abcdef3" "2026-10-13" "Bo" "One" "a.txt") (code-char 0)))))
       (is = 2 (length revisions))
       (let ((first (svref revisions 0)))
-        (is equal (list h1 "s1" "2026-10-15" "Ann" "2 days ago" "Four" "b.txt")
+        (is equal (list h1 "abcdef1" "2026-10-15" "Ann" "2 days ago" "Four" "b.txt")
             (list (tuatara.git::git-commit-hash first) (tuatara.git::git-commit-short first)
                   (tuatara.git::git-commit-date first) (tuatara.git::git-commit-author first)
                   (tuatara.git::git-commit-ago first) (tuatara.git::git-commit-subject first)
                   (tuatara.git::git-commit-path first))))
-      (is equal "a.txt" (tuatara.git::git-commit-path (svref revisions 1))))
-    ;; a subject holding git's separators makes no commit of its own, whose hash would go to git
-    (let ((revisions (tuatara.git::git-file-history
-                      (record (make-string 40 :initial-element #\d) "s4" "2026-10-12" "Eve"
-                              (format nil
-                                      "Hi~c--output=/tmp/x~cs~cd~ca~cb~cc~cd"
-                                      (code-char #x1e)
-                                      (code-char #x1f)
-                                      (code-char #x1f)
-                                      (code-char #x1f) (code-char #x1f) (code-char #x1f) (code-char #x1f))
-                              "c.txt"))))
-      (true (every (lambda (revision) (tuatara.git:git-hash-p (tuatara.git::git-commit-hash revision))) revisions))
-      (false (find "--output=/tmp/x" revisions :key #'tuatara.git::git-commit-hash :test #'equal))))
+      (is equal "a.txt" (tuatara.git::git-commit-path (svref revisions 1)))))
   ;; one format for every log: a graph's lines kept, each commit's graph before it
   (let* ((hash (make-string 40 :initial-element #\e))
-         (fields (format nil "~a~c~a~c2026-10-11~cAnn~c3 days ago~cHEAD -> main~cA subject" hash (code-char #x1f) "eeeeeee"
-                         (code-char #x1f) (code-char #x1f) (code-char #x1f) (code-char #x1f) (code-char #x1f)))
+         (fields (format nil "~a~c~a~c2026-10-11~cAnn~c3 days ago~cHEAD -> main~cA subject" hash (code-char 0) "eeeeeee"
+                         (code-char 0) (code-char 0) (code-char 0) (code-char 0) (code-char 0)))
          (commits (tuatara.git::parse-git-commits
-                   (format nil "* ~c~a~%|\\~%| * ~c~a~%" (code-char #x1e) fields (code-char #x1e) fields))))
+                   (format nil "* ~c~a~%|\\~%| * ~c~a~%" (code-char 0) fields (code-char 0) fields))))
     (is = 3 (length commits))
     (is equal "* " (tuatara.git::git-commit-graph (first commits)))
     (is equal "HEAD -> main" (tuatara.git::git-commit-names (first commits)))
@@ -2413,13 +2524,27 @@ beside it."
           (todo (format nil "pick 1a2b3c One~%~%; Commands:~%; p, pick <commit> = use commit~%")))
       (flet ((comment ()
                (catch 'tuatara.git::git-failed
-                 (tuatara.git::git-rebase-comment (tuatara.defaults::%make-hash-job :what "git") top todo))))
+                 (tuatara.git::git-comment-string (tuatara.defaults::%make-hash-job :what "git") top todo))))
         (is equal "#" (comment))
         (git-output dir "config" "core.commentChar" ";")
         (is equal ";" (comment))
         (is equal '("pick 1a2b3c One") (tuatara.git::git-rebase-todo-lines todo (comment)))
         (git-output dir "config" "core.commentChar" "auto")
         (is equal ";" (comment))))))
+
+(define-test (git merge-message-kept-with-auto-comments)
+  ;; with core.commentChar auto, a merge stopped before its commit keeps its message: git writes the comments of a
+  ;; message with #, and the message's own first letter is no comment
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (git-output dir "checkout" "-q" "-b" "topic")
+    (git-commit-file dir "b.txt" "b" "Topic")
+    (git-output dir "checkout" "-q" "main")
+    (git-output dir "config" "core.commentChar" "auto")
+    (git-output dir "merge" "-q" "--no-commit" "--no-ff" "topic")
+    (is equal "Merge branch 'topic'"
+        (catch 'tuatara.git::git-failed
+          (tuatara.git::git-merge-message (tuatara.defaults::%make-hash-job :what "git") (namestring dir))))))
 
 (define-test (git log-filtered-by-a-column)
   ;; the log is a table as the other lists are: a filter tries its pattern on one column
@@ -2499,6 +2624,13 @@ beside it."
         (tuatara.git::parse-git-name-status (format nil "M~c~a~cA~cplain.txt~c" (code-char 0) name (code-char 0)
                                                     (code-char 0) (code-char 0))))))
 
+(defun git-versions-of (version)
+  "A table of the versions of gits (TUATARA.GIT::*GIT-VERSIONS*) where the git
+on the PATH and the system's are both of VERSION."
+  (let ((table (make-hash-table :test 'equal)))
+    (dolist (git (list (tuatara.io:find-program "git") (tuatara.io:sandbox-find-program "git")) table)
+      (when git (setf (gethash git table) version)))))
+
 (define-test (git version-numbers-of-git)
   (with-test-directory (dir)
     (let ((program (namestring (merge-pathnames "fake-git" dir))))
@@ -2506,10 +2638,12 @@ beside it."
       (sb-posix:chmod program #o700)
       (is equal '(2 34 1) (tuatara.git::git-version-numbers program))))
   ;; a git without the option is not given it
-  (let ((tuatara.git::*git-lazy-fetch-option* nil))
+  (let ((tuatara.git::*git-versions* (git-versions-of '(2 34 1))))
     (false (member "--no-lazy-fetch" (tuatara.git::git-safety (list "log")) :test #'string=)))
-  (let ((tuatara.git::*git-lazy-fetch-option* t))
-    (true (member "--no-lazy-fetch" (tuatara.git::git-safety (list "log")) :test #'string=))))
+  (let ((tuatara.git::*git-versions* (git-versions-of '(2 43 0))))
+    (true (member "--no-lazy-fetch" (tuatara.git::git-safety (list "log")) :test #'string=)))
+  (let ((tuatara.git::*git-versions* (git-versions-of '(3))))
+    (true (tuatara.git::git-version-at-least-p '(2 41)))))
 
 (define-test (git rimu-column-subject-escaped)
   ;; a commit subject holding Escape is shown with it written out, as every other list shows one
@@ -2560,3 +2694,303 @@ beside it."
         (is eq 'tuatara.defaults::list-visit (key mode "RET") "~a" mode)
         (is eq 'tuatara.defaults::list-visit-other (key mode "o") "~a" mode)
         (is eq 'tuatara.defaults::list-next-entry (key mode "n") "~a" mode)))))
+
+(define-test (git log-rows-not-forged-by-commits)
+  ;; a subject and an author holding the octets other formats part records and fields by, and a whole record
+  ;; written after them, make no row of their own: the log has as many rows as git has commits, and a file's
+  ;; history names the commits that changed it
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let* ((top (namestring dir))
+           (forged (format nil "~a~c1111111~c1999-01-01~cSomeone Else~c1 day ago~c~cFORGED ROW"
+                           (make-string 40 :initial-element #\1) (code-char #x1f) (code-char #x1f) (code-char #x1f)
+                           (code-char #x1f) (code-char #x1f) (code-char #x1f)))
+           (subject (format nil "harmless~c~a~c~a" (code-char #x1e) forged (code-char 0) forged)))
+      (alexandria:write-string-into-file (format nil "two~%") (merge-pathnames "a.txt" dir) :if-exists :supersede)
+      (git-output dir "add" "a.txt")
+      (git-output dir "-c" (format nil "user.name=Odd~c~a" (code-char #x1e) forged) "commit" "-q" "-m"
+                  (remove (code-char 0) subject))
+      (let* ((log (tuatara.git::parse-git-commits
+                   (tuatara.text:lenient-string (tuatara.git:run-git top (tuatara.git::git-log-arguments 10)))))
+             (history (tuatara.git::git-file-history
+                       (tuatara.text:lenient-string
+                        (tuatara.git:run-git top (list "log" "--follow" "--date=short" "--name-only" "-z"
+                                                       tuatara.git::*git-commit-format* "--" "a.txt"))))))
+        (is = 2 (length log))
+        (false (find "FORGED ROW" log :key #'tuatara.git::git-commit-subject :test #'equal))
+        (true (every (lambda (commit) (tuatara.git:git-hash-p (tuatara.git::git-commit-hash commit))) log))
+        (is = 2 (length history))
+        (is equal (string-trim '(#\Newline) (git-output dir "rev-parse" "HEAD"))
+            (tuatara.git::git-commit-hash (svref history 0)))
+        (is equal "a.txt" (tuatara.git::git-commit-path (svref history 0)))))))
+
+(define-test (git git-places-read-past-values)
+  ;; every option before the command is read, those after one taking its value in the next word too
+  (is equal "/r/dir" (tuatara.git::git-places "/r/" '("-c" "k=v" "-C" "dir" "status") nil))
+  (is equal "/r/a/b" (tuatara.git::git-places "/r/" '("-C" "a" "-C" "b" "status") nil))
+  (is equal "/evidence/x"
+      (nth-value 2 (tuatara.git::git-places "/r/" '("-C" "a" "--work-tree=/evidence/x" "commit") nil)))
+  (is equal "/r/a/g" (nth-value 1 (tuatara.git::git-places "/r/" '("--git-dir" "g" "-C" "a" "log") nil))))
+
+(define-test (git ended-in-time-with-what-it-started)
+  ;; git ended for its time is ended with the programs it started, which hold its output open, and a git that
+  ;; shut its output and went on is ended at its time too; asked its version first, it answers as git does
+  (with-test-directory (dir)
+    (dolist (script (mapcar (lambda (rest)
+                              (format nil "#!/bin/sh~%[ \"$1\" = --version ] && echo 'git version 2.50.0' && exit~%~a"
+                                      rest))
+                            (list (format nil "sleep 12 &~%wait~%") (format nil "exec >&-~%sleep 12~%"))))
+      (let ((program (namestring (merge-pathnames "fake-git" dir)))
+            (start (get-internal-real-time))
+            (timed-out (list nil)))
+        (alexandria:write-string-into-file script program :if-exists :supersede)
+        (sb-posix:chmod program #o700)
+        (multiple-value-bind (octets ok)
+            (tuatara.git::run-git-program program (namestring dir) (list "status") :seconds 1 :timed-out timed-out)
+          (declare (ignore octets))
+          (false ok)
+          (true (car timed-out))
+          (true (< (tuatara.runtime:seconds-since start) 5) "~s took ~,1f s" script
+                (tuatara.runtime:seconds-since start)))))))
+
+(define-test (git hunk-of-other-octets-staged-as-they-are)
+  ;; a hunk adding a line that is not UTF-8 (Latin-1 é) is staged with the file's own octets, unstaged, and
+  ;; reversed so that the file is as it was
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((path (merge-pathnames "a.txt" dir)) (staged nil))
+      (flet ((latin (&rest arguments)
+               (uiop:run-program (list* "git" "-C" (namestring dir) arguments) :output :string
+                                                                               :external-format :latin-1
+                                                                               :ignore-error-status t))
+             (shows (text) (lambda () (search text (tuatara.buffer:buffer-string (git-status-here))))))
+        (with-open-file (out path :direction :output :if-exists :supersede :element-type '(unsigned-byte 8))
+          (write-sequence (map 'vector #'char-code (format nil "one~%caf~c~%" (code-char #xE9))) out))
+        (git-session dir "a.txt"
+                     (list "M-< n n TAB" (list :until (shows "+caf"))
+                           "n s" (list :until (lambda () (search "caf" (latin "diff" "--cached"))))
+                           (lambda () (setf staged (latin "show" ":a.txt")))
+                           (list :until (shows "Staged changes"))
+                           "M-< C-s S t a g e d RET n TAB"
+                           (list :until (lambda () (let ((text (tuatara.buffer:buffer-string (git-status-here))))
+                                                     (search "+caf" text :start2 (search "Staged changes" text)))))
+                           "n u" (list :until (lambda () (zerop (length (latin "diff" "--cached")))))
+                           (list :until (lambda () (not (search "Staged changes" (tuatara.buffer:buffer-string
+                                                                                  (git-status-here))))))
+                           "M-< n n TAB" (list :until (shows "+caf"))
+                           "n x y e s RET" (list :until (lambda () (zerop (length (latin "diff")))))))
+        (is equal (format nil "one~%caf~c~%" (code-char #xE9)) staged)
+        (is equal (format nil "one~%") (alexandria:read-file-into-string path :external-format :latin-1))))))
+
+(define-test (git hunks-refused-in-a-safe-visit)
+  ;; staging or unstaging a hunk changes what git keeps of the file: refused in a file opened safely, what is
+  ;; staged left as it was
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (put-file (merge-pathnames "a.txt" dir) (format nil "one~%staged~%"))
+    (git-output dir "add" "a.txt")
+    (put-file (merge-pathnames "a.txt" dir) (format nil "one~%staged~%not staged~%"))
+    (let ((staged (git-output dir "diff" "--cached"))
+          (said '())
+          (tuatara.defaults::*modal-editing* nil)
+          (tuatara-user:*untrusted-directories* '()))
+      (auto-save-session (list (format nil "C-u C-x C-f C-a C-k ~a RET" (rimu-typed (native-in dir "a.txt")))
+                               "M-> C-p M-x g i t - f i l e - m e n u RET S" (list :wait 0.3)
+                               (lambda () (push (tuatara.command:editor-message tuatara.command:*editor*) said))
+                               "C-g M-< C-n M-x g i t - f i l e - m e n u RET U" (list :wait 0.3)
+                               (lambda () (push (tuatara.command:editor-message tuatara.command:*editor*) said))
+                               "C-g")
+                         :width 120)
+      (is equal staged (git-output dir "diff" "--cached"))
+      (is = 2 (length said))
+      (loop for words in (reverse said)
+            for command in '("git-stage-hunk" "git-unstage-hunk")
+            do (true (search (format nil "~a changes files, and a.txt is opened safely" command)
+                             (format nil "~a" words))
+                     "~s" words)))))
+
+(define-test (git unstage-hunk-past-changes-not-staged)
+  ;; M-x git-unstage-hunk in a file's buffer finds the staged change at point with lines added above it
+  ;; that are not staged
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (put-file (merge-pathnames "a.txt" dir) (numbered-lines 20))
+    (git-output dir "commit" "-q" "-am" "Twenty")
+    (put-file (merge-pathnames "a.txt" dir) (numbered-lines 20 15))
+    (git-output dir "add" "a.txt")
+    (put-file (merge-pathnames "a.txt" dir) (format nil "new1~%new2~%new3~%~a" (numbered-lines 20 15)))
+    (is equal 15 (tuatara.git::git-line-before-hunks
+                  (rest (tuatara.git::git-parse-diff (git-output dir "diff" "--" "a.txt"))) 18))
+    (let ((tuatara.defaults::*modal-editing* nil)
+          (tuatara-user:*untrusted-directories* '()))
+      (auto-save-session (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed (native-in dir "a.txt")))
+                               "M-< C-s L 1 5 RET M-x g i t - u n s t a g e - h u n k RET"
+                               (list :until (lambda () (zerop (length (git-output dir "diff" "--cached"))))))
+                         :width 120)
+      (is equal "" (git-output dir "diff" "--cached")))))
+
+(define-test (git line-before-hunks-past-context)
+  ;; a line a hunk shows as it was stands for that line of the text before, not for its change; a line just
+  ;; before lines taken away is not moved by them
+  (let ((added '("@@ -7,6 +7,11 @@" " c7" " c8" " c9" "+a" "+b" "+c" "+d" "+e" " c10" " c11" " c12"))
+        (taken '("@@ -5,2 +4,0 @@" "-x" "-y")))
+    (is equal '(6 7 9 10 10 10 12 13)
+        (mapcar (lambda (line) (tuatara.git::git-line-before-hunks (list added) line)) '(6 7 9 10 14 15 17 18)))
+    (is equal '(4 7) (mapcar (lambda (line) (tuatara.git::git-line-before-hunks (list taken) line)) '(4 5)))))
+
+(define-test (git stashes-of-a-linked-worktree)
+  ;; a linked worktree's status lists the stashes the repository keeps for all its worktrees, and follows them;
+  ;; what a fetch writes is followed too
+  (with-test-directory (dir)
+    (let ((repository (merge-pathnames "repo/" dir)) (job (tuatara.defaults::%make-hash-job :what "git")))
+      (ensure-directories-exist repository)
+      (scratch-repository repository)
+      (put-file (merge-pathnames "a.txt" repository) (format nil "changed~%"))
+      (git-output repository "stash" "push" "-q" "-m" "put aside")
+      (git-output repository "worktree" "add" "-q" "-b" "side" "../tree")
+      (let ((tree (namestring (merge-pathnames "tree/" dir))))
+        (multiple-value-bind (own common) (tuatara.git::git-directory job tree)
+          (false (string= own common))
+          (is equal '(("stash@{0}" "On main: put aside"))
+              (tuatara.git::git-state-stashes (tuatara.git::git-read-state job tree own :common common)))
+          (true (member (concatenate 'string common "logs/refs/stash") (tuatara.git::git-watched-paths own common)
+                        :test #'string=))))))
+  (let ((paths (tuatara.git::git-watched-paths "/r/.git/" "/r/.git/" "refs/remotes/origin/main")))
+    (true (member "/r/.git/FETCH_HEAD" paths :test #'string=))
+    (true (member "/r/.git/packed-refs" paths :test #'string=))
+    (true (member "/r/.git/refs/remotes/origin/main" paths :test #'string=))))
+
+(define-test (git status-change-while-read-followed)
+  ;; what changes while the status is being read is read at the next look, never left behind
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((tuatara-user:*git-watch-seconds* 0.2) (once nil))
+      (sb-int:encapsulate 'tuatara.git::git-read-state 'change-meanwhile
+                          (lambda (function &rest arguments)
+                            (multiple-value-prog1 (apply function arguments)
+                              (unless once
+                                (setf once t)
+                                (put-file (merge-pathnames "b.txt" dir) "b")
+                                (git-output dir "add" "b.txt")))))
+      (unwind-protect
+           (git-session dir "a.txt"
+                        (list (list :until (lambda () (search "b.txt" (tuatara.buffer:buffer-string
+                                                                       (git-status-here)))))))
+        (sb-int:unencapsulate 'tuatara.git::git-read-state 'change-meanwhile))
+      (true (search "b.txt" (tuatara.buffer:buffer-string (git-status-here)))))))
+
+(define-test (git commit-keeps-lines-of-its-message)
+  ;; a line of the message beginning with # is kept, what the buffer says of the commit below it left out
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (put-file (merge-pathnames "a.txt" dir) (format nil "one~%two~%"))
+    (git-output dir "add" "a.txt")
+    (git-session dir "a.txt"
+                 (list "c c" (list :until (lambda () (tuatara.git::git-buffer-of (tuatara.git:repository-top
+                                                                                   (namestring dir))
+                                                                                  'tuatara.defaults::git-commit-mode)))
+                       "S e c o n d RET RET # 1 2 3 SPC f i x e d C-c C-c"
+                       (list :until (lambda () (equal "Second" (first (git-log-subjects dir)))))))
+    (is equal (format nil "Second~%~%#123 fixed")
+        (string-right-trim '(#\Newline) (git-output dir "log" "-1" "--format=%B")))))
+
+(define-test (git merge-concluded-with-nothing-staged)
+  ;; a merge put right by keeping this side of every file has nothing staged, and c c concludes it
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (git-output dir "checkout" "-q" "-b" "side")
+    (git-commit-file dir "a.txt" (format nil "side~%") "Side")
+    (git-output dir "checkout" "-q" "main")
+    (git-commit-file dir "a.txt" (format nil "main~%") "Main")
+    (git-output dir "merge" "side")
+    (git-output dir "checkout" "--ours" "a.txt")
+    (git-output dir "add" "a.txt")
+    (git-session dir "a.txt"
+                 (list "c c" (list :until (lambda () (tuatara.git::git-buffer-of (tuatara.git:repository-top
+                                                                                   (namestring dir))
+                                                                                  'tuatara.defaults::git-commit-mode)))
+                       "C-c C-c" (list :until (lambda () (search "side" (first (git-log-subjects dir)))))))
+    (is = 3 (length (tuatara.text:split-words (git-output dir "log" "-1" "--format=%H %P") '(#\Space #\Newline))))))
+
+(define-test (git rebase-stopped-keeps-new-subjects)
+  ;; a rebase as a list says that stops at a commit to edit before a reworded one keeps the new subject until it
+  ;; is gone on with
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (git-commit-file dir "a.txt" (format nil "one~%A~%") "Add A")
+    (git-commit-file dir "b.txt" "b" "Add B")
+    (git-commit-file dir "c.txt" "c" "Add C")
+    (flet ((todo () (git-buffer-named "*git rebase:"))
+           (set-word (subject word)
+             (let* ((buffer (git-buffer-named "*git rebase:"))
+                    (text (tuatara.buffer:buffer-string buffer))
+                    (at (search subject text))
+                    (start (1+ (or (position #\Newline text :end at :from-end t) -1)))
+                    (end (position #\Space text :start start)))
+               (tuatara.buffer:buffer-replace buffer start end word))))
+      (git-session dir "a.txt"
+                   (list "~ R i" (list :until (asking "Rebase the commits after")) "F i r s t RET"
+                         (list :until #'todo)
+                         (lambda () (set-word "Add B" "edit") (set-word "Add C" "reword"))
+                         "C-c C-c" (list :until (asking "New subject of")) "C-a C-k C SPC a d d e d RET"
+                         (list :until (asking-said "Stopped at a commit to edit")))
+                   :width 120 :height 30)
+      (uiop:run-program (list "env" "GIT_EDITOR=true" "git" "-C" (namestring dir) "rebase" "--continue")
+                        :ignore-error-status t)
+      (is equal '("C added" "Add B" "Add A" "First") (git-log-subjects dir)))))
+
+(define-test (git rewind-unread-history-goes)
+  ;; a file's history git could not read leaves no buffer saying it is being read
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "a.txt" dir) (format nil "one~%"))
+    (let ((made nil))
+      (auto-save-session
+       (list (lambda () (tuatara.git::git-rewind-file (namestring dir) "a.txt")
+               (setf made (git-buffer-named "*git rewind: a.txt*")))
+             (list :until (lambda () (and made (not (tuatara.buffer:live-buffer-p made)))))))
+      (true made)
+      (false (tuatara.buffer:live-buffer-p made)))))
+
+(define-test (git delete-refused-says-why)
+  ;; a branch git will not delete for another reason than its commits says git's own reason
+  (with-test-directory (dir)
+    (let ((repository (merge-pathnames "repo/" dir)))
+      (ensure-directories-exist repository)
+      (scratch-repository repository)
+      (git-output repository "worktree" "add" "-q" "-b" "side" "../tree")
+      (git-session repository "a.txt"
+                   (list "b d" (list :until (asking "Delete branch:")) "s i d e RET"
+                         (list :until (asking "Delete the branch side?")) "y e s RET"
+                         (list :until (asking-said "worktree"))))
+      (true (search "side" (git-output repository "branch" "--list" "side"))))))
+
+(define-test (git tag-opens-no-editor)
+  ;; a tag the settings sign wants a message: no editor is opened for it, the tag is not made and git says why
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (git-output dir "config" "tag.gpgSign" "true")
+    (let ((editor (namestring (merge-pathnames "editor" dir)))
+          (marker (merge-pathnames "editor-ran" dir)))
+      (put-file editor (format nil "#!/bin/sh~%touch '~a'~%echo message > \"$1\"~%" (namestring marker)))
+      (sb-posix:chmod editor #o700)
+      (with-environment-variable ("GIT_EDITOR" editor)
+        (git-session dir "a.txt"
+                     (list "t t" (list :until (asking "Tag name:")) "v 1 RET" (list :until (asking "Tag v1 at"))
+                           "RET" (list :until (asking-said "git tag")))))
+      (false (probe-file marker))
+      (is equal "" (git-output dir "tag" "--list")))))
+
+(define-test (git blame-dates-in-the-authors-zone)
+  ;; a line's date is the author's day, as git log writes it, whatever zone the editor runs in
+  (let ((hash (make-string 40 :initial-element #\a)))
+    (is equal (list (list "aaaaaaaa" "Ann" "2026-11-28" "line"))
+        (tuatara.git::parse-git-blame
+         (format nil "~a 1 1 1~%author Ann~%author-time 1795928400~%author-tz -0800~%filename a.txt~%~cline~%"
+                 hash #\Tab)))))
+
+(define-test (git lazy-fetch-asked-for)
+  ;; git is told not to fetch what a partial clone lacks, but where the caller lets it, as a package's own
+  ;; scratch repository does
+  (let ((tuatara.git::*git-versions* (git-versions-of '(2 43 0))))
+    (true (member "--no-lazy-fetch" (tuatara.git::git-safety (list "log")) :test #'string=))
+    (false (member "--no-lazy-fetch" (tuatara.git::git-safety (list "log") :lazy-fetch t) :test #'string=))))

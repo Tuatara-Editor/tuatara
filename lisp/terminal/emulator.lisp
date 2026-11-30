@@ -472,14 +472,10 @@ drawn. Returns the EMULATOR; an error when the library cannot be loaded."
              (setf (emulator-process emulator) process
                    (emulator-fd emulator) (sb-sys:fd-stream-fd (sb-ext:process-pty process)))
              (set-window-size (emulator-fd emulator) columns rows cell-width cell-height))
-           (setf (emulator-reader emulator)
-                 (tuatara.runtime:make-guarded-thread (lambda () (read-program-output emulator))
-                                                      :name "tuatara terminal reader"
-                                                      :niceness 0)
-                 (emulator-writer emulator)
-                 (tuatara.runtime:make-guarded-thread (lambda () (write-program-input emulator))
-                                                      :name "tuatara terminal writer"
-                                                      :niceness 0))
+           (setf (emulator-reader emulator) (start-emulator-thread emulator "tuatara terminal reader"
+                                                                   #'read-program-output)
+                 (emulator-writer emulator) (start-emulator-thread emulator "tuatara terminal writer"
+                                                                   #'write-program-input))
            (setf started t)
            emulator)
       (unless started
@@ -523,22 +519,35 @@ next read to go on after it."
           (setf (sb-sys:sap-ref-8 buffer i) (sb-sys:sap-ref-8 buffer (+ (- count kept) i))))
         kept))))
 
-(defun read-program-output (emulator)
-  "What EMULATOR's reader thread does: read the program's output a block at a
+(defun start-emulator-thread (emulator name work)
+  "Start a thread called NAME doing WORK, a function of EMULATOR and a file
+descriptor (FD) of its pseudo-terminal that is the thread's own, closed by
+the thread as it ends: the pseudo-terminal closed as the emulator stops
+\(STOP-EMULATOR) never leaves a thread still at work with a number another
+file may have taken."
+  (let ((fd (tuatara.runtime:duplicate-fd (emulator-fd emulator))) (started nil))
+    (unwind-protect
+         (prog1 (tuatara.runtime:make-guarded-thread
+                 (lambda () (unwind-protect (funcall work emulator fd) (tuatara.runtime:close-fd-quietly fd)))
+                 :name name :niceness 0)
+           (setf started t))
+      (unless started (tuatara.runtime:close-fd-quietly fd)))))
+
+(defun read-program-output (emulator fd)
+  "What EMULATOR's reader thread does, through FD, its pseudo-terminal: read the program's output a block at a
 time and give it to the library, stepping aside while the editor wants a
 frame, and keep what the program asks of keys, the mouse and pastes
-(SYNC-INPUT-STATE); wake the editor when something changed after quiet. Ends
+\(SYNC-INPUT-STATE); wake the editor when something changed after quiet. Ends
 when the program's side of the pseudo-terminal is gone, or once the emulator
 is stopped (STOP-EMULATOR) and the read under way returns: a program outside
 the terminal's group that keeps it open (one run in a session of its own)
 keeps the reader waiting until it writes or ends."
-  (let ((fd (emulator-fd emulator)) (held 0))
+  (let ((held 0))
     (unwind-protect
          (tuatara.io:with-foreign-memory (buffer (+ *terminal-read-size* (length *leaving-the-other-screen*)))
            (loop for octet across *leaving-the-other-screen* for at from *terminal-read-size*
                  do (setf (sb-sys:sap-ref-8 buffer at) octet))
            (loop
-             ;; ended by STOP-EMULATOR: its descriptor is about to be closed, and its number may be another's
              (when (emulator-closed emulator) (return))
              (let ((got (loop (multiple-value-bind (got errno) (sb-unix:unix-read fd (sb-sys:sap+ buffer held)
                                                                                   (- *terminal-read-size* held))
@@ -564,20 +573,19 @@ keeps the reader waiting until it writes or ends."
       (when (emulator-wake emulator)
         (ignoring-errors-reported ("waking the editor") (funcall (emulator-wake emulator)))))))
 
-(defun write-program-input (emulator)
+(defun write-program-input (emulator fd)
   "What EMULATOR's writer thread does: write what is sent to its outbox to the
-program, all of it, until :STOP comes or the program's side is gone; the
-library's answers, sent as (:REPLY . OCTETS), counted off its REPLIES as
-they are written."
-  (let ((fd (emulator-fd emulator)))
-    (loop
-      (let* ((message (sb-concurrency:receive-message (emulator-outbox emulator)))
-             (octets (if (consp message) (cdr message) message)))
-        (when (eq message :stop) (return))
-        (handler-case (tuatara.io:write-octets fd octets :path "a terminal")
-          (tuatara.io:file-system-error () (return)))
-        (when (consp message)
-          (sb-ext:atomic-decf (emulator-replies emulator) (length octets)))))))
+program through FD, its pseudo-terminal, all of it, until :STOP comes or the
+program's side is gone; the library's answers, sent as (:REPLY . OCTETS),
+counted off its REPLIES as they are written."
+  (loop
+    (let* ((message (sb-concurrency:receive-message (emulator-outbox emulator)))
+           (octets (if (consp message) (cdr message) message)))
+      (when (eq message :stop) (return))
+      (handler-case (tuatara.io:write-octets fd octets :path "a terminal")
+        (tuatara.io:file-system-error () (return)))
+      (when (consp message)
+        (sb-ext:atomic-decf (emulator-replies emulator) (length octets))))))
 
 (defun emulator-input (emulator octets)
   "Send OCTETS (or a string, as UTF-8) to EMULATOR's program, as typed; the

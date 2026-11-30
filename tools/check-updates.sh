@@ -92,8 +92,8 @@ newest_tag() {
 newest_date_tag() {
   sed -n 's|^[0-9a-f]*\trefs/tags/\([0-9]\{8\}\)$|\1|p' | sort | tail -1
 }
-# git, over https alone and never asking for a password, giving up after a minute
-https_git() { GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https timeout 60 git "$@"; }
+# git as fetch.sh runs it, giving up after a minute
+export HTTPS_GIT_SECONDS=60
 # one line NAME<TAB>PINNED<TAB>NEWEST for repository $2 pinned at commit $3, or
 # nothing when the pin is its newest commit; $4, when given, is the prefix of
 # the tags that count (vt-)
@@ -107,16 +107,19 @@ check_repository() {
   [ "$head" = "$commit" ] && return
   tag="$(newest_tag "${4:-}" <<<"$refs")"
   # the pin by its tag where one names it
-  pinned="$(awk -v c="$commit" '$1 == c && $2 ~ /^refs\/tags\// { sub(/^refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2; exit }' <<<"$refs")"
+  pinned="$(awk -v c="$commit" '$1 == c && $2 ~ /^refs\/tags\// {
+    sub(/^refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2; exit }' <<<"$refs")"
   printf '%s\t%s\t%s\n' "$name" "${pinned:-${commit:0:12}}" "${head:0:12}${tag:+ (newest tag $tag)}"
 }
 export -f https_git check_repository newest_tag
 
-# the grammars and tree-sitter, eight at a time; one line per repository and commit
+# the grammars and tree-sitter, eight at a time; one line per repository and commit, several
+# grammars of one repository (typescript and tsx) one line
 grep -v '^#' "$root/syntax/grammars.tsv" |
-  awk -F'\t' 'NF >= 4 && $1 != "tree-sitter-cli" && $3 ~ /^[0-9a-f]{40}$/ && !seen[$2 "\t" $3]++ { print $1 "\t" $2 "\t" $3 }' |
-  xargs -P 8 -d '\n' -n 1 bash -c 'IFS=$'"'"'\t'"'"' read -r n r c <<<"$1"; check_repository "$n" "$r" "$c"' _ |
-  sort > "$work/grammars"
+  awk -F'\t' 'NF >= 4 && $1 != "tree-sitter-cli" && $3 ~ /^[0-9a-f]{40}$/ && !seen[$2 "\t" $3]++ {
+    print $1 "\t" $2 "\t" $3 }' > "$work/grammar-pins"
+xargs -P 8 -d '\n' -n 1 bash -c 'IFS=$'"'"'\t'"'"' read -r n r c <<<"$1"; check_repository "$n" "$r" "$c"' _ \
+  < "$work/grammar-pins" | sort > "$work/grammars"
 
 # the tree-sitter program: its release, from the address it is fetched from
 cli_url="$(awk -F'\t' '$1 == "tree-sitter-cli" { print $2 }' "$root/syntax/grammars.tsv")"
@@ -132,7 +135,8 @@ zig_newest="$(https_git ls-remote --tags https://codeberg.org/ziglang/zig 2>/dev
 # whether commit or tag $2 of GitHub repository $1 holds commit or tag $3:
 # true when it does, 1 when it does not, 2 when GitHub did not say
 github_holds() {
-  case "$(github_api "repos/$1/compare/$3...$2" | jq -r 'if type == "object" then .status else empty end' 2>/dev/null)" in
+  case "$(github_api "repos/$1/compare/$3...$2" |
+    jq -r 'if type == "object" then .status else empty end' 2>/dev/null)" in
     ahead | identical) return 0 ;;
     behind | diverged) return 1 ;;
     *) return 2 ;;
@@ -211,8 +215,9 @@ appimagetool_newest="$(https_git ls-remote --tags https://github.com/AppImage/ap
 runtime_pinned="$(appimage_field runtime_url | sed -n 's|.*/releases/download/\([^/]*\)/.*|\1|p')"
 runtime_newest="$(https_git ls-remote --tags https://github.com/AppImage/type2-runtime \
   2>/dev/null | newest_date_tag || true)"
-excludelist_commit="$(appimage_field excludelist_url | sed -n 's|.*/pkg2appimage/\([0-9a-f]\{40\}\)/.*|\1|p')"
-check_repository "AppImage exclude list" https://github.com/AppImageCommunity/pkg2appimage "$excludelist_commit" > "$work/excludelist"
+excludelist_commit="$(appimage_field excludelist_commit)"
+check_repository "AppImage exclude list" https://github.com/AppImageCommunity/pkg2appimage \
+  "$excludelist_commit" > "$work/excludelist"
 # the images packages are made in, each a line as version_line writes
 . "$root/tools/containers.sh"
 for image in "$ubuntu_image" "$fedora_image" "$arch_image"; do
@@ -233,7 +238,9 @@ done > "$work/images"
 version_line() {
   if [ -z "$3" ]; then printf '%s\t%s\t%s\n' "$1" "${2:-?}" "(not reachable)"
   elif [ "${2#v}" != "${3#v}" ] &&
-    [ "$(printf '%s\n%s\n' "${2#v}" "${3#v}" | sort -V | tail -1)" = "${3#v}" ]; then printf '%s\t%s\t%s\n' "$1" "${2:-?}" "$3"; fi
+    [ "$(printf '%s\n%s\n' "${2#v}" "${3#v}" | sort -V | tail -1)" = "${3#v}" ]; then
+    printf '%s\t%s\t%s\n' "$1" "${2:-?}" "$3"
+  fi
 }
 # the GitHub Actions the workflows use, a line as version_line writes for
 # each pinned to a tag that has moved or has a newer release, or to a commit
@@ -244,10 +251,12 @@ grep -rhoE 'uses: +[^ ]+@[0-9a-f]{40} +# .*' "$root/.github/workflows" | sed 's/
     repository="https://github.com/$(cut -d/ -f1,2 <<<"$slug")"
     if [[ "$comment" =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
       refs="$(https_git ls-remote --tags "$repository" 2>/dev/null || true)"
-      at="$(awk -v t="refs/tags/$comment" '$2 == t "^{}" { print $1; found = 1 } $2 == t && !found { plain = $1 } END { if (!found) print plain }' <<<"$refs")"
+      at="$(awk -v t="refs/tags/$comment" '$2 == t "^{}" { print $1; found = 1 }
+        $2 == t && !found { plain = $1 } END { if (!found) print plain }' <<<"$refs")"
       if [ -z "$refs" ]; then printf '%s\t%s\t%s\n' "action $slug" "$comment" "(not reachable)"
       elif [ -z "$at" ]; then printf '%s\t%s\t%s\n' "action $slug" "$comment (${commit:0:12})" "tag gone"
-      elif [ "$at" != "$commit" ]; then printf '%s\t%s\t%s\n' "action $slug" "$comment (${commit:0:12})" "tag now at ${at:0:12}"
+      elif [ "$at" != "$commit" ]; then
+        printf '%s\t%s\t%s\n' "action $slug" "$comment (${commit:0:12})" "tag now at ${at:0:12}"
       fi
       newest="$(newest_tag <<<"$refs")"
       [ -z "$newest" ] || version_line "action $slug" "$comment" "$newest"
@@ -294,7 +303,7 @@ grammars_newer="$(wc -l < "$work/grammars")"
     echo "All are the newest."
   fi
   echo
-  echo "* Grammars ($grammars_newer of $(grep -v '^#' "$root/syntax/grammars.tsv" | awk -F'\t' '$3 ~ /^[0-9a-f]{40}$/' | wc -l) with newer commits)"
+  echo "* Grammars ($grammars_newer of $(wc -l < "$work/grammar-pins") repositories with newer commits)"
   if [ -s "$work/grammars" ]; then
     echo "| name | pinned | newest |"; echo "|-"; table "$work/grammars"
   fi

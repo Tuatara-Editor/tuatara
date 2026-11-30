@@ -45,6 +45,12 @@ to expand (%u, ~), a separator (:), a space or an option."
 (defparameter *ssh-program* "ssh"
   "The ssh program run to reach another machine, as TUATARA.IO:SYSTEM-PROGRAM finds it.")
 
+(defun system-ssh ()
+  "The full path of the ssh run to reach another machine (*SSH-PROGRAM*), found
+only in the system's own directories of programs (TUATARA.IO:SYSTEM-PROGRAM);
+NIL when there is none."
+  (tuatara.io:system-program *ssh-program*))
+
 (defparameter *ssh-options*
   '("StrictHostKeyChecking=yes" "ForwardAgent=no" "ForwardX11=no" "GSSAPIDelegateCredentials=no"
     "ClearAllForwardings=yes" "PermitLocalCommand=no" "RemoteCommand=none" "RequestTTY=no"
@@ -142,7 +148,7 @@ not for the editor's own thread."
   (let ((kept (gethash host **ssh-machines**)) (now (get-internal-real-time)))
     (if (and kept (< (- now (cdr kept)) (* *ssh-machine-seconds* internal-time-units-per-second)))
         (car kept)
-        (let* ((program (and (not (host-refusal host)) (tuatara.io:system-program *ssh-program*)))
+        (let* ((program (and (not (host-refusal host)) (system-ssh)))
                (settings (and program (ssh-settings program host)))
                (name (cdr (assoc "hostname" settings :test #'string=)))
                (machine (if name
@@ -338,8 +344,9 @@ thing then turned on there by itself."
 (defun change-servers (noun change &key ask)
   "Change the servers marked in the list of trusted servers, or the one on
 the line: CHANGE, a function of the entry, gives the changed one, and ASK,
-when given, a function of a host and its entry, giving the question asked before the
-change and, as a second value, its details, or NIL for none; NOUN says what changed, for the message."
+when given, a function of a host and its entry, giving the question asked
+before the change and, as a second value, its details, or NIL for none; NOUN
+says what changed, for the message."
   (act-on-list (current-buffer)
                (lambda (list hosts)
                  (unwind-protect
@@ -372,8 +379,10 @@ saying in its details what the server is then given."
   "Forward your ssh agent to the server on the line, or those marked, or no
 longer: on, the programs there can sign with your keys while a client
 shows its daemon, each use asked about here, and only for the machines
-named by \\<servers-mode>\\[server-agent-destinations] where OpenSSH can limit them. Asked before it is turned on."
-  (toggle-server :agent "ssh agent" "Forward your ssh agent to ~a? " "~a may then use your ssh keys, each use confirmed here"))
+named by \\<servers-mode>\\[server-agent-destinations] where OpenSSH can
+limit them. Asked before it is turned on."
+  (toggle-server :agent "ssh agent" "Forward your ssh agent to ~a? "
+                 "~a may then use your ssh keys, each use confirmed here"))
 
 (define-command server-toggle-gpg ()
   "Forward gpg-agent to the server on the line, or those marked, or no
@@ -382,15 +391,17 @@ and cannot export or change them. The passphrase is asked here; while
 gpg-agent here keeps it (up to its max-cache-ttl, as much as 8 hours), the
 server can sign and decrypt with that key again without asking you. Asked
 before it is turned on."
-  (toggle-server :gpg "gpg-agent" "Forward gpg-agent to ~a? " "~a may then sign and decrypt with your GnuPG keys, without asking you again while ~
-                                gpg-agent keeps the passphrase (up to its max-cache-ttl, as much as 8 hours)"))
+  (toggle-server :gpg "gpg-agent" "Forward gpg-agent to ~a? "
+                 "~a may then sign and decrypt with your GnuPG keys, without asking you again while gpg-agent ~
+                  keeps the passphrase (up to its max-cache-ttl, as much as 8 hours)"))
 
 (define-command server-toggle-clipboard ()
   "Share the clipboard with the server on the line, or those marked, or no
 longer: on, what is copied there reaches the clipboard here, as text with
 no control characters, and the daemon there may read what is copied here.
 Asked before it is turned on."
-  (toggle-server :clipboard "clipboard" "Share the clipboard with ~a? " "~a may then read your clipboard and copy into it"))
+  (toggle-server :clipboard "clipboard" "Share the clipboard with ~a? "
+                 "~a may then read your clipboard and copy into it"))
 
 (define-command server-toggle-files ()
   "Send the files dropped on a window showing the daemon of the server on
@@ -420,8 +431,9 @@ later here, which refuses a key's use for any other machine."
   (change-servers "machines for the agent's keys"
                   (lambda (entry)
                     (let* ((typed (read-string "Keys used for: "
-                                               :details (format nil "Machines the keys may be used for from ~a, commas ~
-                                                                     between (github.com, me@git.example); none for any."
+                                               :details (format nil "Machines the keys may be used for from ~a, ~
+                                                                     commas between (github.com, me@git.example); ~
+                                                                     none for any."
                                                                 (server-field entry :host))
                                                :initial (format nil "~{~a~^, ~}" (server-field entry :destinations))))
                            (hosts (and (string-not-equal (string-trim " " typed) "none")
@@ -486,7 +498,7 @@ nothing asked (BatchMode), nothing forwarded and no shared connection, SECONDS
 at most: as RUN-BOUNDED, its exit code, what it wrote and what it said, the
 first *PROGRAM-SAID-LIMIT* octets of each, never to be shown raw. Refused
 when ssh is not in the system's directories of programs."
-  (let ((program (or (tuatara.io:system-program *ssh-program*)
+  (let ((program (or (system-ssh)
                      (refuse "ssh is not installed in the system's directories of programs"))))
     (run-bounded program (append '("-T" "-o" "BatchMode=yes" "-o" "ControlMaster=no" "-o" "ControlPath=none")
                                  (ssh-option-arguments) (list "--" host) arguments)

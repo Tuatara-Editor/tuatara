@@ -1,4 +1,4 @@
-.\" tuatara(1): the parts between @ signs are made by frontends/tui/man-pages.lisp.
+.\" tuatara(1): the parts between @ signs are made by src/program/man-pages.lisp.
 .TH TUATARA 1 "" "Tuatara @VERSION@" "User Commands"
 .ad l
 .SH NAME
@@ -33,11 +33,13 @@ you log in, with the entry
 .B \-\-generate\-autostart
 writes.
 .B M\-x daemon\-quit
-or
-.B tuatara \-\-stop
-stops it, asking about the changes not saved; sent SIGTERM, as at logout, it
-asks nothing, keeps the changes it may as auto-saved copies (never an
-encrypted file's text, nor a file opened safely), and ends.
+in a client stops it, asking about the changes not saved;
+.BR "tuatara \-\-stop" ,
+or SIGTERM as at logout, asks nothing, keeps the changes it may as auto-saved
+copies (never an encrypted file's text, nor a file opened safely), and ends;
+.B \-\-stop
+leaves the daemon running, and names the buffers, when a change can have no
+copy.
 .B tuatara \-\-daemons
 lists the daemons running, each with its clients and the buffers holding
 changes not saved.

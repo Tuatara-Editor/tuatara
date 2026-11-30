@@ -462,15 +462,16 @@ line that ends it, or at the end."
 (defun arrange-records (octets records order extra)
   "Fresh octets holding OCTETS with its RECORDS, (START END) in order, put in
 ORDER, the text between them staying where it was; EXTRA, when not NIL, is
-added to a record that ends the text without a line end, so that records moved
-do not run together."
+added to a moved record that ends without a line end (a newline, or a
+carriage return alone), so that records moved do not run together."
   (let ((pieces '()) (at 0) (records (coerce records 'simple-vector)))
     (dotimes (slot (length records))
       (destructuring-bind (s e) (aref records slot)
         (push (subseq octets at s) pieces)
         (destructuring-bind (rs re) (aref records (aref order slot))
           (push (subseq octets rs re) pieces)
-          (when (and extra (plusp (- re rs)) (/= (aref octets (1- re)) 10) (/= (aref order slot) slot))
+          (when (and extra (plusp (- re rs)) (/= (aref order slot) slot)
+                     (not (tuatara.text:octets-line-end-p octets (1- re) (length octets))))
             (push extra pieces)))
         (setf at e)))
     (push (subseq octets at) pieces)
@@ -648,18 +649,19 @@ DIRECTORY and return the RUN; NIL when JOB was stopped first."
                 (make-sort-run fd (tuatara.io:writer-length writer) (length starts) line-ends)))))))))
 
 (define-record (sort-cursor (:constructor make-sort-cursor (run index sap end)) (:copier nil))
-  "Where the merge is in a run: the RUN's INDEX among the runs, its memory SAP
-and END, the record at POS, and that record's header decoded."
+  "Where the merge is in a run: the RUN's INDEX among the runs, the memory
+address SAP it is mapped at and its END, the record at POS, and that record's
+header decoded; END, POS, KEY-START, KEY-END and TEXT are offsets from SAP."
   (run nil :documentation "The run CURSOR is in.")
   (index 0 :type fixnum :documentation "The index of the run of CURSOR among the runs.")
   (sap (sb-sys:int-sap 0) :type sb-sys:system-area-pointer
        :documentation "The memory address of the start of the run of CURSOR.")
-  (end 0 :type fixnum :documentation "The memory address of the end of the run of CURSOR.")
-  (pos 0 :type fixnum :documentation "The memory address of the record CURSOR is at.")
+  (end 0 :type fixnum :documentation "The offset from SAP of the end of the run of CURSOR.")
+  (pos 0 :type fixnum :documentation "The offset from SAP of the record CURSOR is at.")
   (line 0 :type fixnum :documentation "The index in its piece of the line of the record CURSOR is at.")
-  (key-start 0 :type fixnum :documentation "The memory address where the key of the record CURSOR is at starts.")
-  (key-end 0 :type fixnum :documentation "The memory address where the key of the record CURSOR is at ends.")
-  (text 0 :type fixnum :documentation "The memory address of the text of the record CURSOR is at.")
+  (key-start 0 :type fixnum :documentation "The offset from SAP where the key of the record CURSOR is at starts.")
+  (key-end 0 :type fixnum :documentation "The offset from SAP where the key of the record CURSOR is at ends.")
+  (text 0 :type fixnum :documentation "The offset from SAP of the text of the record CURSOR is at.")
   (length 0 :type fixnum :documentation "The length in octets of the text of the record CURSOR is at.")
   (number 0d0 :type double-float :documentation "The number of the record CURSOR is at, as a double float."))
 
@@ -1028,7 +1030,7 @@ START and END followed meanwhile."
                   ;; a result made in memory is compared with the text here, not on the editor's thread
                   (when (vectorp result)
                     (let ((before (tuatara.text:rope-octets rope :start base-start :end base-end)))
-                      (setf (sort-job-same job) (and (= (length before) (length result)) (not (mismatch before result)))
+                      (setf (sort-job-same job) (equalp before result)
                             result (tuatara.text:make-rope result))))
                   (if (or (null result) (car (sort-job-cancel job)))
                       (setf (sort-job-status job) :stopped)
@@ -1176,8 +1178,6 @@ record whole, though it holds line breaks (RECORD-ENDS). Worked in memory
          (ends (record-ends buffer))
          (crlf (buffer-crlf-p buffer))
          (fields (mode-record-fields (buffer-major-mode buffer) buffer))
-         (field (and fields (read-record-field buffer fields "Sort by the column: ")))
-         (each (and fields (record-fields-each fields)))
          (reverse descending) (fold *sort-ignores-case*)
          (newline (tuatara.text:string-octets (tuatara.buffer:buffer-newline buffer)))
          (memo (make-record-memo))
@@ -1188,14 +1188,16 @@ record whole, though it holds line breaks (RECORD-ENDS). Worked in memory
                                                      (1+ (tuatara.text:rope-line-end rope start))) ends)))
          (high (max low (nth-value 2 (line-record memo rope (tuatara.text:rope-line-start rope (max start (1- end)))
                                                   end ends)))))
-    (if (>= low high)
-        (say-not-run (sort-command-name command) "No records to sort but the header")
-        (sort-in-memory-only buffer low high command "Sorting"
-                             (lambda (octets)
-                               (multiple-value-bind (records order)
-                                   (record-field-order octets ends crlf each field numeric reverse fold)
-                                 (values (arrange-records octets records order newline)
-                                         (format nil "Sorted ~:d record~:p" (length records)))))))))
+    (cond ((>= low high) (say-not-run (sort-command-name command) "No records to sort but the header"))
+          ((sort-too-large-p buffer low high command))
+          (t (let ((field (and fields (read-record-field buffer fields "Sort by the column: ")))
+                   (each (and fields (record-fields-each fields))))
+               (sort-in-memory-only buffer low high command "Sorting"
+                                    (lambda (octets)
+                                      (multiple-value-bind (records order)
+                                          (record-field-order octets ends crlf each field numeric reverse fold)
+                                        (values (arrange-records octets records order newline)
+                                                (format nil "Sorted ~:d record~:p" (length records)))))))))))
 
 (define-command sort-fields ()
   "Sort the lines the selection touches by one field of each, as text: fields
@@ -1215,10 +1217,10 @@ sorts as empty. Without a selection, does nothing and says so."
 (define-command sort-numeric-fields ()
   "Sort the lines the selection touches by the number at the start of one
 field of each (the prefix argument's, as for sort-fields): 0x and hexadecimal
-digits, or a decimal number, with a fraction and exponent too; a field
-without a number counts as 0. A leading zero does not make a number octal. In a file of records, the column is asked for
-and the records sorted whole, as sort-fields sorts them. Without a
-selection, does nothing and says so."
+digits, or a decimal number, with a fraction and exponent too; a field without
+a number counts as 0. A leading zero does not make a number octal. In a file
+of records, the column is asked for and the records sorted whole, as
+sort-fields sorts them. Without a selection, does nothing and says so."
   (let ((field (field-argument)))
     (with-selected-lines (b start end 'sort-numeric-fields)
       (if (records-file-p b)
@@ -1238,21 +1240,30 @@ columns. Without a selection, does nothing and says so."
         (sort-lines-by b start end (list :columns (min c1 c2) (max c1 c2) (buffer-tab-width b))
                        (sort-descending-p) "Sorting" "Sorted")))))
 
-(defun sort-in-memory-only (buffer start end command words work)
-  "Run WORK, a function of the region's octets giving the octets that replace
-it and a message, as a sort job of BUFFER from START below END, when the region
-is small enough to handle in memory (LINES-IN-MEMORY-P); else say that COMMAND
-is not done on so much yet."
-  (if (not (lines-in-memory-p (tuatara.buffer:buffer-text buffer) start end))
-      (message "~(~a~) works in memory, up to ~:d MB and ~:d lines; the selection is ~:d MB of ~:d lines"
+(defun sort-too-large-p (buffer start end command)
+  "True, having said that COMMAND works in memory only, when the text of
+BUFFER from START below END is too large to sort there (LINES-IN-MEMORY-P):
+for a command to say so before it asks anything. The selection's lines are
+said only when they are counted already."
+  (let ((rope (tuatara.buffer:buffer-text buffer)))
+    (unless (lines-in-memory-p rope start end)
+      (message "~(~a~) works in memory, up to ~:d MB and ~:d lines; the selection is ~:d MB~@[ of ~:d lines~]"
                (sort-command-name command)
                (floor *sort-in-memory-limit* (* 1024 1024)) (piece-lines)
                (floor (- end start) (* 1024 1024))
-               (tuatara.text:rope-count-newlines (tuatara.buffer:buffer-text buffer) start end))
-      (start-sort buffer start end words
-                  (lambda (job rope start end)
-                    (declare (ignore job))
-                    (funcall work (tuatara.text:rope-octets rope :start start :end end))))))
+               (and (tuatara.text:rope-indexed-p rope) (tuatara.text:rope-count-newlines rope start end)))
+      t)))
+
+(defun sort-in-memory-only (buffer start end command words work)
+  "Run WORK, a function of the region's octets giving the octets that replace
+it and a message, as a sort job of BUFFER from START below END, when the region
+is small enough to handle in memory; else say that COMMAND is not done on so
+much yet (SORT-TOO-LARGE-P)."
+  (unless (sort-too-large-p buffer start end command)
+    (start-sort buffer start end words
+                (lambda (job rope start end)
+                  (declare (ignore job))
+                  (funcall work (tuatara.text:rope-octets rope :start start :end end))))))
 
 (define-command sort-paragraphs ()
   "Sort the paragraphs the selection touches by their text: paragraphs are
@@ -1291,7 +1302,7 @@ where it was. Without a selection, does nothing and says so."
   (let ((b (current-buffer)) (reverse (sort-descending-p)) (fold *sort-ignores-case*))
     (multiple-value-bind (start end)
         (selected-region-or-say b (sort-command-name 'sort-regexp-fields) :change t)
-      (when start
+      (when (and start (not (sort-too-large-p b start end 'sort-regexp-fields)))
         (let* ((record (multiple-value-call #'pattern-regex (read-pattern "sort the records")))
                (key (multiple-value-bind (text regex) (read-pattern "sort them by the key" :initial "\\&")
                       ;; \& and \1 to \9 name the record or its group, whichever the kind

@@ -129,26 +129,24 @@ or in the background on all but two cores when the lines hold more than
   (check-writable buffer)
   (let* ((top (tuatara.buffer:buffer-line-start buffer (max start (tuatara.buffer:buffer-start buffer))))
          (bottom (tuatara.buffer:buffer-line-start buffer (min last (tuatara.buffer:buffer-end buffer))))
-         (end (min (tuatara.buffer:next-line-start buffer bottom) (tuatara.buffer:buffer-end buffer)))
          (prefixes (if (lisp-prefix-char-p buffer #\') "'`,#" "")))
     (flet ((first-text-end (from)
              (loop with p = (tuatara.buffer:buffer-line-end buffer from)
                    while (and (> p from) (member (tuatara.buffer:buffer-char-at buffer (1- p)) '(#\Space #\Tab)))
                    do (decf p)
                    finally (return p))))
-      (cond ((>= top bottom) nil)
-            ((large-for-here-p top end)
-             (start-line-job buffer top (tuatara.buffer:buffer-line-end buffer bottom)
-                             (lambda (rope from to) (joining-line from (tuatara.text:rope-line-start rope to) prefixes))
-                             :doing "Joining" :what "Joining the lines" :report (join-report)
-                             :verb "join the lines" :leaves "the lines are as they were"
-                             :goal (lambda (from)
-                                     (let ((goal (first-text-end from)))
-                                       (lambda (b) (declare (ignore b)) goal)))
-                             :announce "Joining the lines"))
-            (t (let ((goal (first-text-end top)))
-                 (rewrite-lines-here buffer top end (joining-line top bottom prefixes))
-                 (goto goal)))))))
+      (when (< top bottom)
+        (let ((goal (first-text-end top)))
+          (when (eq :done (change-lines-fitting
+                           buffer top (tuatara.buffer:buffer-line-end buffer bottom)
+                           (lambda (rope from to) (joining-line from (tuatara.text:rope-line-start rope to) prefixes))
+                           :doing "Joining" :what "Joining the lines" :report (join-report)
+                           :verb "join the lines" :leaves "the lines are as they were"
+                           :goal (lambda (from)
+                                   (let ((goal (first-text-end from)))
+                                     (lambda (b) (declare (ignore b)) goal)))
+                           :announce "Joining the lines"))
+            (goto goal)))))))
 
 (define-command join-line ()
   "Join this line to the one before it: the line end between them goes, and
@@ -188,18 +186,20 @@ many line ends. The new line is not indented."
 around it but one; on a blank line alone, that one; on a line with text, the
 blank lines after it."
   (let* ((b (current-buffer))
+         (low (tuatara.buffer:buffer-start b))
          (size (tuatara.buffer:buffer-end b))
-         (line (tuatara.buffer:buffer-line-start b (point)))
+         (line (tuatara.buffer:within-narrowing b (tuatara.buffer:buffer-line-start b (point))))
          (this-blank (blank-line-at-p b line))
          (next (next-line-start b line))
          (single (and this-blank
                       (not (and (< next size) (blank-line-at-p b next)))
-                      (or (zerop line)
-                          (not (blank-line-at-p b (tuatara.buffer:buffer-line-start b (1- line))))))))
+                      (or (<= line low)
+                          (not (blank-line-at-p b (tuatara.buffer:within-narrowing
+                                                   b (tuatara.buffer:buffer-line-start b (1- line)))))))))
     (flet ((text-at-or-before (p)
              ;; the start of the line after the last character before P that is no blank
              (let ((q (skip-blanks b p :backward t)))
-               (if (zerop q) 0 (next-line-start b (1- q)))))
+               (if (<= q low) low (min size (next-line-start b (1- q))))))
            (text-at-or-after (p)
              ;; the start of the line of the first character at or after P that is no blank
              (let ((q (skip-blanks b p)))
@@ -248,10 +248,10 @@ large buffer is done in the background, as \\[replace-regexp] does it."
             ;; keep the line end that ends the last line of text
             (let ((keep (next-line-start b q)))
               (when (and (< keep size) (< q size))
-                (setf blank-lines (count #\Newline (tuatara.buffer:buffer-string b :start keep :end size)))
+                (setf blank-lines (tuatara.text:rope-count-newlines (tuatara.buffer:buffer-text b) keep size))
                 (tuatara.buffer:buffer-delete b keep size)
                 (setf high (min high keep))))))
-        (let ((lines (let ((*last-search-pattern* *last-search-pattern*))
+        (let ((lines (let ((*last-search* *last-search*))
                        ;; the last search stays the one typed
                        (run-substitution b (make-search-line :pattern "[ \\t]+(\\r?)$" :replacement "\\1" :reach :line)
                                          t low (min high (tuatara.buffer:buffer-end b)) "trailing whitespace"
@@ -468,27 +468,12 @@ narrowed buffer, the lines of the part shown."
     (when (and (plusp n) (= p size) (= bol size)) (refuse "~a" (edge-words t narrowed)))
     (when (and (minusp n) (= p low) (= eol low)) (refuse "~a" (edge-words nil narrowed)))
     (let* ((other (cond ((zerop n) eol)
-                        ((minusp n)
-                         ;; the start of the line -N-1 back, then back over the line end before it
-                         (let ((q bol))
-                           (dotimes (i (- (1+ n)))
-                             (unless (<= q low)
-                               (setf q (tuatara.buffer:within-narrowing
-                                        b (tuatara.buffer:buffer-line-start b (1- q))))))
-                           (cond ((<= q low) low)
-                                 ((and (> q (1+ low)) (eql (tuatara.buffer:buffer-char-at b (- q 2)) #\Return)) (- q 2))
-                                 (t (1- q)))))
-                        (t (let ((q p)) (dotimes (i n q) (setf q (min size (next-line-start b q))))))))
-           (first-end (if (minusp n) eol bol))
-           (start (min p other first-end)) (end (max p other first-end))
-           (appending (kill-command-p (editor-last-command *editor*))))
-      (refuse-hidden-deletion b start end)
-      (if appending
-          (progn (when (< start p) (kill-text (region-text b start p) :append t :prepend t))
-                 (when (< p end) (kill-text (region-text b p end) :append t)))
-          (kill-text (region-text b start end) :append nil))
-      (tuatara.buffer:buffer-delete b start end)
-      (goto start))))
+                        ;; the start of the line -N-1 back, then back over the line end before it (KILL-SPAN takes
+                        ;; a carriage return with it)
+                        ((minusp n) (max low (1- (tuatara.buffer:buffer-forward-line b p (1+ n)))))
+                        (t (tuatara.buffer:buffer-forward-line b p n))))
+           (first-end (if (minusp n) eol bol)))
+      (goto (kill-span b (min p other first-end) (max p other first-end) :split-at p)))))
 
 (pushnew 'kill-whole-line *kill-commands*)
 
@@ -611,16 +596,16 @@ the lines search filters hide, not counted."
 (defun count-text (rope start end &key done cancel (parts (list (cons start end))) double-space)
   "Four values: the lines, sentences, words and characters of ROPE's octets
 from START below END: lines as count-lines (a last line without a line end
-counts), words as runs of letters and digits, a sentence ending where
-sentence motion ends it (SENTENCE-GAP: at . ? ! … and the closing marks after
-them followed by a blank or a line end, two blanks where sentences are two
-spaces apart, DOUBLE-SPACE), not at the full stop of an abbreviation
+counts), words as runs of letters and digits, a sentence ending where sentence
+motion ends it (SENTENCE-GAP: at . ? ! … and the closing marks after them
+followed by a blank or a line end, two blanks where sentences are two spaces
+apart, DOUBLE-SPACE), not at the full stop of an abbreviation
 \(ABBREVIATION-ENDING-P), at a blank line, or at the end; an octet that is no
-part of a character in UTF-8 counts as one character. PARTS,
-a list of (FROM . TO) in order, gives the stretches of it counted, one after
-another as one text: all of it unless given. DONE, a cons, has its car set to
-the octets counted as the count goes; CANCEL, a cons, stops it (NIL) when its
-car turns true."
+part of a character in UTF-8 counts as one character. PARTS, a list of (FROM .
+TO) in order, gives the stretches of it counted, one after another as one
+text: all of it unless given. DONE, a cons, has its car set to the octets
+counted as the count goes; CANCEL, a cons, stops it (NIL) when its car turns
+true."
   (let* ((lines 0) (sentences 0) (words 0) (chars 0)
          (in-word nil) (in-sentence nil) (last-octet nil)
          ;; after a sentence's end: :end (its closing marks may follow), :blank (one blank seen)

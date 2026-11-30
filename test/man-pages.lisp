@@ -12,7 +12,7 @@ and man shows them without a warning.")
   `(let ((,directory (ensure-directories-exist
                    (merge-pathnames (format nil "tuatara-man-pages-~d/" (sb-posix:getpid))
                                     (uiop:temporary-directory)))))
-     (unwind-protect (progn (tuatara.terminal:write-man-pages ,directory) ,@body)
+     (unwind-protect (progn (tuatara.program:write-man-pages ,directory) ,@body)
        (uiop:delete-directory-tree ,directory :validate t :if-does-not-exist :ignore))))
 
 (defun man-pages-text (directory name)
@@ -33,18 +33,18 @@ there is none."
   ;; each way of writing each option this build takes is on the page, and the synopsis shows each way of starting
   (with-man-pages (directory)
    (let ((page (man-pages-text directory "tuatara.1")))
-    (flet ((listed (flag text) (search (format nil "\\fB~a\\fR" (tuatara.terminal::roff-text flag)) text)))
-      (dolist (entry tuatara.terminal:*option-help*)
+    (flet ((listed (flag text) (search (format nil "\\fB~a\\fR" (tuatara.program::roff-text flag)) text)))
+      (dolist (entry tuatara.program:*option-help*)
         (dolist (flag (getf entry :flags))
           (true (listed (first flag) page) "~a is in tuatara(1)" (first flag)))))
-    (dolist (option tuatara.terminal:*options*)
-      (true (search (tuatara.terminal::roff-text option) page) "~a is in tuatara(1)" option))
-    (dolist (form tuatara.terminal:*usage-forms*)
-      (true (search (tuatara.terminal::roff-synopsis-form form) page) "~a is in the synopsis" form))
+    (dolist (option tuatara.program:*options*)
+      (true (search (tuatara.program::roff-text option) page) "~a is in tuatara(1)" option))
+    (dolist (form tuatara.program:*usage-forms*)
+      (true (search (tuatara.program::roff-synopsis-form form) page) "~a is in the synopsis" form))
     ;; --help and the page read the one table
-    (let ((usage (tuatara.terminal::usage-text)))
-      (dolist (entry tuatara.terminal:*option-help*)
-        (true (search (tuatara.terminal::option-label (getf entry :flags)) usage)))))))
+    (let ((usage (tuatara.program::usage-text)))
+      (dolist (entry tuatara.program:*option-help*)
+        (true (search (tuatara.program::option-label (getf entry :flags)) usage)))))))
 
 (define-test (man-pages environment-and-exits)
   (with-man-pages (directory)
@@ -59,10 +59,10 @@ there is none."
   ;; every setting the starter init file lists is on the page of the init file, with a sentence
   (with-man-pages (directory)
    (let ((page (man-pages-text directory "tuatara-init.5"))
-         (listed (apply #'append (mapcar #'rest (tuatara.terminal::starter-settings)))))
+         (listed (apply #'append (mapcar #'rest (tuatara.program::starter-settings)))))
     (true (> (length listed) 200))
     (dolist (symbol listed)
-      (let ((at (search (format nil ".B ~a~%" (tuatara.terminal::roff-text (string-downcase (symbol-name symbol))))
+      (let ((at (search (format nil ".B ~a~%" (tuatara.program::roff-text (string-downcase (symbol-name symbol))))
                         page)))
         (true at "~a is in tuatara-init(5)" symbol)
         (when at
@@ -77,13 +77,13 @@ there is none."
   ;; every file the pin lists is on the page of the init file, in the directory it is in, with what it is
   (with-man-pages (directory)
    (let ((page (man-pages-text directory "tuatara-init.5")))
-    (dolist (row (tuatara.terminal::kept-file-rows))
-      (multiple-value-bind (directory name) (tuatara.terminal::kept-file-place row)
-        (let ((place (format nil "~a~a" (cdr (assoc directory tuatara.terminal::*kept-file-directories*
+    (dolist (row (tuatara.program::kept-file-rows))
+      (multiple-value-bind (directory name) (tuatara.program::kept-file-place row)
+        (let ((place (format nil "~a~a" (cdr (assoc directory tuatara.program::*kept-file-directories*
                                                     :test #'string=))
-                             (tuatara.terminal::roff-text name))))
+                             (tuatara.program::roff-text name))))
           (true (search (format nil ".B ~a~%" place) page) "~a is in tuatara-init(5)" place)
-          (true (assoc name tuatara.terminal::*kept-file-descriptions* :test #'string=)
+          (true (assoc name tuatara.program::*kept-file-descriptions* :test #'string=)
                 "~a has a description" name))))
     ;; the markers of documentation strings are not left in what is quoted from them
     (false (search "\\e[" page))
@@ -110,35 +110,35 @@ there is none."
   (with-man-pages (directory)
    (let ((page (man-pages-flat (man-pages-text directory "tuatara.1")))
          (init (man-pages-flat (man-pages-text directory "tuatara-init.5"))))
-    (dolist (entry tuatara.terminal:*option-help*)
+    (dolist (entry tuatara.program:*option-help*)
       (let ((flag (first (first (getf entry :flags)))))
         (if (member flag *options-without-a-choice* :test #'string=)
             (false (getf entry :why) "~a has nothing to choose" flag)
             (true (getf entry :why) "~a says why to take it" flag))
         (when (getf entry :why)
           (let ((why (getf entry :why)))
-            (true (search (tuatara.terminal::roff-text (format nil "~{~a~^ ~}" (subseq why 0 (position "" why :test #'string=))))
+            (true (search (tuatara.program::roff-text (format nil "~{~a~^ ~}" (subseq why 0 (position "" why :test #'string=))))
                           page)
                   "~a is explained in tuatara(1)" flag)))))
-    (dolist (entry tuatara.terminal:*environment-help*)
-      (true (search (tuatara.terminal::roff-text (format nil "~{~a~^ ~}" (getf entry :text))) page)
+    (dolist (entry tuatara.program:*environment-help*)
+      (true (search (tuatara.program::roff-text (format nil "~{~a~^ ~}" (getf entry :text))) page)
             "~{~a~} is in tuatara(1)" (getf entry :names)))
     ;; the heap says what raising it overcomes, what lowering it is for, and how it fails
     (true (search "Raise it for work held in memory" page))
     (true (search "Lower it on a small or shared machine" page))
     (true (search "runs out" page))
     (dolist (symbol *settings-with-a-choice*)
-      (let ((first-paragraph (tuatara.terminal::documentation-paragraph (documentation symbol 'variable))))
-        (true (search (man-pages-flat (tuatara.terminal::roff-fill first-paragraph)) init)
+      (let ((first-paragraph (tuatara.program::documentation-paragraph (documentation symbol 'variable))))
+        (true (search (man-pages-flat (tuatara.program::roff-fill first-paragraph)) init)
               "~a is in tuatara-init(5) in full" symbol)
         (true (> (count #\. first-paragraph) 1) "~a says more than what it is" symbol))))))
 
 (define-test (man-pages roff-text)
-  (is string= "a\\e b\\-c" (tuatara.terminal::roff-text "a\\ b-c"))
-  (is string= (format nil "\\&.x~%\\&'y") (tuatara.terminal::roff-text (format nil ".x~%'y")))
-  (is string= "a..." (tuatara.terminal::roff-text (format nil "a~c" (code-char #x2026))))
+  (is string= "a\\e b\\-c" (tuatara.program::roff-text "a\\ b-c"))
+  (is string= (format nil "\\&.x~%\\&'y") (tuatara.program::roff-text (format nil ".x~%'y")))
+  (is string= "a..." (tuatara.program::roff-text (format nil "a~c" (code-char #x2026))))
   (true (every (lambda (char) (< (char-code char) 128))
-               (tuatara.terminal::roff-text (format nil "~c~c" (code-char #x2192) (code-char #x00e9))))))
+               (tuatara.program::roff-text (format nil "~c~c" (code-char #x2192) (code-char #x00e9))))))
 
 (define-test (man-pages shown-by-man)
   ;; groff has nothing to say about the pages, and man, as M-x man runs it, shows what they hold
@@ -174,14 +174,14 @@ completed: a list of strings."
 (define-test (man-pages bash-completion-has-every-option)
   ;; every option of the table is in the script, and the script is valid bash
   (with-test-directory (directory)
-    (let* ((script (tuatara.terminal:write-bash-completion directory))
+    (let* ((script (tuatara.program:write-bash-completion directory))
            (text (alexandria:read-file-into-string script :external-format :utf-8)))
-      (dolist (option tuatara.terminal:*options*)
+      (dolist (option tuatara.program:*options*)
         (true (search option text) "~a is in the completion" option))
-      (dolist (entry tuatara.terminal:*option-help*)
+      (dolist (entry tuatara.program:*option-help*)
         (dolist (flag (getf entry :flags))
           (unless (char= (char (first flag) 0) #\+)
-            (true (search (tuatara.terminal::bare-flag (first flag)) text) "~a is in the completion" (first flag)))))
+            (true (search (tuatara.program::bare-flag (first flag)) text) "~a is in the completion" (first flag)))))
       (is = 0 (nth-value 2 (uiop:run-program (list "bash" "-n" script) :ignore-error-status t :error-output nil))))))
 
 (define-test (man-pages bash-completion-completes)
@@ -190,7 +190,7 @@ completed: a list of strings."
   (with-test-directory (directory)
     (put-file (merge-pathnames "notes.org" directory) "")
     (put-file (merge-pathnames "init.lisp" directory) "")
-    (let ((script (tuatara.terminal:write-bash-completion directory)))
+    (let ((script (tuatara.program:write-bash-completion directory)))
       (flet ((replies (&rest words) (apply #'bash-completion-replies script words)))
         (true (member "--daemon" (replies "--da") :test #'string=))
         (true (member "--daemon-socket" (replies "--da") :test #'string=))
@@ -229,10 +229,10 @@ completed: a list of strings."
   ;; the frames the options offer and say are those the editor opens, whatever its limit is
   (let ((most tuatara.command:*most-frames*))
     (is equal (loop for n from 1 to most collect (princ-to-string n))
-        (cdr (assoc "--frames" tuatara.terminal::*completion-values* :test #'string=)))
+        (cdr (assoc "--frames" tuatara.program::*completion-values* :test #'string=)))
     (true (search (format nil "from 1 to ~d" most)
                   (format nil "~{~a~^ ~}"
-                          (getf (find "--frames" tuatara.terminal:*option-help*
+                          (getf (find "--frames" tuatara.program:*option-help*
                                       :key (lambda (entry) (first (first (getf entry :flags))))
                                       :test #'equal)
                                 :text))))))
@@ -240,8 +240,15 @@ completed: a list of strings."
 (define-test (man-pages kept-files-pin-read-once)
   ;; the pin of the kept files is read once for the three classes, not once for each
   (let ((reads 0))
-    (sb-int:encapsulate 'tuatara.terminal::kept-file-rows 'counted
+    (sb-int:encapsulate 'tuatara.program::kept-file-rows 'counted
                         (lambda (function &rest arguments) (incf reads) (apply function arguments)))
-    (unwind-protect (tuatara.terminal::kept-files-roff)
-      (sb-int:unencapsulate 'tuatara.terminal::kept-file-rows 'counted))
+    (unwind-protect (tuatara.program::kept-files-roff)
+      (sb-int:unencapsulate 'tuatara.program::kept-file-rows 'counted))
     (is = 1 reads)))
+
+(define-test (man-pages init-headings-written-as-roff)
+  ;; a heading of the init file's settings with a hyphen, a character past ASCII and a double quote is written as roff
+  ;; reads it back, its backslashes single
+  (with-functions-replaced ((tuatara.program::starter-settings
+                             (lambda () (list (list (format nil "Org - ~c \"x\"" (code-char #xe9)))))))
+    (is string= (format nil ".SS \"Org \\- \\[u00E9] \\(dqx\\(dq\"~%") (tuatara.program::settings-roff))))

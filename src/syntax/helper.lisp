@@ -160,15 +160,29 @@ for each parser it holds, and its own.")
 
 ;;; Operations, as syntax/helper.c numbers them
 
-(defconstant +op-grammar+ 1) (defconstant +op-parser+ 2) (defconstant +op-parser-delete+ 3)
-(defconstant +op-parse+ 4) (defconstant +op-cancel+ 5) (defconstant +op-copy+ 7)
-(defconstant +op-tree-delete+ 8) (defconstant +op-query+ 9) (defconstant +op-query-delete+ 10)
-(defconstant +op-disable+ 11) (defconstant +op-matches+ 12) (defconstant +op-ancestry+ 13)
-(defconstant +op-select+ 14) (defconstant +op-children+ 15) (defconstant +op-has-error+ 16)
-(defconstant +op-reset+ 17) (defconstant +op-memory+ 18) (defconstant +op-connect+ 19)
-(defconstant +op-parse-ranges+ 20) (defconstant +op-matches-many+ 21) (defconstant +op-children-many+ 22)
-(defconstant +op-edits+ 23)
-(defconstant +op-read+ 64)
+(defconstant +op-grammar+ 1 "Load a grammar by its name: its version and its symbols.")
+(defconstant +op-parser+ 2 "Make a parser for a grammar loaded.")
+(defconstant +op-parser-delete+ 3 "Let go of a parser.")
+(defconstant +op-parse+ 4 "Parse with a parser, from an old tree or none, within a time and a budget: a tree.")
+(defconstant +op-cancel+ 5 "Stop a parser's parse under way, on the first connection; no reply.")
+(defconstant +op-copy+ 7 "Copy a tree.")
+(defconstant +op-tree-delete+ 8 "Let go of a tree.")
+(defconstant +op-query+ 9 "Compile a query of a grammar from its source: its captures and patterns, or where it fails.")
+(defconstant +op-query-delete+ 10 "Let go of a query.")
+(defconstant +op-disable+ 11 "Leave one pattern of a query out of its matches from now on.")
+(defconstant +op-matches+ 12 "The matches of a query in a tree between two octets.")
+(defconstant +op-ancestry+ 13 "The nodes of a tree that hold a stretch of it.")
+(defconstant +op-select+ 14 "The node of a tree to select from a stretch, by how it is asked: found, start and end.")
+(defconstant +op-children+ 15 "The children of a symbol's node holding a stretch of a tree, some of them.")
+(defconstant +op-has-error+ 16 "Whether a tree holds a syntax error.")
+(defconstant +op-reset+ 17 "Make a parser forget a parse it was stopped in; refused while it parses.")
+(defconstant +op-memory+ 18 "The memory the helper holds, whether it gave some back, and how much it has left.")
+(defconstant +op-connect+ 19 "Hand the helper another connection, on the first one; no reply.")
+(defconstant +op-parse-ranges+ 20 "Parse the texts in other languages within a tree, each in its ranges, with matches.")
+(defconstant +op-matches-many+ 21 "The matches of several queries in their trees at once.")
+(defconstant +op-children-many+ 22 "The children of several nodes at once, as +OP-CHILDREN+ gives them.")
+(defconstant +op-edits+ 23 "Tell a tree, or a copy of it, of edits made to its text.")
+(defconstant +op-read+ 64 "Asked by the helper of the editor while it parses: the octets of the text from one on.")
 
 ;;; A helper
 
@@ -210,7 +224,7 @@ work past its time), :BROKEN (a reply that cannot be right) or :STOPPED; NIL
 while it runs.")
   (used (get-internal-real-time) :documentation "When the helper was last asked something, in internal time units."))
 
-(defun helper-shared (helper)
+(defun helper-shared-p (helper)
   "True when HELPER parses the files of projects you trust."
   (eq (helper-kind helper) :shared))
 
@@ -274,10 +288,6 @@ held (SAP freed), and its room, as two values."
     (when (null-pointer-p got)
       (error 'storage-condition))
     (values got new)))
-
-(defun foreign-free (sap)
-  "Free the foreign memory at SAP, from FOREIGN-GROW."
-  (tuatara.io:%free sap))
 
 (defun milliseconds-to (deadline)
   "The milliseconds until DEADLINE (an internal real time), 0 once it has passed."
@@ -350,7 +360,7 @@ its connections."
   (tuatara.runtime:ignoring-errors-reported ("closing a connection to the syntax helper")
     (sb-posix:close (call-fd call)))
   (dolist (sap (list (call-out call) (call-in call) (call-header call) (call-text call)))
-    (foreign-free sap)))
+    (tuatara.io:%free sap)))
 
 (defconstant +kept-room+ (* 1024 1024)
   "The most octets of memory a connection keeps for its requests and replies
@@ -365,11 +375,11 @@ after."
   (when (functionp (call-open call))
     (return-from give-back-call (read-late-reply call)))
   (when (> (call-in-room call) +kept-room+)
-    (foreign-free (call-in call))
+    (tuatara.io:%free (call-in call))
     (multiple-value-bind (in room) (foreign-grow (null-pointer) 0 4096)
       (setf (call-in call) in (call-in-room call) room (call-in-size call) 0)))
   (when (> (call-out-room call) +kept-room+)
-    (foreign-free (call-out call))
+    (tuatara.io:%free (call-out call))
     (multiple-value-bind (out room) (foreign-grow (null-pointer) 0 4096)
       (setf (call-out call) out (call-out-room call) room (call-out-size call) 0)))
   (let ((helper (call-helper call)))
@@ -629,7 +639,9 @@ reply read late is read on."
       (loop
         (cond ((not (helper-alive helper)) (return (setf (call-status call) :dead)))
               ((and (zerop header-got) (tuatara.runtime:deadline-passed-p deadline)) (late 0 0))
-              ((and (zerop header-got) (zerop (poll-fd fd 1 (min 5 (milliseconds-to deadline)))))
+              ;; woken every few milliseconds only to ask CANCEL; a helper ended shuts the connection
+              ((and (zerop header-got)
+                    (zerop (poll-fd fd 1 (if cancel (min 5 (milliseconds-to deadline)) (milliseconds-to deadline)))))
                (when cancel (funcall cancel)))
               (t
                (multiple-value-bind (result done)
@@ -843,6 +855,11 @@ string), the same however often it is opened or exported."
 (sb-ext:defglobal **faults-by-key** (make-hash-table :test 'equal :synchronized t)
   "What went wrong in each text known by a key (TEXT-KEY) and no buffer, as an export's.")
 
+(sb-ext:defglobal **faults-lock** (sb-thread:make-mutex :name "syntax faults")
+  "Held while a grammar gone wrong is added to what is noted for a buffer, a
+helper or a text's key (NOTE-FAULTED), so that two noted at once on
+different threads are both kept.")
+
 (defun fault-holder (where)
   "Who holds what went wrong for WHERE: a buffer; the buffer a helper of its
 own parses; a helper with none; or a text's key (TEXT-KEY)."
@@ -857,13 +874,14 @@ them once anything went wrong there that no one grammar answers for."
           (holder (gethash holder **faults-by-key**)))))
 
 (defun note-faulted (where name)
-  "Add NAME, a grammar's name or :ALL, to what went wrong for WHERE (FAULTED-NAMES)."
+  "Add NAME, a grammar's name or :ALL, to what went wrong for WHERE
+\(FAULTED-NAMES), on any thread."
   (let ((holder (fault-holder where)))
-    (cond ((helper-p holder) (pushnew name (helper-faulted holder) :test #'equal))
-          ((typep holder 'tuatara.buffer:buffer)
-           (pushnew name (tuatara.buffer:buffer-local holder :syntax-faulted) :test #'equal))
-          (holder (sb-ext:with-locked-hash-table (**faults-by-key**)
-                    (pushnew name (gethash holder **faults-by-key**) :test #'equal))))))
+    (sb-thread:with-mutex (**faults-lock**)
+      (cond ((helper-p holder) (pushnew name (helper-faulted holder) :test #'equal))
+            ((typep holder 'tuatara.buffer:buffer)
+             (pushnew name (tuatara.buffer:buffer-local holder :syntax-faulted) :test #'equal))
+            (holder (pushnew name (gethash holder **faults-by-key**) :test #'equal))))))
 
 (defun forget-text-faults (buffer)
   "Forget what went wrong in BUFFER's text, its grammars tried on it again,

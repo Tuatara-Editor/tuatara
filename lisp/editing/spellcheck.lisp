@@ -76,22 +76,40 @@ before."
 - :all: every word, in code too."
   :unless (spellcheck-never-p "in a file opened safely or shown as octets"))
 
+(defun locale-variable ()
+  "The system's locale: the first of LC_ALL, LC_MESSAGES and LANG that is set
+and not empty, or NIL."
+  (flet ((given (name)
+           (let ((value (tuatara.runtime:own-variable name)))
+             (and value (plusp (length value)) value))))
+    (or (given "LC_ALL") (given "LC_MESSAGES") (given "LANG"))))
+
 (defun locale-language ()
-  "The language the system's locale names (LC_ALL, LC_MESSAGES or LANG), as
-en_NZ for en_NZ.UTF-8; NIL for C, POSIX or none."
-  (let ((locale (find-if (lambda (v) (and v (plusp (length v))))
-                         (mapcar #'tuatara.runtime:own-variable '("LC_ALL" "LC_MESSAGES" "LANG")))))
+  "The language the system's locale names (LOCALE-VARIABLE), as en_NZ for
+en_NZ.UTF-8; NIL for C, POSIX or none."
+  (let ((locale (locale-variable)))
     (when locale
       (let ((name (subseq locale 0 (position-if (lambda (c) (find c ".@")) locale))))
         (and (cl-ppcre:scan "^[a-z]{2,3}(_[A-Z]{2})?$" name) name)))))
 
+(defvar *locale-languages* nil
+  "The languages words are checked in by the system's locale, worked out the
+first time they are asked for (LOCALE-LANGUAGES), or NIL before.")
+
+(defun locale-languages ()
+  "The languages words are checked in by the system's locale: its language
+\(LOCALE-LANGUAGE), else en_US, as a list made once: the editor's own
+environment does not change while it runs."
+  (or *locale-languages*
+      (setf *locale-languages* (list (or (locale-language) "en_US")))))
+
 (defun spellcheck-languages-of (buffer)
   "The languages BUFFER's words are checked in: its own
-\(\\[spellcheck-languages]), else *SPELLCHECK-LANGUAGES*, else the locale's,
-else en_US."
+\(\\[spellcheck-languages]), else *SPELLCHECK-LANGUAGES*, else the locale's
+\(LOCALE-LANGUAGES)."
   (or (tuatara.buffer:buffer-local buffer :spellcheck-languages)
       *spellcheck-languages*
-      (list (or (locale-language) "en_US"))))
+      (locale-languages)))
 
 (defun spellcheck-kind (buffer)
   "How BUFFER's words are checked: :CODE in a programming mode (comments and
@@ -154,10 +172,6 @@ at most *SPELLING-REACH* octets: a word a row cuts short is spelt whole."
          (on (let ((blank (position-if #'blank-char-p after))) (if blank (subseq after 0 blank) ""))))
     (values (- start (tuatara.text:string-octet-length back))
             (+ end (tuatara.text:string-octet-length on)))))
-
-(defun apostrophe-p (c)
-  "True for an apostrophe, which a word may hold between its letters (don't, it’s)."
-  (or (char= c #\') (char= c #\RIGHT_SINGLE_QUOTATION_MARK)))
 
 (defun spelling-words (text offset kind)
   "The words of TEXT to spell, its first character at octet OFFSET, each
@@ -242,7 +256,7 @@ table of strings; read again when the text near the end changes."
              ;; the list's own name is no word spelt wrong
              (setf (gethash "LocalWords" words) t)
              (cl-ppcre:do-register-groups (list) ("LocalWords:([^\\n]*)" text)
-               (dolist (w (uiop:split-string list :separator '(#\Space #\Tab)))
+               (dolist (w (uiop:split-string list :separator '(#\Space #\Tab #\Return)))
                  (when (plusp (length w)) (setf (gethash w words) t))))
              (setf (tuatara.buffer:buffer-local buffer :local-words) (list version start words))
              words)))))
@@ -277,20 +291,23 @@ the data or show as text."
           (let ((prefix (or commenting marker)))
             (tuatara.buffer:buffer-insert
              buffer size
-             (format nil "~:[~;~%~]~@[~a ~]LocalWords: ~a~%"
-                     (and (plusp size)
-                          (not (member (tuatara.buffer:buffer-char-at buffer (1- size)) '(#\Newline #\Return))))
-                     prefix word))))))
+             (let ((newline (tuatara.buffer:buffer-newline buffer)))
+               (format nil "~a~@[~a ~]LocalWords: ~a~a"
+                       (if (and (plusp size)
+                                (not (member (tuatara.buffer:buffer-char-at buffer (1- size)) '(#\Newline #\Return))))
+                           newline
+                           "")
+                       prefix word newline)))))))
   t)
 
-(defun spelling-in-rows (buffer rows syntax)
+(defun spelling-in-rows (buffer rows syntax &optional (languages (spellcheck-languages-of buffer)))
   "The words of BUFFER that ROWS show, read as SYNTAX (the lists of ranges the
-text is coloured in, (START END FACE)) says they are to be spelt: as three
-values, those spelt wrong and those not yet answered, each (START END WORD) in
-order, and the languages they are spelt in."
+text is coloured in, (START END FACE)) says they are to be spelt, in
+LANGUAGES (BUFFER's as standard): as three values, those spelt wrong and those
+not yet answered, each (START END WORD) in order, and the languages they are
+spelt in."
   (let* ((kind (spellcheck-kind buffer))
          (code-faces (and (eq kind :code) (spelling-faces-checked buffer)))
-         (languages (spellcheck-languages-of buffer))
          (local (and kind (local-words buffer)))
          (ranges (and kind (sort (mapcan #'copy-list syntax) #'< :key #'first)))
          (active '()) (wrong '()) (unknown '()))
@@ -316,15 +333,21 @@ order, and the languages they are spelt in."
   "The lists of languages words have been checked in, as their keys, each
 said of once when they cannot all be checked.")
 
+(defvar *enchant-missing-said* nil
+  "True once it has been said that spellcheck needs enchant.")
+
 (defun spelling-note-languages (languages)
   "Have it said once, soon, when LANGUAGES cannot all be checked: enchant
-missing at once, a language without a dictionary by the speller thread once
-it knows (MESSAGE takes it to the editor's)."
-  (let ((key (languages-key languages)))
-    (unless (gethash key *spelling-reports*)
-      (setf (gethash key *spelling-reports*) t)
-      (if (not (enchant-p))
-          (message "Spellcheck needs enchant (libenchant-2), which could not be loaded: nothing is checked")
+missing at once, the first time, whatever the languages; a language without a
+dictionary by the speller thread once it knows (MESSAGE takes it to the
+editor's)."
+  (if (not (enchant-p))
+      (unless *enchant-missing-said*
+        (setf *enchant-missing-said* t)
+        (message "Spellcheck needs enchant (libenchant-2), which could not be loaded: nothing is checked"))
+      (let ((key (languages-key languages)))
+        (unless (gethash key *spelling-reports*)
+          (setf (gethash key *spelling-reports*) t)
           (speller-run (lambda ()
                          (let ((missing (remove-if #'enchant-dictionary languages)))
                            (when missing
@@ -339,18 +362,21 @@ it knows (MESSAGE takes it to the editor's)."
   "The words spelt wrong in ROWS of WINDOW, in the :spellcheck face, where
 its buffer is checked (SPELLCHECK-P); the words shown not yet answered are
 asked about, and the window redrawn when they are. Found again only when the
-text, what is shown of it, its colours, the languages or the answers change."
+text, what is shown of it, its colours, the languages or the answers change.
+Nothing without enchant, which is said once (SPELLING-NOTE-LANGUAGES)."
   (declare (ignore editor))
   (let ((buffer (tuatara.display:window-buffer window)))
-    (when (and (plusp (length rows)) (spellcheck-p buffer))
+    (when (and (plusp (length rows)) (spellcheck-p buffer)
+               (or (enchant-p) (progn (spelling-note-languages '()) nil)))
       (let* ((shown (tuatara.display:shown-ranges rows :join 2 :shown t :buffer buffer))
-             (kept (gethash window *spelling-shown*)))
+             (kept (gethash window *spelling-shown*))
+             (languages (spellcheck-languages-of buffer)))
         (flet ((key (colours)
                  (list (tuatara.buffer:buffer-version buffer) (car *spelling-generation*)
-                       (spellcheck-p buffer) (spellcheck-languages-of buffer) shown colours)))
+                       (spellcheck-p buffer) languages shown colours)))
           (if (and kept (equal (car kept) (key syntax)))
               (cdr kept)
-              (multiple-value-bind (wrong unknown languages) (spelling-in-rows buffer rows syntax)
+              (multiple-value-bind (wrong unknown languages) (spelling-in-rows buffer rows syntax languages)
                 (spelling-note-languages languages)
                 (let ((marks (loop for (start end) in wrong collect (list start end :spellcheck))))
                   (if unknown

@@ -33,9 +33,10 @@ downloads), with the directory of a fence it is set to.")
     "GIT_EXEC_PATH" "GIT_TEMPLATE_DIR")
   "Each environment variable that leads a program to a person's running agents and servers outside their runtime
 directory (their ssh and GnuPG agents, session bus, display, sound, window manager, terminal multiplexer and
-keyrings), or git to one of their repositories, their name and address, their programs for ssh, passwords and
-git's own commands, or settings given for one run, unset in a fence. Their Kerberos
-tickets are fenced apart: KRB5CCNAME names a file in the fence, as Kerberos would otherwise look in their keyring. A test that needs a display starts its own and names it.")
+keyrings), or git to one of their repositories, their name and address, their programs for ssh, passwords and git's
+own commands, or settings given for one run, unset in a fence. Their Kerberos tickets are fenced apart: KRB5CCNAME
+names a file in the fence, as Kerberos would otherwise look in their keyring. A test that needs a display starts its
+own and names it.")
 
 (defparameter *private-variables* '("GNUPGHOME" "XDG_RUNTIME_DIR")
   "The variables of *FENCED-VARIABLES* whose directory is for its owner alone, as the system's are.")
@@ -95,16 +96,15 @@ that two spellings of one directory give equal pathnames."
 
 (defun fence-person-data (directory &key places)
   "Point every variable of *FENCED-VARIABLES* at a directory of its own under DIRECTORY, made if missing (GNUPGHOME's
-private to its owner), unset those of *CLOSED-VARIABLES*, point KRB5CCNAME at a file in the fence, git at
-global settings in it (*GIT-SETTINGS*) and none of the system's, and the editor's init file at a file that does
-not exist, so that what runs after reads nothing of the person's, writes nothing there and reaches none of their
-agents; an editor loaded already looks for its state files anew. PLACES is a list of (VARIABLE . PLACE)
-overriding a variable's directory, or leaving it (a closed one, KRB5CCNAME or GIT_CONFIG_GLOBAL too) as it is
-when PLACE is :KEEP. When DIRECTORY is NIL the fence is a new directory in the temporary one
-\(MAKE-FENCE-DIRECTORY), removed when Lisp exits, and those other runs left behind removed first
-\(REMOVE-STALE-FENCES); but in a program fenced already
-\($TUATARA_FENCE names its fence, which every fence sets, and its state and settings directories are in it), as
-the tests are when they run a manual builder, that fence is kept and nothing is changed. Returns the directory as a pathname."
+private to its owner), unset those of *CLOSED-VARIABLES*, point KRB5CCNAME at a file in the fence, git at global
+settings in it (*GIT-SETTINGS*) and none of the system's, and the editor's init file at a file that does not exist, so
+that what runs after reads nothing of the person's, writes nothing there and reaches none of their agents; an editor
+loaded already looks for its state files anew. PLACES is a list of (VARIABLE . PLACE) overriding a variable's
+directory, or leaving it (a closed one, KRB5CCNAME or GIT_CONFIG_GLOBAL too) as it is when PLACE is :KEEP. When
+DIRECTORY is NIL the fence is a new directory in the temporary one (MAKE-FENCE-DIRECTORY), removed when Lisp exits,
+and those other runs left behind removed first (REMOVE-STALE-FENCES); but in a program fenced already ($TUATARA_FENCE
+names its fence, which every fence sets, and its state and settings directories are in it), as the tests are when they
+run a manual builder, that fence is kept and nothing is changed. Returns the directory as a pathname."
   (let ((fenced (sb-posix:getenv "TUATARA_FENCE")))
     (when (and (null directory) fenced (probe-file fenced)
                ;; and the program is within it still, not one that only inherited the name
@@ -146,7 +146,9 @@ the tests are when they run a manual builder, that fence is kept and nothing is 
         (sb-posix:setenv "GIT_CONFIG_NOSYSTEM" "1" 1)))
     (let ((file (and (find-package "TUATARA.DEFAULTS") (find-symbol "*CONFIG-FILE*" "TUATARA.DEFAULTS")))
           (forget (and (find-package "TUATARA.DEFAULTS") (find-symbol "FORGET-STATE-PATHS" "TUATARA.DEFAULTS"))))
-      (when file (setf (symbol-value file) (merge-pathnames "no-init-file.lisp" root)))
+      ;; in a directory of its own: the editor counts the init file's directory as its configuration, and the
+      ;; fence's root holds the home and every file made in it
+      (when file (setf (symbol-value file) (merge-pathnames "no-init/no-init-file.lisp" root)))
       ;; an editor loaded already finds its state files in the fence from now on
       (when (and forget (fboundp forget)) (funcall forget)))
     (sb-posix:setenv "TUATARA_FENCE" (namestring root) 1)

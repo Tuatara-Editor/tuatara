@@ -25,19 +25,20 @@ subject, its date beside them, its hash taken."
 or one of the latest commits, offered with its subject (the commit on point's
 line first, else HEAD); anything else git takes may be typed. With
 COMMITS-ONLY one of the latest commits alone, as offered. Then call THEN
-with it."
+with it. The candidates are made in the background with what they offer."
   (let ((at (git-commit-at-point)))
     (git-ask "Reading the revisions" top
              (lambda (job top)
-               (values (and (not commits-only)
-                            (git-lines job top (list "for-each-ref" "--format=%(refname:short)"
-                                                     "refs/heads" "refs/remotes" "refs/tags")))
-                       (parse-git-commits (git-job-output job top (git-log-arguments *git-log-length*)))))
-             (lambda (names commits)
-               (if (and commits-only (null commits))
+               (let ((names (and (not commits-only)
+                                 (git-lines job top (list "for-each-ref" "--format=%(refname:short)"
+                                                          "refs/heads" "refs/remotes" "refs/tags"))))
+                     (commits (parse-git-commits (git-job-output job top (git-log-arguments *git-log-length*)))))
+                 (values (append (mapcar #'make-candidate names) (mapcar #'git-commit-candidate commits))
+                         (null commits))))
+             (lambda (candidates no-commits)
+               (if (and commits-only no-commits)
                    (message "No commit yet")
-                   (let* ((candidates (append (mapcar #'make-candidate names) (mapcar #'git-commit-candidate commits)))
-                          (default (or (and at (find at candidates :key #'candidate-result :test #'equal))
+                   (let* ((default (or (and at (find at candidates :key #'candidate-result :test #'equal))
                                        (if commits-only (first candidates) (make-candidate "HEAD"))))
                           (revision (completing-read prompt (if commits-only
                                                                 candidates
@@ -179,25 +180,26 @@ of the list's path doing BODY, a shell command where $1 is that path."
 
 (defun git-rebase-todo-lines (text &optional (comment "#"))
   "The lines of a rebase's list TEXT that are not comments, those beginning
-with COMMENT (GIT-REBASE-COMMENT), or empty."
+with COMMENT (GIT-COMMENT-STRING), or empty."
   (remove-if (lambda (line)
                (let ((l (string-left-trim '(#\Space #\Tab) line)))
                  (or (zerop (length l)) (uiop:string-prefix-p comment l))))
              (uiop:split-string text :separator '(#\Newline))))
 
-(defun git-rebase-comment (job top todo)
-  "On JOB's thread: what begins a comment line of TODO, the list of a rebase
-git wrote in the repository at TOP: its core.commentString or core.commentChar,
-# when neither is set; with auto, the first character of TODO's last line,
-git's help after the commits being comments."
+(defun git-comment-string (job top &optional todo)
+  "On JOB's thread: what begins a comment line of a message git wrote in the
+repository at TOP, or of TODO, a rebase's list: its core.commentString or
+core.commentChar, # when neither is set. With auto, # for a message, which
+git writes its comments in with #, and for TODO the first character of its
+last line, git's help at its end being comments."
   (let ((set (loop for name in '("core.commentString" "core.commentChar")
                    for (text ok) = (multiple-value-list (git-job-try job top (list "config" "--get" name)))
                    for value = (string-right-trim '(#\Newline) text)
                    when (and ok (plusp (length value))) return value)))
     (cond ((null set) "#")
           ((string-equal set "auto")
-           (let ((last (find-if (lambda (line) (plusp (length line)))
-                                (reverse (uiop:split-string todo :separator '(#\Newline))))))
+           (let ((last (and todo (find-if (lambda (line) (plusp (length line)))
+                                          (reverse (uiop:split-string todo :separator '(#\Newline)))))))
              (if last (subseq last 0 1) "#")))
           (t set))))
 
@@ -246,7 +248,7 @@ menu's switches go with it (--autosquash orders fixups first)."
                                              (if (eq :regular (tuatara.io:path-kind copy :follow nil))
                                                  (let ((todo (tuatara.io:file-text
                                                               copy :limit tuatara.io:*memory-read-limit*)))
-                                                   (values todo nil (git-rebase-comment job top todo)))
+                                                   (values todo nil (git-comment-string job top todo)))
                                                  (values nil said))))
                                          (lambda (todo &optional said comment)
                                            (cond ((null todo)
@@ -266,7 +268,7 @@ menu's switches go with it (--autosquash orders fixups first)."
 change, the rebase to take SWITCHES and keep its files in DIRECTORY, which goes
 with the list when it is killed or given up (FORGET-PRIVATE-DIRECTORY), and the
 directory of a list it replaces with it. The line put above it to say what the
-keys do begins with COMMENT, git's comment (GIT-REBASE-COMMENT)."
+keys do begins with COMMENT, git's comment (GIT-COMMENT-STRING)."
   (let ((old (git-buffer-of top 'git-rebase-mode)))
     (when (and old (buffer-private-directory old))
       (delete-private-directory (buffer-private-directory old))))
@@ -283,8 +285,10 @@ keys do begins with COMMENT, git's comment (GIT-REBASE-COMMENT)."
 
 (define-command git-rebase-todo-finish ()
   "Rebase as this list says: each reword line asks the commit's new subject
-first (the rest of its message kept), then git rebases in the background; the
-list's directory, the new messages in it, is deleted once git is done."
+first (the rest of its message kept), then git rebases in the background.
+The new messages go with the list into git's own directory of the rebase,
+where they stay until the rebase ends, stopped half way and gone on with
+too; the list's directory is deleted once git is done."
   (let* ((buffer (current-buffer))
          (top (git-here))
          (rebase (tuatara.buffer:buffer-local buffer 'git-rebase)))
@@ -302,7 +306,9 @@ list's directory, the new messages in it, is deleted once git is done."
             (start-git-job "Rebasing"
                            (lambda (job)
                              (let ((todo (concatenate 'string directory "todo"))
-                                   (n 0))
+                                   ;; where git keeps the list, and the messages beside it, while it rebases
+                                   (kept (concatenate 'string (git-directory job top) "rebase-merge/"))
+                                   (messages '()))
                                (tuatara.io:write-private-file
                                 todo
                                 (with-output-to-string (out)
@@ -313,30 +319,36 @@ list's directory, the new messages in it, is deleted once git is done."
                                           (let* ((subject (second (find hash rewords :key #'first :test #'string=)))
                                                  (body (git-output-line job top (list "log" "-1" "--format=%b"
                                                                                       "--end-of-options" hash)))
-                                                 (file (format nil "~amessage-~d" directory (incf n))))
+                                                 (name (format nil "tuatara-message-~d" (1+ (length messages))))
+                                                 (file (concatenate 'string directory name)))
                                             (tuatara.io:write-private-file
                                              file
                                              (format nil "~a~@[~%~%~a~]~%" subject (and (plusp (length body)) body)))
+                                            (push file messages)
                                             ;; the commit made as it was, then its message replaced, a line
                                             ;; beginning with # kept, an empty commit amended as it is
                                             (format out "pick ~a~%exec git commit --amend --only --allow-empty ~
                                                          --cleanup=whitespace -F ~a~%"
-                                                    hash (tuatara.text:shell-quoted file))))))))
+                                                    hash (tuatara.text:shell-quoted
+                                                          (concatenate 'string kept name)))))))))
                                (let ((editor (git-sequence-editor
-                                               (format nil "cp ~a \"$1\"" (tuatara.text:shell-quoted todo)))))
+                                               (format nil "cp ~a \"$1\"~@[ && cp ~{~a~^ ~} \"$(dirname \"$1\")\"~]"
+                                                       (tuatara.text:shell-quoted todo)
+                                                       (mapcar #'tuatara.text:shell-quoted (reverse messages))))))
                                  (git-job-output job top (append (list "rebase" "-i") switches (list base))
                                                  :environment (list* (format nil "GIT_SEQUENCE_EDITOR=~a" editor)
-                                                                     (append *git-english* *git-keep-messages*))))))
-                           (lambda (text)
+                                                                     (append *git-english* *git-keep-messages*)))
+                                 ;; stopped half way when git keeps its list still (it says so on its error output)
+                                 (tuatara.io:path-kind kept :follow nil))))
+                           (lambda (stopped)
                              (when (live-buffer-p buffer) (tuatara.buffer:kill-buffer buffer))
-                             (let ((stopped (search "Stopped at" text)))
-                               (message "~a"
-                                        (if stopped
-                                            (substitute-command-keys
-                                             (concatenate 'string "Stopped at a commit to edit: "
-                                                          "\\<git-status-mode>\\[git-commit-menu] a amends it, "
-                                                          "\\[git-rebase-menu] c goes on"))
-                                            "Rebased as the list said"))))
+                             (message "~a"
+                                      (if stopped
+                                          (substitute-command-keys
+                                           (concatenate 'string "Stopped at a commit to edit: "
+                                                        "\\<git-status-mode>\\[git-commit-menu] a amends it, "
+                                                        "\\[git-rebase-menu] c goes on"))
+                                          "Rebased as the list said")))
                            :after (lambda ()
                                     (delete-private-directory directory)
                                     (git-refresh-repository top))))))))

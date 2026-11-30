@@ -7,9 +7,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/inside.sh
+# the Lisp libraries, Parachute's among them, are the archives the list pins
+tools/lisp-archives.sh check
 tools/grammars.sh
 tools/terminal-library.sh
+# The tests refuse scratch paths under the real home (test/fences.lisp), so
+# their temporary files go to /var/tmp/tuatara-work.
+tmp=/var/tmp/tuatara-work
+inside mkdir -p "$tmp"
 # A 4 GB heap: SBCL's default of 1 GB fills up late in the run, and the tests
 # that check for room before large edits then fail though they pass alone.
-inside env TUATARA_TEST_MODAL="${TUATARA_TEST_MODAL:-}" sbcl --dynamic-space-size 4GB --non-interactive \
+inside env TMPDIR="$tmp/" TUATARA_TEST_MODAL="${TUATARA_TEST_MODAL:-}" sbcl --dynamic-space-size 4GB --non-interactive \
   --load test/run.lisp

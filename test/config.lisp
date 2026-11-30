@@ -654,6 +654,21 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
             (true (search "*sort-fold-case*, now called *sort-ignores-case*" (said)) "~a" (said))
             (true (search "*kill-ring-max*, now called *kill-ring-length*" (said)) "~a" (said))))))))
 
+(define-test (config renamed-setting-off-by-both-names)
+  ;; a setting turned off by its old name and its new: said to use the new name's value, not to have had entries
+  ;; added, which an empty list does not have
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "init.lisp" dir))
+          (tuatara-user:*show-matching-bracket* t))
+      (alexandria:write-string-into-file
+       (format nil "(setf *show-paren-mode* nil)~%(setf *show-matching-bracket* nil)~%") file)
+      (let ((tuatara.defaults:*config-file* file))
+        (with-messages-said (said)
+          (run-keys "" :text "")
+          (false tuatara-user:*show-matching-bracket*)
+          (false (search "entries" (said)) "~a" (said))
+          (true (search "the value of the second is used" (said)) "~a" (said)))))))
+
 (define-test (config renamed-setting-not-taken)
   ;; a value given by a setting's old name that the setting does not take is put back, and said
   (with-test-directory (dir)
@@ -842,3 +857,48 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
     (setf (get name 'tuatara.runtime::setting-values) 'boolean)
     (true (search "it has no value" (handler-case (progn (tuatara.runtime:set-setting name :maybe) "")
                                       (tuatara.runtime:refusal (e) (princ-to-string e)))))))
+
+(define-test (config renamed-setting-set-by-both-names)
+  ;; an init file half moved to the new names, pushing to a list by both: nothing it gave is lost; a value
+  ;; that is no list keeps the new name's; both said
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "init.lisp" dir))
+          (evidence tuatara-user:*evidence-directories*)
+          (tuatara-user:*directory-tree-depth-limit* 200))
+      (alexandria:write-string-into-file
+       (format nil "(push \"/nonexistent/case-a/\" *evidence-folders*)~%~
+                    (push \"/nonexistent/case-b/\" *evidence-directories*)~%~
+                    (setf *folder-tree-depth-limit* 50)~%(setf *directory-tree-depth-limit* 60)~%")
+       file)
+      (unwind-protect
+           (let ((tuatara.defaults:*config-file* file))
+             (setf tuatara-user:*evidence-directories* (list "/nonexistent/case-0/"))
+             (with-messages-said (said)
+               (run-keys "" :text "")
+               (is equal '("/nonexistent/case-b/" "/nonexistent/case-0/" "/nonexistent/case-a/")
+                   tuatara-user:*evidence-directories*)
+               (is = 60 tuatara-user:*directory-tree-depth-limit*)
+               (true (search "sets both *evidence-folders* and *evidence-directories*" (said)) "~a" (said))
+               (true (search "sets both *folder-tree-depth-limit* and *directory-tree-depth-limit*" (said))
+                     "~a" (said))))
+        (setf tuatara-user:*evidence-directories* evidence)))))
+
+(define-test (config init-file-read-past-running-out-of-stack)
+  ;; a form that recurses without end is said with its line, like any failing form, and the forms after it
+  ;; are read
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "init.lisp" dir)))
+      (alexandria:write-string-into-file
+       (format nil "(defun init-test-deep (n) (+ 1 (init-test-deep n)))~%(init-test-deep 1)~%~
+                    (setf (symbol-value 'tuatara-user::*init-test-mark*) :after)~%")
+       file)
+      (unwind-protect
+           (let ((tuatara.defaults::*init-file-outcome* :read) (*package* (find-package :tuatara-user)))
+             (with-messages-said (said)
+               (tuatara.defaults::read-init-file file)
+               (true (search "line 2" (said)) "~a" (said)))
+             (is eq :after (symbol-value 'tuatara-user::*init-test-mark*))
+             (true (consp tuatara.defaults::*init-file-outcome*)))
+        (makunbound 'tuatara-user::*init-test-mark*)
+        (let ((deep (find-symbol "INIT-TEST-DEEP" :tuatara-user)))
+          (when deep (fmakunbound deep) (unintern deep :tuatara-user)))))))

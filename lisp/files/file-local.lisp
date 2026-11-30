@@ -102,7 +102,9 @@ TEXT has none."
         (loop for start = (1+ (tuatara.text:string-line-end text heading)) then (1+ line-end)
               for line-end = (and (< start (length text)) (tuatara.text:string-line-end text start))
               while line-end
-              do (let* ((end (if (and (> line-end start) (char= (char text (1- line-end)) #\Return)) (1- line-end) line-end))
+              do (let* ((end (if (and (> line-end start) (char= (char text (1- line-end)) #\Return))
+                                 (1- line-end)
+                                 line-end))
                         (line (subseq text start end))
                         (body (and (uiop:string-prefix-p prefix line)
                                    (string-trim '(#\Space #\Tab)
@@ -224,7 +226,8 @@ mode first, and say which of them are left alone; then call
 (defun install-file-local-variables ()
   "Take a file's own settings as it is opened, after its mode is set by its name."
   (setf tuatara.buffer:*find-file-functions*
-        (append (remove 'take-file-local-settings tuatara.buffer:*find-file-functions*) (list 'take-file-local-settings))))
+        (append (remove 'take-file-local-settings tuatara.buffer:*find-file-functions*)
+                (list 'take-file-local-settings))))
 
 (define-command describe-file-local-settings ()
   "Show how a file names settings for itself, on its first line between -*- and
@@ -295,17 +298,26 @@ ended as the buffer's lines are. BUFFER's file then declares it
       (multiple-value-bind (prefix suffix settings stop) (local-variables-block tail)
         (flet ((at (index) (+ from (tuatara.text:string-octet-length tail :end index)))
                (edit (start end &rest pieces)
-                 (tuatara.buffer:buffer-edit buffer (vector (tuatara.text:make-edit start end (tuatara.text:string-octets (format nil "~{~a~}" pieces)))))))
+                 (tuatara.buffer:buffer-edit
+                  buffer (vector (tuatara.text:make-edit
+                                  start end (tuatara.text:string-octets (format nil "~{~a~}" pieces)))))))
           (let ((line (find name settings :key #'third :test #'string-equal)))
             (cond (line (edit (at (first line)) (at (second line)) prefix setting suffix))
                   ((null prefix)
                    (multiple-value-bind (prefix suffix) (file-local-marks buffer)
                      (edit size size
-                           (if (and (plusp size) (/= (tuatara.text:rope-octet (tuatara.buffer:buffer-text buffer) (1- size)) 10)) newline "")
-                           newline prefix "Local Variables:" suffix newline prefix setting suffix newline prefix "End:" suffix newline)))
+                           (if (and (plusp size)
+                                    (/= (tuatara.text:rope-octet (tuatara.buffer:buffer-text buffer) (1- size)) 10))
+                               newline
+                               "")
+                           newline prefix "Local Variables:" suffix newline prefix setting suffix newline
+                           prefix "End:" suffix newline)))
                   ;; a line of its own, after the last line when that has no line end
                   ((= stop (length tail))
-                   (edit size size (if (and (plusp (length tail)) (char/= (char tail (1- (length tail))) #\Newline)) newline "")
+                   (edit size size
+                         (if (and (plusp (length tail)) (char/= (char tail (1- (length tail))) #\Newline))
+                             newline
+                             "")
                          prefix setting suffix newline prefix "End:" suffix newline))
                   (t (edit (at stop) (at stop) prefix setting suffix newline)))))))
     (note-file-declares buffer name value)))

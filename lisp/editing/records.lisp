@@ -51,9 +51,9 @@ until then."
   "The record of ROPE holding its line from LINE to NEXT (the start of the
 line after it), records ending as ENDS says (RECORD-ENDS), a line each when
 ENDS is NIL: three values, where it starts, where the text of its last line
-ends and where the line after it starts. MEMO (a RECORD-MEMO), kept by one thread, holds the last
-record found and what was decided of it, so that the record's other lines,
-and the record after it, are known at once."
+ends and where the line after it starts. MEMO (a RECORD-MEMO), kept by one
+thread, holds the last record found and what was decided of it, so that the
+record's other lines, and the record after it, are known at once."
   (declare (type record-memo memo) (type fixnum line next))
   (let ((same (eq rope (record-memo-rope memo))))
     (unless (and same (<= (record-memo-start memo) line) (< line (record-memo-after memo)))
@@ -87,13 +87,11 @@ record: MEMO, LINE-RECORD's for that record, keeps it for its other lines."
   "The text of BUFFER's record from START, a line start, its last line end
 left out (RECORD-ENDS: a CSV's record may hold line breaks in quoted fields):
 its first megabyte at most, a byte-order mark the file begins with no part of
-it."
+it (BYTE-ORDER-MARK-LENGTH)."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
-         (end (min (record-bounds rope start (record-ends buffer)) (+ start +csv-scan-limit+)))
-         (text (tuatara.text:lenient-string (tuatara.text:rope-octets rope :start start :end end))))
-    (if (and (zerop start) (plusp (length text)) (char= (char text 0) (code-char #xfeff)))
-        (subseq text 1)
-        text)))
+         (end (min (record-bounds rope start (record-ends buffer)) (+ start +csv-scan-limit+))))
+    (tuatara.text:lenient-string
+     (tuatara.text:rope-octets rope :start (min end (+ start (byte-order-mark-length rope start))) :end end))))
 
 (defun first-records (buffer)
   "The text of BUFFER's first records, *RECORD-KEYS-LOOKED-AT* at most, its
@@ -116,8 +114,10 @@ as a string; NIL when it has none."
 (defun offered-fields (buffer fields)
   "The fields of BUFFER's records, cut as FIELDS has them, as a question
 offers them: a list of (NAME FIELD SAMPLE), NAME NIL for one that goes by its
-number, SAMPLE the first record's value. Named by FIELDS, else by the header
-when the first line is one (LIST-HEADER-P)."
+number, SAMPLE the first record's value (NIL when it is empty). Named by
+FIELDS, else by the header when the first line is one (LIST-HEADER-P). Every
+field the first record or the header has is offered, empty or not, up to
+*RECORD-FIELDS-OFFERED*."
   (let* ((header (list-header-p buffer))
          (top (record-line buffer 0))
          (sample (if header
@@ -131,9 +131,9 @@ when the first line is one (LIST-HEADER-P)."
             (loop for n from 0 below *record-fields-offered*
                   for heading = (and header (value top n))
                   for name = (or (nth n names) heading)
-                  for given = (value sample n)
-                  while (or (< n (length names)) given heading)
-                  collect (list name n given)))))))
+                  while (or (< n (length names)) (record-field-value fields sample n)
+                            (and header (record-field-value fields top n)))
+                  collect (list name n (value sample n))))))))
 
 (defun answered-field (answer offered keyed)
   "The field ANSWER names among OFFERED (as OFFERED-FIELDS gives them): a

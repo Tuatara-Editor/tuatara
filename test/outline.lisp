@@ -163,3 +163,37 @@ the buffer killed afterwards."
          (is = 271 (length (funcall table "1 head 9")))
       (sb-int:unencapsulate 'tuatara.text:split-words 'counted))
     (is = 1 splits)))
+
+(define-test (outline the-first-headings-listed)
+  ;; a text of more headings than a person chooses from lists the first so many, and the question says so
+  ;; set, not bound: the headings are found on a thread of their own
+  (let ((most tuatara.defaults::*outline-most-headings*))
+    (setf tuatara.defaults::*outline-most-headings* 50)
+    (unwind-protect
+         (let ((f (outline-run "M-g o" "many.txt" (format nil "~{* heading ~d~%~}" (loop for i below 200 collect i)))))
+           (true (tuatara.frontend.fake:fake-frame-showing f "1/50" "Go to heading (the first 50):")))
+      (setf tuatara.defaults::*outline-most-headings* most)))
+  (let ((finder (tuatara.defaults::regex-outline "^\\*+" #'length)))
+    (with-test-buffer (b "*many headings*" :text (format nil "~{* heading ~d~%~}" (loop for i below 200 collect i)))
+      (let ((rope (tuatara.buffer:buffer-text b)))
+        (is = 51 (length (funcall finder rope nil (constantly nil) 0 (tuatara.text:rope-octet-length rope) 50)))))))
+
+(define-test (outline the-part-shown-counted-alone)
+  ;; the headings of a narrowed buffer are counted from the start of the part shown: a part past the first so
+  ;; many of the whole text still lists its own, and says it lists the first of them only when it has more
+  (let ((finder (tuatara.defaults::regex-outline "^\\*+" #'length))
+        (text (format nil "~{* heading ~3,'0d~%~}" (loop for i below 200 collect i))))
+    (with-test-buffer (b "*many headings*" :text text)
+      (let* ((rope (tuatara.buffer:buffer-text b))
+             (low (search "* heading 150" text))
+             (high (search "* heading 190" text)))
+        (flet ((listed (low high)
+                 (tuatara.defaults::outline-entries (funcall finder rope nil (constantly nil) low high 50)
+                                                    rope 8 nil (constantly nil) low high 50)))
+          (multiple-value-bind (entries more) (listed low high)
+            (is = 40 (length entries))
+            (false more)
+            (is = 151 (third (first entries))))
+          (multiple-value-bind (entries more) (listed (search "* heading 100" text) (length text))
+            (is = 50 (length entries))
+            (true more)))))))

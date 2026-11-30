@@ -161,7 +161,8 @@ its own text, or its file's with %date% today's date and %author% your name."
                          (read-file-text (second value))
                        (error (e) (message "The template ~a could not be read: ~a" (first template) e) "")))
                (text (cl-ppcre:regex-replace-all "%date%" text (format-time "%Y-%m-%d" (get-universal-time)))))
-          (cl-ppcre:regex-replace-all "%author%" text (lambda (match) (declare (ignore match)) (user-full-name)) :simple-calls t))
+          (cl-ppcre:regex-replace-all "%author%" text (lambda (match) (declare (ignore match)) (user-full-name))
+                                      :simple-calls t))
         (or value ""))))
 
 ;;; Names
@@ -348,7 +349,11 @@ and for no tags. Only the first 4096 characters of HEAD are looked at."
         (let ((line (string-right-trim '(#\Return #\Space #\Tab) line)))
           (multiple-value-bind (key value)
               (multiple-value-bind (match groups)
-                  (cl-ppcre:scan-to-strings (if (eq style :org) "^#\\+(\\w+):(.*)$" "^(\\w+)\\s*[:=](.*)$") line)
+                  ;; each scanner made once, not for every line
+                  (cl-ppcre:scan-to-strings (if (eq style :org)
+                                                (load-time-value (cl-ppcre:create-scanner "^#\\+(\\w+):(.*)$") t)
+                                                (load-time-value (cl-ppcre:create-scanner "^(\\w+)\\s*[:=](.*)$") t))
+                                            line)
                 (if match (values (aref groups 0) (string-trim '(#\Space #\Tab) (aref groups 1))) (values nil nil)))
             (cond ((and key (string-equal key "title") (null title))
                    (setf title (if (eq style :org) value (unquoted value))))
@@ -423,7 +428,8 @@ thread."
     (multiple-value-bind (files indexed) (indexed-files root)
       (if indexed
           (values (loop for (relative . stamp) in files
-                        when (and (identifier-at-start-p (tuatara.io:native-file-name relative)) (funcall keep relative))
+                        when (and (identifier-at-start-p (tuatara.io:native-file-name relative))
+                                  (funcall keep relative))
                           collect (let ((stamp stamp)) (funcall entry relative (lambda () stamp) now)))
                   nil)
           (values nil
@@ -484,16 +490,22 @@ chosen from that directory, or NIL and what was typed when it is none of them."
   (let ((root (directory-name *formatted-file-directory*)))
     (call-with-formatted-files
      (lambda (listed source)
-       (let ((chosen (call-with-window-preview
+       (let* ((seen nil) (shown '()) (paths '())
+              (chosen
+                (flet ((fresh (entries)
+                         ;; the candidates and the paths made again only when the files listed change
+                         (unless (eq entries seen)
+                           (setf seen entries shown (mapcar #'third entries) paths (mapcar #'first entries)))))
+                  (call-with-window-preview
                       (lambda (candidate made)
                         (preview-file-buffer (concatenate 'string root (candidate-string candidate)) made))
                       (lambda (show)
                         (completing-read prompt
-                                         (lambda (input) (declare (ignore input)) (mapcar #'third (funcall listed)))
-                                         :require-match t :history (lambda () (mapcar #'first (funcall listed)))
+                                         (lambda (input) (declare (ignore input)) (fresh (funcall listed)) shown)
+                                         :require-match t :history (lambda () (fresh (funcall listed)) paths)
                                          :separator (code-char 0) :source source
                                          :none (or none (format nil "none in ~a" (abbreviated-path root)))
-                                         :preview (and preview *preview-formatted-files* show))))))
+                                         :preview (and preview *preview-formatted-files* show)))))))
          (if (find chosen (funcall listed) :key #'first :test #'equal)
              chosen
              (values nil chosen))))
@@ -561,14 +573,26 @@ it with a dot before it (typed or not), or \"\" for none."
          (text (if (zerop (length typed)) offered (string-trim "." typed))))
     (if (zerop (length text)) "" (concatenate 'string "." text))))
 
-(defun unique-identifier (directory time)
+(defun identifiers-taken (directory)
+  "The identifiers the names of the files in DIRECTORY begin with, a table of
+their first 15 characters, for UNIQUE-IDENTIFIER."
+  (let ((taken (make-hash-table :test 'equal)))
+    (dolist (entry (tuatara.io:directory-entries directory) taken)
+      (let ((name (first entry)))
+        (when (>= (length name) 15)
+          (setf (gethash (subseq name 0 15) taken) t))))))
+
+(defun unique-identifier (directory time &optional (taken (identifiers-taken directory)))
   "The identifier for a file made in DIRECTORY at universal TIME: that of the
-next second when a file there has it already."
-  (let ((names (mapcar #'first (tuatara.io:directory-entries directory))))
-    (loop for identifier = (time-identifier time)
-          while (some (lambda (name) (and (>= (length name) 15) (string= identifier name :end2 15))) names)
-          do (incf time)
-          finally (return identifier))))
+next second when a file there has it already. TAKEN, the identifiers there
+\(IDENTIFIERS-TAKEN), is read from DIRECTORY unless given; the identifier
+given is added to it, so that one table serves many files made there one
+after another."
+  (loop for identifier = (time-identifier time)
+        while (gethash identifier taken)
+        do (incf time)
+        finally (setf (gethash identifier taken) t)
+                (return identifier)))
 
 (defun formatted-file-start-text (type title keywords identifier time template)
   "The text a new file with a formatted name begins with: the header of its
@@ -631,30 +655,31 @@ typed: 20260927T213446--my-notes-on-the-garden__garden_project.org. It begins
 with the header for its kind (*FORMATTED-FILE-TYPES*). A name is an identifier
 from the time, -- and the title in lower case with hyphens, __ and the keywords
 joined by _. Nothing is written until the file is saved."
-  (multiple-value-bind (path new) (read-file-path "Find or create file: " :new-file t :note nil)
-    (cond
-      (new
-       ;; the directory typed: a new file there, all of its name asked
-       (let* ((title (read-string "New file TITLE: "))
-              (extension (read-formatted-extension))
-              (keywords (read-keywords "New file KEYWORDS: ")))
-         (make-formatted-file path title keywords extension)))
-      (path
-       (let ((full (tuatara.io:native (tuatara.io:expand-path path))))
-         (if (or (tuatara.io:path-stamp full)
-                 (buffer-visiting full))
-             (note-visited-path full (visit-path full))
-             (multiple-value-bind (directory name) (tuatara.io:path-directory-and-name full)
-               (if (unencryptable-name-p name)
-                   (message "~a is not made: only .gpg files can be encrypted" name)
-                   (let* ((title (read-string "New file TITLE: " :initial (file-name-base-of name)))
-                          ;; a name typed without its end: asked
-                          (extension (if (plusp (length (name-extension name)))
-                                         (name-extension name)
-                                         (read-formatted-extension)))
-                          (keywords (read-keywords "New file KEYWORDS: ")))
-                     (note-chosen-path full)
-                     (make-formatted-file directory title keywords extension))))))))))
+  (flet ((ask (title extension)
+           ;; the title (TITLE offered), the end of the name unless given, the keywords: three values
+           (let* ((title (read-string "New file TITLE: " :initial title))
+                  (extension (or extension (read-formatted-extension))))
+             (values title extension (read-keywords "New file KEYWORDS: ")))))
+    (multiple-value-bind (path new) (read-file-path "Find or create file: " :new-file t :note nil)
+      (cond
+        (new
+         ;; the directory typed: a new file there, all of its name asked
+         (multiple-value-bind (title extension keywords) (ask "" nil)
+           (make-formatted-file path title keywords extension)))
+        (path
+         (let ((full (tuatara.io:native (tuatara.io:expand-path path))))
+           (if (or (tuatara.io:path-stamp full)
+                   (buffer-visiting full))
+               (note-visited-path full (visit-path full))
+               (multiple-value-bind (directory name) (tuatara.io:path-directory-and-name full)
+                 (if (unencryptable-name-p name)
+                     (message "~a is not made: only .gpg files can be encrypted" name)
+                     ;; a name typed without its end: asked
+                     (multiple-value-bind (title extension keywords)
+                         (ask (file-name-base-of name)
+                              (and (plusp (length (name-extension name))) (name-extension name)))
+                       (note-chosen-path full)
+                       (make-formatted-file directory title keywords extension)))))))))))
 
 (defvar *formatted-file-subdirectory-history* '()
   "The directories chosen for new files, the latest first.")
@@ -702,8 +727,9 @@ written), *FORMATTED-FILE-TYPE* the default, offered first. Returns the entry."
   (let* ((writable (remove-if (lambda (type) (unencryptable-name-p (concatenate 'string "x" (second type))))
                               *formatted-file-types*))
          (names (mapcar (lambda (type) (string-downcase (symbol-name (first type)))) writable))
-         (chosen (completing-read "Select file TYPE: " names :require-match t
-                                                              :default (string-downcase (symbol-name *formatted-file-type*)))))
+         (chosen (completing-read "Select file TYPE: " names
+                                  :require-match t
+                                  :default (string-downcase (symbol-name *formatted-file-type*)))))
     (find chosen writable :key (lambda (type) (string-downcase (symbol-name (first type)))) :test #'string=)))
 
 (defun read-formatted-template ()
@@ -746,7 +772,10 @@ text already, asked first."
          (other "Another file...")
          (chosen (completing-read "Insert note template: "
                                   (append (mapcar (lambda (tp)
-                                                    (make-candidate (first tp) :annotation (if (consp (cdr tp)) "note template" "nothing")))
+                                                    (make-candidate (first tp)
+                                                                    :annotation (if (consp (cdr tp))
+                                                                                    "note template"
+                                                                                    "nothing")))
                                                   templates)
                                           (list (make-candidate other :annotation "any file, as it is")))
                                   :require-match t)))
@@ -758,7 +787,8 @@ text already, asked first."
            (what (if path (tuatara.io:native-file-name path) chosen)))
       (cond ((zerop (length text)) (message "~a is empty: nothing inserted" what))
             ((and (plusp (tuatara.buffer:buffer-size buffer))
-                  (not (y-or-n-p* (format nil "~a has text already: insert ~a at point anyway?" (tuatara.buffer:buffer-name buffer) what))))
+                  (not (y-or-n-p* (format nil "~a has text already: insert ~a at point anyway?"
+                                          (tuatara.buffer:buffer-name buffer) what))))
              (message "Nothing inserted"))
             (t (let ((at (point)))
                  (tuatara.buffer:buffer-insert buffer at (text-for-buffer text buffer))

@@ -27,7 +27,10 @@ directory itself is not renamed, moved or deleted either, nor a directory holdin
 one. Names are compared without regard to case. A file is evidence when the
 directory it really is in, links followed, is one of these or below one, and a
 drive mounted in a second place is evidence under both names. An entry that
-cannot be read is said in *Messages* and by \\[check-health], and left out.
+cannot be read (a typo, a malformed glob) is said in *Messages* and by
+\\[check-health], and until it is mended every file but those of Tuatara's own
+configuration directory (~/.config/tuatara/, where the init file is) counts as
+evidence: it opens safely and nothing is written, the mode line saying why.
 \\[describe-evidence] says whether a file is evidence and by which entry;
 \\[copy-from-evidence] copies files out of one, each checked by its SHA-256.
 - nil: no directory is evidence and nothing is looked at, as standard.
@@ -123,7 +126,8 @@ directory counts as the directory it leads to); an error saying why it cannot be
 error when it is not a path from the root or from ~/."
   (unless (and (stringp within) (plusp (length within)) (find (char within 0) "/~"))
     (refuse ":within ~s is not a directory's path from the root or from ~~/" within))
-  (remove-duplicates (list (nfc-name (written-directory-name within)) (nfc-name (real-directory-name within))) :test #'string=))
+  (remove-duplicates (list (nfc-name (written-directory-name within)) (nfc-name (real-directory-name within)))
+                     :test #'string=))
 
 (defun read-list-entry (given)
   "GIVEN, a list beginning with :name or :regex, read as an evidence entry; an
@@ -237,10 +241,12 @@ the thread keeping them (EVIDENCE-KEEPER) is woken to do it."
   "VALUE, a value of *EVIDENCE-DIRECTORIES*, read as EVIDENCE-RULES, the links its
 entries match not looked for yet: quick, on whichever thread asks."
   (let ((entries '()) (problems '()))
-    (dolist (given value)
-      (handling-errors-reported ("reading the evidence directory ~s" given)
-          (push (read-evidence-entry given) entries)
-        (error (e) (push (cons given (princ-to-string e)) problems))))
+    (if (alexandria:proper-list-p value)
+        (dolist (given value)
+          (handling-errors-reported ("reading the evidence directory ~s" given)
+              (push (read-evidence-entry given) entries)
+            (error (e) (push (cons given (princ-to-string e)) problems))))
+        (push (cons value "the setting is no list of entries") problems))
     (make-evidence-rules value (copy-tree value) (nreverse entries) (nreverse problems))))
 
 (defun next-evidence-generation ()
@@ -273,18 +279,20 @@ begin theirs as they are put in force)."
       (add-entry-targets entry targets)
       (setf (evidence-entry-links entry) how)))
   (forget-kept-answers rules)
-  (when (eq *evidence-rules* rules)
-    (next-evidence-generation))
   (setf (evidence-rules-linked rules) t))
 
 (defun forget-kept-answers (rules)
   "Drop every answer RULES keep, of each directory (DIRECTORY-EVIDENCE) and of
 holding (DIRECTORY-HOLDS-EVIDENCE-P), counting it, so that an answer worked out
-meanwhile is not kept (KEEP-ANSWER)."
+meanwhile is not kept (KEEP-ANSWER); for the rules in force, a new generation
+is begun, so that what is kept elsewhere by generation is worked out again
+too."
   (sb-ext:with-locked-hash-table ((evidence-rules-holding rules))
     (incf (evidence-rules-forgotten rules))
     (clrhash (evidence-rules-directories rules))
-    (clrhash (evidence-rules-holding rules))))
+    (clrhash (evidence-rules-holding rules)))
+  (when (eq *evidence-rules* rules)
+    (next-evidence-generation)))
 
 (defun keep-answer (rules table key value since)
   "Keep VALUE for KEY in TABLE, one of RULES' tables, unless the answers were
@@ -419,7 +427,35 @@ when nothing is."
     (and rules
          (loop for (given . why) in (evidence-rules-problems rules)
                collect (let ((*print-pretty* nil))
-                         (format nil "*evidence-directories*: ~s is left out: ~a" given why))))))
+                         (format nil "*evidence-directories*: ~s cannot be read: ~a; every file but Tuatara's ~
+                                      own configuration counts as evidence until it is mended"
+                                 given why))))))
+
+(defun configuration-directories ()
+  "Tuatara's own configuration directories, as native names: the one
+CONFIG-PATH names and the init file's (CONFIG-FILE), each as written and where
+it really is, links followed."
+  (let ((written (remove-duplicates (list (config-path "")
+                                          (tuatara.io:parent-path (tuatara.io:native (config-file))))
+                                    :test #'string=)))
+    (remove-duplicates (append written
+                               (loop for directory in written
+                                     for real = (ignore-errors (tuatara.io:real-path directory))
+                                     when real collect real))
+                       :test #'string=)))
+
+(defun unread-evidence-entry (rules &optional path)
+  "The first entry of RULES, *EVIDENCE-DIRECTORIES* as read, that could not be
+read, as (GIVEN . WHY); NIL when every one was, or when PATH, given, is in
+Tuatara's own configuration directory (CONFIGURATION-DIRECTORIES), so that the
+entry can be mended in the init file. While there is one, every other file
+counts as evidence."
+  (and (evidence-rules-problems rules)
+       (not (and path
+                 (let ((written (absolute-native path)))
+                   (some (lambda (directory) (tuatara.io:path-within-p written directory))
+                         (configuration-directories)))))
+       (first (evidence-rules-problems rules))))
 
 ;;; Which directories are evidence
 
@@ -463,32 +499,47 @@ it is read, for links it matches (ENTRY-LINK-TARGETS).")
     ((:name :regex) (car (last (evidence-entry-withins entry))))))
 
 (defun entry-link-targets (entry)
-  "The real paths of the directories that links matched by ENTRY lead to: a
-link named as an evidence directory (~/cases/2026-0001/evidence leading to a
-drive's directory) makes the directory it leads to evidence under its own path
-too. Looked for where the entry starts (ENTRY-SEARCH-ROOT), within
-*EVIDENCE-LINK-SEARCH-DIRECTORIES* directories, as deep as a glob without ** can
-match; NIL for an entry that may match anywhere. As a second value how they
-were looked for: :WHOLE, :CAPPED (the directories there were more) or :ANYWHERE."
-  (let ((root (entry-search-root entry)) (found '()) (how (if (entry-search-root entry) :whole :anywhere)))
+  "The real paths of the directories ENTRY matches by a path that goes through
+a link: a link named as an evidence directory (~/cases/2026-0001/evidence
+leading to a drive's directory), or a directory reached through a link on the
+way (~/cases/2026-0001 leading to a drive's directory that holds evidence/),
+makes the directory as it really is evidence under its own path too. Looked
+for where the entry starts (ENTRY-SEARCH-ROOT), the drives mounted there too,
+within *EVIDENCE-LINK-SEARCH-DIRECTORIES* directories, as deep as a glob
+without ** can match. A link is followed only where what it leads to can still
+hold a match (ENTRY-HOLDING); a directory matched is not entered, so that no
+link in evidence is read. NIL for an entry that may match anywhere. As a
+second value how they were looked for: :WHOLE, :CAPPED (the directories there
+were more) or :ANYWHERE."
+  (let ((root (entry-search-root entry)) (found '()) (how (if (entry-search-root entry) :whole :anywhere))
+        (through-links (make-hash-table :test 'equal)))
     (when (and root (eq :directory (tuatara.io:path-kind root)))
-      (let* ((glob (and (eq (evidence-entry-kind entry) :glob) (first (evidence-entry-pattern entry))))
+      ;; the depth counted on the glob the root is taken from, its front where it really is
+      (let* ((glob (and (eq (evidence-entry-kind entry) :glob) (car (last (evidence-entry-pattern entry)))))
              (depth (and glob (not (search "**" glob))
                          (max 0 (- (count #\/ glob) (count #\/ (string-right-trim "/" root)))))))
-        (unless (walk-directory (tuatara.io:slash-ended root)
-                                (lambda (directory relative listed)
-                                  (declare (ignore relative))
-                                  (when listed
-                                    (destructuring-bind (name kind &optional size own &rest rest) listed
-                                      (declare (ignore size rest))
-                                      (when (and (eq kind :directory) (eq own :symlink))
-                                        (let ((link (concatenate 'string directory name)))
-                                          (when (evidence-entry-matches-p entry link)
-                                            (let ((real (ignoring-errors-reported ("finding where ~a leads" link)
-                                                          (tuatara.io:real-path link))))
-                                              (when real (pushnew (nfc-name real) found :test #'string=))))))))
-                                  t)
-                                :max-depth depth :same-device t :limit *evidence-link-search-directories*)
+        (unless (walk-directory
+                 (tuatara.io:slash-ended root)
+                 (lambda (directory relative listed)
+                   (declare (ignore relative))
+                   (when listed
+                     (destructuring-bind (name kind &optional size own &rest rest) listed
+                       (declare (ignore size rest))
+                       (when (eq kind :directory)
+                         (let ((path (concatenate 'string directory name))
+                               (through (or (eq own :symlink) (gethash directory through-links))))
+                           (cond ((evidence-entry-matches-p entry path)
+                                  (when through
+                                    (let ((real (ignoring-errors-reported ("finding where ~a really is" path)
+                                                  (tuatara.io:real-path path))))
+                                      (when (and real (string/= real path))
+                                        (pushnew (nfc-name real) found :test #'string=))))
+                                  nil)
+                                 ((not through) t)
+                                 ((not (eq :no (entry-holding entry path)))
+                                  (setf (gethash (concatenate 'string path "/") through-links) t)
+                                  t)))))))
+                 :max-depth depth :no-pseudo t :follow-links t :limit *evidence-link-search-directories*)
           (setf how :capped))))
     (values found how)))
 
@@ -582,13 +633,14 @@ evidence directory is told so however far it leads."
                (return (cons directory entry))))))
 
 (defun learn-link-target (rules entry directory)
-  "When DIRECTORY, an evidence directory by ENTRY of RULES, is a link, make the
-directory it leads to evidence by ENTRY too from now on, what is kept of each
-directory dropped."
-  (when (eq :symlink (tuatara.io:path-kind directory :follow nil))
-    (let ((real (ignoring-errors-reported ("finding where ~a leads" directory) (tuatara.io:real-path directory))))
-      (when (and real (add-entry-targets entry (list (nfc-name real))))
-        (forget-kept-answers rules)))))
+  "When DIRECTORY, an evidence directory by ENTRY of RULES as written, really
+is elsewhere, a link on its path or itself a link, make the directory as it
+really is evidence by ENTRY too from now on, what is kept of each directory
+dropped and, for the rules in force, a new generation begun."
+  (let ((real (ignoring-errors-reported ("finding where ~a leads" directory) (tuatara.io:real-path directory))))
+    (when (and real (not (string-equal (nfc-name real) (nfc-name directory)))
+               (add-entry-targets entry (list (nfc-name real))))
+      (forget-kept-answers rules))))
 
 (defun absolute-native (path)
   "PATH as a native name from the root, as the system takes it: a relative
@@ -637,9 +689,11 @@ away writes nothing in evidence; with FOLLOW, by what it leads to as well,
 as when what it holds is read. Two values then: the
 evidence directory (a native name ending in /) and the entry of
 *EVIDENCE-DIRECTORIES* that makes it one, as written. NIL at once when the
-setting names no directory. A path on another machine (/ssh:HOST:/path) is told
-here by its name alone, as written, nothing asked of the server; the work
-done there asks it too (REMOTE-EVIDENCE)."
+setting names no directory. While an entry cannot be read (UNREAD-EVIDENCE-ENTRY)
+every path an entry read does not match is evidence too, but those in
+Tuatara's own configuration directory: the root, /, and that entry. A path on another machine (/ssh:HOST:/path) is told here by its name
+alone, as written, nothing asked of the server; the work done there asks it
+too (REMOTE-EVIDENCE)."
   (let ((rules (evidence-rules)))
     (when (and rules path)
       (let* ((remote (remote-name-p path))
@@ -647,15 +701,24 @@ done there asks it too (REMOTE-EVIDENCE)."
              (match (if remote
                         (written-evidence-match rules written)
                         (or (written-evidence-match rules written)
-                            (walked-evidence-match rules written :follow follow)))))
-        (and match (values (tuatara.io:slash-ended (car match)) (evidence-entry-given (cdr match))))))))
+                            (walked-evidence-match rules written :follow follow))))
+             (unread (unread-evidence-entry rules (and (not remote) written))))
+        (cond (match (values (tuatara.io:slash-ended (car match)) (evidence-entry-given (cdr match))))
+              (unread (values "/" (car unread))))))))
 
 (defun evidence-words (directory entry)
   "Why nothing is written in DIRECTORY, an evidence directory made one by ENTRY of
-*EVIDENCE-DIRECTORIES*, as every refusal of it says it."
-  (let ((*print-pretty* nil))
-    (format nil "~a is an evidence directory (*evidence-directories*: ~s), and nothing is written in it"
-            (abbreviated-path directory) entry)))
+*EVIDENCE-DIRECTORIES*, as every refusal of it says it; for an entry that cannot
+be read, that nothing is written anywhere until it is mended."
+  (let ((*print-pretty* nil)
+        (unread (let ((rules (evidence-rules)))
+                  (and rules (assoc entry (evidence-rules-problems rules) :test #'equal)))))
+    (if unread
+        (format nil "an entry of *evidence-directories* cannot be read (~s: ~a), and nothing but Tuatara's own ~
+                     configuration is written until it is mended"
+                entry (cdr unread))
+        (format nil "~a is an evidence directory (*evidence-directories*: ~s), and nothing is written in it"
+                (abbreviated-path directory) entry))))
 
 (defun evidence-refusal (operation path)
   "The words refusing OPERATION (a verb phrase, \"save\") on PATH, as every
@@ -663,9 +726,12 @@ refusal of a write in an evidence directory says them: NIL when PATH is no
 evidence (EVIDENCE-PATH-P)."
   (multiple-value-bind (directory entry) (evidence-path-p path)
     (and directory
-         (princ-to-string (make-condition 'tuatara.io:writing-refused :operation operation
-                                                                       :path (abbreviated-path (tuatara.io:clean-path (tuatara.io:native (tuatara.io:expand-path path))))
-                                                                       :reason (evidence-words directory entry))))))
+         (princ-to-string
+          (make-condition 'tuatara.io:writing-refused
+                          :operation operation
+                          :path (abbreviated-path
+                                 (tuatara.io:clean-path (tuatara.io:native (tuatara.io:expand-path path))))
+                          :reason (evidence-words directory entry))))))
 
 (defun evidence-writing-refusal (path &key dirfd fd)
   "Why nothing may be written at PATH, the words of EVIDENCE-WORDS, when it is
@@ -678,6 +744,7 @@ it writes \(TUATARA.IO:HOST-WRITING-REFUSAL)."
   (let ((rules (evidence-rules)))
     (cond ((null rules) nil)
           ((null path) t)
+          ((unread-evidence-entry rules path) (evidence-words "/" (car (unread-evidence-entry rules))))
           (t (let* ((written (absolute-native path))
                     (real (or (and fd (tuatara.io:fd-real-path fd))
                               (and dirfd (let ((directory (tuatara.io:fd-real-path dirfd)))
@@ -767,7 +834,8 @@ could be looked through, or NIL."
                                             (t t)))
                                     :max-depth deep :limit left)
               (unless found
-                (return (format nil "~a has more than ~:d directories to look through for evidence directories (*evidence-holding-search-directories*)"
+                (return (format nil "~a has more than ~:d directories to look through for evidence directories ~
+                                (*evidence-holding-search-directories*)"
                                 (abbreviated-path root) *evidence-holding-search-directories*))))
             (when found
               (return (evidence-words (car found) (evidence-entry-given (cdr found)))))
@@ -794,6 +862,8 @@ meanwhile, said so, with :LOOKING as a second value; a look that fails counts
 as holding one, its words saying why. NIL at once when the setting names no
 directory."
   (let ((rules (evidence-rules)))
+    (when (and rules (unread-evidence-entry rules (tuatara.io:native (tuatara.io:expand-path directory))))
+      (return-from directory-holds-evidence-p (evidence-words "/" (car (unread-evidence-entry rules)))))
     (when rules
       (let* ((directory (string-right-trim "/" (tuatara.io:native (tuatara.io:expand-path directory))))
              (directory (if (zerop (length directory)) "/" directory))
@@ -818,7 +888,7 @@ directory."
                             ((consp answer) (setf looks (append looks answer)))))))
                 (cond (yes (keep-answer rules table directory yes since))
                       ((null looks) (keep-answer rules table directory nil since))
-                      ((or (null (tuatara.command:running-editor)) (tuatara.command:away-from-editor-p))
+                      ((not (tuatara.command:on-editor-thread-p))
                        (keep-answer rules table directory (search-holding-or-why rules looks) since))
                       (t (keep-answer rules table directory :looking since)
                          (tuatara.runtime:make-guarded-thread
@@ -887,9 +957,15 @@ directory."
 
 (defun evidence-mode-line (editor buffer)
   "Mode line function, just before the buffer's name: Evidence, in
-:mode-line-evidence, for a file in an evidence directory (*EVIDENCE-DIRECTORIES*)."
+:mode-line-evidence, for a file in an evidence directory (*EVIDENCE-DIRECTORIES*);
+Evidence: setting unread for every file while an entry of it cannot be read."
   (declare (ignore editor))
-  (and (buffer-evidence buffer) (list " Evidence " :mode-line-evidence)))
+  (let ((directory (buffer-evidence buffer)))
+    (and directory
+         (list (if (and (equal directory "/") *evidence-rules* (unread-evidence-entry *evidence-rules*))
+                   " Evidence: setting unread "
+                   " Evidence ")
+               :mode-line-evidence))))
 
 (defvar *evidence-inodes* (list nil)
   "What is known of the files that have more than one name and are in evidence
@@ -926,7 +1002,8 @@ force; either way not every directory counts as gone through."
                                             (progn (decf left)
                                                    (unless (eq *evidence-rules* rules) (setf (car cancel) t)))
                                             (let ((stamp (fifth there)))
-                                              (when (and stamp (> (tuatara.io:stamp-nlink stamp) 1))
+                                              (when (and stamp (not (eq (fourth there) :directory))
+                                                         (> (tuatara.io:stamp-nlink stamp) 1))
                                                 (setf (gethash (cons (tuatara.io:stamp-dev stamp)
                                                                      (tuatara.io:stamp-ino stamp))
                                                                table)
@@ -937,12 +1014,15 @@ force; either way not every directory counts as gone through."
     (cons whole table)))
 
 (defun evidence-inode-p (stamp)
-  "True when the file with STAMP, which has more than one name, may be named in an evidence directory too. That
-is so when it is one of those found there, and while they are still looked for or could not all be. The
-files found are those under the directories the entries make evidence. They are looked for by a thread of its
-own whenever the rules change, never on the editor's."
+  "True when the file with STAMP, which has more than one name, may be named
+in an evidence directory too. That is so when it is one of those found there,
+and while they are still looked for or could not all be. The files found are
+those under the directories the entries make evidence (ENTRY-DIRECTORIES-FOUND),
+those links lead to too. They are looked for by a thread of its own whenever
+the rules change, never on the editor's. A directory has no other name: its
+count of names counts the directories in it."
   (let ((rules (evidence-rules)))
-    (when (and rules (> (tuatara.io:stamp-nlink stamp) 1))
+    (when (and rules (> (tuatara.io:stamp-nlink stamp) 1) (not (eq (tuatara.io:stamp-kind stamp) :directory)))
       (let ((answer (sb-thread:with-mutex (*evidence-inodes-lock*)
                       (unless (eq (car *evidence-inodes*) rules)
                         (setf *evidence-inodes* (cons rules :looking))
@@ -979,9 +1059,14 @@ phrase; NIL when it is not. A link counts when the file it leads to is
 evidence."
   (multiple-value-bind (directory entry) (evidence-path-p path :follow t)
     (and directory
-         (let ((*print-pretty* nil))
-           (format nil "it is in the evidence directory ~a (*evidence-directories*: ~s)" (abbreviated-path directory)
-                   entry)))))
+         (let ((*print-pretty* nil)
+               (unread (and *evidence-rules* (assoc entry (evidence-rules-problems *evidence-rules*) :test #'equal))))
+           (if unread
+               (format nil "~a/, every file being evidence while an entry of *evidence-directories* cannot be read ~
+                            (~s: ~a)"
+                       *in-evidence-words* entry (cdr unread))
+               (format nil "~a~a (*evidence-directories*: ~s)" *in-evidence-words* (abbreviated-path directory)
+                       entry))))))
 
 (defvar *evidence-directories-seen* (list nil)
   "The value of *EVIDENCE-DIRECTORIES* when the buffers were last told of it, and
@@ -1051,7 +1136,8 @@ ORIGINAL-SUM COPY-SUM EVIDENCE-DIRECTORY ENTRY)."
       (format s "Copied out of evidence by ~a~%" (tuatara:version-line))
       (format s "When: ~a~%Into: ~a~%Files: ~d~%" (tuatara.dates:format-time "%F %T %z" time) directory (length copies))
       (loop for (from to size original copy evidence entry) in copies
-            do (format s "~%File: ~a~%  From: ~a~%  Evidence directory: ~a (*evidence-directories*: ~s)~%  Size: ~:d octets~%  SHA-256 of the original: ~a~%  SHA-256 of the copy:     ~a~%"
+            do (format s "~%File: ~a~%  From: ~a~%  Evidence directory: ~a (*evidence-directories*: ~s)~%  ~
+                           Size: ~:d octets~%  SHA-256 of the original: ~a~%  SHA-256 of the copy:     ~a~%"
                        (tuatara.io:native-file-name to) from evidence entry size original copy)))))
 
 (defun write-copies-log (copies directory time)
@@ -1170,9 +1256,11 @@ directories are not copied: their files are. Copied in the background."
                                                     (tuatara.io:path-join directory
                                                                           (tuatara.io:native-file-name path))))
                                             paths))
-                             (there (remove-if-not (lambda (pair) (tuatara.io:path-kind (cdr pair) :follow nil)) pairs)))
+                             (there (remove-if-not (lambda (pair) (tuatara.io:path-kind (cdr pair) :follow nil))
+                                                   pairs)))
                         (if there
-                            (message "Nothing copied: ~{~a~^, ~} ~:[is~;are~] in ~a already, and nothing is written over"
+                            (message "Nothing copied: ~{~a~^, ~} ~:[is~;are~] in ~a already, ~
+                                              and nothing is written over"
                                      (mapcar (lambda (pair) (tuatara.io:native-file-name (cdr pair))) there)
                                      (rest there)
                                      (abbreviated-path directory))
@@ -1190,23 +1278,33 @@ directories are not copied: their files are. Copied in the background."
 
 (defun entry-directories-found (entry)
   "The directories on disk ENTRY of *EVIDENCE-DIRECTORIES* makes evidence, looking
-through at most *EVIDENCE-HEALTH-DIRECTORIES* directories on the drive of where it
-starts (ENTRY-SEARCH-ROOT), links not followed; two values, those found and
-whether every directory there was looked through. NIL and NIL when there is
-nowhere to start from."
+through at most *EVIDENCE-HEALTH-DIRECTORIES* directories below where it starts
+\(ENTRY-SEARCH-ROOT), the drives mounted there too, links not followed, a
+directory matched not entered; then the directories as they really are that it
+matches through links (ENTRY-LINK-TARGETS). Two values, those found and whether
+every directory there was looked through. NIL and NIL when there is nowhere to
+start from."
   (let ((root (entry-search-root entry)) (found '()))
-    (when (and root (eq :directory (tuatara.io:path-kind root)))
-      (let ((whole (walk-directory (tuatara.io:slash-ended root)
-                                   (lambda (directory relative entry-there)
-                                     (declare (ignore relative))
-                                     (cond ((null entry-there)
-                                            (when (evidence-entry-matches-p entry (string-right-trim "/" directory))
-                                              (push directory found))
-                                            t)
-                                           ;; within an evidence directory, nothing more to find
-                                           (t (not (member directory found :test #'string=)))))
-                                   :same-device t :limit *evidence-health-directories*)))
-        (values (nreverse found) whole)))))
+    (flet ((matched-p (directory)
+             (when (evidence-entry-matches-p entry (string-right-trim "/" directory))
+               (push directory found))))
+      (when (and root (eq :directory (tuatara.io:path-kind root)))
+        (let ((whole (walk-directory (tuatara.io:slash-ended root)
+                                     (lambda (directory relative listed)
+                                       (cond ((null listed)
+                                              (when (string= relative "") (matched-p directory))
+                                              t)
+                                             ;; nothing within a directory matched is entered, the root too
+                                             ((member directory found :test #'string=) nil)
+                                             ((and (eq (second listed) :directory) (eq (fourth listed) :directory))
+                                              (not (matched-p (concatenate 'string directory (first listed) "/"))))))
+                                     :no-pseudo t :limit *evidence-health-directories*)))
+          (dolist (target (evidence-entry-targets entry))
+            (let ((directory (tuatara.io:slash-ended target)))
+              (unless (or (member directory found :test #'string-equal)
+                          (not (eq :directory (tuatara.io:path-kind target :follow nil))))
+                (push directory found))))
+          (values (nreverse found) whole))))))
 
 (defun evidence-health-lines ()
   "What \\[check-health] says of *EVIDENCE-DIRECTORIES*, a line each: none (off),
@@ -1227,12 +1325,21 @@ or each entry with the directories it matches on disk, and those not read."
                                         whole
                                         (case (evidence-entry-links entry)
                                           ((nil) "the links it matches still being looked for")
-                                          (:capped (format nil "links it matches looked for in ~:d directories only (*evidence-link-search-directories*); a directory a link leads to is evidence once the link is written through"
+                                          (:capped (format nil "links it matches looked for in ~:d directories only ~
+                                                             (*evidence-link-search-directories*); a directory a link ~
+                                                             leads to is evidence once the link is written through"
                                                            *evidence-link-search-directories*))
-                                          (:anywhere (format nil "it may match anywhere, so links to it are not looked for (a directory a link leads to is evidence once the link is written through), and a repository or project of more than ~:d directories counts as holding an evidence directory: git's checkout, stash, pull and the like are refused there, and its language servers do not start; give it :within"
+                                          (:anywhere (format nil "it may match anywhere, so links to it are not looked ~
+                                                               for (a directory a link leads to is evidence once ~
+                                                               the link is written through), and a repository or ~
+                                                               project of more than ~:d directories counts as ~
+                                                               holding an evidence directory: git's checkout, stash, ~
+                                                               pull and the like are refused there, and its language ~
+                                                               servers do not start; give it :within"
                                                              *evidence-holding-search-directories*))))))
                 (loop for (given . why) in (evidence-rules-problems rules)
-                      collect (format nil "  ~s: not read, left out: ~a" given why))))))
+                      collect (format nil "  ~s: cannot be read, every file evidence until it is mended: ~a"
+                                      given why))))))
 
 (defun install-evidence ()
   "Have the mode line say Evidence for a file in an evidence directory

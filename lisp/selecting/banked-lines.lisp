@@ -141,10 +141,11 @@ do not hide is banked."
            (tuatara.display:shown-parts buffer (car span) (cdr span)))))
 
 (defun effective-line-spans (buffer)
-  "What \\<normal>\\[copy-selection-or-char], \\[delete-selection-or-char] and \\[yank-over-selection] take
-while lines are banked: the banked lines, and the lines of the selection made at
-the time; in order, those beside each other made one, the lines search
-filters hide left out (TUATARA.DISPLAY:SHOWN-PARTS)."
+  "What \\<normal>\\[copy-selection-or-char], \\[delete-selection-or-char] and
+\\[yank-over-selection] take while lines are banked: the banked lines, and the
+lines of the selection made at the time; in order, those beside each other
+made one, the lines search filters hide left out
+\(TUATARA.DISPLAY:SHOWN-PARTS)."
   (loop for (start . end) in (tuatara.text:merge-ranges
                               (sort (append (coerce (banked-spans-now buffer) 'list)
                                             (multiple-value-bind (start end) (selection-range)
@@ -266,48 +267,50 @@ beside each other at once; the banks elsewhere are kept."
         (message "No banked lines")
         (message "Discarded ~d banked line~:p" count))))
 
+(defun call-on-banked-lines (verb function)
+  "Call FUNCTION with the current buffer and the spans of its banked lines and
+of the lines of any selection (EFFECTIVE-LINE-SPANS), then let the selection
+go and say VERB, a past participle, and how many lines: Copied 3 lines."
+  (let* ((b (current-buffer)) (spans (effective-line-spans b)) (lines (span-line-count b spans)))
+    (funcall function b spans)
+    (setf (tuatara.buffer:buffer-mark-active-p b) nil)
+    (line-selection-clear b)
+    (message "~a ~d line~:p" verb lines)))
+
 (defun copy-banked ()
   "\\<normal>\\[copy-selection-or-char] on banked lines: copy them, with the lines of any
 selection, as one kill, and take them out of the bank."
-  (let* ((b (current-buffer)) (spans (effective-line-spans b)) (lines (span-line-count b spans)))
-    (kill-text (span-texts b spans) :append nil)
-    (spend-banks b spans)
-    (setf (tuatara.buffer:buffer-mark-active-p b) nil)
-    (line-selection-clear b)
-    (message "Copied ~d line~:p" lines)))
+  (call-on-banked-lines "Copied" (lambda (b spans)
+                                   (kill-text (span-texts b spans) :append nil)
+                                   (spend-banks b spans))))
 
 (defun delete-banked ()
   "\\<normal>\\[delete-selection-or-char] on banked lines: kill them, with the lines of any
 selection, as one kill and one change (DELETE-SPANS). When that would take
 part of the text a fold hides, but not all of it, nothing is killed: the fold
 is shown instead, and the key pressed again kills."
-  (let* ((b (current-buffer)) (spans (effective-line-spans b)) (lines (span-line-count b spans)))
-    (delete-spans b spans :before (lambda ()
-                                    (kill-text (span-texts b spans) :append nil)
-                                    (spend-banks b spans)))
-    (setf (tuatara.buffer:buffer-mark-active-p b) nil)
-    (line-selection-clear b)
-    (message "Deleted ~d line~:p" lines)))
+  (call-on-banked-lines "Deleted" (lambda (b spans)
+                                    (delete-spans b spans :before (lambda ()
+                                                                    (kill-text (span-texts b spans) :append nil)
+                                                                    (spend-banks b spans))))))
 
 (defun yank-over-banked (text)
   "\\<normal>\\[yank-over-selection] on banked lines: put TEXT in place of them and of
-the lines of any selection, as one change (DELETE-SPANS), where the first of them began. When
-the first ended in a newline and TEXT does not, the newline is put back after
-it, so the lines below stay lines of their own. When that would take part of
-the text a fold hides, but not all of it, nothing is replaced: the fold is
-shown instead, and the key pressed again replaces."
-  (let* ((b (current-buffer)) (spans (effective-line-spans b)) (lines (span-line-count b spans))
-         (first (first spans))
-         (newline (tuatara.buffer:buffer-newline b)))
-    (multiple-value-bind (insert restore) (paste-keeping-line-end b (car first) (cdr first) text)
-      (let ((after (aref (delete-spans b spans :replacements (cons insert (make-list (length (rest spans))))
-                                       :before (lambda () (spend-banks b spans)))
-                         0)))
-        (setf (tuatara.buffer:buffer-mark-active-p b) nil)
-        (line-selection-clear b)
-        (goto (- after (if restore (tuatara.text:string-octet-length newline) 0)))
-        (message "Replaced ~d line~:p" lines)))))
+the lines of any selection, as one change (DELETE-SPANS), where the first of
+them began. When the first ended in a newline and TEXT does not, the newline
+is put back after it, so the lines below stay lines of their own. When that
+would take part of the text a fold hides, but not all of it, nothing is
+replaced: the fold is shown instead, and the key pressed again replaces."
+  (call-on-banked-lines
+   "Replaced"
+   (lambda (b spans)
+     (let ((first (first spans)) (newline (tuatara.buffer:buffer-newline b)))
+       (multiple-value-bind (insert restore) (paste-keeping-line-end b (car first) (cdr first) text)
+         (let ((after (aref (delete-spans b spans :replacements (cons insert (make-list (length (rest spans))))
+                                                  :before (lambda () (spend-banks b spans)))
+                            0)))
+           (goto (- after (if restore (tuatara.text:string-octet-length newline) 0)))))))))
 
 (defun install-banks ()
   "Show banked lines in their face."
-  (pushnew 'banked-highlights *highlight-functions*))
+  (add-highlight-function 'banked-highlights :lasting))

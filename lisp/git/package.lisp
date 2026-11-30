@@ -11,7 +11,7 @@
                 #:ignoring-errors-reported #:refusal #:refuse
                 #:define-setting)
   (:import-from #:tuatara.defaults
-                #:*after-save-functions* #:ask-project-trust #:buffer-in-mode #:buffer-private-directory
+                #:*after-save-functions* #:ask-project-trust #:buffer-in-mode #:buffer-private-directory #:buffer-remote
                 #:call-answering-ssh #:check-not-saving #:column-text
                 #:*command-refusal-functions*
                 #:commands-for-mode #:conflict-look-through #:delete-private-directory #:diff-files #:diff-mode
@@ -24,10 +24,11 @@
                 #:list-entry-noun #:list-visit
                 #:list-folded #:list-section-at #:list-step-entry #:list-toggle-all-folds
                 #:list-toggle-fold #:mode-for-shown-text
-                #:list-toggle-section #:*made-text-keymap* #:make-owned-directory #:make-rimu-listing
+                #:list-toggle-section #:section-entry-p #:*made-text-keymap* #:make-owned-directory #:make-rimu-listing
                 #:marked-directory #:new-private-directory #:open-externally #:paths-changed #:private-cache-directory
                 #:private-directory #:project-look-only-reason #:project-trusted-p #:quit-window #:read-native-path
-                #:read-new-native-path #:read-whole-number #:real-directory #:rename-path-following
+                #:read-new-native-path #:read-whole-number #:real-directory #:remote-name-p #:rename-path-following
+                #:sandbox-time-zone
                 #:render-made-table-list #:render-pieces #:rimu-archive-list #:rimu-buffer-name #:rimu-column-allowed-p
                 #:rimu-column-in-background #:rimu-diff #:rimu-directory-p #:*rimu-disk-commands* #:rimu-duplicates
                 #:rimu-enter #:rimu-find #:rimu-find-text #:rimu-git #:rimu-goto-file #:rimu-home #:*rimu-keymap*
@@ -38,7 +39,7 @@
                 #:rimu-source-shown #:rimu-source-taken #:rimu-source-top #:rimu-toggle #:rimu-toggle-picture
                 #:rimu-update #:save-buffer-with-care #:save-buffers-kill-editor
                 #:plain-path-p #:say-in-background #:sectioned-pieces #:set-made-text #:show-file-metadata
-                #:show-list-text #:shown-file #:special-mode #:ssh-askpass-window-p #:ssh-refusal-words
+                #:show-list-text #:shown-file #:special-mode #:ssh-askpass-window-p #:system-ssh #:ssh-refusal-words
                 #:table-list-rows #:text-columns #:trash-changed
                 #:*trust-changed-functions* #:trusted-project-key #:trusted-project-key-current-p #:view-made-text
                 #:visit-entry #:visit-path)

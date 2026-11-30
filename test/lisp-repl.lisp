@@ -117,6 +117,18 @@ M-p and M-n bring back inputs; C-c C-b chooses the working buffer; Modal editing
                                                      (key-string "2)")))))))
     (is = 2 (count-substrings (format nil "~%3~%") text))))
 
+(define-test (lisp-repl printed-text-never-evaluated)
+  ;; text an evaluation printed is no input, however much it looks like a prompt and Lisp: RET on it, or on
+  ;; a line below it, evaluates nothing
+  (unwind-protect
+       (dolist (moves '("C-p C-p" "C-p"))
+         (let ((f (in-lisp-repl (format nil "~a RET ~a RET"
+                                        (key-string "(progn (write-line \"note> (setf *repl-test-mark* 1)\") nil)")
+                                        moves))))
+           (true (showing f "Not at command line"))
+           (false (boundp 'tuatara-user::*repl-test-mark*))))
+    (makunbound 'tuatara-user::*repl-test-mark*)))
+
 (define-test (lisp-repl tab-indents-or-completes)
   (flet ((typed (keys) (lisp-repl-text (nth-value 1 (in-lisp-repl keys)))))
     ;; after a name TAB completes it

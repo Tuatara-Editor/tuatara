@@ -90,7 +90,7 @@ the section holding it, NIL for one at the top."
 sections around its section (SECTIONED-PIECES): two for each, 0 for a line of
 a section at the top or of no member."
   (let ((entry (and (tuatara.buffer:buffer-local list 'list-section-parents) (list-entry-at list position))))
-    (if (and (consp entry) (eq (first entry) :member))
+    (if (member-entry-p entry)
         (loop for section = (section-parent list (third entry)) then (section-parent list section)
               while section
               sum 2)
@@ -231,15 +231,25 @@ pieces added, in order, as RENDER-PIECES and PIECES-TEXT take them."
          ,@body)
        (nreverse ,pieces))))
 
+(defun member-entry-p (entry)
+  "True when ENTRY, a line of a list in sections (SECTIONED-PIECES), is a
+member's line, (:MEMBER MEMBER SECTION)."
+  (and (consp entry) (eq (first entry) :member)))
+
+(defun section-entry-p (entry)
+  "True when ENTRY, a line of a list in sections (SECTIONED-PIECES), is a
+section's heading, (:SECTION NAME)."
+  (and (consp entry) (eq (first entry) :section)))
+
 (defun entry-member (entry)
   "The member ENTRY, a line of a list in sections (SECTIONED-PIECES), shows;
 NIL for a heading's or another line's."
-  (and (consp entry) (eq (first entry) :member) (second entry)))
+  (and (member-entry-p entry) (second entry)))
 
 (defun entry-member-or-self (entry)
   "The member ENTRY, a line of a list, shows when it is a section's member line
 \(ENTRY-MEMBER); else ENTRY itself, as a list without sections has it."
-  (if (and (consp entry) (eq (first entry) :member)) (second entry) entry))
+  (if (member-entry-p entry) (second entry) entry))
 
 (defun list-member-at (list)
   "The member of a section on the current line of LIST (SECTIONED-PIECES), or
@@ -261,8 +271,8 @@ or one of the lines under; NIL on another line."
                  to 0
                for entry = (svref entries index)
                do (cond ((null entry) (return nil))
-                        ((and (consp entry) (eq (first entry) :section)) (return (second entry)))
-                        ((and (consp entry) (eq (first entry) :member)) (return (third entry))))))))))
+                        ((section-entry-p entry) (return (second entry)))
+                        ((member-entry-p entry) (return (third entry))))))))))
 
 (defun list-goto-entry (list entry)
   "Put point of LIST at the start of the line showing ENTRY (EQUAL to one
@@ -311,7 +321,7 @@ showing, or unfold it when it is folded."
 \\`h' and \\`C-b', which move back, in a list in sections."
   (let* ((list (current-buffer))
          (section (list-section-at list)))
-    (when (and section (eq (first (list-entry-at list)) :section)
+    (when (and section (section-entry-p (list-entry-at list))
                (not (member section (list-folded list) :test #'equal)))
       (list-toggle-section list section))))
 

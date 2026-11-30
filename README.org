@@ -189,7 +189,7 @@ In the window and in a terminal alike:
 | 7-Zip (7zz)                    | the best of archives: encrypted 7z and rar, more zip methods; used before bsdtar |
 | LibreOffice (Writer, Calc, Impress) | Word, Excel, PowerPoint and OpenDocument files shown as pages    |
 | enchant and a hunspell dictionary | spelling                                                          |
-| git                            | the git status (=C-x g=), and packages fetched                       |
+| git (2.41 or newer)            | the git status (=C-x g=), and packages fetched                       |
 | GnuPG                          | =.gpg= files opened and saved encrypted                              |
 | OpenSSH and util-linux's setpriv | a daemon on another machine shown here (=--client=HOST:=), your ssh agent lent to it for each use you confirm; files on a server (=/ssh:HOST:/path=) |
 | xdg-utils                      | a file opened in the desktop's own program, a link in the browser    |
@@ -243,7 +243,7 @@ keys, faces and themes.
 
 * Status
 
-Version 0.90.50, a pre-release: in daily use by its author, its parts tested
+Version 0.90.51, a pre-release: in daily use by its author, its parts tested
 (=tools/test.sh=, about 225,000 checks), its interfaces still changing until
 1.0.0, the first stable release.
 
@@ -393,4 +393,7 @@ Tuatara says where its ideas come from:
 - alexandria, cl-ppcre, ASDF and Quicklisp :: the Common Lisp libraries Tuatara
   is built with, compiled into its program; each one's licence goes with every
   release.
+- Parachute, with documentation-utils, form-fiddle, trivial-custom-debugger and
+  trivial-indent :: the Common Lisp libraries the tests are written with; no
+  part of the program.
 

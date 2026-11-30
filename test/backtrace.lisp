@@ -15,6 +15,16 @@ own frames below left out; RET goes to the definition of the function called on 
        (unwind-protect (progn ,@body)
          (setf tuatara-user:*backtrace-on-error* ,old)))))
 
+(define-test (backtrace calls-read-through-sbcl-s-own-words)
+  ;; the calls under way are read as SBCL exports them: a list of them, the one asking among them, and
+  ;; with a secret at hand each call's function alone
+  (flet ((lines (secret)
+           (let ((tuatara.runtime:*secret-at-hand* secret))
+             (tuatara.runtime::backtrace-lines :count 20))))
+    (let ((open (lines nil)) (shut (lines t)))
+      (true (find-if (lambda (line) (eql 0 (search "(TUATARA.RUNTIME:BACKTRACE-LINES " line))) open) "~s" open)
+      (true (find "(TUATARA.RUNTIME:BACKTRACE-LINES)" shut :test #'string=) "~s" shut))))
+
 (define-test (backtrace errors-in-evaluation)
   (with-backtrace-on-error-restored
     ;; switched on, an evaluation's error shows *Backtrace*, the message too

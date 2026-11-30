@@ -20,12 +20,13 @@
 (defun wait-until (test seconds &key (interval 1/50))
   "Call TEST, a function of no arguments, every INTERVAL seconds until it
 returns true or SECONDS have passed (NIL: as long as it takes), asleep in
-between: what it returned, or NIL when the time ran out first."
+between, never past the end of SECONDS: what it returned, or NIL when the
+time ran out first."
   (loop with deadline = (and seconds (deadline-in seconds))
         for value = (funcall test)
         when value return value
         when (and deadline (deadline-passed-p deadline)) return nil
-        do (sleep interval)))
+        do (sleep (if deadline (max 0 (min interval (seconds-left deadline))) interval))))
 
 (defun seconds-since (time)
   "The seconds since TIME, in internal time units, as a ratio."
@@ -35,22 +36,14 @@ between: what it returned, or NIL when the time ran out first."
   "The milliseconds since TIME, in internal time units, as a number with a fraction."
   (/ (* 1000.0 (- (get-internal-real-time) time)) internal-time-units-per-second))
 
-;;; The time of day
-
-(defun local-time-stamp (time &optional (between #\Space))
-  "The universal TIME, which is after 1900, in local time as year, month, day,
-then BETWEEN, then hours, minutes and seconds: 2026-10-04 10:30:00, or with
-BETWEEN #\\T, 2026-10-04T10:30:00."
-  (multiple-value-bind (second minute hour day month year) (decode-universal-time time)
-    (format nil "~4,'0d-~2,'0d-~2,'0d~c~2,'0d:~2,'0d:~2,'0d" year month day between hour minute second)))
-
 ;;; Threads
 
 (defmacro with-thread-guard ((name) &body body)
   "Run BODY, the work of the thread called NAME: whatever goes wrong in it, a
 lack of memory too, ends that work and is reported in the debug log, never
-ending the editor with it. NIL then, else what BODY returns."
-  `(handler-case (progn ,@body)
+ending the editor with it; an error with the calls under way when debug mode
+is on (REPORTING-ERRORS). NIL then, else what BODY returns."
+  `(handler-case (reporting-errors ("the thread ~a" ,name) ,@body)
      (serious-condition (e)
        (ignore-errors (debug-report :thread "~a stopped: ~a" ,name (failure-words e)))
        nil)))
@@ -147,8 +140,8 @@ runs (PENDING-WORK-P), and return what it returns."
 THREAD is NIL, work that never had one."
   (or (null thread) (nth-value 1 (thread-result thread seconds))))
 
-(defun left-running (thread what)
+(defun left-running (thread what &optional (seconds *stop-wait*))
   "Report in the debug log that THREAD, doing WHAT, was told to stop and did
-not end in time, and is left to end on its own."
+not end within SECONDS, and is left to end on its own."
   (debug-report :job "~a did not stop within ~a s (thread ~a); left to end on its own"
-                what *stop-wait* (sb-thread:thread-name thread)))
+                what seconds (sb-thread:thread-name thread)))

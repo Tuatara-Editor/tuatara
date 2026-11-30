@@ -12,6 +12,12 @@
 (\\[fill-paragraph]) fills comments, not the code around them."
   :lighter "Prog")
 
+(define-major-mode lisp-family-mode prog-mode
+  "Lisp and the languages of its family: the parent of their modes. Hyphens
+join the words of their names, and their headings are comments of three
+semicolons or more and top-level forms."
+  :lighter "Lisp family" :interactive nil)
+
 (define-major-mode special-mode fundamental-mode
   "Read-only buffers made by commands, such as help and lists. Letters are the
 buffer's own keys first; modal editing adds NORMAL state's keys that move, select and
@@ -55,7 +61,7 @@ never changed by them (a CSV, a log).")
   (:method (mode buffer)
     "A file of a mode in *LINE-RECORD-MODES*, or made from one."
     (declare (ignore buffer))
-    (and mode (intersection *line-record-modes* (mode-precedence mode)) t)))
+    (and mode (loop for name in (mode-precedence mode) thereis (member name *line-record-modes*)) t)))
 
 (defgeneric mode-link-search (mode buffer search)
   (:documentation "Go to what SEARCH, the part after :: of a link to a file

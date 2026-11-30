@@ -135,10 +135,13 @@ reason that would have kept it in counts then.")
 
 (defun decision-on-file (fd path stamp usual)
   "Why the file open as file descriptor (FD) is to open safely, by where it
-really is and its STAMP (HOST-VISIT-SAFELY-REASON, USUAL as there), or NIL; a
-check that fails is answered by a phrase saying so, so that the file opens
-safely, and is told in the debug log."
-  (handler-case (host-visit-safely-reason tuatara.runtime:*host* (or (fd-real-path fd) path) stamp usual)
+really is and its STAMP (HOST-VISIT-SAFELY-REASON, USUAL as there), else by
+PATH as written, or NIL; a check that fails is answered by a phrase saying so,
+so that the file opens safely, and is told in the debug log."
+  (handler-case (let ((real (fd-real-path fd)))
+                  (or (host-visit-safely-reason tuatara.runtime:*host* (or real path) stamp usual)
+                      (and real (string/= real (native path))
+                           (host-visit-safely-reason tuatara.runtime:*host* path stamp usual))))
     (error (condition)
       (tuatara.runtime:debug-report :file "whether ~a opens safely could not be told, so it does: ~a"
                                     (native path) (tuatara.runtime:condition-words condition))
@@ -164,6 +167,27 @@ else NIL.")
   (class nil :read-only t :documentation "The class of the file system OPENED-FILE's file is on (FILE-SYSTEM-CLASS).")
   (why nil :read-only t
        :documentation "The phrase that made OPENED-FILE open safely though it was not asked to, or NIL."))
+
+(defun leased-mapping (fd path stamp size place taken)
+  "A lease held on the file at PATH, open as file descriptor (FD), of SIZE
+octets at STAMP, with the mapping that reads it; a copy, if one is needed,
+goes into the directory PLACE. NIL when no lease is granted or the file
+cannot be mapped, FD left as it was. Once mapped, the mapping owns FD and
+TAKEN, a function of no arguments, is called; should the lease not be kept
+after that (no thread to watch it), the lease is given back, the mapping
+closed with FD, and the error signalled."
+  (when (take-read-lease fd)
+    (let ((mapping (tuatara.runtime:ignoring-errors-reported ("mapping ~a" path)
+                     (tuatara.text:map-fd fd size path)))
+          (held nil))
+      (if (null mapping)
+          (release-lease fd)
+          (progn
+            (funcall taken)
+            (unwind-protect (prog1 (hold-lease mapping fd path stamp place) (setf held t))
+              (unless held
+                (release-lease fd)
+                (tuatara.text:close-mapping mapping))))))))
 
 (defun open-file-text (path &key safe usual)
   "The text of the file at PATH, as an OPENED-FILE. Refuses what is not a
@@ -200,16 +224,12 @@ however a link is changed meanwhile."
                               (format nil "it gives more than ~:d octets, the most read into memory"
                                       *memory-read-limit*)))
                      (values (tuatara.text:octets->rope octets) nil :memory nil))
-                   (let* ((lease (and *lease-large-files* (eq class :local) (take-read-lease fd)
-                                      (let ((mapping (tuatara.runtime:ignoring-errors-reported ("mapping ~a" path)
-                                                       (tuatara.text:map-fd fd size path))))
-                                        (if mapping
-                                            (progn (setf keep-fd t) ; the mapping owns it now
-                                                   (hold-lease mapping fd path stamp
-                                                               (if safe
-                                                                   (cache-directory)
-                                                                   (snapshot-directory path class :room size))))
-                                            (release-lease fd)))))
+                   (let* ((lease (and *lease-large-files* (eq class :local)
+                                      (leased-mapping fd path stamp size
+                                                      (if safe
+                                                          (cache-directory)
+                                                          (snapshot-directory path class :room size))
+                                                      (lambda () (setf keep-fd t)))))
                           (clone (and (null lease) (not safe) (eq class :local) (try-clone fd path))))
                      (cond
                        (lease
@@ -511,25 +531,41 @@ what was read is left only in the vector given."
     (declare (ignore late))
     (values (first outputs) (first over) cancelled)))
 
+(defun copy-descriptor (input output &key (path "standard input") limit cancel wipe)
+  "Copy everything the open descriptor INPUT gives, to its end, to the open
+descriptor OUTPUT a block at a time, never more than a block in memory.
+Returns how many octets were copied; with LIMIT, the copy stops once more
+than LIMIT came, true then as a second value; CANCEL, a cons, stops it when
+its car turns true, while it waits too, true then as a third value. With
+WIPE, the block is filled with zeros however the copy ends, so that nothing
+copied is left in memory (decrypted text). Waits: call it from a thread
+doing work in the background; in a job, asking it to stop ends the copy,
+however long INPUT waits to give more (a pipe that never ends)."
+  (let ((block (make-array (* 1024 1024) :element-type '(unsigned-byte 8)))
+        (size 0))
+    (unwind-protect
+         (loop (loop until (plusp (poll-fd input 1 1000))     ; POLLIN
+                     do (tuatara.runtime:job-check-stop)
+                        (when (and cancel (car cancel)) (return-from copy-descriptor (values size nil t))))
+               (let ((got (read-fd-into input block :path path)))
+                 (when (zerop got) (return size))
+                 (when (and limit (> (+ size got) limit)) (return-from copy-descriptor (values size t nil)))
+                 (write-octets output block :end got :path path)
+                 (incf size got)))
+      (when wipe (fill block 0)))))
+
 (defun copy-descriptor-to-scratch (input &key (path "standard input"))
   "Copy everything the open descriptor INPUT gives, to its end, into a new file
 with no name in the cache directory (OPEN-SCRATCH-FILE), so that its size is
-bounded by the disk and not by memory. Returns the descriptor of that file
-and the octets it holds, as two values. Waits: call it from a thread doing
-work in the background; in a job, asking it to stop ends the copy, however
-long INPUT waits to give more (a pipe that never ends)."
+bounded by the disk and not by memory (COPY-DESCRIPTOR). Returns the
+descriptor of that file and the octets it holds, as two values. Waits: call
+it from a thread doing work in the background; in a job, asking it to stop
+ends the copy, however long INPUT waits to give more (a pipe that never
+ends)."
   (let ((fd (open-scratch-file (cache-directory)))
-        (block (make-array (* 1024 1024) :element-type '(unsigned-byte 8)))
-        (size 0)
         (done nil))
     (unwind-protect
-         (progn
-           (loop (loop until (plusp (poll-fd input 1 1000))     ; POLLIN
-                       do (tuatara.runtime:job-check-stop))
-                 (let ((got (read-fd-into input block :path path)))
-                   (when (zerop got) (return))
-                   (write-octets fd block :end got :path path)
-                   (incf size got)))
+         (let ((size (copy-descriptor input fd :path path)))
            (setf done t)
            (values fd size))
       (unless done (tuatara.runtime:close-fd-quietly fd "the copy of ~a" path)))))
@@ -560,6 +596,18 @@ for a buffer whose file was not there."
 (defun (setf buffer-file-stamp) (stamp buffer)
   "Note STAMP as that of BUFFER's file as just read or saved (BUFFER-FILE-STAMP)."
   (setf (tuatara.buffer:buffer-local buffer :file-stamp) stamp))
+
+(defun note-file-renamed (buffer)
+  "Note the stamp of BUFFER's file again once it has been renamed, its
+contents untouched: a rename moves the file's change time (ctime), which
+alone would make a buffer that reads the file's own octets stale
+\(DISK-STATUS). Nothing is noted when the file is another one, or its size or
+modification time changed too."
+  (let* ((recorded (buffer-file-stamp buffer))
+         (path (tuatara.buffer:buffer-file buffer))
+         (now (and recorded path (path-stamp path :failure nil))))
+    (when (and now (same-content-p recorded now))
+      (setf (buffer-file-stamp buffer) now))))
 
 (defun buffer-for-file (path &key except safe)
   "The buffer visiting the file at PATH, other than EXCEPT, found by the file
@@ -702,17 +750,20 @@ means no change. :CHANGED means another program replaced or rewrote it, the
 buffer's text being safe. :STALE means it was rewritten in place while the
 buffer still reads its octets from it, so that the text shown can no longer
 be trusted. :DELETED means it is gone.
+For a buffer that reads its file's own octets, the file's change time (ctime)
+counts too: a program can write the file in place at its size and set its
+modification time back, but not its ctime, so that is :STALE as well; a
+change of permissions alone is then :STALE too, until the file is read again.
 The files of pseudo file systems (/proc, /sys) change as they are read, and
 count as :SAME."
-  (cond ((eq (tuatara.buffer:buffer-local buffer :file-class) :pseudo) :same)
-        ((and (null recorded) (null now)) :same)
-        ((null now) :deleted)
-        ((null recorded) :changed)
-        ((same-content-p recorded now) :same)
-        ((and (reads-own-file-p buffer)
-              (same-stamped-file-p recorded now))
-         :stale)
-        (t :changed)))
+  (let ((own (reads-own-file-p buffer)))
+    (cond ((eq (tuatara.buffer:buffer-local buffer :file-class) :pseudo) :same)
+          ((and (null recorded) (null now)) :same)
+          ((null now) :deleted)
+          ((null recorded) :changed)
+          ((if own (same-state-p recorded now) (same-content-p recorded now)) :same)
+          ((and own (same-stamped-file-p recorded now)) :stale)
+          (t :changed))))
 
 (defun reads-own-file-p (buffer)
   "True when BUFFER's text still reads its file's own octets with nothing to
@@ -926,7 +977,9 @@ stands where the file was when the reading began."
 
 (defun start-append-job (buffer fd from grown stamp recorded tail)
   "Read GROWN octets of the file open as FD from offset FROM in the background
-for BUFFER, an APPEND-JOB taking FD over, and add them when read."
+for BUFFER, an APPEND-JOB taking FD over once its thread runs, and add them
+when read. Returns the job; one with no thread (none to be had) has not taken
+FD."
   (let ((job (%make-append-job :buffer buffer :fd fd :from from :grown grown :stamp stamp :recorded recorded
                                :tail tail)))
     (setf (tuatara.buffer:buffer-local buffer :appending) job)
@@ -974,9 +1027,11 @@ otherwise or grew by more than *MEMORY-READ-LIMIT* octets."
                           (when (and (= (read-fd-at fd check (- old (length tail)) :path path) (length tail))
                                      (equalp check tail))
                             (if (> grown *append-at-once-most*)
-                                (progn (start-append-job buffer fd old grown now recorded tail)
-                                       (setf handed t)
-                                       grown)
+                                ;; FD is the job's once its thread runs; with none to be had, it is closed here
+                                (when (tuatara.runtime:job-thread
+                                       (start-append-job buffer fd old grown now recorded tail))
+                                  (setf handed t)
+                                  grown)
                                 (let ((added (make-array grown :element-type '(unsigned-byte 8))))
                                   (when (= (read-fd-at fd added old :path path) grown)
                                     (add-appended buffer added now tail)

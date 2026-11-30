@@ -31,10 +31,10 @@
 - nil: no grid.
 - (WHEN TIMES AFTER-TIME LINE): a grid. WHEN holds :daily for a grid on every
   day of a day's agenda, :today for one on today, :weekly for one on every
-  day of an agenda of any span, :require-timed for none on a day with no entry at a time of day. TIMES
-  are the times of the grid's lines (800 for 8:00). AFTER-TIME is what follows
-  a time, on the grid's lines and the entries' alike. LINE is the grid's
-  line."
+  day of an agenda of any span, :require-timed for none on a day with no
+  entry at a time of day. TIMES are the times of the grid's lines (800 for
+  8:00). AFTER-TIME is what follows a time, on the grid's lines and the
+  entries' alike. LINE is the grid's line."
   :values (or (member nil) list))
 
 (define-setting *org-agenda-category-width* 12
@@ -105,10 +105,12 @@ is over at the end of its day.
 (define-setting *org-agenda-refresh-minutes* 10
   "How often an agenda shown is drawn again by itself, in minutes.
 Drawn again, the time now in its grid and the days left to deadlines stay
-true. It is drawn again just after midnight too, and whenever an agenda file
-changes, in a buffer or on disk.
+true. It is drawn again just after midnight too, whenever an agenda file
+changes, in a buffer or on disk, and in the minute a line changes: a reminder
+turning faint at its time, an event once its end has passed, or the line of
+the time now moving past another line.
 - a time: minutes, or words such as \"30m\" or \"1h\"; 10 as standard.
-- nil: only at midnight and when a file changes."
+- nil: only at midnight, when a file changes and when a line does."
   :values (or (member nil) (minutes 1 *)))
 
 (define-setting *org-agenda-custom-commands*
@@ -131,7 +133,9 @@ go to the next and the previous span, \\[org-agenda-goto-today] to today, \\[org
 day; \\[org-agenda-log-mode] lists what was closed and clocked too; \\[revert-buffer] draws it again
 from the agenda files as they are, \\[quit-window] leaves. It is drawn again by itself
 too when an agenda file changes, in a buffer or on disk, every
-*org-agenda-refresh-minutes* minutes and just after midnight.
+*org-agenda-refresh-minutes* minutes, just after midnight and in the minute a
+line changes: a reminder turning faint at its time, an event once its end has
+passed, the line of the time now moving past another.
 \\`C-x a w', \\`C-x a m' and \\`C-x a y' show a week, a month and a year.
 \\[search-filter-regex] narrows the agenda to the entries whose lines match what is typed, as
 in every list, each date shown over the entries left under it and hidden with
@@ -195,8 +199,9 @@ first day (*ORG-AGENDA-START-ON-WEEKDAY*), the first of the month or the year."
     (format nil "~d:~2,'0d" hour minute)))
 
 (defun org-agenda-time-column (time end)
-  "The agenda's time column for an entry at TIME ending at END (or NIL): 14:00-15:00,
-or  8:00 followed by the time grid's AFTER-TIME, twelve columns wide."
+  "The agenda's time column for an entry at TIME ending at END (or NIL):
+14:00-15:00, or 8:00 at the right of five columns followed by the time grid's
+AFTER-TIME, twelve columns wide."
   (let ((text (if end
                   (format nil "~5@a-~a" (org-time-text time) (org-time-text end))
                   (format nil "~5@a~a" (org-time-text time) (or (third *org-agenda-time-grid*) "......")))))
@@ -230,62 +235,74 @@ column shows it."
 
 (defun org-agenda-deadline-face (item)
   "The face of a deadline line: imminent on its day and after, upcoming in the
-second half of its warning, distant before."
-  (destructuring-bind (&optional deadline own-warning repeats)
-      (getf (agenda-entry-facts (org-item-entry item)) :deadline)
-    (declare (ignore repeats))
-    (if (null deadline)
-        :org-upcoming-distant-deadline
-        (let* ((diff (- deadline (org-item-day item)))
-               (fraction (- 1 (/ diff (max 1 (or own-warning *org-deadline-warning-days*))))))
-          (cond ((>= fraction 1) :org-imminent-deadline)
-                ((>= fraction 1/2) :org-upcoming-deadline)
-                ((>= fraction 0) :org-upcoming-distant-deadline))))))
-
-(defun org-agenda-event-over-p (item today)
-  "True when ITEM is the line of an event (a timestamp or a range of days of
-an entry that is no task) that is over: of a day before TODAY, or today with
-its end, else its start, past now; a range's line today only on its last
-day, whose time is its end."
-  (let ((entry (org-item-entry item))
-        (day (org-item-day item)))
-    (and (org-item-type-in item "timestamp" "block")
-         (null (agenda-entry-todo entry))
-         (or (< day today)
-             (and (= day today) (org-item-time item)
-                  (if (org-item-type-in item "block")
-                      (and (loop for (nil nil first last) in (getf (agenda-entry-facts entry) :ranges)
-                                 thereis (and (= last today) (< first today)))
-                           (< (org-item-time item) (org-agenda-now-time (org-now))))
-                      (< (or (org-item-end item) (org-item-time item)) (org-agenda-now-time (org-now)))))))))
+second half of its warning (the deadline's own, else
+*ORG-DEADLINE-WARNING-DAYS*), distant before; a deadline by rule as a plain
+one."
+  (let* ((own-warning (second (getf (agenda-entry-facts (org-item-entry item)) :deadline)))
+         (fraction (- 1 (/ (or (org-item-deadline-days item) 0)
+                           (max 1 (or own-warning *org-deadline-warning-days*))))))
+    (cond ((>= fraction 1) :org-imminent-deadline)
+          ((>= fraction 1/2) :org-upcoming-deadline)
+          ((>= fraction 0) :org-upcoming-distant-deadline))))
 
 (defun org-agenda-reminder-item-p (item)
   "True when ITEM is the line of a reminder (ORG-REMINDER-ENTRY-P) on its day."
   (and (org-item-type-in item "scheduled" "past-scheduled" "timestamp" "block")
        (org-reminder-entry-p (org-item-entry item))))
 
-(defun org-agenda-reminder-over-p (item today)
-  "True when the reminder line ITEM is over: of a day before TODAY, or today
-with its time past now."
-  (let ((day (org-item-day item)))
-    (or (< day today)
-        (and (= day today) (org-item-time item) (< (org-item-time item) (org-agenda-now-time (org-now)))))))
+(defun org-agenda-item-over-at (item today)
+  "When the agenda line ITEM, today being TODAY, is over: T when it already
+is by its day, the time of day today (1427) once past whose minute it is, or
+NIL when it is not over by the end of today or is neither a reminder nor an
+event. A reminder (ORG-AGENDA-REMINDER-ITEM-P) is over from its own minute,
+as it is told then: one at 22:55 gives 22:54, one at 00:00 T. An
+event (a timestamp or a range of days of an entry that is no task) is over
+after its end, else its start; a range's line today only on its last day,
+whose time is its end. A time range that ends before it starts
+\(22:00-06:00) ends on the next day."
+  (let ((entry (org-item-entry item))
+        (time (org-item-time item)))
+    (cond ((org-agenda-reminder-item-p item)
+           (let ((day (org-item-day item)))
+             (cond ((< day today) t)
+                   ((and (= day today) time)
+                    (multiple-value-bind (hour minute) (org-time-hour-minute time)
+                      (let ((before (+ (* 60 hour) minute -1)))
+                        (if (minusp before) t (org-time-number (floor before 60) (mod before 60)))))))))
+          ((and (org-item-type-in item "timestamp" "block") (null (agenda-entry-todo entry)))
+           (let* ((blockp (org-item-type-in item "block"))
+                  (day (+ (org-item-day item)
+                          (if (and (not blockp) (org-time-overnight-p time (org-item-end item))) 1 0))))
+             (cond ((< day today) t)
+                   ((and (= day today) time)
+                    (if blockp
+                        (and (loop for (nil nil first last) in (getf (agenda-entry-facts entry) :ranges)
+                                   thereis (and (= last today) (< first today)))
+                             time)
+                        (or (org-item-end item) time)))))))))
+
+(defun org-agenda-over-p (item today)
+  "True when the reminder or event line ITEM is over, today being TODAY
+\(ORG-AGENDA-ITEM-OVER-AT): by its day, or today with its time past the
+minute now."
+  (let ((at (org-agenda-item-over-at item today)))
+    (or (eq at t) (and at (< at (org-agenda-now-time (org-now)))))))
 
 (defun org-agenda-item-face (item today)
   "The face of the agenda line ITEM, today being TODAY, by what it is: done,
-scheduled, a deadline, an event; an event that is over faint, as one done
-(ORG-AGENDA-EVENT-OVER-P), and a reminder (ORG-AGENDA-REMINDER-OVER-P)."
+scheduled, a deadline, an event; a reminder or an event that is over faint,
+as one done (ORG-AGENDA-OVER-P)."
   (cond ((org-item-type-in item "closed" "repeat-done" "cancelled" "moved") :org-agenda-done)
         ((org-item-type-in item "clock") :org-agenda-calendar-event)
         ((org-item-type-in item "todo" "tagsmatch") nil)
         ((org-item-type-in item "check") :warning)
         ((org-done-p (org-item-entry item)) :org-agenda-done)
         ((org-agenda-reminder-item-p item)
-         (if (org-agenda-reminder-over-p item today) :org-agenda-done :org-agenda-calendar-event))
+         (if (org-agenda-over-p item today) :org-agenda-done :org-agenda-calendar-event))
         ((org-item-type-in item "past-scheduled") :org-scheduled-previously)
         ((org-item-type-in item "scheduled") (if (eql (org-item-day item) today) :org-scheduled-today :org-scheduled))
         ((org-item-type-in item "deadline" "upcoming-deadline") (org-agenda-deadline-face item))
-        ((org-agenda-event-over-p item today) :org-agenda-done)
+        ((org-agenda-over-p item today) :org-agenda-done)
         (t :org-agenda-calendar-event)))
 
 (defun org-agenda-pieces-text (pieces)
@@ -424,6 +441,28 @@ first file's first, as the agenda keeps them (ORG-AGENDA-FILE-READ)."
           (pushnew word seen :test #'string=))))
     (nreverse seen)))
 
+(defun org-agenda-todo-choices (keyword keywords width)
+  "The lines of the TODO list's header saying how to list the items of
+another of KEYWORDS, the TODO keywords, each numbered, KEYWORD (NIL for all)
+in brackets: wrapped at WIDTH columns, a line after the first indented to
+line up. O(length of KEYWORDS)."
+  (let ((text (with-output-to-string (out)
+                (let ((column 0))
+                  (flet ((put (s) (write-string s out) (incf column (tuatara.display:string-columns s))))
+                    (put (substitute-command-keys
+                          (concatenate 'string "Press \\<org-agenda-mode>\\[universal-argument] N "
+                                       "\\[revert-buffer] (N 0 for all) to search again:")))
+                    (loop for word in (cons (if keyword "ALL" "[ALL]")
+                                            (mapcar (lambda (k) (if (equal k keyword) (format nil "[~a]" k) k))
+                                                    keywords))
+                          for n from 0
+                          for s = (format nil "(~d)~a" n word)
+                          do (when (> (+ column (tuatara.display:string-columns s) 1) width)
+                               (format out "~%~a" (spaces 21))
+                               (setf column 21))
+                             (put " ") (put s)))))))
+    (uiop:split-string text :separator '(#\Newline))))
+
 (defun org-agenda-view-lines (view width)
   "The lines of the agenda VIEW (a plist, ORG-AGENDA-VIEW) WIDTH columns
 wide, as a list of (PIECES . WHAT): PIECES each (TEXT . FACE), WHAT the agenda
@@ -458,7 +497,10 @@ the time grid, or NIL."
                             (list :day day))
                       (dolist (item all)
                         (if (org-item-type-in item "grid" "now")
-                            (line (org-agenda-grid-pieces item) (list :grid (org-item-time item)))
+                            (line (org-agenda-grid-pieces item)
+                                  (if (org-item-type-in item "now")
+                                      (list :grid (org-item-time item) :now)
+                                      (list :grid (org-item-time item))))
                             (line (org-agenda-item-pieces item width today) item)))))))
         (:todo
          (let* ((keywords (org-agenda-todo-keywords files))
@@ -466,24 +508,8 @@ the time grid, or NIL."
                            (if (integerp wanted) (and (plusp wanted) (nth (1- wanted) keywords)) wanted)))
                 (items (org-agenda-todo-list :files files :keyword keyword)))
            (line (structure (format nil "Global list of TODO items of type: ~a" (or keyword "ALL"))))
-           ;; the keywords to choose from, wrapped at the window's edge
-           (let ((text (with-output-to-string (out)
-                         (let ((column 0))
-                           (flet ((put (s) (write-string s out) (incf column (length s))))
-                             (put (substitute-command-keys
-                                   (concatenate 'string "Press \\<org-agenda-mode>\\[universal-argument] N "
-                                                "\\[revert-buffer] (N 0 for all) to search again:")))
-                             (loop for word in (cons (if keyword "ALL" "[ALL]")
-                                                     (mapcar (lambda (k) (if (equal k keyword) (format nil "[~a]" k) k))
-                                                             keywords))
-                                   for n from 0
-                                   for s = (format nil "(~d)~a" n word)
-                                   do (when (> (+ column (length s) 1) width)
-                                        (format out "~%~21@a" "")
-                                        (setf column 21))
-                                      (put " ") (put s)))))))
-             (dolist (part (uiop:split-string text :separator '(#\Newline)))
-               (line (list (cons part nil)))))
+           (dolist (part (org-agenda-todo-choices keyword keywords width))
+             (line (list (cons part nil))))
            (dolist (item items) (line (org-agenda-item-pieces item width today :times nil) item))))
         (:match
          (let ((items (org-agenda-match (getf view :match) :todo-only (getf view :todo-only)))
@@ -511,7 +537,8 @@ the time grid, or NIL."
   (and (consp what) (eq (first what) :day)))
 
 (defun org-agenda-grid-line-p (what)
-  "True when WHAT, what an agenda line shows, is a line of the time grid, (:GRID TIME)."
+  "True when WHAT, what an agenda line shows, is a line of the time grid, (:GRID TIME), or the
+line of the time now in it, (:GRID TIME :NOW)."
   (and (consp what) (eq (first what) :grid)))
 
 (defun org-agenda-buffer ()
@@ -563,45 +590,94 @@ the buffers visiting them read each time, so that an edit is followed at once.
 A key other than the one BUFFER was drawn from is looked for again at once, so
 that a change is never told from what was kept."
   (let ((kept *org-agenda-shown-sources*)
+        (files (org-agenda-files-in-force))
+        (drawn (and buffer (tuatara.buffer:buffer-local buffer 'list-key)))
         (now (get-internal-real-time)))
     (flet ((fresh ()
              (let ((key (org-agenda-sources-key)))
-               (setf *org-agenda-shown-sources* (list now (copy-list (org-agenda-files-in-force)) key))
-               key)))
-      (if (and kept (equal (second kept) (org-agenda-files-in-force))
+               (setf *org-agenda-shown-sources* (list now (copy-list files) key))
+               key))
+           (current-p (key old)
+             ;; KEY, a part of the key kept, as OLD has it, a buffer's version read now
+             (if (eq (first key) :buffer)
+                 (and (eq (first old) :buffer) (eq (second old) (second key))
+                      (eql (third old) (tuatara.buffer:buffer-version (second key))))
+                 (equal key old))))
+      (if (and kept (equal (second kept) files)
                (< (- now (first kept)) (* *org-agenda-files-looked-seconds* internal-time-units-per-second))
                (every (lambda (key) (or (not (eq (first key) :buffer)) (live-buffer-p (second key)))) (third kept)))
-          (let ((key (loop for key in (third kept)
-                           collect (if (eq (first key) :buffer)
-                                       (list :buffer (second key) (tuatara.buffer:buffer-version (second key)))
-                                       key))))
-            (if (or (null buffer) (equal key (tuatara.buffer:buffer-local buffer 'list-key)))
-                key
-                (fresh)))
+          (cond ((and buffer (= (length (third kept)) (length drawn)) (every #'current-p (third kept) drawn))
+                 ;; nothing changed since BUFFER was drawn: its own key, nothing made
+                 drawn)
+                (buffer (fresh))
+                (t (loop for key in (third kept)
+                         collect (if (eq (first key) :buffer)
+                                     (list :buffer (second key) (tuatara.buffer:buffer-version (second key)))
+                                     key))))
           (fresh)))))
 
+(defun org-agenda-next-change (whats now)
+  "The universal time after NOW, before the next midnight, at which an agenda
+drawn at NOW with the lines WHATS (ORG-AGENDA-VIEW-LINES) first draws a line
+otherwise: a reminder or an event goes over and turns faint
+\(ORG-AGENDA-ITEM-OVER-AT), at the start of the minute after the one it gives
+\(a reminder's own minute, an event's end or time), or the
+line of the time now in today's grid moves past a line, at the start of the
+grid line's minute or of the minute after an entry's time. NIL when nothing
+changes before midnight. Takes time linear in the number of lines."
+  (let* ((today (org-today now))
+         (minute (org-agenda-now-time now))
+         (nowp (find-if (lambda (what) (and (org-agenda-grid-line-p what) (eq (third what) :now))) whats))
+         (soonest nil)
+         (day nil))
+    (labels ((minutes (time) (multiple-value-bind (hour minute) (org-time-hour-minute time) (+ (* 60 hour) minute)))
+             (consider (time after)
+               ;; TIME as ORG-TIME-NUMBER has it, the change at its minute or, AFTER, at the next one
+               (let ((at (+ (minutes time) (if after 1 0))))
+                 (when (and (> at (minutes minute)) (or (null soonest) (< at soonest)))
+                   (setf soonest at)))))
+      (loop for what across whats
+            do (cond ((org-agenda-date-line-p what) (setf day (second what)))
+                     ((org-agenda-grid-line-p what)
+                      (when (and nowp (eql day today) (null (third what)))
+                        (consider (second what) nil)))
+                     ((org-agenda-item-p what)
+                      (let ((at (org-agenda-item-over-at what today)))
+                        (when (and (integerp at) (not (org-done-p (org-item-entry what))))
+                          (consider at t)))
+                      (when (and nowp (eql day today) (org-item-time what))
+                        (consider (org-item-time what) t)))))
+      (and soonest (< soonest (* 24 60))
+           (day-universal-time today 0 soonest)))))
+
 (defun org-agenda-compose (view width)
-  "The agenda VIEW, WIDTH columns wide, as three values: its text, the spans
-of its faces ((START END FACE) in octets) and what each line shows (a
-vector, as ORG-AGENDA-VIEW-LINES has it)."
-  (let ((lines (org-agenda-view-lines view width)))
+  "The agenda VIEW, WIDTH columns wide, as four values: its text, the spans
+of its faces ((START END FACE) in octets), what each line shows (a vector,
+as ORG-AGENDA-VIEW-LINES has it) and the universal time it next draws a line
+otherwise (ORG-AGENDA-NEXT-CHANGE), or NIL."
+  (let* ((now (org-now))
+         (lines (let ((*org-now* now)) (org-agenda-view-lines view width)))
+         (whats (coerce (mapcar #'cdr lines) 'vector)))
     (multiple-value-bind (text spans)
         (pieces-text (loop for ((pieces . nil) . more) on lines
                            append pieces
                            when more collect (string #\Newline)))
-      (values text spans (coerce (mapcar #'cdr lines) 'vector)))))
+      (values text spans whats (and (eq (getf view :kind) :agenda) (org-agenda-next-change whats now))))))
 
-(defun org-agenda-apply (buffer view text spans whats sources point)
+(defun org-agenda-apply (buffer view text spans whats sources point &optional change)
   "Put the agenda TEXT of VIEW, with its SPANS and WHATS (ORG-AGENDA-COMPOSE), in
 BUFFER, drawn from the agenda files as SOURCES (ORG-AGENDA-SOURCES-KEY) found
 them, narrowed again by the search filters on it (SHOW-LIST-TEXT). POINT
 :keep keeps it on its line, :today puts it on today's date (or the first
-date), :first on the first entry; a number puts it on that line."
+date), :first on the first entry; a number puts it on that line. CHANGE is
+the universal time a line of it is next drawn otherwise, NIL for none
+\(ORG-AGENDA-NEXT-CHANGE)."
   (let ((old-line (ignoring-errors-reported ("finding the line of point in ~a" (tuatara.buffer:buffer-name buffer))
                     (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-point buffer)))))
     (show-list-text buffer text spans '() :entries whats :key sources :refill 'org-agenda-refill)
     (setf (tuatara.buffer:buffer-local buffer 'org-agenda-drawn-view) view
-          (tuatara.buffer:buffer-local buffer 'org-agenda-drawn-at) (org-now))
+          (tuatara.buffer:buffer-local buffer 'org-agenda-drawn-at) (org-now)
+          (tuatara.buffer:buffer-local buffer 'org-agenda-change-at) change)
     (let ((texts (make-hash-table :test 'eq)) (first nil) (times (eq (getf view :kind) :agenda)))
       (loop for what across whats
             when (org-agenda-item-p what)
@@ -627,16 +703,17 @@ POINT as ORG-AGENDA-APPLY has it; where point goes once an agenda worked out
 in the background is put in (ORG-AGENDA-START-REFRESH) is forgotten."
   (let ((sources (org-agenda-sources-key))
         (view (copy-list (org-agenda-view buffer))))
-    (multiple-value-bind (text spans whats) (org-agenda-compose view (org-agenda-window-width buffer))
+    (multiple-value-bind (text spans whats change) (org-agenda-compose view (org-agenda-window-width buffer))
       (setf (tuatara.buffer:buffer-local buffer 'org-agenda-refresh-point) nil)
-      (org-agenda-apply buffer view text spans whats sources point))))
+      (org-agenda-apply buffer view text spans whats sources point change))))
 
 (define-record (agenda-refresh (:include tuatara.runtime:job) (:constructor make-agenda-refresh (buffer view sources))
                               (:copier nil))
   "An agenda of BUFFER worked out again in the background, a job
-\(TUATARA.RUNTIME:JOB): VIEW the view it is worked out for, SOURCES the agenda
-files as it found them (ORG-AGENDA-SOURCES-KEY), known once it has looked; RESULT, once done, the text,
-spans and lines ORG-AGENDA-COMPOSE gives, NIL when it gave up."
+\(TUATARA.RUNTIME:JOB): VIEW the view it is worked out for, SOURCES the
+agenda files as it found them (ORG-AGENDA-SOURCES-KEY), known once it has
+looked; RESULT, once done, the text, spans and lines ORG-AGENDA-COMPOSE
+gives, NIL when it gave up."
   (view nil :documentation "The view AGENDA-REFRESH works the agenda out for.")
   (sources nil :documentation "The agenda files as AGENDA-REFRESH found them, known once it has looked, or NIL.")
   (result nil
@@ -667,19 +744,15 @@ meanwhile. An agenda never drawn yet says it is being worked out."
   (unless (tuatara.buffer:buffer-local buffer 'org-agenda-refresh)
     (let* ((view (copy-list (org-agenda-view buffer)))
            (width (org-agenda-window-width buffer))
-           (open (org-agenda-open-snapshot))
            (job (make-agenda-refresh buffer view nil)))
       (setf (tuatara.buffer:buffer-local buffer 'org-agenda-refresh) job)
       (tuatara.runtime:start-job-thread
-       job (tuatara.runtime:carry-settings
-            *org-agenda-carried-settings*
+       job (org-agenda-work
             (lambda (job)
               ;; an agenda that cannot be worked out fails as a job does, saying why:
               ;; asked for again when its files change
-              (setf (agenda-refresh-result job)
-                    (let ((*org-agenda-snapshot* (org-agenda-snapshot-with open)))
-                      (setf (agenda-refresh-sources job) (mapcar #'third *org-agenda-snapshot*))
-                      (multiple-value-list (org-agenda-compose view width))))))
+              (setf (agenda-refresh-sources job) (mapcar #'third *org-agenda-snapshot*)
+                    (agenda-refresh-result job) (multiple-value-list (org-agenda-compose view width)))))
        :name "tuatara agenda"))))
 
 (defmethod tuatara.runtime:job-take-in ((job agenda-refresh))
@@ -703,7 +776,8 @@ asked for, not at every tick."
               (org-agenda-apply buffer nil words '() #() nil 0))
             ;; worked out again once its files change, not at every tick; another view asked for
             ;; meanwhile at once
-            (setf (tuatara.buffer:buffer-local buffer 'list-key) sources)
+            ;; (as they are now when it failed before it looked at them)
+            (setf (tuatara.buffer:buffer-local buffer 'list-key) (or sources (org-agenda-sources-key)))
             (message "~a" words)
             (unless (equal view (org-agenda-view buffer))
               (org-agenda-start-refresh buffer)))
@@ -711,9 +785,10 @@ asked for, not at every tick."
                 (current (org-agenda-view buffer)))
             ;; a result of the files as they were: never put over an agenda drawn from them as they are
             (when (and result (equal view current) (equal sources now))
-              (destructuring-bind (text spans whats) result
+              (destructuring-bind (text spans whats change) result
                 (org-agenda-apply buffer view text spans whats sources
-                                  (or (tuatara.buffer:buffer-local buffer 'org-agenda-refresh-point) :keep)))
+                                  (or (tuatara.buffer:buffer-local buffer 'org-agenda-refresh-point) :keep)
+                                  change))
               (setf (tuatara.buffer:buffer-local buffer 'org-agenda-refresh-point) nil))
             (when (or (and (not (equal view current))
                            (not (and (equal current (tuatara.buffer:buffer-local buffer 'org-agenda-drawn-view))
@@ -820,25 +895,30 @@ file that changed, made or deleted there, as by another program
     (setf *org-agenda-shown-sources* nil)
     (keep-shown-lists-current *editor*)))
 
-(defun org-agenda-next-redraw (drawn)
+(defun org-agenda-next-redraw (drawn &optional change)
   "The universal time an agenda drawn at DRAWN is drawn again by itself:
-*ORG-AGENDA-REFRESH-MINUTES* later, or at the midnight after DRAWN, whichever
-comes first."
+*ORG-AGENDA-REFRESH-MINUTES* later, at CHANGE when a line of it is then
+drawn otherwise (ORG-AGENDA-NEXT-CHANGE) and CHANGE is after DRAWN, or at the
+midnight after DRAWN, whichever comes first."
   (let ((midnight (day-universal-time (1+ (org-today drawn)))))
-    (if *org-agenda-refresh-minutes*
-        (min midnight (+ drawn (max 1 (round (* 60 *org-agenda-refresh-minutes*)))))
-        midnight)))
+    (min midnight
+         (if (and change (> change drawn)) change midnight)
+         (if *org-agenda-refresh-minutes*
+             (+ drawn (max 1 (round (* 60 *org-agenda-refresh-minutes*))))
+             midnight))))
 
 (defun org-agenda-redraw-due (buffer drawn)
   "The universal time the agenda BUFFER, drawn at DRAWN, is drawn again by
-itself (ORG-AGENDA-NEXT-REDRAW), worked out again only when DRAWN or
-*ORG-AGENDA-REFRESH-MINUTES* changed."
-  (let ((kept (tuatara.buffer:buffer-local buffer 'org-agenda-redraw-due)))
-    (if (and kept (eql (first kept) drawn) (eql (second kept) *org-agenda-refresh-minutes*))
-        (third kept)
-        (let ((due (org-agenda-next-redraw drawn)))
+itself (ORG-AGENDA-NEXT-REDRAW), worked out again only when DRAWN, the time
+a line of it changes or *ORG-AGENDA-REFRESH-MINUTES* changed."
+  (let ((kept (tuatara.buffer:buffer-local buffer 'org-agenda-redraw-due))
+        (change (tuatara.buffer:buffer-local buffer 'org-agenda-change-at)))
+    (if (and kept (eql (first kept) drawn) (eql (second kept) *org-agenda-refresh-minutes*)
+             (eql (third kept) change))
+        (fourth kept)
+        (let ((due (org-agenda-next-redraw drawn change)))
           (setf (tuatara.buffer:buffer-local buffer 'org-agenda-redraw-due)
-                (list drawn *org-agenda-refresh-minutes* due))
+                (list drawn *org-agenda-refresh-minutes* change due))
           due))))
 
 (defun org-agenda-refresh-tick (editor)
@@ -885,7 +965,11 @@ entries whose dates look wrong (\\[org-agenda-check-dates]), read from
          (custom (find key *org-agenda-custom-commands* :key #'first)))
     (setf (editor-message *editor*) nil)
     (cond (view (funcall (third view)))
-          (custom (destructuring-bind (key description type match &key header) custom
+          (custom (unless (and (<= 4 (length custom)) (evenp (length (cddddr custom)))
+                               (member (third custom) '(:tags-todo :tags :todo)))
+                    (refuse "The view ~a of *org-agenda-custom-commands* is written (KEY DESCRIPTION TYPE MATCH), ~
+                             TYPE one of :tags-todo, :tags and :todo" key))
+                  (destructuring-bind (key description type match &key header) custom
                     (declare (ignore key))
                     (ecase type
                       (:tags-todo (org-agenda-show (list :kind :match :match match :todo-only t
@@ -1194,10 +1278,10 @@ buffer (visited unseen when it is not open), point on its headline, and draw
 the agenda again; said instead when the entry is not there as it was, or is
 a checkbox the command is not for (*ORG-AGENDA-HEADLINE-ONLY*)."
   (let* ((entry (org-item-entry item))
-         (buffer (tuatara.io:visit-file (agenda-entry-file entry)))
          (refused (and (eq (agenda-entry-kind entry) :checkbox)
                        (cdr (assoc command *org-agenda-headline-only*))))
-         (start (and (not refused) (org-agenda-entry-start buffer entry))))
+         (buffer (and (not refused) (tuatara.io:visit-file (agenda-entry-file entry))))
+         (start (and buffer (org-agenda-entry-start buffer entry))))
     (cond (refused (message refused (agenda-entry-title entry)))
           ((null start)
            (message "That entry is no longer in its file as it was: ~
@@ -1259,7 +1343,7 @@ repeats moves on to its next date."
 its time, NIL for one of a time before or to come listed today (Sched. 2x:,
 In 3 d.:), which stands for the time open now."
   (and (or (org-item-type-in item "scheduled" "timestamp")
-           (and (org-item-type-in item "deadline") (uiop:string-prefix-p "Deadline:" (org-item-extra item))))
+           (and (org-item-type-in item "deadline") (eql 0 (org-item-deadline-days item))))
        (cons (org-item-day item) (org-item-time item))))
 
 (define-command org-agenda-cancel-task ()
@@ -1322,8 +1406,8 @@ file saved at once when it is one of *ORG-AGENDA-AUTOSAVE-FILES*."
   (org-agenda-clock-act 'org-clock-cancel))
 
 (define-command org-agenda-clock-in ()
-  "Clock in on the entry on the agenda's line, as \\[org-clock-in] does: a clock
-running is clocked out first."
+  "Clock in on the entry on the agenda's line, as \\<org-mode>\\[org-clock-in]
+does: a clock running is clocked out first."
   ;; the clock running elsewhere is clocked out first: that file saved too, as the entry's is
   (let ((clocked (and *org-clock* (org-clock-live-buffer *org-clock*))))
     (org-agenda-act 'org-clock-in)
@@ -1346,19 +1430,16 @@ agenda files open as their buffers have them (ORG-AGENDA-OPEN-SNAPSHOT) and
 the agenda's settings; the function that, on a thread of its own, looks at
 the others on disk (ORG-AGENDA-SNAPSHOT-WITH) and gives the days from FIRST to
 LAST the agenda lists entries on. NIL with no agenda files."
-  (let ((open (org-agenda-open-snapshot)))
-    (and (org-agenda-files-in-force)
-         (tuatara.runtime:carry-settings
-          *org-agenda-carried-settings*
-          (lambda ()
-            (let ((*org-agenda-snapshot* (org-agenda-snapshot-with open))
-                  (last-day nil))
-              ;; the lines come day by day: each day with any once
-              (loop for item in (org-agenda-span first (1+ (- last first))
-                                                 :files (mapcar #'first *org-agenda-snapshot*) :log nil)
-                    for day = (org-item-day item)
-                    unless (eql day last-day)
-                      collect (setf last-day day))))))))
+  (and (org-agenda-files-in-force)
+       (org-agenda-work
+        (lambda ()
+          (let ((last-day nil))
+            ;; the lines come day by day: each day with any once
+            (loop for item in (org-agenda-span first (1+ (- last first))
+                                               :files (mapcar #'first *org-agenda-snapshot*) :log nil)
+                  for day = (org-item-day item)
+                  unless (eql day last-day)
+                    collect (setf last-day day)))))))
 
 (define-command org-calendar-goto-agenda ()
   "Show the agenda of the week holding the calendar's day at point, point on

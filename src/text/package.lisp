@@ -12,7 +12,7 @@ batches, versions and anchors.")
    #:xml-local-children #:xml-find-all #:xml-all-text
    #:xml-first-text #:xml-parse #:*xml-deepest* #:*xml-most-elements* #:xml-escape
    #:xml-elements #:xml-element #:xml-top-elements #:xml-element-inner #:xml-element-inside #:xml-replace-elements
-   #:xml-value
+   #:xml-value #:xml-standard-names
    #:octet-at #:octets-integer #:octets-signed #:octets-put-integer #:octets-at-p #:base64-octets #:base64-string
    #:octets-ascii #:octets-search #:octets-find #:needle-at-p #:scan-chunk #:scan-chunk-backward
    #:+near-octets+
@@ -20,7 +20,8 @@ batches, versions and anchors.")
    #:octets-words
    #:utf-16-text #:octets-text #:make-octet-counter #:fold-content-line #:content-text-escaped #:content-parameter-text
    #:parse-decimal #:whole-number #:split-words #:number-formatter #:merge-ranges #:ranges-meet-p
-   #:*blank-characters* #:blank-char-p #:lowercase-hex-p #:+fnv-offset+ #:+fnv-prime+ #:octets-hash #:rope-hash #:string-hash #:nul-fields
+   #:*blank-characters* #:blank-char-p #:lowercase-hex-p #:+fnv-offset+ #:+fnv-prime+ #:octets-hash #:rope-hash
+   #:string-hash #:nul-fields
    ;; JSON
    #:json-read #:json-path-bounds #:json-write #:json-object #:json-get #:json-integer #:json-text #:json-items
    #:json-true-p #:json-error #:json-error-position #:json-error-text #:*json-deepest*
@@ -33,7 +34,7 @@ batches, versions and anchors.")
    #:mapping-holes #:mapping-torn #:rope-check-arrived #:rope-arrived-around #:not-arrived #:refuse-not-arrived
    #:rope-holes #:rope-hole-at #:+kept-ends+ #:with-read-pass #:note-read #:begin-file-read-pass #:file-read-pass-note
    #:end-file-read-pass
-   #:mapping-path #:mapping-length #:mapping-live #:mapping-fd #:mapping-sap #:mapping-rope #:map-rope-sources
+   #:mapping-path #:mapping-length #:mapping-live #:mapping-sap #:mapping-rope #:map-rope-sources
    ;; ropes
    #:rope #:rope-p #:make-rope #:string->rope #:octets->rope #:open-file-rope #:index-rope
    #:rope-octet-length #:rope-chars #:rope-utf16 #:rope-lines #:rope-indexed-p #:rope-holds-return-p
@@ -53,16 +54,18 @@ batches, versions and anchors.")
    #:line-end-octet-p #:octets-line-end-p #:line-text-ends-p #:octets-line-end-position
    #:octets-line-end-position-backward #:octets-line-ends
    #:rope-line-start #:rope-line-end #:rope-line-pieces #:map-rope-line-pieces
-   #:blank-line-octet-p #:*blank-line-octets* #:space-or-tab-char-p #:blank-text-p
+   #:blank-line-octet-p #:*blank-line-octets* #:space-or-tab-char-p #:blank-text-p #:indentation-end
    #:rope-pieces #:rope-slice #:splice-rope
    ;; edits
-   #:edit #:edit-p #:make-edit #:edit-start #:edit-end #:edit-insert #:edit-deleted
+   #:edit #:edit-p #:make-edit #:edit-start #:edit-end #:edit-insert #:edit-insert-start #:edit-insert-end
    #:edit-insert-length #:edit-delete-length
-   #:apply-edits #:inverse-edits #:rope-insert #:rope-delete
+   #:apply-edits #:rope-insert #:rope-delete
    ;; versions, batches and anchors
    #:version #:version-p #:make-version #:version-rope #:version-number #:version-batch
-   #:version-current-p #:version-commit #:edits-batch #:swap-batch #:version-swap #:version-adopt #:version-undo-edits
-   #:batch #:batch-p #:batch-edits #:batch-deltas #:batch-positions #:batch-swap
+   #:version-current-p #:version-commit #:edits-batch #:swap-batch #:version-swap #:version-adopt
+   #:batch #:batch-p #:batch-swap #:batch-growth #:batch-edit-count #:batch-edit-start #:batch-edit-end
+   #:batch-edit-insert-length #:batch-edit-position #:batch-edit-insert #:batch-edit-deleted #:text-before-batch
+   #:text-after-batch #:batch-octets
    #:swap #:swap-p #:make-swap #:swap-before #:swap-after #:swap-forward #:swap-backward
    #:map-position #:map-forward #:version-batches #:batch-rope-before #:changed-stretches
    #:carried-tally #:carried-tally-p #:carry-tally #:carried-lost-p

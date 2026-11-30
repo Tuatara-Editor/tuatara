@@ -189,14 +189,17 @@ said.
 
 A save asks a question before it does something you may not want. It asks if:
 
-- the file was changed on disk after you opened it, as =council.txt changed on
-  disk since it was read; overwrite it with this buffer?=. Say =n= and read the
-  other version first, as described later in this chapter;
-- the file is write-protected: =File ... is write-protected; try to save
-  anyway?=;
+- the file was changed on disk after you opened it, as =Overwrite council.txt
+  with this buffer?=, with the reason shown below the question. Say =n= and read
+  the other version first, as described later in this chapter;
+- the file is write-protected: =Save write-protected ...?=;
 - you save as a name that is already a file: =... exists; overwrite it?=;
 - you save as a name that another buffer has open. Tuatara offers to write over
-  it and kill that buffer.
+  it and kill that buffer: =Kill ... and write over its file?=;
+- you save as a file in a directory that is not there: =Make directory ...?=.
+
+Saving as a file in an evidence directory, or as a link that leads to one, is
+refused before anything is asked.
 
 A question that cannot be undone, such as writing over a file that exists, is
 answered by typing =yes= or =no= and pressing ~RET~. This is the same as for
@@ -256,7 +259,7 @@ before the key sets it: a positive number makes the buffer read-only and zero
 or a negative number makes it editable.
 
 If you turn read-only off in a file you may not write, the save still asks
-=File ... is write-protected; try to save anyway?= and the system may refuse.
+=Save write-protected ...?= and the system may refuse.
 
 A file opened safely is read-only too, and so are files in evidence directories.
 Those are the subject of chapter 12.
@@ -271,7 +274,10 @@ watches the files that you have open and tells you. The echo area and the
 mode line say =Changed on disk=, =Deleted on disk= or =Stale, read-only=. The
 last word means that the file was rewritten while it was shown from the disk, so
 the text on the screen is no longer what the file holds, and the buffer is
-read-only until you read the file again.
+read-only until you read the file again. A program that writes the file in
+place at its old size and sets its time back is caught too, by the time of the
+file's last change, which no program can set back; a change of the file's
+permissions alone also makes such a buffer stale.
 
 In every case Tuatara asks before it does anything to your text. A file that
 was changed on disk and a buffer with changes of your own are two versions
@@ -608,6 +614,23 @@ trust, listed by =M-x server-manager=, chapter 18. Each request has
 =*remote-seconds*= to be answered, 30 as standard. Past that, the work in hand
 fails and says so.
 
+Wherever Tuatara says or copies the name of such a file, it is the name you
+gave, =/ssh:pinetree:/etc/hosts=, never the copy's: ~M-x show-file-name~, a
+link kept by ~M-x org-store-link~, a snippet's =$TM_FILEPATH=. git finds no
+repository for it. Commands that work only on files here, such as
+~M-x diff-files~, ~M-x wipe-file~, ~M-x show-file-metadata~ and
+~M-x gpg-encrypt-file~, say the file is on another machine and do nothing.
+~M-x sha256-sum~ sums the copy here and says so. A clock started in such a
+file stops when you kill its buffer.
+
+Exporting such an Org or LaTeX file, as a PDF, a web page or a Word document,
+asks where the result goes: ~h~ a directory here, which it then asks for, or
+~t~ beside the file on its machine. The export is made in a directory of its
+own in the cache, never beside the copy, and then copied or sent where you
+said, over a file of that name. The echo area says where it went. A note on
+another machine kept by ~M-x org-store-link~ is a =file:/ssh:= link to it
+there, not a =denote:= link, which would look for it among your notes here.
+
 *** The first time you meet a machine
 
 When ssh meets a machine for the first time it asks if you trust it. Tuatara
@@ -665,7 +688,9 @@ no git column, and the list is read again after each change you make, not as
 files change. ~S~ does show sizes there, read in the background a directory at
 a time over the same connection, with nothing run on the server; chapter 10
 says how they may differ from sizes on your computer. ~g h~ lists your home
-directory on the server, and ~g l~ the directory listed before.
+directory on the server, and ~g l~ the directory listed before. In the buffer
+of a file on the server, ~C-x C-j~ lists its directory there, with the cursor
+on the file.
 
 A preview shows each file beside the list as you move. On a server each file
 must come to your computer first, so the preview starts off. ~P~ in the list
@@ -676,7 +701,8 @@ in evidence directories are not read for a preview, and a list opened safely has
 no preview.
 
 A server keeps no trash. A file deleted there is deleted for good, and the list
-says so in its question. A directory deleted there is looked at again just
+says so in its question. A deletion stopped part of the way says that what it
+deleted before stays deleted. A directory deleted there is looked at again just
 before it is gone into: one replaced by a link meanwhile is deleted as a link,
 and what it leads to is left alone.
 
@@ -827,7 +853,9 @@ ring, its registers are emptied, and the rectangle store lets go of a block
 taken from it. Each save encrypts it again. If the file is encrypted to a
 passphrase and not to a key, gpg-agent's prompt asks at once. When the
 minibuffer is what asks (next section), the buffer waits until you press ~RET~
-first. ~M-x gpg-decrypt-with-passphrase~ is the same.
+first. ~M-x gpg-decrypt-with-passphrase~ is the same. It also tries again
+when decrypting failed for another reason, as when gpg-agent gave no answer in
+time or a card was not in its reader.
 
 Whom a file is encrypted to is a choice for each save.
 ~M-x gpg-choose-encryption-keys~ chooses again, between keys and a passphrase,
@@ -901,7 +929,11 @@ and clipboard managers, can read it and keep it.
 signature, =FILE.sig=, which leaves the file as it is; clear-signed text,
 =FILE.asc=; or a signed file, =FILE.gpg=. ~M-x gpg-sign-region~ clear-signs the
 selected text in place. ~M-x gpg-verify-file~ and ~M-x gpg-verify-region~ check
-a signature. They say who signed, when, and how far that key is trusted. Text
+a signature. They say who signed, when, and how far that key is trusted. Given
+a file with =FILE.sig= or =FILE.asc= beside it, ~M-x gpg-verify-file~ checks
+that signature against it, and says which signature file it used. Clear-signed
+text, and a file whose neighbour is no signature (a key, an encrypted copy),
+is checked by its own signature instead. Text
 with more than one signature gets each in turn, as in "2 signatures: good
 signature by ...; BAD signature by ...". The answer begins "Good signature"
 only when there is one signature, it holds, and gpg ended without an error.
@@ -977,7 +1009,7 @@ with ~RET~:
   in =*open-externally-kinds*= are opened so: pictures, PDFs, sound and video. A
   program named =holiday.jpg= is refused. Office documents can hold macros, so
   they are opened only once you add their kinds (=:docx=, =:xlsx=, =:pptx=,
-  =:odt=, =:ods=, =:odp=) to the setting.
+  =:odt=, =:ods=, =:odp=, =:odg=, =:odf=) to the setting.
 - =n= opens nothing.
 - =e= trusts that one file, once you have examined it and judged it safe. The
   file itself is opened where it is, whatever its kind, so it may run what it
@@ -1062,6 +1094,11 @@ In bash, pressing ~TAB~ after =tuatara -= completes the options, and after an
 option that takes a file, or after a plain word, the file names. The
 distribution packages install this completion, and the AppImage does with
 =--install-desktop=. Both need the bash-completion package of the system.
+
+An option Tuatara does not take, or one given a value it cannot use, such as
+=--frames 99=, is said in one line on standard error, followed by a line
+pointing at ~tuatara --help~, and Tuatara exits with code 2. So is an option of
+one value given twice with two values, such as =--daemon=a --daemon=b=.
 
 The table at the end of this section lists every option, as ~tuatara --help~
 does. The ones that start the daemon, make a client, compare files or merge

@@ -67,10 +67,10 @@ for the editor woken there once, a function called there."
   (if (listp keys)
       (dolist (part keys)
         (case part
-          (:wait (tuatara.frontend.fake:fake-queue-action f #'wait-for-minibuffer-source))
-          (:tick (tuatara.frontend.fake:fake-queue-action f (lambda () nil)))
+          (:wait (tuatara.frontend.fake:fake-queue-event f #'wait-for-minibuffer-source))
+          (:tick (tuatara.frontend.fake:fake-queue-event f (lambda () nil)))
           (t (if (functionp part)
-                 (tuatara.frontend.fake:fake-queue-action f part)
+                 (tuatara.frontend.fake:fake-queue-event f part)
                  (tuatara.frontend.fake:fake-queue-keys f part)))))
       (tuatara.frontend.fake:fake-queue-keys f keys)))
 
@@ -151,12 +151,14 @@ given up for this session), unless a test wants it asked."
         when (and (<= start column) (< column end))
           append (if (listp face) face (list face))))
 
-(defun run-keys (keys &key (text "") (width 40) (height 8) file cell-pixels)
+(defun run-keys (keys &key (text "") (width 40) (height 8) file cell-pixels (keep-history t))
   "Run an editor session on a scratch buffer holding TEXT (or FILE) with KEYS
 typed (a string, or a list of strings and :WAIT, QUEUE-TEST-KEYS); return the
 frontend and the editor. CELL-PIXELS, a cell's width and height in pixels as
-a list, has the frontend show pictures."
-  (let ((f (tuatara.frontend.fake:make-fake-frontend :width width :height height :cell-pixels cell-pixels)))
+a list, has the frontend show pictures. KEEP-HISTORY false has the frontend
+keep only the last frame painted (MAKE-FAKE-FRONTEND)."
+  (let ((f (tuatara.frontend.fake:make-fake-frontend :width width :height height :cell-pixels cell-pixels
+                                                     :keep-history keep-history)))
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (unless file (tuatara.buffer:make-buffer "*scratch*" :text text))
@@ -549,6 +551,23 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
         (true (find 'tuatara.defaults::find-file offered :key #'tuatara.command:candidate-result))))
     (is = 0 said)))
 
+(define-test (command offered-once-a-name)
+  ;; a package's command and the stub that stood for it before the package loaded share a name: M-x offers
+  ;; it once, the package's own
+  (let ((stub (make-symbol "FOLLOWUP-OFFERED-ONCE")) (own (make-symbol "FOLLOWUP-OFFERED-ONCE")))
+    (unwind-protect
+         (multiple-value-bind (f editor) (run-keys "" :text "")
+           (declare (ignore f))
+           (tuatara.command:install-command stub (lambda ()) "The stub.")
+           (setf (gethash own tuatara.command::*commands*) (lambda ()))
+           (let* ((tuatara.command:*editor* editor)
+                  (named (remove "followup-offered-once" (tuatara.defaults::command-candidates :everywhere t)
+                                 :test-not #'string= :key #'tuatara.command:candidate-string)))
+             (is = 1 (length named))
+             (is eq own (tuatara.command:candidate-result (first named)))))
+      (tuatara.command::forget-command stub)
+      (tuatara.command::forget-command own))))
+
 (define-test (command key-only-commands-not-offered)
   ;; commands made for keys alone are not offered by M-x, but a key still runs them
   (multiple-value-bind (f editor) (run-keys "" :text "")
@@ -575,6 +594,24 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
   "Fail, for the tests: a place of commands whose test fails for BUFFER."
   (declare (ignore buffer))
   (error "The place could not be told."))
+
+;; a transient map whose KEEP function fails goes, its EXIT function called, and the commands after
+;; it run as ever
+(define-test (command failing-transient-keep-takes-the-map-down)
+  (let ((exited nil) (keymap (tuatara.command:make-keymap)))
+    (multiple-value-bind (f editor)
+        (run-keys (list (lambda ()
+                          (tuatara.command::set-transient-map tuatara.command:*editor* keymap
+                                                              (lambda (command)
+                                                                (declare (ignore command))
+                                                                (error "keep failed for a test"))
+                                                              (lambda () (setf exited t))))
+                        "C-f" "C-f")
+                  :text "abc")
+      (declare (ignore f))
+      (false (tuatara.command::editor-transient-map editor))
+      (true exited)
+      (is = 2 (tuatara.buffer:buffer-point (tuatara.display:window-buffer (tuatara.command:editor-window editor)))))))
 
 (define-test (command broken-places-contained)
   ;; a command made for a mode that is gone (its name left in no Lisp package), for a test
@@ -993,13 +1030,31 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
     (setf (tuatara.buffer:buffer-local b :line-prefix-function)
           (lambda (&rest args) (declare (ignore args)) (error 'type-error :datum 10105 :expected-type 'list)))
     (tuatara.frontend.fake:fake-queue-keys f "M-x")
-    (tuatara.frontend.fake:fake-queue-action f (lambda () nil))
+    (tuatara.frontend.fake:fake-queue-event f (lambda () nil))
     (tuatara.frontend.fake:fake-queue-keys f "C-g")
     (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults :buffer b)
     (true (tuatara.frontend.fake:fake-frame-showing f "This window cannot be shown" "10105"))
     (true (tuatara.frontend.fake:fake-frame-showing f "kills this one" "quits"))
     (true (loop for screen in (tuatara.frontend.fake::fake-history f)
                 thereis (some (lambda (row) (uiop:string-prefix-p "M-x" row)) screen)))
+    (tuatara.buffer:kill-buffer b)))
+
+(define-test (command failing-mode-line-and-pictures-leave-the-window-shown)
+  ;; a mode line function, or a buffer's function placing pictures, that fails is said once; the window is
+  ;; drawn without it, the standard mode line in its place, not the frame saying it cannot be shown
+  (let* ((f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 10 :cell-pixels '(8 16)))
+         (b (let ((old (tuatara.buffer:find-buffer "*half-broken*"))) (when old (tuatara.buffer:kill-buffer old))
+              (tuatara.buffer:make-buffer "*half-broken*" :text (format nil "one~%two~%")))))
+    (setf (tuatara.buffer:buffer-local b :row-pictures-function)
+          (lambda (&rest args) (declare (ignore args)) (error "no pictures 10106")))
+    (tuatara.frontend.fake:fake-queue-event
+     f (lambda ()
+         (setf (tuatara.command:editor-mode-line-function tuatara.command:*editor*)
+               (lambda (&rest args) (declare (ignore args)) (error "no mode line 10107")))))
+    (tuatara.frontend.fake:fake-queue-keys f "C-g")
+    (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults :buffer b)
+    (false (tuatara.frontend.fake:fake-frame-showing f "cannot be shown"))
+    (true (tuatara.frontend.fake:fake-frame-showing f "*half-broken*"))
     (tuatara.buffer:kill-buffer b)))
 
 (define-test (command drawing-fails-said-escaped)
@@ -1060,7 +1115,7 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
   ;; said on another thread: handed to the editor's, which shows it and keeps it
   (let ((handed nil))
     (let* ((f (tuatara.frontend.fake:make-fake-frontend :width 80 :height 8)))
-      (tuatara.frontend.fake:fake-queue-action
+      (tuatara.frontend.fake:fake-queue-event
        f (lambda ()
            (sb-thread:join-thread
             (sb-thread:make-thread
@@ -1095,6 +1150,31 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
       (is = 1
           (count-matches "broken on purpose"
                          (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*")))))))
+
+(define-test (command highlight-layers)
+  ;; each way of marking text paints in its layer, whatever order it was added in: what is lit for a moment
+  ;; over the selections and the region, and those over banked lines
+  (let ((tuatara.command:*highlight-functions* (list 'tuatara.command::region-highlights))
+        (tuatara.command::*highlight-function-layers* (list (cons 'tuatara.command::region-highlights :region))))
+    (loop for (name layer) in '((current-a :current) (matches-a :matches) (lasting-a :lasting) (marks-a :marks)
+                                (selections-a :selections) (matches-b :matches) (lasting-b :lasting))
+          do (tuatara.command:add-highlight-function name layer))
+    (is equal '(lasting-a lasting-b marks-a selections-a tuatara.command::region-highlights matches-a matches-b
+                current-a)
+        tuatara.command:*highlight-functions*)
+    ;; added again, to the top of its layer
+    (tuatara.command:add-highlight-function 'lasting-a :lasting)
+    (is equal '(lasting-b lasting-a) (subseq tuatara.command:*highlight-functions* 0 2))
+    (tuatara.command:remove-highlight-function 'matches-a)
+    (false (member 'matches-a tuatara.command:*highlight-functions*)))
+  ;; as the editor installs them
+  (run-keys "" :text "" :width 40 :height 6)
+  (let ((order (mapcar (lambda (name) (position name tuatara.command:*highlight-functions*))
+                       '(tuatara.defaults::banked-highlights tuatara.defaults::paren-highlights
+                         tuatara.defaults::split-highlights tuatara.command::region-highlights
+                         tuatara.defaults::lit-search-highlights tuatara.defaults::input-method-highlights))))
+    (true (every #'integerp order))
+    (true (apply #'< order))))
 
 (define-test (command help-window-selected)
   ;; *help-window-select*: the window help shows in is selected, q closes it and comes back
@@ -1848,7 +1928,7 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
   (let ((pasted (copy-seq "pasted secret"))
         (answer nil)
         (f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 8)))
-    (tuatara.frontend.fake:fake-queue-action f (lambda () (setf answer (tuatara.command:read-password "Passphrase: "))))
+    (tuatara.frontend.fake:fake-queue-event f (lambda () (setf answer (tuatara.command:read-password "Passphrase: "))))
     (tuatara.frontend.fake:fake-queue-event f (tuatara.frontend:make-event :paste :text pasted))
     (tuatara.frontend.fake:fake-queue-keys f "RET")
     (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)
@@ -1860,7 +1940,7 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
   (let ((answer nil)
         (f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 8)))
     (setf (tuatara.frontend.fake:fake-clipboard f) (format nil "long secret~%"))
-    (tuatara.frontend.fake:fake-queue-action f (lambda () (setf answer (tuatara.command:read-password "Passphrase: "))))
+    (tuatara.frontend.fake:fake-queue-event f (lambda () (setf answer (tuatara.command:read-password "Passphrase: "))))
     (tuatara.frontend.fake:fake-queue-keys f "C-y RET")
     (let ((editor (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)))
       (is string= "long secret" answer)
@@ -1868,7 +1948,7 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
   ;; a secret never comes from the kill ring
   (let ((answer nil)
         (f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 8)))
-    (tuatara.frontend.fake:fake-queue-action
+    (tuatara.frontend.fake:fake-queue-event
      f (lambda ()
          (push "killed" (tuatara.command:editor-kill-ring tuatara.command:*editor*))
          (setf answer (tuatara.command:read-password "Passphrase: "))))
@@ -1879,7 +1959,7 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
   (let ((answer nil)
         (f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 8)))
     (setf (tuatara.frontend.fake:fake-clipboard f) "from the desk")
-    (tuatara.frontend.fake:fake-queue-action f (lambda () (setf answer (tuatara.command:read-string "Name: "))))
+    (tuatara.frontend.fake:fake-queue-event f (lambda () (setf answer (tuatara.command:read-string "Name: "))))
     (tuatara.frontend.fake:fake-queue-keys f "C-y RET")
     (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)
     (is string= "from the desk" answer)))
@@ -1895,7 +1975,7 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
                         (lambda (function text) (push text given) (funcall function text)))
     (unwind-protect
          (progn
-           (tuatara.frontend.fake:fake-queue-action f (lambda () (tuatara.command:read-password "Passphrase: ")))
+           (tuatara.frontend.fake:fake-queue-event f (lambda () (tuatara.command:read-password "Passphrase: ")))
            (tuatara.frontend.fake:fake-queue-keys f "C-y RET")
            (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults))
       (sb-int:unencapsulate 'tuatara.command::minibuffer-take-pasted 'keeping-pasted))
@@ -2246,3 +2326,19 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
                      :key #'tuatara.command:candidate-result))
         (true (find 'alias-test-keys-name (tuatara.defaults::command-candidates :everywhere t)
                     :key #'tuatara.command:candidate-result))))))
+
+(define-test (command undo-of-a-long-paste-shows-the-top)
+  ;; a long text put in and taken back in a short buffer: the window shows the buffer from its first line again,
+  ;; not from where the paste began with the lines before it hidden; the same after a redo taken back again
+  (flet ((paste ()
+           (let ((b (tuatara.command:current-buffer)))
+             (setf (tuatara.buffer:buffer-point b)
+                   (tuatara.buffer:buffer-insert b 5 (format nil "~{~a~%~}" (loop for i below 100 collect i)))))))
+    (multiple-value-bind (f editor) (run-keys (list #'paste :tick "M-x u n d o RET") :text (format nil "head~%tail~%"))
+      (is string= (format nil "head~%tail~%") (session-text editor))
+      (is string= "head" (tuatara.frontend.fake:fake-screen-line f 0)))
+    (multiple-value-bind (f editor)
+        (run-keys (list #'paste :tick "M-x u n d o RET M-x r e d o RET M-x u n d o RET")
+                  :text (format nil "head~%tail~%"))
+      (is string= (format nil "head~%tail~%") (session-text editor))
+      (is string= "head" (tuatara.frontend.fake:fake-screen-line f 0)))))

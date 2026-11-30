@@ -16,7 +16,9 @@ they were added: each pattern, whether it is a regular expression or literal
 text, whether it ignores case, and how many entries it leaves of those the
 filters before it left. \\<search-filters-mode>\\[search-filter-remove] takes
 away the filter on the line, the list widening, and \\[search-filter-remove-all]
-all of them; \\[revert-buffer] lists them again; \\[quit-window] returns."
+all of them; \\[search-filter-toggle-apart] has each judged on the whole list
+instead, or in turn again; \\[revert-buffer] lists them again; \\[quit-window]
+returns."
   :lighter "Filters" :interactive nil)
 
 (defun filter-list-as-typed (state)
@@ -91,38 +93,40 @@ or the list the list of filters there is for; NIL when there is none."
 
 (define-command search-filter-regex ()
   "Narrow the list here to the entries a regular expression matches, as it is
-typed: those whose line matches, or what more the list holds of them (a mailbox
-the headers and contents of its messages). Case is ignored while the pattern has
-no capital letter and names no case ([[:upper:]], \\p{Lu}), as a search ignores
-it. The pattern is typed in the minibuffer and edited there as any answer is,
-the list narrowed again at each change. \\<search>\\[search-exit] keeps the
-pattern as a filter on the list, and the next one narrows what it leaves;
-\\[search-abort] lets the one typed go, the filters kept staying.
-\\[search-toggle-regex] switches to literal text;
+typed: those whose line matches, or what more the list holds of them (a
+mailbox the headers and contents of its messages). Case is ignored while the
+pattern has no capital letter and names no case ([[:upper:]], \\p{Lu}), as a
+search ignores it. The pattern is typed in the minibuffer and edited there as
+any answer is, the list narrowed again at each change.
+\\<search>\\[search-exit] keeps the pattern as a filter on the list, and the
+next one narrows what it leaves; \\[search-abort] lets the one typed go, the
+filters kept staying. \\[search-toggle-regex] switches to literal text;
 \\<minibuffer>\\[minibuffer-previous-history] and \\[minibuffer-next-history]
 bring back the patterns typed before, in any question that takes one
 \(*PATTERN-HISTORY*). The list shows above its entries how many are left and by
 what; \\[search-filter-list] lists the filters, to take one away, and
-\\[search-filter-remove-all] takes them all away. A list made again is narrowed
-again. In a file of records, a line each, the records are narrowed the same way:
-in a comma-separated values (CSV) or tab-separated values (TSV) file, a log, a
-JSON Lines file and the others *LINE-RECORD-MODES* names. A line, or an entry's
-line in a list, is matched when any part of a match lies on it. That runs from
-the line holding the match's first character through the line holding its last,
-its line end counted with it. So 1\\ny keeps the line ending in 1 and the line
-starting with y, and a block wrapped over several lines keeps all of them. The
-lines left out are hidden, never deleted, a CSV's header line always shown, and
-the mode line says how many are left. Saving writes the whole file; editing the
-lines shown is allowed, and a line edited so that it no longer matches stays in
-sight until the filters are worked out again (a filter added or taken away, the
-file read again or sorted), but nothing changes the lines hidden. Where a list
-or file is large, what is typed is matched from the top of the window first and
-shown at once (*SEARCH-FILTER-SCREEN-SECONDS*), and the rest in the background
-on all but two cores, the mode line saying how far it has got (\\[stop-job]
-stops it, taking the filter away); the editor goes on meanwhile. A pattern so
-slow on some line that matching it there would hold the editor up goes on in
-the background too, the prompt saying slow pattern. A pattern that cannot be used shows why in the prompt, and
-\\<search>\\[search-exit] waits for it to be mended."
+\\[search-filter-remove-all] takes them all away. A list made again is
+narrowed again. In a file of records, a line each, the records are narrowed
+the same way: in a comma-separated values (CSV) or tab-separated values (TSV)
+file, a log, a JSON Lines file and the others *LINE-RECORD-MODES* names. A
+line, or an entry's line in a list, is matched when any part of a match lies
+on it. That runs from the line holding the match's first character through the
+line holding its last, its line end counted with it. So 1\\ny keeps the line
+ending in 1 and the line starting with y, and a block wrapped over several
+lines keeps all of them. The lines left out are hidden, never deleted, a CSV's
+header line always shown, and the mode line says how many are left. Saving
+writes the whole file; editing the lines shown is allowed, and a line edited
+so that it no longer matches stays in sight until the filters are worked out
+again (a filter added or taken away, the file read again or sorted), but
+nothing changes the lines hidden. Where a list or file is large, what is typed
+is matched from the top of the window first and shown at once
+\(*SEARCH-FILTER-SCREEN-SECONDS*), and the rest in the background on all but
+two cores, the mode line saying how far it has got (\\[stop-job] stops it,
+taking the filter away); the editor goes on meanwhile. A pattern so slow on
+some line that matching it there would hold the editor up goes on in the
+background too, the prompt saying slow pattern. A pattern that cannot be used
+shows why in the prompt, and \\<search>\\[search-exit] waits for it to be
+mended."
   (let ((buffer (current-buffer)))
     (if (search-filterable-p buffer)
         (progn (list-filtering-made buffer)
@@ -133,13 +137,20 @@ the background too, the prompt saying slow pattern. A pattern that cannot be use
   '(("Filter" :width 40) ("Kind" :width 26) ("Leaves" :width 12 :right t))
   "The columns of the list of search filters, as TABLE-HEADING-PIECES takes them.")
 
+(defun search-filter-leaves (filter)
+  "How many entries FILTER leaves, as the list of filters says: of the whole
+list on its own when the filters are judged apart, else of what those before
+it leave."
+  (or (search-filter-alone filter) (search-filter-count filter)))
+
 (defun search-filters-render (list filtered)
   "Fill LIST, a list of search filters, with those narrowing FILTERED, a list."
   (let ((filters (search-filters filtered)))
     (render-pieces
      list
-     (append (list (format nil "The filters narrowing ~a, each narrowing what those above it leave:~%~%"
-                           (tuatara.buffer:buffer-name filtered)))
+     (append (list (format nil "The filters narrowing ~a, ~:[each narrowing what those above it leave~;~
+                                each judged on the whole of it, what all of them leave shown~]:~%~%"
+                           (tuatara.buffer:buffer-name filtered) (list-filtering-apart (list-filtering filtered))))
              (table-heading-pieces *search-filters-columns*)
              (loop for filter in filters
                    append (table-row-pieces *search-filters-columns*
@@ -147,18 +158,21 @@ the background too, the prompt saying slow pattern. A pattern that cannot be use
                                                   (format nil "~:[literal~;regex~], ~:[case kept~;case ignored~]"
                                                           (search-filter-regex-p filter) (search-filter-fold filter))
                                                   (if (search-filter-kept filter)
-                                                      (format nil "~:d" (search-filter-count filter))
+                                                      (format nil "~:d" (search-filter-leaves filter))
                                                       "working out"))))
              (and (null filters) (list (format nil "~%   No filters: the whole list is shown~%"))))
      :point :line :entries filters :first-line 4
      :refill (lambda (list) (search-filters-render list filtered)))))
 
 (defun search-filters-key (list)
-  "What the list of search filters LIST shows, cheaply: each filter and
-how many entries it leaves; another key means it is out of date."
+  "What the list of search filters LIST shows, cheaply: how they are judged,
+each filter and how many entries it leaves; another key means it is out of
+date."
   (let ((filtered (tuatara.buffer:buffer-local list 'filtered-list)))
-    (and filtered (mapcar (lambda (filter) (list filter (and (search-filter-kept filter) (search-filter-count filter))))
-                          (search-filters filtered)))))
+    (and filtered
+         (cons (list-filtering-apart (list-filtering filtered))
+               (mapcar (lambda (filter) (list filter (and (search-filter-kept filter) (search-filter-leaves filter))))
+                       (search-filters filtered))))))
 
 (keep-shown-current 'search-filters-mode 'search-filters-key)
 
@@ -193,6 +207,27 @@ takes time."
           (t (take-away-filters filtered (list filter))
              (refresh-filters-list)
              (message "Filter ~a taken away" (search-filter-words filter))))))
+
+(define-command search-filter-toggle-apart ()
+  "Switch the search filters narrowing the list here, or the list the list of
+filters here is for, between two ways of narrowing it. In turn, as they start:
+each looks only at what those before it left, as grep | grep does, so that a
+pattern running across lines never reaches a line an earlier filter left out.
+Apart: each is judged on the whole list or file, and what every one of them
+leaves is shown, whatever their order, and the list of filters gives what
+each leaves of the whole on its own. The filters are worked out again, in the
+background where that takes time, and the list of filters says which way is
+in use."
+  (let ((filtered (filtered-list-at-hand)))
+    (if (null filtered)
+        (say-unfilterable 'search-filter-toggle-apart)
+        (let ((filtering (list-filtering-made filtered)))
+          (setf (list-filtering-apart filtering) (not (list-filtering-apart filtering)))
+          (forget-worked-out (search-filter-chain filtering))
+          (refilter filtered)
+          (refresh-filters-list)
+          (message "Filters ~:[narrow in turn, each what those before it left~;judged apart, each on the whole~]"
+                   (list-filtering-apart filtering))))))
 
 (define-command search-filter-remove-all ()
   "Take away every search filter narrowing the list here, or the list the
@@ -334,6 +369,7 @@ is read again."
   (pushnew 'refilter-touched *tick-functions*)
   (pushnew 'refilter-reloaded *after-reload-functions*)
   (pushnew 'guard-hidden-lines tuatara.buffer:*before-edit-functions*)
-  (define-keys (mode-keymap 'search-filters-mode) '(("d" search-filter-remove) ("D" search-filter-remove-all)))
+  (define-keys (mode-keymap 'search-filters-mode)
+    '(("d" search-filter-remove) ("D" search-filter-remove-all) ("t" search-filter-toggle-apart)))
   (commands-for-mode 'search-filters-mode "the list of search filters (\\[search-filter-list])"
                      'search-filter-remove))

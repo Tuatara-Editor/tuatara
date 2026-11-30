@@ -157,7 +157,17 @@ comments count for nothing; M-x show-matching-bracket-mode switches it.")
     (is string= "(defun foo ()" (line-of (format nil "(defun foo ()~%                  (dummy))") 0))
     (is string= "int foo() {" (line-of (format nil "int foo() {~%   int blah;~%}") 10))
     (is string= "int foo()...{" (line-of (format nil "int foo()~%               {~%  int blah;~%}") 25))
-    (is string= "{" (line-of "{" 0))))
+    (is string= "{" (line-of "{" 0))
+    ;; a long line is read no further than a few hundred octets either side of its bracket
+    (let ((long (make-string 100000 :initial-element #\x)))
+      (let ((text (line-of (format nil "~a(~%  a)" long) 100000)))
+        (true (< (length text) 600) "~d characters" (length text))
+        (true (uiop:string-prefix-p "...x" text))
+        (true (uiop:string-suffix-p text "x(")))
+      (let ((text (line-of (format nil "(~a~%  a)" long) 0)))
+        (true (< (length text) 600) "~d characters" (length text))
+        (true (uiop:string-prefix-p "(x" text))
+        (true (uiop:string-suffix-p text "x..."))))))
 
 (define-modal-test (show-paren typing-a-closing-bracket)
   ;; its partner out of sight above the window: its line said, as blink-matching-open
@@ -174,3 +184,27 @@ comments count for nothing; M-x show-matching-bracket-mode switches it.")
   (let ((tuatara-user:*say-matching-bracket* nil))
     (false (showing (fresh-start (format nil "o ~a" (key-string "a)")) :width 120) "No matching parenthesis found"))))
 
+
+(define-test (show-paren found-again-when-the-tree-comes)
+  ;; brackets found before the syntax tree was ready are found again once it is, the text and point the same
+  (let ((calls nil) (tree nil))
+    (sb-int:encapsulate 'tuatara.defaults::paren-ranges 'counted
+                        (lambda (function buffer point) (push point calls) (funcall function buffer point)))
+    (sb-int:encapsulate 'tuatara.defaults::buffer-tree-now 'parsed
+                        (lambda (function buffer) (declare (ignore function buffer)) tree))
+    (unwind-protect
+         (let ((tuatara-user:*show-matching-bracket* t) (counts '()))
+           (run-keys (list (lambda ()
+                             (let* ((editor tuatara.command:*editor*)
+                                    (window (tuatara.command:editor-window editor)))
+                               (setf tuatara.defaults::*paren-shown* nil calls nil)
+                               (tuatara.defaults::paren-highlights editor window nil)
+                               (tuatara.defaults::paren-highlights editor window nil)
+                               (push (length calls) counts)
+                               (setf tree :parsed)
+                               (tuatara.defaults::paren-highlights editor window nil)
+                               (push (length calls) counts))))
+                     :text "(a)")
+           (is equal '(2 1) counts))
+      (sb-int:unencapsulate 'tuatara.defaults::paren-ranges 'counted)
+      (sb-int:unencapsulate 'tuatara.defaults::buffer-tree-now 'parsed))))

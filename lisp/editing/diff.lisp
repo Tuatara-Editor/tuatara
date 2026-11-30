@@ -1,13 +1,15 @@
 ;;;; lisp/editing/diff.lisp --- Differences between two texts, line by line.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; Lines are compared by hashes (FNV-1a), and the differences found by
-;;;; Myers's algorithm after the lines both texts begin and end with are set
-;;;; aside, reported as git diff -U0 reports hunks. The version-control gutter
-;;;; compares the buffer with the committed file this way; reading a changed
-;;;; file again compares the old text with the new, so that point and the window
-;;;; stay on the same text. Two lists of lines are compared the same way
-;;;; (LINE-DIFF).
+;;;; Lines are compared by hashes (FNV-1a), and each stretch of lines the
+;;;; hashes find alike by its text too, in one pass, where the text is at hand,
+;;;; so that two lines made to share a hash are never taken for one; the
+;;;; differences are found by Myers's algorithm after the lines both texts
+;;;; begin and end with are set aside, reported as git diff -U0 reports
+;;;; hunks. The version-control gutter compares the buffer with the committed
+;;;; file this way; reading a changed file again compares the old text with the
+;;;; new, so that point and the window stay on the same text. Two lists of lines
+;;;; are compared the same way (LINE-DIFF).
 
 (in-package #:tuatara.defaults)
 
@@ -58,10 +60,12 @@ it), as a fixnum vector; a last line without a line end counts."
     (when open (vector-push-extend (unended-line-hash hash) hashes))
     (coerce hashes '(simple-array fixnum (*)))))
 
-(defun myers-moves (a a0 a1 b b0 b1 limit)
+(defun myers-moves (a a0 a1 b b0 b1 limit &optional same)
   "The moves of a shortest edit script from A[A0..A1) to B[B0..B1), vectors of
 line hashes, by Myers's algorithm: a list of :EQUAL, :DELETE and :INSERT, one a
-line. NIL when more than LIMIT lines differ."
+line. Two lines are the same when their hashes are and SAME, when given, a
+function of their indices in A and B, says so too. NIL when more than LIMIT
+lines differ."
   (let* ((n (- a1 a0)) (m (- b1 b0)) (reach (min (+ n m) limit))
          (v (make-array (+ (* 2 reach) 3) :element-type 'fixnum :initial-element 0))
          (trace (make-array 16 :adjustable t :fill-pointer 0))
@@ -73,7 +77,8 @@ line. NIL when more than LIMIT lines differ."
                                       (v (1+ k))
                                       (1+ (v (1- k)))))
                                (y (- x k)))
-                          (loop while (and (< x n) (< y m) (= (aref a (+ a0 x)) (aref b (+ b0 y))))
+                          (loop while (and (< x n) (< y m) (= (aref a (+ a0 x)) (aref b (+ b0 y)))
+                                           (or (null same) (funcall same (+ a0 x) (+ b0 y))))
                                 do (incf x) (incf y))
                           (setf (aref v (+ k reach 1)) x)
                           (when (and (>= x n) (>= y m)) (setf end d) (return))))
@@ -99,23 +104,21 @@ line. NIL when more than LIMIT lines differ."
         (loop while (and (> x 0) (> y 0)) do (push :equal moves) (decf x) (decf y))
         moves))))
 
-(defun diff-hunks (old new &key (limit 2000))
-  "The hunks that turn the lines OLD into NEW (vectors of line hashes) as git
-diff -U0 reports them: a list of (OLD-START OLD-COUNT NEW-START NEW-COUNT),
-1-based, a side without lines giving the line after which the other side's go.
-The lines both begin and end with are set aside first; past LIMIT differences,
-all that lies between is one hunk."
+(defun %diff-hunks (old new limit same)
+  "DIFF-HUNKS of OLD and NEW past LIMIT differences, two lines the same when
+their hashes are and SAME, when given, a function of their 0-based indices,
+says so too."
   (let* ((n (length old)) (m (length new)) (prefix 0) (suffix 0))
-    (loop while (and (< prefix n) (< prefix m) (= (aref old prefix) (aref new prefix))) do (incf prefix))
-    (loop while (and (< suffix (- n prefix)) (< suffix (- m prefix))
-                     (= (aref old (- n 1 suffix)) (aref new (- m 1 suffix))))
-          do (incf suffix))
+    (flet ((same-p (i j) (and (= (aref old i) (aref new j)) (or (null same) (funcall same i j)))))
+      (loop while (and (< prefix n) (< prefix m) (same-p prefix prefix)) do (incf prefix))
+      (loop while (and (< suffix (- n prefix)) (< suffix (- m prefix)) (same-p (- n 1 suffix) (- m 1 suffix)))
+            do (incf suffix)))
     (let ((a0 prefix) (a1 (- n suffix)) (b0 prefix) (b1 (- m suffix)))
       (flet ((hunk (x y old-count new-count)
                (list (if (zerop old-count) x (1+ x)) old-count (if (zerop new-count) y (1+ y)) new-count)))
         (if (and (= a0 a1) (= b0 b1))
             '()
-            (let ((moves (myers-moves old a0 a1 new b0 b1 limit)))
+            (let ((moves (myers-moves old a0 a1 new b0 b1 limit same)))
               (if (null moves)
                   (list (hunk a0 b0 (- a1 a0) (- b1 b0)))
                   (let ((x a0) (y b0) (hunks '()) (open nil))
@@ -127,6 +130,37 @@ all that lies between is one hunk."
                     (when open (push (apply #'hunk open) hunks))
                     (nreverse hunks)))))))))
 
+(defun hunks-leave-same-p (hunks n m same)
+  "True when SAME, a function of a 0-based line of one text, one of another and
+a count, says that each stretch of lines HUNKS leave alike between texts of N
+and M lines is the same in both: once a stretch."
+  (let ((x 0) (y 0))
+    (flet ((alike-p (old-end new-end)
+             (or (and (= x old-end) (= y new-end))
+                 (and (= (- old-end x) (- new-end y)) (funcall same x y (- old-end x))))))
+      (and (loop for (old-start old-count new-start new-count) in hunks
+                 always (let ((old-first (hunk-side-first old-start old-count))
+                              (new-first (hunk-side-first new-start new-count)))
+                          (prog1 (alike-p old-first new-first)
+                            (setf x (+ old-first old-count) y (+ new-first new-count)))))
+           (alike-p n m)))))
+
+(defun diff-hunks (old new &key (limit 2000) same)
+  "The hunks that turn the lines OLD into NEW (vectors of line hashes) as git
+diff -U0 reports them: a list of (OLD-START OLD-COUNT NEW-START NEW-COUNT),
+1-based, a side without lines giving the line after which the other side's go.
+Two lines are the same when their hashes are and SAME, when given, says so
+too: a hash alone can be made to match on purpose. SAME is a function of a
+0-based line of OLD, one of NEW and a count, true when that many lines from
+each are the same; it is asked once for each stretch the hashes find alike,
+and only when it says no are the lines matched again one by one. The lines
+both begin and end with are set aside first; past LIMIT differences, all that
+lies between is one hunk."
+  (let ((hunks (%diff-hunks old new limit nil)))
+    (if (or (null same) (hunks-leave-same-p hunks (length old) (length new) same))
+        hunks
+        (%diff-hunks old new limit (lambda (i j) (funcall same i j 1))))))
+
 (defun hunk-side-first (start count)
   "The 0-based first line of one side of a hunk DIFF-HUNKS gives, its START
 and COUNT: the line after which the other side's go when COUNT is 0."
@@ -136,6 +170,14 @@ and COUNT: the line after which the other side's go when COUNT is 0."
   "The hashes of STRINGS, a vector, for DIFF-HUNKS."
   (map '(simple-array fixnum (*)) #'tuatara.text:string-hash strings))
 
+(defun strings-diff-hunks (old new limit)
+  "DIFF-HUNKS of the strings OLD and NEW, simple-vectors, two lines the same
+only when their texts are."
+  (diff-hunks (string-hashes old) (string-hashes new)
+              :limit limit :same (lambda (i j count)
+                                   (loop for k from 0 below count
+                                         always (string= (svref old (+ i k)) (svref new (+ j k)))))))
+
 (defun line-diff (old new &key (limit 2000))
   "The lines that differ between OLD and NEW, sequences of strings, each
 \(:REMOVED LINE) or (:ADDED LINE), in order, the lines both share left out:
@@ -143,7 +185,7 @@ each hunk DIFF-HUNKS finds, its lines removed, then those added. Past LIMIT
 differences, all that lies between the lines both begin and end with is
 removed and added."
   (let* ((old (coerce old 'simple-vector)) (new (coerce new 'simple-vector))
-         (hunks (diff-hunks (string-hashes old) (string-hashes new) :limit limit)))
+         (hunks (strings-diff-hunks old new limit)))
     (loop for (old-start old-count new-start new-count) in hunks
           append (loop for i from (hunk-side-first old-start old-count) repeat old-count
                        collect (list :removed (svref old i)))
@@ -161,7 +203,7 @@ DIFF-HUNKS."
   (let* ((old (coerce old 'simple-vector)) (new (coerce new 'simple-vector))
          (n (length old))
          ;; each hunk as 0-based (OLD-FROM OLD-TO NEW-FROM NEW-TO)
-         (hunks (loop for (os oc ns nc) in (diff-hunks (string-hashes old) (string-hashes new) :limit limit)
+         (hunks (loop for (os oc ns nc) in (strings-diff-hunks old new limit)
                       for o = (hunk-side-first os oc)
                       for s = (hunk-side-first ns nc)
                       collect (list o (+ o oc) s (+ s nc))))
@@ -239,7 +281,8 @@ where it is, cut to the other text's size."
   (let ((old-size (tuatara.text:rope-octet-length old)) (new-size (tuatara.text:rope-octet-length new)))
     (if (and (<= old-size *reload-diff-limit*) (<= new-size *reload-diff-limit*)
              (tuatara.text:rope-indexed-p old) (tuatara.text:rope-indexed-p new))
-        (let* ((hunks (diff-hunks (rope-line-hashes old) (rope-line-hashes new) :limit *reload-diff-differences*))
+        (let* ((hunks (diff-hunks (rope-line-hashes old) (rope-line-hashes new) :limit *reload-diff-differences*
+                                  :same (rope-lines-same old new)))
                (back (mapcar (lambda (hunk) (destructuring-bind (os oc ns nc) hunk (list ns nc os oc))) hunks)))
           (values (lambda (position bias) (declare (ignore bias)) (map-by-lines old new hunks position))
                   (lambda (position bias) (declare (ignore bias)) (map-by-lines new old back position))))
@@ -255,13 +298,31 @@ begin and end; past its last line, its end."
                (tuatara.text:line->byte rope line))))
     (values (at from) (at (+ from count)))))
 
+(defun rope-lines-same (a b)
+  "A function of a 0-based line of the rope A, one of the rope B and a count,
+true when that many lines from each hold the same octets, their line ends too:
+for DIFF-HUNKS's SAME. The two stretches are found once and read a few
+kilobytes at a time, into two vectors made once."
+  (let ((x (tuatara.text:make-octets 4096)) (y (tuatara.text:make-octets 4096)))
+    (lambda (i j count)
+      (multiple-value-bind (as ae) (line-edges a i count)
+        (multiple-value-bind (bs be) (line-edges b j count)
+          (and (= (- ae as) (- be bs))
+               (loop for k of-type fixnum from 0 below (- ae as) by 4096
+                     always (let ((count (min 4096 (- ae as k))))
+                              (tuatara.text:rope-copy-into a (+ as k) (+ as k count) x)
+                              (tuatara.text:rope-copy-into b (+ bs k) (+ bs k count) y)
+                              (loop for c of-type fixnum from 0 below count
+                                    always (= (aref x c) (aref y c)))))))))))
+
 (defun line-edits (old new)
   "The edits that make the rope OLD the text NEW (a rope or a string), only
 the lines that differ replaced, as a vector of TUATARA.TEXT:MAKE-EDIT's in
 order, empty when the two are the same: for BUFFER-EDIT on a buffer whose
 text is OLD. Reads both texts only, so it may run on a thread of its own."
   (let ((new (if (stringp new) (tuatara.text:string->rope new) new)))
-    (coerce (loop for (os oc ns nc) in (diff-hunks (rope-line-hashes old) (rope-line-hashes new))
+    (coerce (loop for (os oc ns nc) in (diff-hunks (rope-line-hashes old) (rope-line-hashes new)
+                                                   :same (rope-lines-same old new))
                   collect (multiple-value-bind (start end) (line-edges old (hunk-side-first os oc) oc)
                             (multiple-value-bind (from to) (if (zerop nc) (values 0 0) (line-edges new (1- ns) nc))
                               (tuatara.text:make-edit

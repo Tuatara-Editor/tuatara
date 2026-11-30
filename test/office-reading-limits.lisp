@@ -235,7 +235,8 @@ sheets, each by a relation of its own to a part the file does not hold."
                                               :test #'string=))
                        *xlsx-test-parts*)
             (list (cons "xl/workbook.xml"
-                        (format nil "<workbook xmlns:r='r'><sheets>~{~a~}</sheets></workbook>"
+                        (format nil "<workbook xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/~
+relationships'><sheets>~{~a~}</sheets></workbook>"
                                 (loop for i from 1 to count
                                       collect (format nil "<sheet name='S~d' r:id='rId~:*~d'/>" i))))
                   (cons "xl/_rels/workbook.xml.rels"
@@ -281,3 +282,56 @@ sheets, each by a relation of its own to a part the file does not hold."
       (tuatara.defaults::docx-import-left-out-relations
        (concatenate 'string "<Relationships><Relationship Id='r1' Target='styles.xml'/>"
                     "<Relationship Id='r2' Target='commentsExtended.xml'/></Relationships>"))))
+
+(define-test (template-import latex-table-last-row-footnote-once)
+  ;; a footnote in a table's last row, with no \\ after it, is listed once and the notes after it keep their numbers
+  (with-test-directory (dir)
+    (let ((source (namestring (merge-pathnames "f.tex" dir)))
+          (tex (namestring (merge-pathnames "out/f.tex" dir)))
+          (tuatara.defaults::*note-templates-directory* (namestring (merge-pathnames "nt/" dir))))
+      (alexandria:write-string-into-file
+       (format nil "\\documentclass{article}~%\\begin{document}~%\\section{Text}~%\\begin{tabular}{ll}~%a & b\\\\~%~
+                    c & d\\footnote{The note.}~%\\end{tabular}~%Words\\footnote{Second.} end.~%\\end{document}~%")
+       source)
+      (let ((note (alexandria:read-file-into-string (tuatara.defaults::latex-import source "f" :tex tex))))
+        (is = 1 (count-line-matches "The note\\." note) "~a" note)
+        (true (search "Words[fn:2]" note) "~a" note)))))
+
+(define-test (template-import latex-environments-within-each-other-quick)
+  ;; the end of an environment holding many of its own name is found in one pass
+  (let* ((n 4000)
+         (text (with-output-to-string (s)
+                 (dotimes (i n) (write-string "\\begin{quote}" s))
+                 (dotimes (i n) (write-string "\\end{quote}" s))))
+         (end nil)
+         (seconds (least-seconds (lambda ()
+                                   (setf end (tuatara.defaults::latex-environment-end
+                                              text "quote" (length "\\begin{quote}") (length text)))))))
+    (is = (- (length text) (length "\\end{quote}")) end)
+    (true (< seconds 1/2) "~,2f s for ~:d environments" seconds n)))
+
+(define-test (template-import docx-fields-noted-as-the-reader-reads-them)
+  ;; a field split over runs, a DDEAUTO and a LINK field are noted as fetching or running, as the note read from a
+  ;; document lists them; a hyperlink, clicked on, is not
+  (with-test-directory (dir)
+    (let* ((w "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"")
+           (footer (format nil "<w:ftr ~a><w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>~
+                                <w:r><w:instrText>INCLUDE</w:instrText></w:r>~
+                                <w:r><w:instrText>PICTURE \"http://split.example/a.png\"</w:instrText></w:r>~
+                                <w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>x</w:t></w:r>~
+                                <w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>~
+                                <w:p><w:fldSimple w:instr=\"DDEAUTO cmd /c calc\"><w:r><w:t>y</w:t></w:r></w:fldSimple></w:p>~
+                                <w:p><w:fldSimple w:instr=\"LINK Excel.Sheet.8 \\\\\\\\share\\\\book.xls\"/></w:p>~
+                                <w:p><w:fldSimple w:instr=\"HYPERLINK &quot;http://clicked.example/&quot;\"/></w:p></w:ftr>" w))
+           (parts (cons (cons "word/footer1.xml" footer)
+                        (remove "word/footer1.xml" (docx-report-parts) :key #'car :test #'string=)))
+           (source (write-docx-parts (merge-pathnames "fields.docx" dir) parts))
+           (tuatara.defaults::*docx-reading* (tuatara.defaults::docx-reading-of source))
+           (tuatara.defaults::*template-import* (tuatara.defaults::make-template-import)))
+      (tuatara.defaults::docx-import-note-fetched (mapcar #'car parts))
+      (let ((notes (format nil "~{~a~%~}" (tuatara.defaults::template-import-notes
+                                           tuatara.defaults::*template-import*))))
+        (true (search "INCLUDEPICTURE \"http://split.example/a.png\"" notes) "~a" notes)
+        (true (search "DDEAUTO" notes) "~a" notes)
+        (true (search "LINK Excel.Sheet.8" notes) "~a" notes)
+        (false (search "clicked.example" notes) "~a" notes)))))

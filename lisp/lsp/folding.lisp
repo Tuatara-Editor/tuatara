@@ -12,8 +12,9 @@
 
 (defun lsp-ask-folding-ranges (buffer then)
   "Ask BUFFER's server for the blocks it knows, and call THEN with them once it
-answers, when BUFFER is as it was asked of: each (START END) of the octets a
-fold of it hides, from the end of a block's first line to the end of its last.
+answers, when no newer text was sent meanwhile: each (START END) of the
+octets a fold of it hides, from the end of a block's first line to the end of
+its last, where the text typed since has them.
 Says so when there is no such server."
   (with-lsp-server (doc server) (buffer "foldingRangeProvider" "folding"
                                         :none "No language server here knows the file's blocks")
@@ -21,14 +22,15 @@ Says so when there is no such server."
                  (tuatara.text:json-object "textDocument" (doc-identifier doc))
                  "find the file's blocks"
                  (lambda (ranges)
-                   (let ((rope (tuatara.buffer:buffer-text buffer)))
-                     (funcall then
-                              (loop for r across (tuatara.text:json-items ranges)
-                                    for first = (tuatara.text:json-integer r "startLine")
-                                    for last = (tuatara.text:json-integer r "endLine")
-                                    when (and first last (<= 0 first) (< first last)
-                                              (< last (max 1 (tuatara.text:rope-lines rope))))
-                                    collect (list (line-end-byte rope first) (line-end-byte rope last)))))))))
+                   ;; lines of the text as sent, their ends moved to where the text typed since has them
+                   (let ((lines (tuatara.text:rope-lines (lsp-doc-shown-rope doc))))
+                     (flet ((line-end (line) (doc-line-byte doc server line most-positive-fixnum)))
+                       (funcall then
+                                (loop for r across (tuatara.text:json-items ranges)
+                                      for first = (tuatara.text:json-integer r "startLine")
+                                      for last = (tuatara.text:json-integer r "endLine")
+                                      when (and first last (<= 0 first) (< first last) (< last (max 1 lines)))
+                                        collect (list (line-end first) (line-end last))))))))))
 
 (define-command lsp-fold ()
   "Hide the lines of the block the cursor is in (a function's body, a struct,

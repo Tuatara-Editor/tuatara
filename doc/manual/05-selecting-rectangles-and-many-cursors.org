@@ -438,7 +438,11 @@ once for each cursor on it. A key that reaches to the right (~D~, ~d~ or ~c~
 with a number, a case change with a number) stops at the next cursor on the
 line, so that no cursor changes another's text.
 
-A key the cursors do not know ends them and then does its own work.
+A key the cursors do not know ends them and then does its own work. ~j~ and
+~k~ end them so too. Ended cursors are kept: their places become one entry of
+the list of places ~S~ goes back through (chapter 2), and the places follow the
+edits you make after. ~S~ on that entry brings every cursor back, each with its
+selection, in NORMAL state, and the echo area says =3 cursors back=.
 
 While you type at the cursors, a key that deletes beside your cursor deletes as
 many characters at every other cursor as it took at yours. ~C-k~ there takes
@@ -490,10 +494,13 @@ for ~f~ back, its prefix too.
 *** Showing the cursors
 
 The cursors other than the real one are drawn in their own colours, one for
-NORMAL state and one while you type. The places a split holds, described next,
-have a face as well.
+NORMAL state and one while you type. What each cursor selects shows as a
+selection, and so do the places a split holds, described next: the real
+cursor's in the =:region= face, every other cursor's in =:region-secondary=, a
+softer shade of the same colour. Where the theme gives no colours, the others'
+selections are underlined.
 
-#+table: faces :region :split-cursor :split-cursor-insert :split-place
+#+table: faces :region :region-secondary :split-cursor :split-cursor-insert
 
 ** Splitting a selection on what matches
 

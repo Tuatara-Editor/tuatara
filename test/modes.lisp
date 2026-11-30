@@ -43,6 +43,49 @@ extension and #! line, the mode name in the mode line, CSV colours and the colum
   (is equal '(nil nil "<!--" "-->")
       (multiple-value-list (tuatara.modes:mode-comment-style (make-instance 'tuatara.defaults::html-mode)))))
 
+(define-test (modes interpreter-kept-by-its-first-mode)
+  ;; a #! program two modes could claim stays the first's: a Haskell script opens in Haskell mode, not in the
+  ;; literate Haskell made from it; no program is named by two modes
+  (is eq 'tuatara.defaults::haskell-mode (tuatara.modes:mode-for-file #p"/tmp/script" "#!/usr/bin/env runhaskell"))
+  (is eq 'tuatara.defaults::haskell-mode (tuatara.modes:mode-for-file #p"/tmp/script" "#!/usr/bin/env stack"))
+  (let ((seen (make-hash-table :test 'equal)) (twice '()))
+    (dolist (file (directory (asdf:system-relative-pathname :tuatara "lisp/**/*.lisp")))
+      (cl-ppcre:do-register-groups (names) (":interpreters \\(([^)]*)\\)" (uiop:read-file-string file))
+        (cl-ppcre:do-register-groups (name) ("\"([^\"]+)\"" names)
+          (when (gethash name seen) (push name twice))
+          (setf (gethash name seen) t))))
+    (is equal '() twice)))
+
+(define-test (modes lisp-family-by-its-parent)
+  ;; the languages of the Lisp family, made by hand or by the generator, are known by their parent mode: names
+  ;; joined by hyphens, headings of ;;; comments and top-level forms
+  (dolist (mode '(tuatara.defaults::lisp-mode tuatara.defaults::emacs-lisp-mode tuatara.defaults::clojure-mode
+                  tuatara.defaults::bass-mode tuatara.defaults::slisp-mode tuatara.defaults::yuck-mode
+                  tuatara.defaults::dune-mode))
+    (true (tuatara.defaults::mode-hyphen-in-words-p (make-instance mode)) "~a" mode)
+    (true (typep (make-instance mode) 'tuatara.defaults::lisp-family-mode) "~a" mode))
+  (false (tuatara.defaults::mode-hyphen-in-words-p (make-instance 'tuatara.defaults::python-mode))))
+
+(define-test (modes tree-of-modes-read-making-nothing)
+  ;; what is asked of a mode's place in the tree at every frame or key (its language, whether filters hide
+  ;; its lines) is found again without making anything; defining a mode again is followed
+  (let ((mode (make-instance 'tuatara.defaults::jsonl-mode)))
+    (tuatara.defaults::mode-language mode)
+    (tuatara.defaults::filters-hide-lines-p mode nil)
+    (is = 0 (nth-value 2 (tuatara.bench::measuring (tuatara.defaults::mode-language mode))))
+    (is = 0 (nth-value 2 (tuatara.bench::measuring (tuatara.defaults::filters-hide-lines-p mode nil))))
+    (is eq (tuatara.modes:mode-precedence mode) (tuatara.modes:mode-precedence mode)))
+  (true (member 'test-parent-mode (tuatara.modes:mode-precedence 'test-child-mode)))
+  (unwind-protect
+       (progn
+         (eval '(tuatara.modes:define-major-mode test-child-mode tuatara.defaults::text-mode
+                 "A mode for the tests, made from another parent for a while." :file-names ("KIDFILE")))
+         (false (member 'test-parent-mode (tuatara.modes:mode-precedence 'test-child-mode))))
+    (eval '(tuatara.modes:define-major-mode test-child-mode test-parent-mode
+            "A mode for the tests: a child that inherits its parent's keys and becomes a support buffer."
+            :lighter "Kid" :modal-class :support :file-names ("KIDFILE") :interpreters ("kidlang"))))
+  (true (member 'test-parent-mode (tuatara.modes:mode-precedence 'test-child-mode))))
+
 (define-test (modes file-patterns-compiled-once)
   ;; the patterns on a file's whole path are compiled as their modes are defined: a
   ;; lookup only tries them
@@ -526,3 +569,15 @@ the buffer killed."
   ;; the mode of what an encrypted file holds is found from its name as text, whatever characters it has
   (is eq 'tuatara.modes:fundamental-mode (tuatara.modes:mode-for-file "/tmp/notes.o*.gpg"))
   (is eq (tuatara.modes:mode-for-file "/tmp/notes.txt") (tuatara.modes:mode-for-file "/tmp/notes.txt.gpg")))
+
+(define-test (modes empty-field-offered)
+  ;; a first record with an empty field offers the fields after it too
+  (let ((b (tuatara.buffer:make-buffer "*empty field*" :text (format nil "1,,3~%4,,6~%7,,9~%"))))
+    (unwind-protect
+         (progn
+           (tuatara.modes:set-major-mode b 'tuatara.defaults::csv-mode)
+           (let ((offered (tuatara.defaults::offered-fields
+                           b (tuatara.defaults::mode-record-fields (tuatara.modes:buffer-major-mode b) b))))
+             (is equal '(0 1 2) (mapcar #'second offered))
+             (is equal '("4" nil "6") (mapcar #'third offered))))
+      (tuatara.buffer:kill-buffer b))))

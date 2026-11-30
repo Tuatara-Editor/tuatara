@@ -3,6 +3,29 @@
 
 (in-package #:tuatara.tests)
 
+(defmacro with-fence-undone (&body body)
+  "Run BODY, which fences the tests' own run anew (TUATARA.FENCE:FENCE-PERSON-DATA), and put back after it the
+whole environment as it was, every variable a fence sets or unsets among it, the init file and the temporary
+directory, the state files looked for where they were."
+  (let ((was (gensym "WAS")) (config (gensym "CONFIG")) (temporary (gensym "TEMPORARY")))
+    `(let ((,was (sb-ext:posix-environ))
+           (,config tuatara.defaults:*config-file*)
+           (,temporary uiop:*temporary-directory*))
+       (unwind-protect (progn ,@body)
+         (environment-put-back ,was)
+         (setf tuatara.defaults:*config-file* ,config uiop:*temporary-directory* ,temporary)
+         (tuatara.defaults::forget-state-paths)))))
+
+(defun environment-put-back (was)
+  "Make the environment WAS again, a list of NAME=VALUE as SB-EXT:POSIX-ENVIRON gives it: each variable not in it
+unset, each in it set to its value there."
+  (flet ((name (pair) (subseq pair 0 (position #\= pair))))
+    (dolist (pair (sb-ext:posix-environ))
+      (unless (find (name pair) was :key #'name :test #'string=)
+        (sb-posix:unsetenv (name pair))))
+    (dolist (pair was)
+      (sb-posix:setenv (name pair) (subseq pair (1+ (position #\= pair))) 1))))
+
 (define-test (tools fence-sets-every-person-variable)
   ;; a Lisp of its own loads the fence and says where each variable then points
   (let* ((scratch (merge-pathnames (format nil "fence-~d/" (random 1000000)) *test-state-directory*))
@@ -104,21 +127,26 @@
   ;; lists kept between sessions read and written in the fence from then on, never in the state
   ;; directory before it
   (let* ((scratch (merge-pathnames (format nil "fence-~d/" (random 1000000)) *test-state-directory*))
-         (list tuatara.defaults::*saved-patterns*)
-         (variables (cons "TUATARA_FENCE" (mapcar #'car tuatara.fence:*fenced-variables*)))
-         (was (mapcar #'sb-posix:getenv variables))
-         (config tuatara.defaults:*config-file*)
-         (temporary uiop:*temporary-directory*))
+         (list tuatara.defaults::*saved-patterns*))
     (tuatara.defaults::state-list-path list :known t)
     (unwind-protect
-         (progn
+         (with-fence-undone
            (tuatara.fence:fence-person-data scratch)
            (let ((path (tuatara.defaults::state-list-path list :known t)))
              (true (uiop:subpathp (uiop:parse-native-namestring path) scratch) "~a not in ~a" path scratch)))
-      (loop for name in variables for value in was
-            do (if value (sb-posix:setenv name value 1) (sb-posix:unsetenv name)))
-      (setf tuatara.defaults:*config-file* config uiop:*temporary-directory* temporary)
-      (tuatara.defaults::forget-state-paths)
+      (uiop:delete-directory-tree scratch :validate t :if-does-not-exist :ignore))))
+
+(define-test (tools fence-init-file-in-a-directory-of-its-own)
+  ;; the editor counts the init file's directory as its own configuration, where an evidence entry that cannot be
+  ;; read still lets it write: the fence's holds nothing else, not its home nor the files made there
+  (let ((scratch (merge-pathnames (format nil "fence-~d/" (random 1000000)) *test-state-directory*)))
+    (unwind-protect
+         (with-fence-undone
+           (tuatara.fence:fence-person-data scratch)
+           (let ((directory (uiop:pathname-directory-pathname tuatara.defaults:*config-file*)))
+             (false (probe-file tuatara.defaults:*config-file*))
+             (false (uiop:subpathp (uiop:ensure-directory-pathname (sb-posix:getenv "HOME")) directory))
+             (false (uiop:subpathp (uiop:ensure-directory-pathname (sb-posix:getenv "TMPDIR")) directory))))
       (uiop:delete-directory-tree scratch :validate t :if-does-not-exist :ignore))))
 
 (define-test (tools fence-gives-gnupg-an-agent-of-its-own)
@@ -212,6 +240,28 @@
     (false (real-home-path-p (format nil "~a/~atmp/tuatara-guard-probe" home (funcall climb home))))
     (false (real-home-path-p (funcall climb (sb-posix:getcwd))))
     (true (real-home-path-p (format nil "/tmp/../~a/never" (subseq home 1))))))
+
+(define-test (tools fence-refuses-the-system-ssh)
+  ;; ssh reads ~/.ssh from the home the password database names, whatever HOME is: the system's ssh, found by
+  ;; the editor or by git on the PATH, is a stand-in that refuses, and each run of it is noted as reaching ~/.ssh
+  (let ((stand-in (sb-ext:native-namestring *system-ssh-stand-in*)))
+    (is string= stand-in (tuatara.io:system-program "ssh"))
+    (is string= stand-in (tuatara.io:system-program "/usr/bin/ssh"))
+    (false (system-ssh-p (sb-ext:native-namestring (merge-pathnames "bin/ssh" *test-home-directory*))))
+    (let ((before *real-home-reached*))
+      ;; its version asked, which reads nothing in ~/.ssh, is no run of it
+      (uiop:run-program (list stand-in "-V") :ignore-error-status t :error-output nil)
+      (note-system-ssh-runs)
+      (is eq before *real-home-reached*)
+      ;; as git runs the ssh of its command, by the PATH
+      (is = 255 (nth-value 2 (uiop:run-program (list "/bin/sh" "-c" "ssh -G box") :ignore-error-status t
+                                                                                  :error-output nil)))
+      (note-system-ssh-runs)
+      (let ((reached (ldiff *real-home-reached* before)))
+        (sb-thread:with-mutex (*real-home-lock*)
+          (setf *real-home-reached* (set-difference *real-home-reached* reached)))
+        (is = 1 (length reached))
+        (true (search ".ssh/ (ssh -G box)" (second (first reached))) "~s" reached)))))
 
 (define-test (tools fences-load-again)
   ;; loaded again in the same Lisp, as from a session, the fence loads, and each call is watched once
@@ -309,22 +359,22 @@
         (tuatara.fence:fence-person-data nil))
     (is equal was (mapcar #'sb-posix:getenv variables)))
   ;; but a program that only inherited the fence's name, its directories elsewhere, is fenced anew
-  (let* ((variables (cons "TUATARA_FENCE" (mapcar #'car tuatara.fence:*fenced-variables*)))
-         (was (mapcar #'sb-posix:getenv variables))
-         (config tuatara.defaults:*config-file*)
-         (temporary uiop:*temporary-directory*)
-         (made nil))
+  (let ((fence (sb-posix:getenv "TUATARA_FENCE")) (made nil))
     (unwind-protect
-         (progn
+         (with-fence-undone
            (sb-posix:setenv "XDG_STATE_HOME" "/nowhere/state" 1)
            (setf made (tuatara.fence:fence-person-data nil))
-           (false (uiop:pathname-equal made (uiop:ensure-directory-pathname (first was))))
+           (false (uiop:pathname-equal made (uiop:ensure-directory-pathname fence)))
            (true (uiop:subpathp (uiop:ensure-directory-pathname (sb-posix:getenv "XDG_STATE_HOME")) made)))
-      (loop for name in variables for value in was
-            do (if value (sb-posix:setenv name value 1) (sb-posix:unsetenv name)))
-      (setf tuatara.defaults:*config-file* config uiop:*temporary-directory* temporary)
-      (tuatara.defaults::forget-state-paths)
-      (when made (uiop:delete-directory-tree made :validate t :if-does-not-exist :ignore)))))
+      (when made (uiop:delete-directory-tree made :validate t :if-does-not-exist :ignore))))
+  ;; and the run's own fence back after, every variable as it was
+  (let ((was (sort (sb-ext:posix-environ) #'string<)) (made nil))
+    (unwind-protect
+         (with-fence-undone
+           (sb-posix:setenv "XDG_STATE_HOME" "/nowhere/state" 1)
+           (setf made (tuatara.fence:fence-person-data nil)))
+      (when made (uiop:delete-directory-tree made :validate t :if-does-not-exist :ignore)))
+    (is equal was (sort (sb-ext:posix-environ) #'string<))))
 
 (define-test (tools manual-pdf-says-what-the-export-says)
   ;; the manual's LaTeX is made by the one export function, whose missing characters and notes the
@@ -338,8 +388,8 @@
   ;; what was mended in the languages taken from Helix is mended in their generator, so that the next
   ;; run of it keeps it: DBML's comments begin //
   (let ((source (tools-text "languages/generate.py")))
-    (true (search "'dbml': {'comment': '//'}" source))
-    (true (search "'latex': {'definitions':" source)))
+    (true (search "\"dbml\": {\"comment\": \"//\"}" source))
+    (true (search "\"latex\": {\"definitions\":" source)))
   (is equal '("//" "//") (multiple-value-list (tuatara.modes:mode-comment-syntax
                                                 (make-instance 'tuatara.defaults::dbml-mode)))))
 
@@ -361,3 +411,12 @@
               (true (uiop:directory-exists-p (uiop:ensure-directory-pathname sockets)) "~a" sockets)
               (stop-gnupg-homes-under dir)
               (false (uiop:directory-exists-p (uiop:ensure-directory-pathname sockets)) "~a" sockets)))))))
+
+(define-test (tools fence-keeps-parachute-own-test-method)
+  ;; the note of the test running stands beside Parachute's own method for a test's result, which runs what it
+  ;; depends on and holds its time limit, never in its place
+  (let ((own (find-method #'parachute:eval-in-context '(:around)
+                          (list (find-class t) (find-class 'parachute:test-result)) nil)))
+    (true own)
+    (true (search "parachute" (namestring (sb-introspect:definition-source-pathname
+                                          (sb-introspect:find-definition-source own)))))))

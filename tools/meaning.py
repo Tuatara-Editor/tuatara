@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""tools/meaning.py --- Rank text by meaning with a local embedding model.
-Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-
-A development aid for tools/possible-copies.sh; nothing of it goes into the
+# tools/meaning.py --- Rank text by meaning with a local embedding model.
+# Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
+"""A development aid for tools/possible-copies.sh; nothing of it goes into the
 editor or a release. It reads JSON on standard input and writes JSON:
 
   {"corpus": [line, ...], "queries": [text, ...], "top": 5}
@@ -14,10 +13,11 @@ editor or a release. It reads JSON on standard input and writes JSON:
      are compared with no task sentence, after the mean vector is taken off
 
 Each corpus line becomes a vector, once: the vectors are kept in the cache
-directory, in a file for each model file, by the hash of the line, so a later run embeds only the lines that
-changed. A query is embedded in the form the model was trained on, with a
-task sentence before it, and the corpus lines are ranked by cosine likeness
-to it. The result is a list to read, never a verdict.
+directory, in a file for each model file, by the hash of the line, so a later
+run embeds only the lines that changed. A query is embedded in the form the
+model was trained on, with a task sentence before it, and the corpus lines
+are ranked by cosine likeness to it. The result is a list to read, never a
+verdict.
 
 Run it where llama-server and numpy are. Set-up, once:
 
@@ -51,7 +51,7 @@ processor only, so build llama.cpp with Vulkan in the same toolbox:
   cmake -S llama.cpp-b11819 -B llama.cpp-b11819/build \
     -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF \
     -DLLAMA_UI_GZIP=OFF
-  cmake --build llama.cpp-b11819/build --target llama-server -j 24
+  cmake --build llama.cpp-b11819/build --target llama-server -j "$(nproc)"
   llama-server --list-devices   # the card should be listed as Vulkan0
 
 Dependency: ggml-org/llama.cpp, MIT licence, release b11819, commit
@@ -81,6 +81,9 @@ TOOLBOX = os.environ.get("TUATARA_AI_TOOLBOX", "tuatara-ai")
 THREADS = os.environ.get("TUATARA_AI_THREADS", str(os.cpu_count() or 4))
 GPU_SERVER = os.path.expanduser("~/.local/share/tuatara-ai/llama.cpp-b11819/build/bin/llama-server")
 SERVER = os.environ.get("TUATARA_AI_SERVER", GPU_SERVER if os.path.isfile(GPU_SERVER) else "llama-server")
+INSIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "inside.sh")
+# the server is on this machine: never asked through a proxy the environment names
+LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 TASK = "Given a description of what a piece of code does, find the existing function that does it"
 BATCH = 64
 
@@ -89,13 +92,18 @@ BATCH = 64
 def command():
     """The command that runs this file where llama-server and numpy are, as a list, or None with a one-line reason
     in the second place of the pair (COMMAND, REASON): the model file must be there, and llama-server on the path or
-    in the toolbox TOOLBOX. Worked out once in a run."""
+    in the toolbox TOOLBOX. Toolbox is asked only when the environment is the account's own (own_environment_p of
+    tools/inside.sh). Worked out once in a run."""
     if not os.path.isfile(MODEL):
         return None, f"the model file {MODEL} is not there (set-up: see the header of tools/meaning.py)"
     me = [os.path.abspath(__file__)]
     if SERVER == "llama-server" and shutil.which(SERVER):
         return ["python3", "-I"] + me, None
     if shutil.which("toolbox"):
+        own = subprocess.run(["bash", "-c", '. "$1"; own_environment_p', "bash", INSIDE], capture_output=True,
+                             text=True)
+        if own.returncode != 0:
+            return None, (own.stderr.strip().splitlines() or ["the environment is not the account's own"])[0]
         probe = subprocess.run(["toolbox", "run", "-c", TOOLBOX, "sh", "-c", 'command -v "$1"', "sh", SERVER],
                                capture_output=True)
         if probe.returncode == 0:
@@ -170,7 +178,7 @@ class Embedder:
             if self.process.poll() is not None:
                 sys.exit("llama-server ended at its start: its port may have been taken")
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=2) as r:
+                with LOCAL.open(f"http://127.0.0.1:{self.port}/health", timeout=2) as r:
                     if r.status == 200:
                         return
             except OSError:
@@ -183,7 +191,7 @@ class Embedder:
         body = json.dumps({"input": texts}).encode()
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/embeddings", body,
                                          {"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=600) as r:
+        with LOCAL.open(request, timeout=600) as r:
             data = sorted(json.load(r)["data"], key=lambda d: d["index"])
         m = self.np.array([d["embedding"] for d in data], dtype=self.np.float32)
         return m / self.np.linalg.norm(m, axis=1, keepdims=True)

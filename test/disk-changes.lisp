@@ -88,6 +88,28 @@ whose state changed, and those whose file changed again."
         (is = 4 (tuatara.io:append-from-disk b))
         (is string= (format nil "start~%~aend~%" grown) (tuatara.buffer:buffer-string b))))))
 
+(define-test (files-changed-on-disk growth-without-a-thread-closes-its-file)
+  ;; growth to be read in the background with no thread to be had for it: nothing is said to be
+  ;; read, and the file is not left open
+  (with-test-directory (dir)
+    (let ((path (put-file (merge-pathnames "no-thread.log" dir) (format nil "start~%"))))
+      (with-visited (b path)
+        (flet ((open-on-it ()
+                 (count-if (lambda (link) (and link (search "no-thread.log" link)))
+                           (mapcar (lambda (fd) (ignore-errors (sb-posix:readlink (namestring fd))))
+                                   (directory "/proc/self/fd/*" :resolve-symlinks nil)))))
+          (let ((tuatara.io::*append-at-once-most* 2)
+                (open (open-on-it)))
+            (append-on-disk path (format nil "grown~%"))
+            (sb-int:encapsulate 'tuatara.runtime:make-guarded-thread 'none
+                                (lambda (original &rest arguments)
+                                  (declare (ignore original arguments))
+                                  (error "Could not create new OS thread.")))
+            (unwind-protect (false (tuatara.io:append-from-disk b))
+              (sb-int:unencapsulate 'tuatara.runtime:make-guarded-thread 'none))
+            (is = open (open-on-it))
+            (tuatara.runtime:take-in-jobs)))))))
+
 (define-test (files-changed-on-disk large-growth-read-in-the-background)
   ;; growth larger than is read at once is read in the background: nothing waits on it, and it is added, once,
   ;; when the job is taken in; asked again meanwhile, nothing more is started
@@ -473,6 +495,70 @@ whose state changed, and those whose file changed again."
         (tuatara.io:watch-files '())
         (tuatara.buffer:kill-buffer buffer)
         (ignore-errors (delete-file path))))))
+
+(define-test (files-changed-on-disk watched-again-when-the-directory-is-back)
+  ;; a file whose directory goes away is looked at every few seconds while it is gone, and
+  ;; watched by inotify again once it is back, looked at once then: nothing is polled at rest for
+  ;; good. A file on a network file system stays polled.
+  (with-test-directory (dir)
+    (let* ((sub (merge-pathnames "sub/" dir))
+           (file (namestring (merge-pathnames "f.txt" sub)))
+           (inotify (tuatara.io::inotify-open))
+           (events (make-array 65536 :element-type '(unsigned-byte 8)))
+           (directories (make-hash-table :test 'equal))
+           (wds (make-hash-table)))
+      (unwind-protect
+           (flet ((make () (ensure-directories-exist sub) (put-file file "x")))
+             (make)
+             (let* ((requests (list (list :a-buffer file (tuatara.io:path-stamp file) :local)
+                                    (list :b-buffer file (tuatara.io:path-stamp file) :remote)))
+                    (items (tuatara.io::rewatch '() requests inotify directories wds))
+                    (local (first items)))
+               (false (tuatara.io::watch-item-polled local))
+               (true (tuatara.io::watch-item-polled (second items)))
+               (uiop:delete-directory-tree sub :validate t)
+               (sleep 0.1)
+               (let ((places (tuatara.io::items-by-place items)) (now (get-internal-real-time)))
+                 (dolist (event (tuatara.io::inotify-events inotify events))
+                   (tuatara.io::note-watch-event items places event wds directories now inotify)))
+               (true (tuatara.io::watch-item-polled local))
+               (true (tuatara.io::watch-wanted-p items))
+               (make)
+               ;; the watch asked for again, as the watcher does while a file is polled for want of one
+               (let ((again (tuatara.io::rewatch items requests inotify directories wds))
+                     (now (get-internal-real-time)))
+                 (true (eq local (first again)))
+                 (false (tuatara.io::watch-item-polled local))
+                 (true (<= (tuatara.io::watch-item-due local) now) "looked at once")
+                 (true (gethash (namestring sub) directories))
+                 (true (tuatara.io::watch-item-polled (second again)))
+                 (false (tuatara.io::watch-wanted-p again)))))
+        (tuatara.runtime:close-fd-quietly inotify)))))
+
+(defun inotify-descriptors ()
+  "How many file descriptors of this process are inotify instances."
+  (count-if (lambda (link) (and link (search "inotify" link)))
+            (mapcar (lambda (path) (ignore-errors (sb-posix:readlink (namestring path))))
+                    (directory "/proc/self/fd/*" :resolve-symlinks nil))))
+
+(define-test (files-changed-on-disk watcher-outlives-a-bad-turn)
+  ;; what goes wrong in one turn of the watcher costs that turn, not the watcher; ended, it
+  ;; leaves no inotify descriptor open
+  (tuatara.io::send-watcher (list :watch tuatara.io::*watched*))
+  (sleep 0.1)
+  (let ((watcher tuatara.io::*watcher*)
+        (open (inotify-descriptors)))
+    (true (and watcher (sb-thread:thread-alive-p watcher)))
+    (tuatara.io::send-watcher (list :no-such-request))
+    (sleep 0.2)
+    (true (sb-thread:thread-alive-p watcher) "alive after a request it does not know")
+    (sb-thread:terminate-thread watcher)
+    (sb-thread:join-thread watcher :default nil)
+    (is = (1- open) (inotify-descriptors))
+    ;; the next request starts another
+    (tuatara.io::send-watcher (list :watch tuatara.io::*watched*))
+    (sleep 0.1)
+    (true (sb-thread:thread-alive-p tuatara.io::*watcher*))))
 
 (defun directory-news-within (seconds)
   "The directories the watcher reports changed within SECONDS, all of them."

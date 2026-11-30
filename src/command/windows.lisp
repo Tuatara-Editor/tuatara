@@ -86,7 +86,7 @@ window's point (the one whose point is its buffer's)."
 a window or the whole layout) taking SIZE rows or columns of it, half when
 SIZE is NIL. It shows BUFFER from its start, or when BUFFER is NIL, what the
 window AREA shows, from the same line with the same point. Returns the new
-window; signals an error when there is not enough room."
+window; refuses when there is not enough room."
   (let ((editor *editor*))
     (fit-windows editor)
     (let* ((like (and (null buffer) (typep area 'tuatara.display:window) area))
@@ -127,7 +127,7 @@ that tie."
 (defun remove-window (&optional (window (editor-window *editor*)))
   "Delete WINDOW, the selected window by default: its room goes to the window
 beside it, and when it was selected, the window used before it is selected.
-Signals an error for the only window."
+Refuses the only window."
   (let* ((editor *editor*)
          (selected (eq window (editor-window editor)))
          (root (tuatara.display:delete-area window)))

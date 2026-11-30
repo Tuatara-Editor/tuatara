@@ -1,4 +1,4 @@
-;;;; lisp/files/differences.lisp --- two files or directories compared, by diff shut in.
+;;;; lisp/files/differences.lisp --- Two files or directories compared, by diff shut in.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; Two files or directories compared with GNU diff: M-x diff-files compares

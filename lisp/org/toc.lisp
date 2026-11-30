@@ -119,8 +119,8 @@ TOC-HEADLINE-LINES gives them."
       (cl-ppcre:register-groups-bind (line) ("(?i)^#\\+options:(.*)" (cdr keyword))
         (loop for (key . value) in (org-options-pairs line)
               when (string= key "toc")
-                do (setf depth (and (every #'digit-char-p value) (plusp (parse-integer value))
-                                    (parse-integer value))))))))
+                do (setf depth (let ((n (and (every #'digit-char-p value) (whole-number value :most-digits 9))))
+                                 (and n (plusp n) n))))))))
 
 (defun toc-states-scanner (keywords)
   "The pattern of a TODO keyword after a headline's stars, taken out of a
@@ -173,13 +173,20 @@ cl-ppcre takes it (\\\\1 its first group)."
 (defun toc-gh-anchor (heading taken)
   "HEADING as a GitHub anchor: spaces made dashes, in lower case, all but
 letters, digits, _ and - left out, after a #; -1, -2 and on added until it is
-none of TAKEN (a hash table), which it is put in."
+none of TAKEN, which it is put in. TAKEN is a hash table (EQUAL) from each
+anchor given to the number to try first after it, so that the hundredth
+heading of one title costs no more than the second."
   (let* ((base (concatenate 'string "#"
                             (remove-if-not (lambda (c) (or (alphanumericp c) (find c "_-")))
                                            (string-downcase (substitute #\- #\Space heading)))))
-         (anchor base))
-    (loop for i from 1 while (gethash anchor taken) do (setf anchor (format nil "~a-~d" base i)))
-    (setf (gethash anchor taken) t)
+         (anchor base)
+         (next (gethash base taken 1)))
+    (loop while (gethash anchor taken)
+          do (setf anchor (format nil "~a-~d" base next))
+             (incf next))
+    (unless (eq anchor base)
+      (setf (gethash base taken) next))
+    (setf (gethash anchor taken) 1)
     anchor))
 
 (defun toc-entries (text &key markdown)
@@ -359,10 +366,12 @@ written with #s."
 (defun toc-update (buffer &key quiet)
   "Make BUFFER's table of contents again, as on saving; true when there is one.
 A table as it should be already is left alone. QUIET says nothing of it. The
-buffer is searched for :TOC first, in place, and its text taken and read,
-nothing parsed, only when it is there. A buffer in Markdown mode has it written
-as Markdown."
-  (let* ((tagged (tuatara.syntax:regex-search-forward (tuatara.buffer:buffer-text buffer) ":toc" :threads 1))
+buffer is searched first, in place, for a headline line with a :TOC: tag in
+it, and its text taken and read, nothing parsed, only when there is one: the
+word in prose takes no more time. A buffer in Markdown mode has it written as
+Markdown."
+  (let* ((tagged (tuatara.syntax:regex-search-forward (tuatara.buffer:buffer-text buffer)
+                                                      "^(?:\\*+|#+) [^\\n]*:toc[@_0-9a-z]*:" :threads 1))
          (parse (and tagged (org-text-now buffer))))
     (multiple-value-bind (start end replacement count)
         (and tagged (toc-change (org-parse-text parse) :markdown (toc-markdown-p buffer)))

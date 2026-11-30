@@ -142,6 +142,11 @@ definitions, each captured as @definition, or NIL.")
   "The language each name that rules for text in other languages have used
 means, as found so far (:NONE for none); emptied when a language is defined.")
 
+(defun language-key (language)
+  "The name of LANGUAGE (a language, or a symbol or string naming one) in
+lower case, as its tools, grammar and answers are known by: python, rust."
+  (string-downcase (string (if (language-p language) (language-name language) language))))
+
 (defun find-language (name)
   "The language called NAME (a symbol from any package, compared by name), or NIL."
   (find (string name) *languages* :key (lambda (l) (symbol-name (language-name l))) :test #'string-equal))
@@ -550,25 +555,28 @@ colour away; NIL when no part is a face."
                              kinds))))
 
 (defvar *capture-faces* (make-hash-table :test 'eq :weakness :key)
-  "For each compiled query, the faces of its captures worked out so far, by
-style, level and the number of faces there were.")
+  "For each compiled query, the faces of its captures worked out so far: a
+list of (STYLE LEVEL FACE-COUNT . FACES), FACE-COUNT the number of faces there
+were.")
 
 (defun query-faces (query style level)
   "The face of each capture of QUERY, by capture number, in STYLE (:RICH or
 :SPARSE) at LEVEL. In the sparse style what the level leaves plain gets
 :NONE: it still wins its text over other captures, as in the rich style, so
-that the colours left are the rich style's, but it shows no colour."
-  (let* ((key (list style (if (eq style :sparse) level 0) (hash-table-count tuatara.display:*faces*)))
-         (known (assoc key (gethash query *capture-faces*) :test #'equal)))
-    (if known
-        (cdr known)
+that the colours left are the rich style's, but it shows no colour. Once
+worked out, found again without making anything, as each frame asks."
+  (let ((level (if (eq style :sparse) level 0))
+        (count (hash-table-count tuatara.display:*faces*)))
+    (or (loop for (known-style known-level known-count . faces) in (gethash query *capture-faces*)
+              when (and (eq known-style style) (eql known-level level) (eql known-count count))
+                return faces)
         (let ((faces (map 'vector (lambda (name)
                                     (let ((face (rich-face name)))
                                       (if (and face (eq style :sparse) (not (sparse-colours-p name level)))
                                           :none
                                           face)))
                           (tuatara.syntax:query-captures query))))
-          (push (cons key faces) (gethash query *capture-faces*))
+          (push (list* style level count faces) (gethash query *capture-faces*))
           faces))))
 
 ;;; Parsing the buffers of a language
@@ -851,10 +859,6 @@ memory, or that memory ran short, and it was given up."
       (t
        (message "The ~a grammar took too long to read ~a (over ~,0f seconds): its colours are off in that buffer."
                 grammar buffer (tuatara.syntax:parse-time-limit bytes))))))
-
-(defun on-editor-thread-p ()
-  "True on the thread of the editor running, which never waits for a program to start."
-  (and (running-editor) (not (away-from-editor-p))))
 
 (defmethod tuatara.syntax:host-must-not-wait-p ((host defaults-host))
   "True on the thread of the editor running (ON-EDITOR-THREAD-P)."

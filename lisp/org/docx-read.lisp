@@ -27,9 +27,8 @@ refused, as made to exhaust the memory.")
 its path from DIRECTORY with /, sorted; backups left out (FILES-UNDER). A
 symbolic link is never followed, nor a file reached through one: what it names
 may be a file of yours from elsewhere, so it is left out, and said to be
-\(EXPORT-NOTE). Signals a
-FILE-SYSTEM-ERROR when its files take more than *DOCX-LARGEST-UNPACKED* octets
-together."
+\(EXPORT-NOTE). Signals a FILE-SYSTEM-ERROR when its files take more than
+*DOCX-LARGEST-UNPACKED* octets together."
   (let ((left *docx-largest-unpacked*)
         (links '()))
     (multiple-value-bind (files more) (files-under directory :hidden t)
@@ -80,6 +79,52 @@ after a word, with ..."
 paragraphs set by hand or the addresses outside it it links to; the rest are
 counted, and the note says how many.")
 
+(defparameter *ooxml-namespaces*
+  (let ((table (make-hash-table :test 'equal)))
+    (loop for (prefix . names)
+            in '(("w" "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                  "http://purl.oclc.org/ooxml/wordprocessingml/main")
+                 ("a" "http://schemas.openxmlformats.org/drawingml/2006/main"
+                  "http://purl.oclc.org/ooxml/drawingml/main")
+                 ("m" "http://schemas.openxmlformats.org/officeDocument/2006/math"
+                  "http://purl.oclc.org/ooxml/officeDocument/math")
+                 ("r" "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                  "http://purl.oclc.org/ooxml/officeDocument/relationships")
+                 ("wp" "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                  "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing")
+                 ("pic" "http://schemas.openxmlformats.org/drawingml/2006/picture"
+                  "http://purl.oclc.org/ooxml/drawingml/picture")
+                 ("c" "http://schemas.openxmlformats.org/drawingml/2006/chart"
+                  "http://purl.oclc.org/ooxml/drawingml/chart")
+                 ("dgm" "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+                  "http://purl.oclc.org/ooxml/drawingml/diagram")
+                 ("p" "http://schemas.openxmlformats.org/presentationml/2006/main"
+                  "http://purl.oclc.org/ooxml/presentationml/main")
+                 ("" "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+                  "http://purl.oclc.org/ooxml/spreadsheetml/main"
+                  "http://schemas.openxmlformats.org/package/2006/relationships"
+                  "http://schemas.openxmlformats.org/package/2006/content-types"
+                  "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"
+                  "http://purl.oclc.org/ooxml/officeDocument/extendedProperties")
+                 ("mc" "http://schemas.openxmlformats.org/markup-compatibility/2006")
+                 ("wps" "http://schemas.microsoft.com/office/word/2010/wordprocessingShape")
+                 ("v" "urn:schemas-microsoft-com:vml")
+                 ("cp" "http://schemas.openxmlformats.org/package/2006/metadata/core-properties")
+                 ("dc" "http://purl.org/dc/elements/1.1/")
+                 ("dcterms" "http://purl.org/dc/terms/"))
+          do (dolist (name names) (setf (gethash name table) prefix)))
+    table)
+  "The prefix the parts of a Word document, an Excel workbook or a PowerPoint
+presentation are read with for each of their namespaces, by the namespace's
+name (both the usual one and that of the strict standard): the names the
+readers look for are written so, the empty string for none (the cells of a
+workbook, the relations).")
+
+(defvar *docx-read-no-headings* nil
+  "True while a part of a Word document whose text sits under a heading of the
+note is read (a footnote): a paragraph styled as a heading is written as
+text, so that it never begins a section of the note.")
+
 (defvar *docx-in-change* nil
   "True while the text of a tracked change is read: a change within it is
 part of it, not noted again.")
@@ -95,17 +140,21 @@ their names, the first of each."
         (unless (gethash name table) (setf (gethash name table) entry))))))
 
 (define-record (docx-reading (:constructor make-docx-reading
-                                          (octets entries cancel &aux (by-name (docx-entries-by entries #'identity))
-                                                  (by-lower-name (docx-entries-by entries #'string-downcase))))
+                                          (octets entries cancel &optional (namespaces *ooxml-namespaces*)
+                                           &aux (by-name (docx-entries-by entries #'identity))
+                                                (by-lower-name (docx-entries-by entries #'string-downcase))))
                             (:copier nil))
   "A Word document, an Excel workbook or a PowerPoint presentation being read:
 its OCTETS, its zip ENTRIES, BY-NAME and BY-LOWER-NAME, the entries by their
-names as written and in small letters (the first of each). The PARTS read so far
-by name, as XML trees, and their TEXTS; the RELATIONS of each part read so far
+names as written and in small letters (the first of each). NAMESPACES, the
+prefixes its parts' names are read with (*OOXML-NAMESPACES* unless given,
+XML-STANDARD-NAMES). The PARTS read so far by name, as XML trees, and their
+TEXTS; the RELATIONS of each part read so far
 \(DOCX-PART-RELATIONS), and RELATION-IDS, each list of them by id. Of a
 Word document, its STYLES (id to name and outline level), NUMBERING (list kinds
 by number and level), FOOTNOTES (endnotes as eID) and COMMENTS by id, CHANGES,
-the tracked changes met, each (KIND AUTHOR DATE TEXT). UNPACKED, the octets of
+the tracked changes met, each (KIND AUTHOR DATE TEXT). GRAPHIC-WORDS, the words
+of its charts and diagrams by part. UNPACKED, the octets of
 its parts unpacked so far, each counted once (the names in UNPACKED-NAMES), held
 to *DOCX-LARGEST-UNPACKED*. ELEMENTS, the XML
 elements of its parts read so far, held to *XML-MOST-ELEMENTS*. ROOM, the
@@ -114,6 +163,8 @@ whose car turns true to stop the reading, or NIL."
   (octets nil :documentation "The octets of the file DOCX-READING reads.")
   (entries nil :documentation "The zip entries of DOCX-READING.")
   (cancel nil :documentation "A cons whose car turns true to stop the reading of DOCX-READING, or NIL.")
+  (namespaces *ooxml-namespaces*
+              :documentation "The prefixes the parts of DOCX-READING are read with, by namespace (XML-STANDARD-NAMES).")
   (unpacked 0 :documentation "The octets of its parts that DOCX-READING has unpacked so far, each counted once.")
   (elements 0 :documentation "How many XML elements DOCX-READING has read so far, held to *XML-MOST-ELEMENTS*.")
   (room *office-note-size-limit*
@@ -140,7 +191,10 @@ whose car turns true to stop the reading, or NIL."
   (changes '()
            :documentation "The tracked changes met in a Word document being read, each (KIND AUTHOR DATE TEXT), the
 latest first.")
-  (comment-order '() :documentation "The ids of the comments met in a Word document being read, the latest first."))
+  (comment-order '() :documentation "The ids of the comments met in a Word document being read, the latest first.")
+  (graphic-words (make-hash-table :test 'equal)
+                 :documentation "The words of each chart or diagram part DOCX-READING has read so far, by part name,
+each (WORDS . MORE) as OFFICE-GRAPHIC-WORDS gives them."))
 
 (define-condition office-note-full (error) ()
   (:report "The note has as many characters as *OFFICE-NOTE-SIZE-LIMIT* allows")
@@ -173,7 +227,8 @@ NIL for the main part.")
 (defun docx-reading-part (name)
   "The part NAME of the document being read, as an XML tree, or NIL when it
 has none; its elements and those of the parts read before it no more than
-*XML-MOST-ELEMENTS* together."
+*XML-MOST-ELEMENTS* together. Its names are written with the prefixes the
+reading gives their namespaces (XML-STANDARD-NAMES), whatever the file binds."
   (let ((reading *docx-reading*))
     (multiple-value-bind (tree found) (gethash name (docx-reading-parts reading))
       (if found
@@ -184,26 +239,38 @@ has none; its elements and those of the parts read before it no more than
                        (multiple-value-bind (tree elements)
                            (xml-parse text :most (- *xml-most-elements* (docx-reading-elements reading)))
                          (incf (docx-reading-elements reading) elements)
-                         tree))))))))
+                         (xml-standard-names tree (docx-reading-namespaces reading))))))))))
 
-(defun docx-reading-of (path &optional octets cancel)
+(defun docx-reading-of (path &optional octets cancel (namespaces *ooxml-namespaces*))
   "A DOCX-READING of the document at PATH, a zip archive, from its OCTETS when
 they are given; the file is read whole (TUATARA.IO:FILE-OCTETS, held to
 *DOCX-LARGEST-FILE*) when they are not. CANCEL, a cons, stops the reading
-when its car turns true. Signals ZIP-ERROR for one that is no zip archive,
-or one locked."
+when its car turns true; NAMESPACES, the prefixes its parts are read with
+\(*OOXML-NAMESPACES* unless given). Signals ZIP-ERROR for one that is no zip
+archive, or one locked."
   (let ((octets (or octets (tuatara.io:file-octets path :limit *docx-largest-file*))))
-    (make-docx-reading octets (zip-entries octets) cancel)))
+    (make-docx-reading octets (zip-entries octets) cancel namespaces)))
+
+(defun office-check-stop ()
+  "End the reading of the office file being read, TUATARA.RUNTIME:JOB-STOPPED,
+when it has been asked to stop."
+  (when (car (docx-reading-cancel *docx-reading*)) (error 'tuatara.runtime:job-stopped))
+  (tuatara.runtime:job-check-stop))
 
 (defun office-spend (characters)
   "Take CHARACTERS from the room left for the note of the office file being
 read, signalling OFFICE-NOTE-FULL when there is none left; and end the
 reading there, TUATARA.RUNTIME:JOB-STOPPED, when it has been asked to stop."
-  (let ((reading *docx-reading*))
-    (when (car (docx-reading-cancel reading)) (error 'tuatara.runtime:job-stopped))
-    (tuatara.runtime:job-check-stop)
-    (when (minusp (decf (docx-reading-room reading) characters))
-      (error 'office-note-full))))
+  (office-check-stop)
+  (when (minusp (decf (docx-reading-room *docx-reading*) characters))
+    (error 'office-note-full)))
+
+(defun office-room-for (characters)
+  "True when the note of the office file being read had room for CHARACTERS
+more, which are then taken from it (OFFICE-SPEND); NIL, nothing signalled,
+when it is full."
+  (handler-case (progn (office-spend characters) t)
+    (office-note-full () nil)))
 
 (defun office-write-lines (s items line &optional (more "- And ~:d more (*office-most-listed*)~%"))
   "Write to stream S the line LINE, a function of one of ITEMS, makes of each
@@ -327,10 +394,19 @@ for none or one leading outside the document."
   (let ((relation (docx-relation-with-id relations id)))
     (and relation (not (getf relation :outside)) (getf relation :target))))
 
+(defun docx-related-all (relations &rest kinds)
+  "The relations among RELATIONS (DOCX-PART-RELATIONS) to parts of the
+document whose types end in one of KINDS (/comments, /notesSlide), in order."
+  (remove-if-not (lambda (r)
+                   (and (not (getf r :outside))
+                        (some (lambda (kind) (uiop:string-suffix-p (getf r :type) kind)) kinds)))
+                 relations))
+
 (defun docx-related (relations kind)
-  "The relation among RELATIONS (DOCX-PART-RELATIONS) of the KIND that ends
-its type (/sharedStrings, /notesSlide), to a part of the document, or NIL."
-  (find-if (lambda (r) (and (not (getf r :outside)) (uiop:string-suffix-p (getf r :type) kind))) relations))
+  "The first relation among RELATIONS (DOCX-PART-RELATIONS) of the KIND that
+ends its type (/sharedStrings, /notesSlide), to a part of the document, or
+NIL."
+  (first (docx-related-all relations kind)))
 
 (defun docx-relations-part (part)
   "The name of the part holding the relations of PART: word/_rels/document.xml.rels for word/document.xml."
@@ -482,14 +558,190 @@ with f before it when that begins with c, e or f. No two kinds share a label."
   "True when the attribute NAME of the element NODE is 1 or true."
   (and (member (xml-attribute node name) '("1" "true") :test #'equal) t))
 
+(defun office-part-words (target)
+  "The words of the chart or diagram part TARGET of the file being read (a
+diagram's text, a chart's titles, series names and labels), each paragraph
+once, in order, as two values: at most *OFFICE-MOST-LISTED* of them, and how
+many more there are. Each part is walked once in a reading, however many
+drawings name it, and the walk stops when the reading is asked to."
+  (let ((reading *docx-reading*))
+    (destructuring-bind (words . more)
+        (or (gethash target (docx-reading-graphic-words reading))
+            (setf (gethash target (docx-reading-graphic-words reading))
+                  (let ((tree (docx-reading-part target))
+                        (seen (make-hash-table :test 'equal))
+                        (words '()) (kept 0) (more 0) (walked 0))
+                    (labels ((add (text)
+                               (let ((text (string-trim *blank-characters* text)))
+                                 (when (and (plusp (length text)) (not (gethash text seen)))
+                                   (setf (gethash text seen) t)
+                                   (if (< kept *office-most-listed*)
+                                       (progn (push text words) (incf kept))
+                                       (incf more)))))
+                             (walk (node cached)
+                               ;; CACHED within a chart's c:strCache, whose values are its words
+                               (when (consp node)
+                                 (when (zerop (mod (incf walked) 4096)) (office-check-stop))
+                                 (let ((name (xml-name node)))
+                                   (cond ((string= name "a:p")
+                                          (add (format nil "~{~a~}" (mapcar #'xml-all-text (xml-find-all node "a:t")))))
+                                         ((and cached (string= name "c:v")) (add (xml-all-text node)))
+                                         (t (let ((cached (or cached (string= name "c:strCache"))))
+                                              (dolist (child (xml-children node)) (walk child cached)))))))))
+                      (walk tree nil))
+                    (cons (nreverse words) more))))
+      (values words more))))
+
+(defun office-graphic-words (frame relations)
+  "What FRAME, a drawing of a Word document or a slide, shows from another
+part when it is a chart or a SmartArt diagram, as three values: :CHART or
+:DIAGRAM, then the words of the part it names by one of RELATIONS and how
+many more it has, as OFFICE-PART-WORDS gives them; NIL when it is neither."
+  (let* ((data (first (xml-find-all frame "a:graphicData")))
+         (uri (or (and data (xml-attribute data "uri")) ""))
+         (kind (cond ((uiop:string-suffix-p uri "/chart") :chart) ((uiop:string-suffix-p uri "/diagram") :diagram))))
+    (when kind
+      (let ((target (docx-relation-target
+                     relations (if (eq kind :chart)
+                                   (xml-attribute (first (xml-find-all data "c:chart")) "r:id")
+                                   (xml-attribute (first (xml-find-all data "dgm:relIds")) "r:dm")))))
+        (multiple-value-bind (words more) (if target (office-part-words target) (values '() 0))
+          (values kind words more))))))
+
 (defun docx-current-relations ()
   "The relations of the part being read: the main part's, or those of the
 header, footer, footnote or comment bound in *DOCX-READING-FROM*."
   (docx-part-relations (or *docx-reading-from* (docx-main-part))))
 
+(defparameter *docx-quiet-fields*
+  '("PAGE" "NUMPAGES" "SECTIONPAGES" "SECTION" "PAGEREF" "NOTEREF" "REF" "SEQ" "TOC" "TC" "STYLEREF" "LISTNUM"
+    "DATE" "TIME" "CREATEDATE" "SAVEDATE" "PRINTDATE" "EDITTIME" "NUMWORDS" "NUMCHARS")
+  "The fields of a Word document that only number, refer within it or tell
+the time, whose instructions the note leaves out where they stand: their
+results, the words Word last showed, stay.")
+
+(defparameter *docx-reaching-fields*
+  '("INCLUDEPICTURE" "INCLUDETEXT" "INCLUDE" "LINK" "IMPORT" "DDE" "DDEAUTO" "DATABASE" "MACROBUTTON" "EMBED")
+  "The fields of a Word document that fetch from elsewhere, run a program or
+a macro, or hold an embedded object, when the document is opened or the field
+updated: the note lists them in its first section, none run.")
+
+(defun docx-field-reach (instruction)
+  "What the Word field of INSTRUCTION (HYPERLINK \"https://...\") reaches for,
+as two values: :LINK and the address of a HYPERLINK field to a place outside
+the document, the first of its words that is no switch nor the argument of
+\\l, \\o or \\t, wherever it stands; :REACHES and INSTRUCTION, trimmed, for one
+of *DOCX-REACHING-FIELDS*; :QUIET for one of *DOCX-QUIET-FIELDS* and a
+HYPERLINK to a place within the document (\\l) alone; NIL for any other, a
+HYPERLINK of neither among them."
+  (let* ((text (string-trim *blank-characters* instruction))
+         (words (cl-ppcre:all-matches-as-strings "\"[^\"]*\"?|[^\\s\"]+" text))
+         (name (string-upcase (or (first words) ""))))
+    (cond ((string= name "HYPERLINK")
+           (let ((address nil) (within nil))
+             (loop for (word next) on (rest words)
+                   with skip = nil
+                   do (cond (skip (setf skip nil))
+                            ((char= (char word 0) #\\)
+                             ;; \l, \o and \t take an argument (a place within, a tip, a frame); \m and \n none
+                             (when (member (string-downcase word) '("\\l" "\\o" "\\t") :test #'string=)
+                               (when (string-equal word "\\l") (setf within t))
+                               (setf skip (and next t))))
+                            (t (setf address (string-trim "\"" word)) (loop-finish))))
+             (cond ((plusp (length address)) (values :link address))
+                   (within :quiet))))
+          ((member name *docx-reaching-fields* :test #'string=) (values :reaches text))
+          ((member name *docx-quiet-fields* :test #'string=) :quiet))))
+
+(defvar *docx-fields-open* :none
+  "While a part of a Word document is read (its body, a note, a comment, a
+text box), the fields begun in it and not yet ended, the innermost first: each
+a string stream gathering its instruction, or NIL once the instruction has
+been given; :NONE outside one.")
+
+(defun docx-field-instruction-done (sink)
+  "Call SINK with the instruction of the innermost field open
+\(*DOCX-FIELDS-OPEN*) when it has not been given yet."
+  (let ((top (and (consp *docx-fields-open*) (car *docx-fields-open*))))
+    (when top
+      (setf (car *docx-fields-open*) nil)
+      (funcall sink (get-output-stream-string top)))))
+
+(defun docx-fields-within (sink function)
+  "Call FUNCTION, of no arguments, with the fields begun gathered afresh
+\(*DOCX-FIELDS-OPEN*), as a part of a Word document is read; then call SINK
+with the instruction of each field never ended, the innermost first. Returns
+what FUNCTION returns."
+  (let ((*docx-fields-open* '()))
+    (multiple-value-prog1 (funcall function)
+      (loop while *docx-fields-open* do (docx-field-instruction-done sink) (pop *docx-fields-open*)))))
+
+(defparameter *docx-field-elements* '("w:fldChar" "w:instrText" "w:delInstrText")
+  "The elements of a Word document that begin, divide and end a field, and
+that hold a piece of its instruction (DOCX-FIELD-STEP).")
+
+(defun docx-field-step (node sink)
+  "When NODE, an element of a part of a Word document, is a field's character
+\(its beginning, the start of its result, its end) or a piece of its
+instruction (w:instrText, w:delInstrText), take it into the fields open
+\(*DOCX-FIELDS-OPEN*), calling SINK with each field's instruction once it is
+whole, however many runs and paragraphs it is written in; a piece outside any
+field is given as it is. True when NODE was one of them."
+  (let ((name (xml-name node)))
+    (cond ((string= name "w:fldChar")
+           (let ((type (xml-attribute node "w:fldCharType")))
+             (unless (eq *docx-fields-open* :none)
+               (cond ((equal type "begin") (push (make-string-output-stream) *docx-fields-open*))
+                     ((equal type "separate") (docx-field-instruction-done sink))
+                     ((equal type "end") (docx-field-instruction-done sink) (pop *docx-fields-open*)))))
+           t)
+          ((member name *docx-field-elements* :test #'string=)
+           (let ((top (and (consp *docx-fields-open*) (car *docx-fields-open*))))
+             (if top
+                 (write-string (xml-all-text node) top)
+                 (funcall sink (xml-all-text node))))
+           t))))
+
+(defparameter *docx-field-scopes* '("w:body" "w:footnote" "w:endnote" "w:comment" "w:txbxContent")
+  "The elements of a Word document's parts read on their own, a field begun
+in one never ended in another: its body, each note and comment, each text
+box.")
+
+(defun docx-field-instructions (tree)
+  "The instructions of the fields in TREE, a part of a Word document, in
+order, as its text is read (DOCX-FIELD-STEP): each field's joined from its
+beginning to its result, however many runs and paragraphs it is written in,
+and each simple field's w:instr."
+  (let ((found '()))
+    (flet ((found (instruction) (push instruction found)))
+      (labels ((walk (node)
+                 (when (consp node)
+                   (let ((name (xml-name node)))
+                     (cond ((docx-field-step node #'found))
+                           ((member name *docx-field-scopes* :test #'string=)
+                            (docx-fields-within #'found (lambda () (mapc #'walk (xml-children node)))))
+                           (t (when (string= name "w:fldSimple")
+                                (found (or (xml-attribute node "w:instr") "")))
+                              (mapc #'walk (xml-children node))))))))
+        (docx-fields-within #'found (lambda () (walk tree)))))
+    (nreverse found)))
+
+(defun docx-write-field (instruction out)
+  "Write to OUT the field of INSTRUCTION where it stands, as [field: ...],
+unless the document is read to write in or the field is one of
+*DOCX-QUIET-FIELDS*."
+  (let ((text (string-trim *blank-characters* instruction)))
+    (unless (or *docx-read-writing* (zerop (length text)) (eq (docx-field-reach text) :quiet))
+      (format out "[field: ~a]" (org-safe-line (office-value text))))))
+
+(defun docx-field-writer (out)
+  "The function that writes a field's instruction to OUT where it stands
+\(DOCX-WRITE-FIELD), for DOCX-FIELD-STEP."
+  (lambda (instruction) (docx-write-field instruction out)))
+
 (defun docx-read-run-part (part out)
   "Write PART, what a run holds (its text, a tab, a break, a note's
-reference, a picture, a text box), to OUT as Org text."
+reference, a picture, a text box, a field's instruction), to OUT as Org text."
   (when (consp part)
     (let ((pn (xml-name part)))
       (cond ((member pn '("w:t" "w:delText") :test #'string=)
@@ -516,29 +768,47 @@ reference, a picture, a text box), to OUT as Org text."
                (if box
                    (format out (if *docx-read-writing* "~a" "[text box: ~a]")
                            (string-trim " "
-                                        (org-safe-line (with-output-to-string (b) (docx-read-block box b)) :escaped t)))
-                   (let* ((blip (first (xml-find-all part "a:blip")))
-                          (target (and blip
-                                       (docx-relation-target (docx-current-relations)
-                                                             (xml-attribute blip "r:embed"))))
-                          (doc (first (xml-find-all part "wp:docPr")))
-                          (alt (and doc (or (xml-attribute doc "descr") (xml-attribute doc "title")))))
-                     (if (and *docx-read-writing* *docx-read-media* target
-                              (safe-part-name-p (tuatara.io:native-file-name target) :link t))
-                         (let ((file (import-picture-file target
-                                                          *docx-read-media*
-                                                          (tuatara.io:native-file-name target)
-                                                          *docx-read-pictures*)))
-                           (pushnew (cons target file) *docx-read-pictures* :test #'equal)
-                           (format out "[[file:~a]]" file))
-                         (format out "[picture~@[ ~a~]~@[: ~a~]]" (and target (org-safe-line target))
-                                 (and alt (plusp (length alt)) (org-safe-line alt))))))))
-            ((string= pn "w:object") (write-string "[an embedded object]" out))))))
+                                        (org-safe-line (with-output-to-string (b)
+                                                         (let ((*docx-fields-open* :none)) (docx-read-block box b)))
+                                                       :escaped t)))
+                   (multiple-value-bind (graphic words more) (office-graphic-words part (docx-current-relations))
+                     (if graphic
+                         (format out "[~(~a~)~@[: ~a~]]" graphic
+                                 (and words
+                                      (org-safe-line
+                                       (office-value (format nil "~{~a~^; ~}~[~:;; and ~:*~:d more~]" words more)))))
+                         (let* ((blip (first (xml-find-all part "a:blip")))
+                                (target (and blip
+                                             (docx-relation-target (docx-current-relations)
+                                                                   (xml-attribute blip "r:embed"))))
+                                (doc (first (xml-find-all part "wp:docPr")))
+                                (alt (and doc (or (xml-attribute doc "descr") (xml-attribute doc "title")))))
+                           (if (and *docx-read-writing* *docx-read-media* target
+                                    (safe-part-name-p (tuatara.io:native-file-name target) :link t))
+                               (let ((file (import-picture-file target
+                                                                *docx-read-media*
+                                                                (tuatara.io:native-file-name target)
+                                                                *docx-read-pictures*)))
+                                 (pushnew (cons target file) *docx-read-pictures* :test #'equal)
+                                 (format out "[[file:~a]]" file))
+                               (format out "[picture~@[ ~a~]~@[: ~a~]]" (and target (org-safe-line target))
+                                       (and alt (plusp (length alt)) (org-safe-line alt))))))))))
+            ((string= pn "w:object") (write-string "[an embedded object]" out))
+            ((member pn *docx-field-elements* :test #'string=) (docx-field-step part (docx-field-writer out)))))))
 
 (defun docx-read-inline (node out &key change)
-  "Write the runs, links, changes and marks in NODE (a paragraph or what it
-holds) to OUT as Org text; CHANGE, :INSERTED or :DELETED, while within a
-tracked change."
+  "Write the runs, links, fields, changes and marks in NODE (a paragraph or
+what it holds) to OUT as Org text; CHANGE, :INSERTED or :DELETED, while within
+a tracked change. A field's instruction is written where its result begins
+\(DOCX-WRITE-FIELD); one never ended, at the end of what is read on its own
+\(*DOCX-FIELD-SCOPES*)."
+  (if (eq *docx-fields-open* :none)
+      (docx-fields-within (docx-field-writer out) (lambda () (docx-read-inline-children node out change)))
+      (docx-read-inline-children node out change)))
+
+(defun docx-read-inline-children (node out change)
+  "Write what NODE holds to OUT as DOCX-READ-INLINE does, within a paragraph
+whose fields are open (*DOCX-FIELDS-OPEN*); CHANGE as there."
   (dolist (child (xml-children node))
     (when (consp child)
       (let ((name (xml-name child)))
@@ -575,9 +845,14 @@ tracked change."
           ((string= name "mc:AlternateContent")
            (let ((choice (or (xml-child child "mc:Choice") (xml-child child "mc:Fallback"))))
              (when choice (docx-read-inline choice out :change change))))
-          ((member name
-                   '("w:smartTag" "w:sdt" "w:sdtContent" "w:customXml" "w:fldSimple" "w:bdo" "w:dir")
-                   :test #'string=)
+          ((string= name "w:fldSimple")
+           (let ((instruction (or (xml-attribute child "w:instr") "")))
+             (multiple-value-bind (reach address) (docx-field-reach instruction)
+               (let ((words (with-output-to-string (s) (docx-read-inline child s :change change))))
+                 (if (and (eq reach :link) (plusp (length words)))
+                     (write-string (org-safe-link address words) out)
+                     (progn (docx-write-field instruction out) (write-string words out)))))))
+          ((member name '("w:smartTag" "w:sdt" "w:sdtContent" "w:customXml" "w:bdo" "w:dir") :test #'string=)
            (docx-read-inline child out :change change)))))))
 
 (defun docx-read-heading-level (style own)
@@ -594,7 +869,8 @@ a level below 0 or past 8 none."
     (and outline (<= 0 outline 8) (1+ outline))))
 
 (defun docx-read-paragraph-kind (paragraph)
-  "What PARAGRAPH is: (:HEADING LEVEL), (:ITEM LEVEL ORDERED), or NIL for text."
+  "What PARAGRAPH is: (:HEADING LEVEL), (:TITLE), (:ITEM LEVEL ORDERED LIST),
+LIST the number of the list it is an item of, or NIL for text."
   (let* ((ppr (xml-child paragraph "w:pPr"))
          (style (let ((s (and ppr (xml-child ppr "w:pStyle")))) (and s (xml-attribute s "w:val"))))
          (known (and style (gethash style (docx-reading-styles *docx-reading*))))
@@ -610,7 +886,8 @@ a level below 0 or past 8 none."
                                                  0))))
                         (format (cdr (assoc level (gethash id (docx-reading-numbering *docx-reading*))))))
                    (and id (not (equal id "0"))
-                        (list :item level (and format (not (member format '("bullet" "none") :test #'string=))))))))))
+                        (list :item level (and format (not (member format '("bullet" "none") :test #'string=)))
+                              id)))))))
 
 (defun docx-read-table (table out)
   "Write the table TABLE to OUT as an Org table, a rule under its first row."
@@ -636,7 +913,15 @@ a level below 0 or past 8 none."
    out))
 
 (defun docx-read-block (node out)
-  "Write the paragraphs and tables of NODE (a body, a cell, a note) to OUT as Org text."
+  "Write the paragraphs and tables of NODE (a body, a cell, a note) to OUT as
+Org text: a heading's words kept from Org's meaning (ORG-HEADING-WORDS), a
+numbered item counted within its list and level, from 1 again under each item
+above it and after a heading; a chunk of another document Word shows in its
+place said to be there, not read. The fields begun in NODE may end in a later
+paragraph of it (DOCX-FIELD-STEP)."
+  (when (eq *docx-fields-open* :none)
+    (return-from docx-read-block
+      (docx-fields-within (docx-field-writer out) (lambda () (docx-read-block node out)))))
   (let ((numbers (make-hash-table :test 'equal)) (in-list nil) (captioned nil))
     (dolist (child (xml-children node))
       (when (consp child)
@@ -653,7 +938,8 @@ a level below 0 or past 8 none."
                                                      :escaped t)))
              (setf captioned t))
             ((string= name "w:p")
-             (let* ((kind (docx-read-paragraph-kind child))
+             (let* ((kind (let ((kind (docx-read-paragraph-kind child)))
+                            (if (and *docx-read-no-headings* (member (first kind) '(:heading :title))) nil kind)))
                     (text (string-right-trim '(#\Space #\Tab) (with-output-to-string (s) (docx-read-inline child s))))
                     ;; each line Org would read as structure set in by a space, after a break too
                     (text (if (eq (first kind) :heading) text (org-guarded-lines text))))
@@ -663,13 +949,16 @@ a level below 0 or past 8 none."
                  (terpri out)
                  (setf in-list nil))
                (case (first kind)
-                 (:heading (format out "~a ~a~%~%" (make-string (second kind) :initial-element #\*)
-                                   (org-safe-line text :escaped t)))
+                 (:heading (clrhash numbers)
+                  (format out "~a ~a~%~%" (make-string (second kind) :initial-element #\*)
+                          (org-heading-words (org-safe-line text :escaped t))))
                  (:title (format out "#+title: ~a~%~%" (org-safe-line text :escaped t)))
                  (:item (setf in-list t)
-                        (let ((level (second kind)))
-                          (format out "~a~a ~a~%" (spaces (* 2 (max 0 (min 8 level))))
-                                  (if (third kind) (format nil "~d." (incf (gethash level numbers 0))) "-")
+                        (destructuring-bind (level ordered list) (rest kind)
+                          ;; the deeper levels of the list, of 0 to 8, begin again under this item
+                          (loop for deeper from (1+ level) to 8 do (remhash (cons list deeper) numbers))
+                          (format out "~a~a ~a~%" (spaces (* 2 level))
+                                  (if ordered (format nil "~d." (incf (gethash (cons list level) numbers 0))) "-")
                                   text)))
                  (t (clrhash numbers)
                     (if (zerop (length text)) nil (format out "~a~%~%" text))))))
@@ -678,6 +967,14 @@ a level below 0 or past 8 none."
              (unless captioned (terpri out))
              (setf captioned nil)
              (docx-read-table child out))
+            ;; a chunk of another document (HTML, RTF, a document) Word shows here, listed as embedded
+            ((string= name "w:altChunk")
+             (let* ((target (docx-relation-target (docx-current-relations) (xml-attribute child "r:id")))
+                    (text (format nil "[a chunk of another document shown here~@[: ~a~], not read]"
+                                  (and target (org-safe-line (office-value target))))))
+               (office-spend (length text))
+               (when in-list (terpri out) (setf in-list nil))
+               (format out "~a~%~%" text)))
             ((member name '("w:sdt" "w:sdtContent" "w:customXml") :test #'string=) (docx-read-block child out))))))))
 
 ;;; Its look: pages, fonts, styles, what is set by hand
@@ -885,9 +1182,10 @@ document's body: its paper, margins, columns and headers and footers."
                                                            ("A5" 8391 11906))
                                      when (and (< (abs (- short sw)) 30) (< (abs (- long sh)) 30)) return name))))
              (columns (or (docx-read-number cols "w:num") 1)))
-         (format nil "| ~d | ~:[~a × ~a cm~*~;~*~*~a~], ~:[portrait~;landscape~] | ~{~a~^, ~} cm | ~d~:[~*~;, ~a ~
+         (format nil "| ~d | ~:[~a × ~a cm~*~;~*~*~a~]~@[, ~a~] | ~{~a~^, ~} cm | ~d~:[~*~;, ~a ~
 cm apart~] | ~a |~%"
-                 n paper (and w (docx-twips-cm w)) (and h (docx-twips-cm h)) paper (and w h (> w h))
+                 n paper (if w (docx-twips-cm w) "?") (if h (docx-twips-cm h) "?") paper
+                 (and w h (if (> w h) "landscape" "portrait"))
                  (mapcar (lambda (a) (let ((v (docx-read-number margins a))) (if v (docx-twips-cm v) "?")))
                          '("w:top" "w:bottom" "w:left" "w:right"))
                  columns (> columns 1)
@@ -919,7 +1217,7 @@ used; the paragraphs set by hand, each (FIRST-WORDS . PROPERTIES), at most
       (let* ((ppr (xml-child paragraph "w:pPr"))
              (style (or (let ((s (and ppr (xml-child ppr "w:pStyle")))) (and s (xml-attribute s "w:val"))) normal
                         "Normal"))
-             (direct (docx-read-properties (and ppr (remove "w:rPr" ppr :key #'xml-name :test #'equal)) nil)))
+             (direct (docx-read-properties ppr nil)))
         (unless (gethash style used) (push style order))
         (incf (gethash style used 0))
         (office-spend 0)
@@ -1084,30 +1382,47 @@ program reading the note."
         do (format out "- ~a :: ~a~%" (cl-ppcre:regex-replace-all "::+" (metadata-value label) ":")
                    (metadata-value value))))
 
-(defun office-about-section (what path fields &key more macros events embedded outside (changes 0) (comments 0))
+(defun office-about-section (what path fields &key more macros events embedded outside reaching (comments 0))
   "The first section of a note read from the office file at PATH, WHAT in
 words (a document, a workbook, a presentation): its name and size, FIELDS,
 what it says of itself as (LABEL . VALUE) (METADATA-LINES), then MORE (lines
 of the note, or NIL), then the names of the MACROS it holds, of the macros
-EVENTS start, of its EMBEDDED files and the addresses OUTSIDE it it links to,
-none of which is run, opened or followed, and how many tracked CHANGES and
-COMMENTS it has."
+EVENTS start, of its EMBEDDED files, the addresses OUTSIDE it it links to and
+the fields REACHING outside it or running a program, none of which is run,
+opened or followed, each list as OFFICE-LISTED gives it; and how many
+COMMENTS it has. Its length is taken from the room left for the note, the
+lists ending where it is full; the section is read before the file's text,
+so that what it says has room first."
   (with-output-to-string (s)
-    (format s "* About this ~a~%" what)
-    (metadata-lines (cons (cons "File" (format nil "~a (~a)" (tuatara.io:native-file-name path)
-                                               (octets-words (length (docx-reading-octets *docx-reading*)))))
-                          fields)
-                    s)
-    (when more (write-string more s))
-    (when macros (format s "- Macros :: yes (~{~a~^, ~}), never run~%" (mapcar #'org-safe-line macros)))
+    (let ((head (with-output-to-string (h)
+                  (format h "* About this ~a~%" what)
+                  (metadata-lines (cons (cons "File" (format nil "~a (~a)" (tuatara.io:native-file-name path)
+                                                             (octets-words (length (docx-reading-octets
+                                                                                    *docx-reading*)))))
+                                        fields)
+                                  h)
+                  (when more (write-string more h)))))
+      (office-room-for (length head))
+      (write-string head s))
+    (when macros
+      (format s "- Macros :: yes (~{~a~^, ~}), never run~%" (mapcar #'org-safe-line (office-listed macros))))
     (flet ((names (label names after)
-             (when names (format s "- ~a :: ~{~a~^, ~} ~a~%" label (mapcar #'org-safe-line names) after))))
+             (when names
+               (format s "- ~a :: ~{~a~^, ~} ~a~%" label (mapcar #'org-safe-line (office-listed names)) after))))
       (names "Macros run on events" events "(never run)")
       (names "Embedded files" embedded "(not opened)")
-      (names "Links outside it" outside "(none followed)"))
-    (when (plusp changes) (format s "- Tracked changes :: ~d (listed at the end)~%" changes))
+      (names "Links outside it" outside "(none followed)")
+      (names "Fields that fetch or run" reaching "(none run)"))
     (when (plusp comments) (format s "- Comments :: ~d~%" comments))
     (terpri s)))
+
+(defun office-about-changes (about changes)
+  "ABOUT, the first section of a note (OFFICE-ABOUT-SECTION), with a last line
+saying how many tracked CHANGES the file has, when it has any: they are
+known only once its text has been read."
+  (if (plusp changes)
+      (format nil "~a~%- Tracked changes :: ~d (listed at the end)~%~%" (string-right-trim '(#\Newline) about) changes)
+      about))
 
 (defun office-changes-section (changes)
   "The section listing CHANGES, the tracked changes of a document, each (KIND
@@ -1140,83 +1455,155 @@ are listed, the rest counted, each value as long as a value is shown
   "The section holding TEXT, a document's own text read as a note, its headings put below the section's."
   (concatenate 'string (format nil "* The text~%~%") (org-shift-levels text 1)))
 
-(defun docx-read-about (path &key (what "document") (program "Word") (usual "word/document.xml") more)
+(defun docx-read-about (path &key (what "document") (program "Word") (usual "word/document.xml") more events)
   "The first section of the note (OFFICE-ABOUT-SECTION): what the document at
 PATH is, WHAT in words \(a document, a workbook, a presentation), made for
 PROGRAM (Word, Excel, PowerPoint), whose main part is USUAL as standard; what
 the file says of itself, then MORE (lines of the note, or NIL), then whether
-it holds macros, embedded files or links outside it."
+it holds macros, the names of the macros EVENTS start, embedded files, links
+outside it or fields that fetch or run (DOCX-PACKAGE-HOLDINGS,
+DOCX-REACHING-FIELDS)."
   (let* ((core (docx-reading-part "docProps/core.xml"))
          (app (docx-reading-part "docProps/app.xml"))
-         (settings (docx-reading-part "word/settings.xml"))
-         (names (mapcar (lambda (e) (getf e :name)) (docx-reading-entries *docx-reading*))))
-    (flet ((core (name) (xml-first-text core name))
-           (app (name) (xml-first-text app name)))
-      (office-about-section
-       what path
-       (list (cons "Title" (core "dc:title")) (cons "Subject" (core "dc:subject"))
-             (cons "Made by" (core "dc:creator")) (cons "Last changed by" (core "cp:lastModifiedBy"))
-             (cons "Made" (core "dcterms:created")) (cons "Last changed" (core "dcterms:modified"))
-             (cons "Printed" (core "cp:lastPrinted")) (cons "Revision" (core "cp:revision"))
-             (cons "Keywords" (core "cp:keywords")) (cons "Description" (core "dc:description"))
-             (cons "Company" (app "Company")) (cons "Program" (app "Application"))
-             (cons "Template" (app "Template"))
-             (cons "Editing time" (let ((m (app "TotalTime"))) (and m (format nil "~a minutes" m))))
-             (cons "Pages, words"
-                   (let ((p (app "Pages")) (w (app "Words")))
-                     (and (or p w) (format nil "~@[~a pages~]~@[, ~a words~]" p w))))
-             (cons "Slides" (let ((n (app "Slides")) (hidden (app "HiddenSlides")) (notes (app "Notes")))
-                              (and n (format nil "~a~@[, ~a hidden~]~@[, ~a with notes~]" n
-                                             (and (not (equal hidden "0")) hidden)
-                                             (and (not (equal notes "0")) notes))))))
-       :more (with-output-to-string (s)
-               (let ((attached (and settings (first (xml-find-all settings "w:attachedTemplate")))))
-                 (when attached
-                   (let ((target (getf (docx-relation-with-id (docx-part-relations "word/settings.xml")
-                                                              (xml-attribute attached "r:id")) :target)))
-                     (when target (format s "- Attached template :: ~a (not fetched)~%" (org-safe-line target))))))
-               ;; the part its program shows is elsewhere than usual: said, and what is under the usual name too
-               (let ((main (docx-main-part usual)))
-                 (unless (string= main usual)
-                   (format s "- Main part :: ~a, as _rels/.rels says (what ~a shows)~:[~;; it also holds ~a, which ~
+         (settings (docx-reading-part "word/settings.xml")))
+    (multiple-value-bind (macros embedded outside) (docx-package-holdings (docx-main-part usual))
+      (multiple-value-bind (links reaching) (if (string= program "Word") (docx-reaching-fields) (values '() '()))
+        (flet ((core (name) (xml-first-text core name))
+               (app (name) (xml-first-text app name)))
+          (office-about-section
+           what path
+           (list (cons "Title" (core "dc:title")) (cons "Subject" (core "dc:subject"))
+                 (cons "Made by" (core "dc:creator")) (cons "Last changed by" (core "cp:lastModifiedBy"))
+                 (cons "Made" (core "dcterms:created")) (cons "Last changed" (core "dcterms:modified"))
+                 (cons "Printed" (core "cp:lastPrinted")) (cons "Revision" (core "cp:revision"))
+                 (cons "Keywords" (core "cp:keywords")) (cons "Description" (core "dc:description"))
+                 (cons "Company" (app "Company")) (cons "Program" (app "Application"))
+                 (cons "Template" (app "Template"))
+                 (cons "Editing time" (let ((m (app "TotalTime"))) (and m (format nil "~a minutes" m))))
+                 (cons "Pages, words"
+                       (let ((p (app "Pages")) (w (app "Words")))
+                         (and (or p w) (format nil "~@[~a pages~]~@[, ~a words~]" p w))))
+                 (cons "Slides" (let ((n (app "Slides")) (hidden (app "HiddenSlides")) (notes (app "Notes")))
+                                  (and n (format nil "~a~@[, ~a hidden~]~@[, ~a with notes~]" n
+                                                 (and (not (equal hidden "0")) hidden)
+                                                 (and (not (equal notes "0")) notes))))))
+           :more (with-output-to-string (s)
+                   (let ((attached (and settings (first (xml-find-all settings "w:attachedTemplate")))))
+                     (when attached
+                       (let ((target (getf (docx-relation-with-id (docx-part-relations "word/settings.xml")
+                                                                  (xml-attribute attached "r:id")) :target)))
+                         (when target (format s "- Attached template :: ~a (not fetched)~%" (org-safe-line target))))))
+                   ;; the part its program shows is elsewhere than usual: said, and what is under the usual name too
+                   (let ((main (docx-main-part usual)))
+                     (unless (string= main usual)
+                       (format s "- Main part :: ~a, as _rels/.rels says (what ~a shows)~:[~;; it also holds ~a, which ~
 ~a does not show~]~%"
-                           (org-safe-line main) program (docx-entry usual) usual program)))
-               (when more (write-string more s)))
-       :macros (let ((macros (remove-if-not (lambda (n)
-                                              (or (search "vba" (string-downcase n)) (search "/macrosheets/" n)))
-                                            names)))
-                 (and (find-if (lambda (n) (or (search "vbaProject" n) (search "/macrosheets/" n))) macros)
-                      macros))
-       :embedded (let ((directory (subseq usual 0 (1+ (or (position #\/ usual) -1)))))
-                   (remove-if-not (lambda (n) (or (uiop:string-prefix-p (format nil "~aembeddings/" directory) n)
-                                                  (uiop:string-prefix-p (format nil "~aactiveX/" directory) n)))
-                                  names))
-       :outside (docx-outside-links names)
-       :changes (length (docx-reading-changes *docx-reading*))
-       :comments (hash-table-count (docx-reading-comments *docx-reading*))))))
+                               (org-safe-line main) program (docx-entry usual) usual program)))
+                   (when more (write-string more s)))
+           :macros macros
+           :events events
+           :embedded embedded
+           :outside (append outside links)
+           :reaching reaching
+           :comments (hash-table-count (docx-reading-comments *docx-reading*))))))))
 
-(defun office-listed (table)
-  "The keys of TABLE, strings, sorted, as a list a note shows: at most
-*OFFICE-MOST-LISTED* of them, then how many more there are (and 12 more)."
-  (let* ((keys (sort (loop for key being the hash-keys of table collect key) #'string<))
-         (more (- (length keys) *office-most-listed*)))
+(defun office-listed (names)
+  "NAMES, strings, as a list a note shows: sorted, each once and no longer
+than *OFFICE-VALUE-LENGTH-LIMIT* characters, at most *OFFICE-MOST-LISTED* of
+them, then how many more there are (and 12 more). Each is taken from the room
+left for the note (OFFICE-SPEND), the list ending where the note is full."
+  (let* ((seen (make-hash-table :test 'equal))
+         (keys (sort (loop for name in names
+                           unless (gethash name seen) collect (setf (gethash name seen) name))
+                     #'string<))
+         (shown (loop for key in keys
+                      for n below *office-most-listed*
+                      for text = (tuatara.display:shorten-string key *office-value-length-limit*)
+                      while (office-room-for (length text))
+                      collect text))
+         (more (- (length keys) (length shown))))
     (if (plusp more)
-        (append (subseq keys 0 *office-most-listed*) (list (format nil "and ~:d more" more)))
-        keys)))
+        (append shown (list (format nil "and ~:d more" more)))
+        shown)))
 
-(defun docx-outside-links (names)
-  "The addresses outside it the document being read links to, sorted, each
-once, as many as OFFICE-LISTED gives: those of the relations in every part of
-NAMES, the names of its parts, that holds relations (its main part's, its
-headers', its sheets', its slides'). None is followed."
-  (let ((outside (make-hash-table :test 'equal)))
-    (dolist (name names)
-      (when (and (uiop:string-suffix-p name ".rels") (search "_rels/" name))
-        (let ((rels (docx-reading-part name)))
-          (dolist (rel (and rels (xml-find-all rels "Relationship")))
-            (when (equal (xml-attribute rel "TargetMode") "External")
-              (setf (gethash (or (xml-attribute rel "Target") "") outside) t))))))
-    (office-listed outside)))
+(defun office-connections-line (connections)
+  "The line of a note's first section saying a file's data CONNECTIONS, names
+as OFFICE-LISTED gives them, none made; the empty string for none."
+  (if connections
+      (format nil "- Data connections :: ~{~a~^, ~} (none made)~%" (mapcar #'org-safe-line (office-listed connections)))
+      ""))
+
+(defparameter *office-embedding-relations* '("/oleobject" "/package" "/control" "/activexcontrolbinary" "/afchunk")
+  "How the type of a relation of an Office file ends, in small letters, when
+the part it leads to is embedded in it: an OLE object, a package (a document
+within the document), an ActiveX control, a chunk of another document Word
+takes into its text.")
+
+(defun docx-package-holdings (main)
+  "What the document being read holds that its program may run, open or
+fetch, as three lists, none of them run, opened or followed: the parts that
+are macros, those embedded in it, and the addresses outside it its relations
+lead to. A part is found by the type of each relation leading to it (as its
+program finds it, whatever it is called), by the type [Content_Types].xml
+gives it, and by its name, in any case. MAIN, the main part's name, is
+among the macros, said so, when its type says it holds macros and no part
+of macros is found."
+  (let ((macros '()) (embedded '()) (outside '()))
+    (flet ((kind-of (text)
+             (let ((lower (string-downcase text)))
+               (cond ((or (search "vba" lower) (search "macrosheet" lower)) :macro)
+                     ((or (some (lambda (end) (uiop:string-suffix-p lower end)) *office-embedding-relations*)
+                          (search "oleobject" lower) (search "activex" lower))
+                      :embedded)))))
+      (dolist (entry (docx-reading-entries *docx-reading*))
+        (multiple-value-bind (rels pieces)
+            (cl-ppcre:scan-to-strings "(?i)^(.*?)_rels/([^/]*)\\.rels$" (getf entry :name))
+          (if rels
+              (let ((part (concatenate 'string (aref pieces 0) (aref pieces 1)))
+                    (tree (docx-reading-part (getf entry :name))))
+                (dolist (rel (and tree (xml-find-all tree "Relationship")))
+                  (let ((target (or (xml-attribute rel "Target") "")))
+                    (if (equal (xml-attribute rel "TargetMode") "External")
+                        (push target outside)
+                        (case (kind-of (or (xml-attribute rel "Type") ""))
+                          (:macro (push (docx-target-part part target) macros))
+                          (:embedded (push (docx-target-part part target) embedded)))))))
+              (let* ((name (getf entry :name)) (lower (string-downcase name)))
+                (cond ((or (search "vbaproject" lower) (search "vbadata" lower) (search "/macrosheets/" lower))
+                       (push name macros))
+                      ((or (search "/embeddings/" lower) (search "/activex/" lower))
+                       (push name embedded)))))))
+      (let ((types (docx-reading-part "[Content_Types].xml")) (enabled nil))
+        (dolist (override (and types (xml-find-all types "Override")))
+          (let ((part (string-left-trim "/" (or (xml-attribute override "PartName") "")))
+                (type (or (xml-attribute override "ContentType") "")))
+            (case (kind-of type)
+              (:macro (push part macros))
+              (:embedded (push part embedded)))
+            (when (and (string-equal part main) (search "macroenabled" (string-downcase type)))
+              (setf enabled t))))
+        (when (and enabled (null macros))
+          (push (format nil "~a: its type says it holds macros" main) macros))))
+    (values macros embedded outside)))
+
+(defun docx-reaching-fields ()
+  "The fields of the Word document being read that reach outside it, as two
+lists: the addresses its HYPERLINK fields link to, and the instructions of
+those that fetch from elsewhere or run something (*DOCX-REACHING-FIELDS*);
+from its main part and the parts it relates to that hold text (headers,
+footers, notes, comments, its glossary of building blocks). None is run."
+  (let* ((main (docx-main-part))
+         (parts (cons main (mapcar (lambda (relation) (getf relation :target))
+                                   (docx-related-all (docx-part-relations main) "/header" "/footer" "/footnotes"
+                                                     "/endnotes" "/comments" "/glossaryDocument"))))
+         (links '()) (reaching '()))
+    (dolist (part (remove-duplicates parts :test #'equal))
+      (dolist (instruction (docx-field-instructions (docx-reading-part part)))
+        (multiple-value-bind (reach what) (docx-field-reach instruction)
+          (case reach
+            (:link (push what links))
+            (:reaches (push (tuatara.display:shorten-string what *office-value-length-limit*) reaching))))))
+    (values links reaching)))
 
 (defun docx-read-footnote-lines (text out)
   "Write to OUT the definition of each footnote and endnote TEXT, Org text read
@@ -1230,7 +1617,8 @@ footnotes; true when there was one."
         (let ((note (gethash id (docx-reading-footnotes *docx-reading*))))
           (when note
             (setf any t)
-            (let ((*docx-reading-from* (if (char= (char id 0) #\e) "word/endnotes.xml" "word/footnotes.xml")))
+            (let ((*docx-reading-from* (if (char= (char id 0) #\e) "word/endnotes.xml" "word/footnotes.xml"))
+                  (*docx-read-no-headings* t))
               (format out "[fn:~a] ~a~%" id (string-trim '(#\Space #\Newline)
                                                          (with-output-to-string (n) (docx-read-block note n)))))))))))
 
@@ -1242,6 +1630,7 @@ Signals ZIP-ERROR or an error when it cannot be read."
   (let ((*docx-reading* (docx-reading-of path octets cancel)))
     (docx-reading-setup)
     (let* ((document (docx-main-tree path "word/document.xml" "document" "Word document"))
+           (about (docx-read-about path))
            (body (first (xml-find-all document "w:body")))
            (look (office-written-text #'docx-read-look))
            (headers (office-written-text #'docx-read-headers))
@@ -1263,7 +1652,7 @@ Signals ZIP-ERROR or an error when it cannot be read."
                                                                  :escaped t))))))))))
            (changes (office-changes-section (reverse (docx-reading-changes *docx-reading*)))))
       (office-note path
-                   (docx-read-about path)
+                   (office-about-changes about (length (docx-reading-changes *docx-reading*)))
                    look
                    headers
                    (office-text-section text)

@@ -26,6 +26,13 @@
   (is equal '((:field 1 ("f(" (:field 2 ("x")) ")")))
       (tuatara.defaults::parse-snippet-body "${1:f(${2:x})}")))
 
+(define-test (snippets name-from-a-file-name-with-dots-and-brackets)
+  ;; a snippet with no # name: is named by its file's name, whatever characters it holds
+  (dolist (file '("plain" "two.dots" "a[1]b" "x[a-c].d"))
+    (is string= file (tuatara.defaults::snippet-name
+                      (tuatara.defaults::read-snippet (format nil "~a.snip" file) "body"))
+        "~a" file)))
+
 (define-test (snippets fields-and-mirrors)
   (with-snippets (("fundamental-mode" "pair" (format nil "# key: pr~%# --~%(${1:name} . $1) ${2:value}$0")))
     ;; the key and TAB: the snippet, its first field's text selected; typing replaces it, the mirror follows
@@ -185,3 +192,12 @@
            (let ((tuatara-user:*snippet-directories* (list "/tmp/mine/")))
              (is equal '("/tmp/mine/") (tuatara.defaults::snippet-directories))))
       (if old (sb-posix:setenv "XDG_CONFIG_HOME" old 1) (sb-posix:unsetenv "XDG_CONFIG_HOME")))))
+
+(define-test (snippets lines-end-as-the-buffers-do)
+  ;; in a file whose lines end with a carriage return and a newline, a snippet's lines do too, its fields
+  ;; still where they belong; a blank line at its end is kept, its last line end is not
+  (with-snippets (("fundamental-mode" "two" (format nil "# key: tw~%# --~%one ${1:x}~%two $0~%~%")))
+    (let ((crlf (lambda () (setf (tuatara.buffer:buffer-local (tuatara.command:current-buffer) :line-ending) :crlf))))
+      (is string= (format nil "one ab~c~%two ~c~%" #\Return #\Return)
+          (session-text (nth-value 1 (run-keys (list crlf "t w TAB a b") :text "")))))
+    (is string= (format nil "one ab~%two ~%") (session-text (nth-value 1 (run-keys "t w TAB a b" :text ""))))))

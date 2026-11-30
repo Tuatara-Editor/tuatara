@@ -69,7 +69,7 @@
 (defvar *steps* (run-steps #'steps (sixth *arguments*) :exit nil)
   "The thread going through the steps.")
 
-(let ((code (tuatara.terminal:main (list (format nil "--client=~a" (first *arguments*)) "--gui" (third *arguments*)))))
+(let ((code (tuatara.program:main (list (format nil "--client=~a" (first *arguments*)) "--gui" (third *arguments*)))))
   (sb-thread:join-thread *steps* :timeout 30 :default nil)
   (see :exit-code code)
   (see :windows-left (length (windows)))

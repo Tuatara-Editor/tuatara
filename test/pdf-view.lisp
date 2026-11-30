@@ -26,7 +26,7 @@ are done with what they make in the background, or after 20 seconds."
   (lambda ()
     (if (and (pdf-views-busy-p) (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
         (progn (sleep 0.02)
-               (tuatara.frontend.fake:fake-queue-action (tuatara.command:editor-frontend tuatara.command:*editor*)
+               (tuatara.frontend.fake:fake-queue-event (tuatara.command:editor-frontend tuatara.command:*editor*)
                                                         (after-pdf-views function start)))
         (funcall function))))
 
@@ -46,9 +46,9 @@ Returns the frontend and the editor."
                                                    (rimu-typed (namestring file)) first))
     (labels ((check ()
                (if (and (pdf-views-busy-p) (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
-                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-action f #'check))
+                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f #'check))
                    (when then (queue-test-keys f then)))))
-      (tuatara.frontend.fake:fake-queue-action f #'check))
+      (tuatara.frontend.fake:fake-queue-event f #'check))
     (values f (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
                                             :buffer (tuatara.buffer:find-buffer "*scratch*")))))
 
@@ -261,14 +261,18 @@ and zooms kept for the next time."
           (let ((view (tuatara.defaults::pdf-view-of (tuatara.display:window-buffer (tuatara.command:editor-window editor)))))
             (false (tuatara.defaults::pdf-view-job view))
             (true (find 1 (tuatara.defaults::pdf-view-images view) :key #'tuatara.defaults::pdf-page-picture-page)))))
-      ;; where the pages begin in the text, in octets, characters of more than one octet before
-      (is equalp #() (tuatara.defaults::text-page-starts "One page only"))
-      (let ((text (tuatara.defaults::pdf-pages-text (format nil "é one~%~ctwo~%~cthree~c" #\Page #\Page #\Page))))
-        (is equalp (vector (search (tuatara.text:string-octets (format nil "~a2" tuatara.defaults::*pdf-page-mark*))
-                                   (tuatara.text:string-octets text))
-                           (search (tuatara.text:string-octets (format nil "~a3" tuatara.defaults::*pdf-page-mark*))
-                                   (tuatara.text:string-octets text)))
-            (tuatara.defaults::text-page-starts text)))
+      ;; where the pages begin in the text, in octets, characters of more than one octet before; a page's own
+      ;; words reading as the line that marks a page are no page's start
+      (multiple-value-bind (text marks) (tuatara.defaults::pdf-pages-text "One page only")
+        (is equalp #() (tuatara.defaults::text-page-starts text marks)))
+      (multiple-value-bind (text marks)
+          (tuatara.defaults::pdf-pages-text (format nil "é one ── Page 7 ──~%── Page 8 ──~%~ctwo~%~cthree~c"
+                                                    #\Page #\Page #\Page))
+        (is equalp (vector (search (tuatara.text:string-octets (format nil "~%── Page 2"))
+                                   (tuatara.text:string-octets text) :from-end t)
+                           (search (tuatara.text:string-octets (format nil "~%── Page 3"))
+                                   (tuatara.text:string-octets text) :from-end t))
+            (map 'vector #'1- (tuatara.defaults::text-page-starts text marks))))
       ;; k k before the page before is drawn: on to its end, then up from there, no error
       (pdf-forget)
       (multiple-value-bind (f editor) (run-keys "l k k k"
@@ -491,8 +495,13 @@ and zooms kept for the next time."
         (true (tuatara.frontend.fake:fake-frame-showing f "Saved "))
         (false (find "report.pdf" tuatara.buffer:*buffers* :key #'tuatara.buffer:buffer-name :test #'string=)))
       ;; a name with a line of its own in it: one file still, never another made up
-      (is equal '((1 "a 7: forged") (2 "b"))
-          (tuatara.defaults::embedded-names (format nil "2 embedded files~%1: a~%7: forged~%~%2: b~%~%")))
+      (multiple-value-bind (names doubtful)
+          (tuatara.defaults::embedded-names (format nil "2 embedded files~%1: a~%7: forged~%~%2: b~%~%"))
+        (is equal '((1 "a 7: forged") (2 "b")) names)
+        (false doubtful))
+      ;; one that reads as the next file's: where one name ends is said to be in doubt
+      (true (nth-value 1 (tuatara.defaults::embedded-names
+                          (format nil "2 embedded files~%1: a~%2: invoice.pdf~%2: real.exe~%"))))
       ;; a PDF with none says so
       (pdf-forget)
       (alexandria:write-byte-vector-into-file (pdf-octets '("Hello")) file :if-exists :supersede)
@@ -805,3 +814,20 @@ and zooms kept for the next time."
                    :cell-pixels '(10 20))
       (is eql 0 shown)
       (pdf-forget))))
+
+;; a file taken out of a PDF replaces a symbolic link to no file put at its name: nothing is made where it led
+(define-test (pdf-view attachment-never-through-a-link)
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "report.pdf" dir))
+          (saved (namestring (merge-pathnames "note.txt" dir)))
+          (gone (namestring (merge-pathnames "gone.txt" dir))))
+      (alexandria:write-byte-vector-into-file (pdf-octets '("Hello") :attachment '("note.txt" "secret inside")) file)
+      (sb-posix:symlink gone saved)
+      (unwind-protect
+           (progn
+             (pdf-forget)
+             (pdf-session file "a" "C-x o RET RET" :cell-pixels '(10 20) :width 160)
+             ;; PROBE-FILE finds a link to no file: wait for the file in its place
+             (true (loop repeat 200 thereis (eq :regular (tuatara.io:path-kind saved :follow nil)) do (sleep 0.02)))
+             (false (tuatara.io:path-kind gone :follow nil)))
+        (pdf-forget)))))

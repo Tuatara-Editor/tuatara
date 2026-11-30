@@ -1,17 +1,17 @@
 ;;;; src/command/popup.lisp --- Completing a word in the text from a list beside it.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; Completion in the text, as Corfu gives it in Emacs: the candidates for the
-;;;; word at the cursor are listed in a box under it (over it where there is no
-;;;; room under it), matched as the minibuffer's are, words in any order, and
-;;;; narrowed as more of the word is typed. C-n and C-p choose, RET or TAB put
-;;;; the chosen one in place of the word, C-g closes the list, and so does any
-;;;; command that takes the cursor out of the word or puts in what cannot be
-;;;; part of it. Beside the list a second box shows what the chosen candidate
-;;;; is, as Corfu's popupinfo does. In the minibuffer the list opens over the
-;;;; prompt. A box of words under the cursor (SHOW-NOTE) says what is wrong
-;;;; where it stands, until it moves. The boxes are laid over the rows of the
-;;;; screen as they are sent to the frontend, so every frontend shows them alike.
+;;;; Completion in the text: the candidates for the word at the cursor are
+;;;; listed in a box under it (over it where there is no room under it),
+;;;; matched as the minibuffer's are, words in any order, and narrowed as more
+;;;; of the word is typed. C-n and C-p choose, RET or TAB put the chosen one in
+;;;; place of the word, C-g closes the list, and so does any command that takes
+;;;; the cursor out of the word or puts in what cannot be part of it. Beside the
+;;;; list a second box shows what the chosen candidate is. In the minibuffer the
+;;;; list opens over the prompt. A box of words under the cursor (SHOW-NOTE)
+;;;; says what is wrong where it stands, until it moves. The boxes are laid over
+;;;; the rows of the screen as they are sent to the frontend, so every frontend
+;;;; shows them alike.
 
 (in-package #:tuatara.command)
 
@@ -306,13 +306,18 @@ it; the chosen one in :popup-current, the scroll bar in the right margin.
 Returns the rows and the box's width. They are made again only when the
 candidates, the one chosen, the scroll, the word or the room change, so that
 what is said of each is asked once for each change."
-  (let ((from (list (popup-candidates popup) (popup-index popup) (popup-scroll popup) (popup-input-seen popup)
-                    room-columns *popup-rows*))
-        (kept (popup-list-kept popup)))
-    (if (and kept (equal from (first kept)))
+  (let ((kept (popup-list-kept popup)))
+    ;; what they were made for looked at in place: nothing is made for a paint that changes nothing
+    (if (and kept (destructuring-bind (candidates index scroll input room rows) (first kept)
+                    (and (eq candidates (popup-candidates popup)) (eql index (popup-index popup))
+                         (eql scroll (popup-scroll popup)) (equal input (popup-input-seen popup))
+                         (eql room room-columns) (eql rows *popup-rows*))))
         (values (second kept) (third kept))
         (multiple-value-bind (rows width) (make-popup-list-box popup room-columns)
-          (setf (popup-list-kept popup) (list from rows width))
+          (setf (popup-list-kept popup)
+                (list (list (popup-candidates popup) (popup-index popup) (popup-scroll popup) (popup-input-seen popup)
+                            room-columns *popup-rows*)
+                      rows width))
           (values rows width)))))
 
 (defun make-popup-list-box (popup room-columns)
@@ -460,19 +465,26 @@ there is nothing to show or no room. Returns the rows and the box's width."
                                (aref candidates (popup-index popup))
                                (min room-columns (car *popup-documentation-limits*)))
         (when lines
-          (let ((open nil))
-            (values (box-rows (loop for (line) in lines
-                                    for k from 0
-                                    collect (multiple-value-bind (plain keys)
-                                                ;; a key the line before broke off goes on here
-                                                (unmark-keys (if open (concatenate 'string
-                                                                                   (string +key-open+)
-                                                                                   line) line))
-                                              (setf open (let ((start (position +key-open+ line :from-end t)))
-                                                           (and start (not (find +key-close+ line :start start)))))
-                                              (list plain (if (zerop k) '(:popup-heading :popup) '(:popup)) keys)))
-                              width)
-                    width)))))))
+          ;; the rows made once for the candidate and the width, kept beside its lines (DOCUMENTATION-LINES)
+          (let ((shown (popup-shown popup)))
+            (unless (fifth shown)
+              (let ((open nil))
+                (setf (popup-shown popup)
+                      (list (first shown) (second shown) (third shown) (fourth shown)
+                            (box-rows (loop for (line) in lines
+                                            for k from 0
+                                            collect (multiple-value-bind (plain keys)
+                                                        ;; a key the line before broke off goes on here
+                                                        (unmark-keys (if open
+                                                                         (concatenate 'string (string +key-open+) line)
+                                                                         line))
+                                                      (setf open (let ((start (position +key-open+ line :from-end t)))
+                                                                   (and start (not (find +key-close+ line
+                                                                                         :start start)))))
+                                                      (list plain (if (zerop k) '(:popup-heading :popup) '(:popup))
+                                                            keys)))
+                                      width)))))
+            (values (fifth (popup-shown popup)) width)))))))
 
 (defun box-top (row height below)
   "The screen row a box HEIGHT rows tall starts on beside screen ROW, BELOW
@@ -633,7 +645,7 @@ cuts becomes spaces. Two values: the string and its spans."
                            when (>= (aref starts i) box-end) return i)
                      n))
            (pad-before (max 0 (- column (aref starts head))))
-           (pad-after (if (< tail n) (- (aref starts tail) box-end) 0))
+           (pad-after (max 0 (- (aref starts tail) box-end)))
            (box-at (+ head pad-before))
            (shift (- (+ box-at (length box) pad-after) tail)))
       (values (concatenate 'string (subseq string 0 head) (tuatara.text:spaces pad-before)

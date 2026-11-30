@@ -111,8 +111,8 @@ the line."
                            (let ((kept (remove-if #'unload-package loaded)))
                              (message "~{~a~^, ~} unloaded; \\[package-load] loads ~:[it~;them~] again~@[; ~a~]"
                                       loaded (rest loaded)
-                                      (and kept (format nil
-                                                        "what ~{~a~^, ~} defined outside a Lisp package of ~:[its~;their~] own stays until Tuatara ends"
+                                      (and kept (format nil "what ~{~a~^, ~} defined outside a Lisp package of ~
+                                                             ~:[its~;their~] own stays until Tuatara ends"
                                                         kept (rest kept))))))))))
 
 (define-command package-remove ()

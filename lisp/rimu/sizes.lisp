@@ -209,7 +209,7 @@ NIL for anything else."
           ((and stamp (eq (tuatara.io:stamp-kind stamp) :regular) (tuatara.io:entry-name-p name))
            (rimu-size-text (tuatara.io:stamp-size stamp))))))
 
-(defun rimu-size-cells (directory entries)
+(defun rimu-size-cells (directory entries buffer)
   "The sizes column's texts for ENTRIES of DIRECTORY: each file's size; for
 each directory the size kept from an earlier walk, faint, or a faint … when
 none is. The directories are then walked one after another on one thread in
@@ -224,6 +224,7 @@ column shows again. On another machine it ends too when the connection is
 lost or does not answer in time, the sizes not yet found left empty. Returns
 in time in proportion to the number of ENTRIES; each give copies the texts, in
 that time too."
+  (declare (ignore buffer))
   (let ((shown (map 'simple-vector (lambda (entry) (rimu-size-cell directory entry)) entries)))
     (if (notany #'rimu-size-walked-p entries)
         shown

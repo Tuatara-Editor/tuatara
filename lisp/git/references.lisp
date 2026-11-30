@@ -17,12 +17,8 @@
 (defun git-ask-tag (prompt top then)
   "Ask with PROMPT for a tag of the repository at TOP, the newest offered
 first, then call THEN with its name; said so when there is none."
-  (git-ask "Reading the tags" top #'git-tag-names
-           (lambda (tags)
-             (if (null tags)
-                 (message "No tag")
-                 (let ((tag (git-read-name prompt tags :require-match t)))
-                   (when tag (funcall then tag)))))))
+  (git-ask-one-of "Reading the tags" top #'git-tag-names prompt "No tag"
+                  (lambda (tag) (when (git-name-p tag) (funcall then tag)))))
 
 (define-command git-tag-create ()
   "Tag a revision asked for (the commit on point's line first, else HEAD)
@@ -37,9 +33,11 @@ asked for, -s signed (with a message too), -f moves a tag of that name."
                                                 (read-string (format nil "Message of ~a: " name)))))
                               (if (and message (zerop (length message)))
                                   (message "An annotated tag needs a message: not tagged")
+                                  ;; a tag the settings sign asks for a message no editor is opened for
                                   (git-run "Tagging" top (append (list "tag") switches (and message (list "-m" message))
                                                                  (list name revision))
-                                           (format nil "Tagged ~a as ~a" revision name))))))))))
+                                           (format nil "Tagged ~a as ~a" revision name)
+                                           :environment *git-keep-messages*)))))))))
 
 (define-command git-tag-delete ()
   "Delete a tag, asked for, here (not on any remote), after asking."
@@ -227,7 +225,7 @@ section."
                                (format nil "Log of ~a" name)
                                (list (format nil "--max-count=~d" *git-log-length*) "--end-of-options" name "--")
                                :other other)))
-          ((eq (first entry) :section) (list-toggle-section list (second entry)))
+          ((section-entry-p entry) (list-toggle-section list (second entry)))
           (t (message "No branch or tag on this line")))))
 
 (commands-for-mode 'git-refs-mode "a repository's references (\\[git-show-refs])"

@@ -63,7 +63,8 @@ reported when that changes). KEYS are the (DIRECTORY . NAME) its events come
 under, NAME in octets: its own, and the file its symbolic links lead to. DUE
 is when to look at it (an internal real time) or NIL; FIRST when a burst of
 writes not yet looked at began; POLLED true when it is looked at every
-*POLL-INTERVAL* seconds instead."
+*POLL-INTERVAL* seconds instead: always for a file on a network file system
+\(REMOTE), else while no watch can be had for its directories."
   (buffer nil :documentation "The buffer WATCH-ITEM watches its file for.")
   (path nil :documentation "The file's path as the buffer names it.")
   (stamp nil :documentation "The stamp of the file as the buffer read or saved it.")
@@ -76,7 +77,9 @@ own name and of the files its symbolic links lead to.")
   (due nil :documentation "When to look at WATCH-ITEM's file, in internal real time, or NIL.")
   (first nil
          :documentation "When a burst of writes to WATCH-ITEM's file that has not been looked at yet began, or NIL.")
-  (polled nil :documentation "True when WATCH-ITEM's file is looked at every *POLL-INTERVAL* seconds instead."))
+  (polled nil :documentation "True when WATCH-ITEM's file is looked at every *POLL-INTERVAL* seconds instead.")
+  (remote nil :documentation "True when WATCH-ITEM's file is on a network file system, looked at every
+*POLL-INTERVAL* seconds for good."))
 
 (setf (documentation 'make-watch-item 'function) "Return a WATCH-ITEM for BUFFER's PATH, read or
 saved at STAMP, watched under KEYS.")
@@ -181,9 +184,10 @@ for is looked at every *POLL-INTERVAL* seconds."
   "The watch items for REQUESTS, (BUFFER PATH STAMP CLASS) lists, keeping what
 ITEMS knew of each file, with the inotify watches of INOTIFY (DIRECTORIES from
 their native names to watch descriptors, WDS the other way) made and ended to
-match, and the watches of ALSO, directories watched whole, kept. A file whose
-directories cannot all be watched, or on a network file system, is polled. A
-file new here, or read or saved again, is looked at once straight away: a
+match, and the watches of ALSO, directories watched whole, kept. A file on a
+network file system is polled; any other while its directories cannot all be
+watched, and no longer once they can. A file new here, read or saved again,
+or watched again after it was polled, is looked at once straight away: a
 change made before its watch began, or reported against the stamp before, is
 not missed."
   (let* ((now (get-internal-real-time))
@@ -200,21 +204,29 @@ not missed."
                                        old)
                                 (let ((item (make-watch-item buffer path stamp (watch-keys path))))
                                   (setf (watch-item-reported item) stamp
-                                        (watch-item-polled item) (eq class :remote)
+                                        (watch-item-remote item) (eq class :remote)
                                         (watch-item-due item) now)
                                   item)))))
                       requests))
          (wanted (unique-strings (append also
                                          (loop for item in new
-                                               unless (watch-item-polled item)
+                                               unless (watch-item-remote item)
                                                  append (mapcar #'car (watch-item-keys item)))))))
     (sync-inotify-watches inotify directories wds wanted)
     (dolist (item new)
-      (unless (every (lambda (key) (gethash (car key) directories)) (watch-item-keys item))
-        (setf (watch-item-polled item) t))
+      (let ((polled (or (watch-item-remote item)
+                        (notevery (lambda (key) (gethash (car key) directories)) (watch-item-keys item)))))
+        (when (and (watch-item-polled item) (not polled))
+          (setf (watch-item-due item) now))
+        (setf (watch-item-polled item) polled))
       (when (and (watch-item-polled item) (null (watch-item-due item)))
         (setf (watch-item-due item) (+ now (seconds-units *poll-interval*)))))
     new))
+
+(defun watch-wanted-p (items)
+  "True when one of ITEMS is polled for want of a watch, not for being on a
+network file system: the watch is asked for again (REWATCH)."
+  (some (lambda (item) (and (watch-item-polled item) (not (watch-item-remote item)))) items))
 
 (defun items-by-place (items)
   "ITEMS, the files watched, found by where their keys (WATCH-KEY) say they
@@ -272,7 +284,8 @@ moved)."
                                (let ((first (or (watch-item-first item) now)))
                                  (setf (watch-item-first item) first
                                        (watch-item-due item)
-                                       (min (+ now (seconds-units quiet)) (+ first (seconds-units *settle-limit*))))))))))))))))))
+                                       (min (+ now (seconds-units quiet))
+                                            (+ first (seconds-units *settle-limit*))))))))))))))))))
 
 (defun note-directory-event (watches by-name event wds now)
   "Set when to look at the directories of WATCHES inotify's EVENT (WD MASK
@@ -320,21 +333,31 @@ told of by inotify, and a polled one when its stamp is not as last seen."
   "Look at the ITEMS whose time has come, and with them those due within
 *BURST-TIME*, so that files changed together are reported together; the
 results of those whose file is not as last reported, remembering it as
-reported."
-  (loop with soon = (and (some (lambda (item) (let ((due (watch-item-due item))) (and due (>= now due)))) items)
-                         (+ now (seconds-units *burst-time*)))
-        for item in items
-        for due = (watch-item-due item)
-        when (and soon due (<= due soon))
-          nconc (let ((result (look-at (watch-item-buffer item) (watch-item-path item) (watch-item-stamp item))))
-                  (setf (watch-item-first item) nil
-                        (watch-item-due item) (and (watch-item-polled item) (+ now (seconds-units *poll-interval*))))
-                  (let ((found (fourth result)) (reported (watch-item-reported item)))
-                    (unless (or (eq found :unknown)
-                                (and (null found) (null reported))
-                                (and found reported (same-content-p found reported)))
-                      (setf (watch-item-reported item) found)
-                      (list result))))))
+reported. A look that fails costs that file alone: it stays due, and true is
+returned as a second value."
+  (let ((soon (and (some (lambda (item) (let ((due (watch-item-due item))) (and due (>= now due)))) items)
+                   (+ now (seconds-units *burst-time*))))
+        (failed nil))
+    (values
+     (loop for item in items
+           for due = (watch-item-due item)
+           when (and soon due (<= due soon))
+             nconc (multiple-value-bind (result condition)
+                       (tuatara.runtime:ignoring-errors-reported ("watching ~a" (watch-item-path item))
+                         (look-at (watch-item-buffer item) (watch-item-path item) (watch-item-stamp item)))
+                     (if condition
+                         (progn (setf failed t) '())
+                         (progn
+                           (setf (watch-item-first item) nil
+                                 (watch-item-due item) (and (watch-item-polled item)
+                                                            (+ now (seconds-units *poll-interval*))))
+                           (let ((found (fourth result)) (reported (watch-item-reported item)))
+                             (unless (or (eq found :unknown)
+                                         (and (null found) (null reported))
+                                         (and found reported (same-state-p found reported)))
+                               (setf (watch-item-reported item) found)
+                               (list result)))))))
+     failed)))
 
 (defun tell-editor ()
   "Wake the editor (HOST-WAKE), on the watcher's thread, to take in what the
@@ -353,43 +376,72 @@ watcher found (TAKE-FILE-LOOKS)."
 (defun watcher-loop ()
   "What the watcher thread does: take requests, read inotify's events, look at
 the files whose time has come, report what changed, and wait for the next of
-these, which may be a long time; no looking without cause but for polled files."
+these, which may be a long time; no looking without cause but for polled files.
+A file polled for want of a watch has its watch asked for again as often as
+it is looked at. What goes wrong in one turn costs that turn, not the watcher
+(a failed look at a file costs that file alone): for *POLL-INTERVAL* after it
+no file or directory is looked at and the watcher is woken only by requests,
+so that a fault that comes back every turn is not met again at once;
+inotify's events wait until then, or the next request. The inotify descriptor
+is closed when the thread ends."
   (let ((inotify (inotify-open))
         (buffer (make-array 65536 :element-type '(unsigned-byte 8)))
         (directories (make-hash-table :test 'equal))
         (wds (make-hash-table))
+        (requests '())
         (items '())
         (places (make-hash-table :test 'equal))
         (watches '())
-        (by-name (make-hash-table :test 'equal)))
-    (loop
-      (drain-wake-pipe *watcher-wake*)
-      (dolist (request (sb-concurrency:receive-pending-messages *watcher-requests*))
-        (ecase (first request)
-          (:watch (setf items (rewatch items (second request) inotify directories wds
-                                       (mapcar #'directory-watch-directory watches))
-                        places (items-by-place items)))
-          (:directories (setf watches (rewatch-directories watches (second request) inotify directories wds items)
-                              by-name (watches-by-directory watches)))))
-      (let ((now (get-internal-real-time)))
-        (when inotify
-          (dolist (event (inotify-events inotify buffer))
-            ;; the lists' first: the files' forgets a directory gone
-            (note-directory-event watches by-name event wds now)
-            (note-watch-event items places event wds directories now inotify)))
-        (let ((found (look-at-due items now)))
-          (when found
-            (sb-concurrency:send-message *look-results* (cons :news found))
-            (tell-editor)))
-        (let ((changed (look-at-due-directories watches now)))
-          (when changed
-            (sb-concurrency:send-message *directory-news* changed)
-            (tell-editor)))
-        (let ((soonest (let ((times (remove nil (cons (soonest-due items) (mapcar #'directory-watch-due watches)))))
-                         (and times (reduce #'min times)))))
-          (wait-for-fds (if inotify (list inotify (car *watcher-wake*)) (list (car *watcher-wake*)))
-                        (and soonest
-                             (/ (max 0 (- soonest (get-internal-real-time))) internal-time-units-per-second))))))))
+        (by-name (make-hash-table :test 'equal))
+        (again 0)
+        (quiet 0))
+    (labels ((watch (wanted)
+               (setf requests wanted
+                     items (rewatch items wanted inotify directories wds (mapcar #'directory-watch-directory watches))
+                     places (items-by-place items)))
+             (turn ()
+               (dolist (request (sb-concurrency:receive-pending-messages *watcher-requests*))
+                 (ecase (first request)
+                   (:watch (watch (second request)))
+                   (:directories (setf watches (rewatch-directories watches (second request) inotify directories wds
+                                                                    items)
+                                       by-name (watches-by-directory watches)))))
+               (let ((now (get-internal-real-time)))
+                 (when inotify
+                   (dolist (event (inotify-events inotify buffer))
+                     ;; the lists' first: the files' forgets a directory gone
+                     (note-directory-event watches by-name event wds now)
+                     (note-watch-event items places event wds directories now inotify)))
+                 (when (and (>= now again) (watch-wanted-p items))
+                   (setf again (+ now (seconds-units *poll-interval*)))
+                   (watch requests))
+                 (when (>= now quiet)
+                   (multiple-value-bind (found failed) (look-at-due items now)
+                     (when failed
+                       (setf quiet (+ now (seconds-units *poll-interval*))))
+                     (when found
+                       (sb-concurrency:send-message *look-results* (cons :news found))
+                       (tell-editor)))
+                   (let ((changed (look-at-due-directories watches now)))
+                     (when changed
+                       (sb-concurrency:send-message *directory-news* changed)
+                       (tell-editor)))))
+               nil))
+      (unwind-protect
+           (loop
+             (drain-wake-pipe *watcher-wake*)
+             (when (nth-value 1 (tuatara.runtime:ignoring-errors-reported ("watching files on disk") (turn)))
+               (setf quiet (+ (get-internal-real-time) (seconds-units *poll-interval*))))
+             (let* ((now (get-internal-real-time))
+                    (quieted (< now quiet))
+                    (due (let ((times (remove nil (cons (soonest-due items) (mapcar #'directory-watch-due watches)))))
+                           (and times (reduce #'min times))))
+                    ;; while quiet, woken at its end to read inotify's events whether anything is due or not
+                    (until (if quieted (max quiet (or due 0)) due))
+                    (wake (car *watcher-wake*)))
+               (wait-for-fds (if (and inotify (not quieted)) (list inotify wake) (list wake))
+                             (and until (/ (max (- until now) 0) internal-time-units-per-second)))))
+        (tuatara.runtime:close-fd-quietly inotify "inotify")))))
 
 (defun send-watcher (request)
   "Send REQUEST to the watcher, starting it first when needed, and wake it. A

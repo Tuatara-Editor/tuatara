@@ -189,16 +189,20 @@ the prompt, with the question's own keys; the marks stay shown with KEEP-MARKS."
   "In Org's date question, answered in the calendar: mark the calendar's day,
 beside those marked where the question takes several days, else in place of
 the one marked."
-  (let ((choice *org-date-choosing*) (day (calendar-date-at *org-date-calendar*)))
-    (when (and choice day)
+  (let* ((choice *org-date-choosing*)
+         (calendar (and choice (org-date-calendar-live)))
+         (day (and calendar (calendar-date-at calendar))))
+    (when day
       (setf (org-date-choice-marked choice)
             (if (org-date-choice-several choice) (adjoin day (org-date-choice-marked choice)) (list day)))
       (org-date-choice-shown choice))))
 
 (define-command org-date-choose-unmark ()
   "In Org's date question, answered in the calendar: take the mark off the calendar's day."
-  (let ((choice *org-date-choosing*) (day (calendar-date-at *org-date-calendar*)))
-    (when (and choice day)
+  (let* ((choice *org-date-choosing*)
+         (calendar (and choice (org-date-calendar-live)))
+         (day (and calendar (calendar-date-at calendar))))
+    (when day
       (setf (org-date-choice-marked choice) (remove day (org-date-choice-marked choice)))
       (org-date-choice-shown choice))))
 
@@ -373,7 +377,7 @@ INPUT says neither."
                     (cl-ppcre:scan "(?i)\\s(?:to|until|till)(?:\\s|$)" input :start (1+ from))
                     (cl-ppcre:scan "(?i)(?:^|\\s)(?:until|till)(?:\\s|$)" input))))
     (when (or from until)
-      (flet ((after (at) (let ((space (position-if (lambda (c) (member c '(#\Space #\Tab))) input :start (1+ at))))
+      (flet ((after (at) (let ((space (position-if #'space-or-tab-char-p input :start (1+ at))))
                            (if space (string-trim " " (subseq input space)) ""))))
         (values (string-trim " " (subseq input 0 (or from until)))
                 (and from
@@ -731,8 +735,8 @@ date that does not repeat, which would end its repeats: that is said."
                     (message "~a repeats by rule, ~a: one date would end its repeats. Type a repeat ~
 (every weekday 9:00) or \\<**org-repeat-date-prompt-keymap**>\\[org-date-repeat-menu] at the date prompt for ~
 the repeat menu; t at the question moves one time; ~
-\\<org-mode>\\[universal-argument] \\[org-schedule] takes it away"
-                             (org-property headline :raw-value) old))
+\\<org-mode>\\[universal-argument] ~:[\\[org-schedule]~;\\[org-deadline]~] takes it away"
+                             (org-property headline :raw-value) old deadline-p))
                    (t
                     (let* ((moved-stamp (and new (not old) (string= keyword "SCHEDULED")
                                              (org-reminder-headline-p headline text)
@@ -759,10 +763,15 @@ the repeat menu; t at the question moves one time; ~
                                                (if planning-p (rest lines) lines))
                                        (ends-with-newline-p entry))))
                       (org-replace-chars parse begin end new-entry
-                                         :point (cond ((<= position line-end) position)
-                                                      ((>= position end)
-                                                       (+ position (- (length new-entry) (- end begin))))
-                                                      (t begin)))
+                                         :point (let ((kept (- end (or (mismatch text new-entry :start1 line-end
+                                                                                          :end1 end :from-end t)
+                                                                                line-end))))
+                                                  ;; on the headline's line, in the text the entry ends with as
+                                                  ;; before or past it: where it was; else the headline's end
+                                                  (cond ((<= position line-end) position)
+                                                        ((<= (- end position) kept)
+                                                         (+ position (- (length new-entry) (- end begin))))
+                                                        (t line-end))))
                       (if new
                           (message "~a: ~a" keyword new-text)
                           (message (if deadline-p "Deadline taken away" "Scheduling taken away"))))))))))))

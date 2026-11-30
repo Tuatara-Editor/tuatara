@@ -33,10 +33,11 @@ case "$kind" in
 esac
 seed="${FUZZ_SEED:-$(date +%s)}" deadline=10
 while [ $# -gt 0 ]; do
-  case "$1" in
-    -n) rounds=$2; shift 2 ;;
-    --seed) seed=$2; shift 2 ;;
-    --deadline) deadline=$2; shift 2 ;;
+  case "$1:$#" in
+    -n:1|--seed:1|--deadline:1) echo "$1 needs a value. $usage" >&2; exit 2 ;;
+    -n:*) rounds=$2; shift 2 ;;
+    --seed:*) seed=$2; shift 2 ;;
+    --deadline:*) deadline=$2; shift 2 ;;
     *) echo "$usage" >&2; exit 2 ;;
   esac
 done
@@ -47,7 +48,8 @@ log="$PWD/build/fuzz/$kind.log"
 mkdir -p "$home/cache"
 . tools/inside.sh
 start=$(date +%s)
-if inside bash -euo pipefail tools/fuzz-lisp-inside.sh "$PWD" "$home" "$kind" "$rounds" "$seed" "$deadline" > "$log" 2>&1; then
+if inside bash -euo pipefail tools/fuzz-lisp-inside.sh "$PWD" "$home" "$kind" "$rounds" "$seed" "$deadline" \
+     > "$log" 2>&1; then
   status=0
 else
   status=$?

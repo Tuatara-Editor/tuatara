@@ -165,9 +165,62 @@ work in the background the one before began is done."
     (let ((few (anchors "C-l")) (many (anchors (format nil "~{~a~^ ~}" (make-list 41 :initial-element "C-l")))))
       (true (< (- many few) 5) "~d anchors more for 40 commands" (- many few)))))
 
+(defun octets-kept-typing (places keys)
+  "The octets still held after a full collection once KEYS characters are
+typed at PLACES cursors, f's matches of a, all in sight."
+  (let ((tuatara-user:*cursors-limit* places) (before 0) (kept 0))
+    (run-keys (append (list "f % a RET C-g" :tick
+                            (lambda () (loop while (find-if #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*)
+                                             do (sleep 0.005)))
+                            "i"
+                            (lambda () (sb-ext:gc :full t) (setf before (sb-kernel:dynamic-usage))))
+                      (make-list keys :initial-element "x")
+                      (list (lambda () (sb-ext:gc :full t) (setf kept (- (sb-kernel:dynamic-usage) before)))))
+              :text (tuatara.defaults::repeated-text (format nil "a a a a a a a a a a~%") (floor places 10))
+              :width 150 :height 220 :keep-history nil)
+    kept))
+
+(define-modal-test (many-places typing-keeps-little-a-place)
+  ;; a key typed at many cursors keeps its undo in a few vectors, not a record for each place: what one
+  ;; more key keeps, at 2,000 places, is a few numbers a place (75 octets a place before)
+  (let* ((few (octets-kept-typing 2000 20))
+         (many (octets-kept-typing 2000 60))
+         (each (/ (- many few) 40.0 2000)))
+    (true (< each 36) "~,1f octets kept a place for each key" each)))
+
+(defun octets-made-typing (places keys)
+  "The octets made, on average, by each of KEYS characters typed at PLACES
+places of a buffer as a command types them: the edits made and BUFFER-EDIT,
+nothing drawn."
+  (let ((x (tuatara.text:string-octets "x")) (made 0))
+    (with-test-buffer (b "*typed*" :text (make-string places :initial-element #\a))
+      (flet ((key ()
+               (let ((at -1))
+                 (tuatara.buffer:buffer-edit
+                  b (coerce (loop for k below places collect (tuatara.text:make-edit (incf at 1) at x))
+                            'simple-vector)))))
+        (key)
+        (let ((before (sb-ext:get-bytes-consed)))
+          (dotimes (i keys) (key))
+          (setf made (- (sb-ext:get-bytes-consed) before)))))
+    (/ made keys 1.0)))
+
+(define-test (many-places typing-makes-little-a-place)
+  ;; what a key typed at many places makes for one more place, nothing drawn: its edit, of five slots in
+  ;; 48 octets, and its share of the change kept and the text made, about 106 octets (122 when an edit
+  ;; took 64)
+  (is = 48 (sb-ext:primitive-object-size (tuatara.text:make-edit 0 0 (tuatara.text:string-octets "x"))))
+  (let* ((few (octets-made-typing 1000 40))
+         (many (octets-made-typing 2000 40))
+         (each (/ (- many few) 1000.0)))
+    (true (< each 112) "~,1f octets made a place for each key" each)))
+
 (defun places-come-into-sight-garbage (n)
-  "The octets ten more looks for places come into sight make while typing at a
-split of N places all in sight, and what the last of them found."
+  "The fewest octets, of three runs, that 200 more looks for places come into
+sight make while typing at a split of N places all in sight, and what the last
+of them found. The counter is the whole image's, which moves in steps of an
+allocation region; many looks and the least of three keep another thread's
+step from reading as growth."
   (let ((f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 10))
         (tuatara-user:*cursors-limit* nil)
         (result nil))
@@ -175,13 +228,17 @@ split of N places all in sight, and what the last of them found."
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (tuatara.buffer:make-buffer "*scratch*" :text (tuatara.defaults::repeated-text (format nil "a~%") n))
     (tuatara.frontend.fake:fake-queue-keys f "% f - a RET i")
-    (tuatara.frontend.fake:fake-queue-action
+    (tuatara.frontend.fake:fake-queue-event
      f (lambda ()
          (let ((split tuatara.defaults::*split*) (typing tuatara.defaults::*split-typing*))
            (tuatara.defaults::places-come-into-sight split typing)
-           (let ((before (sb-ext:get-bytes-consed)) (found nil))
-             (dotimes (i 10) (setf found (tuatara.defaults::places-come-into-sight split typing)))
-             (setf result (list (- (sb-ext:get-bytes-consed) before) found))))))
+           (let ((found nil))
+             (setf result (list (loop repeat 3
+                                      minimize (let ((before (sb-ext:get-bytes-consed)))
+                                                 (dotimes (i 200)
+                                                   (setf found (tuatara.defaults::places-come-into-sight split typing)))
+                                                 (- (sb-ext:get-bytes-consed) before)))
+                                found))))))
     (tuatara.frontend.fake:fake-queue-keys f "C-g")
     (without-grammar-questions
       (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
@@ -195,4 +252,5 @@ split of N places all in sight, and what the last of them found."
     (multiple-value-bind (large found-large) (places-come-into-sight-garbage 20000)
       (false found-small)
       (false found-large)
-      (true (< (- large small) 20000) "~:d octets at 2,000 places, ~:d at 20,000" small large))))
+      ;; under 100 octets a look more at ten times the places
+      (true (< (- large small) 20000) "~:d octets at 2,000 places, ~:d at 20,000, 200 looks each" small large))))

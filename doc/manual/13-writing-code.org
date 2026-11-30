@@ -234,8 +234,9 @@ the single key ~C~ does the same. If you have selected lines, it comments every
 line the selection touches. If the lines are all commented already, it takes
 the comment marks away instead, so the same key switches the comment on and
 off. The marker is the language's own: =#= in Python and shell scripts, =//= in
-Rust and C, =;;= in Lisp. It goes at the indentation of the least indented
-line, so the block stays tidy, and the cursor stays where it was.
+Rust and C, =;;= in Lisp. It goes at the column of the least indented line,
+counting a tab to the next tab stop, so the block stays tidy, and the cursor
+stays where it was.
 
 If you like the cursor to move down to the next line afterwards, so that you
 can press the key again and again to comment a run of lines, use
@@ -403,7 +404,8 @@ the piece, the echo area says so.
 line number, in the order of the text. Type a few letters to narrow the list and
 press ~RET~ to go there. In Lisp the list holds the top-level forms. Where a
 language server runs, the list is its list of names, with functions, types and
-fields nested.
+fields nested. A file of more than 100,000 headings lists the first 100,000,
+fewer when memory is short, and the question says so.
 
 #+begin_try Try it, with the shell script again
 1. Open =~/code-practice/count.sh= from the earlier box, and press ~g g~.
@@ -493,7 +495,10 @@ answers.
 - ~n~ leaves the question for now, and you are asked again next time.
 
 ~M-x trust-project~ asks again for the project of the current buffer, whatever
-was said before. ~M-x lsp-forget-project~ takes all of the trust back: its
+was said before. A project no longer trusted after that has its servers ended
+at once. One put in or under an untrusted directory or an evidence directory
+has them ended as the next of its files is opened, and no server is given its
+files from then on. ~M-x lsp-forget-project~ takes all of the trust back: its
 servers end, git no longer runs the programs it names, and its build commands
 are asked about again. A project outside the untrusted directories stays
 trusted all the same; clone code you have not read into one of them, or add
@@ -506,9 +511,9 @@ A /project/ is the directory that holds the language's own mark, such as
 If a language has no server installed, the commands that need one say so. For
 example, ~C-c d~ says there is no way to find definitions in buffers of that
 language, and nothing is broken. ~M-x lsp-restart~ ends a stuck server and
-starts it again, ~M-x lsp-shutdown~ ends it, and ~M-x lsp-events~ lists the
-last messages sent to and from it, which is the place to look when a server
-does not do what you expect.
+starts it again, with every open file of its project, ~M-x lsp-shutdown~ ends
+it, and ~M-x lsp-events~ lists the last messages sent to and from it, which is
+the place to look when a server does not do what you expect.
 
 *** What the server tells you as you type
 
@@ -542,7 +547,9 @@ under the cursor, its type and its documentation, in the help window.
 the names that fit what you have typed, each with what it is, and the chosen
 one's documentation beside the list. Typing narrows the list. ~C-n~ and ~C-p~
 choose, ~TAB~ or ~RET~ puts the chosen name in, and ~C-g~ closes the list. In
-Lisp it offers the names of Lisp, and elsewhere what the server offers. Because
+Lisp it offers the names of Lisp, and elsewhere what the server offers. A name
+not yet imported comes with its import line when the server gives one, and one
+~u~ (non-modal: ~C-/~) takes both back. Because
 =*tab-key-action*= is =:complete=, ~TAB~ also completes when the line is
 already indented right.
 
@@ -560,7 +567,9 @@ to break a program. The same letters may be in a string or a comment, and you
 miss the files you did not open. ~C-c R~ (=lsp-rename=) asks the server instead.
 It asks for the new name, then changes only the real uses, in every file of the
 project. Each file's changes are one step for ~u~ (non-modal: ~C-/~) to take
-back, and nothing is saved until you save (~C-x s~ saves them all).
+back, and nothing is saved until you save (~C-x s~ saves them all). A file
+open with changes not saved that the server was never given is left alone,
+and the echo area says so: what the server worked out is of the file as saved.
 
 ~C-c a~ (=lsp-code-actions=) offers the server's own fixes and changes for the
 selection or the cursor, with those for what is wrong there first: fill in a
@@ -618,7 +627,8 @@ To choose another formatter for a language, set =*language-formatters*= in the
 init file. =*format-on-save*= names the languages formatted before each save, or
 =t= for every language with a formatter installed. A formatter that takes longer
 than =*format-seconds*= is stopped and nothing changes. =*format-in-sandbox*=
-turns off the sandbox for a formatter that cannot work shut in. A file larger
+turns off the sandbox for a formatter that cannot work shut in; a formatter
+run so is given the files of a trusted project only. A file larger
 than =*lsp-largest-document*= (8 MB), the most a language server is given, is
 not given to a formatter either, and the echo area says so.
 
@@ -626,16 +636,19 @@ not given to a formatter either, and the echo area says so.
 
 =*lsp-languages*= lists the languages whose servers are used.
 =*language-servers*= names a server of your own choice for a language in place
-of the usual one. =*lsp-wait*= is the time (seconds, or words such as ="500ms"=) Tuatara waits for a server's
-answer before it gives the question up. You can keep working meanwhile: a
-completion, a definition or a larger selection is used when it comes, unless
-you have moved or changed the text since. A file larger than
-=*lsp-largest-document*= (8 MB) is shown without its servers, and a message
-from a server larger than =*lsp-largest-message*= (32 MB) is let go unread;
-raise them for very large files or answers. =*lsp-watch-files*= tells
-servers about files other programs changed, and =*lsp-watch-skipped*= names the
-directories it never watches, such as =target= and =node_modules=.
-=*lsp-outline*= makes ~M-g o~ list the server's names.
+of the usual one. A server or formatter run through a program that fetches what
+it runs from the network as it starts (=cs=, =pixi=, =npx=, =uvx=, =bunx=) is
+never one of the usual ones: name it there, or in =*language-formatters*=, to
+use it. =*lsp-wait*= is the time (seconds, or words such as ="500ms"=) Tuatara
+waits for a server's answer before it gives the question up. You can keep
+working meanwhile: a completion, a definition or a larger selection is used when
+it comes, unless you have moved or changed the text since. A file larger than
+=*lsp-largest-document*= (8 MB) is shown without its servers, and a message from
+a server larger than =*lsp-largest-message*= (32 MB) is let go unread; raise
+them for very large files or answers. =*lsp-watch-files*= tells servers about
+files other programs changed, and =*lsp-watch-skipped*= names the directories it
+never watches, such as =target= and =node_modules=. =*lsp-outline*= makes
+~M-g o~ list the server's names.
 
 #+begin_try Try it, with the Python script
 This needs a language server for Python, such as pylsp, ty or ruff. Without one,
@@ -760,7 +773,8 @@ file's own directory when the file is in no project. The first time it offers
 =make -k= (the setting =*compile-command*=), and after that the command you used
 last. ~M-p~ goes back through earlier ones. The command runs with no terminal,
 so a program that asks for a password, such as =sudo= or =ssh=, cannot reach
-your screen. Chapter 17 is for those.
+your screen. Chapter 17 is for those. A command runs on your own computer only:
+from a file on another machine, ~M-x compile~ says so and runs nothing.
 
 A build runs the project's own code, so in a project you have not trusted
 Tuatara asks first, the same question the language servers ask. Answer ~n~ or
@@ -906,14 +920,23 @@ buffer =*lisp-scratch*= (~M-x lisp-scratch~) and your init file.
 - ~M-:~ (=eval-expression=) works anywhere. It asks for an expression, shows its
   value, and runs only what you typed.
 - ~C-c C-m~ (=lisp-macroexpand=) shows a macro call expanded once,
-  laid out in a window of its own.
+  laid out in a window of its own, and ~C-c M-m~ expanded all the way down.
+  Expanding only looks: a call holding =#.=, =#S=, =#A= or =#P=, a
+  =macrolet=, or an operator the expander would run (=compiler-let= and
+  SBCL's own special operators), anywhere in it and inside a backquote's
+  commas too, is not expanded, and the echo area says why. Reading the call
+  adds no names to any package: a name written with its package
+  (=package::name=) that the package does not have yet is refused. Keywords
+  are made as any reading makes them.
 
 A file opened safely (chapter 12) runs nothing: the keys say so and do nothing.
 
 ~M-x lisp-repl~ opens =*Lisp REPL*=, a prompt where you type Lisp and read the
 answer at once. The modal keys are off there, so you type without pressing ~i~.
 ~RET~ runs the input when it is a whole expression, and otherwise starts a new
-line of it. ~C-j~ runs it as it is. ~M-p~ and ~M-n~ go back and forward through
+line of it. On an earlier input it runs that input again; on text an
+evaluation printed it runs nothing, however much the text looks like a prompt
+and Lisp. ~C-j~ runs it as it is. ~M-p~ and ~M-n~ go back and forward through
 what you typed before, ~C-c C-u~ clears the input, and ~TAB~ completes a name.
 ~C-c C-b~ chooses the buffer that the Lisp you type sees as current, so that
 =(buffer-insert (current-buffer) 0 "x")= puts text there.
@@ -1011,8 +1034,11 @@ instead. The lines are indented as the mode indents them.
 that has none yet, on a line of its own and indented like its =\begin=. A
 =\begin= or =\end= after a =%= is a comment and does not count, nor does one
 inside a =verbatim=, =lstlisting=, =minted= or =comment= environment. When
-every environment before the cursor is closed, it says so. Both keys work in NORMAL
-and INSERT state.
+every environment before the cursor is closed, it says so. Where those
+environments lie is read once, the first time, and kept: after that only the
+text changed since is read again. ~C-g~ stops that first reading in a long
+file, and the next ~C-c ]~ goes on from where it stopped. Both keys work in
+NORMAL and INSERT state.
 
 #+table: commands latex-insert-environment latex-close-environment
 

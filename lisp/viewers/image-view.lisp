@@ -199,17 +199,26 @@ are being read, or left until asked for."
 
 (defun image-view-visit (path show)
   "Show the image file at PATH as its picture, with SHOW, a function of the
-buffer, when it is an image by its octets and a program shut in by the
-sandbox can draw it; the buffer made for it already, when there is one.
-Returns the buffer, or NIL for a file visited as usual (not an image, or
-nothing to draw it with, which is said)."
+buffer, when it is an image by its octets and a program shut in by the sandbox
+can draw it; the buffer made for it already, when there is one. Where the frame
+worked in shows no pictures, its octets, opened safely, at once, nothing drawn.
+Returns the buffer, or NIL for a file visited as usual (not an image, or nothing
+to draw it with, which is said)."
   (let ((native (file-view-path path)))
     (when native
       (multiple-value-bind (kind words) (image-file-kind native)
-        (when (and kind
-                   (file-view-can-draw-p native (find-image-decoder) (no-decoder-words "pictures" *image-decoders*)))
-          (file-view-show native *image-views* (lambda (b) (let ((v (image-view-of b))) (and v (image-view-path v))))
-                          (lambda () (image-view-make native kind words)) show))))))
+        (cond ((not kind) nil)
+              ((and *editor* (not (pictures-shown-p)))
+               (let ((octets (visit-path native :safe t :show #'identity)))
+                 (setf (tuatara.buffer:buffer-local octets :octets-for-want-of-pictures) t)
+                 (hex-view-on octets)
+                 (funcall show octets)
+                 (message "Pictures are not shown here: its octets, opened safely")
+                 octets))
+              ((file-view-can-draw-p native (find-image-decoder) (no-decoder-words "pictures" *image-decoders*))
+               (file-view-show native *image-views*
+                               (lambda (b) (let ((v (image-view-of b))) (and v (image-view-path v))))
+                               (lambda () (image-view-make native kind words)) show)))))))
 
 (defun image-view-make (native kind words)
   "A new buffer showing the image file at NATIVE, of KIND (WORDS), its picture
@@ -218,7 +227,8 @@ being drawn; the pictures inside a file Tuatara may not read itself
 evidence, or from a list opened safely) are left until asked for."
   (let ((buffer (make-file-view-buffer native 'image-view-mode
                                        (substitute-command-keys
-                                        (format nil "~a: ~a~%~%Pictures are not shown here: \\[hex-mode] shows its octets.~%"
+                                        (format nil "~a: ~a~%~%Pictures are not shown here: ~
+                                                     \\[hex-mode] shows its octets.~%"
                                                 (tuatara.io:native-file-name native) words))
                                        "its picture"))
         (view (make-image-view native kind words)))
@@ -263,5 +273,4 @@ p to step through the pictures inside one."
   (define-key *image-view-keymap* "p" 'image-view-previous-picture)
   (pushnew 'image-view-visit *file-views*)
   (pushnew 'image-view-visit *sandboxed-file-views*)
-  (pushnew 'stop-decoding *keyboard-quit-functions*)
   (pushnew 'image-view-forget tuatara.buffer:*kill-buffer-functions*))

@@ -97,6 +97,61 @@ every element whose name is NAME whatever its prefix (sheet, x:sheet)."
       (walk node))
     (nreverse found)))
 
+(defun xml-standard-names (tree namespaces)
+  "TREE, an XML document as XML-PARSE reads it, its elements' and attributes'
+names written in place with the prefixes NAMESPACES gives their namespaces,
+whatever prefixes the file binds them to, so that it is read by what its names
+stand for: w:p is a paragraph of Word's however the file writes it.
+NAMESPACES is a hash table from a namespace's name (its URI) to its prefix,
+the empty string for one written with none. A name of another namespace
+written with one of those prefixes gets x- before it, so that it is none of
+the names looked for; a prefix the file never binds, and an attribute with
+none, are kept as written. Returns TREE. Takes time in the number of names,
+however many prefixes the file binds; a job asked to stop ends here
+\(TUATARA.RUNTIME:JOB-CHECK-STOP)."
+  (let ((standard (make-hash-table :test 'equal))
+        ;; each prefix bound in the elements being walked, to its namespaces, the innermost first
+        (bound (make-hash-table :test 'equal))
+        (walked 0))
+    (loop for prefix being the hash-values of namespaces
+          unless (string= prefix "") do (setf (gethash prefix standard) t))
+    (labels ((named (name element)
+               (let* ((colon (position #\: name))
+                      (prefix (cond (colon (subseq name 0 colon)) (element "") (t nil)))
+                      (space (and prefix (not (string= prefix "xmlns")) (first (gethash prefix bound)))))
+                 (if (null space)
+                     name
+                     (let ((wanted (gethash space namespaces))
+                           (local (if colon (subseq name (1+ colon)) name)))
+                       (cond ((equal wanted prefix) name)
+                             ((equal wanted "") local)
+                             (wanted (concatenate 'string wanted ":" local))
+                             ((gethash prefix standard) (concatenate 'string "x-" name))
+                             (t name))))))
+             (walk (node)
+               (when (consp node)
+                 (when (zerop (mod (incf walked) 4096)) (tuatara.runtime:job-check-stop))
+                 (let ((bindings '()))
+                   (dolist (attribute (second node))
+                     (let* ((name (car attribute))
+                            (prefix (cond ((string= name "xmlns") "")
+                                          ((and (> (length name) 6) (string= "xmlns:" name :end2 6)) (subseq name 6)))))
+                       (when prefix
+                         (push (cdr attribute) (gethash prefix bound))
+                         (push prefix bindings))))
+                   (setf (first node) (named (first node) t))
+                   (dolist (attribute (second node))
+                     (setf (car attribute) (named (car attribute) nil)))
+                   (dolist (child (cddr node))
+                     (walk child))
+                   ;; the bindings of this element end with it
+                   (dolist (prefix bindings)
+                     (pop (gethash prefix bound)))))))
+      (when tree
+        (dolist (child (xml-children tree))
+          (walk child)))
+      tree)))
+
 (defun xml-all-text (node &optional limit)
   "The text of NODE and all under it, joined; with LIMIT, no more than its
 first LIMIT characters, the rest not walked."
@@ -112,10 +167,10 @@ first LIMIT characters, the rest not walked."
         (walk node)))))
 
 (defun xml-first-text (tree name)
-  "The text of the first element called NAME in TREE, without the spaces
-around it, or NIL when TREE is NIL or holds none."
+  "The text of the first element called NAME in TREE, without the blanks
+\(BLANK-CHAR-P) around it, or NIL when TREE is NIL or holds none."
   (let ((element (and tree (first (xml-find-all tree name)))))
-    (and element (string-trim " " (xml-all-text element)))))
+    (and element (string-trim *blank-characters* (xml-all-text element)))))
 
 ;;; XML read as a tree, nothing fetched or expanded
 
@@ -286,11 +341,8 @@ part of it once."
                             (setf p (cdr (aref ranges (1- (fill-pointer ranges))))))))))
       (lambda (i)
         (read-to i)
-        ;; the last range beginning at I or before, by bisection
-        (let ((low 0) (high (fill-pointer ranges)))
-          (loop while (< low high)
-                do (let ((middle (floor (+ low high) 2)))
-                     (if (<= (car (aref ranges middle)) i) (setf low (1+ middle)) (setf high middle))))
+        ;; the last range beginning at I or before
+        (let ((low (tuatara.runtime:bisect (middle 0 (fill-pointer ranges)) (<= (car (aref ranges middle)) i))))
           (and (plusp low) (< i (cdr (aref ranges (1- low))))))))))
 
 (defun xml-elements (xml name &key (start 0) (end (length xml)) count)
@@ -302,7 +354,7 @@ as XML-PARSE refuses it. Tags within comments and CDATA sections are none, as
 XML-PARSE has them. XML is read only as far as the elements given, each part
 of it once."
   (let ((found '()) (taken 0) (seen 0) (counted -1) (p start)
-        (open (format nil "<~a" name)) (close (format nil "</~a>" name))
+        (open (format nil "<~a" name)) (close (format nil "</~a" name))
         (hidden-p (xml-hidden-test xml start end)))
     (labels ((name-ends-at (i)
                (and (< i (length xml)) (xml-name-end-p (char xml i))))
@@ -314,6 +366,11 @@ of it once."
                            then (search needle xml :start2 (1+ s) :end2 stop)
                          while (and s (funcall hidden-p s))
                          finally (return s)))))
+             (close-from (q)
+               ;; the next closing tag of NAME from Q, blanks allowed before its >
+               (loop for s = (outside close q) then (outside close (1+ s))
+                     while (and s (not (name-ends-at (+ s (length close)))))
+                     finally (return s)))
              (open-from (q &optional (before end))
                ;; the next opening tag of NAME from Q, beginning before BEFORE, each counted once against
                ;; the most allowed
@@ -338,7 +395,7 @@ of it once."
               (t
                (let ((depth 1) (q (1+ tag-end)) (next-close nil))
                  (loop while (plusp depth)
-                       do (unless (and next-close (>= next-close q)) (setf next-close (outside close q)))
+                       do (unless (and next-close (>= next-close q)) (setf next-close (close-from q)))
                           (unless next-close (return-from xml-elements (nreverse found)))
                           ;; an opening of the same name is looked for only up to the close
                           (let ((next-open (open-from q next-close)))
@@ -350,7 +407,9 @@ of it once."
                                          (error "XML nested deeper than ~d elements" *xml-deepest*)))
                                      (setf q (1+ e))))
                                   (t (decf depth)
-                                     (setf q (+ next-close (length close)))))))
+                                     (let ((e (xml-tag-end xml next-close)))
+                                       (unless e (return-from xml-elements (nreverse found)))
+                                       (setf q (1+ e)))))))
                  (push (cons at q) found) (incf taken)
                  (setf p q))))))))
     (nreverse found)))
@@ -413,14 +472,14 @@ returns: a string, or NIL to take the element away; the rest as it is."
 (defun xml-value (xml element &optional (attribute "w:val"))
   "The value of ATTRIBUTE (w:val unless given) of the first ELEMENT in XML
 that has it, read as text: in either quotes, wherever among its attributes,
-its entities read (&amp; as &); NIL when there is none."
-  (let ((open (concatenate 'string "<" element)) (p 0))
+its entities read (&amp; as &); NIL when there is none. Tags within comments
+and CDATA sections are none, as XML-PARSE has them."
+  (let ((open (concatenate 'string "<" element)) (p 0) (hidden-p (xml-hidden-test xml 0 (length xml))))
     (loop for at = (search open xml :start2 p)
           while at
           do (let ((after (+ at (length open))))
                (setf p (1+ at))
-               (when (and (< after (length xml))
-                          (let ((c (char xml after))) (or (blank-char-p c) (char= c #\/) (char= c #\>))))
+               (when (and (< after (length xml)) (xml-name-end-p (char xml after)) (not (funcall hidden-p at)))
                  (let ((end (xml-tag-end xml at)))
                    (unless end (return nil))
                    (xml-map-attributes (lambda (name value)

@@ -134,7 +134,7 @@ is one JOB looks for by name or by text."
          (name (tuatara.io:native-file-name relative)))
     (ecase (getf spec :kind)
       (:name (let ((pattern (getf spec :pattern)))
-               (glob-match pattern name :test (if (some #'upper-case-p pattern) #'char= #'char-equal))))
+               (glob-match pattern name :test (if (tuatara.syntax:case-fold-p pattern) #'char-equal #'char=))))
       (:text (and (not directory-p)
                   (lines-on-disk path relative (getf spec :directory) (getf spec :text)
                                  :cancel (rimu-search-cancel job) :most 1 :parallel nil))))))

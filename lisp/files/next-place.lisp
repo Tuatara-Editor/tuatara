@@ -100,7 +100,8 @@ file in the selected window is shown with the line in the middle."
           for buffer = (buffer-visiting path)
           do (cond ((null buffer))
                    ((not (and (tuatara.buffer:buffer-file buffer) (not (tuatara.display:hex-view-p buffer))))
-                    (push (format nil "~a is not shown as text: line ~d not gone to" (abbreviated-path path) line) notes))
+                    (push (format nil "~a is not shown as text: line ~d not gone to" (abbreviated-path path) line)
+                          notes))
                    (t (multiple-value-bind (byte past) (line-place buffer line :column column)
                         (goto-shown buffer byte)
                         (when past
@@ -145,12 +146,20 @@ is in the selected one, else in the selected one; the list's line said."
               (say-places-end places direction)
               (let* ((start (tuatara.buffer:buffer-point list))
                      (said (tuatara.buffer:buffer-string
-                            list :start start :end (tuatara.text:rope-line-end (tuatara.buffer:buffer-text list) start))))
+                            list :start start
+                                 :end (tuatara.text:rope-line-end (tuatara.buffer:buffer-text list) start))))
                 (dolist (window (buffer-windows list))
                   (setf (tuatara.display:window-point window) start))
                 (multiple-value-bind (path line) (entry-place mode entry)
                   (when (show-file-line path line :other (eq list (tuatara.display:window-buffer (current-window))))
                     (message "~a" (tuatara.display:shorten-string (string-trim " " said) 200 :one-line t))))))))))
+
+(defun step-place-in-force (direction)
+  "Go to the next place (DIRECTION 1) or the one before (-1) in the list of
+places used last, or say there is none yet."
+  (if *places-in-force*
+      (step-place *places-in-force* direction)
+      (message "No list of places yet: \\[compile], \\[search-in-files] or a language server's diagnostics make one")))
 
 (define-command next-place ()
   "Go to the next place of the list of places used last: the next line naming
@@ -159,9 +168,7 @@ files found (\\[search-in-files]), the next place the language servers found
 something wrong in a buffer, or the next error of *LaTeX errors*. A place in a
 file opens it at that line, in another window from the list itself, else in
 this one."
-  (if *places-in-force*
-      (step-place *places-in-force* 1)
-      (message "No list of places yet: \\[compile], \\[search-in-files] or a language server's diagnostics make one")))
+  (step-place-in-force 1))
 
 (define-command previous-place ()
   "Go to the place before the one gone to last in the list of places used
@@ -169,9 +176,7 @@ last: a compile's output (\\[compile]), the lines a search of files found
 \(\\[search-in-files]), the places the language servers found something
 wrong in a buffer, or the errors of *LaTeX errors*, as \\[next-place] goes to
 the next."
-  (if *places-in-force*
-      (step-place *places-in-force* -1)
-      (message "No list of places yet: \\[compile], \\[search-in-files] or a language server's diagnostics make one")))
+  (step-place-in-force -1))
 
 (defun install-next-place ()
   "Bind \\`M-g n' to \\[next-place] and \\`M-g p' to \\[previous-place], and let a

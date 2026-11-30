@@ -1,4 +1,4 @@
-;;;; frontends/tui/client.lisp --- tuatara --daemon, --client, --stop and --daemons: the processes beside a daemon.
+;;;; src/program/client.lisp --- tuatara --daemon, --client, --stop and --daemons: the processes beside a daemon.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; tuatara --daemon starts the program again in a session of its own, told
@@ -8,7 +8,7 @@
 ;;;; (RUN-CLIENT): it reads no init file and loads no package, as the daemon
 ;;;; does all that.
 
-(in-package #:tuatara.terminal)
+(in-package #:tuatara.program)
 
 (defun daemon-log-name (name)
   "The name of the daemon NAME's log in the cache directory."
@@ -52,7 +52,8 @@ keeps (*DAEMON-VARIABLES*)."
              (format *error-output* "tuatara: the daemon ~a did not say it was ready within ~d seconds; its log is ~a~%"
                      name tuatara.frontend:*starting-seconds* (daemon-log-path name))
              (return 1))
-           (when (plusp (tuatara.io:poll-fd (sb-sys:fd-stream-fd out) 1 1000))
+           ;; lines read into the stream's buffer together wait there, the descriptor read empty
+           (when (or (listen out) (plusp (tuatara.io:poll-fd (sb-sys:fd-stream-fd out) 1 1000)))
              (let ((line (read-line out nil)))
                (cond ((null line)
                       (format *error-output* "tuatara: the daemon ~a ended before it was ready; its log is ~a~%"
@@ -215,7 +216,8 @@ directory is not safe, why said on the error output."
                       :test #'string=)
               (uiop:string-prefix-p "--receive-file=" argument)
               (uiop:string-prefix-p "--daemons=" argument)
-              (member (named-option argument) '("--client" "--stop" "--daemon-socket") :test #'equal)))
+              (member (option-and-value argument *named-options*) '("--client" "--stop" "--daemon-socket")
+                      :test #'equal)))
         (loop for argument in arguments until (string= argument "--") collect argument)))
 
 (defun client-environment (&optional far)

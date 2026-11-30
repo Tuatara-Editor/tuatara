@@ -229,16 +229,18 @@ this line."
          (*list-hidden-count* (list-hidden-count list keys))
          (*list-folded-count* (list-folded-count list keys)))
     (cond (keys (funcall act list keys))
-          (deletion (message "No ~as marked for deletion" noun))
+          (deletion (message "No ~a marked for deletion" (plural-noun noun)))
           (t (message "No ~a on this line" noun)))))
 
 (defun plural-noun (noun)
   "The plural of NOUN, an English noun or words ending in one, made by the
-common rule: entry, entries; buffer, buffers."
+common rules: entry, entries; match, matches; box, boxes; buffer, buffers."
   (let ((length (length noun)))
-    (if (and (> length 1) (char= (char noun (1- length)) #\y) (not (find (char noun (- length 2)) "aeiou")))
-        (concatenate 'string (subseq noun 0 (1- length)) "ies")
-        (concatenate 'string noun "s"))))
+    (cond ((and (> length 1) (char= (char noun (1- length)) #\y) (not (find (char noun (- length 2)) "aeiou")))
+           (concatenate 'string (subseq noun 0 (1- length)) "ies"))
+          ((some (lambda (end) (uiop:string-suffix-p noun end)) '("s" "x" "z" "ch" "sh"))
+           (concatenate 'string noun "es"))
+          (t (concatenate 'string noun "s")))))
 
 (defun list-question (verb noun keys &key (name-of #'identity) where after (the t) details)
   "What a list asks before VERB (\"Delete\") acts on its entries known by KEYS,
@@ -450,7 +452,7 @@ window with OTHER; on a section's heading, what the list does there
          (entry (list-entry-at list))
          (sectioned (typep mode 'sectioned-list-mode))
          (shown (if sectioned (entry-member entry) entry)))
-    (cond ((and sectioned (eq (first entry) :section)) (visit-section mode list (second entry) other))
+    (cond ((and sectioned (section-entry-p entry)) (visit-section mode list (second entry) other))
           (shown (visit-entry mode list shown other))
           (t (message "No ~a on this line" (list-entry-noun mode))))))
 

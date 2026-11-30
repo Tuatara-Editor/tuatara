@@ -10,18 +10,20 @@ jobs in the background and their one runner, the running of hooks, settings, ref
 the reports of debug mode.")
   (:export #:define-record #:document-accessors #:one-line #:control-code-p #:host #:*host* #:host-wake #:jobs-of
            #:make-spares #:take-spare #:give-back-spare #:with-spare
-           #:resource-directories #:own-variable #:local-time-stamp #:foreign-library-p #:*source-tree*
+           #:resource-directories #:own-variable #:foreign-library-p #:*source-tree*
            #:cpu-count #:run-tasks
            ;; calling C
            #:define-c-function #:c-type #:null-pointer #:null-pointer-p #:with-c-string #:sap-string #:%sysconf
            #:*task-wrappers* #:*around-long-work* #:wait-on #:wait-on-until
            #:*debug-on* #:*debug-start* #:*debug-reports* #:debug-report #:with-thread-guard #:make-guarded-thread
-           #:bisect #:first-index-at-or-after #:with-depth-limit #:carry-settings #:queue-debug-report #:*stop-wait*
+           #:bisect #:first-index-at-or-after #:last-index-at-or-before
+           #:with-depth-limit #:carry-settings #:queue-debug-report #:*stop-wait*
            #:join-within #:counting-pending-work #:pending-work-p
            #:thread-result #:left-running
            #:set-debug #:milliseconds-since #:seconds-since #:deadline-in #:deadline-passed-p #:seconds-left
            #:wait-until #:*debug-log-path* #:lock-held-p #:debug-report-line #:backtrace-lines
            #:reporting-errors #:handling-errors-reported #:ignoring-errors-reported
+           #:ignoring-errors-and-stops
            #:close-fd-quietly #:with-fd-closed-on-error
            #:+o-cloexec+ #:duplicate-fd #:fd-for-program
            ;; hooks
@@ -30,8 +32,8 @@ the reports of debug mode.")
            #:host-say-problem #:*hook-failures-said*
            #:*secret-at-hand* #:refusal #:refuse
            ;; settings and the values they take
-           #:define-setting #:seconds-in-words #:setting-values #:setting-values-words #:setting-value-fault #:set-setting
-           #:setting-standard-value #:setting-in-force #:settings-snapshot #:put-back-misfit-settings
+           #:define-setting #:seconds-in-words #:setting-values #:setting-values-words #:setting-value-fault
+           #:set-setting #:setting-standard-value #:setting-in-force #:settings-snapshot #:put-back-misfit-settings
            #:settings-watch #:make-settings-watch #:settings-moved-p
            #:host-secret-buffer-p #:secret-buffer-p #:failure-words #:note-editor-busy
            #:start-hang-watch #:*hang-report-seconds* #:lock-fd #:unlock-fd #:open-rotated-log
@@ -47,7 +49,8 @@ the reports of debug mode.")
            #:host-end-program
            #:*job-buffer-name* #:job-buffer-name #:job-stopped #:job-running-p #:job-check-stop
            #:job-percent #:job-doing #:define-job-words #:job-state-words #:job-description #:job-verb #:job-left-words
-           #:job-consequence #:job-stop #:job-holds-queue-p #:job-shows-processing-p #:job-at-exit #:job-take-in
+           #:job-consequence #:job-stop #:job-holds-queue-p #:job-shows-processing-p #:job-kind #:job-at-exit
+           #:job-take-in
            #:job-guarded-spans #:*job-taken-in* #:span-touched-p #:job-guards #:guard-touched #:job-guard-question
            #:job-guard-refusal
            #:job-ending-words #:job-stop-question #:part-percent #:running-percent #:running-job #:two-phase-percent

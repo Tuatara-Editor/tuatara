@@ -11,8 +11,10 @@
 ;;; (test/org-blocks.lisp) makes the table of the same file and compares the
 ;;; two, character for character.
 
-(add-to-list 'load-path (car (last (seq-filter #'file-directory-p
-                                              (file-expand-wildcards (expand-file-name "toc-org-[0-9]*" (pop command-line-args-left)))))))
+(add-to-list 'load-path
+             (car (last (seq-filter #'file-directory-p
+                                    (file-expand-wildcards
+                                     (expand-file-name "toc-org-[0-9]*" (pop command-line-args-left)))))))
 (require 'org)
 (require 'toc-org)
 

@@ -61,13 +61,10 @@ as they were read, sharing their memory, rather than copied.")
   "The compiles that have ended whose output is still being put in, a part
 at each tick, before the line saying how they ended.")
 
-(defparameter *compile-line-looked-at* 4096
-  "How many octets of each line of a compile's output are looked at for a file
-and line it names: a longer line's rest is shown but not read for one.")
-
 (defparameter *compile-line-read* 512
   "How many octets at the start of a line of a compile's output are read for
-the kind of line it is and the place it names.")
+the kind of line it is and the place it names: a longer line's rest is shown
+but not read for one.")
 
 ;;; Lines that name a place
 
@@ -358,7 +355,7 @@ compile's output put on that line, and the line said."
                 (aref (compile-run-directory-numbers run) index)))
     (let* ((buffer (compile-run-buffer run))
            (size (tuatara.buffer:buffer-size buffer))
-           (end (min size (+ start (min (place-code-length code) *compile-line-looked-at*))))
+           (end (min size (+ start (min (place-code-length code) *compile-line-read*))))
            (text (string-right-trim '(#\Return) (tuatara.buffer:buffer-string buffer :start start :end end))))
       (setf (compile-run-index run) index)
       (dolist (window (buffer-windows buffer))
@@ -528,7 +525,7 @@ the editor woken when it took in all there was before."
 note. RUN is its COMPILE-RUN. OFFSET is the octet of its buffer the next octet
 read goes to. LINE-START is where the line being read began. LINE is the
 octets of it read so far when it began in a piece read before, at most
-*COMPILE-LINE-LOOKED-AT*. LENGTH is how long it is so far. KIND-BEFORE is the
+*COMPILE-LINE-READ*. LENGTH is how long it is so far. KIND-BEFORE is the
 kind of the last line saying what is wrong without a place. TEXT is the string
 a line is matched in (LINE-TEXT). DIRECTORY-NUMBERS are the directories make went into,
 the innermost first, as indexes into RUN's (0, where the command ran, when
@@ -539,7 +536,7 @@ name."
   (line-start 0 :documentation "The octet of the buffer where the line being read began.")
   (line (make-array 256 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)
         :documentation "The octets of the line read so far when it began in a piece read before, at most
-*COMPILE-LINE-LOOKED-AT*.")
+*COMPILE-LINE-READ*.")
   (length 0 :documentation "How long the line being read is so far.")
   (kind-before nil :documentation "The kind of the last line saying what is wrong without a place.")
   (text (make-string *compile-line-read*) :documentation "The string a line is matched in (LINE-TEXT).")
@@ -606,7 +603,7 @@ are taken from."
     (declare (type fixnum from count))
     (loop for newline = (position 10 octets :start from)
           do (let* ((end (or newline count))
-                    (taken (min (- end from) (max 0 (- *compile-line-looked-at* (fill-pointer line))))))
+                    (taken (min (- end from) (max 0 (- *compile-line-read* (fill-pointer line))))))
                (incf (output-scan-length scan) (- end from))
                (cond ((null newline)
                       ;; a line going on into the next piece: what of it is looked at kept
@@ -1033,7 +1030,7 @@ that two never run at once. True when it started or is to start."
     ;; stop-job (C-c C-k) there stops the compile before any other work of the buffer
     (setf (tuatara.buffer:buffer-local buffer :stopped-first) 'compile-job)
     (cond ((null before) (start-compile-now buffer command directory) t)
-          ((not (y-or-n-p* "A compile is running; stop it and run this one?"))
+          ((not (y-or-n-p* "Stop the running compile?" :details "This one runs once it has ended."))
            (message "Not run: the compile running goes on")
            nil)
           (t (setf (compile-job-then before) (lambda () (start-compile-now buffer command directory)))
@@ -1100,16 +1097,19 @@ one, and \\[next-place] and \\[previous-place] go from place to place from
 anywhere; error, warning and note lines are in faces of their own;
 \\[revert-buffer] runs the command again and \\[stop-job] stops it. At the
 end it says how the command ended (its exit code, or the signal that ended it)
-and how long it took."
-  (let* ((here (buffer-directory (current-buffer)))
-         (directory (or (project-root here) here))
-         (command (read-string (format nil "Compile in ~a: " (abbreviated-path directory))
-                               :initial (or (first *compile-history*) *compile-command*)
-                               :history *compile-history*)))
-    (if (zerop (length (string-trim '(#\Space #\Tab) command)))
-        (message "Nothing to run")
-        (progn (setf *compile-history* (cons command (remove command *compile-history* :test #'string=)))
-               (compile-in command directory)))))
+and how long it took. A command runs on this machine only: from a buffer of
+a directory on another machine, nothing runs."
+  (let ((here (buffer-directory (current-buffer))))
+    (if (remote-name-p here)
+        (message "Not run: a compile runs on this machine, not on ~a" (remote-name-host here))
+        (let* ((directory (or (project-root here) here))
+               (command (read-string (format nil "Compile in ~a: " (abbreviated-path directory))
+                                     :initial (or (first *compile-history*) *compile-command*)
+                                     :history *compile-history*)))
+          (if (zerop (length (string-trim '(#\Space #\Tab) command)))
+              (message "Nothing to run")
+              (progn (setf *compile-history* (cons command (remove command *compile-history* :test #'string=)))
+                     (compile-in command directory)))))))
 
 (defun install-compile ()
   "Give a compile's output its keys, \\`RET' opening the place on the line and

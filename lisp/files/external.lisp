@@ -5,8 +5,8 @@
 ;;;; with (xdg-open), for what the editor does not do: printing, forms,
 ;;;; playing. That program is not shut in: it reads the file with all it can
 ;;;; reach. A trusted file is opened where it is, whatever its kind, unless
-;;;; it is a program. A file from outside (UNTRUSTED-PATH-P: an evidence
-;;;; directory, your downloads) is untrusted: only the kinds of file
+;;;; it is a program. A file from outside (UNTRUSTED-PATH-P), as one in an
+;;;; evidence directory or your downloads, is untrusted: only the kinds of file
 ;;;; *OPEN-EXTERNALLY-KINDS* names, told by the file's first octets, and only
 ;;;; when its name does not say it is something else (a program named .jpg is
 ;;;; refused), opened from a private copy; and a question comes first, unless
@@ -107,7 +107,8 @@ before the name, and the program as given; NIL when it gives none."
       (when entry
         (let ((words (if (listp (cdr entry)) (cdr entry) (list (cdr entry)))))
           (unless (and words (every #'stringp words) (plusp (length (first words))))
-            (refuse "*open-externally-programs*: the program for ~a is not a name, or a list of a name and its arguments"
+            (refuse "*open-externally-programs*: the program for ~a is not a name, ~
+                    or a list of a name and its arguments"
                    (car entry)))
           (values (tuatara.io:find-program (first words)) (rest words) (first words)))))))
 
@@ -230,7 +231,8 @@ and full stops trimmed from its ends, cut to the most a name may take
 or no NAME."
   (let* ((name (or name ""))
          (name (subseq name (1+ (or (position-if (lambda (c) (member c '(#\/ #\\))) name :from-end t) -1))))
-         (name (remove-if (lambda (c) (or (< (char-code c) 32) (= (char-code c) 127) (<= #xD800 (char-code c) #xDFFF)
+         (name (remove-if (lambda (c) (or (< (char-code c) 32) (<= 127 (char-code c) 159)
+                                          (<= #xD800 (char-code c) #xDFFF)
                                           (find c ":*?\"<>|")))
                           name))
          (name (string-trim " ." name)))
@@ -242,16 +244,20 @@ alone and by nothing written again (0400) from the start (WRITE-NEW-FILE); its
 path."
   (tuatara.io:write-new-file (private-copy-path name) octets))
 
-(defun start-detached (program arguments &key (label "a program"))
+(defun start-detached (program arguments &key (label "a program") on-exit)
   "Start PROGRAM with ARGUMENTS in a session of its own (setsid), so that it
 stays when the editor or its terminal goes, nothing of the editor's given to
 it on standard input, output or error; it is waited for in the background.
-Returns its process."
-  (let ((process (tuatara.io:start-program (cons program arguments) :session t)))
+ON-EXIT, when given, is called on that waiting thread with the program's exit
+status once it ends: its exit code, or the signal that ended it. Returns its
+process."
+  (let ((process (tuatara.io:start-program (cons program arguments) :session (if on-exit :wait t))))
     (tuatara.runtime:make-guarded-thread (lambda ()
                                            (ignoring-errors-reported ("waiting for ~a" label)
                                              (sb-ext:process-wait process)
-                                             (sb-ext:process-close process)))
+                                             (let ((code (sb-ext:process-exit-code process)))
+                                               (sb-ext:process-close process)
+                                               (when on-exit (funcall on-exit code)))))
                                          :name (format nil "tuatara ~a" label))
     process))
 
@@ -395,7 +401,7 @@ the debug log. Why not is said otherwise. True when the opening was started."
   (let* ((native (tuatara.io:native (tuatara.io:expand-path path)))
          (name (tuatara.io:native-file-name native))
          (untrusted (or (untrusted-path-p native) (program-file-p native)))
-         (evidence (and untrusted (evidence-path-p native :follow t) t))
+         (evidence (and untrusted (may-be-evidence-p native)))
          (stamp (tuatara.io:path-stamp native :failure nil)))
     (multiple-value-bind (refusal words kind)
         (if untrusted
@@ -441,12 +447,17 @@ while one is under way, each waking the editor as it ends (*TICK-FUNCTIONS*)."
       (message "~a" (cdr opening))))
   (and *openings* :waiting))
 
-(defun shown-file-argument (prompt)
+(defun shown-file-argument (prompt &key copy)
   "The file a command works on, its native name: the one the current buffer
 shows (SHOWN-FILE), else, or with \\[universal-argument], one asked for with
-PROMPT."
-  (let ((shown (and (not (prefix nil)) (shown-file (current-buffer)))))
-    (tuatara.io:native (tuatara.io:expand-path (or shown (read-path prompt))))))
+PROMPT. With COPY, the copy here of a file on another machine the buffer
+visits, for a command that reads only what the file holds. A file on another
+machine is refused otherwise, saying so: the command works on files here."
+  (let* ((shown (and (not (prefix nil)) (shown-file (current-buffer) :copy copy)))
+         (path (or shown (read-path prompt))))
+    (when (remote-name-p path)
+      (refuse "~a is on another machine: this works on files here" (escape-controls path)))
+    (tuatara.io:native (tuatara.io:expand-path path))))
 
 (define-command open-externally ()
   "Open the file shown, in the desktop's own program for its kind (xdg-open),
@@ -461,7 +472,7 @@ a copy, read only, and
 only a picture, a PDF, a sound or a video (*OPEN-EXTERNALLY-KINDS*), by its
 contents and with a name that agrees; answered e, the file itself, whatever
 its kind, which may run what it holds."
-  (let ((path (shown-file (current-buffer))))
+  (let ((path (shown-file (current-buffer) :copy t)))
     (if (null path)
         (message "~a shows no file" (tuatara.buffer:buffer-name (current-buffer)))
         (open-externally-file path))))
@@ -491,8 +502,9 @@ not trusted could name any file of yours. As it is when it asks for none."
         (let ((kept (remove-if (lambda (part)
                                  ;; the name as the mail program reads it: %61ttach is attach
                                  (member (string-trim '(#\Space #\Tab)
-                                                      (string-downcase (tuatara.io:percent-decoded
-                                                                        (subseq part 0 (or (position #\= part) (length part))))))
+                                                      (string-downcase
+                                                       (tuatara.io:percent-decoded
+                                                        (subseq part 0 (or (position #\= part) (length part))))))
                                          '("attach" "attachment") :test #'string=))
                                (uiop:split-string (subseq address (1+ query)) :separator "&"))))
           (format nil "~a~@[?~{~a~^&~}~]" (subseq address 0 query) kept)))))
@@ -512,13 +524,13 @@ empty string when it has none."
 
 (defun address-shown (address)
   "ADDRESS short, for a question: its scheme and host when it has them
-\(https://example.org), else what comes before a question mark, cut to 60
-characters."
+\(https://example.org), else what comes before a question mark, cut to take
+60 columns at most."
   (let* ((slashes (search "://" address))
          (host-end (and slashes (or (position-if (lambda (c) (find c "/?#")) address :start (+ slashes 3))
                                     (length address))))
          (short (subseq address 0 (or host-end (position #\? address) (length address)))))
-    (if (> (length short) 60) (concatenate 'string (subseq short 0 59) "…") short)))
+    (tuatara.display:shorten-string short 60)))
 
 (defun open-address (address)
   "Hand ADDRESS, a web or mail address, to the desktop's program after asking

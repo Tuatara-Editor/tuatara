@@ -45,21 +45,27 @@ edits."
         (+ position (carry-piece-move piece))
         (+ (funcall map (- position (carry-piece-move piece)) bias) (carry-piece-shift piece)))))
 
-(defun carry-pieces-past (pieces map edits)
+(defun carry-pieces-past (pieces map batch)
   "Carry PIECES, a text's pieces as CARRIED-POSITION reads them with MAP, past
-EDITS (an applied batch's, sorted, in the text before them), made on both:
-the pieces of the text after EDITS, an edit's inserted text going to where it
-is made again, the rest moved by what the edits before it took and put, in
+the edits of BATCH (applied, in the text before them), made on both: the
+pieces of the text after them, an edit's inserted text going to where it is
+made again, the rest moved by what the edits before it took and put, in
 either text. Only the pieces the edits touch are made again; those after are
 moved where they stand, so carrying a batch past costs its edits and the
 pieces after them, not the batches carried before."
-  (let* ((theres (map 'simple-vector (lambda (e)
-                                       (carried-position pieces map (tuatara.text:edit-start e) :before)) edits))
-         (ends (map 'simple-vector (lambda (e) (carried-position pieces map (tuatara.text:edit-end e) :after)) edits))
+  (let* ((n (tuatara.text:batch-edit-count batch))
+         (theres (let ((v (make-array n)))
+                   (dotimes (k n v)
+                     (setf (svref v k) (carried-position pieces map (tuatara.text:batch-edit-start batch k) :before)))))
+         (ends (let ((v (make-array n)))
+                 (dotimes (k n v)
+                   (setf (svref v k) (carried-position pieces map (tuatara.text:batch-edit-end batch k) :after)))))
          (count (fill-pointer pieces))
-         (first (carry-piece-at pieces (tuatara.text:edit-start (aref edits 0))))
-         (last (carry-piece-at pieces (tuatara.text:edit-end (aref edits (1- (length edits))))))
+         (first (carry-piece-at pieces (tuatara.text:batch-edit-start batch 0)))
+         (last (carry-piece-at pieces (tuatara.text:batch-edit-end batch (1- n))))
          (made '())
+         ;; the first piece KEEP may still need: edits and pieces are both in order
+         (next first)
          ;; DELTA, how far the edits passed moved this text; SHIFT, the text made elsewhere
          (delta 0) (shift 0))
     (labels ((piece-end (i)
@@ -72,23 +78,27 @@ pieces after them, not the batches carried before."
                                      (+ (carry-piece-shift piece) shift))))
              (keep (from below)
                ;; the old pieces over FROM up to BELOW, in the text before the edits
-               (loop for i from first to last
+               (loop while (and (< next last) (<= (piece-end next) from)) do (incf next))
+               (loop for i from next to last
                      for piece = (aref pieces i)
-                     for a = (max from (carry-piece-start piece))
-                     when (< a (min below (piece-end i)))
-                       do (push (moved piece a) made))))
+                     until (>= (carry-piece-start piece) below)
+                     do (let ((a (max from (carry-piece-start piece))))
+                          (when (< a (min below (piece-end i)))
+                            (push (moved piece a) made))))))
       (let ((from (carry-piece-start (aref pieces first))))
-        (loop for e across edits
+        (loop for k from 0 below n
               for there across theres
               for end across ends
-              for inserted = (length (or (tuatara.text:edit-insert e) #()))
-              do (keep from (tuatara.text:edit-start e))
+              for start-k = (tuatara.text:batch-edit-start batch k)
+              for end-k = (tuatara.text:batch-edit-end batch k)
+              for inserted = (tuatara.text:batch-edit-insert-length batch k)
+              do (keep from start-k)
                  (when (plusp inserted)
-                   (let ((start (+ (tuatara.text:edit-start e) delta)))
+                   (let ((start (+ start-k delta)))
                      (push (make-carry-piece start t (- (+ there shift) start) 0) made)))
-                 (incf delta (- inserted (- (tuatara.text:edit-end e) (tuatara.text:edit-start e))))
+                 (incf delta (- inserted (- end-k start-k)))
                  (incf shift (- inserted (- end there)))
-                 (setf from (tuatara.text:edit-end e)))
+                 (setf from end-k))
         (keep from (piece-end last)))
       ;; the pieces after the last one touched: moved where they stand
       (loop for i from (1+ last) below count
@@ -134,19 +144,14 @@ whole text, or the changes carried over do not lead to FINAL; true otherwise."
         (dolist (group (reverse later))
           (let ((batches '()))
             (dolist (batch (reverse group))
-              (let ((edits (tuatara.text:batch-edits batch)))
-                (multiple-value-bind (next made)
-                    (tuatara.text:edits-batch
-                     text (map 'simple-vector
-                               (lambda (e)
-                                 (tuatara.text:make-edit
-                                  (carried-position pieces forward (tuatara.text:edit-start e) :before)
-                                  (carried-position pieces forward (tuatara.text:edit-end e) :after)
-                                  (tuatara.text:edit-insert e)))
-                               edits))
-                  (setf text next)
-                  (when (plusp (length edits)) (carry-pieces-past pieces forward edits))
-                  (push made batches))))
+              ;; each edit made again where the result has its place
+              (multiple-value-bind (next made)
+                  (tuatara.text:text-after-batch text batch
+                                                :map (lambda (position bias)
+                                                       (carried-position pieces forward position bias)))
+                (setf text next)
+                (when (plusp (tuatara.text:batch-edit-count batch)) (carry-pieces-past pieces forward batch))
+                (push made batches)))
             (push batches groups)))
         (when (tuatara.text:ropes-same-octets-p text final)
           (let* ((table (buffer-batch-contents buffer))

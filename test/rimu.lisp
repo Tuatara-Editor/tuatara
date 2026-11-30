@@ -144,12 +144,22 @@ shown at the end of a row after a space."
       (true (member :list-dim (rimu-faces-on f "made.fasl"))))))
 
 (define-test (rimu header-face-local-or-remote)
-  ;; the directory's name on the first line: one face on this computer, the warning colour over ssh
+  ;; the directory's name on the first line: one face on this computer, another over ssh
   (flet ((face (directory)
            (third (aref (tuatara.defaults::rimu-layout-spans (tuatara.defaults::rimu-reading-layout directory)) 0))))
     (is eq :rimu-directory-local (face "/tmp/"))
-    (is eq :rimu-directory-remote (face "/ssh:box:/srv/"))
-    (is eq :warning (tuatara.display:face-inherit (tuatara.display:find-face :rimu-directory-remote)))))
+    (is eq :rimu-directory-remote (face "/ssh:box:/srv/"))))
+
+(define-test (rimu header-face-remote-orange)
+  ;; the Ao themes draw the name of a directory over ssh in their orange, not in the yellow of warnings
+  (let ((tuatara.display:*user-face-settings* '()))
+    (unwind-protect
+         (dolist (theme '(ao-dark ao-light))
+           (tuatara.display:apply-theme theme)
+           (let ((remote (tuatara.display:resolve-face-spec :rimu-directory-remote)))
+             (is equal (tuatara.display:resolve-face-spec :git-look-only) remote "~a" theme)
+             (isnt equal (tuatara.display:resolve-face-spec :warning) remote "~a" theme)))
+      (tuatara.display:apply-theme nil))))
 
 (define-test (rimu details)
   (with-rimu-tree (dir)
@@ -425,6 +435,17 @@ shown at the end of a row after a space."
       (true (tuatara.frontend.fake:fake-frame-showing f "raw\\xFF\\xFEname"))
       (false (tuatara.frontend.fake:fake-frame-showing f "decoding error")))
     (true (find (rimu-raw-string) (tuatara.io:directory-entries dir) :key #'first :test #'string=))))
+
+(define-test (rimu preview-without-room-reads-nothing)
+  ;; with no room for the preview beside the list, moving from entry to entry reads no file for it, to be
+  ;; thrown away: only the first is tried
+  (with-rimu-tree (dir)
+    (let ((started 0))
+      (sb-int:encapsulate 'tuatara.defaults::rimu-preview-start 'counted
+                          (lambda (f &rest arguments) (incf started) (apply f arguments)))
+      (unwind-protect (rimu-session dir "C-n C-n C-n C-n" :preview t :width 12 :height 3)
+        (sb-int:unencapsulate 'tuatara.defaults::rimu-preview-start 'counted))
+      (true (<= started 1) "~d started" started))))
 
 (define-test (rimu preview-leaves-a-hidden-entry)
   ;; a search filter hiding the entry the preview shows empties the preview
@@ -1069,8 +1090,8 @@ program writing as it goes makes them: each entry's sizes after its data."
                         (tuatara.frontend.fake:fake-queue-keys f "k"))
                        ((< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second))
                         (sleep 0.02)
-                        (tuatara.frontend.fake:fake-queue-action f #'check)))))
-        (tuatara.frontend.fake:fake-queue-action f #'check))
+                        (tuatara.frontend.fake:fake-queue-event f #'check)))))
+        (tuatara.frontend.fake:fake-queue-event f #'check))
       (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)
       (true started)
       (true (< (- (get-internal-real-time) start) (* 15 internal-time-units-per-second)))
@@ -1400,13 +1421,13 @@ and the editor."
                            tuatara.defaults::*pdf-views*))))
              (check ()
                (if (and (busy) (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
-                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-action f #'check))
+                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f #'check))
                    (let ((turn (pop then)))
                      (when turn
                        (tuatara.frontend.fake:fake-queue-keys f turn)
-                       (when then (tuatara.frontend.fake:fake-queue-action f #'check)))))))
+                       (when then (tuatara.frontend.fake:fake-queue-event f #'check)))))))
       (unless (listp then) (setf then (list then)))
-      (tuatara.frontend.fake:fake-queue-action f #'check))
+      (tuatara.frontend.fake:fake-queue-event f #'check))
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (tuatara.buffer:make-buffer "*scratch*" :text "")
@@ -1429,8 +1450,7 @@ and the editor."
         (true (tuatara.defaults::pdf-view-of buffer))
         ;; its C-s still its own, under the quick edit's keys
         (is eq 'tuatara.defaults::pdf-view-search
-            (tuatara.command:lookup-key (tuatara.buffer:buffer-local buffer :override-keymap)
-                                        (tuatara.frontend:parse-key-sequence "C-s")))))
+            (tuatara.command:resolve-keys editor (tuatara.frontend:parse-key-sequence "C-s")))))
     (progn
       (tuatara.defaults::finish-state-writes)
       (uiop:delete-file-if-exists (tuatara.defaults::state-list-path tuatara.defaults::*pdf-places*)))
@@ -1454,7 +1474,7 @@ and the editor."
     (delete-file (merge-pathnames "report.pdf" dir))))
 
 (define-test (rimu columns)
-  (let ((columns tuatara.defaults::*rimu-columns*))
+  (let ((columns tuatara.defaults::*rimu-columns*) (given :none))
     (unwind-protect
          (with-rimu-tree (dir)
            ;; a column after the names, lined up after the longest
@@ -1470,8 +1490,9 @@ and the editor."
                    (search "note-link-to-dir" (find-if (lambda (l) (search "note-link-to-dir" l)) lines)))))
            ;; one found in the background shows once it is given
            (tuatara.defaults::rimu-set-column :test-later
-                                              (lambda (directory entries)
+                                              (lambda (directory entries buffer)
                                                 (declare (ignore directory))
+                                                (setf given buffer)
                                                 (sb-thread:make-thread
                                                  (lambda ()
                                                    (sleep 0.1)
@@ -1487,7 +1508,9 @@ and the editor."
              (declare (ignore f))
              (true (find-if (lambda (line)
                               (and (search "note-text.txt" line) (uiop:string-suffix-p line "later-text.txt")))
-                            (rimu-lines editor)))))
+                            (rimu-lines editor)))
+             ;; the column's function is given the list it shows in
+             (is eq (tuatara.display:window-buffer (tuatara.command:editor-window editor)) given)))
       (setf tuatara.defaults::*rimu-columns* columns))))
 
 (define-test (rimu reading-in-the-background)
@@ -1495,8 +1518,8 @@ and the editor."
     (unwind-protect
          (with-rimu-tree (dir)
            ;; a directory that takes a while says so, then fills in
-           (tuatara.defaults::rimu-set-column :test-slow (lambda (directory entries)
-                                                           (declare (ignore directory))
+           (tuatara.defaults::rimu-set-column :test-slow (lambda (directory entries buffer)
+                                                           (declare (ignore directory buffer))
                                                            (sleep 0.3)
                                                            (make-array (length entries) :initial-element nil))
                                               :shown (constantly t))
@@ -2521,20 +2544,20 @@ holds it, a (STRING . FACE), or NIL."
   ;; a column whose function fails shows nothing; debug mode keeps why in its log
   (with-test-directory (dir)
     (put-file (merge-pathnames "one.txt" dir) "one")
-    (let* ((column (tuatara.defaults::make-rimu-column :broken (lambda (directory entries)
-                                                                  (declare (ignore directory entries))
+    (let* ((column (tuatara.defaults::make-rimu-column :broken (lambda (directory entries buffer)
+                                                                  (declare (ignore directory entries buffer))
                                                                   (error "the column broke"))
                                                        :after :left (constantly t) "Fails."))
            (listing (tuatara.defaults::rimu-read (tuatara.io:native dir)))
            (again (tuatara.defaults::rimu-read (tuatara.io:native dir))))
       (drain-debug-reports)
       (unwind-protect
-           (let ((cells (tuatara.defaults::rimu-cells listing column)))
+           (let ((cells (tuatara.defaults::rimu-cells listing column nil)))
              (is = (length (tuatara.defaults::rimu-listing-entries listing)) (length cells))
              (true (every #'null cells))
              (true (sb-concurrency:queue-empty-p tuatara.runtime:*debug-reports*))
              (tuatara.runtime:set-debug t)
-             (true (every #'null (tuatara.defaults::rimu-cells again column)))
+             (true (every #'null (tuatara.defaults::rimu-cells again column nil)))
              (let ((texts (loop for report = (sb-concurrency:dequeue tuatara.runtime:*debug-reports*)
                                 while report collect (princ-to-string (fourth report)))))
                (true (find-if (lambda (text) (and (search "finding the column broken of" text)
@@ -2619,3 +2642,31 @@ holds it, a (STRING . FACE), or NIL."
                                  (list :until (lambda () (setf kept (list (kept-p "Part") (kept-p "Whole"))) t)))
           (sb-posix:chmod closed #o755)))
       (is equal '(nil t) kept "the sizes kept of the directory read in part and of the one read whole"))))
+
+(define-test (rimu two-argument-column-shown)
+  ;; a column whose function takes a directory and its entries only, as packages wrote them before the list's
+  ;; buffer was given, shows its texts; one that fails says so once
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "one.txt" dir) "one")
+    (let ((columns tuatara.defaults::*rimu-columns*)
+          (listing (tuatara.defaults::rimu-read (tuatara.io:native dir))))
+      (flet ((column (name)
+               (find name tuatara.defaults::*rimu-columns* :key #'tuatara.defaults::rimu-column-name)))
+        (unwind-protect
+             (progn
+               (tuatara.defaults::rimu-set-column :test-two (lambda (directory entries)
+                                                              (declare (ignore directory))
+                                                              (map 'vector (constantly "two") entries)))
+               (true (every (lambda (cell) (equal cell "two"))
+                            (tuatara.defaults::rimu-cells listing (column :test-two) nil)))
+               (tuatara.defaults::rimu-set-column :test-broken (lambda (directory entries buffer)
+                                                                 (declare (ignore directory entries buffer))
+                                                                 (error "the column broke")))
+               (with-messages-said (said)
+                 (tuatara.defaults::rimu-cells listing (column :test-broken) nil)
+                 (tuatara.defaults::rimu-cells (tuatara.defaults::rimu-read (tuatara.io:native dir))
+                                               (column :test-broken) nil)
+                 (is = 1 (count-matches "could not be shown: the column broke" (said)))))
+          (setf tuatara.defaults::*rimu-columns* columns
+                tuatara.defaults::*rimu-columns-failed* (remove :test-broken
+                                                                tuatara.defaults::*rimu-columns-failed*)))))))

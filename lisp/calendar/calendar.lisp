@@ -3,10 +3,10 @@
 ;;;;
 ;;;; *Calendar* shows the month point is in with the one before and the one
 ;;;; after, and point on a day moves by days, weeks, months and years, the
-;;;; months scrolling as it goes. Today is marked, and the days other parts of the editor name
-;;;; (*CALENDAR-MARK-FUNCTIONS*: the days with agenda entries) are marked as
-;;;; they are worked out in the background. Days are numbered as Org's agenda
-;;;; numbers them, from 1900-01-01, any year at all.
+;;;; months scrolling as it goes. Today is marked, and the days other parts of
+;;;; the editor name (*CALENDAR-MARK-FUNCTIONS*: the days with agenda entries)
+;;;; are marked as they are worked out in the background. Days are numbered as
+;;;; Org's agenda numbers them, from 1900-01-01, any year at all.
 
 (in-package #:tuatara.defaults)
 
@@ -761,4 +761,4 @@ colour."
                      'calendar-mark-days 'calendar-unmark)
   (place-buffers 'calendar-mode :below :size :fit :keep t :select t)
   (pushnew 'calendar-mode-line *mode-line-functions*)
-  (pushnew 'calendar-point-highlights *highlight-functions*))
+  (add-highlight-function 'calendar-point-highlights :marks))

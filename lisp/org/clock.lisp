@@ -30,7 +30,10 @@ buffer.")
   (task nil :documentation "The title of the task ORG-CLOCK is running for.")
   (path nil
         :documentation "The path of the file the task of ORG-CLOCK is in, where its line is found again when the
-buffer is killed."))
+buffer is killed.")
+  (shown nil
+         :documentation "What the mode line last showed of ORG-CLOCK: (MINUTES TASK ITEM), ITEM its text and face,
+made again only when the minutes or the task change."))
 
 (defvar *org-clock* nil
   "The clock running, an ORG-CLOCK, or NIL.")
@@ -44,10 +47,19 @@ buffer is killed."))
   "The universal TIME without its seconds, as a timestamp keeps it."
   (* 60 (floor time 60)))
 
-(defun org-clock-string (clock now)
-  "What the mode line shows of CLOCK at the universal time NOW: [0:22] (Task)."
-  (format nil "[~a] (~a)" (string-left-trim " " (org-duration-text (floor (- now (org-clock-started clock)) 60)))
-          (org-clock-task clock)))
+(defun org-clock-display (clock now)
+  "What the mode line shows of CLOCK at the universal time NOW, its text,
+[0:22] (Task), with its face, as a list; the same list while the minute is
+the same, so that a frame drawn makes nothing."
+  (let ((minutes (floor (- now (org-clock-started clock)) 60))
+        (shown (org-clock-shown clock)))
+    (if (and shown (eql (first shown) minutes) (eq (second shown) (org-clock-task clock)))
+        (third shown)
+        (third (setf (org-clock-shown clock)
+                     (list minutes (org-clock-task clock)
+                           (list (format nil "[~a] (~a)" (string-left-trim " " (org-duration-text minutes))
+                                         (org-clock-task clock))
+                                 :org-mode-line-clock)))))))
 
 (defun org-clock-line-start (clock)
   "Where CLOCK's line begins now in its buffer (octets), or NIL when it is gone."
@@ -58,17 +70,38 @@ buffer is killed."))
 
 (defun org-clock-hold (clock buffer octet)
   "Hold CLOCK to its CLOCK: line beginning at OCTET of BUFFER, BUFFER's file
-kept as its own, where it is found again (ORG-CLOCK-LIVE-BUFFER)."
+kept as its own, where it is found again (ORG-CLOCK-LIVE-BUFFER). The copy
+here of a file on another machine is not kept: that clock stops with its
+buffer, as one in a buffer of no file does."
   (setf (org-clock-buffer clock) buffer
-        (org-clock-path clock) (tuatara.buffer:buffer-file buffer)
+        (org-clock-path clock) (and (not (buffer-remote buffer)) (tuatara.buffer:buffer-file buffer))
         (org-clock-line clock) (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer) octet :bias :after)))
+
+(defun org-clock-task-start (clock)
+  "Where the task CLOCK runs for begins, as two values: its buffer, live
+\(ORG-CLOCK-LIVE-BUFFER), and the octet of the first line of the list item
+with a checkbox whose :LOGBOOK: holds the clock's line, else of the headline
+it is under. NIL when the line or the buffer is gone."
+  (let* ((buffer (org-clock-live-buffer clock))
+         (octet (and buffer (org-clock-line-start clock)))
+         (parse (and octet (org-parse-now buffer))))
+    (when parse
+      (let* ((tree (org-parse-tree parse))
+             (position (org-parse-char parse octet))
+             (item (org-node-at tree position
+                                (lambda (node)
+                                  (and (eq (org-node-type node) 'item) (org-property node :checkbox)
+                                       (< position (org-item-own-end node))))
+                                :innermost t))
+             (owner (or item (org-current-headline tree position))))
+        (and owner (values buffer (org-parse-octet parse (org-node-begin owner))))))))
 
 (defun org-clock-line-within (buffer start end)
   "Which line of BUFFER from the octet START, counted from 0, the running
 clock's line is, when it is there below the octet END; else NIL."
   (let ((at (and *org-clock* (eq (org-clock-buffer *org-clock*) buffer) (org-clock-line-start *org-clock*))))
     (and at (<= start at) (< at end)
-         (count #\Newline (tuatara.buffer:buffer-string buffer :start start :end at)))))
+         (tuatara.text:rope-count-newlines (tuatara.buffer:buffer-text buffer) start at))))
 
 (defun org-clock-follow (buffer start line)
   "Hold the running clock to the line LINE (from 0) of BUFFER from the octet
@@ -348,7 +381,7 @@ saved when that is its buffer's only change, as \\[org-clock-out] does."
   "Go to the task the clock runs on (\\`C-c C-x J', in the agenda \\`C-c J',
 from any buffer \\`C-x a j'): its file opened again when its buffer was
 killed; with none running, one left open in the agenda files, as after a
-restart, runs again \(ORG-CLOCK-RUNNING)."
+restart, runs again (ORG-CLOCK-RUNNING)."
   (let* ((clock (org-clock-running))
          (start (and clock (org-clock-live-buffer clock) (org-clock-line-start clock))))
     (if (null start)
@@ -382,12 +415,12 @@ finished CLOCK: line, write its duration again from its two times; true when it 
 (defun org-clock-mode-line (editor buffer)
   "For the mode line: the clock running, how long and on what task."
   (declare (ignore editor buffer))
-  (and *org-clock* (list (org-clock-string *org-clock* (org-now)) :org-mode-line-clock)))
+  (and *org-clock* (org-clock-display *org-clock* (org-now))))
 
 (defun org-clock-title (editor)
   "For the window's title: the clock running, how long and on what task."
   (declare (ignore editor))
-  (and *org-clock* (org-clock-string *org-clock* (org-now))))
+  (and *org-clock* (first (org-clock-display *org-clock* (org-now)))))
 
 (defun org-clock-tick (editor)
   "While a clock runs, ask to be called again when the minute changes, for the mode line to show it."

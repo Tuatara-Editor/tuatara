@@ -109,12 +109,19 @@ value, the line after them."
 (defparameter *org-drawer-line-re* (concatenate 'string "^" *org-drawer-re*)
   "A line beginning an Org drawer, :LOGBOOK: or :PROPERTIES:, as the parser reads one (*ORG-DRAWER-RE*).")
 
+(defparameter *org-drawer-most-lines* 10000
+  "The most lines \`TAB' looks through for the :END: of a drawer
+\(ORG-DRAWER-RANGE): a drawer longer than that is not folded by it, so that a
+line that only looks like a drawer's first never has the rest of a large file
+read.")
+
 (defun org-drawer-range (buffer line)
   "The octets of BUFFER folding the drawer whose first line begins at LINE
 hides, (START . END): from the end of that line to the end of its :END: line;
-NIL when LINE begins no drawer that ends before the next headline. As a
-second value, where the search for its end stopped: the start of the :END:
-line, of the next headline, or the text's end."
+NIL when LINE begins no drawer that ends before the next headline, within
+*ORG-DRAWER-MOST-LINES*. As a second value, where the search for its end
+stopped: the start of the :END: line, of the next headline, of the line it
+gave up at, or the text's end."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (size (tuatara.text:rope-octet-length rope))
          (first-end (tuatara.buffer:buffer-line-end buffer line))
@@ -122,8 +129,9 @@ line, of the next headline, or the text's end."
     (when (and (cl-ppcre:scan *org-drawer-line-re* head)
                (not (cl-ppcre:scan "(?i)^[ \\t]*:END:" head)))
       (loop for next = (1+ (tuatara.text:rope-line-end rope line)) then (1+ (tuatara.text:rope-line-end rope next))
+            for lines from 0
             while (< next size)
-            do (cond ((org-stars rope next) (return (values nil next)))
+            do (cond ((or (org-stars rope next) (>= lines *org-drawer-most-lines*)) (return (values nil next)))
                      ((cl-ppcre:scan "(?i)^[ \\t]*:END:[ \\t]*$" (buffer-line-head buffer next))
                       (return (values (cons first-end (tuatara.buffer:buffer-line-end buffer next)) next))))
             finally (return (values nil size))))))
@@ -204,21 +212,18 @@ buffer; NIL for none."
 
 (defun org-stars (rope line)
   "The level of the headline whose line starts at the octet LINE of ROPE (how
-many stars begin it, a space or the line's end after them), or NIL when the
-line is no headline."
+many stars begin it, a space after them, as the parser has it), or NIL when
+the line is no headline: a row of stars alone, or stars and a tab, is text."
   (let ((size (tuatara.text:rope-octet-length rope)))
     (loop for i from line below size
           for octet = (tuatara.text:rope-octet rope i)
           while (= octet 42)
-          finally (return (and (> i line)
-                               (or (>= i size) (member (tuatara.text:rope-octet rope i) tuatara.text:*blank-octets*))
-                               (- i line))))))
+          finally (return (and (> i line) (< i size) (= (tuatara.text:rope-octet rope i) 32) (- i line))))))
 
 (defun org-line-folds-p (buffer line)
   "True when the line of BUFFER starting at the octet LINE begins what \\`TAB'
 folds: a headline, a list item or a drawer; only its first 512 octets read."
-  (let ((text (tuatara.buffer:buffer-string
-               buffer :start line :end (min (tuatara.buffer:buffer-line-end buffer line) (+ line 512)))))
+  (let ((text (tuatara.buffer:buffer-line-head buffer line)))
     (or (org-stars (tuatara.buffer:buffer-text buffer) line)
         (cl-ppcre:scan *org-drawer-line-re* text)
         (cl-ppcre:scan (org-item-line-scanner) text))))
@@ -338,9 +343,7 @@ than *ORG-DRAWER-LOOK-BACK* lines."
           for start = line then above
           for above = (and (plusp start) (tuatara.buffer:buffer-line-start buffer (1- start)))
           while above
-          do (let ((text (tuatara.buffer:buffer-string buffer :start above
-                                                       :end (min (+ above 512)
-                                                                 (tuatara.buffer:buffer-line-end buffer above)))))
+          do (let ((text (tuatara.buffer:buffer-line-head buffer above)))
                (cond ((org-stars rope above) (return nil))
                      ((cl-ppcre:scan *org-drawer-end-re* text) (return nil))
                      ((cl-ppcre:scan *org-drawer-line-re* text) (return t)))))))
@@ -497,9 +500,10 @@ the drawers and notes of its tasks folded (*ORG-FOLD-METADATA*)."
 
 (defparameter *org-mode-locals*
   '(:line-scale-function :line-prefix-function :folds :inline-pictures-function :row-pictures-function
-    :tall-lines-function :line-float-function :float-before-function inline-picture-blocks
+    :tall-lines-function :line-float-function :float-before-function :inline-pictures inline-picture-blocks
     org-indent org-links-literal org-state org-parts org-fresh-returns org-hidden org-hidden-anchors
-    org-src-colours org-colours org-laid-out-ranges org-formula-preamble org-global-view)
+    org-src-colours org-colours org-laid-out-ranges org-formula-preamble org-global-view org-item-cycle
+    org-save-again)
   "The buffer-locals Org mode gives a buffer, each let go of as it leaves the
 mode: its view (indentation, signs, folds, large headlines, pictures), its
 parse and its parts, and what is kept from them.")

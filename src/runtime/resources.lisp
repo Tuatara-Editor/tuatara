@@ -67,8 +67,7 @@ back is worth keeping."
   (make nil :type function :documentation "The function of none making one of SPARES when none is kept.")
   (keep-p nil :type function :documentation "The function saying whether one given back to SPARES is kept.")
   (items '() :documentation "The ones SPARES keeps.")
-  (lock (sb-thread:make-mutex :name
-                              "tuatara spares") :documentation "The lock guarding SPARES's items."))
+  (lock (sb-thread:make-mutex :name "tuatara spares") :documentation "The lock guarding SPARES's items."))
 
 (setf (documentation 'make-spares 'function) "Return SPARES that makes each with MAKE and keeps
 those KEEP-P is true of.")
@@ -167,10 +166,10 @@ a function taking or giving a :string is defined once it is loaded."
          (saps (loop for (argument type) in arguments
                      collect (if (eq type :string) (gensym (symbol-name argument)) argument)))
          (call `(sb-alien:alien-funcall
-                 (sb-alien:extern-alien ,c-name (function ,(c-type (if (eq result :string) :pointer result))
-                                                          ,@(loop for (nil type) in arguments
-                                                                  collect (c-type (if (eq type
-                                                                                          :string) :pointer type)))))
+                 (sb-alien:extern-alien ,c-name
+                                        (function ,(c-type (if (eq result :string) :pointer result))
+                                                  ,@(loop for (nil type) in arguments
+                                                          collect (c-type (if (eq type :string) :pointer type)))))
                  ,@saps))
          (body (if (eq result :string)
                    (let ((pointer (gensym "POINTER")))
@@ -235,3 +234,8 @@ called for each step."
   "The first index of VECTOR, integers never decreasing, whose element is at
 least VALUE; its length when none."
   (bisect (mid 0 (length vector)) (< (aref vector mid) value)))
+
+(defun last-index-at-or-before (vector value)
+  "The last index of VECTOR, integers never decreasing, whose element is at
+most VALUE; 0 when none is (or VECTOR is empty)."
+  (max 0 (1- (bisect (mid 0 (length vector)) (<= (aref vector mid) value)))))

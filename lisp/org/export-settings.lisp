@@ -323,7 +323,7 @@ when rows follow the rule; NIL when it has none."
 
 (defun table-column-alignments (columns skip standard cookies)
   "How each of the COLUMNS columns of a table is aligned, a vector of :LEFT,
-:RIGHT or :CENTRE, as `org-column-alignment' decides from a column's cell in
+:RIGHT or :CENTRE, as ORG-COLUMN-ALIGNMENT decides from a column's cell in
 COOKIES, the row of widths and alignments, and its cells in STANDARD, the rows
 of cells, the first SKIP cells of a row counting for no column. Each cell is
 read once."
@@ -656,9 +656,8 @@ auto to change (\\[describe-export-settings] says what each takes). The note's
 so that other programs exporting the note as Org leave the drawers out too."
   (let* ((buffer (current-buffer))
          (parse (org-parse-now buffer))
-         (text (and parse (org-parse-text parse))))
-    (multiple-value-bind (node kind)
-        (and parse (org-export-settings-target (org-parse-tree parse) (org-parse-point parse)))
+         (text (org-parse-text parse)))
+    (multiple-value-bind (node kind) (org-export-settings-target (org-parse-tree parse) (org-parse-point parse))
       (if (null node)
           (message "Nothing here an :EXPORT: drawer sets: a heading, a table, a list, a block or a picture")
           (let* ((names (loop for (name kinds) in *org-export-settings* when (member kind kinds) collect name))
@@ -690,15 +689,22 @@ so that other programs exporting the note as Org leave the drawers out too."
 \(*ORG-EXPORT-HIDDEN-DRAWERS-OPTION*), unless they say something of drawers
 already; a sentence saying what was done, or NIL."
   (let* ((parse (org-text-now buffer))
-         (text (org-parse-text parse)))
-    (cond ((cl-ppcre:scan "(?im)^[ \\t]*#\\+options:.*(?:^|\\s)d:" text) nil)
-          (t (multiple-value-bind (start end) (cl-ppcre:scan "(?im)^[ \\t]*#\\+options:[^\\n]*" text)
-               (if start
-                   (progn
-                     (org-replace-chars parse end end (format nil " ~a" *org-export-hidden-drawers-option*))
-                     "#+options: gained d:(not \"EXPORT\" \"LOGBOOK\") for other programs' exports")
-                   ;; after the keyword lines at the top, else at the very top
-                   (let ((after (or (nth-value 1 (cl-ppcre:scan "^(?:[ \\t]*#\\+[^\\n]*\\n)+" text)) 0)))
-                     (org-replace-chars parse after after
-                                        (format nil "#+options: ~a~%" *org-export-hidden-drawers-option*))
-                     "a #+options: line keeps them out of other programs' exports")))))))
+         (text (org-parse-text parse))
+         (first-end nil) (drawers nil))
+    ;; the note's own #+options: lines, those shown in its blocks passed over
+    (map-org-keyword-lines (lambda (value start end)
+                             (declare (ignore start))
+                             (unless first-end (setf first-end end))
+                             (when (cl-ppcre:scan "(?:^|\\s)d:" value) (setf drawers t)))
+                           text '("options") :places t)
+    (cond (drawers nil)
+          (first-end
+           (org-replace-chars parse first-end first-end (format nil " ~a" *org-export-hidden-drawers-option*))
+           "#+options: gained d:(not \"EXPORT\" \"LOGBOOK\") for other programs' exports")
+          (t
+           ;; after the keyword lines at the top, a block's first line not among them, else at the very top
+           (let ((after (or (nth-value 1 (cl-ppcre:scan "^(?:[ \\t]*#\\+(?![Bb][Ee][Gg][Ii][Nn]_)[^\\n]*\\n)+" text))
+                            0)))
+             (org-replace-chars parse after after
+                                (format nil "#+options: ~a~%" *org-export-hidden-drawers-option*))
+             "a #+options: line keeps them out of other programs' exports")))))

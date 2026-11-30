@@ -79,7 +79,8 @@ is true for <...>, NIL for [...]. :YEAR, :MONTH and :DAY are its date as
 written. :DAY-NUMBER is its day as a day number (DAY-NUMBER), a date past its
 month's end counted on into the next. :HOUR and :MINUTE are its time, NIL
 without one. :END-HOUR and :END-MINUTE are the end of its time range, NIL
-without one. :REPEATER is how it repeats, :CUMULATE (+), :CATCH-UP (++) or
+without one. :ENDS-NEXT-DAY is true when that range ends before it starts
+\(22:00-06:00) and so on the next day. :REPEATER is how it repeats, :CUMULATE (+), :CATCH-UP (++) or
 :RESTART (.+), NIL when it does not. :REPEAT-VALUE and :REPEAT-UNIT are how
 often, the unit #\\h, #\\d, #\\w, #\\m or #\\y. :WARNING is how its warning
 counts, :ALL (-) or :FIRST \(--), NIL without one. :WARNING-VALUE and
@@ -94,6 +95,7 @@ counts, :ALL (-) or :FIRST \(--), NIL without one. :WARNING-VALUE and
     (:minute (org-ts-minute ts))
     (:end-hour (org-ts-end-hour ts))
     (:end-minute (org-ts-end-minute ts))
+    (:ends-next-day (org-ts-overnight-p ts))
     (:repeater (org-ts-repeater ts))
     (:repeat-value (org-ts-repeat-value ts))
     (:repeat-unit (org-ts-repeat-unit ts))
@@ -109,14 +111,17 @@ year) and :DATE (the days whose year, month and day are as given). It is also
 one of :WEEKDAYS \(the days of the week listed, 0 for Sunday to 6 for
 Saturday), :ALL (the days all its rules take) or :ANY (the days any of them
 takes). :ARGUMENTS is what its form says, as ORG-READ-RULE reads them. :HOUR,
-:MINUTE, :END-HOUR and :END-MINUTE are the time written after it, or NIL."
+:MINUTE, :END-HOUR and :END-MINUTE are the time written after it, or NIL.
+:ENDS-NEXT-DAY is true when its range ends before it starts and so on the
+next day."
   (ecase field
     (:kind (org-rule-kind rule))
     (:arguments (org-rule-arguments rule))
     (:hour (org-rule-hour rule))
     (:minute (org-rule-minute rule))
     (:end-hour (org-rule-end-hour rule))
-    (:end-minute (org-rule-end-minute rule))))
+    (:end-minute (org-rule-end-minute rule))
+    (:ends-next-day (org-rule-overnight-p rule))))
 
 (defparameter *api*
   '(;; defining commands, modes, keys, faces, settings and background work
@@ -156,7 +161,7 @@ takes). :ARGUMENTS is what its form says, as ORG-READ-RULE reads them. :HOUR,
     tuatara.command:y-or-n-p* tuatara.command:complete-in-minibuffer tuatara.command:*question-variables*
     tuatara.command:*buffers-asked-about* read-date tuatara.dates:read-date-text read-path read-file-path
     read-directory-path read-native-path read-new-native-path read-whole-number tuatara.command:wait-interruptibly
-    tuatara.command:wait-until-interruptibly tuatara.text:one-line read-decimal-number
+    tuatara.command:wait-until-interruptibly tuatara.text:one-line tuatara.text:control-code-p read-decimal-number
     read-fraction fraction-p read-several pattern-regex tuatara.command:read-password tuatara.command:read-key-choice
     tuatara.command:wipe-string
     ;; telling what has just happened, on the desktop and in *Notifications*
@@ -169,8 +174,8 @@ takes). :ARGUMENTS is what its form says, as ORG-READ-RULE reads them. :HOUR,
     refilter-search-filters marked-list-mode sectioned-list-mode
     sectioned-pieces entry-member entry-mark keep-list-marks list-acted-on list-mark-sign list-mark-face list-question
     ask-list-question names-shown list-toggle-section quit-window list-entry-noun delete-entries visit-entry list-visit
-    list-visit-other visit-section list-execute list-delete-marked entry-list-keys declare-list-kind list-step-entry list-next-entry
-    list-previous-entry
+    list-visit-other visit-section list-execute list-delete-marked entry-list-keys declare-list-kind list-step-entry
+    list-next-entry list-previous-entry
     preview-entry entry-preview-width entry-preview-keys list-toggle-preview side-preview-note
     ;; menus, help and switches
     tuatara.command:define-menu tuatara.command:menu-arguments tuatara.command:keep-menu-open show-help
@@ -202,12 +207,13 @@ takes). :ARGUMENTS is what its form says, as ORG-READ-RULE reads them. :HOUR,
     tuatara.io:real-path-or-parent tuatara.io:path-join tuatara.io:path-kind tuatara.io:path-stamp tuatara.io:fd-stamp
     tuatara.io:stamp-size
     tuatara.io:free-octets tuatara.io:directory-entries walk-directory tuatara.io:call-with-file tuatara.io:file-head
-    tuatara.io:binary-head-p tuatara.io:read-fd-start tuatara.io:read-fd-octets tuatara.io:write-octets
+    tuatara.io:binary-head-p tuatara.io:read-fd-start tuatara.io:read-fd-at tuatara.io:read-fd-octets
+    tuatara.io:write-octets
     tuatara.io:file-system-error tuatara.io:copy-regular-file tuatara.io:write-new-file tuatara.io:make-directory
     tuatara.io:remove-file tuatara.io:delete-tree tuatara.io:random-name tuatara.io:copy-to-free-name
     tuatara.io:call-with-free-file tuatara.io:append-to-file tuatara.io:call-with-state-lock
     tuatara.io:fit-name tuatara.io:percent-decoded tuatara.io:percent-encoded tuatara.io:file-text
-    tuatara.io:ensure-directories
+    tuatara.io:ensure-directories tuatara.io:ensure-private-directory
     ;; evidence, and the places nothing is written in
     tuatara.io:writing-refusal tuatara.io:writing-refused copy-file-checked tuatara.io:percent-decoded-octets file-kind
     tuatara.io:octets-kind tuatara.io:octets-picture-size tuatara.io:kind-name-disagrees-p tuatara.io:+binary-sample+
@@ -248,7 +254,8 @@ takes). :ARGUMENTS is what its form says, as ORG-READ-RULE reads them. :HOUR,
     ;; an Org file written to while it may be open: its buffer, its new text by lines, saved
     tuatara.io:visit-file put-text-by-lines line-edits save-buffer-with-care
     ;; text from elsewhere written into Org safely, and read back
-    org-safe-line org-safe-line-words org-escape-block org-unescape-block tuatara.io:inflate tuatara.io:zlib-deflate tuatara.text:xml-parse
+    org-safe-line org-safe-line-words org-escape-block org-unescape-block tuatara.io:inflate tuatara.io:zlib-deflate
+    tuatara.text:xml-parse
     xmp-fields jpeg-metadata octets-metadata exif-tags exif-tag exif-thumbnail-place exif-resolution
     tuatara.io:jpeg-segments file-sha256 fd-sha256 octets-sha256 octets-md5
     shown-file

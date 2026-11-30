@@ -27,8 +27,19 @@ applications="$data/applications"
 icons="$data/icons/hicolor"
 completions="$data/bash-completion/completions"
 installed="$HOME/.local/bin/tuatara"
-# true when the file $1 is an AppImage: an ELF program with the AppImage type 2 mark
-is_appimage() { [ "$(od -An -tx1 -j8 -N3 "$1" 2>/dev/null | tr -d ' \n')" = "414902" ]; }
+usage="Usage: tools/install-desktop.sh [--remove | --appimage FILE]"
+# true when the file $1 is an AppImage: an ELF program (7f 45 4c 46 first) with
+# the AppImage type 2 mark (41 49 02 at the ninth octet)
+is_appimage() {
+  local head
+  head="$(od -An -tx1 -N11 "$1" 2>/dev/null | tr -d ' \n')"
+  [ "${head:0:8}" = 7f454c46 ] && [ "${head:16:6}" = 414902 ]
+}
+case "${1:-}:$#" in
+  :0|--remove:1|--appimage:2) ;;
+  --appimage:1) echo "--appimage needs the AppImage file. $usage" >&2; exit 2 ;;
+  *) echo "${*: -1} is not an option of tools/install-desktop.sh. $usage" >&2; exit 2 ;;
+esac
 if [ "${1:-}" = "--remove" ]; then
   rm -f "$applications/tuatara.desktop" "$applications/tuatara-client.desktop"
   rm -f "$icons"/*/apps/tuatara.*
@@ -44,11 +55,7 @@ fi
 unpacked=""
 trap 'if [ -n "$unpacked" ]; then rm -rf "$unpacked"; fi' EXIT
 if [ "${1:-}" = "--appimage" ]; then
-  appimage="${2:?--appimage needs the AppImage file}"
-  if [ $# -gt 2 ]; then
-    echo "$3 is not an option of tools/install-desktop.sh" >&2
-    exit 1
-  fi
+  appimage="$2"
   if ! is_appimage "$appimage"; then
     echo "$appimage is no AppImage" >&2
     exit 1

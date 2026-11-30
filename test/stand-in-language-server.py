@@ -20,7 +20,8 @@ it was sent whole and in ranges as the lines "whole" and "ranges" of its log.
 It asks to be told of its project's Python files changed on disk, and logs
 each it is told of as "watched NAME TYPE". "ugh" it finds only when asked
 (textDocument/diagnostic), as information. Among its completions is a call of
-add as a snippet (addcall), its arguments fields. Each "def" is a block to fold and
+add as a snippet (addcall), its arguments fields, and sqrt and floor, each
+with its import line put at the top, floor's given only when resolved. Each "def" is a block to fold and
 has a code lens counting its calls (its title given only when resolved, its
 command logged as "ran NAME"); the selection grows from the word to its line
 to the whole text; and it finds "elsewhere found" in elsewhere.py, a file of
@@ -142,7 +143,20 @@ def completion(params):
     items = [{'label': w, 'detail': 'a word of the text'} for w in words]
     items.append({'label': 'add(a, b)', 'filterText': 'addcall', 'detail': 'a call', 'insertTextFormat': 2,
                   'insertText': 'add(${1:a}, ${2:b})$0'})
+    # names to import: sqrt with its import line, floor with it given only when resolved
+    items.append({'label': 'sqrt', 'additionalTextEdits': [import_edit('sqrt')]})
+    items.append({'label': 'floor'})
     return items
+
+def import_edit(name):
+    return {'range': {'start': {'line': 0, 'character': 0}, 'end': {'line': 0, 'character': 0}},
+            'newText': f'from math import {name}\n'}
+
+def resolve_completion(item):
+    item = dict(item, documentation={'kind': 'markdown', 'value': f"The word `{item['label']}`."})
+    if item['label'] == 'floor':
+        item['additionalTextEdits'] = [import_edit('floor')]
+    return item
 
 def layout(params):
     text = TEXTS[params['textDocument']['uri']]
@@ -386,8 +400,7 @@ ANSWERS = {
     'textDocument/codeLens': lenses,
     'codeLens/resolve': resolve_lens,
     'workspace/executeCommand': run,
-    'completionItem/resolve': lambda item: dict(item, documentation={'kind': 'markdown',
-                                                                     'value': f"The word `{item['label']}`."}),
+    'completionItem/resolve': resolve_completion,
     'textDocument/typeDefinition': type_definition,
     'textDocument/documentHighlight': lambda p: [{'range': r, 'kind': 1} for r in places(p['textDocument']['uri'],
                                                                                          word_at(p) or '')],

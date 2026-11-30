@@ -184,19 +184,22 @@ copy, and only then let the writer go. When the copy cannot be made, or the
 system broke the lease before it was, the lease is :LOST, and a change to the
 file will show the buffer stale. LEASE is :MOVING already (LEASE-KEEPER-LOOP)."
   (let ((copy nil))
-    (tuatara.runtime:handling-errors-reported ("copying ~a before a program writes it" (lease-path lease))
-        (multiple-value-bind (fd how) (copy-for-lease lease)
-          (setf copy fd)
-          (if (and (lease-target lease)
-                   (same-content-p (lease-stamp lease) (fd-stamp (lease-fd lease) (lease-path lease)))
-                   (tuatara.text:retarget-mapping (lease-target lease) copy))
-              (progn
-                (setf copy nil)
-                (sleep *lease-grace*)
-                (setf (lease-copied-by lease) how
-                      (lease-status lease) :moved))
-              (setf (lease-status lease) :lost)))
-      (error () (setf (lease-status lease) :lost)))
+    (flet ((end-as (status &optional how)
+             (sb-thread:with-mutex (*lease-lock*)
+               (when how (setf (lease-copied-by lease) how))
+               (setf (lease-status lease) status))))
+      (tuatara.runtime:handling-errors-reported ("copying ~a before a program writes it" (lease-path lease))
+          (multiple-value-bind (fd how) (copy-for-lease lease)
+            (setf copy fd)
+            (if (and (lease-target lease)
+                     (same-content-p (lease-stamp lease) (fd-stamp (lease-fd lease) (lease-path lease)))
+                     (tuatara.text:retarget-mapping (lease-target lease) copy))
+                (progn
+                  (setf copy nil)
+                  (sleep *lease-grace*)
+                  (end-as :moved how))
+                (end-as :lost)))
+        (error () (end-as :lost))))
     (tuatara.runtime:close-fd-quietly copy "the copy of ~a" (lease-path lease))
     (release-lease (lease-fd lease))))
 
@@ -231,7 +234,7 @@ kept from a killed buffer, which the collection may have freed."
 
 (defun keep-leases-watched ()
   "Start the keeper thread that watches the leases, unless it runs; called
-with *LEASE-LOCK* held, after a lease is held."
+with *LEASE-LOCK* held, before the lease is listed."
   (unless *lease-keeper*
     (setf *lease-keeper* (tuatara.runtime:make-guarded-thread
                           (lambda ()
@@ -245,11 +248,12 @@ with *LEASE-LOCK* held, after a lease is held."
 (defun hold-lease (mapping fd path stamp place)
   "Keep the lease just taken on file descriptor (FD), which MAPPING reads, and
 see that it is watched; a copy, if one is needed, goes into the directory
-PLACE. Returns the lease."
+PLACE. Returns the lease. When it cannot be watched (no thread to be had),
+it is not kept, and the error is signalled."
   (let ((lease (%make-lease :mapping mapping :fd fd :path path :stamp stamp :place place)))
     (sb-thread:with-mutex (*lease-lock*)
-      (push lease *leases*)
-      (keep-leases-watched))
+      (keep-leases-watched)
+      (push lease *leases*))
     lease))
 
 (defun step-aside-leases (mappings)
@@ -382,10 +386,6 @@ counted again, and one stopped too, so that it is not started again by itself."
            (tuatara.buffer:buffer-adopt-text buffer (index-job-result job))
            (setf (tuatara.buffer:buffer-local buffer :counted-so-far) nil)))))))
 
-(defvar *index-job-hook* nil
-  "A function each counting calls before it begins, or NIL. Tests use it to keep
-one running long enough to act while it runs.")
-
 (defun index-jobs ()
   "The countings running in the background, or ended and not taken in yet."
   (remove-if-not #'index-job-p tuatara.runtime:*jobs*))
@@ -477,8 +477,7 @@ where it is the same. Returns the job, or NIL."
   (or (index-job-of buffer)
       (unless (or (tuatara.buffer:buffer-indexed-p buffer) (buffer-arriving-p buffer)
                   (eq (tuatara.buffer:buffer-local buffer :index-failed) (tuatara.buffer:buffer-text buffer)))
-        (let ((hook *index-job-hook*)
-              (job (%make-index-job buffer (tuatara.buffer:buffer-text buffer)
+        (let ((job (%make-index-job buffer (tuatara.buffer:buffer-text buffer)
                                     (tuatara.buffer:buffer-local buffer :index-donor)))
               (kept (counted-so-far buffer))
               (version (tuatara.buffer:buffer-version buffer)))
@@ -490,7 +489,6 @@ where it is the same. Returns the job, or NIL."
           (tuatara.runtime:start-job-thread
            job
            (lambda (job)
-             (when hook (funcall hook))
              (let ((result (tuatara.text:index-rope (index-job-rope job) :donor (index-job-donor job)
                                                                         :progress (index-job-progress job)
                                                                         :cancel (index-job-cancel job)

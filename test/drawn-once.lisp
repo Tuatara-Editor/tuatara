@@ -118,3 +118,44 @@ modal mode line makes nothing while it stays the same.")
                (is string= "200" (tuatara.defaults::line-numbers-cell editor window nil 199 frame)))
           (sb-int:unencapsulate 'tuatara.defaults::past-text-line-p 'counted))
         (true (<= calls 1) "~d calls" calls)))))
+
+(define-test (drawn-once row-found-past-blank-rows)
+  ;; a row that only moved is found among the rows drawn before, blank rows below one drawn tall among them
+  (let ((drawn (tuatara.command::make-drawn-rows))
+        (starts '(0 10 nil nil nil 30 40 nil)))
+    (setf (tuatara.command::drawn-rows-before drawn)
+          (map 'vector (lambda (start)
+                         (let ((row (tuatara.command::make-drawn-row)))
+                           (setf (tuatara.command::drawn-row-start row) start)
+                           row))
+               starts)
+          (tuatara.command::drawn-rows-before-count drawn) (length starts))
+    (loop for start in starts
+          for i from 0
+          when start
+            do (is eq (svref (tuatara.command::drawn-rows-before drawn) i)
+                   (tuatara.command::drawn-row-starting drawn start)))
+    (false (tuatara.command::drawn-row-starting drawn 20))
+    (false (tuatara.command::drawn-row-starting drawn 50))))
+
+(define-test (drawn-once side-by-side-rows-put-together-once)
+  ;; screen rows shared by windows side by side are put together again only when a piece of them changed
+  (let ((f (tuatara.frontend.fake:make-fake-frontend :width 60 :height 12))
+        (b (let ((old (tuatara.buffer:find-buffer "*side-by-side*"))) (when old (tuatara.buffer:kill-buffer old))
+             (tuatara.buffer:make-buffer "*side-by-side*"
+                                         :text (format nil "~{l~a~%~}" (loop for i below 50 collect i)))))
+        (calls nil))
+    (tuatara.frontend.fake:fake-queue-keys f "C-x 3")
+    (tuatara.frontend.fake:fake-queue-event
+     f (lambda ()
+         (let ((editor tuatara.command:*editor*) (counted 0))
+           (tuatara.command::redisplay editor)
+           (sb-int:encapsulate 'tuatara.command::fit-to-columns 'counted
+                               (lambda (function &rest arguments) (incf counted) (apply function arguments)))
+           (unwind-protect (tuatara.command::redisplay editor)
+             (sb-int:unencapsulate 'tuatara.command::fit-to-columns 'counted))
+           (setf calls counted))))
+    (tuatara.frontend.fake:fake-queue-keys f "C-g")
+    (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults :buffer b)
+    (is eql 0 calls "~a pieces fitted again in a frame that changed nothing" calls)
+    (tuatara.buffer:kill-buffer b)))

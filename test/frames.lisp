@@ -35,7 +35,7 @@ called in its turn. Returns the editor, its frames and their frontends."
                                     do (setf (aref frames i) (tuatara.command::add-frame editor f)))
                               (loop for (index keys) in typing
                                     do (if (functionp keys)
-                                           (tuatara.frontend.fake:fake-queue-action first keys)
+                                           (tuatara.frontend.fake:fake-queue-event first keys)
                                            (tuatara.frontend.fake:fake-queue-keys first keys
                                                                                   :frame (aref frames index)))))))))
       (values editor (coerce frames 'list) frontends))))
@@ -359,9 +359,9 @@ first frontend."
     (setf tuatara.defaults::*command-history* '() tuatara.defaults::*pattern-history* '())
     (dolist (item typing)
       (cond ((stringp item) (tuatara.frontend.fake:fake-queue-keys first item))
-            ((functionp item) (tuatara.frontend.fake:fake-queue-action first item))
+            ((functionp item) (tuatara.frontend.fake:fake-queue-event first item))
             (t (destructuring-bind (index keys) item
-                 (tuatara.frontend.fake:fake-queue-action
+                 (tuatara.frontend.fake:fake-queue-event
                   first (lambda ()
                           (let ((frame (nth index (tuatara.command:editor-frames tuatara.command:*editor*))))
                             (dolist (spec (reverse (tuatara.frontend:parse-key-sequence keys)))
@@ -697,7 +697,7 @@ second frame waiting its turn on it."
           (f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 8)))
       (tuatara.frontend.fake:fake-queue-keys f "C-g")
       (let ((editor (tuatara.command:run-editor f :files paths :setup #'tuatara.defaults:install-defaults
-                                                  :start (tuatara.terminal::start-function :frames 3))))
+                                                  :start (tuatara.program::start-function :frames 3))))
         (is equal '("a.txt" "b.txt" "a.txt") (mapcar #'frame-shows (tuatara.command:editor-frames editor)))
         (is eq (first (tuatara.command:editor-frames editor)) (tuatara.command:editor-frame editor))
         (true (tuatara.frontend.fake:fake-frame-showing f "] F1 a.txt"))
@@ -893,12 +893,12 @@ second frame waiting its turn on it."
   (with-test-directory (dir)
     (let ((paths (loop for name in '("a.txt" "b.txt" "c.txt" "d.txt")
                        collect (namestring (put-file (merge-pathnames name dir) name)))))
-      (let ((editor (run-window-keys '() :files paths :start (tuatara.terminal::start-function :frames 3))))
+      (let ((editor (run-window-keys '() :files paths :start (tuatara.program::start-function :frames 3))))
         (is equal '("a.txt" "b.txt" "c.txt") (mapcar #'frame-shows (tuatara.command:editor-frames editor)))
         (is eq (first (tuatara.command:editor-frames editor)) (tuatara.command:editor-frame editor))
         (true (tuatara.buffer:find-buffer "d.txt")))
       (let ((editor (run-window-keys '() :files (list (first paths))
-                                         :start (tuatara.terminal::start-function :frames 3))))
+                                         :start (tuatara.program::start-function :frames 3))))
         (is equal '("a.txt" "a.txt" "a.txt") (mapcar #'frame-shows (tuatara.command:editor-frames editor)))))))
 
 ;;; A question open in one frame while the others work
@@ -1230,3 +1230,16 @@ second frame waiting its turn on it."
                      :count 2)
       (sb-int:unencapsulate 'tuatara.command::paint-other-frame 'noting-alarm))
     (true (search '(t nil t nil) (reverse lit)) "painted ~s" (reverse lit))))
+
+(define-test (frames editor-accessors-say-the-frames-words)
+  ;; what an editor's accessor of its current frame says is what the frame's own accessor says,
+  ;; written once
+  (loop for (editor-name frame-name) in '((tuatara.command:editor-window tuatara.command::frame-window)
+                                          (tuatara.command:editor-minibuffer-completer
+                                           tuatara.command::frame-minibuffer-completer)
+                                          (tuatara.command:editor-frontend tuatara.command::frame-frontend))
+        do (let ((own (documentation frame-name 'function)))
+             (true (plusp (length own)))
+             (is eql 0 (search own (documentation editor-name 'function)) "~(~a~)" editor-name)))
+  (is string= (documentation 'tuatara.command:editor-message 'function)
+      (documentation '(setf tuatara.command:editor-message) 'function)))

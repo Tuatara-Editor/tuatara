@@ -2,10 +2,11 @@
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; A timestamp <2026-10-05 Mon 09:00-10:00 +1w -3d> is read into its date,
-;;;; its times, its repeater (+1w, ++1w, .+1w: again a week on, a week on from
-;;;; the last that is still to come, a week from today) and its warning or
-;;;; delay (-3d, --3d), and written back in Org's order. Moving one by months
-;;;; or years rolls over as Emacs's dates do: 31 January a month on is 3 March.
+;;;; its times, its repeater (+1w and ++1w a week on, as many weeks as it takes
+;;;; to reach a time to come; .+1w a week from the day it is done) and its
+;;;; warning or delay (-3d, --3d), and written back in Org's order. Moving one
+;;;; by months or years rolls over as Emacs's dates do: 31 January a month on
+;;;; is 3 March.
 
 (in-package #:tuatara.defaults)
 
@@ -206,7 +207,9 @@ from START below END."
   "TEXT with each active timestamp in it that has a repeater moved to its next
 time (ORG-TS-REPEAT), as when their task is done at the universal time NOW,
 on past the times CANCELLED (ORG-OCCURRENCE-NOTES) cancels; and how many
-were moved, as a second value. A repeater of 0 (+0d) repeats nothing."
+were moved, as a second value. A repeater of 0 (+0d) repeats nothing. One whose
+next time is past the year 9999, which no timestamp writes, is left as it is,
+and that is said."
   (let ((count 0))
     (values (cl-ppcre:regex-replace-all
              *org-active-timestamp-scanner* text
@@ -215,12 +218,14 @@ were moved, as a second value. A repeater of 0 (+0d) repeats nothing."
                (let ((ts (org-read-ts match)))
                  (if (org-repeating-ts-p ts)
                      (progn
-                       (incf count)
                        (org-ts-repeat ts now)
                        (org-step-past ts #'org-ts-next
                                       (lambda (ts)
                                         (org-cancelled-p cancelled (org-ts-day-number ts) (org-ts-time-of-day ts))))
-                       (org-ts-text ts))
+                       (if (> (day-date (org-ts-day-number ts)) 9999)
+                           (progn (message "~a would repeat past the year 9999: left as it is" match)
+                                  match)
+                           (progn (incf count) (org-ts-text ts))))
                      match)))
              :simple-calls t)
             count)))
@@ -257,6 +262,17 @@ it (930 for 09:30), as two values; NIL and NIL when TIME is NIL."
 (defun org-ts-time-of-day (ts)
   "The time of day of TS, 930 for 09:30, or NIL when it has none."
   (org-time-number (org-ts-hour ts) (org-ts-minute ts)))
+
+(defun org-time-overnight-p (time end)
+  "True when a time range from TIME to END, as ORG-TIME-NUMBER makes them
+\(2200 and 600 for 22:00-06:00), ends before it starts, and so on the next day;
+false when either is NIL."
+  (and time end (< end time)))
+
+(defun org-ts-overnight-p (ts)
+  "True when the time range of TS ends before it starts, 22:00-06:00, and so
+ends on the next day (ORG-TIME-OVERNIGHT-P)."
+  (org-time-overnight-p (org-ts-time-of-day ts) (org-time-number (org-ts-end-hour ts) (org-ts-end-minute ts))))
 
 (defun org-occurrence-stamp (occurrence)
   "OCCURRENCE, (DAY . TIME), as a note writes it: [2026-10-30 Fri 08:00], or
@@ -664,6 +680,12 @@ does within *ORG-RULE-REACH* days or its range of days (ORG-RULE-SPAN)."
 (defun org-rule-time-of-day (rule)
   "The time of day RULE gives, 930 for 09:30, or NIL when it gives none."
   (org-time-number (org-rule-hour rule) (org-rule-minute rule)))
+
+(defun org-rule-overnight-p (rule)
+  "True when the time range written after RULE ends before it starts, and so
+on the next day (ORG-TIME-OVERNIGHT-P)."
+  (org-time-overnight-p (org-rule-time-of-day rule)
+                        (org-time-number (org-rule-end-hour rule) (org-rule-end-minute rule))))
 
 (defun org-rule-next-open (rule day cancelled &optional (next (lambda (day) (org-rule-next rule day))))
   "The first of RULE's days at or after the day number DAY that CANCELLED

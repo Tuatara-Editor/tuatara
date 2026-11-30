@@ -146,7 +146,8 @@ headings, is called a subtree.
 
 Folding hides text without changing it. Press ~TAB~ on a heading and
 everything under it is hidden. Three dots after the heading say there is
-more. Press ~TAB~ again and you see the headings directly under it, each
+more. Where lines are cut off at the window's edge and the heading is too long
+to show whole, the dots stand in its last columns in place of its text. Press ~TAB~ again and you see the headings directly under it, each
 still folded. A third press shows all of it, and a fourth folds it again.
 The echo area names each step. Figure 14.1 shows the three.
 
@@ -448,11 +449,12 @@ without it, so the agenda's log mode does not list it.
 *** Tasks with parts
 
 A task can have smaller tasks under it, or a list of checkboxes. Put =[/]=
-at the end of its heading and it counts them. When the last one is done, the
-task becomes =DONE= by itself, and it becomes =TODO= again if you reopen one.
-While a part is still open, ~RET~ passes over the closed keywords, so a task
-is not marked done by accident with work left under it. ~C-c C-t~ still lets
-you close it if you mean to.
+at the end of its heading and it counts them; =[%]= counts them as a share,
+rounded down as Org rounds it, so that =[100%]= shows only once every one is
+done. When the last one is done, the task becomes =DONE= by itself, and it
+becomes =TODO= again if you reopen one. While a part is still open, ~RET~
+passes over the closed keywords, so a task is not marked done by accident
+with work left under it. ~C-c C-t~ still lets you close it if you mean to.
 
 The task follows its parts by =*org-todo-follows-checkboxes*=, =t= as
 standard. It applies to a =TODO= heading with a count, =[2/3]= or =[66%]=, and
@@ -588,6 +590,10 @@ A date in an Org file is written in angle brackets, as =<2026-12-24 Thu>=,
 or with a time, as =<2026-12-24 Thu 14:00>=. You never have to type one out.
 The commands of this section ask for a date and write it for you, weekday
 and all.
+
+A time can be a range, =<2026-12-24 Thu 14:00-15:30>=. A range that ends
+before it starts, =<2026-12-01 Tue 22:00-06:00>=, ends the next day, and the
+agenda keeps the line as an event still to come until 06:00 then.
 
 There are three ways to put a date on something, and they mean different
 things.
@@ -770,6 +776,11 @@ no other notification:
   the =PATH=. A missing player or file is said once in a session. ~M-x
   check-health~ says how the sound plays when one is set.
 
+In debug mode the debug log has a line each time the alarms go, saying which
+went, and for a sound the player started and its file, or why none was; a
+player that ends with an error adds a line with its status. An alarm that
+was silent can so be told from one never started.
+
 #+begin_example
 (setf *org-notify-alarms*
       (list :flash :bell "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"))
@@ -899,8 +910,9 @@ closed and the time you clocked already listed.
 
 =*org-agenda-refresh-minutes*= is =10=, the ten minutes of the paragraph
 above. =(setf *org-agenda-refresh-minutes* 1)= keeps the clock line of the
-time grid close to true; =nil= draws the agenda again only after midnight and
-when a file changes.
+time grid close to true; =nil= draws the agenda again only after midnight,
+when a file changes and when a line turns faint or the line of the time now
+moves past one.
 
 =*org-agenda-time-grid*= holds the lines drawn at the hours of the day. It is
 a list of four things: when to draw them, the times, the text that follows
@@ -965,8 +977,12 @@ day, and ~a~ in the calendar shows the agenda of the week of the day the
 cursor is on. ~q~ closes the agenda.
 
 The agenda keeps itself current. It is drawn again when one of its files
-changes, every ten minutes and just after midnight. ~r~ draws it again at
-once.
+changes, every ten minutes and just after midnight. It is drawn again too in
+the minute a line of it changes: a reminder at its time, an event once its
+end, or its start when it has none, has passed, both turning faint; and,
+with the time grid shown today, the line of the time now moving past another
+line. A reminder at 22:55 turns faint at 22:55, an event ending at 23:20 at
+23:21. ~r~ draws it again at once.
 
 *** Changing tasks from the agenda
 
@@ -1037,8 +1053,8 @@ entry in the setting is a pattern to copy.
 A reminder is a heading tagged =reminder= with one date: a timestamp in its
 text, or =SCHEDULED:=. It has a time and no duration, so a range of times
 (=14:00-15:00=) or of days is shown at its start only. The agenda says
-=Reminder:= in the column of kinds, and once the time has passed the line
-turns faint, as an event's does; a reminder with a date and no time is over
+=Reminder:= in the column of kinds, and at its time, as it is told, the line
+turns faint as a past event's does; a reminder with a date and no time is over
 at the end of its day. A scheduled reminder is not carried forward to later
 days as an undone task is: it stays on its day, faint.
 
@@ -1183,8 +1199,10 @@ which files are offered and how deep their headings go. It is a list of
 pairs, where to look and how many levels. Where is =:agenda-files=, the files
 of =*org-agenda-files*=, =:this-file=, the file of the entry, or the name of
 a file. The standard is =((:agenda-files . 3) (:this-file . 3))=, headings
-down to =***= in both. To offer another file, and only the top two levels of
-the agenda files:
+down to =***= in both. Another file is read as the agenda reads its files,
+never opened for it; a large one that changed is read in the background, and
+its headings are offered once it is read. To offer another file, and only the
+top two levels of the agenda files:
 
 #+begin_example
 (setf *org-refile-targets* '((:agenda-files . 2) ("~/notes/archive.org" . 3)))
@@ -1318,6 +1336,14 @@ above it.
 | =vsum=, =vmean=            | The sum and the mean of a range              |
 | =vmax=, =vmin=, =vcount=   | The largest, the smallest, and how many      |
 | =;%.2f= after the formula  | Write the answer with two decimals           |
+| =;%05d=, =;%+d=            | Zeros before it to five places; a sign always |
+
+Moving, putting in or deleting a row or a column changes the formulas with
+it, as Org does: after a column is put in before the second, =$2= reads
+=$3=. A formula filling a column or row that is deleted goes with it, and a
+reference to it reads =$INVALID= or =@INVALID=, which gives an error when it
+is worked out rather than a sum of the wrong fields. A relative reference
+(=@-1=) and one to the last row or column (=$>=) stay as they are.
 
 The numbers do not change by themselves when you change a field. Press
 ~C-c *~ anywhere in the table to work the formulas out again, or ~C-c C-c~
@@ -1406,9 +1432,14 @@ and writes the link as each of them does:
 | LaTeX    | =\href{plan.pdf}{the plan}=        | =\url{plan.pdf}=       |
 
 In Markdown and LaTeX a link to a file is the file's path alone, from the
-file's own directory when it is there or below it, else the whole path.
+file's own directory when it is there or below it, else the whole path. A
+Markdown link to a name with spaces may be written =<My Notes.md>= or
+=My%20Notes.md=; either opens =My Notes.md=. A link whose name holds a
+control character, as =%00= writes one, leads nowhere.
 Square brackets in the words of a Markdown link are written =\[= and =\]=,
-and a LaTeX link whose braces do not pair is refused.
+and a LaTeX link whose braces do not pair is refused. In LaTeX the words
+offered, a note's title say, are written so that =%=, =#=, =&=, =_= and =^=
+print as themselves; words you type with one of them bare are refused.
 
 =*org-link-descriptive*= is the setting for what is shown. At =t=, the
 standard, =[[target][words]]= shows as the words and =[[target]]= as its
@@ -1426,7 +1457,10 @@ in. To have links as written whenever a file opens, put
 
 To follow a link, press ~RET~ on it in NORMAL state, or ~C-c C-o~ in either
 state. A link to a web page or a mail address opens in your desktop's
-program, and Tuatara asks before it does that. If you would rather ~RET~ did
+program, and Tuatara asks before it does that. A link to a file on another
+machine, =/ssh:pinetree:/notes/plan.org=, is asked about too, since following
+it connects to that machine. It is not asked when the machine is one of your
+trusted servers or a file of it is open already. If you would rather ~RET~ did
 not follow links, set =*org-return-follows-link*= to =nil=. It is =t= as
 standard. At =nil=, ~RET~ on a link does what it does anywhere else, breaking
 the line, or going to the next row in a table, and ~C-c C-o~ is the way to
@@ -1436,7 +1470,13 @@ A link to a file can name a place in it after two colons. In an Org note that
 is a heading, a custom ID or a target. In any other file it is text, and the
 link leads to the first place that text is written, exactly as written. ~M-x
 org-store-link~ on a line of a text file keeps a link of that kind to the
-line. When the text is no longer there, Tuatara says so.
+line, its first 200 characters at most. When the text is no longer there,
+Tuatara says so.
+
+In one of your notes, ~M-x org-store-link~ keeps a =denote:= link, which finds
+the note among your notes wherever it moves. A note open from another machine
+gets a =file:/ssh:host:/path= link to it there instead, as a =denote:= link
+would look for it among the notes on this machine.
 
 Two more commands write a link that stands for a set of notes, the files
 with formatted names of chapter 9 whose names match a pattern. Following
@@ -1758,7 +1798,10 @@ formatted names: links to those that match a pattern, links to the notes
 that link to this one, or the text of the matching files themselves. ~C-c
 C-c~ on a block's first line, or ~C-c C-x C-u~ anywhere in it, writes it
 again from how things stand now. ~M-x org-update-all-dblocks~ does that for
-every such block in the buffer.
+every such block in the buffer. A block reads the notes you have open as
+they are now, edited or not; any other file you have open and changed, such as
+a data file, is read from disk, as last saved. A large one is then not copied
+while you wait.
 
 The tag has three parts, each of which can be left out. =TOC_3= says how
 deep. Without a number in the tag, a number after =toc:= on the note's
@@ -1896,6 +1939,11 @@ org-export-latex-pdf-enhanced-externally~ opens it in your desktop's PDF reader.
 
 The export takes the note as the buffer has it, saved or not. To export only
 part of a note, select the lines first.
+
+A link to a heading, an id or a target the note does not have, such as
+=[[*Missing one]]=, is written as its words (=Missing one=), and the echo area
+names it after the file is written: =[[*Missing one]] leads to nothing in the
+document=. The web page and the Word document do the same.
 
 If LaTeX fails, the echo area names the line of your note where it went
 wrong, and a buffer called =*LaTeX errors*= lists each error. ~RET~ on one
@@ -2076,7 +2124,9 @@ The simplest start is ~M-x export-template-copy-latex~. It copies one of the
 built-in templates to your directory and opens it for you to change. If someone
 gives you a Word or LaTeX document and asks for reports that look like it,
 ~M-x export-template-from-docx~ and ~M-x export-template-from-latex~ make a
-template from that document.
+template from that document. A document from outside or in an evidence
+directory is not read: Tuatara reads it with its own readers, outside the
+sandbox, so it says why and makes nothing.
 
 A note template is the other half: the lines a new note of some kind starts
 with, such as the =#+template:= line and the headings every report has.
@@ -2141,7 +2191,9 @@ templates call it =\hide{...}=, add it:
 
 A box is of little use if the same name stands in plain text two pages
 later. ~M-x export-check-redactions~ looks for every hidden text that also
-appears unhidden and lists the places. It looks in the background, so you can
+appears unhidden and lists the places. It finds a name split over two lines,
+tied with =~= or written with a no-break space, and each long word of a hidden
+name alone: hiding "Dr Otago" finds "Otago" written elsewhere. It looks in the background, so you can
 go on writing; the list comes when it is done. The export runs the same check in
 the background before it writes anything, and when it finds such a place
 it lists them and asks whether to go on. Only the enhanced export hides

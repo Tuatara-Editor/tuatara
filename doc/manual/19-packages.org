@@ -218,7 +218,7 @@ init file, when you do not want to restart Tuatara.
    ~M-x package-update~ and try again.
 5. The echo row says the package is compiled and loaded. The line in the list
    now says =loaded=.
-6. Run ~M-x load-theme~. The list now includes fourteen more themes. Choose
+6. Run ~M-x load-theme~. The list now includes fifteen more themes. Choose
    =nord= and press ~RET~. The colours change at once.
 #+end_try
 
@@ -481,11 +481,11 @@ with nothing from outside, so a package carried over as a directory loads on a
 machine that has no connection.
 
 On a machine with internet, take the package's repository and check who signed
-the version you want:
+its last commit, the version you take:
 
 #+begin_example
 git clone https://github.com/Tuatara-Editor/tuatara-palimpsest
-git -C tuatara-palimpsest verify-tag "$(git -C tuatara-palimpsest describe --tags --abbrev=0)"
+git -C tuatara-palimpsest verify-commit HEAD
 #+end_example
 
 Copy the directory to the other machine, on a USB stick or however you move

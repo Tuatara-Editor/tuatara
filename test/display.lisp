@@ -69,6 +69,37 @@
     (is = 2 (tuatara.display:row-columns (aref rows 0)))
     (is = 3 (length (tuatara.display:row-string (aref rows 0))))))
 
+(define-test (display line-separators-shown-as-their-code)
+  ;; the line and paragraph separators end a line where they are drawn: shown as their code everywhere, made ?
+  ;; where drawn as they are, so that no text moves onto another row
+  (dolist (code '(#x2028 #x2029))
+    (let ((shown (format nil "<~x>" code)) (text (format nil "a~cb" (code-char code))))
+      (is string= (format nil "a~ab" shown) (tuatara.display:escape-controls text))
+      (is string= "a?b" (tuatara.display:displayable text))
+      (is string= shown (tuatara.display:char-display (code-char code) 0 8))
+      (is = 6 (tuatara.display:code-columns code))
+      (is = 6 (tuatara.display:advance-column code 0 0 8 nil))
+      ;; the panel under the prompt draws it as the sign DISPLAYABLE makes, in one column
+      (is = 1 (tuatara.command::panel-char-columns (code-char code)))
+      (let ((rows (tuatara.display:layout (tuatara.text:string->rope text) 0 20 5)))
+        (is = 8 (tuatara.display:row-columns (aref rows 0)))))))
+
+(define-test (display names-hide-no-blank)
+  ;; a name from elsewhere shows each character that draws nothing as its code: the soft hyphen, the fillers,
+  ;; the empty braille pattern and the tags, which could hold a whole text unseen; the tags of a flag stay
+  (dolist (code '(#xAD #x115F #x1160 #x180E #x2800 #x3164 #xFFA0 #xE0041 #xE007F))
+    (is string= (format nil "a<~4,'0x>b" code) (tuatara.display:escape-controls (format nil "a~cb" (code-char code)))))
+  (dolist (code '(#x2800 #x3164 #xFFA0))
+    (true (tuatara.display:invisible-code-p code)))
+  (flet ((flag (&rest tags) (map 'string #'code-char (list* #x1F3F4 (append tags (list #xE007F))))))
+    (let ((england (flag #xE0067 #xE0062 #xE0065 #xE006E #xE0067)))
+      (is eq england (tuatara.display:escape-controls england)))
+    ;; tags after a flag's base that are no flag's are written out
+    (is string= (format nil "~c<E0048><E0049><E007F>" (code-char #x1F3F4))
+        (tuatara.display:escape-controls (flag #xE0048 #xE0049)))
+    (is string= (format nil "~c<E0061><E0062><E0063><E0064><E0065><E0066><E0067><E007F>" (code-char #x1F3F4))
+        (tuatara.display:escape-controls (flag #xE0061 #xE0062 #xE0063 #xE0064 #xE0065 #xE0066 #xE0067)))))
+
 (define-test (display displayable-stand-ins)
   ;; controls, C1 controls among them, and the characters that turn text's direction
   ;; are drawn as ?, a picture's cell character as U+FFFD; the length kept
@@ -594,6 +625,88 @@
         (loop for (from . to) in asked
               do (false (and (< from fold-end) (> to fold-start))))
         (true (find after hidden :key #'first))))))
+
+(define-test (display fold-past-a-cut-off-line-keeps-its-row)
+  ;; lines not wrapped: a fold beginning in the part of a line cut off at the right edge takes the row on
+  ;; past it, as in a window wide enough to show the whole line, and no row begins inside it
+  (let* ((text (format nil "* a long heading that does not fit~%body one~%body two~%* next~%"))
+         (rope (tuatara.text:string->rope text))
+         (fold (cons (position #\Newline text) (position #\Newline text :start (1+ (search "body two" text))))))
+    (flet ((starts (width)
+             (let ((rows (tuatara.display::layout rope 0 width 6 :hidden (list fold))))
+               (true (notany (lambda (row) (let ((start (tuatara.display::row-start row)))
+                                             (and (<= (car fold) start) (< start (cdr fold)))))
+                             rows)
+                     "no row inside the fold ~a wide" width)
+               (map 'list #'tuatara.display::row-start rows))))
+      (is equal (starts 60) (starts 10)))))
+
+(define-test (display fold-past-the-edge-ends-its-row-in-the-ellipsis)
+  ;; lines not wrapped: a row whose part cut off at the right edge holds the start of a fold ends in the
+  ;; fold's ellipsis in its last columns, each of its columns standing for the character it covers
+  (flet ((row (text width &key (hscroll 0) (fold-after 0))
+           (let* ((rope (tuatara.text:string->rope text))
+                  (start (position #\Newline text :start fold-after))
+                  (fold (cons start (position #\Newline text :start (1+ start)))))
+             (aref (tuatara.display::layout rope 0 width 4 :hidden (list fold) :hscroll hscroll) 0))))
+    (let ((cut (row (format nil "* a long heading~%body~%next~%") 10)))
+      (is string= "* a lon..." (tuatara.display::row-string cut))
+      (is = 10 (tuatara.display::row-columns cut))
+      (true (every (lambda (face) (eq face :fold-ellipsis)) (subseq (tuatara.display::row-faces cut) 7)))
+      (is equal '(7 8 9) (coerce (subseq (tuatara.display::row-bytes cut) 7) 'list))
+      (true (tuatara.display::row-truncated-p cut))
+      (is = 10 (tuatara.display::row-shown-end cut))
+      (is = 3 (tuatara.display::row-column-of cut 3))
+      (is = 8 (tuatara.display::row-column-of cut 8)))
+    ;; a wide character the ellipsis would cut in two is blanked; a tab likewise
+    (is string= "* 日本 ..." (tuatara.display::row-string (row (format nil "* 日本語の見出し~%body~%next~%") 10)))
+    (dolist (width '(11 10))
+      ;; the second tab cut off at 11 columns, the first at 10
+      (is string= (format nil "*~a..." (make-string (- width 4) :initial-element #\Space))
+          (tuatara.display::row-string (row (format nil "*~c~cx~%b~%n~%" #\Tab #\Tab) width))))
+    ;; a window narrower than the ellipsis shows what of it fits
+    (is string= ".." (tuatara.display::row-string (row (format nil "* a long heading~%body~%next~%") 2)))
+    ;; scrolled sideways
+    (is string= "long he..." (tuatara.display::row-string (row (format nil "* a long heading~%body~%next~%") 10
+                                                                 :hscroll 4)))
+    ;; a fold beginning just at the edge, or with less room than its ellipsis takes
+    (dolist (heading '("* abcdefgh" "* abcdefg" "* abcdef"))
+      (let ((edge (row (format nil "~a~%body~%next~%" heading) 10)))
+        (is string= (concatenate 'string (subseq heading 0 7) "...") (tuatara.display::row-string edge) "~a" heading)
+        (is = 10 (tuatara.display::row-columns edge))))
+    ;; a fold beginning in the part shown keeps its ellipsis where it begins
+    (is string= "* a..." (tuatara.display::row-string (row (format nil "* a~%x~%b~%") 10)))))
+
+(define-test (display fold-ellipsis-wrapped-never-past-the-edge)
+  ;; lines wrapped: a fold's ellipsis too wide for what is left of its row goes on the next row, cut to a
+  ;; row narrower than it; no row is wider than the window
+  (flet ((rows (heading width)
+           (let* ((text (format nil "~a~%body~%next~%" heading))
+                  (start (position #\Newline text))
+                  (fold (cons start (position #\Newline text :start (1+ start))))
+                  (rows (tuatara.display::layout (tuatara.text:string->rope text) 0 width 12 :wrap t
+                                                 :hidden (list fold))))
+             (true (every (lambda (row) (<= (tuatara.display::row-columns row) width)) rows)
+                   "~a ~a wide" heading width)
+             (map 'list #'tuatara.display::row-string rows))))
+    (is equal '("* abcdefgh" "..." "next" "") (rows "* abcdefgh" 10))
+    (is equal '("* abcdef" "..." "next" "") (rows "* abcdef" 10))
+    (is equal '("* abc..." "next" "") (rows "* abc" 10))
+    (is equal '("* " "ab" ".." "ne" "xt" "") (rows "* ab" 2))))
+
+(define-test (display point-kept-clear-of-the-ellipsis-at-the-edge)
+  ;; lines not wrapped: point before a fold beginning past the edge is scrolled to sideways before the
+  ;; ellipsis at the edge would cover it
+  (with-test-buffer (b "*fold*" :text (format nil "* a long heading that goes on~%body~%next~%"))
+    (let ((w (tuatara.display:make-window b :width 20 :height 5))
+          (newline (position #\Newline (format nil "* a long heading that goes on~%"))))
+      (tuatara.display:fold-region b newline (+ newline 5))
+      (setf (tuatara.buffer:buffer-point b) 18)
+      (tuatara.display:window-ensure-point-visible w)
+      (true (plusp (window-hscroll-of w)))
+      (multiple-value-bind (row column) (tuatara.display:window-point-position w)
+        (is = 0 row)
+        (is char= #\h (char (tuatara.display::row-string (aref (tuatara.display:window-rows w) 0)) column))))))
 
 (define-test (display folds-taken-as-far-as-the-window-reaches)
   ;; what a window's layout is given of a buffer's folds costs the same however many folds lie
@@ -1190,7 +1303,9 @@ for each, its layout and colours left out."
 
 (define-test (display rows-fitted-in-one-pass)
   ;; a piece of a screen row is cut or padded to its columns as before, looking at each
-  ;; character once: a row of plain text in less time than counting its columns takes
+  ;; character once: a long row of plain text in less than one and a half times what counting
+  ;; its columns takes, where a second look at each would take twice that; each time some
+  ;; milliseconds, so that the clock's grain and a moment's load are lost in it
   (dolist (string (list ""
                         "plain"
                         "wide 中文 text"
@@ -1202,27 +1317,33 @@ for each, its layout and colours left out."
         (is equal (list (tuatara.display:pad-columns (subseq string 0 kept) columns) kept)
             (multiple-value-list (tuatara.command::fit-to-columns string columns))
             "~s in ~d" string columns))))
-  (let ((row (make-string 120 :initial-element #\k)))
+  (let ((row (make-string 4000 :initial-element #\k)))
     (flet ((fastest (function)
-             (loop repeat 5
+             (loop repeat 7
                    minimize (let ((start (tuatara.bench::monotonic-seconds)))
                               (dotimes (i 2000) (funcall function))
                               (- (tuatara.bench::monotonic-seconds) start)))))
-      (let ((fit (fastest (lambda () (tuatara.command::fit-to-columns row 130))))
+      (let ((fit (fastest (lambda () (tuatara.command::fit-to-columns row 4010))))
             (count (fastest (lambda () (tuatara.display:string-columns row)))))
-        (true (< fit count) "fitting took ~,1f µs, counting ~,1f µs" (* 500 fit) (* 500 count))))))
+        (true (< fit (* 3/2 count)) "fitting took ~,1f µs, counting ~,1f µs" (* 500 fit) (* 500 count))))))
 
 (define-test (display rows-shown-as-before-not-made-again)
   ;; typing on one line: the screen rows that show what they showed are not
-  ;; made again, so a taller window makes no more garbage for each key
+  ;; made again, so a taller window makes no more garbage for each key; the
+  ;; middle of three runs, as what other threads make meanwhile is counted
+  ;; too, in what is measured or in what is taken from it
   (let ((text (with-output-to-string (s)
                 (dotimes (i 300) (format s "Line ~d of a plain text, long enough to fill a row of the window.~%" i))))
         (made-elsewhere '(tuatara.command::lay-out-window tuatara.command::window-highlights-for
                           tuatara.display:apply-highlights)))
-    (let ((low (typing-garbage-per-key text "txt" 20 '(tuatara.command::window-pieces) :less made-elsewhere))
-          (high (typing-garbage-per-key text "txt" 60 '(tuatara.command::window-pieces) :less made-elsewhere)))
-      (true (< (/ (- high low) 40) 64) "~,1f octets a key at 20 rows, ~,1f at 60: ~,1f more for each row"
-            low high (/ (- high low) 40)))))
+    (flet ((garbage (height)
+             (second (sort (loop repeat 3
+                                 collect (typing-garbage-per-key text "txt" height '(tuatara.command::window-pieces)
+                                                                 :less made-elsewhere))
+                           #'<))))
+      (let ((low (garbage 20)) (high (garbage 60)))
+        (true (< (/ (- high low) 40) 64) "~,1f octets a key at 20 rows, ~,1f at 60: ~,1f more for each row"
+              low high (/ (- high low) 40))))))
 
 (defparameter *garbage-budget-per-key* (* 64 1024)
   "The octets a key that inserts or deletes a character, or moves point a line, may make in all: the

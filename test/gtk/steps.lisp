@@ -10,7 +10,7 @@
 
 (load (merge-pathnames "../../tools/quicklisp.lisp" *load-truename*))
 (push (merge-pathnames "../../" (make-pathname :name nil :type nil :defaults *load-truename*)) asdf:*central-registry*)
-(ql:quickload :tuatara/terminal :silent t)
+(ql:quickload :tuatara/program :silent t)
 (import 'tuatara.runtime:wait-until)
 
 (defvar *seen* '()

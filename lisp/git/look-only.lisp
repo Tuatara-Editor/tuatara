@@ -47,11 +47,11 @@
 
 (defparameter *git-reading-options*
   `(("status" :options ("--porcelain" "--porcelain=v1" "--porcelain=v2" "--branch" "-b" "-s" "--short" "--long"
-                        "-z" "-u" "--untracked-files=" "--ignored" "--ignored=" "--no-renames" "--ignore-submodules="
+                        "-z" "-u" "--untracked-files=" "--ignored" "--ignored=" "--no-renames" "--ignore-submodules=all"
                         "-v" "--verbose" "--show-stash" "--ahead-behind" "--no-ahead-behind" "--find-renames"))
-    ("diff" :options ("--cached" "--staged" "--no-index" "--ignore-submodules=" ,@*git-diff-options*))
-    ("diff-files" :options ("-r" "-c" "-q" "--ignore-submodules=" ,@*git-diff-options*))
-    ("diff-index" :options ("-r" "--cached" "-m" "--ignore-submodules=" ,@*git-diff-options*))
+    ("diff" :options ("--cached" "--staged" "--no-index" "--ignore-submodules=all" ,@*git-diff-options*))
+    ("diff-files" :options ("-r" "-c" "-q" "--ignore-submodules=all" ,@*git-diff-options*))
+    ("diff-index" :options ("-r" "--cached" "-m" "--ignore-submodules=all" ,@*git-diff-options*))
     ("diff-tree" :options ("-r" "-t" "--root" "-c" "--no-commit-id" "--always" ,@*git-diff-options*))
     ("log" :options ,*git-log-options* :values ("-n" "--max-count" "--author" "--grep"))
     ("whatchanged" :options ,*git-log-options* :values ("-n"))
@@ -74,12 +74,9 @@
     ("cat-file" :options ("-e" "-p" "-t" "-s" "--batch" "--batch-check" "--batch=" "--batch-check=" "-z" "-Z"
                           "--buffer" "--follow-symlinks" "--batch-all-objects" "--unordered"))
     ("rev-parse" :options ("--verify" "-q" "--quiet" "--absolute-git-dir" "--git-dir" "--git-common-dir"
-                           "--show-toplevel"
-                           "--show-prefix"
-                           "--show-cdup"
-                           "--is-inside-work-tree"
-                           "--is-bare-repository"
-                           "--is-inside-git-dir" "--abbrev-ref" "--abbrev-ref=" "--short" "--short=" "--symbolic"
+                           "--show-toplevel" "--show-prefix" "--show-cdup" "--is-inside-work-tree"
+                           "--is-bare-repository" "--is-inside-git-dir" "--abbrev-ref" "--abbrev-ref=" "--short"
+                           "--short=" "--symbolic"
                            "--symbolic-full-name" "--path-format=" "--show-object-format" "--show-object-format="
                            "--end-of-options" "--sq" "--all" "--branches" "--tags" "--remotes" "--not" "--revs-only"
                            "--no-revs" "--flags" "--no-flags")
@@ -108,7 +105,6 @@
     ("hash-object" :options ("--no-filters" "--literally") :values ("-t"))
     ("stash list" :options ,*git-log-options*)
     ("stash show" :options ("--include-untracked" "-u" "--only-untracked" ,@*git-diff-options*))
-    ("worktree list" :options ("--porcelain" "-v" "--verbose" "-z") :plain nil)
     ("notes list" :options ())
     ("notes show" :options ())
     ("reflog" :options ,*git-log-options* :plain nil)
@@ -146,10 +142,18 @@ sets something or points git elsewhere.")
 (defparameter *git-commands-of-several-parts* '("stash" "worktree" "notes" "reflog" "remote" "config")
   "The git commands whose first word after them says what they do (stash list).")
 
-(defparameter *git-format-words-refused* '("%G" "%(signature" "%aN" "%aE" "%aL" "%cN" "%cE" "%cL")
-  "What an option's value given git in a repository not trusted may not hold:
-a signature checked runs a program, and a name mapped is not the one the
-commit holds.")
+(defparameter *git-format-words-refused* '("%G" "%(signature" "%aN" "%aE" "%aL" "%cN" "%cE" "%cL" ":mailmap")
+  "What a format given git in a repository not trusted may not hold: a
+signature checked runs a program, and a name mapped (%aN, or
+%(authorname:mailmap) in a reference's format) is not the one the commit
+holds.")
+
+(defparameter *git-format-options* '("--format" "--pretty" "--batch" "--batch-check" "--group" "--sort")
+  "The options whose value is a format or a reference's fields, written
+after an = or, where a command takes it so, as the next word: the only
+values held to *GIT-FORMAT-WORDS-REFUSED*. Shortlog's --group=format: takes
+a format, and --sort the fields of a reference. The values of the rest
+\(--grep=100%Growth) are patterns, names and numbers.")
 
 (defun git-option-allowed-p (word options)
   "True when WORD, an option given a git command, is one of OPTIONS as
@@ -166,8 +170,18 @@ allows."
         options))
 
 (defun git-value-refused (value)
-  "The one of *GIT-FORMAT-WORDS-REFUSED* VALUE, an option or its value, holds, or NIL."
+  "The one of *GIT-FORMAT-WORDS-REFUSED* VALUE, a format, holds, or NIL."
   (find-if (lambda (refused) (search refused value)) *git-format-words-refused*))
+
+(defun git-format-refused (word &optional (value nil value-p))
+  "The one of *GIT-FORMAT-WORDS-REFUSED* the format WORD gives holds, or NIL:
+WORD an option of *GIT-FORMAT-OPTIONS* with its value after an =, or, with
+VALUE, the option alone and VALUE the next word. NIL for any other option."
+  (if value-p
+      (and (member word *git-format-options* :test #'string=) (git-value-refused value))
+      (let ((equals (position #\= word)))
+        (and equals (member (subseq word 0 equals) *git-format-options* :test #'string=)
+             (git-value-refused (subseq word (1+ equals)))))))
 
 (defparameter *git-config-reading-options*
   '("--get" "--get-all" "--get-regexp" "--get-urlmatch" "--get-color" "--get-colorbool" "--list" "-l")
@@ -206,9 +220,11 @@ sentence. NIL when they only read. They only read when all of these hold.
 There is no option before the command but those of *GIT-LINE-OPTIONS-ALLOWED*.
 A command of *GIT-READING-OPTIONS* (with its first word for one of several
 parts) is given only the options listed for it, each in a word of its own,
-whose values ask for no signature and no name mapped. No word, value or
-not, is an --output option before a lone --. Names to branch and tag come only when listing.
-git config is only reading."
+whose formats ask for no signature and no name mapped (GIT-FORMAT-REFUSED).
+No word, value or not, is an --output option before a lone --. Names to
+branch and tag come only when listing, and a command taking no names is given
+none, after a lone -- too: only the commands of *GIT-PATHSPECS-READ-ONLY* take
+paths there, left unlooked at. git config is only reading."
   (let* ((words (git-command-words arguments))
          (leading (git-leading-options-refused arguments words))
          (command (first words))
@@ -232,23 +248,27 @@ git config is only reading."
                  with ended = nil
                  while (and rest (not refusal))
                  do (let ((word (pop rest)))
-                      (cond ((and (not ended) (string= word "--")) (return))
+                      (cond ((and (not ended) (string= word "--"))
+                             ;; what follows is paths to the commands reading them, plain words to the rest
+                             (unless (member command *git-pathspecs-read-only* :test #'string=)
+                               (setf plain (append (reverse rest) plain)))
+                             (return))
                             ((or ended (not (uiop:string-prefix-p "-" word)) (string= word "-")) (push word plain))
                             ((member word values :test #'string=)
                              (let ((value (pop rest)))
                                (cond ((null value) (setf refusal (format nil "~a is given no value" word)))
-                                     ((git-value-refused value)
+                                     ((git-format-refused word value)
                                       (setf refusal
                                             (format nil
                                                     "~a in what git is given asks for more than reading"
-                                                    (git-value-refused value)))))))
+                                                    (git-format-refused word value)))))))
                             ((not (git-option-allowed-p word options))
                              (setf refusal (format nil "git ~a is not given ~a here, where git only reads" key word)))
-                            ((git-value-refused word)
+                            ((git-format-refused word)
                              (setf refusal
                                    (format nil
                                            "~a in what git is given asks for more than reading"
-                                           (git-value-refused word))))
+                                           (git-format-refused word))))
                             ((string= word "--end-of-options") (setf ended t)))))
            (cond (refusal)
                  ((and plain (not (getf spec :plain t)))
@@ -334,6 +354,41 @@ read (git refusing the repository), an error otherwise reported."
   (ignoring-errors-reported ("finding git's own directory for ~a" top)
     (handler-case (git-real-directories top) (git-refused () nil))))
 
+;;; Its worktrees, read without git
+
+(defun git-head-branch (top head)
+  "The branch the file HEAD of a worktree of the repository at TOP names, or
+NIL for a detached HEAD or one that cannot be read."
+  (let ((text (handler-case (git-small-file top head "HEAD") (git-refused () ""))))
+    (and (uiop:string-prefix-p "ref: refs/heads/" text) (subseq text 16))))
+
+(defun git-worktrees-read (top)
+  "The worktrees of the repository at TOP, read without git (which, on a
+shadow, would list the shadow), as PARSE-GIT-WORKTREES gives them: (PATH
+BRANCH) each, the main one first, then those its common directory's
+worktrees/ names, by the gitdir file of each (relative to it, or not), in
+the order of their names. GIT-REFUSED when it has no directory of git's own
+git could read (GIT-REAL-DIRECTORIES)."
+  (let* ((common (nth-value 1 (git-real-directories top)))
+         (main (string-right-trim "/" (if (uiop:string-suffix-p common "/.git/")
+                                          (tuatara.io:parent-path (string-right-trim "/" common))
+                                          common)))
+         (linked (tuatara.io:path-join common "worktrees/")))
+    (cons (list main (git-head-branch top (tuatara.io:path-join common "HEAD")))
+          (loop for (name nil nil own) in (sort (copy-list (ignoring-errors-reported ("reading ~a" linked)
+                                                               (tuatara.io:directory-entries linked)))
+                                                #'string< :key #'first)
+                for place = (tuatara.io:slash-ended (tuatara.io:path-join linked name))
+                for gitdir = (and (eq own :directory)
+                                  (handler-case (git-small-file top (tuatara.io:path-join place "gitdir") "gitdir")
+                                    (git-refused () nil)))
+                when (plusp (length gitdir))
+                  collect (let ((path (tuatara.io:clean-path (if (uiop:string-prefix-p "/" gitdir)
+                                                                 gitdir
+                                                                 (tuatara.io:path-join place gitdir)))))
+                            (list (if (uiop:string-suffix-p path "/.git") (subseq path 0 (- (length path) 5)) path)
+                                  (git-head-branch top (tuatara.io:path-join place "HEAD"))))))))
+
 ;;; Its shadow
 
 (define-record (git-shadow (:constructor make-git-shadow (directory)) (:copier nil))
@@ -393,10 +448,11 @@ or a name), anything else.")
   "The extensions a shadow is given as its repository has them, each with
 the values it may have.")
 
-(defparameter *git-extensions-left-out* '("partialclone" "preciousobjects" "worktreeconfig" "noop")
+(defparameter *git-extensions-left-out*
+  '("partialclone" "preciousobjects" "worktreeconfig" "noop" "relativeworktrees")
   "The extensions a repository may have that its shadow does without:
 nothing fetched, nothing kept from being pruned, no settings of a
-worktree's own.")
+worktree's own, no paths between worktrees written relative.")
 
 (defparameter *git-alternates-deepest* 5
   "How many alternates deep git follows, one naming another: as deep their
@@ -565,11 +621,13 @@ else left out unopened; the directories, where they are in FROM, as a list."
               (git-copy-file top (tuatara.io:path-join from path) target what shadow)))))))
 
 (defun git-helper-output (top directory arguments)
-  "What git prints with ARGUMENTS, run in DIRECTORY, a shadow's, with none of
-your GIT_ variables and no repository found above it, for the repository at
-TOP: as text when it ended well (exit 0); GIT-REFUSED else."
+  "What git prints with ARGUMENTS, run in DIRECTORY, a shadow's, which alone it
+sees, read only, with none of your GIT_ variables and no repository found
+above it, for the repository at TOP: as text when it ended well (exit 0);
+GIT-REFUSED else."
   (multiple-value-bind (octets ok)
-      (run-git-program (tuatara.io:find-program "git") directory arguments :reading t :seconds 10
+      (run-git-program (tuatara.io:find-program "git") directory arguments
+                       :reading (list :directories (list (string-right-trim "/" directory))) :seconds 10
                        :environment (list (format nil "GIT_CEILING_DIRECTORIES=~a"
                                                   (string-right-trim "/" (tuatara.io:parent-path directory)))))
     (unless (and ok octets)
@@ -595,8 +653,8 @@ format newer than 1, or one needing an extension that is neither one of
                               when (plusp (length entry))
                                 collect (list (string-downcase (subseq entry 0 (or newline (length entry))))
                                               (if newline (subseq entry (1+ newline)) "true"))))
-               ;; the last of a setting given twice is the one git takes
-               (entries (reverse entries))
+               ;; the last of a setting given twice is the one git takes; the rest in their order
+               (entries (remove-duplicates entries :key #'first :test #'string=))
                (version (parse-integer (or (second (assoc "core.repositoryformatversion" entries :test #'string=)) "0")
                                        :junk-allowed t)))
           (unless (member version '(0 1))
@@ -633,12 +691,21 @@ turn, *GIT-ALTERNATES-DEEPEST* deep, each where it really is, ending in /.
 Read without git, and every file git would open there looked at first: an
 alternates file, and what the directories of packs and of git's notes on its
 objects hold, must be files (a named pipe is never opened), and an alternate
-must be a directory. GIT-REFUSED otherwise."
-  (let ((found '()))
+must be a directory. One outside TOP must be a place a program shut in may
+be shown (TUATARA.IO:PLACE-UNSHOWN-WHY), so that a repository never names
+your home directory, or the sockets of your session, to the git reading it.
+GIT-REFUSED otherwise."
+  (let ((found '())
+        (own (real-directory top)))
     (labels ((visit (directory depth)
                (let ((real (git-directory-from directory ".")))
                  (unless real (git-refuse-reading top "its objects ~a are not a directory"
                                                   (abbreviated-path directory)))
+                 (let ((why (and (not (and own (tuatara.io:path-within-p real own)))
+                                 (tuatara.io:place-unshown-why real))))
+                   (when why
+                     (git-refuse-reading top "its objects ~a may not be shown to git: ~a"
+                                         (abbreviated-path real) why)))
                  (unless (member real found :test #'string=)
                    (push real found)
                    (dolist (inside '("pack/" "info/" "info/commit-graphs/"))
@@ -822,22 +889,37 @@ its alternates name them, when it has a shadow; NIL else."
     ("gpg.ssh.defaultKeyCommand" "") ("diff.external" "") ("diff.submodule" "short") ("diff.ignoreSubmodules" "all")
     ("submodule.recurse" "false") ("status.submoduleSummary" "false") ("protocol.allow" "never")
     ("log.showSignature" "false") ("log.mailmap" "false") ("mailmap.file" "") ("mailmap.blob" "")
-    ("safe.bareRepository" "explicit") ("gc.auto" "0") ("maintenance.auto" "false"))
+    ("safe.bareRepository" "explicit") ("gc.auto" "0") ("maintenance.auto" "false") ("core.commitGraph" "false")
+    ("core.packedGitWindowSize" "32m") ("core.packedGitLimit" "256m"))
   "The settings git is given in a repository not trusted, over your own,
 each (KEY VALUE): no program runs, no submodule is looked into, nothing is
-fetched, no name is mapped, nothing is tidied.")
+fetched, no name is mapped, nothing is tidied, no commit-graph file stands
+for the commits, whose parents are read from the commits themselves, and
+the packs of objects are read through a small window, within the memory the
+sandbox gives (*SANDBOX-MEMORY*).")
 
-(defun git-alternate-directory (top path)
-  "PATH, a directory of objects, as git reads one in a list of alternates;
-refused (GIT-REFUSE-READING) when it holds a colon, a quote or a newline,
-which git would read as more than one."
-  (when (find-if (lambda (c) (member c '(#\: #\" #\Newline))) path)
-    (git-refuse-reading top "its objects are in a directory whose name git would read as more than one"))
-  (string-right-trim "/" path))
+(defun git-alternate-directory (path)
+  "PATH, a directory of objects, as git reads one in a list of alternates:
+as it is, or, when it holds a colon, a quote, a backslash or a control
+character, in double quotes, a quote and a backslash each written after a
+backslash and a control character as a backslash and its three octal
+digits, as git reads a quoted path."
+  (let ((path (string-right-trim "/" path)))
+    (flet ((odd-p (c) (or (member c '(#\: #\" #\\)) (< (char-code c) 32) (= (char-code c) 127))))
+      (if (notany #'odd-p path)
+          path
+          (with-output-to-string (out)
+            (write-char #\" out)
+            (loop for c across path
+                  do (cond ((member c '(#\" #\\)) (write-char #\\ out) (write-char c out))
+                           ((char= c #\:) (write-char c out))
+                           ((odd-p c) (format out "\\~3,'0o" (char-code c)))
+                           (t (write-char c out))))
+            (write-char #\" out))))))
 
-(defun git-shadow-environment (top common shadow work)
-  "The environment git reads the repository at TOP through SHADOW with, WORK
-its working directory: the shadow as git's own directory, the repository's
+(defun git-shadow-environment (common shadow work)
+  "The environment git reads a repository through SHADOW with, WORK its
+working directory: the shadow as git's own directory, the repository's
 objects (in COMMON) reached as an alternate, objects of its own written
 only in the shadow, no grafts and no replace refs, no lock it can do
 without, no protocol at all, and *GIT-SETTINGS-LOOKING* as GIT_CONFIG_COUNT
@@ -847,7 +929,7 @@ settings."
                   (format nil "GIT_WORK_TREE=~a" (string-right-trim "/" work))
                   (format nil "GIT_OBJECT_DIRECTORY=~aobjects" place)
                   (format nil "GIT_ALTERNATE_OBJECT_DIRECTORIES=~a"
-                          (git-alternate-directory top (tuatara.io:path-join common "objects")))
+                          (git-alternate-directory (tuatara.io:path-join common "objects")))
                   (format nil "GIT_INDEX_FILE=~aindex" place)
                   (format nil "GIT_GRAFT_FILE=~ano-grafts" place)
                   "GIT_NO_REPLACE_OBJECTS=1" "GIT_OPTIONAL_LOCKS=0" "GIT_ALLOW_PROTOCOL=none"
@@ -994,16 +1076,30 @@ repository that is, or it is not trusted at all."
                 (format nil "its git directory ~a is of a repository looked at only" (git-directory-elsewhere top)))
            "it is not trusted")))
 
+(defparameter *git-reading-version* '(2 41)
+  "The least version of git that reads a repository not trusted: git 2.40
+gave --attr-source, 2.41 a revision with blame's --contents.")
+
 (defun call-git-reading (top directory arguments function)
-  "Call FUNCTION with the arguments, the environment and the directory to run in
-that git reads the repository at TOP with, not trusted, ARGUMENTS asked for in
-DIRECTORY. They are refused first when they do not only read
+  "Call FUNCTION with the arguments, the environment, the directory to run in
+and the places git reads and writes, that git reads the repository at TOP
+with, not trusted, ARGUMENTS asked for in DIRECTORY. The places are a plist
+for RUN-GIT-PROGRAM's READING: :DIRECTORIES, the working directory, the
+directories of objects and the shadow, read only; :WRITABLE, the shadow's
+directory of objects. They are refused first when they do not only read
 \(GIT-READING-REFUSAL, GIT-REFUSED signalled). Then they run on its shadow
 \(TAKE-GIT-SHADOW), the index copied for a command that reads it and the logs
 for one that reads them, with the attributes of the empty tree and the options
 of GIT-READING-WORDS. Blame and shortlog run from an empty directory, as their
-raw forms. The shadow is let go of once FUNCTION returns."
-  (let ((refusal (git-reading-refusal arguments)))
+raw forms. Git reads the shadow and writes only in its directory of objects,
+so that nothing it makes there stands in the way of the copies made into the
+shadow later. The shadow is let go of once FUNCTION returns. A system's git
+\(the one run shut in) older than *GIT-READING-VERSION* is refused."
+  (let* ((own (tuatara.io:sandbox-find-program "git"))
+         (refusal (if (or (null own) (git-version-at-least-p *git-reading-version* own))
+                      (git-reading-refusal arguments)
+                      (format nil "git ~{~d~^.~} is too old to look at a repository not trusted (~{~d~^.~} or newer)"
+                              (git-version own) *git-reading-version*))))
     (when refusal
       (error 'git-refused :operation (or (first (git-command-words arguments)) "") :path top
                           :reason (escape-controls (format nil "~a is looked at only (~a): ~a"
@@ -1024,6 +1120,16 @@ raw forms. The shadow is let go of once FUNCTION returns."
                         (append (ldiff arguments (git-command-words arguments))
                                 (list (format nil "--attr-source=~a" (git-empty-tree (git-shadow-settings shadow))))
                                 (git-reading-words words))
-                        (git-shadow-environment top common shadow (if raw empty top))
-                        (if raw empty directory)))
+                        (git-shadow-environment common shadow (if raw empty top))
+                        (if raw empty directory)
+                        (list :directories (remove-duplicates
+                                            (mapcar (lambda (path) (string-right-trim "/" path))
+                                                    ;; where each really is: bwrap shows nothing on a link
+                                                    (list* top (or (git-directory-from common "objects/")
+                                                                   (tuatara.io:path-join common "objects/"))
+                                                           (git-shadow-directory shadow)
+                                                           (git-shadow-elsewhere shadow)))
+                                            :test #'string=)
+                              :writable (list (string-right-trim
+                                               "/" (tuatara.io:path-join (git-shadow-directory shadow) "objects/"))))))
           (let-go-of-git-shadow shadow place))))))

@@ -12,7 +12,7 @@ starts one (READ-OPTIONS, then STARTUP-FROM, reading INPUT, a descriptor, for -)
 from DIRECTORY, going on until UNTIL, a function of no arguments, is true or
 SECONDS pass, and then typing KEYS (QUEUE-TEST-KEYS). Returns the fake
 frontend, the editor, and the options read."
-  (let ((options (tuatara.terminal::read-options arguments :directory (namestring directory)))
+  (let ((options (tuatara.program::read-options arguments :directory (namestring directory)))
         (f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 12))
         (began (get-internal-real-time)))
     (when (getf options :error) (return-from session-from-arguments (values nil nil options)))
@@ -24,12 +24,12 @@ frontend, the editor, and the options read."
                           (> (- (get-internal-real-time) began) (* seconds internal-time-units-per-second)))
                       (when keys (queue-test-keys f keys)))
                      (t (sleep 0.02)
-                        (tuatara.frontend.fake:fake-queue-action f #'check)))))
-      (tuatara.frontend.fake:fake-queue-action f #'check))
+                        (tuatara.frontend.fake:fake-queue-event f #'check)))))
+      (tuatara.frontend.fake:fake-queue-event f #'check))
     (uiop:with-current-directory (directory)
       (multiple-value-bind (files start) (if input
-                                             (tuatara.terminal::startup-from options :input input)
-                                             (tuatara.terminal::startup-from options))
+                                             (tuatara.program::startup-from options :input input)
+                                             (tuatara.program::startup-from options))
         (values f
                 (tuatara.command:run-editor f :files files :start start :setup #'tuatara.defaults:install-defaults
                                               :buffer (tuatara.buffer:find-buffer "*scratch*"))
@@ -88,7 +88,7 @@ frontend, the editor, and the options read."
   (with-test-directory (dir)
     (let ((a (namestring (put-file (merge-pathnames "a.txt" dir) "x"))))
       (flet ((error-of (&rest arguments)
-               (getf (tuatara.terminal::read-options arguments :directory (namestring dir)) :error)))
+               (getf (tuatara.program::read-options arguments :directory (namestring dir)) :error)))
         (true (search "needs the file it is for" (error-of "+5")))
         (true (search "needs the file it is for" (error-of a "+5")))
         (true (search "no file between" (error-of "+5" "+6" a)))
@@ -99,19 +99,19 @@ frontend, the editor, and the options read."
       ;; said plainly by the program, which then does not start
       (let ((said (make-string-output-stream)))
         (let ((*error-output* said))
-          (is = 2 (tuatara.terminal:main (list "+5"))))
+          (is = 2 (tuatara.program:main (list "+5"))))
         (true (search "tuatara: +5 needs the file it is for after it" (get-output-stream-string said)))))))
 
 (define-test (command-line plus-after-two-dashes-is-a-file)
   (with-test-directory (dir)
     (let ((plus (namestring (put-file (merge-pathnames "+5" dir) (lines-saying-their-number 3)))))
       (declare (ignorable plus))
-      (let ((options (tuatara.terminal::read-options (list "--" "+5") :directory (namestring dir))))
+      (let ((options (tuatara.program::read-options (list "--" "+5") :directory (namestring dir))))
         (is equal '("+5") (getf options :files)))
       (uiop:with-current-directory (dir)
         ;; with the file there, +5 alone is not guessed at
         (true (search "+5 is a file here too"
-                      (getf (tuatara.terminal::read-options (list "+5" "+5") :directory (namestring dir)) :error)))
+                      (getf (tuatara.program::read-options (list "+5" "+5") :directory (namestring dir)) :error)))
         ;; opened as the file it is
         (session-from-arguments (list "--" "+5") :directory dir)
         (is equal '(1 0) (point-in plus))
@@ -149,7 +149,7 @@ frontend, the editor, and the options read."
       (dolist (arguments (list (list "--diff" old gone) (list "--diff" gone old)))
         (let ((said (make-string-output-stream)))
           (let ((*error-output* said))
-            (is = 2 (tuatara.terminal:main arguments)))
+            (is = 2 (tuatara.program:main arguments)))
           (true (search (format nil "tuatara: ~a is not there: nothing to compare" gone)
                         (get-output-stream-string said))))))))
 
@@ -226,18 +226,18 @@ frontend, the editor, and the options read."
 (define-test (command-line standard-input-asked-for)
   (with-test-directory (dir)
     (is equal '((:standard-input))
-        (getf (tuatara.terminal::read-options (list "-") :directory (namestring dir)) :files))
+        (getf (tuatara.program::read-options (list "-") :directory (namestring dir)) :files))
     ;; a file named - is not guessed at, and after -- it is a file
     (put-file (merge-pathnames "-" dir) "x")
     (true (search "- is a file here too"
-                  (getf (tuatara.terminal::read-options (list "-") :directory (namestring dir)) :error)))
+                  (getf (tuatara.program::read-options (list "-") :directory (namestring dir)) :error)))
     (true (search "- is a file here too"
-                  (getf (tuatara.terminal::read-options (list "a" "-") :directory (namestring dir)) :error)))
-    (is equal '("-") (getf (tuatara.terminal::read-options (list "--" "-") :directory (namestring dir)) :files))
+                  (getf (tuatara.program::read-options (list "a" "-") :directory (namestring dir)) :error)))
+    (is equal '("-") (getf (tuatara.program::read-options (list "--" "-") :directory (namestring dir)) :files))
     ;; the terminal itself as the input is refused, plainly
-    (when (tuatara.terminal::terminal-p 0)
+    (when (tuatara.program::terminal-p 0)
       (let ((said (make-string-output-stream)))
-        (let ((*error-output* said)) (is = 2 (tuatara.terminal:main (list "-"))))
+        (let ((*error-output* said)) (is = 2 (tuatara.program:main (list "-"))))
         (true (search "reads standard input" (get-output-stream-string said)))))))
 
 (define-test (command-line hex-and-tutor)
@@ -250,12 +250,12 @@ frontend, the editor, and the options read."
       (multiple-value-bind (f editor) (session-from-arguments (list "--tutor") :directory dir)
         (declare (ignore f))
         (is string= "*Tutor*" (tuatara.buffer:buffer-name (shown-buffer editor))))
-      (let ((options (tuatara.terminal::read-options (list "--tutor" a) :directory (namestring dir))))
+      (let ((options (tuatara.program::read-options (list "--tutor" a) :directory (namestring dir))))
         (true (search "--tutor takes no files" (getf options :error)))))))
 
 (define-test (command-line one-way-to-tell-a-terminal)
   ;; the terminal's frontend and the window's ask the one TERMINAL-P whether a descriptor is a terminal
-  (is eq (symbol-function 'tuatara.io:terminal-p) (symbol-function 'tuatara.terminal::terminal-p))
+  (is eq (symbol-function 'tuatara.io:terminal-p) (symbol-function 'tuatara.program::terminal-p))
   (with-test-directory (dir)
     (with-open-file (out (merge-pathnames "plain" dir) :direction :output)
       (false (tuatara.io:terminal-p (sb-sys:fd-stream-fd out))))))
@@ -348,20 +348,20 @@ frontend, the editor, and the options read."
   (with-test-directory (dir)
     (let ((a (namestring (put-file (merge-pathnames "a.txt" dir) "x"))))
       (true (search "--merge needs four files"
-                    (getf (tuatara.terminal::read-options (list "--merge" a a a) :directory (namestring dir)) :error)))
+                    (getf (tuatara.program::read-options (list "--merge" a a a) :directory (namestring dir)) :error)))
       (true (search "--merge takes the four files"
-                    (getf (tuatara.terminal::read-options (list "--merge" a a a a a)
+                    (getf (tuatara.program::read-options (list "--merge" a a a a a)
                                                           :directory (namestring dir)) :error)))
       (let ((said (make-string-output-stream)))
         (let ((*error-output* said))
-          (is = 2 (tuatara.terminal:main (list "--merge" "/nonexistent/l" a a a))))
+          (is = 2 (tuatara.program:main (list "--merge" "/nonexistent/l" a a a))))
         (true (search "/nonexistent/l is not there: nothing to merge" (get-output-stream-string said)))))))
 
 (define-test (command-line options-among-the-files)
   (with-test-directory (dir)
     (let ((a (namestring (put-file (merge-pathnames "a.txt" dir) (lines-saying-their-number 5))))
           (b (namestring (put-file (merge-pathnames "b.txt" dir) (lines-saying-their-number 5)))))
-      (flet ((read-it (&rest arguments) (tuatara.terminal::read-options arguments :directory (namestring dir))))
+      (flet ((read-it (&rest arguments) (tuatara.program::read-options arguments :directory (namestring dir))))
         ;; an option after the files is an option; --safe holds for every file, +LINE for the next
         (let ((read (read-it a "--safe" "+3" b)))
           (false (getf read :error))
@@ -449,7 +449,7 @@ frontend, the editor, and the options read."
 (define-test (command-line frames-asked-for)
   ;; --frames N, from 1 to 16; anything else said
   (with-test-directory (dir)
-    (flet ((read-them (&rest arguments) (tuatara.terminal::read-options arguments :directory (namestring dir))))
+    (flet ((read-them (&rest arguments) (tuatara.program::read-options arguments :directory (namestring dir))))
       (is = 3 (getf (read-them "--gui" "--frames" "3" "a.txt") :frames))
       (is equal '("a.txt") (getf (read-them "--frames" "2" "a.txt") :files))
       ;; written with an equals sign as --config= is
@@ -459,28 +459,63 @@ frontend, the editor, and the options read."
       (dolist (wrong '(("--frames") ("--frames" "0") ("--frames" "17") ("--frames" "two")))
         (true (search "--frames needs how many frames" (getf (apply #'read-them wrong) :error)) "~s" wrong)))))
 
+;; a wrong option is said in a line and a pointer at --help, never the whole help after it
+(define-test (command-line wrong-option-said-briefly)
+  (with-test-directory (dir)
+    (let ((a (namestring (put-file (merge-pathnames "a.txt" dir) "x"))))
+      (dolist (arguments (list (list "--bogus") (list "--frames" "99" a)))
+        (let ((said (make-string-output-stream)))
+          (let ((*error-output* said))
+            (is = 2 (tuatara.program:main arguments)))
+          (let ((lines (uiop:split-string (string-right-trim '(#\Newline) (get-output-stream-string said))
+                                          :separator '(#\Newline))))
+            (is = 2 (length lines) "~s" lines)
+            (true (uiop:string-prefix-p "tuatara: " (first lines)))
+            (is string= "tuatara --help lists the options." (second lines))))))))
+
+;; an option of one value given twice with two values: refused, both named
+(define-test (command-line single-value-option-given-twice)
+  (with-test-directory (dir)
+    (flet ((error-of (&rest arguments)
+             (getf (tuatara.program::read-options arguments :directory (namestring dir)) :error)))
+      (is string= "--daemon is given twice, as a and as b: give it once" (error-of "--daemon=a" "--daemon=b"))
+      (true (search "--frames is given twice, as 2 and as 3" (error-of "--frames" "2" "--frames=3" "a.txt")))
+      (true (search "--config is given twice, as a.lisp and as b.lisp" (error-of "-c" "a.lisp" "--config" "b.lisp")))
+      (false (error-of "--daemon=a" "--daemon=a"))
+      (is equal "a" (getf (tuatara.program::read-options (list "--daemon=a" "--daemon=a")) :daemon)))))
+
+;; --stop asks nothing, typed in a terminal or not: --help and the man page say so
+(define-test (command-line stop-said-to-ask-nothing)
+  (let* ((entry (find "--stop[=NAME]" tuatara.program::*option-help*
+                      :key (lambda (entry) (first (first (getf entry :flags)))) :test #'string=))
+         (text (format nil "~{~a~^ ~}" (getf entry :text)))
+         (man (alexandria:read-file-into-string (asdf:system-relative-pathname :tuatara "data/man/tuatara.1.in"))))
+    (true (search "without asking anything" text))
+    (false (search "asking in this terminal" text))
+    (false (search (format nil "\\-\\-stop~%stops it, asking") man))))
+
 (define-test (command-line frames-in-a-terminal)
   ;; --frames N is taken in a terminal as with --gui: where there is no terminal to read keys
   ;; from, that is what is said, never that frames need a window
-  (unless (or (tuatara.terminal::terminal-p 0) (tuatara.terminal::keyboard-available-p))
+  (unless (or (tuatara.program::terminal-p 0) (tuatara.program::keyboard-available-p))
     (with-test-directory (dir)
       (let ((a (namestring (put-file (merge-pathnames "a.txt" dir) "x"))) (said (make-string-output-stream)))
         (let ((*error-output* said))
-          (is = 2 (tuatara.terminal:main (list "--frames" "2" a))))
+          (is = 2 (tuatara.program:main (list "--frames" "2" a))))
         (let ((words (get-output-stream-string said)))
           (true (search "there is none to read keys from" words) "~a" words)
           (false (search "--frames" words) "~a" words))))))
 
 (define-test (command-line keys-need-a-terminal)
-  (true (tuatara.terminal::keyboard-available-p :input-terminal t :tty "/nonexistent/tty"))
-  (false (tuatara.terminal::keyboard-available-p :input-terminal nil :tty "/nonexistent/tty"))
-  (true (tuatara.terminal::keyboard-available-p :input-terminal nil :tty "/dev/null"))
+  (true (tuatara.program::keyboard-available-p :input-terminal t :tty "/nonexistent/tty"))
+  (false (tuatara.program::keyboard-available-p :input-terminal nil :tty "/nonexistent/tty"))
+  (true (tuatara.program::keyboard-available-p :input-terminal nil :tty "/dev/null"))
   ;; started with input that is no terminal and no terminal to read keys from: refused, plainly
-  (unless (or (tuatara.terminal::terminal-p 0) (tuatara.terminal::keyboard-available-p))
+  (unless (or (tuatara.program::terminal-p 0) (tuatara.program::keyboard-available-p))
     (with-test-directory (dir)
       (let ((a (namestring (put-file (merge-pathnames "a.txt" dir) "x"))) (said (make-string-output-stream)))
         (let ((*error-output* said))
-          (is = 2 (tuatara.terminal:main (list a))))
+          (is = 2 (tuatara.program:main (list a))))
         (true (search "there is none to read keys from" (get-output-stream-string said)))))))
 
 (define-test (command-line merge-with-a-stray-marker)
@@ -540,10 +575,10 @@ frontend, the editor, and the options read."
   ;; one -, no more; and the copy of the descriptor is not passed on to programs started
   (with-test-directory (dir)
     (is string= "- is given twice: standard input is read once"
-        (getf (tuatara.terminal::read-options (list "-" "-") :directory (namestring dir)) :error))
+        (getf (tuatara.program::read-options (list "-" "-") :directory (namestring dir)) :error))
     (multiple-value-bind (reader writer) (sb-posix:pipe)
-      (let* ((options (tuatara.terminal::read-options (list "-") :directory (namestring dir)))
-             (files (tuatara.terminal::startup-from options :input reader))
+      (let* ((options (tuatara.program::read-options (list "-") :directory (namestring dir)))
+             (files (tuatara.program::startup-from options :input reader))
              (fd (second (first files))))
         (true (logtest 1 (sb-posix:fcntl fd 1 0)) "close-on-exec")
         (sb-posix:close fd) (sb-posix:close reader) (sb-posix:close writer)))))
@@ -553,13 +588,13 @@ frontend, the editor, and the options read."
     (let ((a (namestring (put-file (merge-pathnames "a.txt" dir) "x"))))
       (dolist (bad '("+12345678901" "+5:" "+:3" "+5:6:7" "+1234567890"))
         (true (search "is not +LINE or +LINE:COLUMN"
-                      (getf (tuatara.terminal::read-options (list bad a) :directory (namestring dir)) :error))
+                      (getf (tuatara.program::read-options (list bad a) :directory (namestring dir)) :error))
               "~a refused" bad))
-      (false (getf (tuatara.terminal::read-options (list "+123456789:123456789" a) :directory (namestring dir)) :error))
+      (false (getf (tuatara.program::read-options (list "+123456789:123456789" a) :directory (namestring dir)) :error))
       ;; names in a message have their control characters written out
       (let ((said (make-string-output-stream)))
         (let ((*error-output* said))
-          (is = 2 (tuatara.terminal:main (list "--diff" (format nil "x~ay" #\Newline) a))))
+          (is = 2 (tuatara.program:main (list "--diff" (format nil "x~ay" #\Newline) a))))
         (let ((text (get-output-stream-string said)))
           (true (search "x^Jy is not there" text)))))))
 
@@ -622,10 +657,10 @@ frontend, the editor, and the options read."
   ;; the options the program takes are pinned, +LINE among them
   (multiple-value-bind (version pinned) (read-stable-surface)
     (declare (ignore version))
-    (dolist (flag (cons "+LINE" tuatara.terminal:*options*))
+    (dolist (flag (cons "+LINE" tuatara.program:*options*))
       (true (find (list :flag flag) pinned :key #'row-name :test #'equal) "~a is pinned" flag)
       (true (find (list :flag flag) (stable-surface) :key #'row-name :test #'equal) "~a is kept" flag))
-    (true (member "--diff" tuatara.terminal:*options* :test #'string=))))
+    (true (member "--diff" tuatara.program:*options* :test #'string=))))
 
 (define-test (command-line owned-directory-locked-before-named)
   ;; owner.lock is locked while still empty: no sweep finds it naming this machine and free

@@ -8,8 +8,8 @@
 ;;;; or setting it; an action runs and closes it, as does any other key, C-g
 ;;;; among them, unless the menu holds: then a key not in it is said so and the
 ;;;; menu stays, and C-g asks before what was set is lost. C-h lists all of the
-;;;; menu in *Help*. Magit's transient menus work this way; the actions here are
-;;;; commands of their own, run as well from M-x without the menu.
+;;;; menu in *Help*. The actions are commands of their own, run as well from
+;;;; M-x without the menu.
 
 (in-package #:tuatara.command)
 
@@ -114,6 +114,20 @@ ones saying an entry is left out or cannot run here, and in a menu that
 holds, the one saying a key is not in it and the one asking whether to
 leave (which closes it itself).")
 
+(define-record (menu-state (:constructor make-menu-state (menu arguments refused &aux (opened arguments)))
+                          (:copier nil))
+  "A menu open in a frame (OPEN-MENU): MENU itself; ARGUMENTS, those it has
+on, the newest first; OPENED, those it was opened with; REFUSED, its actions
+that cannot run here, each (ENTRY . WHY)."
+  (menu nil :read-only t :documentation "The menu a MENU-STATE is of.")
+  (arguments '() :documentation "The arguments a MENU-STATE's menu has on, the newest first.")
+  (opened '() :read-only t :documentation "The arguments a MENU-STATE's menu was opened with.")
+  (refused '() :read-only t
+           :documentation "The actions of a MENU-STATE's menu that cannot run here, each (ENTRY . WHY)."))
+
+(setf (documentation 'make-menu-state 'function)
+      "Return the state of MENU opened with ARGUMENTS on (the newest first) and REFUSED actions.")
+
 (defvar *menu-stays* nil
   "True when the action running now asked the menu open to stay open after it
 \(KEEP-MENU-OPEN).")
@@ -151,11 +165,12 @@ that cannot do what it was asked may keep the menu open (KEEP-MENU-OPEN)."
     (when (menu-hold menu)
       (setf (keymap-default keymap) 'menu-key-not-here)
       (define-key keymap "C-g" 'menu-leave))
-    (setf (editor-menu editor) (list menu (reverse arguments) (reverse arguments) refused)
-          *menu-stays* nil)
-    (set-transient-map editor keymap
-                       (lambda (command) (or (member command *menu-keeping-commands*) (shiftf *menu-stays* nil)))
-                       (lambda () (setf (editor-menu editor) nil)))))
+    (let ((state (make-menu-state menu (reverse arguments) refused)))
+      (setf (editor-menu editor) state
+            *menu-stays* nil)
+      (set-transient-map editor keymap
+                         (lambda (command) (or (member command *menu-keeping-commands*) (shiftf *menu-stays* nil)))
+                         (lambda () (setf (editor-menu editor) nil))))))
 
 (defun menu-refusals (menu)
   "The actions of MENU that cannot run here now, each (ENTRY . WHY), WHY what
@@ -171,14 +186,14 @@ the menu stays open."
   (let* ((open (editor-menu *editor*))
          (entry (menu-entry-typed :all t)))
     (when entry
-      (message "~a" (cdr (assoc entry (fourth open)))))))
+      (message "~a" (cdr (assoc entry (menu-state-refused open)))))))
 
 (defun menu-arguments ()
   "The arguments the menu open now has on, its switches' and its options'
 with their values (--force, --depth=3), in the order they were given; NIL
 with no menu open, as when its action is run by M-x."
   (let ((open (and *editor* (editor-menu *editor*))))
-    (and open (reverse (second open)))))
+    (and open (reverse (menu-state-arguments open)))))
 
 (defun menu-given (entry arguments)
   "The one of ARGUMENTS that ENTRY gives: its switch as it is (--force, and
@@ -197,7 +212,7 @@ none does."
 now, or with ALL among every one; NIL when there is none."
   (let ((open (editor-menu *editor*))
         (typed (tuatara.frontend:key-sequence-description *this-command-keys*)))
-    (and open (find typed (menu-entries (first open) :all all) :key #'menu-entry-key :test #'string=))))
+    (and open (find typed (menu-entries (menu-state-menu open) :all all) :key #'menu-entry-key :test #'string=))))
 
 (defun menu-open-p (buffer)
   "True while a menu is open, whatever BUFFER is."
@@ -215,9 +230,9 @@ is left out of the menu now; the menu stays open."
   (let ((entry (menu-entry-typed-shown)) (open (editor-menu *editor*)))
     (when entry
       (let ((argument (menu-entry-switch entry)))
-        (setf (second open) (if (member argument (second open) :test #'string=)
-                                (remove argument (second open) :test #'string=)
-                                (cons argument (second open))))))))
+        (setf (menu-state-arguments open) (if (member argument (menu-state-arguments open) :test #'string=)
+                                              (remove argument (menu-state-arguments open) :test #'string=)
+                                              (cons argument (menu-state-arguments open))))))))
 
 (define-command menu-set-option ()
   "Give the option of the open menu whose key was typed a value, asked for,
@@ -227,19 +242,19 @@ now; the menu stays open."
   (let ((entry (menu-entry-typed-shown)) (open (editor-menu *editor*)))
     (when entry
       (let* ((argument (menu-entry-option entry))
-             (given (menu-given entry (second open))))
+             (given (menu-given entry (menu-state-arguments open))))
         (if (and given (not (menu-entry-replace entry)))
-            (setf (second open) (remove given (second open) :test #'string=))
+            (setf (menu-state-arguments open) (remove given (menu-state-arguments open) :test #'string=))
             (let ((value (funcall (menu-entry-reader entry) (format nil "~a " (menu-entry-label entry))
                                   :initial (if given (subseq given (length argument)) ""))))
-              (setf (second open) (remove given (second open) :test #'string=))
+              (setf (menu-state-arguments open) (remove given (menu-state-arguments open) :test #'string=))
               (when (plusp (length value))
-                (push (concatenate 'string argument value) (second open)))))))))
+                (push (concatenate 'string argument value) (menu-state-arguments open)))))))))
 
 (defun menu-changed-p (open)
-  "True when the menu OPEN, as EDITOR-MENU has it, has arguments on other than
-those it was opened with."
-  (let ((now (second open)) (opened (third open)))
+  "True when the menu OPEN, a MENU-STATE as EDITOR-MENU has it, has arguments
+on other than those it was opened with."
+  (let ((now (menu-state-arguments open)) (opened (menu-state-opened open)))
     (not (and (subsetp now opened :test #'string=) (subsetp opened now :test #'string=)))))
 
 (define-command menu-key-not-here (:interactive nil)
@@ -253,10 +268,11 @@ open unless the answer is yes."
   (let ((open (editor-menu *editor*)))
     (when open
       (if (or (not (menu-changed-p open))
-              (handler-case (y-or-n-p* (format nil "Leave ~a, losing what you set?" (menu-title (first open))))
+              (handler-case (y-or-n-p* (format nil "Leave ~a, losing what you set?"
+                                               (menu-title (menu-state-menu open))))
                 (quit () nil)))
           (progn (clear-transient-map *editor*) (message "Quit"))
-          (message "Still in ~a" (menu-title (first open)))))))
+          (message "Still in ~a" (menu-title (menu-state-menu open)))))))
 
 (define-command menu-entry-left-out (:interactive nil)
   "Say that the entry of the open menu whose key was typed is left out of it
@@ -265,7 +281,8 @@ now, and how to see it; the menu stays open."
         (entry (menu-entry-typed :all t)))
     (when entry
       (message "~a (~a) is left out of this menu now~@[; ~a~]" (menu-entry-label entry) (menu-entry-key entry)
-               (and (menu-note (first open)) (funcall (menu-note (first open)) (first open)))))))
+               (let ((menu (menu-state-menu open)))
+                 (and (menu-note menu) (funcall (menu-note menu) menu)))))))
 
 (defun menu-text (menu)
   "What \\`C-h' in MENU lists: its note, then each group's entries, every
@@ -286,7 +303,7 @@ one, those it leaves out now marked so, with the command or argument of each."
 the command or argument behind it, those not shown now too."
   (let ((open (editor-menu *editor*)))
     (when open
-      (host-show-help tuatara.runtime:*host* (menu-text (first open))))))
+      (host-show-help tuatara.runtime:*host* (menu-text (menu-state-menu open))))))
 
 (defun menu-entry-text (entry arguments)
   "ENTRY as the panel shows it, given the ARGUMENTS on: its label, and for a
@@ -321,23 +338,24 @@ its title, each (TITLE ENTRIES CELLS COUNT) as MENU-SHOWN-GROUPS gives them,
 COUNT the rows their entries take (KEY-HINT-ROW-COUNT). The third is true when
 groups were left out for want of room, and the fourth is the width of a column,
 the same for every group, so that they line up."
-  (destructuring-bind (menu arguments &rest more) (editor-menu editor)
-    (declare (ignore more))
-    (let* ((summary (menu-summary-rows menu arguments width))
-           (room (max 1 (- room (length summary))))
-           (groups (menu-shown-groups menu arguments))
-           (column (apply #'key-hint-column-width (mapcar #'third groups)))
-           (used 1)
-           (planned '())
-           (left-out nil))
-      (loop for (title entries cells) in groups
-            do (when (< (- room used) 2)
-                 (setf left-out t)
-                 (return))
-               (let ((count (key-hint-row-count cells width (max 1 (- room used 1)) :column-width column)))
-                 (push (list title entries cells count) planned)
-                 (incf used (1+ count))))
-      (values summary (nreverse planned) left-out column))))
+  (let* ((state (editor-menu editor))
+         (menu (menu-state-menu state))
+         (arguments (menu-state-arguments state))
+         (summary (menu-summary-rows menu arguments width))
+         (room (max 1 (- room (length summary))))
+         (groups (menu-shown-groups menu arguments))
+         (column (apply #'key-hint-column-width (mapcar #'third groups)))
+         (used 1)
+         (planned '())
+         (left-out nil))
+    (loop for (title entries cells) in groups
+          do (when (< (- room used) 2)
+               (setf left-out t)
+               (return))
+             (let ((count (key-hint-row-count cells width (max 1 (- room used 1)) :column-width column)))
+               (push (list title entries cells count) planned)
+               (incf used (1+ count))))
+    (values summary (nreverse planned) left-out column)))
 
 (defun menu-panel-rows (editor width room)
   "The panel rows of EDITOR's open menu, at most ROOM, as MENU-PANEL-PLAN lays
@@ -346,8 +364,10 @@ and its entries in columns, an argument on in :menu-argument-on and one off in
 :menu-argument-off, an action that cannot run here in :key-hint-unavailable.
 Then come the lines of its summary. Where they do not all fit, the last row
 says that \\`C-h' lists them all."
-  (destructuring-bind (menu arguments opened &optional refused) (editor-menu editor)
-    (declare (ignore opened))
+  (let* ((state (editor-menu editor))
+         (menu (menu-state-menu state))
+         (arguments (menu-state-arguments state))
+         (refused (menu-state-refused state)))
     (multiple-value-bind (summary planned left-out column) (menu-panel-plan editor width room)
       (let ((room (max 1 (- room (length summary))))
             (unavailable (loop for (entry) in refused collect (menu-entry-key entry)))
@@ -378,7 +398,7 @@ entries (- before - f), so that the panel goes on showing the menu."
     (or (null pending)
         (let ((typed (format nil "~a " (tuatara.frontend:key-sequence-description pending))))
           (some (lambda (entry) (uiop:string-prefix-p typed (menu-entry-key entry)))
-                (menu-entries (first (editor-menu editor)) :all t))))))
+                (menu-entries (menu-state-menu (editor-menu editor)) :all t))))))
 
 (defun menu-row-arguments (row entries arguments)
   "ROW, a panel row of ENTRIES, with the arguments in it marked on or off as ARGUMENTS has them."

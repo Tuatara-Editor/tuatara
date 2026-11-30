@@ -43,13 +43,14 @@ window makes, loaded when a window is opened.")
            #:gtk-drop-target-new #:gdk-file-list-get-type #:gdk-file-list-get-files #:g-value-get-boxed
            #:g-file-get-path #:g-slist-free
            #:gdk-display-get-default #:gdk-display-get-clipboard #:gdk-display-get-primary-clipboard
-           #:gdk-clipboard-set-text
+           #:gdk-content-provider-new-for-bytes #:gdk-clipboard-set-content #:gdk-clipboard-is-local
            #:gtk-icon-theme-get-for-display #:gtk-icon-theme-add-search-path #:gtk-window-set-default-icon-name
            #:gdk-clipboard-read-text-async #:gdk-clipboard-read-text-finish #:gdk-keyval-to-unicode
            #:gtk-event-controller-get-current-event #:gdk-event-get-display #:gdk-key-event-get-level
            #:gdk-key-event-get-layout #:gdk-first-level-keyval
            ;; pango
-           #:pango-cairo-create-layout #:pango-layout-set-font-description #:pango-layout-set-text
+           #:pango-cairo-create-layout #:pango-layout-set-font-description #:pango-layout-set-single-paragraph-mode
+           #:pango-layout-set-text
            #:pango-layout-get-pixel-size #:pango-layout-get-baseline #:pango-cairo-show-layout
            #:pango-font-description-from-string #:pango-font-description-free #:pango-font-description-set-weight
            #:pango-font-description-set-style #:pango-font-description-get-size #:pango-font-description-set-size
@@ -535,9 +536,17 @@ icon themes' directories are (hicolor/48x48/apps/NAME.png)."
   "The primary selection of DISPLAY: the text selected last, which the middle button pastes."
   (display :pointer))
 
-(define-c-function ("gdk_clipboard_set_text" gdk-clipboard-set-text) :void
-  "Put TEXT on CLIPBOARD."
-  (clipboard :pointer) (text :string))
+(define-c-function ("gdk_content_provider_new_for_bytes" gdk-content-provider-new-for-bytes) :pointer
+  "A new content provider offering BYTES as MIME-TYPE, holding a reference to them."
+  (mime-type :string) (bytes :pointer))
+
+(define-c-function ("gdk_clipboard_set_content" gdk-clipboard-set-content) :bool
+  "Make PROVIDER what CLIPBOARD holds, holding a reference to it; false when it could not be."
+  (clipboard :pointer) (provider :pointer))
+
+(define-c-function ("gdk_clipboard_is_local" gdk-clipboard-is-local) :bool
+  "True when what CLIPBOARD holds was put there by this program."
+  (clipboard :pointer))
 
 (define-c-function ("gdk_clipboard_read_text_async" gdk-clipboard-read-text-async) :void
   "Ask for the text on CLIPBOARD; the C callback CALLBACK (clipboard, result, data) is called with it."
@@ -592,6 +601,11 @@ for the A key, whatever AltGr or Shift make it give); NIL for none."
 (define-c-function ("pango_layout_set_font_description" pango-layout-set-font-description) :void
   "Lay LAYOUT out in the font DESCRIPTION."
   (layout :pointer) (description :pointer))
+
+(define-c-function ("pango_layout_set_single_paragraph_mode" pango-layout-set-single-paragraph-mode) :void
+  "With SETTING 1, lay LAYOUT out on one line whatever it holds: a line or
+paragraph separator in it is drawn as a sign, never as the start of another."
+  (layout :pointer) (setting :int))
 
 (define-c-function ("pango_layout_set_text" %pango-layout-set-text) :void
   "Make the LENGTH octets of UTF-8 at TEXT what LAYOUT holds."

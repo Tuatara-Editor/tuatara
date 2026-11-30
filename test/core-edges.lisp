@@ -134,6 +134,108 @@ ended)."
     (is = 2 (length (tuatara.text:xml-elements xml "w:p")))
     (is equal '("w:p" "w:p") (mapcar #'first (tuatara.text:xml-top-elements xml 8 (- (length xml) 9))))))
 
+(define-test (core-edges xml-closing-tag-with-blanks)
+  ;; blanks before a closing tag's > close the element, as XML-PARSE reads it, and the elements after it are found
+  (let ((xml "<a><w:p>one</w:p ><w:p>two</w:p></a>"))
+    (is equal '((3 . 18) (18 . 32)) (tuatara.text:xml-elements xml "w:p"))
+    (is = 2 (length (tuatara.text:xml-find-all (tuatara.text:xml-parse xml) "w:p")))
+    (is string= "one" (tuatara.text:xml-element-inside xml (tuatara.text:xml-element xml "w:p")))))
+
+(define-test (core-edges xml-value-not-in-comments)
+  ;; an attribute is read from an element, never from one within a comment or a CDATA section
+  (is string= "seen" (tuatara.text:xml-value "<a><!-- <w:b w:val=\"hidden\"/> --><w:b w:val=\"seen\"/></a>" "w:b"))
+  (is string= "seen" (tuatara.text:xml-value "<a><![CDATA[<w:b w:val=\"hidden\"/>]]><w:b w:val=\"seen\"/></a>" "w:b"))
+  (false (tuatara.text:xml-value "<a><!-- <w:b w:val=\"hidden\"/> --></a>" "w:b")))
+
+(define-test (core-edges xml-first-text-without-blanks)
+  ;; a title written on a line of its own keeps none of the line breaks and indentation around it
+  (is string= "Report" (tuatara.text:xml-first-text
+                        (tuatara.text:xml-parse (format nil "<r><dc:title>~%  Report~%</dc:title></r>")) "dc:title")))
+
+(define-test (core-edges decimals-held-to-their-digits)
+  ;; no more digits than allowed, with a point or without
+  (is = 123456789012 (tuatara.text:parse-decimal "123456789012"))
+  (false (tuatara.text:parse-decimal "1234567890123"))
+  (false (tuatara.text:parse-decimal "123456789012.3"))
+  (is = 1234567890123/10 (tuatara.text:parse-decimal "123456789012.3" :most-digits 13)))
+
+(define-test (core-edges sizes-rounded-into-the-next-unit)
+  ;; a size that rounds up to a whole unit is written in that unit
+  (is string= "1.0 MB" (tuatara.text:octets-words 999990))
+  (is string= "1.0 MiB" (tuatara.text:octets-words 1048575 :binary t))
+  (is string= "999.9 kB" (tuatara.text:octets-words 999949))
+  (is string= "950 B" (tuatara.text:octets-words 950))
+  (is string= "12.3 MB" (tuatara.text:octets-words 12345678)))
+
+(define-test (core-edges utf-16-charset-follows-its-mark)
+  ;; text labelled utf-16 is read in the order its byte-order mark says, the mark left out
+  (flet ((text (charset &rest octets)
+           (tuatara.text:charset-text (coerce octets '(simple-array (unsigned-byte 8) (*))) charset)))
+    (is string= "Hi" (text "utf-16" #xFE #xFF 0 72 0 105))
+    (is string= "Hi" (text "utf-16" #xFF #xFE 72 0 105 0))
+    (is string= "Hi" (text "utf-16" 72 0 105 0))
+    (is string= "Hi" (text "utf-16be" 0 72 0 105))
+    (is string= "Hi" (text "unicode" #xFE #xFF 0 72 0 105))))
+
+(define-test (core-edges indentation-and-blank-lines)
+  ;; a line's indentation ends at its first character that is no space or tab, a blank line's at its end
+  (is = 3 (tuatara.text:indentation-end (format nil " ~c x" #\Tab)))
+  (is = 2 (tuatara.text:indentation-end "  "))
+  (is = 5 (tuatara.text:indentation-end "ab   cd" 2))
+  (is = 4 (tuatara.text:indentation-end "ab   cd" 2 4))
+  (true (tuatara.text:blank-text-p (format nil " ~c " #\Tab)))
+  (false (tuatara.text:blank-text-p " x ")))
+
+(define-test (core-edges bitcoin-address-leading-ones-counted)
+  ;; an address has as many leading 1s as zero octets before the rest: without its 1 it is none
+  (true (tuatara.syntax::base58check-address-p "13y9hye9KKLkLGEeov48RY79eMauWfpRCP" 34))
+  (false (tuatara.syntax::base58check-address-p "3y9hye9KKLkLGEeov48RY79eMauWfpRCP" 33)))
+
+(define-test (core-edges named-pattern-name-without-line-end)
+  ;; a named pattern's name is small letters and digits alone, no line end after them
+  (fail (tuatara-user:define-named-pattern (format nil "abc~%") "a" "a")))
+
+(defun open-descriptors ()
+  "How many file descriptors this process has open."
+  (length (directory "/proc/self/fd/*" :resolve-symlinks nil)))
+
+(define-test (core-edges save-new-file-closed-once)
+  ;; a close of the new file that fails is not tried again: the number may be another's file by then
+  (with-test-directory (dir)
+    (let ((target (namestring (merge-pathnames "saved.txt" dir)))
+          (closed nil)
+          (again '()))
+      (sb-int:encapsulate 'tuatara.io::close-written-fd 'failing
+                          (lambda (original fd path)
+                            (setf closed fd)
+                            (funcall original fd path)
+                            (tuatara.io::fail "close" path sb-posix:eio)))
+      (sb-int:encapsulate 'tuatara.runtime:close-fd-quietly 'seen
+                          (lambda (original fd &rest arguments) (push fd again) (apply original fd arguments)))
+      (unwind-protect
+           (fail (tuatara.io::write-by-rename (tuatara.text:string->rope "text") target nil)
+                 tuatara.io:file-system-error)
+        (sb-int:unencapsulate 'tuatara.io::close-written-fd 'failing)
+        (sb-int:unencapsulate 'tuatara.runtime:close-fd-quietly 'seen))
+      (true closed)
+      (false (member closed again)))))
+
+(define-test (core-edges save-let-go-on-any-condition)
+  ;; a save ended by a condition that is no error (memory run out) leaves no descriptor open
+  (with-test-directory (dir)
+    (let ((target (namestring (merge-pathnames "saved.txt" dir)))
+          (before (open-descriptors)))
+      (sb-int:encapsulate 'tuatara.io::write-rope 'short
+                          (lambda (original &rest arguments)
+                            (declare (ignore original arguments))
+                            (error 'storage-condition)))
+      (unwind-protect
+           (handler-case (tuatara.io::write-by-rename (tuatara.text:string->rope "text") target nil)
+             (storage-condition () nil))
+        (sb-int:unencapsulate 'tuatara.io::write-rope 'short))
+      (is = before (open-descriptors))
+      (is equal '() (directory (merge-pathnames "*.*" dir))))))
+
 (define-test (core-edges xml-escape-double-quotes)
   ;; values are written between double quotes, so only the double quote becomes an entity
   (is string= "a'b &quot;c&quot; &amp; &lt;d&gt;" (tuatara.text:xml-escape "a'b \"c\" & <d>")))
@@ -231,6 +333,11 @@ ended)."
         (sb-posix:symlink sockets link)
         (fail (tuatara.io::mount-arguments (list link) '() '()) tuatara.io:file-system-error)
         (fail (tuatara.io::mount-arguments (list (cons link "/data")) '() '()) tuatara.io:file-system-error))))
+  ;; nor is a directory inside one of sockets, gpg-agent's or the X server's
+  (dolist (place (list (format nil "/run/user/~d" (sb-posix:getuid)) (format nil "/run/user/~d/gnupg" (sb-posix:getuid))
+                       (format nil "/run/user/~d/keyring" (sb-posix:getuid)) "/tmp/.X11-unix" "/tmp/.X11-unix/X0"
+                       "/tmp/.ICE-unix"))
+    (false (tuatara.io:shown-place-p place) "~a shown" place))
   ;; your home directory, and a directory holding it, are never shown whole; a directory in it may be
   (let ((home (string-right-trim "/" (sb-ext:native-namestring (user-homedir-pathname)))))
     (false (tuatara.io:shown-place-p home))
@@ -263,8 +370,23 @@ ended)."
       (put-file path "some text")
       (let ((mapping (tuatara.text:map-file path)))
         (unwind-protect
-             (true (logtest 1 (sb-posix:fcntl (tuatara.text:mapping-fd mapping) sb-posix:f-getfd)))
+             (true (logtest 1 (sb-posix:fcntl (tuatara.text::mapping-source mapping 0) sb-posix:f-getfd)))
           (tuatara.text:close-mapping mapping))))))
+
+(define-test (core-edges closed-mapping-keeps-its-addresses)
+  ;; a mapping closed while a reader may still be at it keeps its addresses, unreadable, until it is
+  ;; collected: the next file mapped is never read through them
+  (with-test-directory (dir)
+    (let ((a (namestring (merge-pathnames "a.txt" dir))) (b (namestring (merge-pathnames "b.txt" dir))))
+      (put-file a (make-string 65536 :initial-element #\a))
+      (put-file b (make-string 65536 :initial-element #\b))
+      (let* ((first (tuatara.text:map-file a)) (address (sb-sys:sap-int (tuatara.text:mapping-sap first))))
+        (tuatara.text:close-mapping first)
+        (false (tuatara.text:mapping-live first))
+        (let ((second (tuatara.text:map-file b)))
+          (unwind-protect
+               (true (/= address (sb-sys:sap-int (tuatara.text:mapping-sap second))) "~x taken again" address)
+            (tuatara.text:close-mapping second)))))))
 
 (defun octets-per-call (function &optional (calls 200))
   "The octets FUNCTION, of no arguments, makes for each call, the least of
@@ -274,6 +396,72 @@ three runs of CALLS calls."
         minimize (let ((before (sb-ext:get-bytes-consed)))
                    (loop repeat calls do (funcall function))
                    (floor (- (sb-ext:get-bytes-consed) before) calls))))
+
+(define-test (core-edges journal-of-an-older-release-told)
+  ;; a save's journal written by an older release is told from one this release cannot read at all
+  (with-test-directory (dir)
+    (dolist (case '(("Tuatara save journal 2" 2) ("Tuatara save journal x" nil) ("something else" nil)))
+      (destructuring-bind (heading version) case
+        (let* ((path (namestring (put-file (merge-pathnames "journal" dir) (format nil "~a~%data 60~%end~%" heading))))
+               (fd (sb-posix:open path sb-posix:o-rdonly)))
+          (unwind-protect
+               (multiple-value-bind (header older) (tuatara.io::read-journal-header fd path)
+                 (false header)
+                 (is eql version older "~s" heading))
+            (sb-posix:close fd)))))))
+
+(define-test (core-edges journal-notes-without-journals-swept)
+  ;; a note of a save in place whose journal is gone is taken away once it is old; a fresh one, and one
+  ;; whose journal is still beside its file, stay
+  (with-test-directory (dir)
+    (let* ((gone (namestring (merge-pathnames "gone.txt" dir)))
+           (kept (namestring (put-file (merge-pathnames "kept.txt" dir) "x")))
+           (notes (list (list "SWEPTOLDGONE" gone t nil) (list "SWEPTOLDKEPT" kept t t)
+                        (list "SWEPTNEWGONE" gone nil t)))
+           (two-days-ago (- (sb-ext:get-time-of-day) (* 2 24 60 60))))
+      (put-file (tuatara.io::journal-path kept) "journal")
+      (unwind-protect
+           (progn
+             (dolist (note notes)
+               (destructuring-bind (token real old stays) note
+                 (declare (ignore stays))
+                 (let ((path (tuatara.io::journal-token-path token)))
+                   (ensure-directories-exist path)
+                   (alexandria:write-byte-vector-into-file (tuatara.io::journal-token-record real 1 2) path
+                                                           :if-exists :supersede)
+                   (when old (sb-posix:utimes path two-days-ago two-days-ago)))))
+             (let ((tuatara.io::*journal-notes-swept* nil))
+               (tuatara.io::sweep-journal-notes))
+             (dolist (note notes)
+               (destructuring-bind (token real old stays) note
+                 (declare (ignore real old))
+                 (is eq stays (and (probe-file (tuatara.io::journal-token-path token)) t) "note ~a" token))))
+        (dolist (note notes)
+          (uiop:delete-file-if-exists (tuatara.io::journal-token-path (first note))))))))
+
+(define-test (core-edges file-kinds-named-as-their-formats)
+  ;; a gzip file's name is read after its extra field; a file of a kind many formats are made of
+  ;; agrees with the names of those formats and disagrees with any other, plain text's too; boxes are
+  ;; read in a time growing with their number
+  (let ((head (concatenate 'tuatara.text:octets #(#x1F #x8B 8 #x0C 0 0 0 0 0 3 6 0 1 2 3 4 5 6)
+                           (tuatara.text:string-octets "words.txt") #(0))))
+    (true (search "was words.txt" (tuatara.io:octets-kind head)) "~s" (tuatara.io:octets-kind head)))
+  (dolist (case '((:odg "drawing.odg" nil) (:zip "book.kra" nil) (:ole "Thumbs.db" nil) (:gzip "picture.svgz" nil)
+                  (:sqlite "cache.mbtiles" nil) (:xml "layout.xaml" nil) (:xml "page.xhtml" nil)
+                  (:zip "photo.jpg" t) (:png "notes.txt" t) (:png "diagram.png" nil)
+                  (:zip "secret.txt" t) (:ole "notes.log" t) (:sqlite "contacts.csv" t) (:gzip "report.dat" t)
+                  (:xml "layout.txt" t)))
+    (destructuring-bind (kind name disagrees) case
+      (is eq disagrees (tuatara.io::kind-name-disagrees-p kind name) "~a named ~a" kind name)))
+  (flet ((box-time (count)
+           (let ((octets (make-array (* 8 count) :element-type '(unsigned-byte 8) :initial-element 0)))
+             (dotimes (i count) (setf (aref octets (+ 3 (* 8 i))) 8))
+             (let ((start (thread-cpu-time)))
+               (loop repeat 20 do (tuatara.io::box-children octets 0 (length octets)))
+               (- (thread-cpu-time) start)))))
+    (box-time 1000)
+    (let ((few (max 1 (box-time 2000))) (many (box-time 8000)))
+      (true (< many (* 8 few)) "~:d for 8,000 boxes against ~:d for 2,000 (internal time units)" many few))))
 
 (define-test (core-edges file-kind-told-without-garbage)
   ;; a plain text, which goes past every kind, makes no list or string for each test of a kind
@@ -345,6 +533,28 @@ three runs of CALLS calls."
                              ;; late once, as under load: the helper goes on
                              (true (tuatara.syntax:helper-alive helper))))
     (true (< (tuatara.runtime:seconds-since began) 1) "~,2f s" (tuatara.runtime:seconds-since began))))
+
+(define-test (core-edges step-through-tree-late-once-goes-on)
+  ;; a step through the tree answered late, as under load, finds nothing; the helper goes on
+  (dolist (step (list (lambda (syntax) (tuatara.syntax::node-ancestry syntax 0 1))
+                      (lambda (syntax) (tuatara.syntax::select-node syntax 0 1 :smallest))))
+    (call-with-fake-helper (lambda (fd how body)
+                             (declare (ignore how body))
+                             (let ((all (words 4 1 0 1)))
+                               (dotimes (i (length all))
+                                 (unless (fake-send-octet fd (aref all i)) (return))
+                                 (sleep 0.3))))
+                           (lambda (helper)
+                             (let* ((buffer (tuatara.buffer:make-buffer "*late-step*" :text "fn main() {}"))
+                                    (syntax (tuatara.syntax::%make-syntax buffer (tuatara.syntax:find-grammar "rust")
+                                                                          nil)))
+                               (unwind-protect
+                                    (progn
+                                      (setf (tuatara.syntax::syntax-rope syntax) (tuatara.buffer:buffer-text buffer)
+                                            (tuatara.syntax:syntax-tree syntax) (tuatara.syntax::%make-tree helper 1))
+                                      (false (funcall step syntax))
+                                      (true (tuatara.syntax:helper-alive helper)))
+                                 (tuatara.buffer:kill-buffer buffer)))))))
 
 (define-test (core-edges splice-reads-only-its-seams)
   ;; neighbours of one text stay as they were: a splice of a file of many pieces, its lines ended by a

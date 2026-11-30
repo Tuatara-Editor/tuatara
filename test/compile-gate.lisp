@@ -37,7 +37,9 @@
 
 (defun compile-warnings (system &key (own "tuatara") (load-outside #'identity))
   "Load SYSTEM, every part of OWN compiled afresh, and return the full
-warnings that gave, in words, in order (style warnings are not counted). What
+warnings that gave, in words, in order (style warnings are not counted, but
+for a generic function defined after a method of it, which the DEFGENERIC
+then redefines). What
 SYSTEM needs from outside OWN is loaded first, as LOAD-OUTSIDE, a function of
 their names, says; nothing of OWN is loaded before, so that a variable used
 before the file that defines it is seen."
@@ -45,7 +47,9 @@ before the file that defines it is seen."
          (warnings '()))
     (funcall load-outside (remove-if (lambda (name) (own-system-p name own)) needed))
     (handler-bind ((warning (lambda (w)
-                              (unless (or (typep w 'style-warning) (typep w 'uiop:compile-warned-warning))
+                              (unless (or (and (typep w 'style-warning)
+                                               (not (typep w 'sb-kernel:redefinition-with-defgeneric)))
+                                          (typep w 'uiop:compile-warned-warning))
                                 (push (princ-to-string w) warnings)))))
       (asdf:load-system system :force (remove-if-not (lambda (name) (own-system-p name own)) needed)))
     (reverse warnings)))

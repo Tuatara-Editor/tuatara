@@ -445,6 +445,13 @@ or :HUNG, so that each of several sessions in a test says how it ended."
            (is = 2 (tuatara.buffer:buffer-point b)))
       (tuatara.buffer:kill-buffer b))))
 
+(define-test (narrowing lifted-around-a-buffer-killed)
+  ;; a change asked for outside the part shown that kills the buffer leaves it as it is
+  (let ((b (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "lifted and killed") :text *narrowing-text*)))
+    (tuatara.buffer:narrow-buffer b 4 14)
+    (finish (tuatara.buffer:with-narrowing-lifted (b) (tuatara.buffer:kill-buffer b)))
+    (false (tuatara.buffer:buffer-narrowing b))))
+
 (define-test (narrowing init-file-lisp-sees-the-part)
   ;; the Lisp of an init file and M-: sees the part shown as the whole buffer: lines end at its
   ;; edges, and a loop over its lines ends

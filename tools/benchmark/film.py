@@ -10,15 +10,14 @@ RESULTS.jsonl is what the harness wrote for the run (harness --scenario
 replace), CASTS-DIRECTORY what it recorded (--record): one asciicast for each
 editor. tools/benchmark/run.sh --replace --film makes both and the film.
 
-Each editor's screen is played back from its recording in a pane of its own,
-two by two, each from its own start, so that all start together: the film
-shows what each would have shown in the same seconds. The first --real
-seconds play at their true speed, the rest --speed times as fast, which the
-clock at the top says. Above each pane are the editor's name and its own
-clock; below it, the last keys sent, in red how long a key has gone
-without the editor writing anything to the screen (from half a second on),
-and, once its run has ended, how. The
-film is encoded by ffmpeg (H.264 by OpenH264, or VP9 for a .webm name).
+Each editor's screen is played back from its recording in a pane of its own, two
+by two, each from its own start, so that all start together: the film shows what
+each would have shown in the same seconds. The first --real seconds play at
+their true speed, the rest --speed times as fast, which the clock at the top
+says. Above each pane are the editor's name and its own clock; below it, the
+last keys sent, in red how long a key has gone without the editor writing
+anything to the screen (from half a second on), and, once its run has ended,
+how. The film is encoded by ffmpeg (H.264 by OpenH264, or VP9 for a .webm name).
 
 Pillow draws the frames; it is used here only, never by the harness.
 """

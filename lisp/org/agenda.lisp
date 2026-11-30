@@ -48,8 +48,9 @@ Each is one of these:
 reads, written as *ORG-AGENDA-FILES* writes them: a package's own files join
 the agenda this way, the setting left as you wrote it. What they give is
 kept *ORG-AGENDA-FILES-ADDED-SECONDS*, the agenda asking for its files as
-often as it is drawn. One that fails gives none, and debug mode reports
-it.")
+often as it is drawn. They are called on the editor's thread alone: an agenda
+worked out on another thread takes what they gave last. One that fails gives
+none, and debug mode reports it.")
 
 (defparameter *org-agenda-files-added-seconds* 2
   "How long the files *ORG-AGENDA-FILE-FUNCTIONS* gave are kept before they
@@ -57,20 +58,23 @@ are asked again.")
 
 (defvar *org-agenda-files-added* nil
   "The files *ORG-AGENDA-FILE-FUNCTIONS* gave last: (FUNCTIONS TIME . FILES),
-TIME in internal time units.")
+TIME in internal time units. Written on the editor's thread alone.")
 
 (defun org-agenda-files-added ()
   "The files *ORG-AGENDA-FILE-FUNCTIONS* give, each function's in turn: those
 given less than *ORG-AGENDA-FILES-ADDED-SECONDS* ago, by the same functions,
-else asked again."
+else asked again. Away from the editor's thread the functions are not called:
+what they gave last, however old, else none."
   (let ((kept *org-agenda-files-added*)
         (now (get-internal-real-time)))
     (if (and kept (equal (first kept) *org-agenda-file-functions*)
-             (< (- now (second kept)) (* *org-agenda-files-added-seconds* internal-time-units-per-second)))
+             (or (away-from-editor-p)
+                 (< (- now (second kept)) (* *org-agenda-files-added-seconds* internal-time-units-per-second))))
         (cddr kept)
-        (let ((files (loop for function in *org-agenda-file-functions*
+        (let ((files (loop for function in (if (away-from-editor-p) '() *org-agenda-file-functions*)
                            append (copy-list (call-hook-function function)))))
-          (setf *org-agenda-files-added* (list* (copy-list *org-agenda-file-functions*) now files))
+          (unless (away-from-editor-p)
+            (setf *org-agenda-files-added* (list* (copy-list *org-agenda-file-functions*) now files)))
           files))))
 
 (defun org-agenda-files-in-force ()
@@ -99,7 +103,7 @@ A deadline's own -3d says otherwise for it."
   "The tag that makes a heading a reminder in the agenda.
 A reminder has one time and no duration: a date in its text or SCHEDULED:.
 It is listed on its day alone and not carried to later days, and it
-turns faint once its time has passed (*ORG-AGENDA-REMINDER-KIND-TEXT*).
+turns faint at its time (*ORG-AGENDA-REMINDER-KIND-TEXT*).
 The tag is a heading's own or one it takes from those above it.
 - text: the tag.
 - nil: no heading is a reminder."
@@ -148,8 +152,8 @@ UNIT START), TS the timestamp read and START its day; NIL when it has none
 
 (defun org-repeat-day (repeater current prefer)
   "The day of the timestamp whose REPEATER (as ORG-REPEATER-OF gives it) is
-nearest the day CURRENT: the repeat at or
-before CURRENT (PREFER :past), at or after it (:future), or the nearer."
+nearest the day CURRENT: the repeat at or before CURRENT (PREFER :past), at or
+after it (:future), or the nearer."
   (destructuring-bind (ts value unit start) repeater
     (if (<= current start)
         start
@@ -164,6 +168,10 @@ before CURRENT (PREFER :past), at or after it (:future), or the nearer."
               (#\m (multiple-value-bind (ty tm td) (day-date current)
                      (let* ((by (org-ts-year ts)) (bm (org-ts-month ts)) (bd (org-ts-day ts))
                             (months (* value (truncate (+ (* 12 (- ty by)) (- tm bm) (if (> td bd) 0 -1)) value))))
+                       ;; a day the month lacks counts on into the next (31 February is 3 March): one
+                       ;; that lands after CURRENT is the repeat after it
+                       (when (and (plusp months) (> (day-number by (+ bm months) bd) current))
+                         (decf months value))
                        (values (day-number by (+ bm months) bd) (day-number by (+ bm months value) bd)))))
               (#\y (multiple-value-bind (ty tm td) (day-date current)
                      (let* ((by (org-ts-year ts)) (bm (org-ts-month ts)) (bd (org-ts-day ts))
@@ -232,7 +240,7 @@ OPEN) or (:DONE-NOTE TIMESTAMP NIL NIL TICKED).")
 task.")
   (skip nil
         :documentation "The stretches of an agenda entry's text that belong to its checkbox items, each (START . END),
-read for them rather than for it.")
+in the order of the text, read for them rather than for it.")
   (line nil :documentation "The line an agenda entry's headline or item begins on in its file's text, from 0, or NIL."))
 
 (defun org-known-tags (&rest buffers)
@@ -243,10 +251,9 @@ agenda keeps them (ORG-AGENDA-FILES-KEPT), never opened for it."
     (dolist (buffer buffers)
       (when buffer
         (let ((parse (org-parse-now buffer)))
-          (when parse
-            (dolist (tag (org-file-tags (org-parse-text parse))) (pushnew tag tags :test #'string=))
-            (dolist (headline (org-headlines (org-parse-tree parse)))
-              (dolist (tag (org-property headline :tags)) (pushnew tag tags :test #'string=)))))))
+          (dolist (tag (org-file-tags (org-parse-text parse))) (pushnew tag tags :test #'string=))
+          (dolist (headline (org-headlines (org-parse-tree parse)))
+            (dolist (tag (org-property headline :tags)) (pushnew tag tags :test #'string=))))))
     (dolist (kept (org-agenda-files-kept (ignoring-errors-reported ("listing the agenda files")
                                             (org-agenda-file-paths))))
       (dolist (entry (second kept))
@@ -310,7 +317,10 @@ category as two more values."
                         (category (or (cdr (assoc "CATEGORY" properties :test #'string-equal)) category))
                         (begin (org-node-begin headline))
                         (line-end (string-line-end text begin))
-                        (heading (string-left-trim "* " (subseq text begin line-end)))
+                        ;; its stars and the blanks after them off, a bold title's own star kept
+                        (heading (string-left-trim *org-blanks*
+                                                   (subseq text (min line-end (+ begin (org-property headline :level)))
+                                                           line-end)))
                         (end (org-entry-end headline text))
                         (planning (let ((line (and (< line-end end) (org-line-at text (1+ line-end)))))
                                     (and line (org-planning-line-p line)
@@ -335,7 +345,7 @@ category as two more values."
              (let ((above (loop for h = (org-node-parent root) then (org-node-parent h)
                                 while (and h (eq (org-node-type h) 'headline)) collect h)))
                (walk root
-                     (org-merge-tags file-tags (loop for h in (reverse above) append (org-property h :tags)))
+                     (if above (org-headline-tags-in-force (first above) text file-tags) file-tags)
                      (or (loop for h in above
                                for own = (org-headline-property h "CATEGORY")
                                when own return own)
@@ -472,18 +482,35 @@ Nothing on disk is looked at."
 it out in the background, and to the one marking its days in the calendar, as
 they are on the editor's (TUATARA.RUNTIME:CARRY-SETTINGS).")
 
-(defun org-agenda-in-background (name work &key (settings *org-agenda-carried-settings*))
-  "Call WORK, a function, on a thread of its own named NAME with a snapshot of
-the agenda files (ORG-AGENDA-SNAPSHOT-WITH), those open taken here on the
-editor's thread, the agenda read from it there (*ORG-AGENDA-SNAPSHOT*), and
-the settings named by SETTINGS, a list, carried to it as they are here. The
-thread is returned."
+(defvar *org-agenda-snapshot-of-others* nil
+  "True while *ORG-AGENDA-SNAPSHOT* is of files other than the agenda's (the
+targets of a refile read in the background): the agenda files in force are
+then not the snapshot's (ORG-AGENDA-FILE-PATHS).")
+
+(defun org-agenda-work (function &key (settings *org-agenda-carried-settings*) paths)
+  "On the editor's thread: FUNCTION made ready to run on another thread. The
+function returned calls it with the same arguments, there with a snapshot of
+the agenda files (*ORG-AGENDA-SNAPSHOT*): those open taken here
+\(ORG-AGENDA-OPEN-SNAPSHOT), with the files the packages add, and the others
+read there (ORG-AGENDA-SNAPSHOT-WITH); and with the settings named by
+SETTINGS, a list, as they are here (TUATARA.RUNTIME:CARRY-SETTINGS). With
+PATHS, a list of native paths, the snapshot is of those files rather than the
+agenda's."
   (let ((open (org-agenda-open-snapshot)))
-    (tuatara.runtime:make-guarded-thread
-     (tuatara.runtime:carry-settings settings (lambda ()
-                                                (let ((*org-agenda-snapshot* (org-agenda-snapshot-with open)))
-                                                  (funcall work *org-agenda-snapshot*))))
-     :name name)))
+    (tuatara.runtime:carry-settings
+     settings
+     (lambda (&rest arguments)
+       (let ((*org-agenda-snapshot* (if paths (org-agenda-snapshot-with open paths) (org-agenda-snapshot-with open)))
+             (*org-agenda-snapshot-of-others* (and paths t)))
+         (apply function arguments))))))
+
+(defun org-agenda-in-background (name work &key (settings *org-agenda-carried-settings*) paths)
+  "Call WORK, a function, on a thread of its own named NAME with a snapshot of
+the agenda files, or of PATHS, and SETTINGS, as ORG-AGENDA-WORK gives them.
+The thread is returned."
+  (tuatara.runtime:make-guarded-thread
+   (org-agenda-work (lambda () (funcall work *org-agenda-snapshot*)) :settings settings :paths paths)
+   :name name))
 
 (defun org-agenda-snapshot-with (open &optional (paths (org-agenda-file-paths)))
   "Away from the editor's thread: a snapshot of the agenda files PATHS as
@@ -637,11 +664,12 @@ so that reading them here keeps nobody waiting."
   "The thread reading the agenda files for ORG-AGENDA-FILES-KEPT, while it runs.")
 
 (defun org-agenda-files-kept (paths)
-  "What the agenda keeps of each of the agenda files PATHS (ORG-AGENDA-FILE-READ),
-a list in their order: read now when those not kept as they are are few
-\(ORG-AGENDA-FILES-READ-SOON-P); else what is kept of each that is as it was
-read, NIL for the others, which are read in the background, said so, for the
-next time: what changed since is never given. On the editor's thread."
+  "What the agenda keeps of each of the Org files PATHS (ORG-AGENDA-FILE-READ),
+agenda files or others, a list in their order. When the files that changed
+are small together (ORG-AGENDA-FILES-READ-SOON-P) they are read now. Else each
+file that has not changed gives what is kept, each other one NIL, and those
+are read in the background for the next time, which is said. On the editor's
+thread."
   (if (org-agenda-files-read-soon-p paths)
       (mapcar (lambda (path) (ignoring-errors-reported ("reading ~a for the agenda" path)
                                (org-agenda-file-read path)))
@@ -654,7 +682,8 @@ next time: what changed since is never given. On the editor's thread."
                                           (lambda (snapshot)
                                             (dolist (taken snapshot)
                                               (ignoring-errors-reported ("reading ~a for the agenda" (first taken))
-                                                (org-agenda-file-read (first taken))))))))
+                                                (org-agenda-file-read (first taken)))))
+                                          :paths paths)))
         (mapcar (lambda (path)
                   (let ((kept (gethash path *org-agenda-file-cache*)))
                     (and kept (equal (first kept) (nth-value 1 (org-agenda-file-source path))) kept)))
@@ -698,25 +727,30 @@ and that directory; else :FILE, and NIL."
 PATHS), FILES the setting they came from and STAMPS the times of the directories
 listed for it, so that a directory is listed again only when it changed.")
 
-(defun org-agenda-file-paths (&optional (files (org-agenda-files-in-force)))
-  "FILES as native paths, the home directory written ~ taken as it is: a
-directory as the .org files in it, a pattern (* ?) as the files it matches, each
-in order of name, every file once; one that names no path passed over. The
-directories are listed again only when one of them changed
-\(*ORG-AGENDA-PATHS-KEPT*)."
-  (let* ((stamps (loop for file in files
-                       for path = (agenda-file-native file)
-                       for directory = (and path (nth-value 1 (agenda-file-kind file path)))
-                       collect (and directory (let ((stamp (tuatara.io:path-stamp directory :failure nil)))
-                                                (and stamp (tuatara.io:stamp-mtime stamp))))))
-         (kept *org-agenda-paths-kept*))
-    (if (and kept (equal (first kept) files) (equal (second kept) stamps))
-        (third kept)
-        (let ((paths (org-agenda-file-paths-listed files)))
-          (setf *org-agenda-paths-kept* (list (copy-list files) stamps paths))
-          (when (equal files (org-agenda-files-in-force))
-            (org-agenda-forget-files paths))
-          paths))))
+(defun org-agenda-file-paths (&optional (files nil files-given))
+  "FILES, the agenda files in force when not given, as native paths, the home
+directory written ~ taken as it is: a directory as the .org files in it, a
+pattern (* ?) as the files it matches, each in order of name, every file once;
+one that names no path passed over. The directories are listed again only
+when one of them changed (*ORG-AGENDA-PATHS-KEPT*). While an agenda is worked
+out from a snapshot of them (*ORG-AGENDA-SNAPSHOT*), the files in force are
+the snapshot's, looked at once when it was taken."
+  (if (and (not files-given) *org-agenda-snapshot* (not *org-agenda-snapshot-of-others*))
+      (mapcar #'first *org-agenda-snapshot*)
+      (let* ((files (if files-given files (org-agenda-files-in-force)))
+             (stamps (loop for file in files
+                           for path = (agenda-file-native file)
+                           for directory = (and path (nth-value 1 (agenda-file-kind file path)))
+                           collect (and directory (let ((stamp (tuatara.io:path-stamp directory :failure nil)))
+                                                    (and stamp (tuatara.io:stamp-mtime stamp))))))
+             (kept *org-agenda-paths-kept*))
+        (if (and kept (equal (first kept) files) (equal (second kept) stamps))
+            (third kept)
+            (let ((paths (org-agenda-file-paths-listed files)))
+              (setf *org-agenda-paths-kept* (list (copy-list files) stamps paths))
+              (when (equal files (org-agenda-files-in-force))
+                (org-agenda-forget-files paths))
+              paths)))))
 
 (defun org-agenda-file-paths-listed (files)
   "FILES as ORG-AGENDA-FILE-PATHS gives them, the directories listed now."
@@ -776,7 +810,8 @@ compiled."
 of tasks), its TYPE (one of *ORG-AGENDA-ITEM-TYPES*), its EXTRA (Scheduled:,
 Sched. 2x:, In   3 d.:, (1/3):), its TIME of day (930 for 09:30, or NIL) and
 the END of its time range (1500 for 14:00-15:00, or NIL), its ENTRY and TITLE,
-and its URGENCY, by which it is ordered (ORG-AGENDA-SORT)."
+its URGENCY, by which it is ordered (ORG-AGENDA-SORT), and of a deadline's line
+the DEADLINE-DAYS from its day to the deadline it stands for."
   (day nil :documentation "The day an agenda item is listed on, a day number, or NIL in a list of tasks.")
   (type nil :documentation "The type of an agenda item, one of *ORG-AGENDA-ITEM-TYPES*.")
   (extra nil :documentation "The extra text of an agenda item, such as Scheduled: or (1/3).")
@@ -784,7 +819,9 @@ and its URGENCY, by which it is ordered (ORG-AGENDA-SORT)."
   (end nil :documentation "The end of the time range of an agenda item, 1500 for 14:00-15:00, or NIL.")
   (entry nil :documentation "The agenda entry of an agenda item.")
   (title nil :documentation "The title of an agenda item.")
-  (urgency nil :documentation "The urgency of an agenda item, by which the agenda orders it."))
+  (urgency nil :documentation "The urgency of an agenda item, by which the agenda orders it.")
+  (deadline-days nil :documentation "Of the line of a deadline, the days from its day to the deadline it stands
+for: 0 on the deadline's own day, above 0 before it, below 0 past it; NIL for any other line."))
 
 (defun org-time-of-day (text)
   "The time of day TEXT holds first (09:30, 9:30-10:00, 3pm, as
@@ -827,15 +864,16 @@ one; TITLE as it is when it holds none, or nothing else."
              (left (string-trim " " (cl-ppcre:regex-replace-all "[ \\t]{2,}" plain " "))))
         (if (plusp (length left)) left title))))
 
-(defun org-agenda-item
-    (entry day type extra time urgency &key (search-heading t) (title (agenda-entry-title entry)) keep-title end)
+(defun org-agenda-item (entry day type extra time urgency
+                        &key (search-heading t) (title (agenda-entry-title entry)) keep-title end deadline-days)
   "An agenda line for ENTRY: TIME the timestamp text its time of day is read
 from (or :HEADING, its title's), NIL for none; with SEARCH-HEADING a title
 holding a time gives it when the timestamp has none, the time taken out of
 the title (unless KEEP-TITLE). On a day's line (DAY given) the dates written
 in the title are taken out of it unless *ORG-AGENDA-DATE-IN-TITLE*
 \(ORG-TITLE-WITHOUT-DATES). END, when given, is the end of its time range;
-else the range's end where the time is one."
+else the range's end where the time is one. DEADLINE-DAYS, of a deadline's
+line, the days to its deadline (ORG-AGENDA-DEADLINE-ITEM)."
   (multiple-value-bind (of-day range-end found)
       (cond ((null time) nil)
             ((and (stringp time) (org-agenda-stamp-time time)) (org-agenda-stamp-time time))
@@ -849,23 +887,25 @@ else the range's end where the time is one."
                       title))
            (title (if (and day (not *org-agenda-date-in-title*)) (org-title-without-dates title) title)))
       (make-org-agenda-item :day day :type type :extra extra :time of-day :entry entry :title title :urgency urgency
-                            :end (or end range-end)))))
+                            :end (or end range-end) :deadline-days deadline-days))))
 
 (defun agenda-entry-read-text (entry)
   "Fill ENTRY's STAMPS, RANGES and LOGS from its own text, not its planning
 line, a comment line's left out; ENTRY. A clock is read from its CLOCK: on
 \(ORG-READ-CLOCK-LINE), how long it ran and when it stopped kept when its line
-says both."
+says both. Complexity: O(the length of its text and its checkbox items)."
   (let* ((text (agenda-entry-text entry))
          (end (agenda-entry-end entry))
+         ;; the checkbox items' own stretches, in the order of the text, passed as the lines go
+         (skip (agenda-entry-skip entry))
          (stamps '()) (ranges '()) (logs '()))
     (loop for line-start = (agenda-entry-position entry) then (1+ line-end)
           ;; past the last line, which may have no newline after it: no line left
           for line-end = (or (and (< line-start end) (position #\Newline text :start line-start :end end)) end)
           while (< line-start end)
           ;; the lines of its checkbox items are theirs
-          unless (or (find-if (lambda (range) (and (<= (car range) line-start) (< line-start (cdr range))))
-                              (agenda-entry-skip entry))
+          unless (or (progn (loop while (and skip (<= (cdar skip) line-start)) do (pop skip))
+                            (and skip (<= (caar skip) line-start)))
                      (cl-ppcre:scan "^[ \\t]*#(?: |$)" text :start line-start :end line-end))
           do (multiple-value-bind (match match-end starts ends)
                  (cl-ppcre:scan *org-closed-or-clock-scanner* text :start line-start :end line-end)
@@ -951,16 +991,25 @@ the times cancelled and moved one at a time \(ORG-OCCURRENCE-NOTES)."
   (eq (agenda-entry-todo-type entry) 'done))
 
 (defun org-deadline-extra (late)
-  "What a deadline's line says before its title, LATE days past it (below 0,
-to come): 3 d. ago:, In   3 d.:, or Deadline: on its day."
+  "The words a deadline's line shows before its title, LATE days past it
+\(below 0 for one to come), such as \"3 d. ago:\", \"In   3 d.:\", or
+\"Deadline:\" on its day."
   (cond ((plusp late) (format nil "~2d d. ago: " late))
         ((minusp late) (format nil "In ~3d d.: " (- late)))
         (t "Deadline:  ")))
 
 (defun org-scheduled-extra (late)
-  "What a scheduled task's line says before its title, LATE days past its day:
-Sched. 2x:, or Scheduled: on its day."
+  "The words a scheduled task's line shows before its title, LATE days past its
+day, such as \"Sched. 2x:\", or \"Scheduled:\" on its day."
   (if (plusp late) (format nil "Sched.~2dx: " late) "Scheduled: "))
+
+(defun org-agenda-deadline-item (entry day days time urgency)
+  "The agenda line on DAY of ENTRY's deadline, DAYS before it (0 on its day,
+below 0 past it; ORG-ITEM-DEADLINE-DAYS): an upcoming deadline before it, the
+words before its title saying how far it is (ORG-DEADLINE-EXTRA); TIME and
+URGENCY as ORG-AGENDA-ITEM takes them."
+  (org-agenda-item entry day (if (plusp days) "upcoming-deadline" "deadline") (org-deadline-extra (- days))
+                   time urgency :deadline-days days))
 
 (defun org-agenda-deadlines (entries current today)
   "The deadline lines of ENTRIES on the day CURRENT, today being TODAY."
@@ -982,11 +1031,9 @@ Sched. 2x:, or Scheduled: on its day."
                                  (and today-p (/= deadline current) (getf (agenda-entry-facts entry) :moved)
                                       (org-moved-from-p (getf (agenda-entry-facts entry) :moved) deadline
                                                         (org-agenda-stamp-time text))))
-                       (list (org-agenda-item entry current
-                                              (if (and today-p (> deadline today)) "upcoming-deadline" "deadline")
-                                              (org-deadline-extra (if today-p (- diff) 0))
-                                              (if (and (/= current deadline) (/= current repeat)) nil text)
-                                              (+ (if today-p (- diff) 0) (agenda-entry-priority entry)))))))))
+                       (list (org-agenda-deadline-item entry current (if today-p diff 0)
+                                                       (if (and (/= current deadline) (/= current repeat)) nil text)
+                                                       (+ (if today-p (- diff) 0) (agenda-entry-priority entry)))))))))
 
 (defun org-log-on-day-p (stamp day)
   "True when STAMP, the timestamp of a note or clock line ([2026-10-01 Thu
@@ -1117,17 +1164,16 @@ before today are not past due."
                                                                   (org-scheduled-extra diff)
                                                                   text (+ 99 diff priority))))
                                           ((and deadline (or (>= diff 0) (<= (- diff) warning)))
-                                           (list (org-agenda-item entry current
-                                                                  (if (minusp diff) "upcoming-deadline" "deadline")
-                                                                  (org-deadline-extra diff)
-                                                                  text (+ diff priority)))))))
+                                           (list (org-agenda-deadline-item entry current (- diff)
+                                                                           text (+ diff priority)))))))
                                  ((and (org-rule-matches-p rule current)
                                        (if (> current today)
                                            (>= current open)
                                            (or (null last-done) (> current last-done))))
-                                  (list (org-agenda-item entry current (if deadline "deadline" "scheduled")
-                                                         (if deadline (org-deadline-extra 0) (org-scheduled-extra 0))
-                                                         text (+ 99 priority))))))))))
+                                  (list (if deadline
+                                            (org-agenda-deadline-item entry current 0 text (+ 99 priority))
+                                            (org-agenda-item entry current "scheduled" (org-scheduled-extra 0)
+                                                             text (+ 99 priority)))))))))))
 
 (defun org-agenda-progress (entries current)
   "In log mode, the lines of what ENTRIES closed and clocked on the day CURRENT;
@@ -1307,10 +1353,10 @@ when it has no time of day or the same as that line's."
   "True when ENTRY carries the tag *ORG-REMINDER-TAG*, its own or inherited."
   (and *org-reminder-tag* (member *org-reminder-tag* (agenda-entry-tags entry) :test #'string=) t))
 
-(defun org-headline-tags-in-force (headline text)
+(defun org-headline-tags-in-force (headline text &optional (file-tags (org-file-tags text)))
   "HEADLINE's tags with those it takes from the headlines above it and from
-TEXT's #+FILETAGS:, each once."
-  (let ((tags (org-file-tags text)))
+TEXT's #+FILETAGS:, FILE-TAGS, each once."
+  (let ((tags file-tags))
     (dolist (node (reverse (loop for node = headline then (org-node-parent node)
                                  while (and node (eq (org-node-type node) 'headline))
                                  collect node))
@@ -1417,15 +1463,6 @@ KEYWORD, the entries with that TODO keyword instead, done or not."
         ((string-equal name "DEADLINE") (agenda-entry-deadline entry))
         (t (cdr (assoc name (agenda-entry-properties entry) :test #'string-equal)))))
 
-(defun org-match-scanner (regex &key untrusted)
-  "REGEX, of a match's {regex}, made ready to match as a search reads it, case
-ignored; NIL for one that is no regular expression, or with UNTRUSTED, for
-one from a file, one that could take for ever, and the condition saying why
-as a second value."
-  (handler-case (tuatara.syntax:compile-pattern regex :case-fold t :untrusted untrusted)
-    ((or tuatara.syntax:pattern-refused cl-ppcre:ppcre-syntax-error) (condition)
-      (values nil condition))))
-
 (defun org-match-compare (op left right)
   "LEFT OP RIGHT, as a match compares them: RIGHT a scanner of a {regex} by
 matching (= or <>), a \"text\" as texts, else as numbers."
@@ -1468,11 +1505,13 @@ compared, or a tag, each a group.")
 (defun org-match-terms (group untrusted)
   "The terms of GROUP, a part of a match between its |, each (NEGATE SCANNER
 LEVEL-OP LEVEL PROPERTY OP VALUE TAG), the {regex} given made ready
-\(ORG-MATCH-SCANNER, with UNTRUSTED), a VALUE that is one too. Refused when
-any of GROUP is not a term, or a {regex} is not made ready."
+\(TUATARA.SYNTAX:COMPILE-PATTERN-OR-WHY, case ignored, with UNTRUSTED), a
+VALUE that is one too. Refused when any of GROUP is not a term, or a {regex}
+is not made ready."
   (let ((terms '()) (at 0))
     (flet ((scanner (regex)
-             (multiple-value-bind (scanner why) (org-match-scanner regex :untrusted untrusted)
+             (multiple-value-bind (scanner why)
+                 (tuatara.syntax:compile-pattern-or-why regex :case-fold t :untrusted untrusted)
                (or scanner (refuse "The match's {~a} is not run: ~a" regex why)))))
       (cl-ppcre:do-scans (s e starts ends *org-match-term-scanner* group)
         (unless (= s at) (return))

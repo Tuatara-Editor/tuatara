@@ -507,6 +507,110 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
            (false (tuatara.defaults::org-checkbox-line-p head)))
       (tuatara.buffer:kill-buffer buffer))))
 
+(define-test (org-internals heads-of-long-lines-cut-between-characters)
+  ;; TAB under a long line of two-octet letters, the formulas' preamble and a LaTeX preamble cut inside a character,
+  ;; and a #! line read for its language: each read up to the character the limit falls in
+  (let* ((line (concatenate 'string "E" (make-string 400 :initial-element #\å)))
+         (buffer (org-internals-buffer (format nil "* H~%~a~%- item~%" line)))
+         (item (- (tuatara.buffer:buffer-size buffer) 7)))
+    (unwind-protect
+         (progn
+           (false (tuatara.defaults::org-line-in-drawer-p buffer item))
+           (false (tuatara.defaults::org-line-folds-p buffer 4))
+           (let ((tuatara.defaults::*org-formula-header-reach* 100))
+             (true (stringp (tuatara.defaults::org-formula-preamble buffer))))
+           (let ((tuatara.defaults::*latex-environment-reach* 100))
+             (true (tuatara.defaults::latex-preamble buffer))))
+      (tuatara.buffer:kill-buffer buffer)))
+  (let ((rope (tuatara.text:make-rope (concatenate 'string "a" (make-string 200 :initial-element #\é)))))
+    (is = 128 (length (tuatara.syntax::injection-name-text rope 0 401)))))
+
+(define-test (org-internals object-candidates-found-without-patterns-at-words)
+  ;; prose of words that begin no object: no pattern tried at each word, the characters looked at alone (the part
+  ;; typed in is looked through so at every key)
+  (let ((text (coerce (with-output-to-string (s)
+                        (loop repeat 2000 do (write-string "some hands find simple clear sentences in the files " s)))
+                      'simple-string)))
+    (let ((tuatara.defaults::*org-text* text))
+      (false (tuatara.defaults::org-object-candidate 0 (length text)))
+      (let ((seconds (least-seconds (lambda () (tuatara.defaults::org-object-candidate 0 (length text))))))
+        (true (< seconds 3/1000) "~,4f s for 104 kB" seconds)))))
+
+(define-test (org-internals cookie-shares-rounded-down)
+  ;; a share is rounded down, as Org writes it: 2 of 3 is 66%, and 100% only once every box is ticked
+  (is string= "[66%]" (tuatara.defaults::org-cookie-text "[%]" 2 3))
+  (is string= "[87%]" (tuatara.defaults::org-cookie-text "[%]" 7 8))
+  (is string= "[99%]" (tuatara.defaults::org-cookie-text "[%]" 199 200))
+  (is string= "[100%]" (tuatara.defaults::org-cookie-text "[%]" 3 3))
+  (is string= "[0%]" (tuatara.defaults::org-cookie-text "[%]" 0 0)))
+
+(define-test (org-internals clock-mode-line-made-once-a-minute)
+  ;; the clock's text on the mode line made again when its minute changes, not at each frame
+  (let ((tuatara.defaults::*org-clock* (tuatara.defaults::make-org-clock :started 0 :task "Task"))
+        (tuatara.defaults::*org-now* 600))
+    (let ((shown (tuatara.defaults::org-clock-mode-line nil nil)))
+      (is string= "[0:10] (Task)" (first shown))
+      (is eq shown (tuatara.defaults::org-clock-mode-line nil nil))
+      (is string= "[0:10] (Task)" (tuatara.defaults::org-clock-title nil))
+      (let ((tuatara.defaults::*org-now* 660))
+        (is string= "[0:11] (Task)" (first (tuatara.defaults::org-clock-mode-line nil nil)))))))
+
+(define-test (org-internals folding-reads-lines-as-the-parser-does)
+  ;; a row of stars and stars before a tab are no headlines to TAB either; a drawer's end looked for within a bound
+  (let ((rope (tuatara.text:make-rope (format nil "*****~%*~cnot a headline~%* A headline~%" #\Tab))))
+    (false (tuatara.defaults::org-stars rope 0))
+    (false (tuatara.defaults::org-stars rope 6))
+    (is = 1 (tuatara.defaults::org-stars rope (+ 6 17))))
+  (let ((buffer (org-internals-buffer (format nil ":note:~%~{~a~%~}" (make-list 30 :initial-element "x")))))
+    (unwind-protect
+         (let ((tuatara.defaults::*org-drawer-most-lines* 10))
+           (multiple-value-bind (range stop) (tuatara.defaults::org-drawer-range buffer 0)
+             (false range)
+             (is = 27 stop)))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (org-internals export-keyword-answers-made-once)
+  ;; the tags an export leaves out and its quotation marks worked out once for its keywords, again when they change
+  (let ((tuatara.defaults::*org-export* (tuatara.defaults::make-org-export "" nil nil)))
+    (setf (tuatara.defaults::org-export-keywords tuatara.defaults::*org-export*)
+          (list (cons "EXCLUDE_TAGS" "secret") (cons "LANGUAGE" "sv")))
+    (multiple-value-bind (tags calls) (counting-calls (tuatara.defaults::org-export-tag-list)
+                                        (tuatara.defaults::org-export-excluded-tags)
+                                        (tuatara.defaults::org-export-excluded-tags))
+      (is equal '("secret") tags)
+      (is = 1 calls))
+    (multiple-value-bind (marks calls) (counting-calls (tuatara.defaults::export-language-code)
+                                         (tuatara.defaults::export-quote-marks)
+                                         (tuatara.defaults::export-quote-marks))
+      (true marks)
+      (is = 1 calls))
+    (setf (tuatara.defaults::org-export-keywords tuatara.defaults::*org-export*) (list (cons "EXCLUDE_TAGS" "private")))
+    (is equal '("private") (tuatara.defaults::org-export-excluded-tags))))
+
+(define-test (org-internals bracket-typed-in-a-long-line-copies-none-of-it)
+  ;; a [ typed far into a long line of an Org buffer is told from the line's sizes, nothing of it copied
+  (let ((buffer (org-internals-buffer (format nil "~a~%" (make-string 100000 :initial-element #\x)))))
+    (unwind-protect
+         (let ((tuatara.defaults::*current-buffer* buffer))
+           (tuatara.modes:set-major-mode buffer 'tuatara.defaults::org-mode)
+           (setf (tuatara.buffer:buffer-point buffer) 50000)
+           (is = 0 (nth-value 1 (counting-calls (tuatara.buffer:buffer-string)
+                                  (tuatara.defaults::org-checkbox-typed buffer #\[)))))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (org-internals font-asked-matched-whole)
+  ;; fontconfig answering with a font whose name begins with the one asked for: taken as not installed
+  (counting-calls (tuatara.defaults::fontconfig-match :stub "Noto Sans Mono|en|20-7e")
+    (false (tuatara.defaults::font-characters "Noto Sans")))
+  (counting-calls (tuatara.defaults::fontconfig-match :stub "Noto Sans|en|20-7e")
+    (is equalp #((#x20 . #x7e)) (tuatara.defaults::font-characters "Noto Sans"))))
+
+(define-test (org-internals picture-resized-only-in-org-buffers)
+  ;; asked in a buffer not in Org mode, the picture command says so before reading the buffer as Org
+  (is = 0 (nth-value 1 (counting-calls (tuatara.defaults::org-buffer-parts)
+                         (run-keys "M-x o r g - r e s i z e - p i c t u r e RET"
+                                   :text (format nil "[[file:a.png]]~%") :width 80 :height 10)))))
+
 (define-test (org-internals unclosed-openings-parsed-in-a-line-each)
   ;; drawers, blocks and environments never closed, and \( or @@ never closed in a paragraph: each line looked at a few
   ;; times, not to the end again for each
@@ -725,6 +829,22 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
     ;; for each megabyte more of text: a copy was megabytes, nothing now
     (let ((per-megabyte (/ (- (consed (* 4 1024 1024)) (consed (* 1024 1024))) 3)))
       (true (< per-megabyte (* 16 1024)) "~:d octets for each megabyte" per-megabyte))))
+
+(define-test (org-internals markdown-link-with-a-nul-leads-nowhere)
+  ;; %00 in a link's file name would end the name where the system reads it, opening notes.md for
+  ;; notes.md%00.png: such a link leads nowhere, no file visited
+  (let ((buffer (org-internals-buffer (format nil "See [x](notes.md%00.png)~%")))
+        (visits 0))
+    (sb-int:encapsulate 'tuatara.defaults::visit-path 'count
+                        (lambda (function &rest arguments) (incf visits) (apply function arguments)))
+    (unwind-protect
+         (with-messages-said (said)
+           (setf (tuatara.buffer:buffer-point buffer) 5)
+           (true (tuatara.defaults::markdown-follow-link buffer))
+           (true (search "The link leads nowhere" (said)) "~a" (said)))
+      (sb-int:unencapsulate 'tuatara.defaults::visit-path 'count)
+      (tuatara.buffer:kill-buffer buffer))
+    (is = 0 visits)))
 
 (define-test (org-internals tab-reads-a-bounded-subtree)
   ;; TAB on a headline of a large file not yet parsed reads at most a few megabytes for its
@@ -1072,4 +1192,34 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
                          do (sleep 1/50)))))
       (sb-int:unencapsulate 'tuatara.defaults::org-assemble 'held)
       (setf (tuatara.buffer:buffer-mapping buffer) nil)
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (org-internals parse-asked-again-after-its-worker-ended)
+  ;; a parse worker that ends abnormally leaves its job unasked: asked again for the same version, it is parsed
+  (let ((buffer (org-internals-buffer (format nil "* One~%Text~%")))
+        (aborted nil)
+        (tuatara.defaults::*org-parse-at-once* 0)
+        (tuatara.defaults::*org-parse-wait* 0))
+    (sb-int:encapsulate 'tuatara.defaults::org-worker-parse 'ended
+                        (lambda (function &rest arguments)
+                          (if (and (equal (sb-thread:thread-name sb-thread:*current-thread*) "tuatara org parse")
+                                   (not (shiftf aborted t)))
+                              (sb-thread:abort-thread)
+                              (apply function arguments))))
+    (unwind-protect
+         (let ((state (tuatara.defaults::org-buffer-state buffer))
+               (version (tuatara.buffer:buffer-version buffer)))
+           (tuatara.defaults::org-buffer-parse buffer)
+           (loop repeat 250
+                 until (and aborted (not (tuatara.defaults::org-worker-alive-p state)))
+                 do (sleep 1/50))
+           (true aborted)
+           (tuatara.defaults::org-buffer-parse buffer)
+           (true (loop repeat 250
+                       when (let ((result (tuatara.defaults::org-state-result state)))
+                              (and result (>= (tuatara.defaults::org-version-number (third result))
+                                              (tuatara.defaults::org-version-number version))))
+                         return t
+                       do (sleep 1/50))))
+      (sb-int:unencapsulate 'tuatara.defaults::org-worker-parse 'ended)
       (tuatara.buffer:kill-buffer buffer))))

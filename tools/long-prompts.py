@@ -20,9 +20,10 @@ before the call gives it, and one that is a call of a function the editor or
 the file defines by the form that function returns. A variable in the prompt
 that a LET-style binding gives a call of such a function that returns a
 FORMAT counts that format control's text as well. A prompt is listed when its
-text is more than LIMIT columns, or whatever its length when it formats a path
-(path), a list (list; so is a call of LIST-QUESTION inside a format), more than keys after its question mark
-(after ?) or a clause ending in a semicolon before it (before ?).
+text is more than LIMIT columns, or whatever its length when it formats a
+path (path), a list (list; so is a call of LIST-QUESTION inside a format),
+more than keys after its question mark (after ?) or a clause ending in a
+semicolon before it (before ?).
 Such a question should keep the prompt to the thing asked and its keys, the
 rest given as :details. Prints one line per question as
 REPOSITORY/FILE:LINE: NAME COLUMNS and what else it does, with where the

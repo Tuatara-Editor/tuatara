@@ -1714,3 +1714,46 @@ file sets them."
       (let ((small (consed 1)) (large (consed 4)))
         (true (< large (* 1024 1024)) "~:d octets for a note of 4 MB" large)
         (true (< (- large small) (* 256 1024)) "~:d octets more for 3 MB more" (- large small))))))
+
+(define-test (formatted note-links-read-in-one-pass)
+  ;; a long line of brackets with no link's end is read once, not again from each bracket
+  (flet ((seconds (text kind)
+           (let ((start (get-internal-real-time)))
+             (tuatara.defaults::formatted-linked-identifiers text kind)
+             (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+    (let ((org (with-output-to-string (s) (write-string "[[denote:x::" s) (dotimes (i 20000) (write-string "][" s))))
+          (markdown (make-string 40000 :initial-element #\[)))
+      (true (< (seconds org :org) 1/2))
+      (true (< (seconds markdown :markdown-yaml) 1/2))))
+  ;; what each kind of link leads to: the note, a place in it, labelled or not
+  (flet ((ids (text kind)
+           (sort (alexandria:hash-table-keys (tuatara.defaults::formatted-linked-identifiers text kind)) #'string<)))
+    (is equal '("20260101T000001" "20260101T000002" "20260101T000003")
+        (ids "[[denote:20260101T000001][a [b] c]] [[denote:20260101T000002::#x]] [[denote:20260101T000003::y][z]]"
+             :org))
+    (is equal '("20260101T000001" "20260101T000002" "20260101T000003")
+        (ids "[a](denote:20260101T000001) [b](denote:20260101T000002::#x) [[denote:20260101T000003]]"
+             :markdown-yaml))))
+
+(define-test (formatted sequence-levels-ordered-however-long)
+  ;; a level of six or more characters orders after a shorter one, as a level of fewer does
+  (flet ((key (sequence) (tuatara.defaults::formatted-sequence-key sequence)))
+    (true (string< (key "99999") (key "100000")))
+    (true (string< (key "1=99999") (key "1=100000")))
+    (true (string< (key "1") (key "1=1")))
+    (true (string< (key "1z") (key "1za")))
+    (true (string< (key "2") (key "10")))))
+
+(define-test (formatted listing-stops-at-its-most-files)
+  ;; once the most files are found, no more directories are listed
+  (with-test-directory (dir)
+    (dolist (name '("20260101T000001--a.org" "20260101T000002--b.org" "zz/20260101T000003--c.org"))
+      (let ((path (merge-pathnames name dir)))
+        (ensure-directories-exist path)
+        (alexandria:write-string-into-file "* x" path)))
+    (let ((tuatara-user::*formatted-file-directory* (namestring dir))
+          (tuatara.defaults::*formatted-block-most-files* 2))
+      (multiple-value-bind (files listed) (counting-calls (tuatara.defaults::directory-listing)
+                                            (tuatara.defaults::formatted-block-listing))
+        (is = 2 (length files))
+        (is = 1 listed)))))

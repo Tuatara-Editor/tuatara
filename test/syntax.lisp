@@ -47,6 +47,39 @@ the parser. Release them with RELEASE-PARSE."
   "RANGES of ASCII TEXT as (TEXT FACE) pairs."
   (mapcar (lambda (r) (list (subseq text (first r) (second r)) (third r))) ranges))
 
+(define-test (syntax injected-parse-handed-over-when-it-dies)
+  ;; a parse of text in another language ended by a lack of memory is still handed over, each text
+  ;; failed, so the next can start and nothing waits on it
+  (let ((syntax (tuatara.syntax::%make-syntax nil nil nil)))
+    (with-functions-replaced ((tuatara.syntax::parse-texts (lambda (&rest arguments)
+                                                             (declare (ignore arguments))
+                                                             (error 'storage-condition))))
+      (tuatara.syntax::start-injected-parse syntax nil (tuatara.text:make-rope "") '())
+      (true (tuatara.syntax::take-in-injected-parse syntax :wait 5 :round nil))
+      (false (tuatara.syntax::syntax-injected-parse syntax)))))
+
+(define-test (syntax injected-parse-waited-for-with-the-lock)
+  ;; a wait for a parse of text in another language whose time runs out while another holds the
+  ;; lock (a timed wait then comes back without it) takes the lock again before it looks
+  (let* ((syntax (tuatara.syntax::%make-syntax nil nil nil))
+         (parse (tuatara.syntax::make-injected-parse 0 '() '() nil))
+         (letting-go nil)
+         (holder nil))
+    (setf (tuatara.syntax::syntax-injected-parse syntax) parse
+          holder (sb-thread:make-thread
+                  (lambda ()
+                    (sleep 0.05)
+                    (sb-thread:with-mutex ((tuatara.syntax::syntax-lock syntax))
+                      (setf (tuatara.syntax::injected-parse-finished parse) t)
+                      (sb-thread:condition-broadcast (tuatara.syntax::syntax-done syntax))
+                      ;; held past the waiter's time
+                      (sleep 0.4)
+                      (setf letting-go t)))))
+    (unwind-protect
+         (progn (true (tuatara.syntax::take-in-injected-parse syntax :wait 0.2 :round nil))
+                (true letting-go "looked before the lock was had"))
+      (sb-thread:join-thread holder :default nil))))
+
 (define-test (syntax rules-colour-windows-quickly)
   ;; no pattern keeps a query from skipping the text before the lines it
   ;; colours or indents
@@ -252,6 +285,31 @@ what stopped the walk (NIL at a bracket)."
            (is equal '("(list 'a \"x ) y\")") (pairs (search "(list" text) 1))
            (is equal '("(s #\\( )") (pairs (search "#\\(" text) 1))
            (is equal 3 (length (pairs (search "'a" text) 9))))
+      (tuatara.syntax:detach-syntax buffer)
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax expressions-past-comments-in-few-requests)
+  ;; a run of comments between expressions is passed over with a few requests to the helper, not one for each
+  (let* ((comments (format nil "~{// line ~d~%~}" (loop for i below 40 collect i)))
+         (text (format nil "fn f() {~%    a;~%~a    b;~%}~%" comments))
+         (buffer (tuatara.buffer:make-buffer "*comments*" :text text))
+         (syntax (tuatara.syntax:attach-syntax buffer (tuatara.syntax:find-grammar "rust")))
+         (tuatara.syntax:*syntax-wait* 30)
+         (asked 0))
+    (unwind-protect
+         (progn
+           (tuatara.syntax:syntax-ready-tree syntax)
+           (sb-int:encapsulate 'tuatara.syntax::node-ancestry 'counted
+                               (lambda (function &rest arguments) (incf asked) (apply function arguments)))
+           (unwind-protect
+                (let ((after-a (1+ (search "a;" text)))
+                      (b (search "b;" text)))
+                  (is = (+ b 2) (tuatara.syntax:expression-end syntax (1+ after-a)))
+                  (true (< asked 5) "~d requests forward" asked)
+                  (setf asked 0)
+                  (is = (search "a;" text) (tuatara.syntax:expression-start syntax b))
+                  (true (< asked 5) "~d requests backward" asked))
+             (sb-int:unencapsulate 'tuatara.syntax::node-ancestry 'counted)))
       (tuatara.syntax:detach-syntax buffer)
       (tuatara.buffer:kill-buffer buffer))))
 
@@ -790,6 +848,68 @@ should not, drawn with the random state RANDOM."
       (tuatara.syntax:detach-syntax buffer)
       (tuatara.buffer:kill-buffer buffer))))
 
+(define-test (syntax prefetched-matches-call-once)
+  ;; the function given matches asked for ahead is called once, whatever values it returns
+  (multiple-value-bind (tree rope parser) (parse-string "rust" "fn main() { let a = 1; }")
+    (unwind-protect
+         (let ((query (tuatara.syntax:compile-query (tuatara.syntax:find-grammar "rust") "(identifier) @name"))
+               (calls 0))
+           (tuatara.syntax::call-with-prefetched-matches
+            (tuatara.syntax::tree-helper tree) (list (list query tree 0 (tuatara.text:rope-octet-length rope)))
+            (lambda () (incf calls) (values)))
+           (is = 1 calls))
+      (release-parse tree parser))))
+
+(define-test (syntax match-cut-short-not-read-past)
+  ;; a reply whose last match is cut short before its first eight octets is refused unread: nothing past it is read
+  (let* ((size (* 128 1024))
+         (sap (sb-posix:mmap nil size (logior sb-posix:prot-read sb-posix:prot-write)
+                             (logior sb-posix:map-private sb-posix:map-anon) -1 0))
+         (half (floor size 2)))
+    ;; the upper half let go, so that reading past the lower half's end faults
+    (sb-posix:munmap (sb-sys:sap+ sap half) half)
+    (unwind-protect
+         (let ((query (tuatara.syntax:compile-query (tuatara.syntax:find-grammar "rust") "(identifier) @name"))
+               (rope (tuatara.text:string->rope "fn main() {}"))
+               (failed nil))
+           (call-with-fake-helper
+            :never
+            (lambda (helper)
+              (handler-case (tuatara.syntax::decode-matches (lambda (&rest arguments) (declare (ignore arguments)))
+                                                            query rope helper sap (- half 2) 2 0 12)
+                (error (e) (setf failed (princ-to-string e))))
+              (false failed)
+              (is eq :broken (tuatara.syntax:helper-ended helper)))))
+      (sb-posix:munmap sap half))))
+
+(define-test (syntax detached-at-once-keeps-no-parser)
+  ;; a parse handed over just before the syntax is let go is not run: no parser is made for it that
+  ;; nothing deletes
+  (let ((made (list 0)) (deleted (list 0)) (buffers '()))
+    (sb-int:encapsulate 'tuatara.syntax:make-parser 'counted
+                        (lambda (original &rest arguments)
+                          (let ((parser (apply original arguments)))
+                            (when parser (sb-ext:atomic-incf (car made)))
+                            parser)))
+    (sb-int:encapsulate 'tuatara.syntax:delete-parser 'counted
+                        (lambda (original parser)
+                          (when parser (sb-ext:atomic-incf (car deleted)))
+                          (funcall original parser)))
+    (unwind-protect
+         (progn
+           (dotimes (i 5)
+             (let ((buffer (tuatara.buffer:make-buffer (format nil "*syntax-detached-~d*" i)
+                                                       :text "fn main() { let a = [1, 2, 3]; }")))
+               (push buffer buffers)
+               (let ((worker (tuatara.syntax::syntax-worker
+                              (tuatara.syntax:attach-syntax buffer (tuatara.syntax:find-grammar "rust")))))
+                 (tuatara.syntax:detach-syntax buffer)
+                 (true (tuatara.runtime:join-within worker 10)))))
+           (is = (car made) (car deleted) "~d parsers made, ~d deleted" (car made) (car deleted)))
+      (sb-int:unencapsulate 'tuatara.syntax:make-parser 'counted)
+      (sb-int:unencapsulate 'tuatara.syntax:delete-parser 'counted)
+      (dolist (buffer buffers) (tuatara.buffer:kill-buffer buffer)))))
+
 (defun fault-buffer (name)
   "A Rust buffer NAME whose parse failed in the grammar's own code, as the
 parsing thread records it, and its syntax, as two values."
@@ -1308,6 +1428,28 @@ has, ended after."
     (sb-ext:atomic-push number (car tuatara.syntax::**queries-let-go**))
     (tuatara.syntax::ensure-query helper (tuatara.syntax:compile-query grammar "(identifier) @kept.on"))
     (false (gethash number (tuatara.syntax::helper-queries helper)))
+    (true (tuatara.syntax::helper-alive helper))))
+
+(define-test (syntax queries-let-go-after-a-late-answer)
+  ;; a helper answering late when asked to let go of a query is asked again for the others by the
+  ;; query after
+  (let* ((grammar (tuatara.syntax:find-grammar "rust"))
+         (first (tuatara.syntax:compile-query grammar "(identifier) @late.first"))
+         (second (tuatara.syntax:compile-query grammar "(identifier) @late.second"))
+         (numbers (list (tuatara.syntax::query-number first) (tuatara.syntax::query-number second)))
+         (helper (tuatara.syntax::kept-helper :rules))
+         (calls 0))
+    (dolist (number numbers)
+      (true (gethash number (tuatara.syntax::helper-queries helper)))
+      (sb-ext:atomic-push number (car tuatara.syntax::**queries-let-go**)))
+    (sb-int:encapsulate 'tuatara.syntax::call-send 'late
+                        (lambda (function call &rest arguments)
+                          (if (= 1 (incf calls)) :late (apply function call arguments))))
+    (unwind-protect (tuatara.syntax::forget-queries)
+      (sb-int:unencapsulate 'tuatara.syntax::call-send 'late))
+    (tuatara.syntax::ensure-query helper (tuatara.syntax:compile-query grammar "(identifier) @late.kept"))
+    (dolist (number numbers)
+      (false (gethash number (tuatara.syntax::helper-queries helper)) "query ~d still held" number))
     (true (tuatara.syntax::helper-alive helper))))
 
 (define-test (syntax string-kinds-told-without-garbage)

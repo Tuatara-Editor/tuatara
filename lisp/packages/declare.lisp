@@ -158,7 +158,7 @@ beginning with a -."
 (defun signer-fingerprint (text)
   "The key's fingerprint TEXT writes, as it is compared: spaces taken out, and
 a GNU Privacy Guard (GPG) key's hexadecimal digits in capitals; a secure shell
-(SSH) key's (SHA256:...) as written."
+\(SSH) key's (SHA256:...) as written."
   (let ((bare (remove #\Space text)))
     (if (every (lambda (c) (digit-char-p c 16)) bare) (string-upcase bare) bare)))
 
@@ -251,10 +251,20 @@ it.
   (tuatara.io:native (tuatara.io:chosen-directory '*packages-directory*
                                                   (merge-pathnames "tuatara/packages/" (tuatara.io:data-home)))))
 
+(defun package-source-name (where)
+  "The name of the directory of the packages directory the packages of the
+repository at WHERE are kept in."
+  (tuatara.io:path-file-name where))
+
+(defun package-source-directory (where)
+  "The directory of the packages directory the packages of the repository at
+WHERE are kept in, with the file of the signers trusted for it."
+  (format nil "~a~a/" (packages-directory) (package-source-name where)))
+
 (defun package-kept-directory (where name)
   "The directory the package NAME of the repository at WHERE is kept in, a directory
 for each commit of it fetched."
-  (format nil "~a~a/~a/" (packages-directory) (tuatara.io:path-file-name where) name))
+  (format nil "~a~a/" (package-source-directory where) name))
 
 (defun package-directory-for (where name commit)
   "The directory a commit of the repository at WHERE is kept in for the package NAME."
@@ -332,6 +342,10 @@ it has loaded.")
 (defvar *deferred-packages* '()
   "The names of the packages named to be loaded later (:defer, :commands,
 :modes) that are not loaded yet.")
+
+(defvar *package-after* '()
+  "What each package's load-package names :after, each (NAME . AFTER): the
+package or group it is loaded after, which it may be built on.")
 
 (defvar *packages-waiting* '()
   "The packages waiting for another to load first (:after), each (OTHER NAME
@@ -467,11 +481,16 @@ put back and said, as for the rest of the init file
 
 (defun package-loaded (name)
   "What follows the package NAME's loading: it counts as loaded, its :config is
-evaluated, the packages waiting for it (:after) load, and the commands of it
-run before it had loaded run (*COMMANDS-AFTER-LOAD*)."
+evaluated, its commands made before it loaded run its own
+\(TAKE-PACKAGE-COMMAND), the packages waiting for it (:after) load, and the
+commands of it run before it had loaded run (*COMMANDS-AFTER-LOAD*)."
   (pushnew name *loaded-packages* :test #'string=)
   (setf *unloaded-packages* (remove name *unloaded-packages* :test #'string=))
   (run-package-forms name :config (cdr (assoc name *package-configs* :test #'string=)))
+  ;; its commands made before it loaded run its own from now on
+  (loop for (command owner . stub) in *package-command-stubs*
+        when (and (string= owner name) (eq (gethash command *commands*) stub))
+          do (take-package-command command stub))
   (let ((waiting (remove name *packages-waiting* :key #'car :test-not #'string=)))
     (setf *packages-waiting* (alist-without name *packages-waiting*))
     (dolist (entry (reverse waiting)) (funcall (cddr entry))))
@@ -525,7 +544,7 @@ said in *Messages* alone. Returns LOADED, or NIL when it failed."
 \(START-PACKAGE-LOAD): the editor's session runs, this is its thread, and
 the init file is not being read, which goes on only once its packages have
 loaded."
-  (and (running-editor) (not (away-from-editor-p)) (null *start-package-times*)))
+  (and (on-editor-thread-p) (null *start-package-times*)))
 
 (defun loading-package (name where load &optional then compile)
   "Load the package NAME by calling LOAD, then what follows (PACKAGE-LOADED),
@@ -563,6 +582,24 @@ returned is returned, or NIL."
                                                 (error (e) (values nil e)))
           (funcall then (package-load-ended name where start loaded failure))))))
 
+(defun take-package-command (command stub)
+  "Have COMMAND, made a command of a package not loaded yet that runs STUB
+\(PACKAGE-COMMAND-STUB), run the command of that name the package has defined
+since: when the package defined it under a name of its own, COMMAND runs it
+and is kept for the keys bound to it alone, so that
+\[execute-extended-command] offers the name once. Returns the function
+COMMAND runs now, or NIL while the package has no such command."
+  (let* ((other (loop for s being the hash-keys of *commands*
+                      when (and (not (eq s command)) (string= (symbol-name s) (symbol-name command)))
+                        return s))
+         (real (cond (other (gethash other *commands*))
+                     ((not (eq (symbol-function command) stub)) (symbol-function command)))))
+    (when real
+      (install-command command real)
+      (when other
+        (setf (key-only-command-p command) t)))
+    real))
+
 (defun package-command-stub (command name start)
   "Make COMMAND, a command of the package NAME not loaded yet, one that calls
 START to load it and then runs the command the package has of that name. It
@@ -571,16 +608,9 @@ package has loaded (asked about first, or fetched), or says why it could not
 load. A command of that name there is already is left as it is."
   (unless (find-command (symbol-name command))
     (let (stub)
-      (labels ((real ()
-                 (let ((other (loop for s being the hash-keys of *commands*
-                                    when (and (not (eq s command)) (string= (symbol-name s) (symbol-name command)))
-                                    return s)))
-                   (cond (other (gethash other *commands*))
-                         ((not (eq (symbol-function command) stub)) (symbol-function command)))))
-               (run-real ()
-                 (let ((real (real)))
+      (labels ((run-real ()
+                 (let ((real (take-package-command command stub)))
                    (when real
-                     (install-command command real)
                      (funcall real)
                      t))))
         (setf stub (lambda ()
@@ -615,7 +645,10 @@ is removed and so not loaded (PACKAGE-REMOVED-P)."
 AFTER, once the package AFTER has loaded; with COMMANDS or MODES, when one of
 those commands is first run or a buffer is first in one of those modes; with
 DEFER alone, once the editor has started. Never once NAME is removed
-\(PACKAGE-REMOVED-P)."
+\(PACKAGE-REMOVED-P). AFTER is kept (*PACKAGE-AFTER*)."
+  (setf *package-after* (if after
+                            (acons name after (alist-without name *package-after*))
+                            (alist-without name *package-after*)))
   (let* ((started nil)
          (start (lambda ()
                   (unless started
@@ -635,36 +668,16 @@ DEFER alone, once the editor has started. Never once NAME is removed
            (defer-action start))
           (t (funcall start)))))
 
-(defun edit-distance (a b)
-  "How many letters must be put in, taken out, changed or swapped with the one
-beside them to make the string A into B (Damerau's distance, each letter
-changed once at most), case ignored."
-  (let ((d (make-array (list (1+ (length a)) (1+ (length b))))))
-    (dotimes (i (1+ (length a))) (setf (aref d i 0) i))
-    (dotimes (j (1+ (length b))) (setf (aref d 0 j) j))
-    (loop for i from 1 to (length a)
-          do (loop for j from 1 to (length b)
-                   do (let ((cost (if (char-equal (char a (1- i)) (char b (1- j))) 0 1)))
-                        (setf (aref d i j)
-                              (min (1+ (aref d (1- i) j)) (1+ (aref d i (1- j))) (+ (aref d (1- i) (1- j)) cost)))
-                        (when (and (> i 1) (> j 1)
-                                   (char-equal (char a (1- i)) (char b (- j 2)))
-                                   (char-equal (char a (- i 2)) (char b (1- j))))
-                          (setf (aref d i j) (min (aref d i j) (1+ (aref d (- i 2) (- j 2)))))))))
-    (aref d (length a) (length b))))
-
 (defun known-package-name-near (name)
   "The name of a package, of Tuatara itself or of a mode NAME is a letter or
-two away from, as a mistyping of it would be, or NIL: one letter for a name
-of four letters or fewer, two for a longer one."
-  (let ((most (if (<= (length name) 4) 1 2)))
-    (find-if (lambda (known) (<= 1 (edit-distance name known) most))
-             (append (mapcar #'first *declared-packages*) (list "tuatara")
-                     (mapcar (lambda (mode) (let ((text (string-downcase (symbol-name mode))))
-                                              (if (uiop:string-suffix-p text "-mode")
-                                                  (subseq text 0 (- (length text) 5))
-                                                  text)))
-                             (mode-names))))))
+two away from, as a mistyping of it would be (NAME-NEAR-P), or NIL."
+  (find-if (lambda (known) (and (string-not-equal name known) (name-near-p name known)))
+           (append (mapcar #'first *declared-packages*) (list "tuatara")
+                   (mapcar (lambda (mode) (let ((text (string-downcase (symbol-name mode))))
+                                            (if (uiop:string-suffix-p text "-mode")
+                                                (subseq text 0 (- (length text) 5))
+                                                text)))
+                           (mode-names)))))
 
 (defun declare-package
     (name &key left-out source version file directory signers plain defer after commands modes init config)
@@ -788,7 +801,7 @@ Otherwise it is fetched in the background first."
                 (wait-for-sweep (package-kept-directory where name)
                                 (lambda () (load-package-from name source version file))))
            nil)
-          ((not (or (local-source-p where) (and directory (probe-file directory))))
+          ((not (or (local-source-p where) (and directory (tuatara.io:path-kind (tuatara.io:native directory)))))
            (start-package-fetch name where version file key :quiet t))
           ((and entry (not (local-source-p where))
                 (or (not (fourth entry)) (kept-version-check-needed-p where entry))

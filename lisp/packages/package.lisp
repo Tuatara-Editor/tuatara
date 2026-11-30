@@ -13,12 +13,13 @@
                 #:ignoring-errors-reported #:refusal #:refuse
                 #:define-setting)
   (:import-from #:tuatara.git
-                #:*git-safety* #:git-failure-words #:git-hash-p #:git-network-environment #:run-git-program)
+                #:git-failure-words #:git-hash-p #:git-network-environment #:run-git-program)
   (:import-from #:tuatara.defaults
                 #:*display-toggles* #:*global-keymap* #:*init-file-stop* #:*mode-commands*
                 #:act-on-list #:ask-list-question #:buffer-in-mode #:commands-for-mode #:config-file
                 #:define-state-list #:delete-entries
-                #:display-toggle-name #:entry-list-keys #:entry-preview-again #:entry-preview-keys #:entry-preview-width
+                #:display-toggle-name #:name-near-p
+                #:entry-list-keys #:entry-preview-again #:entry-preview-keys #:entry-preview-width
                 #:escape-path #:field-line-key #:gpg-signatures #:gpg-status-lines #:keep-shown-current #:list-entry-at
                 #:list-entry-noun #:list-mark-face
                 #:list-mark-sign #:list-preview-p #:list-question #:map-text-forms #:mark-from-outside

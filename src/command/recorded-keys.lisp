@@ -54,21 +54,33 @@ when no keys play."
       (setf (playing-failed playing) :quit)
       t)))
 
+(defvar *plays-edits* '()
+  "While recorded keys play, one cell for each play under way, the innermost
+first, whose car lists each buffer the play has edited with its undo stack
+before the play first edited it (NOTE-PLAY-EDIT).")
+
+(defun note-play-edit (buffer edits)
+  "Note BUFFER, about to take EDITS, as edited by each play of recorded keys
+under way that has not edited it yet, with its undo stack now (*PLAYS-EDITS*).
+Nothing outside a play."
+  (declare (ignore edits))
+  (dolist (cell *plays-edits*)
+    (unless (assoc buffer (car cell))
+      (push (cons buffer (tuatara.buffer:buffer-undo-stack buffer)) (car cell)))))
+
+(pushnew 'note-play-edit tuatara.buffer:*before-edit-functions*)
+
 (defun merge-play-undo (stacks)
-  "Make what a play of recorded keys changed in each buffer one step to undo
-there. STACKS lists each buffer there was when the play began with its undo
-stack then, in the order of TUATARA.BUFFER:*BUFFERS*; a buffer not in it began
-with none."
-  (let ((rest stacks))
-    (dolist (buffer tuatara.buffer:*buffers*)
-      (let ((since (if (eq (car (first rest)) buffer)
-                       (cdr (pop rest))
-                       (cdr (assoc buffer stacks)))))
-        (tuatara.buffer:merge-undo-groups buffer since)
-        ;; the play's step stands as it is, never joined with the next by the command playing it
-        (let ((cell *command-undo-since*))
-          (when (and cell (eq (car cell) buffer))
-            (setf (cdr cell) (tuatara.buffer:buffer-undo-stack buffer))))))))
+  "Make what a play of recorded keys changed in each buffer it edited one step
+to undo there. STACKS lists those buffers, each with its undo stack before
+the play first edited it."
+  (loop for (buffer . since) in stacks
+        when (tuatara.buffer:live-buffer-p buffer)
+          do (tuatara.buffer:merge-undo-groups buffer since)
+             ;; the play's step stands as it is, never joined with the next by the command playing it
+             (let ((cell *command-undo-since*))
+               (when (and cell (eq (car cell) buffer))
+                 (setf (cdr cell) (tuatara.buffer:buffer-undo-stack buffer))))))
 
 (defun play-once (editor events)
   "Play EVENTS, recorded keys, once: each handed to the command loop as if
@@ -77,11 +89,11 @@ typed, the windows laid out before each as the command loop lays them out
 play changed in each buffer is one step to undo there. The words of the
 command that failed, or T, or :QUIT after \\`C-g', when one did
 \(NOTE-COMMAND-FAILED); else NIL."
-  (let ((stacks (mapcar (lambda (buffer) (cons buffer (tuatara.buffer:buffer-undo-stack buffer)))
-                        tuatara.buffer:*buffers*))
-        (playing (make-playing events))
-        (frame (editor-frame editor))
-        (outer (editor-keys-playing editor)))
+  (let* ((edited (list '()))
+         (*plays-edits* (cons edited *plays-edits*))
+         (playing (make-playing events))
+         (frame (editor-frame editor))
+         (outer (editor-keys-playing editor)))
     (setf (editor-repeat-map editor) nil
           (editor-pending editor) '())
     (set-prefix editor nil)
@@ -96,7 +108,7 @@ command that failed, or T, or :QUIT after \\`C-g', when one did
       (setf (editor-pending editor) '()
             (editor-collecting-prefix editor) nil)
       (set-prefix editor nil)
-      (merge-play-undo stacks))
+      (merge-play-undo (car edited)))
     (playing-failed playing)))
 
 (defun play-keys (events times)

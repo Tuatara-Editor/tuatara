@@ -67,11 +67,11 @@ none on yet. \\[set-input-method] makes the one chosen the default.
 ;;; Typing through a method
 
 (defun input-method-step (method keys)
-  "What KEYS, typed in turn, give under METHOD, as two values: the text settled,
-and the keys still waiting, the start of a longer rule (an empty string when
-none wait). Keys a longer rule may go on from
-wait; else a whole rule gives its text; else the longest whole rule at their
-start gives its text, or the first key itself, and the rest is taken again."
+  "What KEYS, typed in turn, give under METHOD, as two values: the text
+settled, and the keys still waiting, the start of a longer rule (an empty
+string when none wait). Keys a longer rule may go on from wait; else a whole
+rule gives its text; else the longest whole rule at their start gives its
+text, or the first key itself, and the rest is taken again."
   (let ((rules (input-method-rules method))
         (prefixes (input-method-prefixes method))
         (done (make-string-output-stream)))
@@ -252,11 +252,10 @@ this buffer's, else one asked for."
          (with-output-to-string (out)
            (format out "Input method: ~a (~a in the mode line)~%~%~a~%~%" name (input-method-title method)
                    (input-method-description method))
-           (format out (substitute-command-keys
-                        "\\[set-input-method] turns it on, \\[toggle-input-method] off and on again. ~
+           (format-with-keys out
+                             "\\[set-input-method] turns it on, \\[toggle-input-method] off and on again. ~
 Keys that start a~%~
-longer rule are shown underlined until the next key settles them.~%~%"
-                        :marks t :for-format t))
+longer rule are shown underlined until the next key settles them.~%~%")
            (format out "  ~12a~a~%  ~12a~a~%" "KEYS" "TYPE" "----" "----")
            (loop for (keys . text) in rules
                  do (format out "  ~12a~a~%" keys text))))))))
@@ -283,5 +282,5 @@ show the method's title in the mode line, and let the keys typed settle."
     (define-key global "C-x RET C-\\" 'set-input-method)
     (define-key global "C-h I" 'describe-input-method))
   (pushnew 'input-method-settle (editor-post-command-functions editor))
-  (pushnew 'input-method-highlights *highlight-functions*)
+  (add-highlight-function 'input-method-highlights :current)
   (pushnew 'input-method-mode-line *mode-line-functions*))

@@ -215,7 +215,9 @@ is asked to stop."
                              ((and (char= c #\[) page) (open-box -1))
                              ((and (member c '(#\] #\))) page) (close-box))
                              ((char= c #\{)
-                              (setf page (synctex-number octets (1+ start) line-end) first count
+                              ;; a page numbered 0 or not at all is no page: its records are not kept
+                              (setf page (let ((n (synctex-number octets (1+ start) line-end))) (and n (plusp n) n))
+                                    first count
                                     (fill-pointer open) 0 deep 0 holder -1))
                              ((char= c #\})
                               (when (and page (plusp page) (< (fill-pointer pages) *synctex-most-pages*))

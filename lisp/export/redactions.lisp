@@ -6,7 +6,8 @@
 ;;;; same file. M-x export-check-redactions gathers what the buffer hides and lists in
 ;;;; *Redactions* every other place it shows, RET on one showing it; the
 ;;;; enhanced export and latex-export-pdf look first, and ask before making a
-;;;; PDF that would give a hidden text away.
+;;;; PDF that would give a hidden text away. M-x org-macro-wrap and
+;;;; org-macro-unwrap put such a call round a word or take it off.
 
 (in-package #:tuatara.export)
 
@@ -138,12 +139,13 @@ elsewhere (REDACTION-NEEDLES).")
   "What to look for elsewhere of INSIDE, a hidden text, WHOLE what it stands
 for where it is (REDACTION-WHOLE): WHOLE, and when INSIDE has several words,
 each word of *REDACTION-SHORTEST-PART* characters or more, without its
-punctuation."
+punctuation, even when it is the only one so long (Otago of Dr Otago)."
   (let* ((whole (string-trim *redaction-trimmed* whole))
-         (words (remove-if (lambda (w) (< (length w) *redaction-shortest-part*))
-                           (uiop:split-string (string-trim *redaction-trimmed* inside)
-                                              :separator (remove-if #'token-char-p (remove-duplicates inside))))))
-    (remove-duplicates (remove "" (cons whole (and (rest words) words)) :test #'string=) :test #'string-equal
+         (all (remove "" (uiop:split-string (string-trim *redaction-trimmed* inside)
+                                            :separator (remove-if #'token-char-p (remove-duplicates inside)))
+                      :test #'string=))
+         (words (remove-if (lambda (w) (< (length w) *redaction-shortest-part*)) all)))
+    (remove-duplicates (remove "" (cons whole (and (rest all) words)) :test #'string=) :test #'string-equal
                        :from-end t)))
 
 (defun word-starts (text)
@@ -158,15 +160,43 @@ word in lower case: a table of lists of positions, latest first."
                  (incf i)))
     table))
 
+(defun redaction-needle-end (needle text at kind)
+  "Where NEEDLE, a hidden text looked for, ends when it stands at AT of TEXT,
+a file of KIND (:ORG or :LATEX), its characters compared in any case and a
+run of blanks in it matching any run there of spaces (no-break spaces and
+Unicode's others too) and line ends, in LaTeX of ties (~), spaces such as
+\\, and comments too; NIL when it does not stand there."
+  (let ((i 0) (j at) (m (length needle)) (n (length text)))
+    (labels ((blank-p (c) (or (find c '(#\Tab #\Newline #\Return)) (eq (sb-unicode:general-category c) :zs)))
+             (blanks-end (j)
+               (loop while (< j n)
+                     do (let ((c (char text j)))
+                          (cond ((blank-p c) (incf j))
+                                ((not (eq kind :latex)) (return))
+                                ((char= c #\~) (incf j))
+                                ((and (char= c #\\) (< (1+ j) n) (find (char text (1+ j)) " ,;:!")) (incf j 2))
+                                ((char= c #\%) (setf j (or (position #\Newline text :start j) n)))
+                                (t (return)))))
+               j))
+      (loop
+        (cond ((= i m) (return j))
+              ((blank-p (char needle i))
+               (loop while (and (< i m) (blank-p (char needle i))) do (incf i))
+               (let ((after (blanks-end j)))
+                 (when (= after j) (return nil))
+                 (setf j after)))
+              ((and (< j n) (char-equal (char needle i) (char text j))) (incf i) (incf j))
+              (t (return nil)))))))
+
 (defun redaction-findings (text kind &optional directory (spans (hidden-spans text kind directory)))
   "Where TEXT shows a text it hides elsewhere: each (POSITION NEEDLE INSIDE
 NAME), POSITION a character of TEXT outside every hiding call, NEEDLE what
-stands there as written, found as a whole word in any case, INSIDE the
-hidden text it gives away, NAME its call; in the order of the text. SPANS
-are TEXT's hidden texts (HIDDEN-SPANS), found when not given. The text's
-words are read once, and each text looked for once however often it is
-hidden, so that a long note with hundreds of hidden texts is looked through
-at once."
+stands there as written, found as a whole word in any case, its words apart by
+any run of spaces and line ends there (in LaTeX ties, \\, and comments too),
+INSIDE the hidden text it gives away, NAME its call; in the order of the text.
+SPANS are TEXT's hidden texts (HIDDEN-SPANS), found when not given. The text's
+words are read once, and each text looked for once however often it is hidden,
+so that a long note with hundreds of hidden texts is looked through at once."
   (let* ((spans (sort (copy-list spans) #'< :key #'first))
          (starts (map 'vector #'first spans))
          (ends (map 'vector #'second spans))
@@ -194,16 +224,15 @@ at once."
                 (push needle needles)))))
         (dolist (needle (nreverse needles))
           (destructuring-bind (inside . name) (gethash needle owners)
-            (let ((n (length needle)))
-              (dolist (at (places needle))
-                (when (and (<= (+ at n) (length text))
-                           (string-equal needle text :start2 at :end2 (+ at n))
+            (dolist (at (places needle))
+              (let ((end (redaction-needle-end needle text at kind)))
+                (when (and end
                            (not (hidden-at-p at))
                            (or (zerop at) (not (name-char-p (char text (1- at)))))
-                           (or (>= (+ at n) (length text)) (not (name-char-p (char text (+ at n))))))
+                           (or (>= end (length text)) (not (name-char-p (char text end)))))
                   ;; what stands there, as it is written; one finding a place
                   (unless (gethash at found)
-                    (setf (gethash at found) (list at (subseq text at (+ at n)) inside name)))))))))
+                    (setf (gethash at found) (list at (subseq text at end) inside name)))))))))
       ;; a word found inside a longer text found (Otago in John Otago) is that one place, said once:
       ;; in the order of the text, the longest first where two begin together, one is left out
       ;; when one before it reaches as far
@@ -373,63 +402,14 @@ it, and list each place in *Redactions*, where
 \\<redactions-mode>\\[list-visit] shows it. Hidden are in an Org note what
 {{{redact(...)}}} marks, and {{{protect(...)}}} when its #+options say
 protect:t; in a LaTeX file the arguments of *LATEX-REDACTION-COMMANDS*
-\(\\R{...}, \\D{...}). Each hidden text is looked for whole, and each of its
-words alone, as whole words in any case: John Otago hidden is given away by
-John Otago or by Otago written elsewhere. The enhanced export and
+\(\\R{...}, \\D{...}). Each hidden text is looked for whole, its words apart
+by any spaces and line ends, and each of its long words alone, as whole
+words in any case: John Otago hidden is given away by John Otago, by John
+and Otago on two lines, or by Otago written elsewhere. The enhanced export and
 \\[latex-export-pdf] look first, and ask before making the PDF. The
 file is looked through in the background, as it is when asked."
   (start-redactions-look (current-buffer))
   (values))
-
-(defparameter *export-kept-directories*
-  '(latex-templates-directory docx-templates-directory note-templates-directory logos-directories)
-  "Functions giving the directories of yours an export never writes in unasked, each one
-or a list of them (EXPORT-KEPT-PLACES).")
-
-(defun export-kept-places ()
-  "The directories of yours an export never writes in unasked, as a list: what
-each of *EXPORT-KEPT-DIRECTORIES* gives now."
-  (mapcan (lambda (f) (copy-list (alexandria:ensure-list (funcall f)))) *export-kept-directories*))
-
-(defun export-target-allowed-p (buffer types &key text)
-  "True when exporting BUFFER's Org note, or TEXT, the part of it exported,
-may write its files of TYPES (endings, pdf or docx): when its
-#+EXPORT_FILE_NAME puts them outside the note's own directory and the directories
-in it (links followed), or in your templates or logos directories
-\(*EXPORT-KEPT-DIRECTORIES*), only when you say to go on. A note opened from
-an encrypted file is exported only when you say so: what the export writes is
-not encrypted. Never into an evidence directory
-\(*EVIDENCE-DIRECTORIES*): NIL then, and as a second value the words saying why
-\(EVIDENCE-REFUSAL)."
-  (unless (or (not (tuatara.io:buffer-plaintext-p buffer))
-              (yes-or-no-p* "Export it all the same?"
-                            :details (format nil "~a is encrypted, but its export and what is made for it are not."
-                                             (tuatara.buffer:buffer-name buffer))))
-    (return-from export-target-allowed-p nil))
-  (let* ((file (tuatara.io:native (tuatara.io:expand-path (tuatara.buffer:buffer-file buffer))))
-         (named (and (eq (export-kind buffer) :org)
-                     (ignoring-errors-reported ("naming the export of ~a" file)
-                                               (org-export-file-name (or text (tuatara.buffer:buffer-text buffer))
-                                                                     file))))
-         (kept (export-kept-places))
-         ;; links followed: a directory in the note's that is a link to elsewhere is elsewhere
-         (outside (and named (notevery (lambda (type)
-                                         (let ((path (replaced-type named type)))
-                                           (and (tuatara.io:really-within-p path (tuatara.io:parent-path file))
-                                                (not (tuatara.io:path-in-directories-p path kept)))))
-                                       types)))
-         (existing (and outside
-                        (find-if (lambda (path) (tuatara.io:path-stamp path))
-                                 (mapcar (lambda (type) (replaced-type named type)) types))))
-         (refusal (some (lambda (type) (evidence-refusal "export to" (replaced-type (or named file) type))) types)))
-    (when refusal
-      (return-from export-target-allowed-p (values nil refusal)))
-    (or (not outside)
-        (let ((target (abbreviated-path (or existing (replaced-type named (first types))))))
-          (yes-or-no-p* (format nil "Export to ~a?" target)
-                        :details (format nil "#+EXPORT_FILE_NAME writes ~:[~;over ~]~a, outside the note's ~
-                                              directory or in your templates or logos directories."
-                                         existing target))))))
 
 ;;; Wrapping text in a macro: R and P to hide it, or any the note declares
 

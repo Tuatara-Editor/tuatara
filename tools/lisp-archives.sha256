@@ -1,5 +1,11 @@
-# The archives of the Lisp libraries Tuatara is built with, from the pinned Quicklisp
-# set, each checked by its SHA-256 before it is used. Made and extended by
-# tools/lisp-archives.sh add; checked by tools/lisp-archives.sh check.
+# The archives of the Lisp libraries Tuatara is built and tested with, from the
+# pinned Quicklisp set, each checked by its SHA-256 before it is used. Made and
+# extended by tools/lisp-archives.sh add; checked by tools/lisp-archives.sh check.
 dcdfc5bac229a952358dfe661f0860e8a02480e406d0d95dee4300cdc3d45b31  alexandria-20241012-git.tgz
 a9d6a9ca9eb862283f6079856629c8b19254f108fcde065d61f280e7c2c6ec39  cl-ppcre-20250622-git.tgz
+# The tests only: Parachute and the libraries it loads.
+73584d00a615694ded2f1972098f41112dfb62266593bedd5dee2f7c0640cd57  parachute-20260101-git.tgz
+a2318cd2da66a7761f5ac389955563d127d70366491bd3e3f26413d1f8503ad8  documentation-utils-20260101-git.tgz
+a924a6f0d05ff81241e2be7d01ec7b8d9e43c1068a80f68bac66cb34ee07e850  form-fiddle-20260101-git.tgz
+2e392237436aba00e17ad340dc6d98d69cb4f1ce3b57a56dc19575abac1e9d87  trivial-custom-debugger-20231021-git.tgz
+3f1e99a46fbb00dad37bb5f34ce5057901c1ceaf8f224dcfdfe9cebe136d3961  trivial-indent-20260101-git.tgz

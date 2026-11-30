@@ -166,7 +166,8 @@ To keep it, save it to a file with ~C-x C-s~, or set =*scratch-text-kept*= to
 =t=: their text is then written to the state directory with the auto-saves
 and as Tuatara quits, and put back when they are made at the next start. A
 text that has not changed from its first lines is not written, and one over
-32 MB is not kept: the echo area says it is too long to keep.
+32 MB is not kept: the echo area says it is too long to keep, and the buffer
+starts afresh at the next start rather than with an older text.
 
 =*lisp-scratch*= is a buffer for Lisp, the language Tuatara is written in.
 You can use it as plain text too. Type a Lisp expression, such as =(+ 2 3)=,
@@ -238,6 +239,10 @@ buffers?= with their names beside it:
   buffer with no file, an encrypted file, a file opened safely, or all of them
   when =*auto-save*= is nil.
 - ~C-g~ stays.
+
+When the terminal Tuatara runs in goes away, or its window is closed so that
+the terminal hangs up, there is no one to ask. Tuatara then writes every change
+not saved to its auto-saved copy, as ~n~ does above, and ends.
 
 #+table: commands kill-buffer kill-project-buffers save-some-buffers save-buffers-kill-editor
 
@@ -371,9 +376,9 @@ Put this line in your init file, the file described in chapter 8:
 The session is also written now and then while Tuatara runs, as often as
 =*keep-session-interval*= seconds when something has changed. If Tuatara
 crashes, you lose at most that long. The file that holds it is in Tuatara's
-state directory and only you can read it. A file you opened with care, because
-you do not trust it, is opened with the same care next time. A file that is
-no longer there is left out.
+state directory and only you can read it. A file or a directory listing you
+opened with care, because you do not trust it, is opened with the same care
+next time. A file that is no longer there is left out.
 
 If you start Tuatara with a file name, as in =tuatara letter.txt=, you get that
 file, and the session's files are opened behind it. The session is not
@@ -398,7 +403,10 @@ slip. When a buffer that visits a file has changes you have not saved, Tuatara
 writes them to a copy of their own, in a directory of its own, a few seconds
 after you stop typing. If you keep typing without a pause, it still writes
 one every minute. The file you are editing is never touched. When you save,
-or kill the buffer with nothing to save, the copy is deleted.
+or kill the buffer with nothing to save, the copy is deleted. If a copy cannot
+be written, because the directory is full or not yours, the echo area says so
+once, and Tuatara tries again only after you change the text and a minute has
+passed.
 
 If Tuatara stops without your saving, whether because of a crash, a power cut or
 a quit without saving, the copy stays. When you open the file again, Tuatara

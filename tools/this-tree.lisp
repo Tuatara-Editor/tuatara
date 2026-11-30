@@ -8,7 +8,7 @@
 
 (defpackage #:tuatara.this-tree
   (:use #:cl)
-  (:export #:load-this-tree)
+  (:export #:load-this-tree #:environment-directory)
   (:documentation "Loading Tuatara from the tree a tool is run from."))
 
 (in-package #:tuatara.this-tree)
@@ -25,3 +25,10 @@ Tuatara elsewhere all the same, say where and end Lisp with exit 1, nothing load
       (format *error-output* "~&The tree found is ~a, not ~a: nothing done.~%" found tree)
       (uiop:quit 1)))
   (ql:quickload systems :silent t))
+
+(defun environment-directory (name)
+  "The directory the environment variable NAME names, as a directory pathname, its name read as the system writes
+it (a *, ? or [ in it is that character, never a pattern); NIL when NAME is not set or is empty."
+  (let ((value (uiop:getenv name)))
+    (and value (plusp (length value))
+         (sb-ext:parse-native-namestring value nil *default-pathname-defaults* :as-directory t))))

@@ -229,10 +229,13 @@ with their made-up home, or their cache. Only such a directory is removed."
 (defvar *test-running* nil
   "The name of the test running now, for every thread to see.")
 
-(defmethod parachute:eval-in-context :around (context (result parachute:test-result))
+(defmethod parachute:eval-in-context :around ((context parachute:report) (result parachute:test-result))
+  "Note the test RESULT is for as the one running while it runs, then Parachute's
+own work for it."
   (let ((before *test-running*))
     (setf *test-running* (ignore-errors (parachute:name (parachute:expression result))))
     (unwind-protect (call-next-method)
+      (note-system-ssh-runs)
       (setf *test-running* before))))
 
 (defun real-home-path-p (path &optional what)
@@ -358,6 +361,63 @@ the editor that signals on failure does."
   (guard-real-home 'tuatara.io::inotify-watch "list" #'second-one #'nothing-refused)
   (guard-real-home 'tuatara.io::set-path-mode "change" #'first-one #'nothing-refused)
   (guard-real-home 'tuatara.io::make-hard-link "change" #'first-one (file-system-refused "give another name to")))
+
+;; ssh takes its settings, keys and known hosts from the home the password database names, never HOME: the
+;; system's ssh run by a test would read the developer's own ~/.ssh whatever the made-up home. Each test names a
+;; stand-in in *SSH-PROGRAM*. The system's ssh, found by the editor or by git on the PATH, is replaced by one
+;; that refuses, and each time it is run is noted as reaching ~/.ssh, so that the run fails; asked only its version
+;; (ssh -V), which reads nothing there, the system's ssh answers.
+(defvar *system-ssh-stand-in* (merge-pathnames "system-ssh/ssh" *test-state-directory*)
+  "The program run in the system's ssh's place while the tests run: asked for
+anything but its version, it notes that it was run, in *SYSTEM-SSH-RUNS*,
+and fails.")
+
+(defvar *system-ssh-runs* (merge-pathnames "system-ssh/runs" *test-state-directory*)
+  "The file the stand-in for the system's ssh (*SYSTEM-SSH-STAND-IN*) adds a
+line to, its arguments, each time it is run.")
+
+(ensure-directories-exist *system-ssh-stand-in*)
+(with-open-file (out *system-ssh-stand-in* :direction :output :if-exists :supersede)
+  (format out "#!/bin/sh~%~@[[ \"$*\" = -V ] && exec '~a' -V~%~]printf '%s\\n' \"$*\" >> '~a'~%~
+               echo \"ssh: the tests' fence refuses the system's ssh, which reads the developer's own ~~/.ssh\" >&2~%~
+               exit 255~%"
+          (tuatara.io::sandbox-find-program "ssh") (sb-ext:native-namestring *system-ssh-runs*)))
+(sb-posix:chmod (sb-ext:native-namestring *system-ssh-stand-in*) #o700)
+
+(defun system-ssh-p (program)
+  "True when PROGRAM, a name or a path, is the system's ssh rather than a
+test's stand-in: ssh by name, or a file named ssh outside the tests' own
+directories."
+  (and (stringp program)
+       (or (string= program "ssh")
+           (and (uiop:string-prefix-p "/" program)
+                (string= (subseq program (1+ (position #\/ program :from-end t))) "ssh")
+                (not (tests-own-path-p (uiop:parse-native-namestring program)))))))
+
+(defun note-system-ssh-runs ()
+  "Note each run of the stand-in for the system's ssh since the last call as
+reaching the developer's own ~/.ssh (*REAL-HOME-REACHED*), and forget them."
+  (when (probe-file *system-ssh-runs*)
+    (let ((lines (uiop:read-file-lines *system-ssh-runs*)))
+      (delete-file *system-ssh-runs*)
+      (dolist (line lines)
+        (sb-thread:with-mutex (*real-home-lock*)
+          (push (list "run ssh" (format nil "~a.ssh/ (ssh ~a)" (tuatara.io:slash-ended (first *real-home-names*)) line)
+                      *test-running*)
+                *real-home-reached*))))))
+
+(sb-int:encapsulate 'tuatara.io:system-program 'system-ssh
+                    (lambda (real name)
+                      (if (system-ssh-p name)
+                          (sb-ext:native-namestring *system-ssh-stand-in*)
+                          (funcall real name))))
+
+;; git runs the ssh its command names by the PATH
+(let ((directory (string-right-trim "/" (sb-ext:native-namestring
+                                         (merge-pathnames "system-ssh/" *test-state-directory*))))
+      (path (or (sb-posix:getenv "PATH") "")))
+  (unless (uiop:string-prefix-p (format nil "~a:" directory) path)
+    (sb-posix:setenv "PATH" (format nil "~a:~a" directory path) 1)))
 
 (defmacro with-real-home-unreached (&body body)
   "Run BODY, then check that nothing it did reached anything in the

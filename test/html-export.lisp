@@ -429,19 +429,40 @@ Text.
 
 (defun manual-tool (name)
   "The function NAME of the manual's build (tools/manual-html.lisp), loaded when first asked for."
-  (unless (find-package "MANUAL-HTML")
+  (unless (find-package "TUATARA.MANUAL-HTML")
     (load (asdf:system-relative-pathname :tuatara "tools/manual-html.lisp")))
-  (find-symbol (string-upcase name) "MANUAL-HTML"))
+  (find-symbol (string-upcase name) "TUATARA.MANUAL-HTML"))
 
 (define-test (html-export a-docstring-naming-a-backslash-command)
-  (unless (find-package "MANUAL-TABLES")
+  (unless (find-package "TUATARA.MANUAL-TABLES")
     (load (asdf:system-relative-pathname :tuatara "tools/manual-tables.lisp")))
-  (is string= "a =\\p{Lu}= b and =\\d=" (funcall (find-symbol "PLAIN-BACKSLASHES" "MANUAL-TABLES") "a \\p{Lu} b and \\d")))
+  (is string= "a =\\p{Lu}= b and =\\d=" (funcall (find-symbol "PLAIN-BACKSLASHES" "TUATARA.MANUAL-TABLES") "a \\p{Lu} b and \\d")))
+
+(define-test (html-export package-manual-named-by-its-main-file)
+  ;; a package's repository checked out under another directory name (a branch's) is still the package: its name
+  ;; and the Tuatara it needs come from the file at its top that says what it needs
+  (unless (find-package "TUATARA.MANUAL-TABLES")
+    (load (asdf:system-relative-pathname :tuatara "tools/manual-tables.lisp")))
+  (with-test-directory (directory)
+    (flet ((main (name) (funcall (find-symbol "PACKAGE-MAIN-FILE" "TUATARA.MANUAL-TABLES")
+                                 (merge-pathnames name directory)))
+           (name (name) (funcall (find-symbol "PACKAGE-MANUAL-NAME" "TUATARA.MANUAL-TABLES")
+                                 (merge-pathnames name directory))))
+      (write-test-file directory "tuatara-demo-review/demo.lisp"
+                       (format nil ";;;; demo.lisp --- A.~%;;;; Needs: Tuatara 0.90.7~%"))
+      (write-test-file directory "tuatara-demo-review/test.lisp" (format nil ";;;; test.lisp --- Tests.~%"))
+      (write-test-file directory "tuatara-bare/bare.lisp" (format nil ";;;; bare.lisp --- Nothing needed.~%"))
+      (multiple-value-bind (file needs) (main "tuatara-demo-review/")
+        (is string= "demo" (pathname-name file))
+        (is string= "0.90.7" needs))
+      (is string= "demo" (name "tuatara-demo-review/"))
+      (false (main "tuatara-bare/"))
+      (is string= "bare" (name "tuatara-bare/")))))
 
 (define-test (html-export command-table-has-modal-and-non-modal-keys)
-  (unless (find-package "MANUAL-TABLES")
+  (unless (find-package "TUATARA.MANUAL-TABLES")
     (load (asdf:system-relative-pathname :tuatara "tools/manual-tables.lisp")))
-  (flet ((tool (name) (find-symbol name "MANUAL-TABLES")))
+  (flet ((tool (name) (find-symbol name "TUATARA.MANUAL-TABLES")))
     (let ((tuatara.command:*editor* (nth-value 1 (run-keys ""))))
       (let* ((row (assoc "forward-char" (funcall (tool "COMMAND-ROWS")) :test #'string=))
              (cells (funcall (tool "CELLS") :keys-first row))
@@ -453,9 +474,9 @@ Text.
         (false (search "~l~" (second cells)))))))
 
 (define-test (html-export options-table-explains-the-choice)
-  (unless (find-package "MANUAL-TABLES")
+  (unless (find-package "TUATARA.MANUAL-TABLES")
     (load (asdf:system-relative-pathname :tuatara "tools/manual-tables.lisp")))
-  (let* ((rows (funcall (find-symbol "OPTION-ROWS" "MANUAL-TABLES")))
+  (let* ((rows (funcall (find-symbol "OPTION-ROWS" "TUATARA.MANUAL-TABLES")))
          (gui (find-if (lambda (row) (search "--gui" (first row))) rows))
          (version (find-if (lambda (row) (search "--version" (first row))) rows)))
     (true (search "Open a window of its own instead" (second gui)))
@@ -724,6 +745,17 @@ Text.
   (let ((notes (getf (html-parts-of (format nil "#+TOC: tables~%~%* Head~%Text~%")) :notes)))
     (true (find-if (lambda (n) (search "#+TOC: tables line left out" n)) notes) "~s" notes)))
 
+(define-test (html-export html-link-to-nothing-said)
+  ;; a link to a heading or id the note does not have keeps its words, and is said after the export
+  (let* ((parts (html-parts-of (format nil "* Here~%See [[*Here]], [[*Missing one]] and [[#nowhere]].~%")))
+         (notes (getf parts :notes)))
+    (true (search "Missing one" (getf parts :body)))
+    (false (search "*Missing one" (getf parts :body)))
+    (false (search "#nowhere" (getf parts :body)))
+    (is equal '("[[*Missing one]] leads to nothing in the document: written as its words"
+                "[[#nowhere]] leads to nothing in the document: written as its words")
+        notes)))
+
 (defun manual-tuatara-written ()
   "What the first column of the manual's table \"What Tuatara adds to Org\"
 writes between = signs, each as written (=#+template: NAME= gives \"#+template:
@@ -771,3 +803,17 @@ space, colon or bracket, without its #+ or its colons."
   (let* ((file (merge-pathnames "doc/manual/14-org.org" tuatara.runtime:*source-tree*))
          (body (html-body-of (alexandria:read-file-into-string file :external-format :utf-8))))
     (true (search "Org differs" body))))
+
+;; a page written beside its note replaces a symbolic link put at its name: the file the link led to is
+;; left as it was
+(define-test (html-export page-never-through-a-link)
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "note.org" dir))
+          (page (namestring (merge-pathnames "note.html" dir)))
+          (elsewhere (namestring (put-file (ensure-directories-exist (merge-pathnames "elsewhere/keys" dir)) "mine"))))
+      (alexandria:write-string-into-file (format nil "#+title: Out~%~%Words.~%") file)
+      (sb-posix:symlink elsewhere page)
+      (export-session file (export-command "org-export-html"))
+      (is string= "mine" (file-text elsewhere))
+      (is eq :regular (tuatara.io:path-kind page :follow nil))
+      (true (search "Words." (file-text page))))))

@@ -7,7 +7,7 @@
   (:import-from #:tuatara-user #:*tui-padding* #:*tui-pictures* #:*tui-mouse* #:*tui-colours* #:*kitty-keyboard*
                 #:*altgr-as-meta* #:*mouse*)
   (:documentation "The ncurses frontend: paints rows into the terminal and turns key presses into events.")
-  (:export #:tui-frontend #:make-tui-frontend))
+  (:export #:tui-frontend #:make-tui-frontend #:end-on-hang-up))
 
 (in-package #:tuatara.frontend.tui)
 
@@ -122,7 +122,6 @@ C-m.
 (define-c-function ("getcurx" %getcurx) :int (window :pointer))
 (define-c-function ("keyname" %keyname) :string (code :int))
 (define-c-function ("typeahead" %typeahead) :int (fd :int))
-(define-c-function ("ungetch" %ungetch) :int (ch :int))
 
 (defmacro c-variable (name type)
   "The value of the C library's variable NAME, of the alien TYPE."
@@ -150,6 +149,9 @@ exactly, rather than as the nearest of 256.")
 (defvar *pairs* (make-hash-table :test 'equal) "Colour pairs allocated so far: (FG . BG) to pair number.")
 (defvar *next-pair* 1 "The next colour pair number to allocate.")
 (defvar *spec-cache* (tuatara.display:make-face-cache) "Face spec to attribute bits, kept until a face changes.")
+(defvar *background-generation* -1
+  "The face generation the window's background was last painted for; -1 for
+a window not painted yet.")
 
 (defun colour-pair (n)
   "Colour pair N as attributes take it here: above ncurses's own bits, given
@@ -177,21 +179,26 @@ terminal colour number (-1 for the terminal's default) and extra attribute bits
 that stand in for a bright colour the terminal lacks (bright black becomes dim,
 other bright colours become bold). A #rrggbb colour is sent exactly where the
 terminal shows 24-bit colour, else it becomes the nearest of the terminal's
-colours (256, or the basic 16 or 8)."
-  (let ((n (cond ((null colour) -1)
-                 ((integerp colour) colour)
-                 ((stringp colour)
-                  (multiple-value-bind (r g b) (tuatara.display:parse-hex-colour colour)
-                    (cond ((null r) -1)
-                          (*direct-colour* (direct-colour-number r g b))
-                          (t (tuatara.display:nearest-palette-index
-                              colour (cond ((>= *terminal-colours* 256) 256) ((>= *terminal-colours* 16) 16) (t 8)))))))
-                 (t (or (tuatara.display:basic-colour-index colour) -1)))))
-    (cond ((< n 0) (values -1 0))
-          ((< n *terminal-colours*) (values n 0))
-          ((= n 8) (values -1 +a-dim+))
-          ((< n 16) (values (- n 8) +a-bold+))
-          (t (values (mod n 8) 0)))))
+colours (256, or the basic 16 or 8), as does one of the 256 on a terminal of
+16 or 8. With no colours every colour is the terminal's default."
+  (flet ((nearest (hex)
+           (tuatara.display:nearest-palette-index
+            hex (cond ((>= *terminal-colours* 256) 256) ((>= *terminal-colours* 16) 16) (t 8)))))
+    (let ((n (cond ((null colour) -1)
+                   ((and (integerp colour) (<= 16 colour 255) (< *terminal-colours* 256))
+                    (nearest (tuatara.display:colour-hex colour)))
+                   ((integerp colour) colour)
+                   ((stringp colour)
+                    (multiple-value-bind (r g b) (tuatara.display:parse-hex-colour colour)
+                      (cond ((null r) -1)
+                            (*direct-colour* (direct-colour-number r g b))
+                            (t (nearest colour)))))
+                   (t (or (tuatara.display:basic-colour-index colour) -1)))))
+      (cond ((or (< n 0) (zerop *terminal-colours*)) (values -1 0))
+            ((< n *terminal-colours*) (values n 0))
+            ((= n 8) (values -1 +a-dim+))
+            ((< n 16) (values (- n 8) +a-bold+))
+            (t (values -1 0))))))
 
 (defun pair-for (fg bg)
   "The colour pair for terminal colours FG and BG, allocated on first use; 0
@@ -217,14 +224,21 @@ that terminal takes for its own palette, become 256 (#000100, no colour the eye
 tells from its neighbours)."
   (max 256 (+ (ash r 16) (ash g 8) b)))
 
-(defun terminfo-colours (term)
-  "How many colours the installed description of terminal type TERM gives (0
-for none), or NIL when there is none installed."
+(defun call-with-terminal-description (term function)
+  "What FUNCTION, called with no arguments, returns while the installed
+description of terminal type TERM is the one in force (for %TIGETNUM and
+CAPABILITY-STRING), which is let go afterwards; NIL when no description of
+TERM is installed."
   (when (plusp (length term))
     (sb-alien:with-alien ((failure sb-alien:int 0))
       (when (zerop (%setupterm term 1 (sb-alien:alien-sap (sb-alien:addr failure))))
-        (prog1 (max 0 (%tigetnum "colors"))
+        (unwind-protect (funcall function)
           (%del-curterm (c-variable "cur_term" sb-sys:system-area-pointer)))))))
+
+(defun terminfo-colours (term)
+  "How many colours the installed description of terminal type TERM gives (0
+for none), or NIL when there is none installed."
+  (call-with-terminal-description term (lambda () (max 0 (%tigetnum "colors")))))
 
 ;; ncurses' own names of the key capabilities, then the modified keys xterm
 ;; added (kUP5 is C-up), which a description holds as extended names
@@ -245,22 +259,20 @@ for none), or NIL when there is none installed."
 (defun capability-string (name)
   "The string capability NAME of the terminal description in force, or NIL
 when it has none."
-  (let ((pointer (%tigetstr name)))
-    (unless (member (sb-sys:sap-int pointer) (list 0 (ldb (byte 64 0) -1)))
-      (tuatara.runtime:sap-string pointer))))
+  (let ((address (sb-sys:sap-int (%tigetstr name))))
+    ;; 0: none; all bits set ((char *) -1): NAME is no string capability
+    (unless (or (zerop address) (= address (ldb (byte 64 0) -1)))
+      (tuatara.runtime:sap-string (sb-sys:int-sap address)))))
 
 (defun terminal-key-strings (term)
   "What the terminal TERM sends for each of its keys, by its installed
 description: a list of (NAME . STRING), NAME a key capability's name; NIL when
 no description of TERM is installed."
-  (when (plusp (length term))
-    (sb-alien:with-alien ((failure sb-alien:int 0))
-      (when (zerop (%setupterm term 1 (sb-alien:alien-sap (sb-alien:addr failure))))
-        (prog1 (loop for name in (key-capability-names)
-                     for string = (capability-string name)
-                     when (plusp (length string))
-                       collect (cons name string))
-          (%del-curterm (c-variable "cur_term" sb-sys:system-area-pointer)))))))
+  (call-with-terminal-description term (lambda ()
+                                         (loop for name in (key-capability-names)
+                                               for string = (capability-string name)
+                                               when (plusp (length string))
+                                                 collect (cons name string)))))
 
 (defun define-terminal-keys (keys)
   "Let the screen in force read each string of KEYS, from
@@ -378,11 +390,15 @@ stands for (kUP5, kLFT3, kDC2), or NIL."
         (multiple-value-bind (shift meta ctrl) (modifier-bits (aref groups 1))
           (tuatara.frontend:make-key base :ctrl ctrl :meta meta :shift shift))))))
 
+(defvar *named-keys* (make-hash-table)
+  "The KEY (or NIL) each ncurses key code its terminal description names
+stands for (KEY-NAME-KEY), looked up once for the screen in force.")
+
 (defun ncurses-key (code)
   "The KEY an ncurses key CODE stands for, or NIL for one of no use here: the
 special keys, with Shift, F13 to F60 as F1 to F12 with Shift, Control, both or
 Alt (as xterm numbers them), and those with modifiers the terminal's
-description names (KEY-NAME-KEY)."
+description names (KEY-NAME-KEY), kept in *NAMED-KEYS*."
   (let ((base (cdr (assoc code *key-codes*))) (shifted (cdr (assoc code *shifted-key-codes*))))
     (cond (base (tuatara.frontend:make-key base))
           (shifted (tuatara.frontend:make-key shifted :shift t))
@@ -392,7 +408,17 @@ description names (KEY-NAME-KEY)."
                                         :shift (and (member group '(1 3)) t)
                                         :ctrl (and (member group '(2 3)) t)
                                         :meta (= group 4))))
-          (t (key-name-key (tuatara.runtime:ignoring-errors-reported ("naming the key ~d" code) (%keyname code)))))))
+          (t (multiple-value-bind (key known) (gethash code *named-keys*)
+               (if known
+                   key
+                   (setf (gethash code *named-keys*)
+                         (key-name-key (tuatara.runtime:ignoring-errors-reported ("naming the key ~d" code)
+                                         (%keyname code))))))))))
+
+(defvar *keys-given-back* '()
+  "The character codes typed while the terminal's answer was read
+\(GIVE-BACK-KEYS), read before anything the terminal sends after them: keys
+waiting that the terminal no longer has to send.")
 
 (defvar *kitty-keyboard-decided* nil
   "True once the terminal frontend has decided on the kitty keyboard protocol,
@@ -542,11 +568,28 @@ sends such a terminal its text in the order it is stored.")
   (divert-stderr)
   (setf *kitty-keyboard-decided* nil
         *terminal-answers* :unasked)
-  (when (mouse-wanted-p) (tell-terminal-mouse t))
+  (setf (tui-mouse f) (mouse-wanted-p))
+  (when (tui-mouse f) (tell-terminal-mouse t))
   (tell-terminal-pastes t)
   (tell-terminal-order t)
   (setf (tui-wake f) (tuatara.io:make-wake-pipe))
   (watch-terminal-size f))
+
+(sb-ext:defglobal **terminal-hung-up** (list nil)
+  "A cell holding true once the terminal hung up (SIGHUP), as END-ON-HANG-UP
+has it noted.")
+
+(defun end-on-hang-up (f)
+  "Have the terminal hanging up (SIGHUP, as when its window is closed) stop
+the editor whose frontend is F as the terminal gone does, rather than end the
+process at once: F's next wait for an event gives :QUIT, and the editor stops
+as it does then, its changes not saved kept in auto-saved copies."
+  (sb-sys:enable-interrupt sb-unix:sighup
+                           (lambda (signal info context)
+                             (declare (ignore signal info context))
+                             (setf (car **terminal-hung-up**) t)
+                             (let ((wake (tui-wake f)))
+                               (when wake (tuatara.io:wake wake))))))
 
 (sb-ext:defglobal **terminal-resized** (list nil)
   "A cell holding true from when the terminal's size changed (SIGWINCH) until
@@ -566,10 +609,9 @@ same); a resize alone gives none, ncurses being told of it instead."
   "When the terminal's size changed since this was last called, tell ncurses
 the size it has now, which has it give the next read KEY_RESIZE."
   (when (shiftf (car **terminal-resized**) nil)
-    (multiple-value-bind (rows columns)
-        (if (tuatara.io:terminal-window-size 1)
-            (tuatara.io:terminal-window-size 1)
-            (tuatara.io:terminal-window-size 0))
+    (multiple-value-bind (rows columns) (tuatara.io:terminal-window-size 1)
+      (unless rows
+        (setf (values rows columns) (tuatara.io:terminal-window-size 0)))
       (when (and rows (plusp rows) (plusp columns)
                  (or (/= rows (%getmaxy (tui-window f))) (/= columns (%getmaxx (tui-window f)))))
         (%resizeterm rows columns)))))
@@ -603,6 +645,7 @@ the first time, or again in place of the screen before, which has ended."
     ;; ncurses reads the keys of its description once keypad mode is on
     (%keypad (stdscr) t)
     (define-terminal-keys keys)
+    (clrhash *named-keys*)
     (when before (%delscreen before))
     (setf *screen* screen *colours-wanted* wanted)
     (setf *colours* (and wanted (%has-colors) (zerop (%start-color))))
@@ -624,7 +667,8 @@ the first time, or again in place of the screen before, which has ended."
   (%typeahead -1)
   (%set-escdelay 25)
   (%curs-set 1)
-  (setf (tui-mouse f) (mouse-wanted-p)))
+  ;; a new screen's window has no background yet
+  (setf *background-generation* -1))
 
 (defun kitty-keyboard (on)
   "Switch the kitty keyboard protocol on (ON true) or back off: on, keys are
@@ -658,16 +702,19 @@ ended."
   (%endwin))
 
 (defun take-terminal-again (f kitty mouse)
-  "Take F's terminal back after GIVE-TERMINAL-BACK: the kitty keyboard
-protocol on again when KITTY, the mouse reported when MOUSE, pastes marked,
-characters shown in the order sent, and the screen painted whole, as what was drawn on it meanwhile is gone."
+  "Take F's terminal back after GIVE-TERMINAL-BACK: the screen painted whole,
+as what was drawn on it meanwhile is gone, and then, on that screen, the kitty
+keyboard protocol on again when KITTY, the mouse reported when MOUSE, pastes
+marked and characters shown in the order sent. The terminal keeps the kitty
+keyboard's modes for its main and alternate screens apart, so they are asked
+for once the editor's screen is back."
+  (%clearok (tui-window f) t)
+  (setf *shown-frame* nil)
+  (%wrefresh (tui-window f))
   (when kitty (kitty-keyboard t))
   (when mouse (tell-terminal-mouse t))
   (tell-terminal-pastes t)
-  (tell-terminal-order t)
-  (%clearok (tui-window f) t)
-  (setf *shown-frame* nil)
-  (%wrefresh (tui-window f)))
+  (tell-terminal-order t))
 
 (defmethod tuatara.frontend:frontend-stop ((f tui-frontend))
   (finish-clipboard-writing 1)
@@ -777,7 +824,10 @@ text (TUI-PADDING), which is what the editor has to lay out."
         (queue-resize f)))))
 
 (defun read-wide-char (window)
-  "Two values from wget_wch: the status (0 for a character, 256 for a key code, -1 for none) and the value."
+  "Two values from wget_wch: the status (0 for a character, 256 for a key code, -1 for none) and the value. The keys
+handed back (GIVE-BACK-KEYS) come first."
+  (when *keys-given-back*
+    (return-from read-wide-char (values 0 (pop *keys-given-back*))))
   (sb-alien:with-alien ((wch (sb-alien:unsigned 32) 0))
     (let ((status (%wget-wch window (sb-alien:alien-sap (sb-alien:addr wch)))))
       (values status wch))))
@@ -918,16 +968,17 @@ TERMINAL-ANSWER has it: :KEYBOARD, :PICTURES and :SHARED, each true or NIL."
   (flet ((ok-p (id) (and (cl-ppcre:scan (format nil "~c_Gi=~d;OK~c\\\\" #\Escape id #\Escape) text) t)))
     (list :keyboard (kitty-keyboard-reply-p text) :pictures (ok-p 31) :shared (ok-p 32))))
 
-(defvar *keys-given-back* nil
-  "True from when keys are handed back to ncurses (GIVE-BACK-KEYS) until reading
-finds none left: keys are waiting that the terminal no longer has to send.")
-
 (defun give-back-keys (text)
-  "Hand ncurses back TEXT, octets as characters, typed while the terminal's
-answer was read, so that they are read as keys in their order."
-  (when (plusp (length text)) (setf *keys-given-back* t))
-  (loop for i from (1- (length text)) downto 0
-        do (%ungetch (char-code (char text i)))))
+  "Have TEXT, octets as characters, typed while the terminal's answer was read,
+read as keys in their order before anything the terminal sends after them,
+however many there are (a paste among them). They are read as UTF-8; the
+cursor keys a terminal sends in application mode (ESC O A), which ncurses
+would read as keys, are read as their CSI form (ESC [ A)."
+  (let* ((octets (sb-ext:string-to-octets text :external-format :latin-1))
+         (typed (sb-ext:octets-to-string octets :external-format '(:utf-8 :replacement #\Replacement_Character)))
+         (typed (cl-ppcre:regex-replace-all (format nil "~cO([ABCDHFPQS])" #\Escape) typed
+                                            (format nil "~c[\\1" #\Escape))))
+    (setf *keys-given-back* (append *keys-given-back* (map 'list #'char-code typed)))))
 
 (defun kitty-keyboard-reply-p (text)
   "True when TEXT, what the terminal answered, holds a reply to CSI ? u (CSI ?
@@ -966,21 +1017,23 @@ subfields one after another; -1 for one left empty.")
   "Where each of the first four fields of the CSI sequence read last by
 CSI-NUMBERS starts in *CSI-NUMBERS*, and, last, where its numbers end.")
 
-(defun csi-numbers (parameters)
-  "Read PARAMETERS, the text between CSI and its final character, into
-*CSI-NUMBERS* and *CSI-FIELD-STARTS*: fields parted by ; and their subfields
-by :, as the kitty keyboard protocol and xterm send them. False, with nothing
-read, for parameters with anything but digits in them (a terminal's answer,
-CSI ? ...). Nothing is made: the two vectors are filled again each time."
+(defun csi-numbers (parameters &optional (start 0))
+  "Read PARAMETERS from START, the text between CSI and its final character,
+into *CSI-NUMBERS* and *CSI-FIELD-STARTS*: fields parted by ; and their
+subfields by :, as the kitty keyboard protocol and xterm send them. False,
+with nothing read, for parameters with anything but digits in them (a
+terminal's answer, CSI ? ...). Nothing is made: the two vectors are filled
+again each time."
   (let ((numbers *csi-numbers*) (starts *csi-field-starts*) (n 0) (field 0) (value -1))
-    (declare (type (simple-array fixnum (*)) numbers starts) (fixnum n field value))
+    (declare (type (simple-array fixnum (*)) numbers starts) (fixnum n field value start))
     (setf (aref starts 0) 0)
     (flet ((end-number ()
              (when (< n (length numbers))
                (setf (aref numbers n) value)
                (incf n))
              (setf value -1)))
-      (loop for c across parameters
+      (loop for i from start below (length parameters)
+            for c = (char parameters i)
             for digit = (digit-char-p c)
             do (cond (digit (setf value (min 99999999 (+ (* (max value 0) 10) digit))))
                      ((char= c #\:) (end-number))
@@ -1120,17 +1173,16 @@ count as a double or triple click.")
 
 (defun mouse-key (f parameters final)
   "The mouse key of F's terminal's report. PARAMETERS is the text between CSI
-and FINAL in SGR's form (<BUTTON;COLUMN;ROW, M pressed or moved, m let go).
+and FINAL in SGR's form (<BUTTON;COLUMN;ROW, M pressed or moved, m let go),
+its < there or already read.
 The keys are the first button's press (a second or third on the cell soon
 after, a double or triple), its moves while held, its letting go, the middle
 button's press, and the wheel. They are at the cell of the editor's screen
 \(the padding taken off), with Control, Meta and Shift as held. NIL for the
 other buttons."
-  (let ((fields (mapcar (lambda (field) (tuatara.text:whole-number field))
-                        (uiop:split-string (subseq parameters 1) :separator ";"))))
-    (destructuring-bind (&optional button x y &rest more) fields
-      (declare (ignore more))
-      (when (and button x y)
+  (when (csi-numbers parameters (if (and (plusp (length parameters)) (char= (char parameters 0) #\<)) 1 0))
+    (let ((button (csi-number 0 0)) (x (csi-number 1 0)) (y (csi-number 2 0)))
+      (when (and (>= button 0) (>= x 0) (>= y 0))
         (let* ((column (- x 1 (fourth (tui-padding f)))) (row (- y 1 (first (tui-padding f))))
                (shift (logtest button 4)) (meta (logtest button 8)) (ctrl (logtest button 16))
                (moved (logtest button 32)) (wheel (logtest button 64)) (which (logand button 3))
@@ -1152,12 +1204,18 @@ other buttons."
 (defvar *csi-parameters* (make-array 32 :element-type 'character :fill-pointer 0 :adjustable t)
   "The parameters of the CSI sequence READ-CSI read last, filled again by the next.")
 
+(defparameter *csi-most-parameters* 256
+  "The most characters of parameters a CSI sequence is read with: one that
+goes on past them is broken off. A key or a report of the mouse has a few
+dozen at most.")
+
 (defun read-csi (window &optional first)
   "The parameters and the final character of a CSI sequence whose ESC [ has
 been read from WINDOW, FIRST its next character's code when read already;
 the rest waited for at most 1/10 s, as from a busy terminal or over a slow
-connection it may come in parts. NIL when it breaks off. The parameters are
-*CSI-PARAMETERS*, filled again by the next read: nothing is made for them."
+connection it may come in parts. NIL when it breaks off, also past
+*CSI-MOST-PARAMETERS*. The parameters are *CSI-PARAMETERS*, filled again by
+the next read: nothing is made for them."
   (let ((parameters *csi-parameters*)
         (deadline (tuatara.runtime:deadline-in 1/10)))
     (%nodelay window t)
@@ -1174,7 +1232,8 @@ connection it may come in parts. NIL when it breaks off. The parameters are
            (loop for value = (or (shiftf first nil) (next))
                  do (cond ((null value) (return nil))
                           ((<= #x40 value #x7e) (return (values parameters (code-char value))))
-                          ((<= #x20 value #x3f) (vector-push-extend (code-char value) parameters))
+                          ((and (<= #x20 value #x3f) (< (fill-pointer parameters) *csi-most-parameters*))
+                           (vector-push-extend (code-char value) parameters))
                           (t (return nil)))))
       (%nodelay window nil))))
 
@@ -1202,11 +1261,11 @@ out past LIMIT."
         :documentation "The characters of PASTE read so far, carriage returns made newlines.")
   (limit *paste-limit* :documentation "The most characters of PASTE kept.")
   (matched 0
-           :documentation "How many characters of the end of PASTE (*PASTE-END*) have just come, held back until it is
-known whether they are its end.")
+           :documentation "How many characters of the end of PASTE (*PASTE-END*) have just come, held back
+until it is known whether they are its end.")
   (after-return nil
-                :documentation "True when the last character of PASTE read was a carriage return, whose newline is then
-left out.")
+                :documentation "True when the last character of PASTE read was a carriage return, whose
+newline is then left out.")
   (cut nil :documentation "True once characters of PASTE were left out past its limit."))
 
 (defun paste-add (paste char)
@@ -1258,7 +1317,7 @@ F's pending events. Returns the :PASTE event."
          (loop
            (multiple-value-bind (status value) (read-wide-char window)
              (cond ((= status 0)
-                    (when (paste-take paste value) (return))
+                    (when (or (paste-take paste value) (tuatara.runtime:deadline-passed-p most)) (return))
                     (setf pause (tuatara.runtime:deadline-in *paste-pause-seconds*)))
                    ((= status +key-code-yes+)
                     (when (= value +key-resize+)
@@ -1304,12 +1363,13 @@ the first given now and the rest after F's pending events."
   "The event for an ESC read from F's WINDOW: a key in a CSI sequence (kitty's
 protocol, or one ncurses does not know), a terminal's late answer, Meta's
 prefix when another key follows at once, or a lone escape. By kitty's protocol
-a lone ESC is never a key (Escape is CSI 27 u): the rest of its sequence is
-waited for, never taken for keys typed. After ESC [ the rest is waited for in
+Escape is CSI 27 u, so the rest of a sequence is waited for 1/10 s; when
+nothing follows, the ESC is Escape. After ESC [ the rest is waited for in
 every mode, as a sequence may come in two parts (over a network), and a paste
-is never read as keys. A late answer to a picture's command (ESC _ G ... ESC \\)
-is read to its end and is no key. NIL for a sequence of no use here
-\(KEY-EVENT)."
+is never read as keys; a key read then that cannot go on a sequence (another
+ESC, a key code) makes the two M-[ and that key. A late answer to a picture's
+command (ESC _ G ... ESC \\) is read to its end and is no key. NIL for a
+sequence of no use here \(KEY-EVENT)."
   (%nodelay window t)
   (multiple-value-bind (status value status-after value-after)
       (multiple-value-bind (status value) (if *kitty-keyboard-on*
@@ -1321,7 +1381,9 @@ is read to its end and is no key. NIL for a sequence of no use here
             (values status value -1 0)))
     (%nodelay window nil)
     (cond ((and (= status 0) (= value (char-code #\[))
-                (or *kitty-keyboard-on* (= status-after 0)))
+                (if (= status-after 0)
+                    (<= #x20 value-after #x7e)
+                    (and *kitty-keyboard-on* (/= status-after +key-code-yes+))))
            (multiple-value-bind (parameters final) (read-csi window (and (= status-after 0) value-after))
              (cond ((null final) (tuatara.frontend:make-event :tick))
                    ;; text pasted: read whole, to go in as text and never as keys
@@ -1333,8 +1395,9 @@ is read to its end and is no key. NIL for a sequence of no use here
            (skip-terminal-string window)
            nil)
           ((= status 0)
-           ;; M-_ typed, and the key after it read already: given after it
-           (when (and (= value (char-code #\_)) (or (= status-after 0) (= status-after +key-code-yes+)))
+           ;; M-_ or M-[ typed, and the key after it read already: given after it
+           (when (and (or (= value (char-code #\_)) (= value (char-code #\[)))
+                      (or (= status-after 0) (= status-after +key-code-yes+)))
              (let ((after (wide-char-event f window status-after value-after)))
                (when after (setf (tui-pending f) (append (tui-pending f) (list after))))))
            (tuatara.frontend:make-event :key :key (char-key value :meta t)))
@@ -1367,7 +1430,7 @@ sequence of no use here, such as a key let go."
                ;; description says: the rest read here
                ((= value +key-mouse+)
                 (multiple-value-bind (parameters final) (read-csi window)
-                  (key-event f (and final (mouse-key f (concatenate 'string "<" parameters) final)))))
+                  (key-event f (and final (mouse-key f parameters final)))))
                (t (key-event f (ncurses-key value)))))
         ((/= status 0) (tuatara.frontend:make-event :quit))
         ((= value 27) (read-escape-sequence f window))
@@ -1379,28 +1442,34 @@ as it takes): a key, a resize, or a :TICK when the time ran out or another
 thread called FRONTEND-WAKE; :QUIT once the terminal is gone. What ncurses has
 read ahead, and a resize it was told of, come first; then the terminal and the
 wake pipe are waited on together, for as long as it takes: the signal of a
-resize wakes the pipe (WATCH-TERMINAL-SIZE), so the wait costs nothing at rest.
-A key of no use (a key let go) is no event: the wait goes on."
+resize wakes the pipe (WATCH-TERMINAL-SIZE), so the wait costs nothing at rest,
+and so does a hang-up (END-ON-HANG-UP), which gives :QUIT. A key of no use (a
+key let go) is no event: the wait goes on, once the keys handed back
+\(GIVE-BACK-KEYS) are read."
   (let ((pending (pop (tui-pending f))))
     (when pending (return-from next-event pending)))
   (decide-kitty-keyboard)
   (let ((window (tui-window f))
         (wake (tui-wake f))
         (deadline (and seconds (tuatara.runtime:deadline-in seconds)))
-        (empty 0))                     ; the terminal said it had input, and ncurses found none
+        (empty 0))                     ; times in a row the terminal said it had input, and nothing was read
     (loop
+      (when (car **terminal-hung-up**)
+        (return (tuatara.frontend:make-event :quit)))
       (follow-terminal-size f)
       (multiple-value-bind (status value)
           (progn (%nodelay window t)
                  (unwind-protect (read-wide-char window) (%nodelay window nil)))
         (when (or (= status 0) (= status +key-code-yes+))
+          ;; something was read, of use or not: the terminal is there
+          (setf empty 0)
           (let ((event (wide-char-event f window status value)))
-            (when event (return event))))
-        (setf *keys-given-back* nil))
+            (when event (return event)))))
+      ;; keys handed back and still waiting are read before the terminal is waited on, which knows none of them
       (let* ((left (and deadline (tuatara.runtime:seconds-left deadline)))
-             (ready (if (and left (<= left 0))
-                        '()
-                        (tuatara.io:wait-for-fds (list 0 (car wake)) left))))
+             (ready (cond (*keys-given-back* :given-back)
+                          ((and left (<= left 0)) '())
+                          (t (tuatara.io:wait-for-fds (list 0 (car wake)) left)))))
         (cond ((and (consp ready) (member (car wake) ready))
                (tuatara.io:drain-wake-pipe wake)
                ;; a resize alone is no event: ncurses is told of it at the top of the loop
@@ -1429,9 +1498,6 @@ A key of no use (a key let go) is no event: the wait goes on."
   ;; typed-ahead keys wait in the terminal's queue on standard input; besides
   ;; those, the events kept to hand over first and the keys handed back
   (and (or (tui-pending f) *keys-given-back* (sb-sys:wait-until-fd-usable 0 :input 0)) t))
-
-(defvar *background-generation* -1
-  "The face generation the window's background was last painted for.")
 
 (defmethod tuatara.frontend:frontend-begin-frame ((f tui-frontend))
   (let ((window (tui-window f)))
@@ -1747,20 +1813,24 @@ FACE and SPANS, each (START END FACE)."
     hash))
 
 (defun frame-seen (f)
-  "What the frame F has just painted shows: its rows, the cursor's place,
-shape and colour, the padding, the window's size and the faces' generation,
-to tell it from the frame before; NIL, never the same, while a picture is
-placed or was in the frame before."
+  "What the frame F has just painted shows, as one number to tell it from the
+frame before: its rows (*FRAME-HASH*), the cursor's place, shape and colour,
+the padding, the window's size and the faces' generation mixed, nothing made;
+NIL, never the same, while a picture is placed or was in the frame before."
   (and (null (tui-placing f)) (null (tui-placed f))
-       (list *frame-hash* *cursor* *frame-cursor-shape* *frame-cursor-colour*
-             (tui-padding f) (%getmaxy (tui-window f)) (%getmaxx (tui-window f))
-             tuatara.display:*face-generation*)))
+       (flet ((mix (hash n) (sb-int:mix hash (ldb (byte 61 0) n))))
+         (let ((hash (mix (mix *frame-hash* (car *cursor*)) (cdr *cursor*))))
+           (setf hash (mix (mix hash (sxhash *frame-cursor-shape*)) (sxhash *frame-cursor-colour*)))
+           (dolist (side (tui-padding f))
+             (setf hash (mix hash side)))
+           (mix (mix (mix hash (%getmaxy (tui-window f))) (%getmaxx (tui-window f)))
+                tuatara.display:*face-generation*)))))
 
 (defmethod tuatara.frontend:frontend-end-frame ((f tui-frontend))
   (let ((seen (frame-seen f)))
     ;; a frame the same as the one on the screen is not sent: a timer that woke
     ;; the editor with nothing to change leaves the terminal alone
-    (if (and seen (equal seen *shown-frame*))
+    (if (and seen (eql seen *shown-frame*))
         ;; the cursor back where it stands on the screen: ncurses refreshes the
         ;; window as it reads the next key, and sends nothing for it then
         (let ((window (tui-window f)))
@@ -1817,9 +1887,17 @@ environment says, which draw a picture only where it is put (PLACE-PICTURES)."
   (not (or (equal (tuatara.runtime:own-variable "TERM_PROGRAM") "WezTerm")
            (tuatara.runtime:own-variable "KONSOLE_VERSION"))))
 
+(defun picture-cells-colourable-p ()
+  "True when the cells standing for a picture can say which picture they are:
+where the terminal draws a picture in place of its characters
+\(PICTURES-IN-TEXT-P), the picture's number is their colour, which takes a
+screen of 256 colours or more."
+  (or (not (pictures-in-text-p)) (and *colours* (>= *terminal-colours* 256))))
+
 (defmethod tuatara.frontend:frontend-images-p ((f tui-frontend))
   (and (tui-window f)
        (case *tui-pictures* ((nil) nil) ((t) t) (t (terminal-pictures-p)))
+       (picture-cells-colourable-p)
        (tuatara.frontend:frontend-cell-pixels f)
        t))
 
@@ -1965,9 +2043,9 @@ from its column FROM: the first marked with its row, its column and, when not
           (let ((entry (gethash number images)))
             (setf (fourth entry) t)
             (let* ((window (tui-window f))
-                   (attrs (colour-pair
-                           (pair-for (ldb (byte 8 0) number)
-                                     (terminal-colour (nth-value 1 (tuatara.display:resolve-face-spec :default)))))))
+                   (pair (pair-for (ldb (byte 8 0) number)
+                                   (terminal-colour (nth-value 1 (tuatara.display:resolve-face-spec :default)))))
+                   (attrs (colour-pair pair)))
               (destructuring-bind (top right bottom left) (tui-padding f)
                 (declare (ignore right bottom))
                 (let* ((from-row (min (1- down) (if offset (first offset) 0)))
@@ -1975,7 +2053,8 @@ from its column FROM: the first marked with its row, its column and, when not
                        (shown-rows (min rows (- down from-row)))
                        (shown-columns (min columns (- across from-column))))
                   (if (pictures-in-text-p)
-                      (dotimes (r shown-rows)
+                      ;; with the pairs used up the cells could not name the picture: none are put
+                      (dotimes (r (if (zerop pair) 0 shown-rows))
                         (%wmove window (+ top row r) (+ left column))
                         (attributes-on window attrs)
                         (%waddstr window (image-row-text (+ from-row r) shown-columns from-column number))

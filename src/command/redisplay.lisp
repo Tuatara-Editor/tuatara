@@ -159,10 +159,50 @@ apart the kinds of text, a comment from code, is taken from them (the words
 spelt wrong). SYNTAX is lent for the frame: a function keeping it for later
 keeps a copy.")
 
-(defvar *highlight-functions* '()
+(defvar *highlight-functions* (list 'region-highlights)
   "Functions of (EDITOR WINDOW ROWS) returning lists of (START END FACE) byte
-ranges for the text in ROWS, painted over the syntax colours: search matches
-and the like. The region is painted last.")
+ranges for the text in ROWS, painted over the syntax colours and over those of
+*JOB-HIGHLIGHT-FUNCTIONS*, each over the ones before it: banked lines,
+selections, the region, search matches and the like, in the order of their
+layers (HIGHLIGHT-LAYER-RANK). Changed only by ADD-HIGHLIGHT-FUNCTION and
+REMOVE-HIGHLIGHT-FUNCTION, which keep that order.")
+
+(defvar *highlight-function-layers* (list (cons 'region-highlights :region))
+  "The layer each of *HIGHLIGHT-FUNCTIONS* is painted in, as (FUNCTION . LAYER)
+pairs (ADD-HIGHLIGHT-FUNCTION).")
+
+(defun highlight-layer-rank (layer)
+  "Where the highlights of LAYER are painted among the others, lowest first.
+:LASTING is for what is marked until it is taken away (banked lines). :MARKS
+is for what follows the cursor or a language server: the bracket paired with
+the one at point, the other uses of the symbol at point, what a server finds
+wrong, the calendar's day at point. :SELECTIONS is for what a split's cursors
+select, :REGION for the active region. :MATCHES is for a search's matches and
+those a replacement will replace, :CURRENT for the match a question asks about
+and the keys an input method waits on. So what is lit for a moment is painted
+over every background that stays."
+  (ecase layer (:lasting 0) (:marks 1) (:selections 2) (:region 3) (:matches 4) (:current 5)))
+
+(defun remove-highlight-function (function)
+  "Stop painting the ranges FUNCTION returns (ADD-HIGHLIGHT-FUNCTION)."
+  (setf *highlight-functions* (remove function *highlight-functions*)
+        *highlight-function-layers* (remove function *highlight-function-layers* :key #'car)))
+
+(defun add-highlight-function (function layer)
+  "Have the ranges returned by FUNCTION, a function's name, painted as one of
+*HIGHLIGHT-FUNCTIONS* in LAYER (HIGHLIGHT-LAYER-RANK): over those of the layers
+below, under those of the layers above, and over those added to LAYER before.
+Added again, FUNCTION moves to LAYER's top. Complexity: O(functions)."
+  (let ((rank (highlight-layer-rank layer)))
+    (remove-highlight-function function)
+    (flet ((rank-of (f)
+             ;; a function put in the list by hand is painted first
+             (let ((pair (assoc f *highlight-function-layers*)))
+               (if pair (highlight-layer-rank (cdr pair)) -1))))
+      (let* ((functions *highlight-functions*)
+             (above (or (position-if (lambda (f) (> (rank-of f) rank)) functions) (length functions))))
+        (push (cons function layer) *highlight-function-layers*)
+        (setf *highlight-functions* (append (subseq functions 0 above) (list function) (nthcdr above functions)))))))
 
 (defvar *view-change-functions* '()
   "Functions of (EDITOR WINDOW ROWS) called as WINDOW is drawn with ROWS when
@@ -271,15 +311,32 @@ a function keeps for the next frame, so they are read, never changed."
   (loop for f in *syntax-highlight-functions*
         append (tuatara.runtime:call-hook-function f editor window rows)))
 
+(defun region-highlights (editor window rows)
+  "The active region among ROWS of WINDOW, in :region, when WINDOW is EDITOR's
+selected window: from point to the mark, or a rectangle's columns on each
+line shown."
+  (let ((buffer (tuatara.display:window-buffer window)))
+    (when (and (eq window (editor-window editor)) (tuatara.buffer:buffer-mark-active-p buffer))
+      (if (and (tuatara.buffer:buffer-local buffer :rectangle) (plusp (length rows)))
+          ;; a rectangle: its columns on each line shown, and only those
+          (loop for (from . to) in (tuatara.display:shown-ranges rows :buffer buffer)
+                ;; the line a range ends at the start of is not in it
+                nconc (loop for (start end) in (region-rectangle-rows buffer :from from :to (max from (1- to)))
+                            when (< start end)
+                              collect (list start end :region)))
+          (multiple-value-bind (start end) (tuatara.buffer:buffer-region buffer)
+            (when (and start (< start end))
+              (list (list start end :region))))))))
+
 (defun window-highlights-for (editor window rows)
   "The highlight ranges for the text in ROWS of WINDOW, as the lists of them
 TUATARA.DISPLAY:APPLY-HIGHLIGHTS paints, lowest priority first:
 *LINE-HIGHLIGHT-FUNCTIONS*, syntax, *TEXT-HIGHLIGHT-FUNCTIONS*, then
-*JOB-HIGHLIGHT-FUNCTIONS*, then *HIGHLIGHT-FUNCTIONS*, then the active
-region, which only the selected window shows. A way of marking text that
-fails is left out and said once (TUATARA.RUNTIME:CALL-HOOK-FUNCTION), so
-that the rest of the screen is drawn. The lists may be the ones the
-functions keep for the next frame, so they are read, never changed."
+*JOB-HIGHLIGHT-FUNCTIONS*, then *HIGHLIGHT-FUNCTIONS* in the order of their
+layers, the active region among them. A way of marking text that fails is
+left out and said once (TUATARA.RUNTIME:CALL-HOOK-FUNCTION), so that the rest
+of the screen is drawn. The lists may be the ones the functions keep for the
+next frame, so they are read, never changed."
   (let* ((buffer (tuatara.display:window-buffer window))
          (layers (list nil))
          (tail layers))
@@ -304,17 +361,6 @@ functions keep for the next frame, so they are read, never changed."
         (add (tuatara.runtime:call-hook-function f editor window rows)))
       (dolist (f *highlight-functions*)
         (add (tuatara.runtime:call-hook-function f editor window rows)))
-      (when (and (eq window (editor-window editor)) (tuatara.buffer:buffer-mark-active-p buffer))
-        (if (and (tuatara.buffer:buffer-local buffer :rectangle) (plusp (length rows)))
-            ;; a rectangle: its columns on each line shown, and only those
-            (add (loop for (from . to) in (tuatara.display:shown-ranges rows :buffer buffer)
-                       ;; the line a range ends at the start of is not in it
-                       nconc (loop for (start end) in (region-rectangle-rows buffer :from from :to (max from (1- to)))
-                                   when (< start end)
-                                     collect (list start end :region))))
-            (multiple-value-bind (start end) (tuatara.buffer:buffer-region buffer)
-              (when (and start (< start end))
-                (add (list (list start end :region)))))))
       (rest layers))))
 
 (defvar *mode-line-functions* '()
@@ -525,7 +571,48 @@ text after its gutter, in order."
                when (and text-from (plusp text-from)) collect (+ left text-from)))
         #'<))
 
-(defun put-screen-row (frontend row pieces width &optional boxes)
+(defvar *screen-rows-kept* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "For each frontend, a vector of what each of its screen rows was last put
+together from and into (SCREEN-ROW-MADE): (PIECES WIDTH STRING SPANS FACE
+SCALES PARTS), by row.")
+
+(defun kept-screen-rows (frontend count)
+  "FRONTEND's vector of *SCREEN-ROWS-KEPT*, holding COUNT rows at least."
+  (let ((kept (gethash frontend *screen-rows-kept*)))
+    (if (and kept (>= (length kept) count))
+        kept
+        (setf (gethash frontend *screen-rows-kept*)
+              (replace (make-array count :initial-element nil) (or kept #()))))))
+
+(defun same-pieces-p (old new)
+  "True when the pieces of a screen row NEW (see PUT-SCREEN-ROW) are those of
+OLD: the same pieces, in order, or pieces of the same parts each."
+  (loop for a = old then (rest a)
+        for b = new then (rest b)
+        while (and a b)
+        always (let ((x (first a)) (y (first b)))
+                 (or (eq x y)
+                     (loop for p = x then (rest p)
+                           for q = y then (rest q)
+                           while (or p q)
+                           always (and p q (eql (first p) (first q))))))
+        finally (return (and (null a) (null b)))))
+
+(defun screen-row-made (kept row pieces width)
+  "Screen ROW, WIDTH columns, put together from PIECES (SCREEN-ROW-TEXT), and
+the columns where its parts begin (ROW-PARTS), as five values: string, spans,
+face, scales and parts. Given again from KEPT (KEPT-SCREEN-ROWS) while the
+row's pieces are the same (SAME-PIECES-P), and kept there when made."
+  (let ((made (svref kept row)))
+    (if (and made (= width (the fixnum (second made))) (same-pieces-p (first made) pieces))
+        (destructuring-bind (string spans face scales parts) (cddr made)
+          (values string spans face scales parts))
+        (multiple-value-bind (string spans face scales) (screen-row-text pieces width)
+          (let ((parts (row-parts pieces)))
+            (setf (svref kept row) (list pieces width string spans face scales parts))
+            (values string spans face scales parts))))))
+
+(defun put-screen-row (frontend row pieces width kept &optional boxes)
   "Paint screen ROW, WIDTH columns, from PIECES, each (LEFT COLUMNS STRING
 SPANS FACE DRAW TEXT-FROM). STRING is in the COLUMNS columns from LEFT, SPANS
 over its characters. FACE is under the whole piece (a mode line) or NIL. DRAW
@@ -535,15 +622,16 @@ piece where a window's text begins after its gutter. The parts of BOXES
 row's parts begin (ROW-PARTS), so that it may keep each painted apart. A raw
 byte's character is written \\xNN (ESCAPE-CONTROLS). On a row with parts drawn
 large or moved down, the boxes' parts are given apart, to be drawn over all
-\(OVER), not laid into the text."
-  (multiple-value-bind (string spans face scales) (screen-row-text pieces width)
+\(OVER), not laid into the text. A row made of the same pieces as when it
+was last painted is not put together again (SCREEN-ROW-MADE from KEPT,
+KEPT-SCREEN-ROWS)."
+  (multiple-value-bind (string spans face scales parts) (screen-row-made kept row pieces width)
     (multiple-value-bind (string spans) (escape-controls string spans :raw-bytes)
       (if scales
           (tuatara.frontend:frontend-put-row frontend row string :face face :spans spans :scales scales
                                                                  :over (boxes-on-row row boxes))
           (multiple-value-bind (string spans face) (lay-boxes-over string spans face row boxes width)
-            (tuatara.frontend:frontend-put-row frontend row string :face face :spans spans
-                                                                   :parts (row-parts pieces)))))))
+            (tuatara.frontend:frontend-put-row frontend row string :face face :spans spans :parts parts))))))
 
 (defun screen-row-text (pieces width)
   "The text of a screen row WIDTH columns wide made of PIECES (see
@@ -866,17 +954,21 @@ last become those it was drawn from (DRAWN-ROWS-BEFORE)."
 (defun drawn-row-starting (drawn start)
   "The row DRAWN, a DRAWN-ROWS, drew in the frame before from where START, an
 octet, began, or NIL: looked for by halves, the rows drawn from the text going
-down it in order."
+down it in order, blank rows (below a row drawn tall, past the text) among
+them passed over."
   (let ((rows (drawn-rows-before drawn)))
-    (loop with low = 0 and high = (1- (drawn-rows-before-count drawn))
-          while (<= low high)
-          do (let* ((middle (floor (+ low high) 2))
-                    (row (svref rows middle))
-                    (at (and row (drawn-row-start row))))
-               (cond ((null at) (setf high (1- middle)))
-                     ((= at start) (return row))
-                     ((< at start) (setf low (1+ middle)))
-                     (t (setf high (1- middle))))))))
+    (flet ((start-of (i)
+             (let ((row (svref rows i))) (and row (drawn-row-start row)))))
+      (loop with low = 0 and high = (1- (drawn-rows-before-count drawn))
+            while (<= low high)
+            do (let* ((middle (floor (+ low high) 2))
+                      ;; the nearest row drawn from the text at MIDDLE or above it
+                      (text (loop for i downfrom middle to low when (start-of i) return i))
+                      (at (and text (start-of text))))
+                 (cond ((null at) (setf low (1+ middle)))
+                       ((= at start) (return (svref rows text)))
+                       ((< at start) (setf low (1+ middle)))
+                       (t (setf high (1- text)))))))))
 
 (defun drawn-as-before-p (drawn row pieces margin left width cursor rulers shift)
   "True when DRAWN, a DRAWN-ROW, was drawn from what the screen row is to be
@@ -981,7 +1073,7 @@ for one the text goes round, SKIPPED of its rows above ROW not shown."
       (let ((place (tuatara.buffer:buffer-local buffer :row-pictures-function)))
         (when (and place (plusp (length rows)))
           (loop with drawn = (min (length rows) (tuatara.display:window-rows-drawn window))
-                for (picture row column columns tall skipped) in (funcall place window rows)
+                for (picture row column columns tall skipped) in (tuatara.runtime:call-hook-function place window rows)
                 for row-top = (tuatara.display:window-row-top window row)
                 when (< -1 row drawn)
                   do (push (if skipped
@@ -1086,11 +1178,20 @@ drawn large take as many screen rows where the frontend draws all rows alike
         ;; a picture in place of the text leaves no rows
         (setf rows (note-window-pictures editor window rows))
         (put-window-rows window rows cells cursor-ends rulers screen)
-        (multiple-value-bind (line spans)
-            (funcall (or (editor-mode-line-function editor) #'default-mode-line) editor window)
+        (multiple-value-bind (line spans) (window-mode-line editor window)
           (push (list left (tuatara.display:area-width window) line spans
                       (cond ((mode-line-alarm-lit-p) :mode-line-alarm) (selected :mode-line) (t :mode-line-inactive)))
                 (aref screen (+ top height))))))))
+
+(defun window-mode-line (editor window)
+  "The text of WINDOW's mode line and its spans, as two values: as EDITOR's
+mode line function makes them, or when it has none or it fails (said once,
+TUATARA.RUNTIME:CALL-HOOK-FUNCTION), as DEFAULT-MODE-LINE makes them."
+  (let ((function (editor-mode-line-function editor)))
+    (multiple-value-bind (line spans) (and function (tuatara.runtime:call-hook-function function editor window))
+      (if (stringp line)
+          (values line spans)
+          (default-mode-line editor window)))))
 
 (defun cursor-column-past-line (window column &optional (scale 1))
   "COLUMN, where WINDOW's point is drawn, moved on to where the corner of a
@@ -1175,10 +1276,11 @@ drawing is reported without its text."
              (*frame-images* '()))
         (dolist (window (editor-windows editor))
           (window-pieces editor window (eq window selected) screen))
-        (let ((boxes (popup-boxes editor tree-rows minibuffer-row)))
+        (let ((boxes (popup-boxes editor tree-rows minibuffer-row))
+              (kept (kept-screen-rows frontend tree-rows)))
           (tuatara.frontend:frontend-begin-frame frontend)
           (dotimes (r tree-rows)
-            (put-screen-row frontend r (or (aref screen r) (list (list 0 width "" nil nil))) width boxes))
+            (put-screen-row frontend r (or (aref screen r) (list (list 0 width "" nil nil))) width kept boxes))
           (loop for (string face spans) in panel
                 for r from tree-rows
                 do (multiple-value-bind (string spans) (escape-controls string spans :raw-bytes)

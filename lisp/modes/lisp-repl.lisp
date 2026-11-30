@@ -5,9 +5,10 @@
 ;;;; is evaluated in the running editor when RET ends a whole expression, what
 ;;;; it printed and its values put after it, then a new prompt. The prompt
 ;;;; names the package the input is read in, which IN-PACKAGE changes. RET on
-;;;; an earlier input evaluates it again; C-j evaluates the input as it is;
-;;;; M-p and M-n bring back earlier inputs; C-c C-u takes the input away;
-;;;; C-c C-b chooses the working buffer, the one the Lisp typed sees as
+;;;; an earlier input evaluates it again, and only on an input: never on text
+;;;; an evaluation printed, whatever it looks like; C-j evaluates the input as
+;;;; it is; M-p and M-n bring back earlier inputs; C-c C-u takes the input
+;;;; away; C-c C-b chooses the working buffer, the one the Lisp typed sees as
 ;;;; current. *, ** and *** hold the last three values, as a Lisp REPL has them.
 ;;;; Modal editing leaves the buffer alone.
 
@@ -38,28 +39,42 @@ the working buffer, the one the Lisp typed sees as current. \\[lisp-repl-tab] an
   "The prompt of *Lisp REPL* BUFFER: the name of the package input is read in, then \"> \"."
   (format nil "~a> " (package-name (lisp-package buffer))))
 
+(defun lisp-repl-inputs (buffer)
+  "The inputs of *Lisp REPL* BUFFER in order, each a vector of three anchors:
+where its prompt starts, where the input after it starts, and where the input
+ended when it was evaluated (NIL for the input after the last prompt, not yet
+evaluated). Only these are inputs: \\<lisp-repl-mode>\\[lisp-repl-return]
+evaluates no other text."
+  (or (tuatara.buffer:buffer-local buffer 'lisp-repl-inputs)
+      (setf (tuatara.buffer:buffer-local buffer 'lisp-repl-inputs) (make-array 16 :adjustable t :fill-pointer 0))))
+
 (defun lisp-repl-insert-prompt (buffer)
   "Put a new prompt at the end of BUFFER, the input starting after it, point there."
-  (let ((end (tuatara.buffer:buffer-insert buffer (tuatara.buffer:buffer-size buffer) (lisp-repl-prompt buffer))))
-    (setf (tuatara.buffer:buffer-local buffer 'lisp-repl-input-start)
-          (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer) end)
-          (tuatara.buffer:buffer-point buffer) end)))
+  (let* ((start (tuatara.buffer:buffer-size buffer))
+         (end (tuatara.buffer:buffer-insert buffer start (lisp-repl-prompt buffer)))
+         (version (tuatara.buffer:buffer-version buffer)))
+    (vector-push-extend (vector (tuatara.text:make-anchor version start) (tuatara.text:make-anchor version end) nil)
+                        (lisp-repl-inputs buffer))
+    (setf (tuatara.buffer:buffer-point buffer) end)))
+
+(defun lisp-repl-input-place (buffer input which)
+  "Where the anchor WHICH (0 the prompt's start, 1 the input's start, 2 its
+end) of INPUT, one of BUFFER's LISP-REPL-INPUTS, stands now; 0 when it no
+longer can."
+  (or (anchor-in buffer (svref input which)) 0))
 
 (defun lisp-repl-input-start (buffer)
   "Where the input after BUFFER's last prompt starts."
-  (let ((anchor (tuatara.buffer:buffer-local buffer 'lisp-repl-input-start)))
-    (or (and anchor (anchor-in buffer anchor)) (tuatara.buffer:buffer-size buffer))))
+  (let ((inputs (lisp-repl-inputs buffer)))
+    (if (plusp (length inputs))
+        (lisp-repl-input-place buffer (aref inputs (1- (length inputs))) 1)
+        (tuatara.buffer:buffer-size buffer))))
 
-(defun prompt-length-at (buffer line)
-  "The octets of the prompt that begins the line starting at LINE of BUFFER:
-a package's name and \"> \"; NIL when no prompt begins it. Read as octets, the
-prompt being ASCII, so that no cut falls inside a character."
-  (let* ((end (tuatara.buffer:buffer-line-end buffer line))
-         (octets (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer) :start line :end (min end (+ line 128))))
-         (gt (position 62 octets)))
-    (and gt (plusp gt) (< (1+ gt) (length octets)) (= (aref octets (1+ gt)) 32)
-         (loop for i below gt never (tuatara.text:blank-line-octet-p (aref octets i)))
-         (+ gt 2))))
+(defun lisp-repl-input-after (buffer position)
+  "The index among BUFFER's LISP-REPL-INPUTS of the first whose prompt starts
+after POSITION, found by halves; their number when none does."
+  (let ((inputs (lisp-repl-inputs buffer)))
+    (tuatara.runtime:bisect (i 0 (length inputs)) (<= (lisp-repl-input-place buffer (aref inputs i) 0) position))))
 
 (defun status-line-p (buffer line)
   "True when the line starting at LINE of BUFFER is one of *Lisp REPL*'s own, the
@@ -118,7 +133,11 @@ what was printed, then each value readably on a line of its own, or the error."
 values go after it, then a new prompt; the input is remembered for
 \\<lisp-repl-mode>\\[lisp-repl-previous-input]."
   (let* ((input (lisp-repl-input buffer))
-         (text (string-right-trim '(#\Space #\Tab #\Newline) input)))
+         (text (string-right-trim '(#\Space #\Tab #\Newline) input))
+         (inputs (lisp-repl-inputs buffer)))
+    (when (plusp (length inputs))
+      (setf (svref (aref inputs (1- (length inputs))) 2)
+            (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer) (tuatara.buffer:buffer-size buffer))))
     (tuatara.buffer:buffer-insert buffer (tuatara.buffer:buffer-size buffer) (string #\Newline))
     (if (zerop (length (string-trim '(#\Space #\Tab #\Newline) text)))
         (lisp-repl-insert-prompt buffer)
@@ -146,26 +165,18 @@ values go after it, then a new prompt; the input is remembered for
     (setf (tuatara.buffer:buffer-point buffer) (tuatara.buffer:buffer-size buffer))))
 
 (defun lisp-repl-old-input (buffer position)
-  "The earlier input around POSITION of BUFFER: from the prompt that begins
-POSITION's line, or the nearest line before it that a prompt begins, the first
-whole expression after that prompt, over as many lines as it takes; NIL when
-no prompt is found, or no expression follows."
-  (let ((line (tuatara.buffer:buffer-line-start buffer position)))
-    (loop
-      (let ((prompt (prompt-length-at buffer line)))
-        (when prompt
-          (let* ((from (+ line prompt))
-                 (to (min (tuatara.buffer:buffer-size buffer) (+ from (* 1024 1024))))
-                 (first (find 0
-                              (lisp-elements (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer)
-                                                                       :start from
-                                                                       :end to))
-                              :key #'third)))
-            (return (and first (< (+ from (second first)) to)
-                         (tuatara.buffer:buffer-string buffer :start (+ from (first first))
-                                                              :end (+ from (second first))))))))
-      (when (zerop line) (return nil))
-      (setf line (tuatara.buffer:buffer-line-start buffer (1- line))))))
+  "The earlier input around POSITION of BUFFER, as it was evaluated: the one
+whose prompt or text holds POSITION, blanks after it left out; NIL when
+POSITION is in none, or the input is blank."
+  (let* ((inputs (lisp-repl-inputs buffer))
+         (index (1- (lisp-repl-input-after buffer position)))
+         (input (and (<= 0 index) (aref inputs index))))
+    (when (and input (svref input 2) (<= position (lisp-repl-input-place buffer input 2)))
+      (let* ((start (lisp-repl-input-place buffer input 1))
+             (end (max start (lisp-repl-input-place buffer input 2)))
+             (text (string-right-trim '(#\Space #\Tab #\Newline)
+                                      (tuatara.buffer:buffer-string buffer :start start :end end))))
+        (and (plusp (length (string-trim '(#\Space #\Tab #\Newline) text))) text)))))
 
 (defun lisp-repl-replace-input (buffer text)
   "Put TEXT in place of the input after BUFFER's last prompt, point at its end."
@@ -223,7 +234,7 @@ does."
          (line (tuatara.buffer:buffer-line-start b p))
          (input (lisp-repl-input-start b))
          (before (tuatara.buffer:buffer-string b :start (max line input) :end (max p (max line input)))))
-    (cond ((notevery (lambda (c) (member c '(#\Space #\Tab))) before) (completion-at-point))
+    (cond ((not (blank-text-p before)) (completion-at-point))
           ((< line input) nil)
           (t (unless (eq (indent-lines b line line :blank-lines t) :none)
                ;; point in the blanks goes to where the text begins
@@ -250,7 +261,7 @@ current, (insert \"x\") putting text in it."
 
 (defmethod mode-syntax-highlights ((mode lisp-repl-mode) buffer rows)
   "Colour the Lisp typed in BUFFER as Lisp, not its banner and *** lines,
-which are no Lisp, and colour its prompts over them."
+which are no Lisp, and colour its prompts (LISP-REPL-INPUTS) over them."
   (let ((plain (loop for row across rows
                      for start = (tuatara.display:row-start row)
                      when (and (not (tuatara.display:row-continuation-p row)) (status-line-p buffer start))
@@ -261,12 +272,16 @@ which are no Lisp, and colour its prompts over them."
                                    plain))
                         ranges)))
       (append (if plain (mapcar #'lisp-only (call-next-method)) (call-next-method))
-              (list (loop for row across rows
-                          for start = (tuatara.display:row-start row)
-                          for prompt = (and (not (tuatara.display:row-continuation-p row))
-                                            (prompt-length-at buffer start))
-                          when prompt
-                            collect (list start (+ start prompt) :minibuffer-prompt)))))))
+              (and (plusp (length rows))
+                   (let ((inputs (lisp-repl-inputs buffer))
+                         (end (tuatara.display:row-end (aref rows (1- (length rows))))))
+                     (list (loop for i from (max 0 (1- (lisp-repl-input-after buffer (tuatara.display:row-start
+                                                                                  (aref rows 0)))))
+                                   below (length inputs)
+                                 for input = (aref inputs i)
+                                 for start = (lisp-repl-input-place buffer input 0)
+                                 while (< start end)
+                                 collect (list start (lisp-repl-input-place buffer input 1) :minibuffer-prompt)))))))))
 
 (defun forget-killed-working-buffer (buffer)
   "When BUFFER, killed, is *Lisp REPL*'s working buffer, forget it: the next

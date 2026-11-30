@@ -2,10 +2,10 @@
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 
 (defsystem "tuatara"
-  :description "Tuatara: an Emacs-shaped editor in Common Lisp."
+  :description "Tuatara: a text editor for the terminal and the desktop, written and extended in Common Lisp."
   :author "Michael A Jones <yardquit@pm.me>"
   :license "GPL-3.0-or-later"
-  :version "0.90.50"
+  :version "0.90.51"
   :depends-on ("tuatara/core")
   :in-order-to ((test-op (test-op "tuatara/tests"))))
 
@@ -214,19 +214,18 @@ libraries are loaded when a window opens."
   :serial t
   :components ((:file "ffi") (:file "gtk") (:file "input") (:file "paint") (:file "window")))
 
-(defsystem "tuatara/terminal"
-  :description "Tuatara in the terminal or a window of its own: the defaults in either frontend, and
-the program's entry point."
+(defsystem "tuatara/program"
+  :description "The program's start: the command line, the terminal, the window, the daemon and its clients."
   :license "GPL-3.0-or-later"
   :depends-on ("tuatara/frontend-tui" "tuatara/frontend-gtk" "tuatara/defaults")
-  :pathname "frontends/tui/"
-  :components ((:file "main") (:file "man-pages") (:file "ssh" :depends-on ("main"))
-               (:file "client" :depends-on ("main" "ssh")) (:file "desktop" :depends-on ("main"))))
+  :pathname "src/program/"
+  :serial t
+  :components ((:file "package") (:file "main") (:file "man-pages") (:file "ssh") (:file "client") (:file "desktop")))
 
 (defsystem "tuatara/tests"
   :description "Test suite (Parachute) and the benchmark harness that enforces their budgets."
   :license "GPL-3.0-or-later"
-  :depends-on ("tuatara/core" "tuatara/frontend-fake" "tuatara/frontend-tui" "tuatara/defaults" "tuatara/terminal"
+  :depends-on ("tuatara/core" "tuatara/frontend-fake" "tuatara/frontend-tui" "tuatara/defaults" "tuatara/program"
                "parachute")
   :pathname "test/"
   :serial t
@@ -312,6 +311,7 @@ the program's entry point."
                (:file "org-agenda")
                (:file "org-agenda-reading")
                (:file "office-reading-limits")
+               (:file "office-holdings")
                (:file "org-blocks")
                (:file "org-internals")
                (:file "org-odd-input")

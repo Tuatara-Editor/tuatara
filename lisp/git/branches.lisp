@@ -130,18 +130,19 @@ would be lost); its commits after the revision stay in git's reflog."
                                    (format nil "Moved ~a to ~a" branch to)))))
                     :default :current :next :all)))
 
-(defun git-delete-asking-again (doing top arguments refusal forced question details done kept failed)
+(defun git-delete-asking-again (doing top arguments refusal forced question details done kept)
   "Run git with ARGUMENTS for the repository at TOP as a job doing DOING; when
 git refuses, saying REFUSAL, ask QUESTION, DETAILS shown beside it, and, with
 yes, run it with FORCED instead; DONE is said once one has run, KEPT when the
-answer is no, FAILED when git failed otherwise. The status is read again."
+answer is no, what git said when it failed otherwise (GIT-FAILURE-WORDS).
+The status is read again."
   (start-git-job doing
                  (lambda (job)
                    (multiple-value-bind (text ok said)
                        (git-job-try job top arguments :errors t :environment *git-english*)
                      (declare (ignore text))
-                     (values ok (search refusal said))))
-                 (lambda (ok refused)
+                     (values ok (search refusal said) (git-failure-words (first arguments) said))))
+                 (lambda (ok refused failed)
                    (cond (ok (message "~a" done))
                          ((and refused (yes-or-no-p* question :details details)) (git-run doing top forced done))
                          (refused (message "~a" kept))
@@ -161,8 +162,8 @@ only in git's reflog then."
                                                       "not fully merged" (list "branch" "-D" branch)
                                                       (format nil "Delete ~a all the same?" branch)
                                                       "Its commits on no other branch would then be only in the reflog."
-                                                      (format nil "Deleted ~a" branch) (format nil "~a kept" branch)
-                                                      (format nil "git branch: ~a could not be deleted" branch))))))))
+                                                      (format nil "Deleted ~a" branch)
+                                                      (format nil "~a kept" branch))))))))
 
 (define-command git-branch-set-upstream ()
   "Set the upstream of a branch, asked for (the one checked out when nothing
@@ -210,8 +211,11 @@ worktree first."
     (nreverse trees)))
 
 (defun git-worktrees (job top)
-  "On JOB's thread: the worktrees of the repository at TOP (PARSE-GIT-WORKTREES)."
-  (parse-git-worktrees (git-job-output job top (list "worktree" "list" "--porcelain"))))
+  "On JOB's thread: the worktrees of the repository at TOP (PARSE-GIT-WORKTREES);
+in one git only reads, read without git (GIT-WORKTREES-READ)."
+  (if (git-reads-only-p top)
+      (git-worktrees-read top)
+      (parse-git-worktrees (git-job-output job top (list "worktree" "list" "--porcelain")))))
 
 (defun git-worktree-candidates (trees)
   "TREES, worktrees as PARSE-GIT-WORKTREES gives them, as candidates of a question: the path, the branch beside it."
@@ -222,13 +226,11 @@ worktree first."
 (defun git-ask-worktree (prompt top then &key others)
   "Ask with PROMPT for a worktree of the repository at TOP, with OTHERS not
 the main one, then call THEN with its path; said so when there is none."
-  (git-ask "Reading the worktrees" top #'git-worktrees
-           (lambda (trees)
-             (let ((trees (if others (rest trees) trees)))
-               (if (null trees)
-                   (message "No worktree but the main one")
-                   (let ((path (completing-read prompt (git-worktree-candidates trees) :require-match t)))
-                     (when (plusp (length path)) (funcall then (string-right-trim "/" path)))))))))
+  (git-ask-one-of "Reading the worktrees" top
+                  (lambda (job top) (let ((trees (git-worktrees job top))) (if others (rest trees) trees)))
+                  prompt "No worktree but the main one"
+                  (lambda (path) (funcall then (string-right-trim "/" path)))
+                  :candidates #'git-worktree-candidates))
 
 (defun git-worktree-default-path (top branch)
   "Where a worktree for BRANCH of the repository at TOP goes when nothing is
@@ -297,8 +299,7 @@ asking again, as they would be lost."
                                                      "modified or untracked" (list "worktree" "remove" "--force" path)
                                                      (format nil "Delete ~a all the same?" shown)
                                                      "It has changes not committed: they cannot be got back."
-                                                     (format nil "Deleted the worktree ~a" shown) "Worktree kept"
-                                                     (format nil "git worktree: ~a could not be deleted" shown)))))
+                                                     (format nil "Deleted the worktree ~a" shown) "Worktree kept"))))
                       :others t)))
 
 (define-command git-worktree-status ()

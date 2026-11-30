@@ -54,7 +54,13 @@ is still there tomorrow.
 
 If a line in the file is wrong, say a bracket is missing or a name is
 misspelt, Tuatara tells you on the echo row, with the line, and goes on to
-read the rest. It always starts. You can open the file and mend it.
+read the rest. A function that calls itself without end is told the same way.
+It always starts. You can open the file and mend it.
+
+A setting Tuatara has renamed still works by its old name, and the echo row
+names the new one to write instead. When the file sets one by both names, a
+list gets the entries of the old name that the new one lacks, and any other
+value is the new name's; the echo row says the file sets both.
 
 To open the file, press ~C-x C-f~, type =~/.config/tuatara/init.lisp= and
 press ~RET~.
@@ -154,6 +160,13 @@ asks for them.
 Copy the state directory as well if you want the new computer to know your
 recent files and bookmarks. Do not copy the cache. It is rebuilt as you
 work, and parts of it are only right for the computer that made them.
+
+You may keep the lists of the state directory and the session as symbolic
+links into a repository of your settings. Tuatara writes the file a link
+leads to and leaves the link as it is. Everywhere else a link at the name a
+file is written to is replaced by the file: an export, a file decrypted, a
+picture made for LaTeX or a file saved out of a PDF never writes through a
+link someone put beside a document.
 
 Paths in the init file, such as a directory for your journal, must exist on
 the new computer too.
@@ -550,6 +563,14 @@ The next four colour the lines of a log or a message when they say error,
 warning, information or a hint.
 
 #+table: faces :default :error :warning :info :hint
+
+Where two faces paint the same text, the one painted later gives its colours;
+the bold, underline and the like of the other still show. Banked lines are
+painted first. Then come the bracket at the cursor, the other uses of a name
+and what a language server finds, then the selections of many cursors and the
+region, then the matches of a search or a replacement, and last the match a
+question asks about and the keys an input method waits on. So what is lit for
+a moment always shows over a ground that stays.
 
 Syntax colouring is the colour a language's words get as you write code in
 it: keywords, strings, numbers, the names of functions and so on. The faces

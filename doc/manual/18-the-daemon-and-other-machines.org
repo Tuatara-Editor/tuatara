@@ -87,6 +87,13 @@ One daemon for your work and another for your home projects keeps their
 buffers apart. =--start= goes with a name as well: =tuatara --client=work
 --start=.
 
+Only one daemon of a name runs at a time: a second is refused while the first
+holds the name's lock. Where the runtime directory's file system keeps no
+locks, as some network and FUSE mounts do, no daemon starts there, and the
+refusal says why. Files that sessions share, such as the list of files visited
+lately, are still saved there as if locked, and the debug log says once that
+locks are not kept.
+
 *** Closing a client
 
 ~C-x C-c~ in a client closes that client. Its screen goes, your terminal is
@@ -342,11 +349,16 @@ that name there.
 
 The connection is made by the ssh program of your system, as if you had typed
 =ssh pinetree=, with your keys and your =~/.ssh/config=. If ssh needs a
-passphrase it asks in your terminal first. You need to have connected to the
-server once before, and checked its host key, because a host whose key is not
-known is refused. You also need =setpriv=, a small program from the util-linux
-package, which ties the connection to the client so that it ends when the
-client does, even if the client is killed.
+passphrase it asks in your terminal first. The first time you reach a server,
+ssh shows its host key's fingerprint and asks whether to trust it, in your
+terminal, or through ssh-askpass when Tuatara was started from the desktop.
+Answer yes only after checking the fingerprint against the server's own
+(=ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub= on the server shows it).
+The answer is kept in =~/.ssh/known_hosts=, as ssh keeps it, and a key that
+changes later is refused. With no terminal and no ssh-askpass to ask in, a
+server whose key is not known is refused. You also need =setpriv=, a small
+program from the util-linux package, which ties the connection to the client
+so that it ends when the client does, even if the client is killed.
 
 On the server you need the same build of Tuatara. If it is older, or not
 there, the client tells you and exits. If Tuatara is not on the server's

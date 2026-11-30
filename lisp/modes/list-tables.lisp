@@ -13,7 +13,7 @@ With CELLS, an indented line with no bullet that has a second cell, set apart
 from the first by two spaces or more, hangs under that cell, as a table's
 rows do. At most 30, so that a narrow window keeps room for its text."
   (let* ((end (nth-value 1 (cl-ppcre:scan "^[ \\t]*(?:(?:[-+*]|[0-9]+[.)])[ \\t]+(?:\\[[ X-]\\][ \\t]+)?)?" head)))
-         (indent (or (position-if-not (lambda (c) (member c '(#\Space #\Tab))) head) (length head)))
+         (indent (indentation-end head))
          (second-cell (and cells (plusp indent) (= end indent)
                            (let ((gap (search "  " head :start2 indent)))
                              (and gap (position #\Space head :start gap :test #'char/=))))))
@@ -247,24 +247,6 @@ nothing changed, when the line does not hold the row as it was drawn."
                                (loop for (span-start span-end face) in spans
                                      collect (list (+ from span-start) (+ from span-end) face)))
               t)))))))
-
-(defun move-made-spans (buffer from to change new)
-  "Put NEW, face spans each (START END FACE), in place of those of BUFFER's
-made text (SET-MADE-TEXT) that start from FROM below TO, and move those after
-them by CHANGE octets: what a part of that text made again in place needs.
-O(spans)."
-  (let* ((made (tuatara.buffer:buffer-local buffer 'made-spans))
-         (spans (if made (car made) #()))
-         (out (make-array (+ (length spans) (length new)) :fill-pointer 0)))
-    (loop for span across spans
-          for (start end face) = span
-          do (cond ((< start from) (vector-push span out))
-                   ((< start to))
-                   ((zerop change) (vector-push span out))
-                   (t (vector-push (list (+ start change) (+ end change) face) out)))
-          finally (let ((at (or (position-if (lambda (span) (>= (first span) from)) out) (length out))))
-                    (setf out (concatenate 'simple-vector (subseq out 0 at) new (subseq out at)))))
-    (setf (tuatara.buffer:buffer-local buffer 'made-spans) (and (plusp (length out)) (cons out (span-ends out))))))
 
 (defun keep-list-table (list titles texts first)
   "Keep the columns of LIST, as it was drawn, for a filter to try a pattern on

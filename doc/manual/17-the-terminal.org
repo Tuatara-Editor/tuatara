@@ -45,8 +45,9 @@ buffer with =C-x k= ends the program too, without asking.
 A terminal opened from a file you opened safely (chapter 12), or from a
 directory you listed as safe or as evidence, starts in your home directory
 instead. The shell's prompt and its helpers then read nothing from that
-directory, which could hold a hostile =.envrc= or =.git=. The echo area says so
-when it happens.
+directory, which could hold a hostile =.envrc= or =.git=. A terminal opened from
+a file or a directory on another machine starts there too, since the shell runs
+on your computer. The echo area says so when it happens.
 
 Figure 17.1 shows the screen with a letter above and a shell below.
 
@@ -293,7 +294,10 @@ go to another.
 
 A file on your computer opens in Tuatara, in another window. A web or mail
 address opens in your desktop's own program. Programs can also write links of
-their own (=ls --hyperlink=), and Tuatara follows those the same way.
+their own (=ls --hyperlink=), and Tuatara follows those the same way. A link
+whose path names a file on another machine (=/ssh:HOST:/path=) asks =Connect
+to HOST?= as well, as a link in a note does, unless that server is trusted or
+a file of it is open already.
 
 An address does not end in a full stop, comma, semicolon, colon, quote or
 bracket, which close a sentence and not the address (RFC 3986, appendix C). A
@@ -438,6 +442,10 @@ or =24bit=, your theme's colours show exactly. Otherwise Tuatara uses as many as
 =TERM= allows, and none where =NO_COLOR= is set. Setting it to =:24-bit=, =256=,
 =16= or =8= overrides that, which helps when a terminal is wrong about itself,
 for instance over a remote connection that does not pass =COLORTERM= on.
+With no colours, where =NO_COLOR= is set or =*tui-colours*= is =nil=, Tuatara
+uses the =plain= theme whatever theme you chose, and goes back to your theme
+when you set colours again while it runs. With the daemon (chapter 18), the
+theme is one for every client: =plain= only while none of them shows colours.
 
 Under tmux, or in any terminal whose own description differs from
 =xterm-direct256= (the description Tuatara asks for when it starts for 24-bit
@@ -446,8 +454,10 @@ from the terminal's own description at the start, so they work as they do in
 other programs.
 
 Pictures (chapter 16) need a terminal that speaks the kitty graphics protocol.
-Under tmux or screen they stay off. The setting =*tui-pictures*= is described
-in chapter 16.
+Under tmux or screen they stay off. In kitty and Ghostty a picture is drawn in
+place of cells whose colour names it, so there pictures also need 256 colours
+or more: with fewer, or none, they stay off. The setting =*tui-pictures*= is
+described in chapter 16.
 
 *** Terminal inside the terminal
 

@@ -14,9 +14,9 @@ bottom, 30% of the height, kept for it and selected."
 (defun install-lsp (editor)
   "Have buffers formatted before they are saved, as *FORMAT-ON-SAVE* says;
 files opened in their projects' language servers, kept in step, what the
-servers find shown, and the servers ended as the editor stops; and what the
-servers know of where the cursor rests shown in EDITOR, with code's keys
-under \\`C-c'."
+servers find shown, and the servers ended as the editor stops or their
+project is no longer trusted; and what the servers know of where the cursor
+rests shown in EDITOR, with code's keys under \\`C-c'."
   (install-format)
   (pushnew 'lsp-tick *tick-functions*)
   (setf tuatara.buffer:*find-file-functions*
@@ -24,7 +24,9 @@ under \\`C-c'."
   (pushnew 'lsp-killed tuatara.buffer:*kill-buffer-functions*)
   (pushnew 'lsp-saved *after-save-functions*)
   (pushnew 'lsp-stop-all *exit-functions*)
+  (pushnew 'lsp-trust-changed *trust-changed-functions*)
   (pushnew 'lsp-outside-work *outside-work-functions*)
+  (pushnew 'lsp-buffer-state *language-server-state-functions*)
   (install-diagnostics)
   (install-semantic-tokens)
   (install-lsp-watching)

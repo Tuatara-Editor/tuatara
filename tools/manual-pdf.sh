@@ -29,9 +29,9 @@ if inside test -d /run/host/usr/share/fonts; then
 XML
   fonts=(FONTCONFIG_FILE="$config/fonts.conf")
 fi
-in_tree ${fonts[@]+"${fonts[@]}"} '(list :tuatara/defaults :tuatara/frontend-fake :tuatara/terminal)' \
+in_tree ${fonts[@]+"${fonts[@]}"} '(list :tuatara/defaults :tuatara/frontend-fake :tuatara/program)' \
   '(load "tools/manual-html.lisp")' \
-  "(manual-html:run-pdf #p\"$PWD/\")"
+  '(tuatara.manual-html:run-pdf (asdf:system-source-directory :tuatara))'
 cd "$work"
 for pass in 1 2 3; do
   xelatex -interaction=nonstopmode -halt-on-error "$out/tuatara-manual.tex" > xelatex-$pass.log ||

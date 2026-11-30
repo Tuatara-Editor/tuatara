@@ -73,9 +73,9 @@ background, are in; return the frontend and the editor."
                (if (and (some (lambda (b) (tuatara.buffer:buffer-local b 'tuatara.defaults::vc-refresh))
                               tuatara.buffer:*buffers*)
                         (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))
-                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-action f #'wait))
+                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f #'wait))
                    (tuatara.frontend.fake:fake-queue-keys f keys))))
-      (tuatara.frontend.fake:fake-queue-action f #'wait))
+      (tuatara.frontend.fake:fake-queue-event f #'wait))
     (let ((editor (tuatara.command:run-editor f :files (list file) :setup #'tuatara.defaults:install-defaults)))
       (values f editor))))
 
@@ -211,6 +211,25 @@ background, are in; return the frontend and the editor."
                                            (null marks))))))
         (is equal nil marks)))))
 
+(define-test (gutter no-git-beside-a-file-opened-safely)
+  ;; a file opened safely in a repository: git is never run for it, asked by vc-gutter-refresh or not
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "data.txt" dir)) (runs 0))
+      (git dir "init" "-q")
+      (put-file file (format nil "one~%"))
+      (let ((buffer (tuatara.io:visit-file (namestring file) :safe t))
+            (tuatara.defaults::*vc-gutter-enabled* t))
+        (unwind-protect
+             (progn
+               (sb-int:encapsulate 'tuatara.git:run-git 'counted
+                                   (lambda (function &rest arguments) (incf runs) (apply function arguments)))
+               (tuatara.defaults::vc-attach buffer)
+               (false (tuatara.buffer:buffer-local buffer 'tuatara.defaults::vc-refresh))
+               (is = 0 runs)
+               (true (search "opened safely" (tuatara.defaults::surroundings-refusal buffer))))
+          (sb-int:unencapsulate 'tuatara.git:run-git 'counted)
+          (tuatara.buffer:kill-buffer buffer))))))
+
 (define-test (gutter vc-marks-after-undo)
   ;; undo back to the text as it was read has the marks worked out again: only
   ;; the line that differs from git keeps one
@@ -290,7 +309,11 @@ background, are in; return the frontend and the editor."
   (flet ((shown (line) (tuatara.defaults::line-numbers-cell nil nil 0 line '(nil nil nil nil))))
     (is string= "42" (shown 41))
     (is eq (shown 41) (shown 41))
-    (is string= "123456" (shown 123455)))
+    (is string= "123456" (shown 123455))
+    ;; past the numbers kept, the same string too while the rows drawn stay near it
+    (is eq (shown 123455) (shown 123455))
+    (let ((rows (loop for line from 5000000 below 5000100 collect (shown line))))
+      (true (every #'eq rows (loop for line from 5000000 below 5000100 collect (shown line))))))
   (is = 1 (tuatara.defaults::digit-count 0))
   (is = 1 (tuatara.defaults::digit-count 9))
   (is = 2 (tuatara.defaults::digit-count 10))

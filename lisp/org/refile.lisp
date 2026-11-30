@@ -117,24 +117,22 @@ else the first."
                  (t (add (tuatara.io:native (tuatara.io:expand-path where)) levels)))))
     (nreverse files)))
 
-(defun org-files-headings (paths)
+(defun org-files-headings (paths &optional buffer)
   "The headings of each of the Org files at PATHS, a list for each in their
 order, each heading (LEVEL TITLES POSITION): its level, its titles from the
-top heading down (its path), the character it begins at. An agenda file's are
-those the agenda keeps, all of them (ORG-AGENDA-FILES-KEPT), read again only
-when it changed and never opened for it; another's from its buffer's parse."
-  (let* ((agenda (ignoring-errors-reported ("listing the agenda files") (org-agenda-file-paths)))
-         (kept (org-agenda-files-kept (remove-if-not (lambda (path) (member path agenda :test #'string=)) paths))))
+top heading down (its path), the character it begins at. Those of BUFFER's
+own file come from its parse; every other file's are those the agenda keeps
+of it, all of them (ORG-AGENDA-FILES-KEPT), read again only when it changed,
+in the background when that takes long, and never opened for it."
+  (let* ((own (and buffer (tuatara.buffer:buffer-file buffer) (tuatara.io:native (tuatara.buffer:buffer-file buffer))))
+         (kept (org-agenda-files-kept (remove own paths :test #'equal))))
     (loop for path in paths
-          collect (if (member path agenda :test #'string=)
-                      (fourth (pop kept))
-                      (let ((target (ignoring-errors-reported ("reading ~a to refile into" path)
-                                      (tuatara.io:visit-file path))))
-                        (when target
-                          (let ((parse (org-parse-now target)))
-                            (loop for headline in (and parse (org-headlines (org-parse-tree parse)))
-                                  collect (list (org-property headline :level) (org-headline-path headline)
-                                                (org-node-begin headline))))))))))
+          collect (if (equal path own)
+                      (let ((parse (org-parse-now buffer)))
+                        (loop for headline in (org-headlines (org-parse-tree parse))
+                              collect (list (org-property headline :level) (org-headline-path headline)
+                                            (org-node-begin headline))))
+                      (fourth (pop kept))))))
 
 (defun org-refile-candidates (buffer &key exclude)
   "Completion candidates for the headings *ORG-REFILE-TARGETS* offers from
@@ -144,7 +142,7 @@ those of EXCLUDE (PARSE START END, PARSE the ORG-PARSE of the buffer refiled fro
 END octets of it) left out."
   (let ((files (org-refile-files buffer)))
     (loop for (path . levels) in files
-          for headings in (org-files-headings (mapcar #'car files))
+          for headings in (org-files-headings (mapcar #'car files) buffer)
           for excluded = (and exclude (let ((file (tuatara.buffer:buffer-file (org-parse-buffer (first exclude)))))
                                         (and file (string= path (tuatara.io:native file)))))
           append (loop for (level olp position) in headings
@@ -233,7 +231,7 @@ agenda saves its files. With \\[universal-argument], go to the heading chosen in
               (when under
                 (org-goto-char into-parse (org-node-begin under))))))
         (let* ((parse (org-parse-now buffer))
-               (headline (and parse (org-current-headline (org-parse-tree parse) (org-parse-point parse)))))
+               (headline (org-current-headline (org-parse-tree parse) (org-parse-point parse))))
           (unless headline (refuse "Not under a headline: nothing to refile"))
           (multiple-value-bind (answer parse headline)
               (org-ask-about-headline

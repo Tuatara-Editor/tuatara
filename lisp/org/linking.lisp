@@ -74,30 +74,42 @@ spaces."
       (let ((title (nth-value 2 (name-parts (tuatara.io:native-file-name path)))))
         (and title (substitute #\Space #\- title)))))
 
+(defparameter *org-link-line-octets* 200
+  "The most octets of the line point is on that a link stored in a file not
+Org holds to find that line again.")
+
 (defun org-link-to-here (buffer)
   "A link to where point is in BUFFER and its label, as two values. In one of
-your notes, denote:ID and its title. Under an Org headline,
+your notes, denote:ID and its title; in a note on another machine, which a
+denote: link would look for among the notes here, file:/ssh:HOST:/path and its
+title. Under an Org headline,
 file:PATH::#CUSTOM_ID or file:PATH::*Title and the title. In a file not Org,
-file:PATH::the line point is on. NIL where there is no file."
-  (let ((file (tuatara.buffer:buffer-file buffer)))
-    (when file
-      (let* ((path (tuatara.io:native file))
+file:PATH::the line point is on, its first *ORG-LINK-LINE-OCTETS* octets at
+most, which the link's search finds as well. PATH is the file's name as you
+would give it, /ssh:HOST:/path for one on another machine. NIL where there is
+no file."
+  (let ((path (buffer-visited-name buffer)))
+    (when path
+      (let* ((copy (tuatara.io:native (tuatara.buffer:buffer-file buffer)))
              (name (tuatara.io:native-file-name path))
-             (identifier (and (identifier-at-start-p name) (name-parts name))))
+             (note (identifier-at-start-p name))
+             (there (remote-name-p path))
+             (identifier (and note (not there) (name-parts name))))
         (cond
           ((typep (buffer-major-mode buffer) 'org-mode)
            (let* ((parse (org-parse-now buffer))
-                  (headline (and parse (org-current-headline (org-parse-tree parse) (org-parse-point parse))))
+                  (headline (org-current-headline (org-parse-tree parse) (org-parse-point parse)))
                   (custom-id (and headline (org-headline-property headline "CUSTOM_ID")))
                   (title (and headline (org-property headline :raw-value))))
-             (cond ((and identifier (null headline)) (values (format nil "denote:~a" identifier) (org-note-title path)))
+             (cond ((and identifier (null headline)) (values (format nil "denote:~a" identifier) (org-note-title copy)))
                    (custom-id (values (format nil "file:~a::#~a" (abbreviated-path path) custom-id) title))
                    (headline (values (format nil "file:~a::*~a" (abbreviated-path path) title) title))
-                   (t (values (format nil "file:~a" (abbreviated-path path)) nil)))))
-          (identifier (values (format nil "denote:~a" identifier) (org-note-title path)))
+                   (t (values (format nil "file:~a" (abbreviated-path path)) (and note (org-note-title copy)))))))
+          (identifier (values (format nil "denote:~a" identifier) (org-note-title copy)))
+          ((and note there) (values (format nil "file:~a" path) (org-note-title copy)))
           (t (let* ((point (tuatara.buffer:buffer-point buffer))
-                    (line (string-trim *org-blanks* (tuatara.buffer:buffer-line-text
-                                                     buffer (tuatara.buffer:buffer-line-start buffer point)))))
+                    (line (string-trim *org-blanks* (tuatara.buffer:buffer-line-head buffer point
+                                                                                    *org-link-line-octets*))))
                (values (if (plusp (length line))
                            (format nil "file:~a::~a" (abbreviated-path path) line)
                            (format nil "file:~a" (abbreviated-path path)))
@@ -128,12 +140,12 @@ values; NIL for a link of another kind."
   "LINK, a stored link, as it is put in BUFFER: a file link to a
 headline of BUFFER's own file made a link within it (*Title, #id); another
 file link written from BUFFER's directory when the file is in it or under it."
-  (let ((file (tuatara.buffer:buffer-file buffer))
+  (let ((file (buffer-visited-name buffer))
         (directory (buffer-directory buffer)))
     (multiple-value-bind (path search) (file-link-parts link directory)
       (cond ((null path) link)
             ((and file search (plusp (length search)) (find (char search 0) "*#")
-                  (string= path (tuatara.io:native file)))
+                  (string= path file))
              search)
             (t (format nil "file:~a~@[::~a~]" (written-path path directory) search))))))
 
@@ -228,22 +240,40 @@ the path alone (PLAIN-LINK-TARGET), written as the export writes addresses
     (declare (ignore mode label))
     nil))
 
+(defgeneric mode-link-suggested-label (mode label)
+  (:documentation "LABEL, a note's title or a stored link's label, as it is offered as the
+label of a link in a file of MODE: written as that mode writes text.")
+  (:method (mode label)
+    (declare (ignore mode))
+    label))
+
+(defmethod mode-link-suggested-label ((mode latex-mode) label)
+  "LABEL with the characters LaTeX gives meanings to, % # & _ ^ and the like,
+written so they print as themselves (LATEX-ESCAPE), ... and the words LaTeX
+and TeX left as they are."
+  (latex-escape label :special-strings nil))
+
 (defmethod mode-link-label-problem ((mode org-mode) label)
   "One holding ]] or ending in ] would end the link early (LINK-LABEL-PROBLEM)."
   (link-label-problem label))
 
 (defmethod mode-link-label-problem ((mode latex-mode) label)
   "One whose braces do not pair would end the link early or not at all;
-\\=\\{ and \\} are braces written as text."
-  (let ((depth 0) (i 0))
+\\=\\{ and \\} are braces written as text. One holding % # or &, or _ or ^
+outside $ maths, not after a backslash would comment out the rest of the line
+or stop LaTeX: \\% and the like are those characters written as text."
+  (let ((depth 0) (i 0) (bare nil) (maths nil))
     (loop while (and (< i (length label)) (>= depth 0))
           do (case (char label i)
                (#\\ (incf i))
                (#\{ (incf depth))
-               (#\} (decf depth)))
+               (#\} (decf depth))
+               (#\$ (setf maths (not maths)))
+               ((#\% #\# #\&) (setf bare (or bare (char label i))))
+               ((#\_ #\^) (unless maths (setf bare (or bare (char label i))))))
              (incf i))
-    (unless (zerop depth)
-      "a label whose braces do not pair would end the link early")))
+    (cond ((not (zerop depth)) "a label whose braces do not pair would end the link early")
+          (bare (format nil "a label with ~a, not written \\~a, breaks the LaTeX" bare bare)))))
 
 (define-command insert-link ()
   "Insert a link (\\`C-c C-l' in Org, Markdown and LaTeX files), written as
@@ -260,7 +290,8 @@ label offered. With \\[universal-argument], a link to a file."
          (mode (buffer-major-mode buffer))
          (on-link (and (typep mode 'org-mode)
                        (let* ((parse (org-parse-now buffer))
-                              (link (and parse (org-link-at (org-parse-tree parse) (org-parse-point parse)))))
+                              (link (org-node-of-type-at (org-parse-tree parse) (org-parse-point parse) 'link
+                                                         :titles t)))
                          (and link (eq (org-property link :format) 'bracket)
                               (list link parse))))))
     (if on-link
@@ -277,7 +308,7 @@ label offered. With \\[universal-argument], a link to a file."
                    (list target (read-string "Label: " :initial old-label :select-initial t)))))
             (destructuring-bind (target label) answer
               (let* ((begin (first places))
-                     (link (and begin (org-link-at (org-parse-tree parse) begin)))
+                     (link (and begin (org-node-of-type-at (org-parse-tree parse) begin 'link :titles t)))
                      (problem (link-label-problem label)))
                 (cond (problem (message "Link not changed: ~a" problem))
                       ((not (and link (= (org-node-begin link) begin) (eq (org-property link :format) 'bracket)))
@@ -290,7 +321,7 @@ label offered. With \\[universal-argument], a link to a file."
               (if (prefix-argument) (values (read-file-link buffer) nil) (read-link-target buffer))
             (if (null target)
                 (message "No link inserted")
-                (when (insert-labelled-link buffer region (or suggested "")
+                (when (insert-labelled-link buffer region (mode-link-suggested-label mode (or suggested ""))
                                             (lambda (label) (mode-link-text mode buffer target label))
                                             :problem (lambda (label) (mode-link-label-problem mode label)))
                   (setf *org-stored-links* (remove target *org-stored-links* :key #'first :test #'string=)))))))))

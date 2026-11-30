@@ -12,7 +12,9 @@
 (in-package #:tuatara.syntax)
 
 (defvar *syntax-size-limit* (* 64 1024 1024)
-  "The largest text, in octets, that is parsed; a larger one shows no syntax colours.")
+  "The largest text, in octets, that is parsed; a larger one shows no syntax
+colours. Never more than 2 GiB is parsed, whatever it says, as the ranges of
+the text are kept in RANGE-KEYs.")
 
 (defvar *syntax-slow-update* 0.05
   "Seconds past which a parse after an edit counts as slow: the next one then
@@ -229,6 +231,17 @@ the parse thread is given.")
   "The SYNTAX of BUFFER, or NIL when its text is not parsed."
   (tuatara.buffer:buffer-local buffer :syntax))
 
+(defun parse-state (buffer)
+  "How BUFFER's text is parsed, as the mode line shows it: :FAILED once a
+grammar went wrong on it (it crashed, hung or failed, or is off for every
+text) or its text could not be parsed; :READY while it has a syntax tree
+\(BUFFER-SYNTAX); NIL when it has neither. Reads only what is kept."
+  (let ((syntax (buffer-syntax buffer)))
+    (cond ((or (faulted-names buffer)
+               (and syntax (or (syntax-broken syntax) (grammar-off-p (syntax-grammar syntax) buffer))))
+           :failed)
+          (syntax :ready))))
+
 ;;; Edits
 
 (defun point-at (rope byte)
@@ -237,26 +250,29 @@ counted by newlines alone as tree-sitter counts them (TUATARA.TEXT:BYTE->ROW)."
   (let ((row (tuatara.text:byte->row rope byte)))
     (cons row (- byte (tuatara.text:row->byte rope row)))))
 
-(defun point-after (point octets)
-  "The point after OCTETS inserted at POINT (a cons of row and column), rows
-counted by newlines alone as POINT-AT counts them."
-  (let ((newlines (count 10 octets)))
+(defun point-after (point octets &optional (start 0) (end (length octets)))
+  "The point after the octets of OCTETS from START below END inserted at
+POINT (a cons of row and column), rows counted by newlines alone as POINT-AT
+counts them."
+  (let ((newlines (count 10 octets :start start :end end)))
     (if (zerop newlines)
-        (cons (car point) (+ (cdr point) (length octets)))
-        (cons (+ (car point) newlines) (- (length octets) 1 (position 10 octets :from-end t))))))
+        (cons (car point) (+ (cdr point) (- end start)))
+        (cons (+ (car point) newlines) (- end 1 (position 10 octets :start start :end end :from-end t))))))
 
-(defun edit-records (rope edits)
-  "What EDITS (sorted edits of ROPE) tell a tree, one list (START OLD-END
-NEW-END START-POINT OLD-END-POINT NEW-END-POINT) for each, last edit first, so
-that each is in the offsets of the text the ones before it made."
-  (loop for i from (1- (length edits)) downto 0
-        for edit = (aref edits i)
-        collect (let* ((start (tuatara.text:edit-start edit))
-                       (old-end (tuatara.text:edit-end edit))
-                       (insert (or (tuatara.text:edit-insert edit) (tuatara.text:make-octets 0)))
+(defun edit-records (rope batch)
+  "What the edits of BATCH, made to ROPE, tell a tree, one list (START
+OLD-END NEW-END START-POINT OLD-END-POINT NEW-END-POINT) for each, last edit
+first, so that each is in the offsets of the text the ones before it made."
+  (loop for k from (1- (tuatara.text:batch-edit-count batch)) downto 0
+        collect (let* ((start (tuatara.text:batch-edit-start batch k))
+                       (old-end (tuatara.text:batch-edit-end batch k))
                        (start-point (point-at rope start)))
-                  (list start old-end (+ start (length insert))
-                        start-point (point-at rope old-end) (point-after start-point insert)))))
+                  (list start old-end (+ start (tuatara.text:batch-edit-insert-length batch k))
+                        start-point (point-at rope old-end)
+                        (multiple-value-bind (octets from to) (tuatara.text:batch-edit-insert batch k)
+                          (if octets
+                              (point-after start-point octets from to)
+                              (cons (car start-point) (cdr start-point))))))))
 
 (defun ensure-helper (syntax)
   "Make ready to parse SYNTAX's text. When its helper has ended (the trees
@@ -267,11 +283,11 @@ editor's own thread."
   (let ((helper (syntax-helper syntax)))
     (when (and helper
                (or (not (helper-alive helper))
-                   (not (eq (helper-shared helper) (buffer-text-trusted-p (syntax-buffer syntax))))
+                   (not (eq (helper-shared-p helper) (buffer-text-trusted-p (syntax-buffer syntax))))
                    ;; never another than the buffer's own
-                   (and (not (helper-shared helper))
+                   (and (not (helper-shared-p helper))
                         (not (eq helper (tuatara.buffer:buffer-local (syntax-buffer syntax) :syntax-helper))))))
-      (when (and (helper-alive helper) (helper-shared helper))
+      (when (and (helper-alive helper) (helper-shared-p helper))
         (when (syntax-tree syntax) (free-tree (syntax-tree syntax)))
         (delete-parser (syntax-parser syntax)))
       (when (syntax-tree syntax)
@@ -334,15 +350,15 @@ is back."
           (setf (parse-job-obsolete job) t
                 (sb-sys:signed-sap-ref-32 (parse-job-cancel job) 0) 1)))
       (let ((old (syntax-rope syntax))
-            (edits (tuatara.text:batch-edits batch))
             (copy nil))
         ;; the copy is REQUEST-PARSE's once handed to it, else let go however this ends
         (unwind-protect
              (progn
-               (if (or (tuatara.text:batch-swap batch) (null old) (> (length edits) *syntax-edit-limit*)
+               (if (or (tuatara.text:batch-swap batch) (null old)
+                       (> (tuatara.text:batch-edit-count batch) *syntax-edit-limit*)
                        (not (tuatara.text:rope-indexed-p old)))
                    (drop-tree syntax)
-                   (let ((records (edit-records old edits)))
+                   (let ((records (edit-records old batch)))
                      ;; the copy a parse starting now begins from, made with the edits;
                      ;; a tree not told of them is of no more use: the text parsed afresh
                      (when (syntax-tree syntax)
@@ -402,32 +418,37 @@ the next is asked for; the editor carries on."
                         (setf (parse-job-slow job) :short)
                         nil)
                       (error () nil)))
-      (unwind-protect
-           (when (parse-job-old job) (free-tree (parse-job-old job)))
-        (sb-thread:with-mutex ((syntax-lock syntax))
-          (setf (parse-job-result job) tree
-                (parse-job-ended job) (get-internal-real-time)
-                (parse-job-finished job) t)
-          (sb-thread:condition-broadcast (syntax-done syntax))))))
+      (end-parse-job syntax job tree)))
   (let ((host (parse-job-host job)))
     (when host
       (tuatara.runtime:ignoring-errors-reported ("waking the editor after parsing ~a"
                                                  (tuatara.buffer:buffer-name (syntax-buffer syntax)))
         (tuatara.runtime:host-wake host)))))
 
+(defun end-parse-job (syntax job tree)
+  "Record TREE, or NIL, as the result of the parse JOB of SYNTAX and mark the
+job finished, once the tree it was edited from is released."
+  (unwind-protect
+       (when (parse-job-old job) (free-tree (parse-job-old job)))
+    (sb-thread:with-mutex ((syntax-lock syntax))
+      (setf (parse-job-result job) tree
+            (parse-job-ended job) (get-internal-real-time)
+            (parse-job-finished job) t)
+      (sb-thread:condition-broadcast (syntax-done syntax)))))
+
 (defmacro setf-syntax-held ((place syntax) value)
   "Set PLACE, a slot of SYNTAX, to VALUE under SYNTAX's lock, unless its parse
-thread is ending, and return VALUE either way."
+thread is ending. Two values: VALUE either way, and true when it was set."
   (let ((made (gensym "MADE")) (s (gensym "SYNTAX")))
     `(let ((,made ,value) (,s ,syntax))
-       (sb-thread:with-mutex ((syntax-lock ,s))
-         (unless (syntax-ending ,s) (setf (,place ,s) ,made)))
-       ,made)))
+       (values ,made (sb-thread:with-mutex ((syntax-lock ,s))
+                       (unless (syntax-ending ,s) (setf (,place ,s) ,made) t))))))
 
 (defun parse-for-job (syntax job)
   "The tree RUN-PARSE-JOB's parse for JOB of SYNTAX makes, or NIL, the
 helper and parser started here, off the editor's own thread, and kept for
-SYNTAX unless it is being let go; why a parse was given up is noted in JOB."
+SYNTAX unless it is being let go, when a parser made here is deleted again
+and nothing is parsed; why a parse was given up is noted in JOB."
   (tuatara.runtime:reporting-errors ("parsing ~a with ~a"
                                      (tuatara.buffer:buffer-name (syntax-buffer syntax))
                                      (grammar-name (syntax-grammar syntax)))
@@ -436,8 +457,13 @@ SYNTAX unless it is being let go; why a parse was given up is noted in JOB."
                            (setf-syntax-held (syntax-helper syntax) (buffer-helper (syntax-buffer syntax)))))
                (parser (and helper
                             (or (syntax-parser syntax)
-                                (setf-syntax-held (syntax-parser syntax)
-                                                  (make-parser (syntax-grammar syntax) helper))))))
+                                (multiple-value-bind (made kept)
+                                    (setf-syntax-held (syntax-parser syntax)
+                                                      (make-parser (syntax-grammar syntax) helper))
+                                  (unless kept
+                                    (when made (delete-parser made))
+                                    (return-from parse-for-job nil))
+                                  made)))))
           (cond (parser
                  (parse-rope parser (parse-job-rope job)
                              :old (parse-job-old job) :cancel (parse-job-cancel job)
@@ -462,15 +488,22 @@ SYNTAX unless it is being let go; why a parse was given up is noted in JOB."
 (defun parse-thread-loop (syntax)
   "What SYNTAX's parse thread does: run each parse handed to it (SYNTAX-NEXT),
 one after the other; end when told to (SYNTAX-ENDING) or when no parse came
-for *PARSE-THREAD-IDLE* seconds."
+for *PARSE-THREAD-IDLE* seconds. A parse handed over as it is told to end is
+finished without being run."
   (loop
-    (let ((job (sb-thread:with-mutex ((syntax-lock syntax))
-                 (tuatara.runtime:wait-on-until (syntax-done syntax) (syntax-lock syntax)
-                                                (lambda () (or (syntax-next syntax) (syntax-ending syntax)))
-                                                *parse-thread-idle*)
-                 (or (shiftf (syntax-next syntax) nil)
-                     (progn (setf (syntax-worker syntax) nil)
-                            (return))))))
+    (let* ((left nil)
+           (job (sb-thread:with-mutex ((syntax-lock syntax))
+                  (tuatara.runtime:wait-on-until (syntax-done syntax) (syntax-lock syntax)
+                                                 (lambda () (or (syntax-next syntax) (syntax-ending syntax)))
+                                                 *parse-thread-idle*)
+                  (let ((next (shiftf (syntax-next syntax) nil)))
+                    (if (and next (not (syntax-ending syntax)))
+                        next
+                        (progn (setf (syntax-worker syntax) nil left next)
+                               nil))))))
+      (unless job
+        (when left (end-parse-job syntax left nil))
+        (return))
       (run-parse-job syntax job))))
 
 (defun hand-to-parse-thread (syntax job)
@@ -532,7 +565,7 @@ this ends before the parse has it."
       (unwind-protect
            (cond ((or (syntax-job syntax) (and (syntax-current syntax) (not fresh)) (null rope)
                       (not (parsable-p syntax))))
-                 ((> (tuatara.text:rope-octet-length rope) *syntax-size-limit*)
+                 ((> (tuatara.text:rope-octet-length rope) (min *syntax-size-limit* (1- (ash 1 +range-key-bits+))))
                   (unless (syntax-too-big syntax)
                     (drop-tree syntax)
                     (setf (syntax-too-big syntax) t)))

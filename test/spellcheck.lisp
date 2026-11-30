@@ -438,3 +438,60 @@ each of them and at the end, the editor woken to redraw."
              (false (find "kiwi" texts :test #'search) "~s" texts)))
       (sb-int:unencapsulate 'tuatara.defaults::spelling-of 'test-failing)
       (drain-debug-reports))))
+
+(define-test (spellcheck local-words-in-crlf-text)
+  ;; in a file whose lines end with a carriage return and a newline, the list's last word is read
+  ;; without the carriage return, and a new list line ends as the others do
+  (let ((b (tuatara.buffer:make-buffer "*crlf words*"
+                                       :text (format nil "Some text.~c~%# LocalWords: Qwzxk Vrbltz~c~%"
+                                                     #\Return #\Return))))
+    (unwind-protect
+         (progn
+           (setf (tuatara.buffer:buffer-local b :line-ending) :crlf)
+           (tuatara.modes:set-major-mode b 'tuatara.defaults::bash-mode)
+           (true (gethash "Vrbltz" (tuatara.defaults::local-words b)))
+           (is eq :listed (tuatara.defaults::add-local-word b "Vrbltz"))
+           (let ((tuatara-user:*fill-column* 20))
+             (tuatara.defaults::add-local-word b "Plongth"))
+           (is string= (format nil "Some text.~c~%# LocalWords: Qwzxk Vrbltz~c~%# LocalWords: Plongth~c~%"
+                               #\Return #\Return #\Return)
+               (tuatara.buffer:buffer-string b)))
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (spellcheck locale-languages-made-once)
+  ;; the locale's languages are worked out once, not at every frame: the environment is not read again
+  (let ((reads 0))
+    (tuatara.defaults::locale-languages)
+    (sb-int:encapsulate 'tuatara.runtime:own-variable 'count
+                        (lambda (function name) (incf reads) (funcall function name)))
+    (unwind-protect
+         (is eq (tuatara.defaults::locale-languages) (tuatara.defaults::locale-languages))
+      (sb-int:unencapsulate 'tuatara.runtime:own-variable 'count))
+    (is = 0 reads)))
+
+(define-test (spellcheck enchant-missing-said-without-a-key)
+  ;; without enchant, what is said once is said from a mark of its own: no key made for the languages each frame
+  (let ((keys 0) (tuatara.defaults::*enchant-missing-said* t))
+    (sb-int:encapsulate 'tuatara.defaults::enchant-p 'missing (lambda (function) (declare (ignore function)) nil))
+    (sb-int:encapsulate 'tuatara.defaults::languages-key 'count
+                        (lambda (function languages) (incf keys) (funcall function languages)))
+    (unwind-protect
+         (dotimes (i 3) (tuatara.defaults::spelling-note-languages '("en_NZ")))
+      (sb-int:unencapsulate 'tuatara.defaults::languages-key 'count)
+      (sb-int:unencapsulate 'tuatara.defaults::enchant-p 'missing))
+    (is = 0 keys)))
+
+(define-test (spellcheck nothing-spelt-without-enchant)
+  ;; without enchant the rows are not read again at every frame, and no word is marked as asked
+  (let ((read 0))
+    (sb-int:encapsulate 'tuatara.defaults::enchant-p 'missing (lambda (function) (declare (ignore function)) nil))
+    (sb-int:encapsulate 'tuatara.defaults::spelling-in-rows 'counted
+                        (lambda (function &rest arguments) (incf read) (apply function arguments)))
+    (unwind-protect
+         (progn
+           (run-keys (list "M-x s p e l l c h e c k - m o d e RET" :tick :tick "a b" :tick)
+                     :text (format nil "Qwzxk wrods here~%") :width 60)
+           (is = 0 read)
+           (false (tuatara.defaults::spelling-ask '("en_US") '("Qwzxk"))))
+      (sb-int:unencapsulate 'tuatara.defaults::spelling-in-rows 'counted)
+      (sb-int:unencapsulate 'tuatara.defaults::enchant-p 'missing))))

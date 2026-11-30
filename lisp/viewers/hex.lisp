@@ -108,7 +108,8 @@ octet so typed one step to undo. Refused in a buffer that may not be written
                              ;; where the first half was typed, followed through what changed since
                              (and half (eql p (tuatara.text:anchor-position half (tuatara.buffer:buffer-version b)))))
                            ;; the low half: the octet done, one step to undo with its high half, on to the next
-                           (hex-overwrite (coerce (list (logior (logand old #xf0) digit)) 'tuatara.text:octets) :group t)
+                           (hex-overwrite (coerce (list (logior (logand old #xf0) digit)) 'tuatara.text:octets)
+                                          :group t)
                            ;; the high half: the cursor stays, on the low half
                            (progn (hex-overwrite (coerce (list (logior (ash digit 4) (logand old #x0f)))
                                                          'tuatara.text:octets))
@@ -118,7 +119,7 @@ octet so typed one step to undo. Refused in a buffer that may not be written
 
 (defun parse-octets (text)
   "The octets TEXT writes in hex, two digits each, spaces allowed between (\"de ad be ef\"), or NIL."
-  (let ((digits (remove-if (lambda (c) (member c '(#\Space #\Tab))) text)))
+  (let ((digits (remove-if #'space-or-tab-char-p text)))
     (when (and (plusp (length digits)) (evenp (length digits)) (every (lambda (c) (digit-char-p c 16)) digits))
       (coerce (loop for i from 0 below (length digits) by 2
                     collect (parse-integer digits :start i :end (+ i 2) :radix 16))
@@ -163,28 +164,17 @@ in hex, every octet of it being shown there: \\[widen] first."
 
 (define-command hex-set-byte ()
   "In the hex view, write one octet over the one at the cursor, asking for it
-in hex (41 is A), and move on to the next."
+in hex (41 is A), and move on to the next. A buffer that is read only says
+so before asking."
   (if (not (hex-view-here-p))
       (message "Not in the hex view: hex-set-byte was not run")
-      (let ((octets (parse-octets (read-string (format nil
-                                                       "Octet at 0x~(~x~) (hex): "
-                                                       (tuatara.display:hex-point (current-buffer)))))))
-        (if (and octets (= (length octets) 1))
-            (hex-overwrite octets)
-            (message "Not one octet in hex, such as 41: nothing written")))))
-
-(defun octets-stopper ()
-  "A function for the search engine's STOP argument: once the search has run a
-tenth of a second it says so; each call answers whether a key is waiting, so
-that a search through gigabytes gives way to \\`C-g'."
-  (let ((editor *editor*) (shown nil)
-        (show-at (tuatara.runtime:deadline-in 1/10)))
-    (lambda ()
-      (when (and (not shown) (tuatara.runtime:deadline-passed-p show-at))
-        (setf shown t)
-        (echo "Searching... (\\`C-g' stops)")
-        (redisplay-or-say editor))
-      (key-waiting-p))))
+      (progn
+        (check-writable (current-buffer))
+        (let ((octets (parse-octets (read-string (format nil "Octet at 0x~(~x~) (hex): "
+                                                         (tuatara.display:hex-point (current-buffer)))))))
+          (if (and octets (= (length octets) 1))
+              (hex-overwrite octets)
+              (message "Not one octet in hex, such as 41: nothing written"))))))
 
 (defun hex-search (backward)
   "Ask for octets in hex and, in the background, move the hex view's cursor to

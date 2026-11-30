@@ -70,6 +70,10 @@ bounds; the connection is ended."))
 
 (setf (documentation 'malformed-message-reason 'function) "What was wrong with the message of CONDITION, in words.")
 
+(define-condition message-timeout (malformed-message) ()
+  (:documentation "Signalled when the other end of a connection says nothing by the deadline it was given; the
+connection is ended."))
+
 (defun malformed (control &rest arguments)
   "Signal a MALFORMED-MESSAGE whose reason FORMAT makes of CONTROL and ARGUMENTS."
   (error 'malformed-message :reason (apply #'format nil control arguments)))
@@ -115,12 +119,12 @@ a paste) is given back once it is empty.")
   (when (> (length (outbox-octets box)) +roomy-box+)
     (setf (outbox-octets box) (tuatara.text:make-octets 65536))))
 
-(defun put-number (box value count)
-  "Put the integer VALUE in COUNT octets of BOX, least significant first, a
-negative one as two's complement."
-  (declare (type outbox box) (type integer value) (type (integer 1 4) count))
+(defun put-number (box value count &key big-endian)
+  "Put the integer VALUE in COUNT octets of BOX, least significant first, or
+most significant first with BIG-ENDIAN, a negative one as two's complement."
+  (declare (type outbox box) (type integer value) (type (integer 1 8) count))
   (let ((at (outbox-room box count)))
-    (tuatara.text:octets-put-integer (outbox-octets box) value count :at at)))
+    (tuatara.text:octets-put-integer (outbox-octets box) value count :at at :big-endian big-endian)))
 
 (defun put-octets (box octets &optional (start 0) (end (length octets)))
   "Put OCTETS from START below END in BOX as they are."
@@ -249,7 +253,7 @@ descriptors passed than its side takes are malformed."
                      ((= errno sb-posix:eagain)
                       (let ((deadline (inbox-deadline inbox)))
                         (when (and deadline (tuatara.runtime:deadline-passed-p deadline))
-                          (malformed "nothing said in time"))
+                          (error 'message-timeout :reason "nothing said in time"))
                         ;; with no deadline, woken only by what comes or by the socket shut
                         (tuatara.io:poll-fd fd 1 (and deadline
                                                       (max 1 (ceiling (* 1000 (tuatara.runtime:seconds-left
@@ -283,10 +287,11 @@ octets, taken; malformed when the message ends before them."
     (setf (inbox-at inbox) (+ at count))
     at))
 
-(defun take-number (inbox count)
+(defun take-number (inbox count &key big-endian)
   "The unsigned integer in the next COUNT octets of the message being read
-from INBOX, least significant first."
-  (tuatara.text:octets-integer (inbox-octets inbox) (take-place inbox count) count))
+from INBOX, least significant first, or with BIG-ENDIAN most significant
+first."
+  (tuatara.text:octets-integer (inbox-octets inbox) (take-place inbox count) count :big-endian big-endian))
 
 (defun take-signed (inbox count)
   "The signed integer in the next COUNT octets of the message being read from
@@ -643,7 +648,8 @@ opened, why being WORDS."
 (defun window-word-p (word)
   "True when WORD may be the word a window asked for is known by: one to 64
 ASCII letters and digits."
-  (and (stringp word) (<= 1 (length word) +most-word+) (every (lambda (c) (and (< (char-code c) 128) (alphanumericp c))) word)))
+  (and (stringp word) (<= 1 (length word) +most-word+)
+       (every (lambda (c) (and (< (char-code c) 128) (alphanumericp c))) word)))
 
 (defconstant +unix-epoch+ 2208988800 "The universal time of 1970-01-01 00:00 UTC.")
 
@@ -779,9 +785,10 @@ follows in the next."
               (if (characterp base)
                   (put-number box (char-code base) 4)
                   (put-number box (position base *special-keys*) 1))
+              ;; a place may be outside the text: above the window in a drag, in a terminal's padding
               (when place
-                (put-number box (max 0 (min 65535 column)) 2)
-                (put-number box (max 0 (min 65535 row)) 2))))
+                (put-number box (max -32768 (min 32767 column)) 2)
+                (put-number box (max -32768 (min 32767 row)) 2))))
       (:resize (put-number box (min +most-columns+ (max 1 (event-width event))) 2)
                (put-number box (min +most-rows+ (max 1 (event-height event))) 2))
       (:paste (put-number box (if more 1 0) 1)
@@ -791,7 +798,8 @@ follows in the next."
              ;; only names that can be opened, whole: the editor refuses any other
              (let ((names (loop for file in (event-files event)
                                 for name = (if (pathnamep file) (namestring file) file)
-                                when (and (dropped-name-p name) (<= (tuatara.text:string-octet-length name) +most-dropped-name+))
+                                when (and (dropped-name-p name)
+                                          (<= (tuatara.text:string-octet-length name) +most-dropped-name+))
                                   collect name)))
                (put-number box (min +most-dropped+ (length names)) 2)
                (loop for name in names repeat +most-dropped+ do (put-text box name))))
@@ -811,8 +819,8 @@ then made by the caller once it has all."
                                  (svref *special-keys* (take-bounded inbox 1 0 (1- (length *special-keys*)) "a key"))
                                  (let ((code (take-bounded inbox 4 0 (1- char-code-limit) "a character")))
                                    (or (code-char code) (malformed "no character ~d" code)))))
-                       (column (and place (take-number inbox 2)))
-                       (row (and place (take-number inbox 2))))
+                       (column (and place (take-signed inbox 2)))
+                       (row (and place (take-signed inbox 2))))
                   (make-event :key :key (make-key base :ctrl (logtest (flag-bit *key-flags* :ctrl) flags)
                                                        :meta (logtest (flag-bit *key-flags* :meta) flags)
                                                        :shift (logtest (flag-bit *key-flags* :shift) flags)

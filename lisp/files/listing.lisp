@@ -83,8 +83,9 @@ So only text is read for searching, and the text of an encrypted file never is.
 With MOST, a file larger than MOST octets is not read beyond its first 64 KB,
 its size known from the system, nor beyond MOST when it gives more than the
 system says: NIL, with :TOO-LARGE as a second value, so that a gigantic file
-never passes through memory for a search that would not keep it. Its access time is left alone where the system allows, and a named pipe
-cannot hold it up."
+never passes through memory for a search that would not keep it. Its access
+time is left alone where the system allows, and a named pipe cannot hold it
+up."
   (unless (encrypted-name-p (tuatara.io:native-file-name path))
     (ignoring-errors-reported ("reading ~a to search" path)
       (handler-case

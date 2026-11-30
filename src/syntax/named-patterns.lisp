@@ -70,8 +70,9 @@ address, or a dot and a digit. A colon that ends a sentence may follow."
     (format nil "(?<![0-9A-Za-z_:])(?=[0-9A-Fa-f]{0,4}:)(?:~{~a~^|~})(?![0-9A-Za-z_]|:[0-9A-Fa-f:]|\\.[0-9])" forms)))
 
 (defun mac-pattern ()
-  "An IEEE 802 MAC address (EUI-48): six pairs of hex digits apart by hyphens,
-as IEEE writes them, or by colons; or three groups of four apart by dots."
+  "An IEEE 802 media access control (MAC) address (EUI-48): six pairs of hex
+digits apart by hyphens, as IEEE writes them, or by colons; or three groups of
+four apart by dots."
   (let ((h2 "[0-9A-Fa-f]{2}") (h4 "[0-9A-Fa-f]{4}"))
     (format nil "(?<![0-9A-Fa-f:.-])(?:~a(?:-~a){5}|~a(?::~a){5}|~a\\.~a\\.~a)(?![0-9A-Fa-f]|[:.-][0-9A-Fa-f])"
             h2 h2 h2 h2 h4 h4 h4)))
@@ -111,7 +112,8 @@ stand; or the nil or max UUID."
             h h h h h)))
 
 (defun guid-pattern ()
-  "A GUID as Windows writes one: any 8-4-4-4-12 hex digits, in braces or not."
+  "A globally unique identifier (GUID) as Windows writes one: any 8-4-4-4-12
+hex digits, in braces or not."
   (let ((core "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"))
     (format nil "(?:\\{~a\\}|(?<![0-9A-Fa-f{])~a(?![0-9A-Fa-f}]))" core core)))
 
@@ -304,12 +306,13 @@ stands there."
     ("PS" . 29) ("PT" . 25) ("QA" . 29) ("RO" . 24) ("RS" . 22) ("RU" . 33) ("SA" . 24) ("SC" . 31)
     ("SD" . 18) ("SE" . 24) ("SI" . 19) ("SK" . 24) ("SM" . 27) ("SO" . 23) ("ST" . 25) ("SV" . 28)
     ("TL" . 23) ("TN" . 24) ("TR" . 26) ("UA" . 29) ("VA" . 22) ("VG" . 24) ("XK" . 20) ("YE" . 30))
-  "How many characters an IBAN of each country has, by its code, as the IBAN
-registry (SWIFT, for ISO 13616) lists them.")
+  "How many characters an International Bank Account Number (IBAN) of each
+country has, by its code, as the IBAN registry (SWIFT, for ISO 13616) lists
+them.")
 
 (defun iban-length (country)
-  "How many characters an IBAN has in COUNTRY, its two capital letters, or NIL
-when the country has none."
+  "How many characters an International Bank Account Number (IBAN) has in
+COUNTRY, its two capital letters, or NIL when the country has none."
   (cdr (assoc country *iban-lengths* :test #'string=)))
 
 (defun iban-sum-ok-p (iban length)
@@ -335,12 +338,12 @@ four characters, and for any but the letters A to Z and digits."
        (iban-sum-ok-p iban length)))
 
 (defun iban-end (text start end)
-  "Where the IBAN that begins at START of TEXT (before END) ends, or NIL when
-none does (ISO 13616): a country's code, two check digits and the rest, as
-many characters in all as that country's IBANs have (*IBAN-LENGTHS*),
-written together or in groups of four apart by a space, followed by no
-letter or digit, passing the check (IBAN-CHECK-P). Letters are capitals, or
-all small."
+  "Where the International Bank Account Number (IBAN) that begins at START of
+TEXT (before END) ends, or NIL when none does (ISO 13616): a country's code,
+two check digits and the rest, as many characters in all as that country's
+IBANs have (*IBAN-LENGTHS*), written together or in groups of four apart by a
+space, followed by no letter or digit, passing the check (IBAN-CHECK-P).
+Letters are capitals, or all small."
   (let ((iban (make-string 34)) (gaps (make-array 9 :element-type 'fixnum)))
     (declare (dynamic-extent iban gaps))
     (multiple-value-bind (count gap-count)
@@ -433,8 +436,9 @@ address's. DIGEST may be OCTETS."
 (defun base58check-address-p (address length)
   "True when the first LENGTH characters of ADDRESS, Base58, are a Bitcoin
 address of the first kinds (P2PKH, starting 1; P2SH, starting 3): 25 octets
-once read, a version of 0 or 5, and its last four the first four of SHA-256
-twice over the rest."
+once read, as many of them zero before the rest as it has leading 1s, a
+version of 0 or 5, and its last four the first four of SHA-256 twice over the
+rest."
   (let ((octets (make-array 25 :element-type '(unsigned-byte 8) :initial-element 0))
         (sum (make-array 32 :element-type '(unsigned-byte 8)))
         (zeros (loop for k below length while (char= (schar address k) #\1) count t)))
@@ -448,8 +452,8 @@ twice over the rest."
                        (aref octets i) (ldb (byte 8 0) carry)
                        carry (ash carry -8)))
         (unless (zerop carry) (return-from base58check-address-p nil))))
-    ;; each leading 1 an octet of zero
-    (and (loop for i below zeros always (zerop (aref octets i)))
+    ;; each leading 1 an octet of zero, and each octet of zero before the rest a leading 1
+    (and (= zeros (or (position 0 octets :test #'/=) 25))
          (member (aref octets 0) '(0 5))
          (progn (short-sha256 octets 21 sum)
                 (short-sha256 sum 32 sum)
@@ -639,7 +643,8 @@ and, when the window says it may go on (*WINDOW-OPEN*), after it
   "While a pattern is tried on a part of a rope that ends before the text the
 pattern may see does, the octet of the rope that part ends at; NIL when it
 ends where that text does, and when a pattern is tried on a text whole. \\z
-and \\Z match at the text's end, never at such a part's (TEXT-END-TREE).")
+and \\Z match at the text's end, never at such a part's (TEXT-END-FILTER,
+TEXT-END-OR-LAST-NEWLINE-FILTER).")
 
 (defvar *window-reached* nil
   "The octet a filter's match reached, read on past the window's end
@@ -1018,18 +1023,20 @@ Luhn check digit right (ISO/IEC 7812)."
    `(("ipv4" "an IPv4 address (RFC 3986)" ,(ipv4-pattern))
      ("ipv6" "an IPv6 address, :: and an IPv4 tail too (RFC 3986, RFC 4291)" ,(ipv6-pattern))
      ("ipaddress" "an IPv4 or IPv6 address" ,(format nil "(?:~a|~a)" (ipv4-pattern) (ipv6-pattern)))
-     ("macaddress" "a MAC address, AC-DE-48-00-00-80, ac:de:48:00:00:80 or acde.4800.0080 (IEEE 802)"
+     ("macaddress"
+      "a media access control (MAC) address, AC-DE-48-00-00-80, ac:de:48:00:00:80 or acde.4800.0080 (IEEE 802)"
       ,(mac-pattern))
      ("email" "an e-mail address (the HTML standard's valid e-mail address)" ,(email-pattern))
      ("url" "a web or FTP address: http, https, ftp, ftps, a closing bracket only with its opening one (RFC 3986)"
       ,(url-pattern))
      ("uuid" "a UUID, its version and variant right, or the nil or max UUID (RFC 9562)" ,(uuid-pattern))
-     ("guid" "a GUID as Windows writes it, in braces or not: any 8-4-4-4-12 hex digits" ,(guid-pattern))
+     ("guid" "a globally unique identifier (GUID) as Windows writes it, in braces or not: 8-4-4-4-12 hex digits"
+      ,(guid-pattern))
      ("md5" "an MD5 digest: 32 hex digits (RFC 1321)" ,(hex-run-pattern 32))
      ("sha1" "a SHA-1 digest: 40 hex digits (FIPS 180-4)" ,(hex-run-pattern 40))
      ("sha256" "a SHA-256 digest: 64 hex digits (FIPS 180-4)" ,(hex-run-pattern 64))
      ("sha512" "a SHA-512 digest: 128 hex digits (FIPS 180-4)" ,(hex-run-pattern 128))
-     ("iban" "an IBAN, its country's length and its check digits right (ISO 13616)"
+     ("iban" "an International Bank Account Number (IBAN), its country's length and check digits right (ISO 13616)"
       ,(format nil "(?<![A-Za-z0-9])(?=[A-Za-z]{2}[0-9]{2}[ A-Za-z0-9][A-Za-z0-9]{4})(?<~aiban>)" *filter-mark*))
      ("bitcoin" "a Bitcoin address, 1..., 3... or bc1..., its checksum right (BIP 173, BIP 350)"
       ,(format nil "(?<![A-Za-z0-9])(?=[13][1-9A-HJ-NP-Za-km-z]{25}|[Bb][Cc]1[~a~:@(~a~)]{11})(?<~abitcoin>)"
@@ -1138,7 +1145,7 @@ pattern does. Defining NAME again replaces it; a POSIX class's name or a
 named pattern of Tuatara's is refused, and a pattern the searches cannot use
 signals PATTERN-REFUSED, saying why. The starter init file has an
 example, commented out."
-  (unless (and (stringp name) (cl-ppcre:scan "^[a-z][a-z0-9]*$" name))
+  (unless (and (stringp name) (cl-ppcre:scan "\\A[a-z][a-z0-9]*\\z" name))
     (error "A named pattern's name is small letters, then digits too: not ~s." name))
   (when (or (assoc name *posix-classes* :test #'string=) (assoc name *named-patterns* :test #'string=))
     (error "[[:~a:]] is Tuatara's already: give yours another name." name))

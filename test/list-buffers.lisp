@@ -103,6 +103,16 @@ is filled again only when the jobs have changed.")
              (let* ((from (random 2000)) (to (+ from (random 300))))
                (is equal (remove-if-not (lambda (span) (and (< (first span) to) (> (second span) from))) spans)
                    (tuatara.defaults::made-spans-between b from to))))
+           ;; the spans kept as given, not copied: a list of 20,000 rows of 10 octets, each with a span, made in
+           ;; under 80 octets a row, its text, the vector of its spans and of their ends (as before they were moved)
+           (let* ((count 20000)
+                  (text (with-output-to-string (out) (dotimes (i count) (format out "row ~5,'0d~%" i))))
+                  (spans (loop for i below count collect (list (* 10 i) (+ 3 (* 10 i)) :keyword)))
+                  (octets (loop repeat 3
+                                minimize (let ((before (tuatara.bench::bytes-consed)))
+                                           (tuatara.defaults::set-made-text b text :spans spans)
+                                           (- (tuatara.bench::bytes-consed) before)))))
+             (true (< octets (* 80 count)) "~:d octets for ~:d rows with spans" octets count))
            ;; spans given out of order are put in order of their starts
            (tuatara.defaults::set-made-text b "abcdef" :spans '((4 6 :type) (0 2 :keyword)))
            (is equal '((0 2 :keyword) (4 6 :type)) (tuatara.defaults::made-spans-between b 0 6))
@@ -454,6 +464,30 @@ is filled again only when the jobs have changed.")
       (let ((list (tuatara.buffer:find-buffer "*Previewed*")))
         (when list (tuatara.buffer:kill-buffer list)))
       (mapc #'tuatara.buffer:kill-buffer (notes)))))
+
+(define-test (list-buffers preview-without-room-made-once)
+  ;; with no room for a window beside the list, the preview is not made again, to be thrown away, after every
+  ;; command that leaves the cursor on the same entry
+  (let ((made 0) (windows nil))
+    (sb-int:encapsulate 'tuatara.defaults::side-preview-note 'counted
+                        (lambda (f &rest arguments) (incf made) (apply f arguments)))
+    (unwind-protect
+         (let ((f (run-keys (list (lambda ()
+                                    (let ((list (tuatara.defaults::buffer-in-mode "*Previewed*"
+                                                                                  'test-previewed-list-mode)))
+                                      (tuatara.defaults::render-pieces list (list (format nil "alpha~%beta~%"))
+                                                                       :entries '("alpha" "beta") :point :start)
+                                      (setf (tuatara.buffer:buffer-local list :list-preview) t)
+                                      (tuatara.command:show-buffer list)))
+                                  "C-f" "C-b" "C-f" "C-b"
+                                  (lambda () (setf windows (length (tuatara.command:editor-windows)))))
+                            :width 12 :height 3)))
+           (declare (ignore f))
+           (is = 1 windows)
+           (is = 1 made))
+      (sb-int:unencapsulate 'tuatara.defaults::side-preview-note 'counted)
+      (let ((list (tuatara.buffer:find-buffer "*Previewed*")))
+        (when list (tuatara.buffer:kill-buffer list))))))
 
 (define-test (list-buffers marks-of-every-list)
   ;; one sign and one face for a mark in any list: the keywords of the lists, rimu's characters

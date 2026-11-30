@@ -1,20 +1,12 @@
-;;;; frontends/tui/main.lisp --- Tuatara in the terminal: the program's entry point.
+;;;; src/program/main.lisp --- The command line and the start of the program.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; The defaults in the terminal frontend, started by MAIN: from tools/tui.lisp
-;;;; while developing, and from build/tuatara, the whole editor saved as one
-;;;; executable by tools/build-image.sh, which starts in a fraction of a second.
+;;;; Reads the command line and starts the terminal, the window, the daemon or
+;;;; a client, by MAIN: from tools/tui.lisp while developing, and from
+;;;; build/tuatara, the whole editor saved as one executable by
+;;;; tools/build-image.sh, which starts in a fraction of a second.
 
-(defpackage #:tuatara.terminal
-  (:use #:cl)
-  (:import-from #:tuatara.runtime #:define-record)
-  (:import-from #:tuatara.defaults #:forwardable-path-p)
-  (:import-from #:tuatara.io #:terminal-p)
-  (:documentation "Tuatara in the terminal: the entry point shared by tools/tui.lisp and the saved executable.")
-  (:export #:main #:image-toplevel #:*built-heap* #:*options* #:*option-help* #:*environment-help* #:*usage-forms*
-           #:write-man-pages #:write-bash-completion))
-
-(in-package #:tuatara.terminal)
+(in-package #:tuatara.program)
 
 (defparameter *usage-forms*
   '("tuatara [--gui] [--frames N] [-Q] [-c INIT-FILE] [--safe] [--hex] [[+LINE[:COLUMN]] FILE...]"
@@ -143,13 +135,14 @@ License, version 3 or later.
      :text ("show the daemon NAME running on the machine HOST, reached with"
             "the system's ssh, as --client shows one here: HOST as ssh takes"
             "it (build.example, me@build.example), a name from ~/.ssh/config"
-            "written with a colon after it (build: or build:work); its host"
-            "key must be known already; the files named are that machine's,"
-            "a relative name from your home directory there; - is not taken,"
-            "and pictures stay on each side, the clipboard, dropped files and"
-            "your agents too unless HOST is trusted with them (M-x"
-            "server-manager); with --start, the daemon there is started first"
-            "when none runs; --stop=HOST[:NAME] stops it")
+            "written with a colon after it (build: or build:work); a host key"
+            "ssh has not seen is asked about, its fingerprint shown, and the"
+            "answer kept; the files named are that machine's, a relative name"
+            "from your home directory there; - is not taken, and pictures stay"
+            "on each side, the clipboard, dropped files and your agents too"
+            "unless HOST is trusted with them (M-x server-manager); with"
+            "--start, the daemon there is started first when none runs;"
+            "--stop=HOST[:NAME] stops it")
      :why ("Use it to work on the machine that has the files, a build server or a"
            "remote box, with your own screen and keys. Tuatara must be installed there,"
            "and the system's ssh is all it needs here. The editor runs there, so files"
@@ -192,14 +185,14 @@ License, version 3 or later.
            "daemon runs it costs the ordinary start and gives an editor of its own,"
            "not shared with later clients."))
     (:flags (("--stop[=NAME]"))
-     :text ("stop the daemon NAME, asking in this terminal about the changes"
-            "not saved in it, as M-x daemon-quit does; with no terminal,"
-            "nothing is asked, and the changes are kept as auto-saved copies"
-            "that M-x recover-file offers")
+     :text ("stop the daemon NAME without asking anything: the changes not"
+            "saved in it are kept as auto-saved copies that M-x recover-file"
+            "offers; when a change can have no copy (a new buffer, an"
+            "encrypted file), the daemon goes on and the buffers are named")
      :why ("Use it to free the memory of a daemon you no longer need, or to start it"
-           "again after you change the init file or a package. With no terminal"
-           "nothing is asked, so a script can stop it without waiting; what was not"
-           "saved is kept as auto-saved copies."))
+           "again after you change the init file or a package. Nothing is asked, so a"
+           "script can stop it without waiting; to be asked about each change, stop it"
+           "from a client with C-x C-d."))
     (:flags (("-Q") ("--no-init"))
      :text ("start without the init file and so without packages, with what"
             "Tuatara keeps between sessions (files visited lately, the"
@@ -544,24 +537,16 @@ of a value it may or must be given: --daemon of --daemon[=NAME], --client of
                         unless (char= (char (first flag) 0) #\+) collect (bare-flag (first flag))))
    :test #'string= :from-end t)
   "The options the program takes, as written, and +LINE before a file besides;
-a long one taking a value takes it after an equals sign too (OPTION-WITH-VALUE),
-and one that may be given a name, --daemon[=NAME], may take it so (NAMED-OPTION).")
+a long one taking a value takes it after an equals sign too
+\(*OPTIONS-WITH-A-VALUE*), and one that may be given a name, --daemon[=NAME],
+may take it so (*NAMED-OPTIONS*).")
 
 (defparameter *named-options*
   (loop for entry in *option-help*
         append (loop for (flag) in (getf entry :flags)
                      when (search "[=" flag) collect (bare-flag flag)))
-  "The options that may be given a name after an equals sign: --daemon,
---client and --stop.")
-
-(defun named-option (argument)
-  "When ARGUMENT is one of *NAMED-OPTIONS* given a name, --daemon=NAME, the
-option and the name, as two values; NIL otherwise."
-  (let ((equals (position #\= argument)))
-    (when equals
-      (let ((option (subseq argument 0 equals)))
-        (when (member option *named-options* :test #'string=)
-          (values option (subseq argument (1+ equals))))))))
+  "The options that may be given a name after an equals sign, as
+*OPTION-HELP* writes them: OPTION[=NAME].")
 
 (defparameter *options-with-a-value*
   (loop for entry in *option-help*
@@ -570,22 +555,24 @@ option and the name, as two values; NIL otherwise."
                        when (and argument (uiop:string-prefix-p "--" flag) (not (find #\Space argument)))
                          collect flag))
   "The long options that take one value, which may be written --NAME=VALUE as
-well as --NAME VALUE: --config, --frames.")
+well as --NAME VALUE: those *OPTION-HELP* gives one value, but the ones a
+command line takes alone.")
 
-(defun option-with-value (argument)
-  "When ARGUMENT is written --NAME=VALUE, NAME one of *OPTIONS-WITH-A-VALUE*,
-the option and the value, as two values; NIL otherwise."
+(defun option-and-value (argument options)
+  "When ARGUMENT is written OPTION=VALUE, OPTION one of OPTIONS (strings, as
+*NAMED-OPTIONS* or *OPTIONS-WITH-A-VALUE*), the option and the value, as two
+values; NIL otherwise."
   (let ((equals (position #\= argument)))
     (when equals
       (let ((option (subseq argument 0 equals)))
-        (when (member option *options-with-a-value* :test #'string=)
+        (when (member option options :test #'string=)
           (values option (subseq argument (1+ equals))))))))
 
 (defun option-p (argument)
   "True when ARGUMENT is one of the program's options."
   (or (member argument *options* :test #'string=)
-      (and (option-with-value argument) t)
-      (and (named-option argument) t)))
+      (and (option-and-value argument *options-with-a-value*) t)
+      (and (option-and-value argument *named-options*) t)))
 
 (defun option-like-p (argument)
   "True when ARGUMENT is written as an option: it starts with a dash and is
@@ -621,6 +608,11 @@ name of a file in the directory: how to write it as a file."
   (let ((name (first named)))
     (if (consp name) (second name) name)))
 
+(defun value-words (value)
+  "VALUE, an option's value as READ-OPTIONS holds it, as written on the command
+line: a list of names (those of --diff or --merge) with spaces between them."
+  (format nil "~:[~a~;~{~a~^ ~}~]" (listp value) value))
+
 (defun read-options (arguments &key (directory (uiop:getcwd)))
   "The options of ARGUMENTS, the program's (strings), as a plist: :GUI,
 :FRAMES (how many --frames opens), :CONFIG (the init file -c names),
@@ -639,10 +631,17 @@ which is then (NAME LINE COLUMN) in :FILES, the column NIL when none was
 given. A - (standard input) is (:STANDARD-INPUT). What starts with a dash and
 is no option is refused. So is an option or +LINE that is also a file's name
 in DIRECTORY, where the program was started: write ./NAME for the file, or --
-before the files. After --, every argument is a file's name."
+before the files. After --, every argument is a file's name. An option of
+one value given twice with two values is refused."
   (let ((options '()) (named '()))
-    (flet ((given (key) (setf (getf options key) t))
-           (fail (&rest words) (return-from read-options (list :error (apply #'format nil words)))))
+    (labels ((given (key) (setf (getf options key) t))
+             (fail (&rest words) (return-from read-options (list :error (apply #'format nil words))))
+             (given-once (key value option)
+               (let ((before (getf options key)))
+                 (when (and before (not (equal before value)))
+                   (fail "~a is given twice, as ~a and as ~a: give it once" option (value-words before)
+                         (value-words value)))
+                 (setf (getf options key) value))))
       (loop
         (let ((argument (pop arguments)))
           (cond ((null argument) (return))
@@ -654,8 +653,8 @@ before the files. After --, every argument is a file's name."
                 ((and (or (option-p argument) (option-like-p argument)) (file-here-p argument directory))
                  (fail "~a" (file-here-words argument)))
                 ;; --NAME=VALUE read as --NAME VALUE
-                ((option-with-value argument)
-                 (multiple-value-bind (option value) (option-with-value argument)
+                ((option-and-value argument *options-with-a-value*)
+                 (multiple-value-bind (option value) (option-and-value argument *options-with-a-value*)
                    (push value arguments)
                    (push option arguments)))
                 ((or (string= argument "--daemons") (uiop:string-prefix-p "--daemons=" argument))
@@ -663,8 +662,8 @@ before the files. After --, every argument is a file's name."
                         (why (and host (tuatara.defaults:host-refusal host))))
                    (when why (fail "~a" why))
                    (setf (getf options :daemons) (or host t))))
-                ((or (member argument *named-options* :test #'string=) (named-option argument))
-                 (multiple-value-bind (option name) (named-option argument)
+                ((or (member argument *named-options* :test #'string=) (option-and-value argument *named-options*))
+                 (multiple-value-bind (option name) (option-and-value argument *named-options*)
                    (let ((option (or option argument)))
                      (multiple-value-bind (host daemon why)
                          (and name (member option '("--client" "--stop") :test #'string=) (remote-daemon name))
@@ -673,7 +672,7 @@ before the files. After --, every argument is a file's name."
                          (unless (tuatara.defaults:daemon-name-p name)
                            (fail "~a cannot name a daemon: letters, digits, - and _, at most 40" name))
                          (when host (setf (getf options :host) host))
-                         (setf (getf options (intern (string-upcase (subseq option 2)) :keyword)) name))))))
+                         (given-once (intern (string-upcase (subseq option 2)) :keyword) name option))))))
                 ((string= argument "--start") (given :start))
                 ((string= argument "--fallback") (given :fallback))
                 ((string= argument "--generate-autostart") (given :generate-autostart))
@@ -684,7 +683,7 @@ before the files. After --, every argument is a file's name."
                 ((string= argument "--receive-file")
                  (let ((path (pop arguments)))
                    (if (plusp (length path))
-                       (setf (getf options :receive-file) path)
+                       (given-once :receive-file path argument)
                        (fail "--receive-file needs the path to write after it"))))
                 ((member argument '("--safe" "-R") :test #'string=) (given :safe))
                 ((string= argument "--hex") (given :hex))
@@ -692,25 +691,25 @@ before the files. After --, every argument is a file's name."
                 ((string= argument "--frames")
                  (let ((count (tuatara.text:whole-number (pop arguments))))
                    (if (and count (<= 1 count tuatara.command:*most-frames*))
-                       (setf (getf options :frames) count)
+                       (given-once :frames count argument)
                        (fail "--frames needs how many frames to open after it, from 1 to ~d"
                              tuatara.command:*most-frames*))))
                 ((member argument '("-Q" "--no-init") :test #'string=) (given :bare))
                 ((string= argument "--merge")
                  (if (and (>= (length arguments) 4) (every #'plusp (mapcar #'length (subseq arguments 0 4))))
-                     (setf (getf options :merge) (loop repeat 4 collect (pop arguments)))
+                     (given-once :merge (loop repeat 4 collect (pop arguments)) argument)
                      (fail "--merge needs four files after it: LOCAL BASE REMOTE MERGED")))
                 ((string= argument "--diff")
                  (if (and (second arguments) (plusp (length (first arguments))) (plusp (length (second arguments))))
-                     (setf (getf options :diff) (list (pop arguments) (pop arguments)))
+                     (given-once :diff (list (pop arguments) (pop arguments)) argument)
                      (fail "--diff needs two files after it, the old and the new")))
                 ((member argument '("-c" "--config") :test #'string=)
                  (let ((path (pop arguments)))
                    (if (and path (plusp (length path)))
-                       (setf (getf options :config) path)
+                       (given-once :config path argument)
                        (fail "~a needs the init file after it" argument))))
                 ((option-like-p argument)
-                 (fail "~a is not an option of tuatara (--help lists them): write ./~a, or -- before the files, ~
+                 (fail "~a is not an option of tuatara: write ./~a, or -- before the files, ~
                         for a file"
                        argument argument))
                 (t (push argument named)))))
@@ -924,13 +923,13 @@ dropped on such a client's window (RECEIVE-DROPPED-FILE). --client --fallback
 starts an editor of its own when none runs. --generate-autostart writes the
 entry that starts the daemon with the desktop (GENERATE-AUTOSTART).
 Returns the exit code: 0, or what the session left (*EXIT-CODE*); 2 for
-options it cannot take."
+options it cannot take, said on standard error with a line pointing at --help."
   (let* ((options (read-options arguments))
          (config (getf options :config))
          ;; named from where Tuatara was started, as the files are
          (config-path (and config (tuatara.io:expand-path config :directory (uiop:getcwd)))))
     (cond ((getf options :error)
-           (format *error-output* "tuatara: ~a~%~a" (shown (getf options :error)) (usage-text))
+           (format *error-output* "tuatara: ~a~%tuatara --help lists the options.~%" (shown (getf options :error)))
            2)
           ((getf options :version)
            (format t "~a~%" (tuatara:version-line))
@@ -1001,9 +1000,10 @@ keys from and no window wanted."
                       tuatara-user:*gui-font* (tuatara.runtime:own-variable "TUATARA_MEASURE_FONT"))))
             (if gui
                 (tuatara.frontend.gtk:run-in-window files #'tuatara.defaults:install-defaults :start start)
-                (progn
+                (let ((frontend (tuatara.frontend.tui:make-tui-frontend)))
                   (read-keys-from-terminal)
-                  (tuatara.command:run-editor (tuatara.frontend.tui:make-tui-frontend)
+                  (tuatara.frontend.tui:end-on-hang-up frontend)
+                  (tuatara.command:run-editor frontend
                                               :files files
                                               :setup #'tuatara.defaults:install-defaults
                                               :start start)))

@@ -306,12 +306,10 @@ is before the ~ (/etc/~/notes is ~/notes)."
         input)))
 
 (defun resolve-file-input (input chosen)
-  "The path to visit when CHOSEN (a candidate string or the raw input) was
-chosen while INPUT was typed: the candidate is relative to INPUT's directory part."
-  (let ((start (input-name-start input)))
-    (if (and (plusp start) (not (find #\/ chosen :end (max 0 (1- (length chosen))))))
-        (concatenate 'string (subseq input 0 start) chosen)
-        chosen)))
+  "The path to visit when CHOSEN, an entry of the directory being typed, was
+chosen while INPUT was typed: the entry is always taken within INPUT's
+directory part, even when it holds a /, never as a path of its own."
+  (concatenate 'string (input-directory input) chosen))
 
 (defun input-when-directory (candidates input)
   "The selection of a file or directory question, as INPUT changes: the line
@@ -519,8 +517,7 @@ beside the question while it is asked, a directory gone into included
        (let ((chosen (candidate-result candidate)))
          (when (stringp chosen)
            (preview-file-buffer (tuatara.io:native (tuatara.io:expand-path
-                                                    (substitute-file-input
-                                                     (resolve-file-input (substitute-file-input input) chosen))))
+                                                    (resolve-file-input (substitute-file-input input) chosen)))
                                 made))))
      (lambda (show)
        (loop
@@ -544,7 +541,9 @@ beside the question while it is asked, a directory gone into included
                           (path-question-stop question)))
                 ;; the line typed taken (RET on it, or C-j), not a candidate
                 (typed (and (stringp chosen) (string= chosen input)))
-                (path (substitute-file-input (if typed chosen (resolve-file-input (substitute-file-input input) chosen)))))
+                (path (if typed
+                          (substitute-file-input chosen)
+                          (resolve-file-input (substitute-file-input input) chosen))))
            (if (and (not typed) (directory-input-p path))
                (setf dir path)
                (return (values path typed)))))))))
@@ -1045,11 +1044,13 @@ renamed TO and the buffers visiting it follow it (FOLLOW-RENAMED-FILE).")
 
 (defun follow-renamed-file (from to)
   "Have the buffers visiting FROM visit TO, the same file renamed, named after
-it, and tell *FILE-RENAMED-FUNCTIONS*."
+it, its stamp noted again (TUATARA.IO:NOTE-FILE-RENAMED), and tell
+*FILE-RENAMED-FUNCTIONS*."
   (dolist (buffer tuatara.buffer:*buffers*)
     (when (equal (tuatara.buffer:buffer-file buffer) (tuatara.io:expand-path from))
       (let ((old-name (tuatara.io:native-file-name from)))
         (setf (tuatara.buffer:buffer-file buffer) (tuatara.io:expand-path to))
+        (tuatara.io:note-file-renamed buffer)
         (when (string= (tuatara.buffer:buffer-name buffer) old-name)
           (setf (tuatara.buffer:buffer-name buffer)
                 (tuatara.buffer:unique-buffer-name (tuatara.io:native-file-name to)))))))
@@ -1064,7 +1065,8 @@ names, a directory's files too, visit it where it went (FOLLOW-RENAMED-FILE)."
         (let ((native (tuatara.io:native file)))
           (loop for (from . to) in pairs
                 when (tuatara.io:path-within-p native from)
-                  do (follow-renamed-file native (concatenate 'string to (subseq native (length (string-right-trim "/" from)))))
+                  do (follow-renamed-file
+                      native (concatenate 'string to (subseq native (length (string-right-trim "/" from)))))
                      (return)))))))
 
 (defun check-not-saving (paths)
@@ -1155,7 +1157,8 @@ came, is left as it is till all of it is here, how much has come said."
        (let ((why (safe-visit-kept-reason b)))
          (if why
              (message "~a stays opened safely: ~a" (tuatara.buffer:buffer-name b) why)
-             (let ((view (and (not (tuatara.buffer:buffer-modified-p b))
+             (let ((view (and (tuatara.buffer:buffer-file b)
+                              (not (tuatara.buffer:buffer-modified-p b))
                               (not (and (tuatara.buffer:buffer-local b :octets-for-want-of-pictures)
                                         (not (pictures-shown-p))))
                               (view-in-place-of b))))
@@ -1181,7 +1184,8 @@ the file. A copy of a file on another machine is shown only by the views of
 *SANDBOXED-FILE-VIEWS*, as when it is first read, and by none while part of
 it has not arrived (RUN-SANDBOXED-FILE-VIEWS). The views see B opened as
 usual while they are asked, as the file is being opened so: a view asking
-READ-HERE-P of the current buffer, B, reads the file as \\[find-file] would."
+READ-HERE-P of the current buffer, B, reads the file as \\[find-file] would.
+A view that shows the file in B itself counts as none."
   (let* ((windows (buffer-windows b))
          (safe (tuatara.buffer:buffer-local b :safe-visit))
          (view (let ((*file-view-said* nil))
@@ -1196,7 +1200,8 @@ READ-HERE-P of the current buffer, B, reads the file as \\[find-file] would."
                                  (run-sandboxed-file-views native show :missing (remote-missing-words b))
                                  (run-hook-until-done *file-views* native show))))))
                    (setf (tuatara.buffer:buffer-local b :safe-visit) safe)))))
-    (when view
+    ;; a view that gives B itself (a picture's octets where pictures are not shown) leaves B in place
+    (when (and view (not (eq view b)))
       (take-place-of view b windows)
       view)))
 
@@ -1215,8 +1220,9 @@ read found (REMOTE-FILE-EVIDENCE), whatever the reason's words."
          (why (tuatara.io:safe-visit-reason buffer))
          (read (tuatara.io:buffer-file-stamp buffer))
          (remote (buffer-remote buffer)))
-    (cond ((and remote (remote-file-evidence remote)))
-          ((and (not remote) why (search "*evidence-directories*" why)) why)
+    ;; REMOTE-FILE is defined in a later file: called, not inlined
+    (cond ((and remote (locally (declare (notinline remote-file-evidence)) (remote-file-evidence remote))))
+          ((and (not remote) (evidence-reason-p why)) why)
           ((and read path (not (tuatara.io:same-stamped-file-p read (tuatara.io:path-stamp path :failure nil))))
            "its name no longer leads to the file it read")
           ((and path (evidence-visit-reason path)))
@@ -1340,7 +1346,8 @@ another machine, is left as it is."
                               (message "~a now visits ~a, not written yet: \\[save-buffer] writes it"
                                        (tuatara.buffer:buffer-name b) (abbreviated-path to))))
                       (error (e)
-                        (message "~a is not renamed: ~a~@[; \\[write-file] writes it there, the old file left as it is~]"
+                        (message "~a is not renamed: ~a~@[; \\[write-file] writes it there, ~
+                                 the old file left as it is~]"
                                  old e (not (equal (tuatara.io:parent-path from) (tuatara.io:parent-path to)))))))))))))
 
 (defun file-kind (path)

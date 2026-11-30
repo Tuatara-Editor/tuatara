@@ -226,62 +226,81 @@ others: \"; N lines too long to look at left as they are\", or \"\" for none."
 
 (defun rewrite-lines-here (buffer start end per-line)
   "Change the lines of BUFFER from START below END as PER-LINE says
-\(START-LINE-JOB), at once on this thread, as one change to undo."
+\(START-LINE-JOB), at once on this thread, as one change to undo: each change
+PER-LINE makes is an edit of its own, so that point and the marks stay by the
+text they were at. True when anything changed."
+  (let ((edits (make-array 16 :adjustable t :fill-pointer 0)))
+    (map-piece-lines (lambda (slice)
+                       (funcall per-line
+                                (lambda (a z new)
+                                  (when (or (< a z) (plusp (length new)))
+                                    (vector-push-extend (tuatara.text:make-edit a z (and (plusp (length new)) new))
+                                                        edits)))
+                                slice))
+                     (tuatara.buffer:buffer-text buffer) start end (buffer-crlf-p buffer))
+    (when (plusp (length edits))
+      (tuatara.buffer:buffer-edit buffer (coerce edits 'simple-vector))
+      t)))
+
+(defun change-lines-fitting (buffer from to make-per-line
+                             &rest job &key prepare doing (here *rewrite-threshold*) &allow-other-keys)
+  "Change the lines of BUFFER from the one holding FROM to the one holding TO
+as START-LINE-JOB does, JOB its other arguments, where it fits: at once on
+this thread up to HERE octets (REWRITE-LINES-HERE), *REWRITE-THRESHOLD* as
+standard, else in the background on all but two cores. A buffer whose text
+never goes to disk (an encrypted file's) is not changed in the background, but
+refused, saying so (TOO-LARGE-HERE-P with DOING). PREPARE, when given, is
+called first, on the thread that does the work, with the text, where its lines
+start and end, and a function of none answering true once the work is stopped
+\(NIL at once). One change to undo either way. Returns :DONE once done at
+once, the job, :QUEUED (QUEUE-IF-BUSY), or NIL when refused."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
-         (octets (tuatara.text:rope-octets rope :start start :end end))
-         (out (make-array (length octets) :element-type '(unsigned-byte 8) :fill-pointer 0 :adjustable t))
-         (pos 0)
-         (edit (lambda (a z new)
-                 (setf out (put-octets (put-octets out octets pos (- a start)) new 0 (length new))
-                       pos (- z start)))))
-    (map-piece-lines (lambda (slice) (funcall per-line edit slice)) rope start end (buffer-crlf-p buffer))
-    (setf out (put-octets out octets pos (length octets)))
-    (let ((result (coerce out 'tuatara.text:octets)))
-      (unless (equalp result octets)
-        (tuatara.buffer:buffer-replace buffer start end result)))))
+         (low (tuatara.text:rope-line-start rope from))
+         (high (min (tuatara.text:rope-octet-length rope) (1+ (tuatara.text:rope-line-end rope to)))))
+    (cond ((<= (- high low) here)
+           (when prepare (funcall prepare rope low high nil))
+           (rewrite-lines-here buffer low high (funcall make-per-line rope from to))
+           :done)
+          ((not (tuatara.io:buffer-scratch-directory buffer))
+           (too-large-here-p low high doing)
+           nil)
+          (t (apply #'start-line-job buffer from to make-per-line
+                    :prepare (and prepare
+                                  (lambda (job)
+                                    (declare (notinline rewrite-rope rewrite-low rewrite-high rewrite-cancel))
+                                    (funcall prepare (rewrite-rope job) (rewrite-low job) (rewrite-high job)
+                                             (lambda () (car (rewrite-cancel job))))))
+                    (alexandria:remove-from-plist job :here))))))
 
 (defun change-lines (buffer start end words per-line report &key prepare)
   "Change the lines of BUFFER from START below END, octets at line starts, as
-PER-LINE says (START-LINE-JOB). PREPARE, when given, is called first with the
-text, where the lines start and end, and a function of none answering true once
-the work is stopped. The work runs in the background on all but two cores,
-waited for *SORT-WAIT* seconds so that quick work looks done at once, and edits
-made to the lines meanwhile are kept. A buffer whose text never goes to disk (an
-encrypted file's) is changed at once instead, up to *REWRITE-THRESHOLD* octets.
-One step to undo either way. REPORT, a function of the words saying how long the
-job took (NIL when done at once), gives what is said once done. WORDS names the
-work (\"Filtering\"). Returns the job, :QUEUED (QUEUE-IF-BUSY), or NIL. Refused
-when search filters hide any of those lines (CHECK-HIDDEN-LINES)."
+PER-LINE says (START-LINE-JOB), as every command changing lines does
+\(CHANGE-LINES-FITTING): at once up to *REWRITE-THRESHOLD* octets, else in the
+background on all but two cores, waited for *SORT-WAIT* seconds so that quick
+work looks done at once, edits made to the lines meanwhile kept. PREPARE is as
+there. One step to undo either way.
+REPORT, a function of the words saying how long the job took (NIL when done at
+once), gives what is said once done. WORDS names the work (\"Filtering\").
+Returns the job, :QUEUED (QUEUE-IF-BUSY), or NIL. Refused when search filters
+hide any of those lines (CHECK-HIDDEN-LINES)."
   (check-writable buffer)
   (check-hidden-lines buffer start end)
   (when (< start end)
     (let ((what (lines-done-words words buffer start end)))
       (setf (tuatara.buffer:buffer-mark-active-p buffer) nil)
-      (cond ((tuatara.io:buffer-scratch-directory buffer)
-             ;; TO is on the last line: END is that line's end, or the next one's start
-             (let ((job (start-line-job buffer start (1- end) (constantly per-line)
-                                        :prepare (and prepare
-                                                      (lambda (job)
-                                                        (declare (notinline rewrite-rope rewrite-low rewrite-high
-                                                                            rewrite-cancel))
-                                                        (funcall prepare
-                                                                 (rewrite-rope job)
-                                                                 (rewrite-low job)
-                                                                 (rewrite-high job)
-                                                                 (lambda () (car (rewrite-cancel job))))))
-                                        :doing words :what what
-                                        :verb "change the lines" :leaves "the lines are as they were"
-                                        :report (lambda (job status changes seconds kept)
-                                                  (declare (ignore job changes))
-                                                  (unless (eq status :stopped)
-                                                    (funcall report (job-done-words seconds kept)))))))
-               (unless (eq job :queued) (take-in-soon job *sort-wait* what))
-               job))
-            ((not (too-large-here-p start end words))
-             (when prepare (funcall prepare (tuatara.buffer:buffer-text buffer) start end nil))
-             (rewrite-lines-here buffer start end per-line)
-             (message "~a" (funcall report nil))
-             nil)))))
+      ;; TO is on the last line: END is that line's end, or the next one's start
+      (let ((job (change-lines-fitting buffer start (1- end) (constantly per-line)
+                                       :prepare prepare
+                                       :doing words :what what
+                                       :verb "change the lines" :leaves "the lines are as they were"
+                                       :report (lambda (job status changes seconds kept)
+                                                 (declare (ignore job changes))
+                                                 (unless (eq status :stopped)
+                                                   (funcall report (job-done-words seconds kept)))))))
+        (case job
+          (:done (message "~a" (funcall report nil)) nil)
+          ((nil :queued) job)
+          (t (take-in-soon job *sort-wait* what) job))))))
 
 (defun rewrite-lines (buffer start end words fate report &key ends)
   "Give each line of BUFFER from START below END, octets at line starts, what

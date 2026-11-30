@@ -497,7 +497,7 @@ after."
            (progn
              ;; the command line names files, never the mode
              (is equal '("--compile-package" "a")
-                 (getf (tuatara.terminal::read-options '("--" "--compile-package" "a") :directory (namestring dir))
+                 (getf (tuatara.program::read-options '("--" "--compile-package" "a") :directory (namestring dir))
                        :files))
              ;; no request in the environment, as when started by hand
              (is = 2 (compile-child-with nil nil))
@@ -849,7 +849,7 @@ loading, and what the packages left forgotten afterwards."
                      '("bycommand" "(tuatara.command:define-command package-test-hello () \"Say hello.\" (push :hello *package-test-order*))")
                      '("bymode" "(push :bymode *package-test-order*)"))
     (setf (symbol-value 'tuatara-user::*package-test-order*) '())
-    (let ((where (namestring dir)) (at-once nil))
+    (let ((where (namestring dir)) (at-once nil) (listed nil))
       (auto-save-session
        (list (list :until (lambda ()
                             (tuatara-user:load-package "lazy" :source where :defer t)
@@ -860,13 +860,17 @@ loading, and what the packages left forgotten afterwards."
              (list :until (lambda () (member :lazy (symbol-value 'tuatara-user::*package-test-order*))))
              "M-x p a c k a g e - t e s t - h e l l o RET"
              (list :until (lambda () (member :hello (symbol-value 'tuatara-user::*package-test-order*))))
+             (list :until (lambda ()
+                            (setf listed (count "package-test-hello" (tuatara.defaults::command-candidates)
+                                                :key #'tuatara.command:candidate-string :test #'string=))
+                            t))
              "M-x c s v - m o d e RET"
              (list :until (lambda () (member :bymode (symbol-value 'tuatara-user::*package-test-order*))))))
       (is equal '() at-once)
       (is equal '(:bymode :hello :lazy) (symbol-value 'tuatara-user::*package-test-order*))
       (true (tuatara.packages::package-loaded-p "bycommand"))
       ;; the command's name once in M-x, though the package's and the stub's are two
-      (is = 1 (count "package-test-hello" (tuatara.command:command-names) :test #'string=)))))
+      (is = 1 listed))))
 
 (define-test (packages said-at-start)
   ;; the init file's packages said in *Messages* with their times, and how many at the end;
@@ -1964,3 +1968,25 @@ restart, or fallen back. Returns the fake frame and the two commits."
              (list :until (lambda () (package-messages-said "restart Tuatara"))))
        :width 200)
       (false (said-in-session "up to date")))))
+
+(define-test (packages directory-named-with-pattern-characters)
+  ;; a packages directory whose path holds [ ] * ? is loaded: its files are found, compiled and loaded by their
+  ;; native names, and package-file gives one as a native name too
+  (with-test-directory (dir)
+    (let* ((where (tuatara.io:path-join (tuatara.io:native dir) "pk[1]*?"))
+           (directory (tuatara.io:directory-pathname where)))
+      (flet ((put (name text)
+               (let ((file (merge-pathnames name directory)))
+                 (ensure-directories-exist file)
+                 (alexandria:write-string-into-file text file :if-exists :supersede))))
+        (put "starpkg.lisp"
+             (format nil "(defpackage #:starpkg (:use #:cl #:tuatara))~%(in-package #:starpkg)~%~
+                          (defvar *launcher* (package-file \"launch.sh\"))~%~
+                          (load-package-file \"more.lisp\")~%"))
+        (put "more.lisp" (format nil "(in-package #:starpkg)~%(defvar *more* t)~%"))
+        (unwind-protect
+             (progn
+               (is eq nil (tuatara.packages:load-package-for-test "starpkg" directory :tests nil))
+               (is equal (tuatara.io:path-join where "launch.sh") (symbol-value (find-symbol "*LAUNCHER*" :starpkg)))
+               (true (symbol-value (find-symbol "*MORE*" :starpkg))))
+          (when (find-package '#:starpkg) (delete-package '#:starpkg)))))))

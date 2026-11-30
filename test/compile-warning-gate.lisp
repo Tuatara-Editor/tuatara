@@ -4,7 +4,7 @@
 (in-package #:tuatara.tests)
 
 (define-test compile-warning-gate
-  :description "The first compile of the project gives the warnings the test run fails on: a variable used in a file before the file defining it is one.")
+  :description "The first compile of the project gives the warnings the test run fails on: a variable used in a file before the file defining it is one, a method before its generic function's DEFGENERIC another.")
 
 (defun gate-warnings-of (dir first second)
   "Make a system of two files in DIR, FIRST and SECOND (their text) compiled in
@@ -37,3 +37,13 @@ and return the warnings that gave, one string each."
       (true (some (lambda (line) (search "*GATE-LATE*" line)) warnings))))
   (with-test-directory (dir)
     (is equal '() (gate-warnings-of dir "(defvar *gate-late* nil)" "(defun gate-use () (setq *gate-late* 1))"))))
+
+(define-test (compile-warning-gate method-before-its-generic)
+  ;; a method in a file before the one defining its generic function: the DEFGENERIC redefines it
+  (with-test-directory (dir)
+    (let ((warnings (gate-warnings-of dir "(defmethod gate-kind ((n integer)) n)"
+                                      "(defgeneric gate-kind (n) (:method (n) n))")))
+      (true (some (lambda (line) (search "GATE-KIND" line)) warnings) "~s" warnings)))
+  (with-test-directory (dir)
+    (is equal '() (gate-warnings-of dir "(defgeneric gate-kind (n) (:method (n) n))"
+                                    "(defmethod gate-kind ((n integer)) n)"))))

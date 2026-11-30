@@ -1,4 +1,4 @@
-;;;; frontends/tui/ssh.lisp --- tuatara --client=HOST: a daemon on another machine, its socket brought here by ssh.
+;;;; src/program/ssh.lisp --- tuatara --client=HOST: a daemon on another machine, its socket brought here by ssh.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; A client of a daemon on another machine runs the system's ssh, never one
@@ -9,12 +9,14 @@
 ;;;; connects there as to a daemon here, saying it is far (REQUEST-FAR), and
 ;;;; closes the connection as it ends. Nothing is given to a shell here, the
 ;;;; host always comes after --, and the options of the command line win over
-;;;; the person's ssh configuration: no agent, no X11, no forwards of its own,
-;;;; host keys known already. What the other machine says is never written
-;;;; raw on this terminal, and nothing typed here reaches it before the
-;;;; client shows the daemon.
+;;;; the person's ssh configuration: no agent, no X11, no forwards of its own.
+;;;; A host key ssh has not seen is asked about, its fingerprint shown, on the
+;;;; terminal or by ssh-askpass, and the answer kept as ssh keeps it; with
+;;;; nobody to answer, the machine is refused. What the other machine says is
+;;;; never written raw on this terminal, and nothing typed here reaches it
+;;;; before the client shows the daemon.
 
-(in-package #:tuatara.terminal)
+(in-package #:tuatara.program)
 
 (defparameter *ssh-answer-seconds* 120
   "How long the other machine has, from the start of ssh's connection, to
@@ -470,6 +472,9 @@ said on the error output, when one is no file, larger than
              (format *error-output* "tuatara: ~a~%" (shown (apply #'format nil control arguments)))
              (return-from send-dropped-files nil)))
       (unless directory (fail "~a is not trusted with files dropped" host))
+      ;; it goes into a command line there as it is: plain, as the trust was checked when read
+      (unless (tuatara.defaults:plain-path-p directory :relative t)
+        (fail "~a cannot name the directory of files dropped on ~a" directory host))
       (loop for path in paths
             collect (let ((fd (handler-case (tuatara.io:open-for-reading path t :accept '(:regular) :wanted "a file")
                                 (tuatara.io:file-system-error (condition) (fail "~a" condition)))))
@@ -511,7 +516,8 @@ octets, at most *MOST-DROPPED-OCTETS*, at PATH here, a plain path
 is made for you alone when it is not there, and must then be a directory of
 yours, no link, that no one else may write in (DIRECTORY-REFUSAL); the file is made for you
 alone under a name nothing has yet (NAME-2 and on when NAME is taken), and
-never run. Fewer octets than SIZE, or more, and the file is deleted. The
+never run. Fewer octets than SIZE, or more, or a failure to write them all
+\(the disk full), and the file is deleted. The
 exit code: 0, its path said on the standard output after dropped; 1, why
 said on the error output."
   (flet ((fail (control &rest arguments)
@@ -540,23 +546,31 @@ said on the error output."
               (when why (fail "~a" why)))
             (multiple-value-bind (fd there)
                 (tuatara.io:create-free-file directory (lambda (n) (tuatara.io:numbered-name name n :dash)))
-              (let ((written 0) (buffer (tuatara.text:make-octets 65536)))
-                (with-open-stream (out (sb-sys:make-fd-stream fd :output t :element-type '(unsigned-byte 8)
-                                                                 :auto-close t))
-                  (loop for got = (read-sequence buffer input :end (min (length buffer) (- (1+ size) written)))
-                        while (plusp got)
-                        do (incf written got)
-                           (when (<= written size) (write-sequence buffer out :end got))
-                        until (> written size)))
-                (unless (= written size)
-                  (tuatara.io:remove-file there)
+              (let ((written 0) (buffer (tuatara.text:make-octets 65536)) (whole nil))
+                ;; a file not written whole, however it came to stop (the input short, the disk full), is not kept
+                (unwind-protect
+                     (progn
+                       (with-open-stream (out (sb-sys:make-fd-stream fd :output t :element-type '(unsigned-byte 8)
+                                                                        :auto-close t))
+                         (loop for got = (read-sequence buffer input :end (min (length buffer) (- (1+ size) written)))
+                               while (plusp got)
+                               do (incf written got)
+                                  (when (<= written size) (write-sequence buffer out :end got))
+                               until (> written size)))
+                       (setf whole (= written size)))
+                  (unless whole
+                    (tuatara.runtime:ignoring-errors-reported ("deleting ~a" there)
+                      (tuatara.io:remove-file there))))
+                (unless whole
                   (fail "a file dropped came with ~:[~:d octets of the ~:d said~;more than the ~*~:d octets said~]: ~
                          it is not kept" (> written size) written size))
                 (format t "dropped ~a~%" there)
                 (finish-output)
                 0)))
         ((or tuatara.runtime:refusal tuatara.io:file-system-error) (condition)
-          (fail "~a" condition))))))
+          (fail "~a" condition))
+        (stream-error (condition)
+          (fail "a file dropped could not be written whole, and is not kept: ~a" condition))))))
 
 ;;; Opening and closing
 
@@ -690,15 +704,21 @@ said, as two values."
 
 (defun unreached-words (host said)
   "What a client says when ssh could not reach HOST, having said SAID: that
-it says why below, and, when SAID is about the machine's host key, that a
-machine whose key ssh does not know yet is refused and how to check it."
-  (format nil "ssh could not reach ~a (it says why below~:[~;; a machine whose key ssh does not know yet is ~
-               refused: connect once with ssh ~a and check its key~])"
+it says why below, and, when SAID is about the machine's host key, that ssh
+did not accept the key and how to check it."
+  (format nil "ssh could not reach ~a (it says why below~:[~;; ssh did not accept its host key: connect once ~
+               with ssh ~a, and answer yes only to a fingerprint you have checked~])"
           host (search "host key" said :test #'char-equal) host))
 
 (defun link-tuatara (link)
-  "The tuatara to run on LINK's machine: the one its trust names, else the one on the PATH there."
-  (or (getf (ssh-link-permissions link) :program) "tuatara"))
+  "The tuatara to run on LINK's machine: the one its trust names, else the one
+on the PATH there. It goes into a command line there as it is, so a program
+named that is no plain path (PLAIN-PATH-P), which the trust refuses when it
+is read, is refused here as well."
+  (let ((program (getf (ssh-link-permissions link) :program)))
+    (cond ((null program) "tuatara")
+          ((tuatara.defaults:plain-path-p program :relative t) program)
+          (t (tuatara.runtime:refuse "~a cannot name the tuatara to run on ~a" program (ssh-link-host link))))))
 
 (defun far-version-words (link)
   "What the tuatara found on LINK's machine and its version are, asked over

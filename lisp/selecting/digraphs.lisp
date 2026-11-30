@@ -35,9 +35,7 @@ a key that goes on with none. \\`C-g' gives up."
     (loop
      (let* ((whole (and (plusp (length keys)) (digraph-char keys)))
             (key (read-key (if whole
-                               (format nil (substitute-command-keys "Digraph: ~a (~a), \\`RET' or more: "
-                                                                    :marks t :for-format t)
-                                       keys whole)
+                               (format-with-keys nil "Digraph: ~a (~a), \\`RET' or more: " keys whole)
                                (format nil "Digraph: ~a" keys))))
             (base (tuatara.frontend:key-base key))
             (plain (and (characterp base) (not (tuatara.frontend:key-ctrl key)) (not (tuatara.frontend:key-meta key)))))
@@ -101,23 +99,21 @@ the code point and name of each, and how to type them."
 These are the codes of RFC 1345, a standard list, each typed with an~%~
 ampersand in front of it while digraphs are on.~%~%")
        (format out "  Common digraphs~%~a~%" rule)
-       (format out (substitute-command-keys
-                    "  The characters English text uses most that a keyboard lacks, quotation~%~
+       (format-with-keys out
+                         "  The characters English text uses most that a keyboard lacks, quotation~%~
   marks in pairs, and the guillemets, which \\<normal>\\[select-inside-pair], \\[select-pair] and ~
-a wrap know as a pair.~%~%"
-                    :marks t :for-format t))
+a wrap know as a pair.~%~%")
        (format out "  ~12a~22a~a~%" "DIGRAPH" "TYPE" "RESULT")
        (loop for (keys . result) in *common-digraphs*
              do (format out "  ~12a~22a~a~%" keys (digraph-rule keys) result))
        (format out "~%  How to type one~%~a~%" rule)
-       (format out (substitute-command-keys
-                    "  1. Press \\[digraph-input-mode] (or \\[set-input-method] and rfc1345): digraphs are on~%~
+       (format-with-keys out
+                         "  1. Press \\[digraph-input-mode] (or \\[set-input-method] and rfc1345): digraphs are on~%~
      where you type text, from the next INSERT state in NORMAL state.~%~
   2. Type an ampersand and the digraph: &e' gives é, &e shown underlined until the '.~%~
   \\[toggle-input-method] turns them off and on again, \\[deactivate-input-method] off.~%~%~
   For just one character, \\[insert-digraph] asks for the keys and types it, in either state;~%~
-  with a selection, it wraps it. Or copy the character from the table below.~%~%"
-                    :marks t :for-format t))
+  with a selection, it wraps it. Or copy the character from the table below.~%~%")
        (let ((groups (make-hash-table :test 'equal)))
          (loop for (keys . code) in *digraph-table*
                do (push (cons keys (code-char code)) (gethash (char-script-group (code-char code)) groups)))
@@ -134,7 +130,5 @@ a wrap know as a pair.~%~%"
                                   (spaces (max 1 (- 8 (tuatara.display:char-columns (char shown 0)))))
                                   (code-point-label char)
                                   (unicode-name char))))))))
-       (format out
-               (substitute-command-keys "~%~a~%\\<help-mode>\\[quit-window]: quit  |  \\[regex-search-forward]: search"
-                                        :marks t :for-format t)
-               double)))))
+       (format-with-keys out "~%~a~%\\<help-mode>\\[quit-window]: quit  |  \\[regex-search-forward]: search"
+                         double)))))

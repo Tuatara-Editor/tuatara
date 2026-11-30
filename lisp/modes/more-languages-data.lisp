@@ -1,11 +1,10 @@
-;;;; lisp/modes/more-languages-data.lisp --- The data, configuration and system files Helix knows, in major modes named
-;;;; as Emacs's.
+;;;; lisp/modes/more-languages-data.lisp --- Modes for the data, configuration and system files Helix knows.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; Each language is parsed with the grammar and coloured, indented and
 ;;;; selected by the rules Helix uses for it (syntax/), in a major mode named as
-;;;; the one Emacs or its best-known package edits it with. A file type another
-;;;; mode already claims stays that mode's.
+;;;; the one Emacs or its best-known package edits it with. A file type or a
+;;;; #! program another mode already claims stays that mode's.
 ;;;;
 ;;;; Written by tools/languages/generate.py: change that, not this file.
 

@@ -88,7 +88,7 @@ Tuatara's commands."
   (let ((rows (list* (list :keywords "LOAD-PACKAGE"
                            (sort (mapcar #'symbol-name tuatara.packages::*load-package-keywords*) #'string<))
                      (list :flag "+LINE")
-                     (mapcar (lambda (option) (list :flag option)) tuatara.terminal:*options*))))
+                     (mapcar (lambda (option) (list :flag option)) tuatara.program:*options*))))
     (do-external-symbols (symbol :tuatara) (push (api-row symbol) rows))
     (dolist (symbol tuatara.defaults::*api-from-libraries*) (push (api-row symbol (library-name symbol)) rows))
     (do-external-symbols (symbol :tuatara-user)

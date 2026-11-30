@@ -201,13 +201,13 @@ alone, one at a time.")
 
 (defun draw-formulas (job preamble texts height)
   "TEXTS, formulas, drawn for JOB after PREAMBLE by the first LaTeX program
-found, shut in, each as a picture as large as text in rows HEIGHT pixels tall
-is (*FORMULA-ROW-POINTS*), black on white, in order, NIL for one that could
-not be: those that fail together are tried each alone. After
-*FORMULA-PREAMBLE* instead when nothing can be drawn after PREAMBLE (a file's
-own, naming files the sandbox does not show; FORMULA-PREAMBLE-WORKS-P). All
-NIL where there is no LaTeX program, no sandbox, or no program drawing PDF
-pages."
+found, shut in, each as a picture as large as text in rows HEIGHT pixels tall is
+\(*FORMULA-ROW-POINTS*), black on white, in order, NIL for one that could not
+be: those that fail together are tried again in halves, until the ones that fail
+alone are found. After *FORMULA-PREAMBLE* instead when nothing can be drawn
+after PREAMBLE (a file's own, naming files the sandbox does not show;
+FORMULA-PREAMBLE-WORKS-P). All NIL where there is no LaTeX program, no sandbox,
+or no program drawing PDF pages."
   (let ((engine (first (latex-engines-found))))
     (when (and engine (eq (tuatara.io:sandbox-status) :ready) (find-pdf-decoder))
       (let ((preamble (if (or (string= preamble *formula-preamble*)
@@ -217,7 +217,8 @@ pages."
         (labels ((try (texts)
                    (let ((pictures (formula-pages job (cdr engine) (car engine) preamble texts height)))
                      (cond (pictures pictures)
-                           ((rest texts) (mapcan (lambda (text) (try (list text))) texts))
+                           ((rest texts) (let ((half (ceiling (length texts) 2)))
+                                           (append (try (subseq texts 0 half)) (try (nthcdr half texts)))))
                            (t (list nil))))))
           (try texts))))))
 
@@ -245,7 +246,7 @@ sessions drawing at once never share one."
                     (boxes (and octets (pdf-page-boxes octets)))
                     (scale (/ height *formula-row-points*)))
                (when (and boxes (= (length boxes) (length texts)))
-                 ;; the PDF copied into memory once, read from its start for each page
+                 ;; the PDF copied into memory once, for all its pages
                  (tuatara.io:call-with-memory-file
                   "tuatara-formulas" octets
                   (lambda (fd)
@@ -253,9 +254,8 @@ sessions drawing at once never share one."
                           for page from 1
                           for across = (max 1 (ceiling (* (- right left) scale)))
                           collect (and (<= (* across (max 1 (ceiling (* (- top bottom) scale)))) *formula-largest*)
-                                       (progn (sb-posix:lseek fd 0 sb-posix:seek-set)
-                                              (decode-pdf-page fd page across -1
-                                                               :cancel (tuatara.runtime:job-cancel job)))))))))))
+                                       (decode-pdf-page fd page across -1
+                                                        :cancel (tuatara.runtime:job-cancel job))))))))))
       (handler-case (tuatara.io:delete-tree (string-right-trim "/" directory))
         (tuatara.io:file-system-error () nil)))))
 
@@ -263,8 +263,10 @@ sessions drawing at once never share one."
   "IMAGE, a formula drawn black on white, as its ink in COLOUR (#RRGGBB) on
 nothing, the paper let through, cut to the ink with a pixel round it; one
 INLINE, inside a line, shorter than HEIGHT pixels, as tall as that, the ink
-in the middle."
-  (multiple-value-bind (red green blue) (tuatara.display:parse-hex-colour colour)
+in the middle. With COLOUR NIL (a theme giving the text no colour of its
+own), black ink on its white paper, the paper kept, so that it reads on any
+ground."
+  (multiple-value-bind (red green blue) (and colour (tuatara.display:parse-hex-colour colour))
     (let* ((width (tuatara.frontend:image-width image))
            (rows (tuatara.frontend:image-height image))
            (channels (tuatara.frontend:image-channels image))
@@ -286,10 +288,15 @@ in the middle."
                (down (1+ (- bottom top)))
                (tall (if (and inline (< down height)) height down))
                (above (floor (- tall down) 2))
-               (out (make-array (* 4 across tall) :element-type '(unsigned-byte 8) :initial-element 0)))
+               (out (make-array (* 4 across tall) :element-type '(unsigned-byte 8)
+                                                   :initial-element (if red 0 255))))
           (loop for y from 0 below down
                 do (loop for x from 0 below across
                          for to = (* 4 (+ x (* (+ y above) across)))
-                         do (setf (aref out to) red (aref out (+ to 1)) green (aref out (+ to 2)) blue
-                                  (aref out (+ to 3)) (ink (+ x left) (+ y top)))))
+                         for ink = (ink (+ x left) (+ y top))
+                         do (if red
+                                (setf (aref out to) red (aref out (+ to 1)) green (aref out (+ to 2)) blue
+                                      (aref out (+ to 3)) ink)
+                                (setf (aref out to) (- 255 ink) (aref out (+ to 1)) (- 255 ink)
+                                      (aref out (+ to 2)) (- 255 ink) (aref out (+ to 3)) 255))))
           (tuatara.frontend:make-image across tall 4 out))))))

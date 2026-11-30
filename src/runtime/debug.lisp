@@ -50,7 +50,7 @@ evaluated but the look at *DEBUG-ON*."
 leading \"tuatara \", cut to the 12 columns it has), the topic and the text."
   (destructuring-bind (time thread topic text) report
     (format nil "~10,3f  ~12a ~10a ~a"
-            (/ (- time *debug-start*) internal-time-units-per-second)
+            (float (/ (- time *debug-start*) internal-time-units-per-second) 1d0)
             (let* ((name (or thread ""))
                    (name (if (and (> (length name) 8) (string= "tuatara " name :end2 8)) (subseq name 8) name)))
               (subseq name 0 (min 12 (length name))))
@@ -177,18 +177,13 @@ was given."
     (ignore-errors
      (let ((*print-length* 8) (*print-level* 3) (*print-circle* t) (*print-pretty* nil) (*print-readably* nil)
            (*package* package))
-       (sb-debug:map-backtrace
-        (lambda (frame)
-          (push (handler-case
-                    (let ((text (if *secret-at-hand*
-                                    (prin1-to-string (list (sb-debug::frame-call frame)))
-                                    (with-output-to-string (s)
-                                      (sb-debug::print-frame-call frame s :argument-limit 8)))))
-                      ;; a call's line of the log: its first 300 characters
-                      (substitute #\Space #\Newline (subseq text 0 (min (length text) 300))))
-                  (error () "#<a call that cannot be printed>"))
-                lines))
-        :count (+ count 12))))
+       (dolist (call (sb-debug:list-backtrace :count (+ count 12) :argument-limit 8))
+         (push (handler-case
+                   (let ((text (prin1-to-string (if (and *secret-at-hand* (consp call)) (list (first call)) call))))
+                     ;; a call's line of the log: its first 300 characters
+                     (substitute #\Space #\Newline (subseq text 0 (min (length text) 300))))
+                 (error () "#<a call that cannot be printed>"))
+               lines))))
     (let* ((lines (nreverse lines))
            (signalled (position-if (lambda (line)
                                      (or (eql 0 (search "(SB-KERNEL::%SIGNAL " line)) (eql 0 (search "(SIGNAL " line))
@@ -236,6 +231,8 @@ however it came about. At rest it sleeps until the editor starts work
 the editor works, it looks once a second. Returns a function of no arguments
 that ends the watch at once, as a session ending does."
   (let* ((wake (sb-thread:make-semaphore :name "tuatara editor busy"))
+         ;; the second's wait while the editor works ends only when the watch does, never at a key
+         (ending (sb-thread:make-semaphore :name "tuatara hang watch ends"))
          (ended nil)
          (watch
            (make-guarded-thread
@@ -244,7 +241,7 @@ that ends the watch at once, as a session ending does."
                 (loop (unless *editor-busy-since*
                         (sb-thread:wait-on-semaphore wake :timeout 60))
                       (unless ended
-                        (sb-thread:wait-on-semaphore wake :timeout 1))
+                        (sb-thread:wait-on-semaphore ending :timeout 1))
                       (when (or ended (not (sb-thread:thread-alive-p thread)) (not (funcall while)))
                         (return))
                       (let ((since *editor-busy-since*))
@@ -270,6 +267,7 @@ that ends the watch at once, as a session ending does."
       (setf ended t
             *hang-watch-wakes* (remove wake *hang-watch-wakes*))
       (sb-thread:signal-semaphore wake)
+      (sb-thread:signal-semaphore ending)
       (sb-thread:join-thread watch :default nil :timeout 5))))
 
 (defparameter *error-reports-per-second* 4
@@ -306,12 +304,21 @@ whose second is not NOW, their counts then cleared; called with
 
 (defun say-left-out ()
   "Report how many failures were left out at each place whose second has
-passed (LEFT-OUT-LINES)."
+passed (LEFT-OUT-LINES). Those of the second it runs in are said once that
+second has passed: the timer is set again for then."
   (ignore-errors
-   (let ((lines (sb-thread:with-mutex (*error-report-lock*)
-                  (left-out-lines (floor (get-internal-real-time) internal-time-units-per-second)))))
+   (let* ((ticks (get-internal-real-time))
+          (pending nil)
+          (lines (sb-thread:with-mutex (*error-report-lock*)
+                   (prog1 (left-out-lines (floor ticks internal-time-units-per-second))
+                     (setf pending (loop for place being the hash-values of *error-report-places*
+                                         thereis (plusp (third place))))))))
      (when lines
-       (queue-debug-report :error (format nil "~{~a~^~%    ~}" lines))))))
+       (queue-debug-report :error (format nil "~{~a~^~%    ~}" lines)))
+     (when pending
+       (sb-ext:schedule-timer *left-out-timer*
+                              (+ 0.05 (- 1 (/ (mod ticks internal-time-units-per-second)
+                                              (float internal-time-units-per-second)))))))))
 
 (defun report-error (control arguments condition)
   "Put CONDITION, an error signalled while doing what CONTROL and ARGUMENTS
@@ -376,15 +383,27 @@ clause then handles it."
   `(handler-case (reporting-errors (,control ,@arguments) ,form)
      ,@clauses))
 
+(defmacro %ignoring-reported ((type control &rest arguments) &body body)
+  "IGNORING-ERRORS-REPORTED's work, ending BODY on a condition of TYPE."
+  `(handling-errors-reported (,control ,@arguments)
+       (progn ,@body)
+     (,type (condition) (values nil condition))))
+
 (defmacro ignoring-errors-reported ((control &rest arguments) &body body)
   "Run BODY as IGNORE-ERRORS does, NIL and the condition when an error is
 signalled in it; while debug mode is on, the error is reported first, with the
 calls under way and CONTROL and ARGUMENTS saying what was being done
 \(REPORTING-ERRORS), so that work in the background that gives up quietly
-still leaves a trace."
-  `(handling-errors-reported (,control ,@arguments)
-       (progn ,@body)
-     (error (condition) (values nil condition))))
+still leaves a trace. A job's stop (JOB-STOPPED) is no error: it goes on to
+end the job."
+  `(%ignoring-reported (error ,control ,@arguments) ,@body))
+
+(defmacro ignoring-errors-and-stops ((control &rest arguments) &body body)
+  "Run BODY as IGNORING-ERRORS-REPORTED does, and end it the same way,
+unreported, on a job's stop found in it (JOB-STOPPED): for a step of a
+cleanup, which is still tried while the job is being stopped. The stop stays
+asked for, and the job's next look (JOB-CHECK-STOP) ends it."
+  `(%ignoring-reported ((or error job-stopped) ,control ,@arguments) ,@body))
 
 (defun set-debug (on)
   "Switch debug mode on when ON is true, else off: on, the debug log is opened

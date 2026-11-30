@@ -49,7 +49,8 @@ nothing read yet."
 
 (define-test (state-and-files from-outside-kept-where-no-mark)
   ;; where no mark can be written (on a link, which takes no user attributes), what was made from an untrusted
-  ;; file is remembered as such, between sessions, and it and all it holds stay untrusted
+  ;; file is remembered as such, between sessions, and it and all it holds stay untrusted; a link is kept by
+  ;; its own place, so that the directory of your own it leads to stays as it was
   (with-fresh-state
     (with-test-directory (dir)
       (let ((tuatara-user:*untrusted-directories* '())
@@ -60,8 +61,10 @@ nothing read yet."
         (sb-posix:symlink "made" link)
         (false (tuatara.defaults::untrusted-path-p inside))
         (tuatara.defaults::mark-from-outside link "/elsewhere/downloaded")
-        (true (tuatara.defaults::untrusted-path-p inside))
-        (true (member (namestring (merge-pathnames "made/" dir))
+        (false (tuatara.defaults::untrusted-path-p inside))
+        (true (search "kept as come from outside"
+                      (tuatara.defaults::untrusted-reason (concatenate 'string link "/inside.txt"))))
+        (true (member (concatenate 'string (tuatara.io:real-path (namestring dir)) "/link/")
                       (tuatara.defaults::state-list-entries tuatara.defaults::*from-outside*) :test #'string=))))))
 
 (define-test (state-and-files evidence-never-marked)
@@ -707,12 +710,17 @@ file of text; their native names, as two values."
 (define-test (state-and-files unchanged-lists-looked-at-cheaply)
   ;; a list kept between sessions that nothing changed is looked at again
   ;; (as each edit asks whether its file's project is trusted) with its file
-  ;; looked at only for a change, its name and directory not worked out again
-  (let ((list tuatara.defaults::*trusted*))
+  ;; looked at only for a change, its name and directory not worked out
+  ;; again: counted past the look at its file, whose name is as long as the
+  ;; tests' temporary directory makes it
+  (let* ((list tuatara.defaults::*trusted*)
+         (file (tuatara.defaults::state-list-path list :known t)))
     (tuatara.defaults::state-list-entries list)
-    (let ((octets (nth-value 2 (tuatara.bench::measuring
-                                 (dotimes (i 100) (tuatara.defaults::state-list-entries list))))))
-      (true (< (/ octets 100) 1024) "~,1f octets each time" (/ octets 100)))))
+    (flet ((octets (function)
+             (/ (nth-value 2 (tuatara.bench::measuring (dotimes (i 100) (funcall function)))) 100)))
+      (let ((stamp (octets (lambda () (tuatara.defaults::state-file-stamp file))))
+            (look (octets (lambda () (tuatara.defaults::state-list-entries list)))))
+        (true (< (- look stamp) 256) "~,1f octets each time, ~,1f of them the file's stamp" look stamp)))))
 
 (define-test (state-and-files lists-read-from-memory-look-for-their-drive)
   ;; while the state directory set is kept in memory for want of its drive,
@@ -858,3 +866,106 @@ file of text; their native names, as two values."
       (unwind-protect
            (is equal '(150 nil) (multiple-value-list (tuatara.io:tree-size root)) "a directory that cannot be read")
         (sb-posix:chmod closed #o755)))))
+
+(define-test (state-and-files raw-byte-path-kept-whole)
+  ;; a path whose name is not UTF-8 comes back from a list's file as it was written, not with ? in it
+  (with-test-directory (dir)
+    (let ((path (concatenate 'string "/cases/caf" (string (code-char #xDCE9)) "/"))
+          (file (tuatara.io:native (merge-pathnames "kept" dir)))
+          (list (tuatara.defaults::make-state-list "raw-bytes" 'tuatara.defaults::parse-absolute-path-line
+                                                   'tuatara.defaults::escape-path nil :class :kept)))
+      (tuatara.io:write-private-file file (format nil "~a~%" (tuatara.defaults::escape-path path)))
+      (is equal (list path) (tuatara.defaults::read-state-file list file)))))
+
+(define-test (state-and-files unwritable-change-kept)
+  ;; a change whose file cannot be written stays in the list and waits to be written, never dropped
+  (with-fresh-state
+    (let ((list (another-session tuatara.defaults::*from-outside*)))
+      (sb-int:encapsulate 'tuatara.io:write-private-file 'unwritable
+                          (lambda (function &rest arguments)
+                            (declare (ignore function arguments))
+                            (error "No space left on device")))
+      (unwind-protect
+           (progn (tuatara.defaults::state-list-put list (list "/cases/kept-entry"))
+                  (tuatara.defaults::write-state-list list))
+        (sb-int:unencapsulate 'tuatara.io:write-private-file 'unwritable))
+      (is equal '("/cases/kept-entry") (tuatara.defaults::state-list-entries list))
+      (true (tuatara.defaults::state-list-pending list))
+      (true (tuatara.defaults::write-state-list list))
+      (is equal '("/cases/kept-entry")
+          (tuatara.defaults::read-state-file list (tuatara.defaults::state-list-path list))))))
+
+(define-test (state-and-files known-file-keeps-what-the-writer-put)
+  ;; the writer finishing between the two locked steps of reading a known file: what it wrote is what is given
+  (with-fresh-state
+    (let ((list (another-session tuatara.defaults::*from-outside*)))
+      (tuatara.defaults::state-list-put list (list "/cases/one"))
+      (tuatara.defaults::write-state-list list)
+      (is equal '("/cases/one") (tuatara.defaults::state-list-entries list))
+      (setf (tuatara.defaults::state-list-shown list) nil)
+      (sb-int:encapsulate 'tuatara.defaults::state-list-most 'writer-finishes
+                          (lambda (function list)
+                            (setf (tuatara.defaults::state-list-disk list) '("/cases/two" "/cases/one"))
+                            (funcall function list)))
+      (unwind-protect
+           (is equal '("/cases/two" "/cases/one") (tuatara.defaults::state-list-entries list))
+        (sb-int:unencapsulate 'tuatara.defaults::state-list-most 'writer-finishes)))))
+
+(define-test (state-and-files stamp-taken-under-the-lock)
+  ;; another session writing just after this one's write is seen here, not hidden behind its stamp
+  (with-fresh-state
+    (let* ((list (another-session tuatara.defaults::*from-outside*))
+           (other (another-session tuatara.defaults::*from-outside*))
+           (once nil))
+      (tuatara.defaults::state-list-entries list)
+      (sb-int:encapsulate 'tuatara.defaults::write-state-file 'other-writes-after
+                          (lambda (function &rest arguments)
+                            (multiple-value-prog1 (apply function arguments)
+                              (unless once
+                                (setf once t)
+                                (sleep 0.01)
+                                (tuatara.defaults::state-list-put other (list "/cases/other"))
+                                (tuatara.defaults::write-state-list other)))))
+      (unwind-protect
+           (progn (tuatara.defaults::state-list-put list (list "/cases/mine"))
+                  (tuatara.defaults::write-state-list list))
+        (sb-int:unencapsulate 'tuatara.defaults::write-state-file 'other-writes-after))
+      (true (member "/cases/other" (tuatara.defaults::state-list-entries list) :test #'equal)
+            "~s" (tuatara.defaults::state-list-entries list)))))
+
+(define-test (state-and-files bare-start-changes-go-with-its-directory)
+  ;; what an editor started bare put in the lists goes with its directory as it stops: never tried again later,
+  ;; nor said to be waiting for a directory that is gone
+  (with-fresh-state
+    (multiple-value-bind (directory lock) (tuatara.defaults::make-owned-directory "bare-state/")
+      (let ((was tuatara-user:*state-directory*))
+        (unwind-protect
+             (progn
+               (setf tuatara-user:*state-directory* directory
+                     tuatara.defaults::*bare-state-directory* (cons directory lock))
+               (tuatara.defaults::remember-file "/bare/one.txt")
+               (tuatara.defaults::finish-state-writes)
+               (false (probe-file directory) "its directory is gone with it")
+               (false tuatara.defaults::*bare-state-directory*)
+               (false (find-if (lambda (change) (uiop:string-prefix-p directory (car change)))
+                               (tuatara.defaults::state-list-pending tuatara.defaults::*recent-files*))
+                      "no change to a file in it waits"))
+          (setf tuatara-user:*state-directory* was)
+          (when tuatara.defaults::*bare-state-directory*
+            (setf tuatara.defaults::*bare-state-directory* nil)
+            (sb-posix:close lock)
+            (ignore-errors (tuatara.io:delete-tree directory))))))))
+
+;; a state list kept as a symbolic link (in a repository of settings) is written where the link leads, the
+;; link kept
+(define-test (state-and-files state-list-kept-as-a-link)
+  (with-fresh-state
+    (let* ((sample tuatara.packages::*fetched-packages*)
+           (file (tuatara.defaults::state-list-path sample))
+           (kept (concatenate 'string file ".kept")))
+      (ensure-directories-exist file)
+      (sb-posix:symlink kept file)
+      (tuatara.defaults::state-list-put sample (list (list "kitty" "bbbbbbb" nil t nil nil nil)))
+      (tuatara.defaults::write-state-list sample)
+      (is eq :symlink (tuatara.io:path-kind file :follow nil))
+      (true (search "kitty" (file-text kept))))))

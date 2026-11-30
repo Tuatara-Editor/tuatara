@@ -15,10 +15,7 @@ inside() {
   if [ ! -e /run/.containerenv ] && command -v toolbox >/dev/null; then
     own_environment_p || return 1
   fi
-  # grep -c reads to the end: -q would stop at the first match, and under the
-  # callers' pipefail toolbox's broken pipe would fail the test
-  if [ ! -e /run/.containerenv ] && command -v toolbox >/dev/null &&
-     [ "$(toolbox list --containers 2>/dev/null | grep -c "[[:space:]]${name}[[:space:]]")" != 0 ]; then
+  if [ ! -e /run/.containerenv ] && command -v toolbox >/dev/null && container_exists "$name"; then
     toolbox run --container "$name" "$@"
   else
     local program word
@@ -38,54 +35,74 @@ inside() {
     "$@"
   fi
 }
+# container_exists NAME: true when toolbox has a container called NAME, the
+# name taken as it is written. Ask only once OWN_ENVIRONMENT_P agrees.
+container_exists() {
+  toolbox list --containers 2>/dev/null | awk -v n="$1" 'NR > 1 && $2 == n { found = 1 } END { exit !found }'
+}
 # own_environment_p: true when podman would find this account's own containers:
 # HOME is the account's home, XDG_RUNTIME_DIR is set, and XDG_DATA_HOME,
 # XDG_CONFIG_HOME and CONTAINERS_* are unset or the account's own. Else false,
-# saying what differs: with another HOME or data directory podman moves to a
-# new pause process, and every container started before can no longer be
-# entered until it is restarted. Set a fenced HOME or XDG_* directory inside the
-# container instead (toolbox run --container NAME env HOME=... COMMAND).
+# saying each thing that differs: with another HOME or data directory podman
+# moves to a new pause process, and every container started before can no
+# longer be entered until it is restarted. Set a fenced HOME or XDG_* directory
+# inside the container instead (toolbox run --container NAME env HOME=... COMMAND).
 own_environment_p() {
   local home why=""
   home="$(getent passwd "$(id -un)" | cut -d: -f6)"
-  [ "$(realpath -m "${HOME:-/}")" = "$(realpath -m "$home")" ] || why="HOME is $HOME, not $home"
-  [ -n "${XDG_RUNTIME_DIR:-}" ] || why="XDG_RUNTIME_DIR is not set"
+  if [ "$(realpath -m "${HOME:-/}")" != "$(realpath -m "$home")" ]; then
+    why="${why:+$why; }HOME is ${HOME:-not set}, not $home"
+  fi
+  [ -n "${XDG_RUNTIME_DIR:-}" ] || why="${why:+$why; }XDG_RUNTIME_DIR is not set"
   if [ -n "${XDG_DATA_HOME:-}" ] &&
      [ "$(realpath -m "$XDG_DATA_HOME")" != "$(realpath -m "$home/.local/share")" ]; then
-    why="XDG_DATA_HOME is $XDG_DATA_HOME"
+    why="${why:+$why; }XDG_DATA_HOME is $XDG_DATA_HOME"
   fi
   if [ -n "${XDG_CONFIG_HOME:-}" ] &&
      [ "$(realpath -m "$XDG_CONFIG_HOME")" != "$(realpath -m "$home/.config")" ]; then
-    why="XDG_CONFIG_HOME is $XDG_CONFIG_HOME"
+    why="${why:+$why; }XDG_CONFIG_HOME is $XDG_CONFIG_HOME"
   fi
-  if env | grep -q '^CONTAINERS_'; then why="a CONTAINERS_ variable is set"; fi
+  if [ -n "$(compgen -e CONTAINERS_)" ]; then why="${why:+$why; }a CONTAINERS_ variable is set"; fi
   [ -z "$why" ] && return 0
   echo "Not starting toolbox: $why. Podman would lose its containers for the whole machine." >&2
   echo "Fence inside the container: toolbox run --container NAME env HOME=... COMMAND." >&2
   return 1
 }
 # image_stale ROOT: true when ROOT/build/tuatara is not there, or older than a
-# source it is made from: the Lisp, the grammars' list and patches and syntax.c,
-# and what data/ puts into it (the starter init file, the LaTeX templates)
+# source it is made from: tuatara.asd, the Lisp, C and pins of src/, lisp/ and
+# frontends/, and every file of syntax/ (the grammars' list, patches, rules
+# and syntax.c) and of data/ (what the program puts into itself when it is
+# built: the starter init file, templates, snippets, the stylesheet)
 image_stale() {
   local image="$1/build/tuatara"
   [ ! -x "$image" ] ||
-    [ -n "$(find "$1/tuatara.asd" "$1/src" "$1/lisp" "$1/frontends" "$1/syntax" "$1/data" -newer "$image" \
-              \( -name '*.lisp' -o -name '*.asd' -o -name '*.scm' -o -name '*.c' -o -name '*.tsv' -o -name '*.patch' -o -name '*.tex' -o -name '*.txt' \) -print -quit)" ]
+    [ -n "$(find "$1/tuatara.asd" "$1/src" "$1/lisp" "$1/frontends" -newer "$image" \
+              \( -name '*.lisp' -o -name '*.asd' -o -name '*.c' -o -name '*.pin' \) -print -quit)" ] ||
+    [ -n "$(find "$1/syntax" "$1/data" -type f -newer "$image" -print -quit)" ]
 }
-# names_this_machine FILE: true, and where (the octet each is found at, with
-# the text around it), when FILE names this machine's home directory ($HOME, or
-# the directory it leads to), the account's name ($USER) or the machine's host
-# name; false when it names none of them. A host name is looked for as a whole
-# word (a host called kiwi-box is not found in "kiwi-boxes"). One of letters
-# alone may be a word of any text (a host called program, in a licence's
-# "a new program"), so it is looked for only where a machine writes a host
-# name: after @ (annt@program) or // (//program/), or before a colon
-# (program:work, as ssh and scp take it). Names under three
-# characters, and localhost, are not looked for.
+# names_this_machine FILE...: true, and where (the octet each is found at,
+# with the text around it), when a FILE names this machine's home directory
+# ($HOME, or the directory it leads to), the account's name ($USER) or the
+# machine's host name, or cannot be read; false when none of them names any.
+# Each name is looked for in all the FILEs at once (however many there are). A host name is looked for
+# as a whole word (a host called kiwi-box is not found in "kiwi-boxes"). One
+# of letters alone may be a word of any text (a host called program, in a
+# licence's "a new program"), so it is looked for only where a machine writes
+# a host name: after @ (annt@program) or // (//program/), or before a colon
+# (program:work, as ssh and scp take it). Names under three characters, and
+# localhost, are not looked for.
 names_this_machine() {
-  local home real user name found=1 match pattern
+  local home real user name found=1 match pattern file count line lines status readable=()
+  [ $# -gt 0 ] || return 1
   home="${HOME%/}"; real="$(realpath -m "$home")"; user="${USER:-$(id -un)}"
+  for file in "$@"; do
+    if [ -r "$file" ]; then
+      readable+=("$file")
+    else
+      echo "$file cannot be read to look for this machine's names" >&2; found=0
+    fi
+  done
+  [ "${#readable[@]}" -gt 0 ] || return "$found"
   for name in "$home" "$real" "$user" "$(hostname 2>/dev/null)" "$(hostname -f 2>/dev/null)"; do
     [ "${#name}" -ge 3 ] && [ "$name" != localhost ] || continue
     match=(-F); pattern="$name"
@@ -95,15 +112,50 @@ names_this_machine() {
         match=(-E); pattern="(@|//)$name([^[:alnum:]_]|\$)|(^|[^[:alnum:]_.-])$name:"
       fi
     fi
-    if [ "$(grep -a -c "${match[@]}" -- "$pattern" "$1")" != 0 ]; then
-      echo "$1 names $name $(grep -a -c "${match[@]}" -- "$pattern" "$1") times, at:" >&2
-      grep -a -o -b "${match[@]}" -- "$pattern" "$1" | head -n 10 | while IFS=: read -r at _; do
-        echo "  $at: $(dd if="$1" bs=1 skip=$((at > 40 ? at - 40 : 0)) count=120 status=none | tr -c '[:print:]' '.')" >&2
+    # FILE:COUNT for each file, from as many greps as the system's limit on a command line needs (no name is
+    # missed for a colon in a file's name: the count is after the last one); a grep that fails, as one that
+    # could not be started would, is a file that cannot be read
+    status=0
+    lines="$(printf '%s\0' "${readable[@]}" |
+             xargs -0 -r sh -c 'grep -a -c -H "$@"; [ $? -le 1 ]' sh "${match[@]}" -- "$pattern")" || status=$?
+    if [ "$status" != 0 ]; then
+      echo "the files could not all be read to look for $name" >&2; found=0
+    fi
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      file="${line%:*}"; count="${line##*:}"
+      [ "$count" != 0 ] || continue
+      echo "$file names $name $count times, at:" >&2
+      grep -a -o -b "${match[@]}" -- "$pattern" "$file" | head -n 10 | while IFS=: read -r at _; do
+        echo "  $at: $(dd if="$file" bs=1 skip=$((at > 40 ? at - 40 : 0)) count=120 status=none |
+                       tr -c '[:print:]' '.')" >&2
       done
       found=0
-    fi
+    done <<<"$lines"
   done
   return $found
+}
+# needed_library ARGUMENT...: the library the host must have for Tuatara to run there when started with the
+# ARGUMENTs: ncurses for the terminal, GTK 4 with --gui (loaded only when the window opens, so that no check of the
+# program's own libraries shows it is missing)
+needed_library() {
+  local argument library=libncursesw.so.6
+  for argument in "$@"; do
+    if [ "$argument" = --gui ]; then library=libgtk-4.so.1; fi
+  done
+  echo "$library"
+}
+# stamp_of FILE...: 16 hexadecimal digits that change with the contents of the FILEs, taken in the order given,
+# and with the SBCL version of the toolbox; nothing, and false, when a FILE cannot be read
+stamp_of() {
+  local stamp
+  stamp="$({ cat -- "$@" && inside sbcl --version; } | sha256sum | cut -c1-16; exit "${PIPESTATUS[0]}")" || return 1
+  echo "$stamp"
+}
+# tuatara_version ROOT: the version tuatara.asd of the tree ROOT gives, as
+# its :version line has it
+tuatara_version() {
+  sed -n 's/^ *:version "\(.*\)"$/\1/p' "$1/tuatara.asd" | head -n 1
 }
 # in_tree [NAME=VALUE...] SYSTEMS FORM...  run inside, in the current
 # directory's tree and no other one Quicklisp or ASDF knows of, an SBCL with
@@ -112,16 +164,17 @@ names_this_machine() {
 # that runs the editor calls (tuatara.fence:fence-person-data nil) first, and
 # the tests fence themselves as they load. Ends with exit 1 and no form run
 # when the tuatara system loaded is not of this tree. The NAME=VALUE words are
-# put in the environment of the Lisp.
+# put in the environment of the Lisp: a path reaches a FORM that way, read by
+# tuatara.this-tree:environment-directory, never written into its text.
 in_tree() {
   local environment=() args=() form
   while [[ "${1:-}" == [A-Z_]*=* ]]; do environment+=("$1"); shift; done
-  local systems="$1" tree="$PWD/"
+  local systems="$1"
   shift
   for form in "$@"; do args+=(--eval "$form"); done
   inside env ${environment[@]+"${environment[@]}"} sbcl --dynamic-space-size 4GB --non-interactive \
     --load tools/this-tree.lisp \
-    --eval "(tuatara.this-tree:load-this-tree $systems :tree #p\"$tree\")" \
+    --eval "(tuatara.this-tree:load-this-tree $systems)" \
     --load tools/fence.lisp \
     ${args[@]+"${args[@]}"}
 }

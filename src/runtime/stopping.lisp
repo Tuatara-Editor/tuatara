@@ -17,6 +17,10 @@
 
 (in-package #:tuatara.runtime)
 
+(define-condition job-stopped (serious-condition) ()
+  (:documentation "Signalled in a job's work where it finds it was asked to stop (JOB-CHECK-STOP):
+the job ends :STOPPED."))
+
 (defvar *stop-cells* '()
   "On a thread, the cancels of the work it does (STOPPABLE-WORK), the
 innermost first.")
@@ -160,19 +164,23 @@ and return what it returns."
     (within *around-long-work*)))
 
 (defun call-stoppable-work (cancel slow function)
-  "Call FUNCTION as STOPPABLE-WORK does."
-  (let ((watched (enter-stoppable-work cancel slow)))
-    (unwind-protect
-         (let ((values nil) (done nil))
-           (let ((reason (catch cancel
-                           ;; its calls its own, even inside a stoppable call of other work
-                           (let ((*stop-cells* (cons cancel *stop-cells*))
-                                 (*watched-work* (or watched *watched-work*))
-                                 (*stoppable-call* nil)
-                                 (*stoppable-calls* (or *stoppable-calls* (list 0))))
-                             (setf values (multiple-value-list (funcall function)) done t)))))
-             (if done (values-list values) (values nil reason))))
-      (leave-stoppable-work cancel))))
+  "Call FUNCTION as STOPPABLE-WORK does. Begun inside a stoppable call of other
+work that is stopped meanwhile, this work's entry and leaving are never cut
+short: interrupts wait until they are done, only FUNCTION taking them."
+  (sb-sys:without-interrupts
+    (let ((watched (enter-stoppable-work cancel slow)))
+      (unwind-protect
+           (sb-sys:with-local-interrupts
+             (let ((values nil) (done nil))
+               (let ((reason (catch cancel
+                               ;; its calls its own, even inside a stoppable call of other work
+                               (let ((*stop-cells* (cons cancel *stop-cells*))
+                                     (*watched-work* (or watched *watched-work*))
+                                     (*stoppable-call* nil)
+                                     (*stoppable-calls* (or *stoppable-calls* (list 0))))
+                                 (setf values (multiple-value-list (funcall function)) done t)))))
+                 (if done (values-list values) (values nil reason)))))
+        (leave-stoppable-work cancel)))))
 
 (defmacro stoppable-work ((cancel &key slow) &body body)
   "Run BODY as the work CANCEL, a cons, stops: once STOP-WORK turns CANCEL's
@@ -252,38 +260,44 @@ internal real time, kept for the next look in **CALLS-SEEN**."
 milliseconds while a stoppable call runs, it stops as slow the innermost work
 given seconds whose stoppable call on some thread has been seen to run longer.
 It interrupts again a thread still in a stoppable call of work asked to stop.
-It waits while no thread is in a stoppable call, until one of work given
-seconds begins (CALL-STOPPABLE) or work is asked to stop."
-  (loop
-    ;; what it was told before, it looks at now; told of every call begun from here on, the wake-up
-    ;; left standing, so that a call begun and ended before the look cannot have eaten the next one's
-    (loop while (sb-thread:try-semaphore **stop-watch-wake**))
-    (setf **stop-watch-waiting** t)
-    (sb-thread:barrier (:memory))
-    (let ((slow '()) (stopped '()) (calling nil) (looked '()) (now (get-internal-real-time)))
-      (sb-thread:with-mutex (**stop-lock**)
-        (maphash (lambda (cancel entry)
-                   (cond ((car cancel)
-                          (when (some #'thread-in-stoppable-call (stop-entry-threads entry))
-                            (setf calling t)
-                            (push cancel stopped)))
-                         ((stop-entry-slow entry)
-                          (dolist (thread (stop-entry-threads entry))
-                            (let ((call (thread-in-stoppable-call thread)))
-                              (when call
-                                (setf calling t)
-                                (push thread looked)
-                                (when (and (> (stoppable-call-seconds thread call now) (stop-entry-slow entry))
-                                           (eq (innermost-slow-cancel thread) cancel))
-                                  (pushnew cancel slow))))))))
-                 **stop-entries**))
-      ;; a thread no longer in a call is forgotten
-      (maphash (lambda (thread seen)
-                 (declare (ignore seen))
-                 (unless (member thread looked) (remhash thread **calls-seen**)))
-               **calls-seen**)
-      (dolist (cancel slow) (stop-work cancel :slow))
-      (dolist (cancel stopped) (interrupt-stoppable cancel))
-      (cond (calling (setf **stop-watch-waiting** nil)
-                     (sleep 0.005))
-            (t (sb-thread:wait-on-semaphore **stop-watch-wake**))))))
+Once two looks a few milliseconds apart find no thread in a stoppable call,
+it waits until one of work given seconds begins (CALL-STOPPABLE) or work is
+asked to stop: work making many short calls tells it once, not for each call."
+  (let ((quiet 0))
+    (loop
+      ;; what it was told before, it looks at now; told of every call begun from here on, the wake-up
+      ;; left standing, so that a call begun and ended before the look cannot have eaten the next one's
+      (loop while (sb-thread:try-semaphore **stop-watch-wake**))
+      (setf **stop-watch-waiting** t)
+      (sb-thread:barrier (:memory))
+      (let ((slow '()) (stopped '()) (calling nil) (looked '()) (now (get-internal-real-time)))
+        (sb-thread:with-mutex (**stop-lock**)
+          (maphash (lambda (cancel entry)
+                     (cond ((car cancel)
+                            (when (some #'thread-in-stoppable-call (stop-entry-threads entry))
+                              (setf calling t)
+                              (push cancel stopped)))
+                           ((stop-entry-slow entry)
+                            (dolist (thread (stop-entry-threads entry))
+                              (let ((call (thread-in-stoppable-call thread)))
+                                (when call
+                                  (setf calling t)
+                                  (push thread looked)
+                                  (when (and (> (stoppable-call-seconds thread call now) (stop-entry-slow entry))
+                                             (eq (innermost-slow-cancel thread) cancel))
+                                    (pushnew cancel slow))))))))
+                   **stop-entries**))
+        ;; a thread no longer in a call is forgotten
+        (maphash (lambda (thread seen)
+                   (declare (ignore seen))
+                   (unless (member thread looked) (remhash thread **calls-seen**)))
+                 **calls-seen**)
+        (dolist (cancel slow) (stop-work cancel :slow))
+        (dolist (cancel stopped) (interrupt-stoppable cancel))
+        (cond ((or calling (< (incf quiet) 2))
+               (when calling (setf quiet 0))
+               ;; no call tells it of itself while it looks again
+               (setf **stop-watch-waiting** nil)
+               (sleep 0.005))
+              (t (setf quiet 0)
+                 (sb-thread:wait-on-semaphore **stop-watch-wake**)))))))

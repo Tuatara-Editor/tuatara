@@ -9,7 +9,8 @@
 
 (in-package #:tuatara.command)
 
-(define-record (candidate (:constructor make-candidate (string &key ((:annotation note)) value group columns ((:suffix tail)) rank))
+(define-record (candidate (:constructor make-candidate (string &key ((:annotation note)) value group columns
+                                                                ((:suffix tail)) rank))
                          (:copier nil))
   "One completion candidate. STRING is what is matched, and what is shown
 unless COLUMNS says otherwise. SUFFIX is fields shown right after STRING, such
@@ -72,10 +73,6 @@ still to be made, are made for the copy when its row is drawn."
 (defun candidate-result (candidate)
   "What choosing CANDIDATE returns: its value, or its string."
   (or (candidate-value candidate) (candidate-string candidate)))
-
-(defun smart-case-p (component)
-  "True when COMPONENT has an upper-case letter, so matching is case-sensitive."
-  (some #'upper-case-p component))
 
 (defun word-separator-p (c)
   "True when C separates the words of a name: - _ / . * or a space."
@@ -153,7 +150,7 @@ each way of matching, and nothing is made but the positions."
       (simple-base-string (walking simple-base-string))
       (t (walking string)))))
 
-(defun component-match (component string &optional (case-sensitive (smart-case-p component)))
+(defun component-match (component string &optional (case-sensitive (not (tuatara.syntax:case-fold-p component))))
   "How COMPONENT matches STRING: :prefix, :substring, :initialism, :flex, or
 NIL, and as a second value where it was found for the first two
 \(COMPONENT-WALK). Case-insensitive unless CASE-SENSITIVE, true when COMPONENT
@@ -190,7 +187,7 @@ it matches, lower closer: 0 found at the start of a word, 1 found inside one,
 FOLDED the component in lower case unless it is matched case-sensitively
 \(FOLD-COMPONENT)."
   (mapcar (lambda (component)
-            (let ((case-sensitive (smart-case-p component)))
+            (let ((case-sensitive (not (tuatara.syntax:case-fold-p component))))
               (cons (fold-component component case-sensitive) case-sensitive)))
           (tuatara.text:split-words input)))
 
@@ -387,11 +384,12 @@ CANDIDATES itself when none has a group."
   "The columns CHAR takes in the panel under the prompt: two for a wide
 character, four for an octet that is not UTF-8 (written \\xNN), none for a
 combining mark or for the marks round a key written into a text (KEY-MARK-P),
-one for any other (a control character shows there as a single sign)."
+one for any other (a control character, a line or paragraph separator, shows
+there as a single sign)."
   (let ((code (char-code char)))
     (cond ((key-mark-p char) 0)
           ((tuatara.text:raw-byte-code-p code) 4)
-          ((or (< code 160) (<= #xD800 code #xDFFF)) 1)
+          ((or (< code 160) (<= #xD800 code #xDFFF) (tuatara.display:line-separator-code-p code)) 1)
           (t (tuatara.display:char-columns char)))))
 
 (defun panel-columns (string &key (start 0) (end (length string)))
@@ -518,7 +516,7 @@ last one left cut at its end. Returns the string and its spans."
   "The positions of the characters of STRING that COMPONENT matches, as
 COMPONENT-MATCH matches it (a substring, the initials of words, or letters in
 order), or NIL when it does not match."
-  (let ((case-sensitive (smart-case-p component)))
+  (let ((case-sensitive (not (tuatara.syntax:case-fold-p component))))
     (and (plusp (length component))
          (nth-value 3 (component-walk (fold-component component case-sensitive) string case-sensitive t)))))
 

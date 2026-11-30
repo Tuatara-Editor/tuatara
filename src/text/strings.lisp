@@ -13,22 +13,51 @@ character of its code, as ASCII and ISO 8859-1 read it."
           do (setf (schar out k) (code-char (aref octets i))))
     out))
 
-(defun utf-16-text (octets &key (start 0) (end (length octets)) big-endian)
+(defun utf-16-order (octets start end big-endian)
+  "Two values for UTF-16 text in OCTETS from START below END: true when it is
+read most significant octet first, and where its characters begin. A
+byte-order mark at START (FE FF or FF FE) decides, and they begin after it;
+without one BIG-ENDIAN decides, and they begin at START."
+  (cond ((and (< (1+ start) end) (= (aref octets start) #xFE) (= (aref octets (1+ start)) #xFF))
+         (values t (+ start 2)))
+        ((and (< (1+ start) end) (= (aref octets start) #xFF) (= (aref octets (1+ start)) #xFE))
+         (values nil (+ start 2)))
+        (t (values big-endian start))))
+
+(defun utf-16-text (octets &key (start 0) (end (length octets)) big-endian whole)
   "OCTETS from START below END as UTF-16 text, least significant octet first
-unless BIG-ENDIAN or a byte-order mark says otherwise; the mark, a null (NUL)
-at its end and what follows left out."
-  (let* ((end (- end (mod (- end start) 2)))
-         (big (cond ((and (< (1+ start) end) (= (aref octets start) #xFE) (= (aref octets (1+ start)) #xFF))
-                     (incf start 2) t)
-                    ((and (< (1+ start) end) (= (aref octets start) #xFF) (= (aref octets (1+ start)) #xFE))
-                     (incf start 2) nil)
-                    (t big-endian)))
-         (text (or (tuatara.runtime:ignoring-errors-reported ("reading ~d octets as UTF-16" (- end start))
-                     (sb-ext:octets-to-string (coerce octets '(simple-array (unsigned-byte 8) (*)))
-                                              :start start :end end
-                                              :external-format (list (if big :utf-16be :utf-16le) :replacement #\?)))
-                   "")))
-    (subseq text 0 (or (position (code-char 0) text) (length text)))))
+unless BIG-ENDIAN or a byte-order mark says otherwise: a surrogate pair as the
+one character it stands for, a lone surrogate as U+FFFD (the replacement
+character), an odd octet at the end left out. The mark, a null (NUL) and what
+follows it are left out, unless WHOLE is true: then a leading U+FEFF and the
+NULs are kept, surrogates are read as above, and only BIG-ENDIAN says the
+order.
+Time and memory grow with the octets read."
+  (let* ((octets (if (typep octets 'octets) octets (coerce octets 'octets)))
+         (end (- end (mod (- end start) 2))))
+    (multiple-value-bind (big start) (if whole (values big-endian start) (utf-16-order octets start end big-endian))
+      (let ((out (make-string (floor (max 0 (- end start)) 2)))
+            (count 0)
+            (at start))
+        (declare (type octets octets) (type fixnum start end count at))
+        (flet ((unit (at)
+                 (declare (type fixnum at))
+                 (if big
+                     (logior (ash (aref octets at) 8) (aref octets (1+ at)))
+                     (logior (aref octets at) (ash (aref octets (1+ at)) 8)))))
+          (loop while (< at end)
+                do (let ((unit (unit at)))
+                     (incf at 2)
+                     (when (and (zerop unit) (not whole)) (return))
+                     (setf (schar out count)
+                           (cond ((not (<= #xD800 unit #xDFFF)) (code-char unit))
+                                 ((and (< unit #xDC00) (< at end) (<= #xDC00 (unit at) #xDFFF))
+                                  (let ((low (unit at)))
+                                    (incf at 2)
+                                    (code-char (+ #x10000 (ash (- unit #xD800) 10) (- low #xDC00)))))
+                                 (t (code-char #xFFFD))))
+                     (incf count))))
+        (if (= count (length out)) out (subseq out 0 count))))))
 
 (defun octets-text (octets start end)
   "OCTETS from START below END as text: UTF-8 when it is, else as Latin-1
@@ -122,9 +151,13 @@ decodes; NIL for UTF-8 or a charset not known."
   "OCTETS from START below END as text in the charset named CHARSET
 \(CHARSET-ENCODING): an octet the charset has no character for as U+FFFD; in
 UTF-8, or a charset not known, as OCTETS-STRING reads them, an octet that is
-not UTF-8 kept as its raw byte."
+not UTF-8 kept as its raw byte. In UTF-16 a byte-order mark at START decides
+the order of the octets and is left out."
   (let ((octets (coerce octets '(simple-array (unsigned-byte 8) (*))))
         (encoding (charset-encoding charset)))
+    (when (member encoding '(:utf-16le :utf-16be))
+      (multiple-value-bind (big from) (utf-16-order octets start end (eq encoding :utf-16be))
+        (setf encoding (if big :utf-16be :utf-16le) start from)))
     (or (and encoding
              (tuatara.runtime:ignoring-errors-reported ("reading text in the charset ~a" charset)
                (sb-ext:octets-to-string octets :start start :end end
@@ -173,6 +206,13 @@ a blank line holds."
   "True when STRING from START below END (its end when NIL) holds nothing but
 spaces and tabs, or nothing at all."
   (not (position-if-not #'space-or-tab-char-p string :start start :end end)))
+
+(defun indentation-end (string &optional (start 0) end)
+  "Where the spaces and tabs STRING begins with from START end: the first
+character from START below END (STRING's end when NIL) that is neither, or
+END when there is none, as for a blank line."
+  (let ((end (or end (length string))))
+    (or (position-if-not #'space-or-tab-char-p string :start start :end end) end)))
 
 (defun split-words (string &optional (separators '(#\Space #\Tab)))
   "The parts of STRING between SEPARATORS (characters, or a string of them),
@@ -279,11 +319,15 @@ column of sizes wants it, in units of 1,024 with one letter for the unit:
                          (let ((whole (ceiling value)))
                            (when (< whole 1024)
                              (return (format nil "~d~c" whole unit))))))))
+      ;; the unit is the largest one whose figure, rounded to tenths, stays below the next unit
       (let ((base (if binary 1024 1000)))
         (loop for (unit . more) on (if binary '("B" "KiB" "MiB" "GiB" "TiB" "PiB") '("B" "kB" "MB" "GB" "TB"))
               for scale = 1 then (* scale base)
-              when (or (< n (* scale base)) (null more))
-                return (if (= scale 1) (format nil "~d B" n) (format nil "~,1f ~a" (/ n scale) unit))))))
+              for tenths = (floor (+ (* 10 n) (floor scale 2)) scale)
+              when (or (< tenths (* 10 base)) (null more))
+                return (if (= scale 1)
+                           (format nil "~d B" n)
+                           (format nil "~d.~d ~a" (floor tenths 10) (mod tenths 10) unit))))))
 
 (defun spaces (count)
   "A new string of COUNT spaces; an empty one when COUNT is not above zero."
@@ -310,13 +354,15 @@ number of fields."
           collect (octets-string octets :start from :end at)
         while (< at end)))
 
-(defun whole-number (text &key (start 0) end (radix 10))
+(defun whole-number (text &key (start 0) end (radix 10) most-digits)
   "TEXT, a string, or its part from START to END, read as a whole number in
 RADIX: digits, a + or - right before them, and spaces, tabs or line breaks
 around, as CL:PARSE-INTEGER reads them (\" -42\" is -42, \"ff\" in radix 16
 is 255). NIL when TEXT is not a string, when START or END are not within it,
 and when the part is anything else: empty, blanks alone, a sign alone, a
-stray character anywhere."
+stray character anywhere. With MOST-DIGITS, also NIL for more digits than
+that, which are then not read, so that a number of a million digits in a
+file costs no more than a short one."
   (when (stringp text)
     (let ((end (or end (length text))))
       (when (and (integerp start) (integerp end) (<= 0 start end (length text)))
@@ -325,7 +371,7 @@ stray character anywhere."
           (when (and (< at end) (member (char text at) '(#\+ #\-))) (incf at))
           (let ((digits at))
             (loop while (and (< at end) (digit-char-p (char text at) radix)) do (incf at))
-            (when (> at digits)
+            (when (and (> at digits) (or (null most-digits) (<= (- at digits) most-digits)))
               (loop while (and (< at end) (blank-char-p (char text at))) do (incf at))
               (when (= at end)
                 (parse-integer text :start start :end end :radix radix)))))))))
@@ -336,7 +382,7 @@ an exact number; NIL when it is anything else or has more than MOST-DIGITS
 digits. Only the digits and the point are read, never anything else."
   (let ((point (position #\. text)))
     (and (plusp (length text))
-         (<= (length text) (1+ most-digits))
+         (<= (- (length text) (if point 1 0)) most-digits)
          (every (lambda (c) (or (digit-char-p c) (char= c #\.))) text)
          (= (count #\. text) (if point 1 0))
          (let ((whole (subseq text 0 (or point (length text))))

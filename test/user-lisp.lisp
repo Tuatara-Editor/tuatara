@@ -142,18 +142,22 @@ killed afterwards."
     (is eq nil (operator "'(a b "))
     (is eq nil (operator "(f) x"))
     (is string= "f" (operator "(f (g) |a (b| "))
-    (flet ((consed (count)
+    ;; a name ends where a symbol does, at a comma too
+    (is string= "foo" (operator "(foo,bar "))
+    ;; numbers, or lists closed before point, each "(f N) " as long as the number and its space
+    (flet ((consed (count control)
              (let ((b (tuatara.buffer:make-buffer "*operator*"
-                                                  :text (format nil
-                                                                "(defparameter *data*~%  (vector ~{~d~^ ~}"
-                                                                (loop for i below count collect i)))))
+                                                  :text (format nil control (loop for i below count collect i)))))
                (unwind-protect
                     (progn (tuatara.defaults::operator-at b (tuatara.buffer:buffer-size b))
                            (loop repeat 3 minimize (nth-value 2 (tuatara.bench::measuring
                                                                   (tuatara.defaults::operator-at b (tuatara.buffer:buffer-size b))))))
                  (tuatara.buffer:kill-buffer b)))))
-      (let ((per-octet (/ (- (consed 9000) (consed 1500)) (* 7500 4.9))))
-        (true (< per-octet 0.05) "~,3f octets consed for each octet before point" per-octet)))))
+      (dolist (control '("(defparameter *data*~%  (vector ~{~d~^ ~}" "(defparameter *data*~%  (list ~{(f ~d)~^ ~}"))
+        (let ((per-octet (/ (- (consed 9000 control) (consed 1500 control))
+                            (- (length (format nil control (loop for i below 9000 collect i)))
+                               (length (format nil control (loop for i below 1500 collect i)))))))
+          (true (< per-octet 0.05) "~,3f octets consed for each octet before point, ~a" per-octet control))))))
 
 (define-test (user-lisp name-characters-alike)
   ;; a name's characters are the same for completion, indentation and reading expressions: all

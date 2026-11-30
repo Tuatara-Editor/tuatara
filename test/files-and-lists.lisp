@@ -335,8 +335,8 @@ which gives the directory, or :FAILED when it is refused."
 
 (define-test (files-and-lists note-link-patterns-refused)
   ;; a pattern from a note that could take for ever is not run
-  (false (tuatara.defaults::formatted-files-scanner "(.*)*X" :untrusted t))
-  (true (tuatara.defaults::formatted-files-scanner "(.*)*X"))
+  (false (tuatara.syntax:compile-pattern-or-why "(.*)*X" :untrusted t))
+  (true (tuatara.syntax:compile-pattern-or-why "(.*)*X"))
   (let ((scanner (tuatara.defaults::denote-files-scanner "(a+)+b" :untrusted t)))
     ;; matched as the text it is
     (true (cl-ppcre:scan scanner "x(a+)+b"))

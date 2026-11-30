@@ -1,5 +1,4 @@
-;;;; lisp/editing/own-files.lisp --- Tuatara's own data files, and directories of yours that add to them or take their
-;;;; place.
+;;;; lisp/editing/own-files.lisp --- Tuatara's own data files, and yours that add to them or replace them.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; Snippets, capture templates and LaTeX templates come with Tuatara, read
@@ -59,8 +58,9 @@ end; the text has line ends alone."
         (values (loop for line in (subseq lines 0 head-end)
                       for match = (nth-value 1 (cl-ppcre:scan-to-strings "^#\\s*([A-Za-z-]+):\\s*(.*?)\\s*$" line))
                       when match collect (cons (string-downcase (aref match 0)) (aref match 1)))
-                ;; a file's last line end is not part of the text
-                (string-right-trim '(#\Newline) (format nil "~{~a~^~%~}" (subseq lines (1+ head-end))))))))
+                ;; a file's last line end is not part of the text, the blank lines before it are
+                (let ((body (subseq lines (1+ head-end))))
+                  (format nil "~{~a~^~%~}" (if (equal (car (last body)) "") (butlast body) body)))))))
 
 (defun own-file-name-p (name)
   "True for NAME, a file's name in a directory of yours, when the file is read:

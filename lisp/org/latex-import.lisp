@@ -172,13 +172,17 @@ they end."
 (defun latex-environment-end (text name start end)
   "Where \\end{NAME} closes the environment NAME whose content begins at START
 in TEXT, as two values: where the \\end begins and where it ends; nested
-ones of the same name counted. NIL when it is not closed before END."
-  (let ((open (format nil "\\begin{~a}" name)) (close (format nil "\\end{~a}" name)) (depth 1) (i start))
+ones of the same name counted. NIL when it is not closed before END.
+Complexity: O(END - START), each \\begin and \\end looked for once."
+  (let ((open (format nil "\\begin{~a}" name)) (close (format nil "\\end{~a}" name)) (depth 1) (i start) (c nil))
     (loop
-     (let* ((c (search close text :start2 i :end2 end))
-            (o (and c (search open text :start2 i :end2 c))))
+     (tuatara.runtime:job-check-stop)
+     ;; the \end found stays the next one while a \begin before it is passed
+     (unless (and c (<= i c))
+       (setf c (search close text :start2 i :end2 end)))
+     (let ((o (and c (search open text :start2 i :end2 c))))
        (cond ((null c) (return nil))
-             ((and o (< o c)) (incf depth) (setf i (+ o (length open))))
+             (o (incf depth) (setf i (+ o (length open))))
              (t (decf depth)
                 (when (zerop depth) (return (values c (+ c (length close)))))
                 (setf i (+ c (length close)))))))))
@@ -321,7 +325,8 @@ when a rule follows it."
                        ((char= c #\}) (decf depth) (incf i))
                        ((and (char= c #\&) (zerop depth)) (cell cell-start i) (setf cell-start (1+ i)) (incf i))
                        (t (incf i)))))
-      (when (plusp (length (string-trim '(#\Space #\Newline #\Tab) (latex-org-string row-start end))))
+      ;; the source looked at, not its reading: reading a \footnote again would list it twice
+      (when (find-if-not #'blank-char-p text :start row-start :end end)
         (cell cell-start end)
         (push (nreverse cells) rows))
       (let ((rows (remove-if (lambda (row) (every (lambda (c) (zerop (length c))) row)) (nreverse rows))))
@@ -696,7 +701,8 @@ then placeholder text ([Enter name], «Name», <Version>)."
          (let* ((m (latex-mandatory args))
                 (env (and m (subseq text (car m) (cdr m))))
                 (from (nth-value 1 (latex-arguments text stop (if (equal env "tabular") 1 2) end)))
-                (close (and env (latex-environment-end text env stop end))))
+                (close nil) (close-end nil))
+           (when env (setf (values close close-end) (latex-environment-end text env stop end)))
            (unless close (return))
            (let ((cells '()) (cell-start from) (depth 0) (j from))
              (flet ((cell (to) (push (cons cell-start to) cells)))
@@ -722,7 +728,7 @@ then placeholder text ([Enter name], «Name», <Version>)."
                                  (vs (if inner (search inner text :start2 (car value) :end2 (cdr value)) (car value)))
                                  (ve (if inner (+ vs (length inner)) (car value))))
                             (setf edits (latex-import-value-edit edits vs ve (string-right-trim ":" words))))))))
-           (setf i (or (nth-value 1 (latex-environment-end text env stop end)) end))))))
+           (setf i close-end)))))
     ;; lines labelled Label: value
     (cl-ppcre:do-scans (ms me rs
                            re #.(concatenate 'string "(?m)^[ \\t]*(?:\\\\textbf\\{)?([A-Za-z][A-Za-z /'-]{0,"

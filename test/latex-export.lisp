@@ -173,13 +173,13 @@ the frontend and the editor."
              (take (steps start)
                (cond ((and (busy) (< (- (get-internal-real-time) start) (* 30 internal-time-units-per-second)))
                       (sleep 0.02)
-                      (tuatara.frontend.fake:fake-queue-action f (lambda () (take steps start))))
+                      (tuatara.frontend.fake:fake-queue-event f (lambda () (take steps start))))
                      (steps
                       (queue-test-keys f (list (first steps)))
                       ;; the work it starts begins before the next look
-                      (tuatara.frontend.fake:fake-queue-action
+                      (tuatara.frontend.fake:fake-queue-event
                        f (lambda () (take (rest steps) (get-internal-real-time))))))))
-      (tuatara.frontend.fake:fake-queue-action f
+      (tuatara.frontend.fake:fake-queue-event f
                                                (lambda ()
                                                  (take (if (listp steps) steps (list steps))
                                                        (get-internal-real-time)))))
@@ -562,6 +562,37 @@ is not offered by M-x either; NIL when it runs there."
       (true (search "Appendices" (alexandria:read-file-into-string (merge-pathnames "notes.tex" dir))))
       (false (probe-file (merge-pathnames "notes.pdf" dir))))))
 
+;; what is said of a PDF made: each part only when there is something to say, none taking another's place
+(define-test (latex-export pdf-written-words)
+  (let ((job (tuatara.export::make-pdf-export nil "/srv/notes.org" :org :file nil nil nil)))
+    (setf (tuatara.export::pdf-export-pdf job) "/srv/notes.pdf"
+          (tuatara.export::pdf-export-engine job) "xelatex"
+          (tuatara.export::pdf-export-started job) (- (get-internal-real-time) (* 3 internal-time-units-per-second)))
+    (let ((words (tuatara.export::pdf-written-words job)))
+      (true (search "/srv/notes.pdf (xelatex) in " words))
+      (true (alexandria:ends-with-subseq "seconds" words)))
+    (setf (tuatara.export::export-job-delivered job) (list "/srv/out/notes.pdf"))
+    (true (alexandria:ends-with-subseq "seconds; copied to /srv/out/notes.pdf"
+                                       (tuatara.export::pdf-written-words job)))
+    (setf (tuatara.export::pdf-export-errors job) (list (list "biber")))
+    (true (search "seconds; biber failed: *LaTeX errors* has what it said; copied to /srv/out/notes.pdf"
+                  (tuatara.export::pdf-written-words job)))
+    (setf (tuatara.export::export-job-delivered job) '()
+          (tuatara.export::pdf-export-errors job) (list (list "biber") (list "makeindex")))
+    (true (alexandria:ends-with-subseq "seconds; biber and makeindex failed: *LaTeX errors* has what they said"
+                                       (tuatara.export::pdf-written-words job)))))
+
+(define-test (latex-export latex-link-to-nothing-said)
+  ;; a link to a heading or id the note does not have keeps its words, and is said after the export
+  (multiple-value-bind (latex output notes)
+      (org-latex-of (format nil "* Here~%See [[*Here]], [[*Missing one]] and [[id:0000-none]].~%"))
+    (declare (ignore output))
+    (true (search "Missing one" latex))
+    (false (search "*Missing one" latex))
+    (is equal '("[[*Missing one]] leads to nothing in the document: written as its words"
+                "[[id:0000-none]] leads to nothing in the document: written as its words")
+        notes)))
+
 (define-test (latex-export enhanced-said)
   (with-test-directory (dir)
     (let ((file (merge-pathnames "survey.org" dir))
@@ -675,6 +706,24 @@ is not offered by M-x either; NIL when it runs there."
   (is string= "DejaVu Math TeX Gyre" (tuatara.defaults::own-family "DejaVu Serif,DejaVu Math TeX Gyre" "en"))
   (is string= "Noto Sans" (tuatara.defaults::own-family "Noto Sans" "en"))
   (is string= "Noto Sans" (tuatara.defaults::own-family "Noto Sans" "")))
+
+(define-test (latex-export pictures-made-png-rows-and-sum)
+  ;; a picture of several stored blocks, rows across their edges: its rows as they were, each after its filter, and
+  ;; the zlib sum of them
+  (let* ((width 300) (height 250) (row (* width 4))
+         (pixels (let ((p (make-array (* row height) :element-type '(unsigned-byte 8))))
+                   (dotimes (i (length p) p) (setf (aref p i) (mod (* i 7) 256)))))
+         (png (tuatara.defaults::png-octets (tuatara.frontend:make-image width height 4 pixels)))
+         (z-length (tuatara.text:octets-integer png 33 4 :big-endian t))
+         (raw (tuatara.io:inflate png :start 43 :end (+ 41 z-length -4)))
+         (expected (let ((e (make-array (* height (1+ row)) :element-type '(unsigned-byte 8) :initial-element 0)))
+                     (dotimes (y height e)
+                       (replace e pixels :start1 (1+ (* y (1+ row))) :start2 (* y row) :end2 (* (1+ y) row))))))
+    (is equalp expected raw)
+    (is = (let ((a 1) (b 0))
+            (loop for octet across expected do (setf a (mod (+ a octet) 65521) b (mod (+ b a) 65521)))
+            (logior (ash b 16) a))
+        (tuatara.text:octets-integer png (+ 41 z-length -4) 4 :big-endian t))))
 
 (define-test (latex-export pictures-made-png)
   ;; the PNG written: its signature, its header's size and kind, the chunks' checks
@@ -819,6 +868,40 @@ seconds, and take them in, as the editor does."
              (true (search "Bo Raglan (redact), 1 place:"
                            (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Redactions*")))))
         (sb-int:unencapsulate 'tuatara.export::hidden-spans 'held)))))
+
+(define-test (latex-export formula-drawn-without-a-theme-colour)
+  ;; a theme giving the text no colour of its own: the formula drawn black on its white paper, not failed;
+  ;; the HTML export of an Org note offered in Org buffers only
+  (let* ((pixels (make-array 27 :element-type '(unsigned-byte 8) :initial-element 255))
+         (image (progn (fill pixels 0 :start 12 :end 15)
+                       (tuatara.frontend:make-image 3 3 3 pixels)))
+         (ink (tuatara.export::formula-ink image nil nil 10)))
+    (true ink)
+    (is equalp #(255 255 255 255) (subseq (tuatara.frontend:image-pixels ink) 0 4))
+    (is equalp #(0 0 0 255) (subseq (tuatara.frontend:image-pixels ink) 16 20)))
+  (tuatara.export::install-latex-export)
+  (true (assoc 'tuatara.export::org-mode
+               (gethash 'tuatara.export::org-export-html-externally tuatara.defaults::*mode-commands*))))
+
+(define-test (latex-export redactions-found-by-their-long-word)
+  ;; a hidden text of one long word among short ones (a title, an initial) is still looked for word by word
+  (flet ((found (text kind) (mapcar #'second (tuatara.export::redaction-findings text kind))))
+    (is equal '("Otago") (found (format nil "{{{redact(Dr Otago)}}} said so.~%Later Otago left.~%") :org))
+    (is equal '("Otago") (found (format nil "{{{redact(J. Otago)}}} said so.~%Later Otago left.~%") :org))
+    (is equal '("Otago") (found (format nil "\\R{Dr Otago} met Otago.~%") :latex))))
+
+(define-test (latex-export redactions-found-across-blanks)
+  ;; a hidden text of several words is found where the text breaks it over a line, doubles a space or ties it
+  (flet ((found (text kind) (mapcar #'second (tuatara.export::redaction-findings text kind))))
+    (is equal (list (format nil "Li~%Wu")) (found (format nil "{{{redact(Li Wu)}}} said so.~%Later Li~%Wu left.~%") :org))
+    (is equal '("Li  Wu") (found (format nil "{{{redact(Li Wu)}}} said so.~%Later Li  Wu left.~%") :org))
+    (is equal '("Li~Wu") (found (format nil "\\R{Li Wu} met Li~~Wu.~%") :latex))
+    (is equal '("Li\\,Wu") (found (format nil "\\R{Li Wu} met Li\\,Wu.~%") :latex))
+    (is equal '() (found (format nil "{{{redact(Li Wu)}}} said so.~%Later LiWu left.~%") :org))
+    ;; a no-break space on either side
+    (is equal (list (format nil "Li~cWu" (code-char #xA0)))
+        (found (format nil "{{{redact(Li Wu)}}} said so.~%Later Li~cWu left.~%" (code-char #xA0)) :org))
+    (is equal '("Li Wu") (found (format nil "\\R{Li~cWu} met Li Wu.~%" (code-char #x202F)) :latex))))
 
 (define-test (latex-export redactions-checked)
   ;; found: the whole (any case), a word of it alone, a token a hidden part completes; never a time that only ends alike
@@ -1557,13 +1640,24 @@ body's w:sectPr, the page Word then takes its own."
         (tuatara.defaults::org-table-alignments '(#("Name" "Mask" "Value") #("a" "0xff" "inf") #("b" "0x1F" "NaN")) 3))
     (true (search "\\begin{tabular}{lrr}" (org-latex-of table)))))
 
+(define-test (latex-export character-ranges-found-by-halves)
+  ;; a charset read as ranges in order, a character found among them by halves
+  (let ((ranges (tuatara.defaults::charset-ranges "a0-17f 20-7e 2000-206f zz")))
+    (is equalp #((#x20 . #x7e) (#xa0 . #x17f) (#x2000 . #x206f)) ranges)
+    (true (tuatara.defaults::characters-have-p ranges #x41))
+    (true (tuatara.defaults::characters-have-p ranges #x17f))
+    (false (tuatara.defaults::characters-have-p ranges #x9f))
+    (false (tuatara.defaults::characters-have-p ranges #x3000))
+    (false (tuatara.defaults::characters-have-p #() #x41))))
+
 (define-test (latex-export code-indentation-as-tangled)
   ;; a tab reaches the next eighth column, so a line indented by a tab and one by eight spaces share it all
   (let ((text (format nil "#+begin_src sh~%~cfoo~%        bar~%#+end_src~%" #\Tab)))
     (true (search (format nil "\\begin{verbatim}~%foo~%bar~%\\end{verbatim}")
                   (org-latex-of text)))
     (is string= (format nil "foo~%bar~%")
-        (tuatara.defaults::org-block-code (tuatara.defaults::org-src-block-at (tuatara.defaults::org-parse text) 16)))))
+        (tuatara.defaults::org-block-code
+         (tuatara.defaults::org-node-of-type-at (tuatara.defaults::org-parse text) 16 'tuatara.defaults::src-block)))))
 
 (define-test (latex-export template-places-read-alike)
   ;; both halves read a place the same way: :text given, a picture's size the Word half's alone
@@ -2153,7 +2247,7 @@ Shut in.
          (inside (text) (mapcar #'third (tuatara.export::hidden-spans text :latex))))
     (is equal '("John Otago") (inside "\\R{John \\textbf{Otago}} met him."))
     (is equal '("Otago") (found (format nil "\\R{John \\textbf{Otago}} met him.~%Later Otago wrote.~%")))
-    (is equal '("John" "Otago") (found "\\R{John \\textbf{Otago}}; John~Otago"))
+    (is equal '("John~Otago") (found "\\R{John \\textbf{Otago}}; John~Otago"))
     ;; nothing given away: none found, the hidden text known
     (is equal '() (found "\\R{John \\textbf{Otago}} wrote."))
     (is = 1 (length (tuatara.export::hidden-spans "\\R{John \\textbf{Otago}} wrote." :latex)))
@@ -2651,8 +2745,8 @@ Shut in.
 (define-test (latex-export fallback-font-has-a-space)
   ;; a font xelatex loads without a space glyph says so on every run: a font that has the
   ;; character and a space is chosen over one that has only the character, whatever the order
-  (let ((fonts '(("Droid Sans Japanese" "a.ttf" ((#x6F22 . #x6F22)))
-                 ("Droid Sans Fallback" "b.ttf" ((32 . 32) (#x6F22 . #x6F22))))))
+  (let ((fonts '(("Droid Sans Japanese" "a.ttf" #((#x6F22 . #x6F22)))
+                 ("Droid Sans Fallback" "b.ttf" #((32 . 32) (#x6F22 . #x6F22))))))
     (is equal "Droid Sans Fallback" (tuatara.defaults::font-for-character #x6F22 fonts))
     (is equal "Droid Sans Japanese" (tuatara.defaults::font-for-character #x6F22 (subseq fonts 0 1)))
     (is equal nil (tuatara.defaults::font-for-character #x6F23 fonts))))
@@ -3202,3 +3296,54 @@ and it runs (biber and bibtex asked their version: a biber built for other libra
         (let ((levels '()))
           (cl-ppcre:do-register-groups (level) ("pStyle w:val=\"TOC(\\d)\"" text) (push level levels))
           (nreverse levels)))))
+
+(define-test (latex-export entity-with-no-latex-writes-nothing)
+  ;; \zwj, \lrm and \rlm have no LaTeX: they write nothing, never a failed export
+  (let ((latex (org-latex-of (format nil "Words\\zwj{} and \\lrm{}more\\rlm{} here.~%"))))
+    (true (search "Words and more here." latex) "~a" latex)))
+
+(define-test (latex-export annexes-begun-once)
+  ;; a headline under the first annex, tagged as one too, does not begin the annexes again
+  (let ((latex (org-latex-of (format nil "* Body~%Text.~%* Notes :appendix:~%** More :appendix:~%Words.~%") :enhanced t)))
+    (is = 1 (count-line-matches "\\\\appendix$" latex) "~a" latex)
+    (true (< (search "\\appendix" latex) (search "Notes" latex)) "~a" latex)))
+
+(define-test (latex-export headline-item-keeps-its-bracket)
+  ;; past the deepest level sections go to, a title beginning with [ is not taken for the item's label
+  (let ((latex (org-latex-of (format nil "#+OPTIONS: H:1~%* Top~%** [Draft] Plan of work~%"))))
+    (true (search "\\item {}[Draft] Plan of work" latex) "~a" latex)))
+
+(define-modal-test (latex-export export-drawer-option-never-in-a-block)
+  ;; the d: option goes on the note's own #+options:, never on one shown in a block before it
+  (let ((text (session-text (nth-value 1 (run-keys "M-x o r g - m o d e RET G M-x o r g - i n s e r t - e x p o r t - d r a w e r RET"
+                                                   :text (format nil "#+begin_example~%#+options: toc:nil~%#+end_example~%#+options: num:nil~%* Head~%Text~%")
+                                                   :width 160 :height 10)))))
+    (true (search (format nil "#+begin_example~%#+options: toc:nil~%#+end_example") text) "~a" text)
+    (true (search "#+options: num:nil d:(not \"EXPORT\" \"LOGBOOK\")" text) "~a" text)))
+
+;; the LaTeX written beside a note replaces a symbolic link at its name, nothing made where a link to no
+;; file led; a picture made into a PNG in the cache does the same
+(define-test (latex-export latex-never-through-a-link)
+  (with-test-directory (dir)
+    (let* ((file (merge-pathnames "notes.org" dir))
+           (tex (namestring (merge-pathnames "notes.tex" dir)))
+           (gone (namestring (merge-pathnames "gone.tex" dir)))
+           (tuatara-user:*latex-engines* (list (stand-in-latex dir "xelatex"))))
+      (alexandria:write-string-into-file (format nil "#+title: Notes~%* One~%Text~%") file)
+      (sb-posix:symlink gone tex)
+      (pdf-forget)
+      (export-session file (export-command "org-export-latex-pdf"))
+      (false (probe-file gone))
+      (is eq :regular (tuatara.io:path-kind tex :follow nil))
+      (true (search "\\section{One}" (file-text tex))))
+    (let* ((drawing (namestring (merge-pathnames "drawing.svg" dir)))
+           (gone (namestring (merge-pathnames "gone.png" dir))))
+      (alexandria:write-string-into-file
+       "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\"/></svg>"
+       drawing)
+      (let ((png (tuatara.defaults::latex-picture drawing)))
+        (delete-file png)
+        (sb-posix:symlink gone png)
+        (is equal png (tuatara.defaults::latex-picture drawing))
+        (false (probe-file gone))
+        (is eq :regular (tuatara.io:path-kind png :follow nil))))))

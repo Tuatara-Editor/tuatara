@@ -14,6 +14,7 @@ each editor's times for each step and whether it got done.
 """
 
 import json
+import math
 import re
 import statistics
 import sys
@@ -86,7 +87,9 @@ def milliseconds(value):
 def percentile(values, fraction):
     """Return the value of VALUES at FRACTION (0.95 for the 95th percentile), by the nearest rank."""
     ordered = sorted(values)
-    return ordered[max(0, min(len(ordered) - 1, round(fraction * len(ordered) + 0.5) - 1))]
+    # the rank is the smallest whole number at or above FRACTION times the count, a hair taken off for rounding
+    rank = math.ceil(fraction * len(ordered) - 1e-9)
+    return ordered[max(0, min(len(ordered) - 1, rank - 1))]
 
 
 def summary(runs):

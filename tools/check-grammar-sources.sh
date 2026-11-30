@@ -62,7 +62,8 @@ committed_pin() {
 }
 
 # field $2 of the JSON object $1 (a string, a number, true or false), or
-# nothing; $2 may go down into objects and lists: value.repoDid, alsoKnownAs.0
+# nothing, on one line as shown --one-line (fetch.sh) shows it; $2 may go
+# down into objects and lists: value.repoDid, alsoKnownAs.0
 field() {
   printf '%s' "$1" | python3 -I -c 'import json,sys
 try:
@@ -71,16 +72,18 @@ try:
         v = v[int(key)] if isinstance(v, list) else v.get(key)
 except Exception:
     v = None
-print("" if v is None or isinstance(v, (dict, list)) else (str(v).lower() if isinstance(v, bool) else v))' "$2"
+print("" if v is None or isinstance(v, (dict, list)) else (str(v).lower() if isinstance(v, bool) else v), end="")' \
+    "$2" | shown --one-line
 }
 
-# the endpoint of the service $2 (#atproto_pds) in the DID document $1, or nothing
+# the endpoint of the service $2 (#atproto_pds) in the DID document $1, or
+# nothing, on one line as shown --one-line shows it
 did_service() {
   printf '%s' "$1" | python3 -I -c 'import json,sys
 try:
-    print(next(s["serviceEndpoint"] for s in json.load(sys.stdin)["service"] if s["id"] == sys.argv[1]))
+    print(next(s["serviceEndpoint"] for s in json.load(sys.stdin)["service"] if s["id"] == sys.argv[1]), end="")
 except Exception:
-    pass' "$2"
+    pass' "$2" | shown --one-line
 }
 
 # the options that keep curl to HTTPS and to half a minute, for asking where
@@ -121,12 +124,13 @@ reviewed_on() {
 # among all the owner's records; "none" when there is none, nothing when it
 # cannot be told
 tangled_record() {
-  local owner="$1" name="$2" pds="$3" record cursor="" page pages=0
+  local owner="$1" name="$2" pds="$3" record cursor="" page pages=0 listing
   record=$(https_get "$pds/xrpc/com.atproto.repo.getRecord?repo=$owner&collection=sh.tangled.repo&rkey=$name")
   if [ -n "$(field "$record" value.knot)" ]; then printf '%s' "$record"; return; fi
   [ "$(field "$record" error)" = RecordNotFound ] || return
   while [ $pages -lt 50 ]; do
-    page=$(https_get "$pds/xrpc/com.atproto.repo.listRecords?repo=$owner&collection=sh.tangled.repo&limit=100${cursor:+&cursor=$cursor}")
+    listing="$pds/xrpc/com.atproto.repo.listRecords?repo=$owner&collection=sh.tangled.repo&limit=100"
+    page=$(https_get "$listing${cursor:+&cursor=$cursor}")
     record=$(printf '%s' "$page" | python3 -I -c 'import json,sys
 try:
     records = json.load(sys.stdin)["records"]
@@ -156,17 +160,22 @@ for r in records:
 # check stops. A change to either DID (its keys, its server) after the day
 # the grammar's source was last reviewed is to be reviewed.
 tangled_where() {
-  local owner="${1%%/*}" name="${1#*/}" grammar="$2" document pds record repo_did repo_document knot manifest sent reviewed did day
+  local owner="${1%%/*}" name="${1#*/}" grammar="$2" document pds record repo_did repo_document
+  local knot manifest sent reviewed did day
   case "$owner" in
     did:plc:*) ;;
-    *) echo "! ? $owner names a domain, which can change hands: name the owner by its did:plc: DID (tangled.org/did:plc:.../$name)"; return ;;
+    *) echo "! ? $owner names a domain, which can change hands:" \
+         "name the owner by its did:plc: DID (tangled.org/did:plc:.../$name)"; return ;;
   esac
   document=$(did_document "$owner")
   pds=$(did_service "$document" "#atproto_pds")
   if [ -z "$pds" ]; then echo "! ? the DID document of $owner, who keeps it, could not be read"; return; fi
   record=$(tangled_record "$owner" "$name" "$pds")
   if [ "$record" = none ]; then echo "- ?"; return; fi
-  if [ -z "$record" ]; then echo "! ? no record of $owner's is keyed $name or named so, as far as $pds could be asked"; return; fi
+  if [ -z "$record" ]; then
+    echo "! ? no record of $owner's is keyed $name or named so, as far as $pds could be asked"
+    return
+  fi
   repo_did=$(field "$record" value.repoDid)
   knot=$(field "$record" value.knot)
   if [ -n "$repo_did" ]; then
@@ -175,13 +184,15 @@ tangled_where() {
       *) echo "! ? the repository is $repo_did, which names a domain that can change hands"; return ;;
     esac
     repo_document=$(did_document "$repo_did")
-    manifest=$(https_get "$(did_service "$repo_document" "#atproto_pds")/xrpc/com.atproto.repo.getRecord?repo=$repo_did&collection=org.tangled.repo.manifest&rkey=self")
+    manifest=$(https_get "$(did_service "$repo_document" "#atproto_pds")/xrpc/com.atproto.repo.getRecord\
+?repo=$repo_did&collection=org.tangled.repo.manifest&rkey=self")
     if [ -z "$(field "$manifest" value.declaration.owner)" ]; then
       echo "! ? the repository $repo_did of $owner's record could not be asked who keeps it"; return
     fi
   fi
   # where tangled.org sends git
-  sent=$(curl -s "${https_only[@]}" -o /dev/null -w '%{redirect_url}' "https://tangled.org/$owner/$name/info/refs?service=git-upload-pack" 2>/dev/null || true)
+  sent=$({ curl -s "${https_only[@]}" -o /dev/null -w '%{redirect_url}' \
+    "https://tangled.org/$owner/$name/info/refs?service=git-upload-pack" 2>/dev/null || true; } | shown --one-line)
   case "$sent" in
     "https://$knot/${repo_did:-$owner/$name}/"*) ;;
     *) echo "! ? tangled.org sends git to ${sent:-nowhere}, not to $knot, the server the records name"; return ;;
@@ -200,7 +211,8 @@ tangled_where() {
     while read -r day; do
       [ -z "$day" ] && continue
       if [ "$day" = "?" ]; then echo "watch the history of $did could not be read"; continue; fi
-      echo "watch $did was changed on $day (its keys or its server), after the review of $reviewed: review it, then the day in syntax/grammar-reviews.tsv"
+      echo "watch $did was changed on $day (its keys or its server), after the review of $reviewed:" \
+        "review it, then the day in syntax/grammar-reviews.tsv"
     done < <(did_changes_after "$did" "$reviewed")
   done
 }
@@ -228,7 +240,8 @@ where_now() {
     https://git.sr.ht/*)
       # no API without a token: a repository moved answers with a redirect
       local code target
-      read -r code target < <(curl -s "${https_only[@]}" -o /dev/null -w '%{http_code} %{redirect_url}\n' "$url" || echo "000 -")
+      read -r code target < <(curl -s "${https_only[@]}" -o /dev/null \
+        -w '%{http_code} %{redirect_url}\n' "$url" || echo "000 -")
       case "$code" in
         200) echo "$path ?" ;;
         30*) echo "${target#https://git.sr.ht/} ?" ;;
@@ -248,7 +261,8 @@ gone_or() {
 fetch_history() {
   local name="$1" url="$2" dir="$work/${1//\//_}.git"
   [ -d "$dir" ] || https_git init -q --bare "$dir" || return 1
-  https_git -C "$dir" fetch -q --filter=tree:0 --prune --force "$url" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' 2>/dev/null || return 1
+  https_git -C "$dir" fetch -q --filter=tree:0 --prune --force "$url" \
+    '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' 2>/dev/null || return 1
   echo "$dir"
 }
 
@@ -288,11 +302,13 @@ while IFS=$'\t' read -r name url commit; do
     stops+=("$name: the pin ${commit:0:12} is on no branch or tag of $url")
   else
     pin=$(https_git -C "$dir" rev-parse "$commit^{commit}")
-    on=$(https_git -C "$dir" for-each-ref --count=3 --contains "$pin" --format='%(refname:short)' refs/heads refs/tags | paste -sd' ')
+    on=$(https_git -C "$dir" for-each-ref --count=3 --contains "$pin" \
+      --format='%(refname:short)' refs/heads refs/tags | paste -sd' ')
     if [ -z "$on" ]; then
       stops+=("$name: the pin ${commit:0:12} is on no branch or tag of $url")
     elif [ -z "$(https_git -C "$dir" for-each-ref --contains "$pin" --count=1 refs/heads)" ]; then
-      watches+=("$name: the pin ${commit:0:12} is only on a tag ($on), not on a branch, of $url: its history was rewritten since")
+      watches+=("$name: the pin ${commit:0:12} is only on a tag ($on), not on a branch, of $url:"\
+" its history was rewritten since")
     fi
   fi
   newest=$(https_git -C "$dir" for-each-ref --sort=-committerdate --count=1 --format='%(committerdate:unix)' refs/heads)

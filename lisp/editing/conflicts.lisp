@@ -28,13 +28,9 @@ asked, with \\[conflict-markers-mode].")
     ("C-c ^ =" conflict-show-sides-diff))
   "The keys of a buffer holding conflicts, under \\`C-c ^', each (KEYS COMMAND).")
 
-(defun conflict-keys (&optional parent)
-  "A keymap of *CONFLICT-BINDINGS*, labelled, whose keys not bound fall through to PARENT."
-  (let ((keymap (make-keymap :name "conflicts" :parent parent)))
-    (define-keys keymap *conflict-bindings*)
-    (label-keys keymap '(("C-c ^" "conflicts")))))
-
-(defvar *conflict-keymap* (conflict-keys)
+(defvar *conflict-keymap* (let ((keymap (make-keymap :name "conflicts")))
+                            (define-keys keymap *conflict-bindings*)
+                            (label-keys keymap '(("C-c ^" "conflicts"))))
   "The keys of a buffer holding conflicts (\\[conflict-markers-mode]), under
 \\`C-c ^', before its mode's.")
 
@@ -57,13 +53,12 @@ and END (>>>>>>>)."
 ;;; Finding them
 
 (defun conflict-map-markers (rope function &key (start 0) (end (tuatara.text:rope-octet-length rope)) cancel)
-  "Call FUNCTION with the character of each marker line of ROPE (the
-character <, |, = or >) from octet START, a line's start, below END, a
-line's start or the end of ROPE, and the octet it starts at, in order. A
-marker line is a line of seven of one of them, ended there or, but for
-=======, followed by a space and a name. Read 64 KB at a time into a block on the stack, so that
-none of it is garbage; stopped, returning NIL, once CANCEL's car turns true,
-else T.
+  "Call FUNCTION with the character of each marker line of ROPE (the character
+<, |, = or >) from octet START, a line's start, below END, a line's start or
+the end of ROPE, and the octet it starts at, in order. A marker line is a line
+of seven of one of them, ended there or, but for =======, followed by a space
+and a name. Read 64 KB at a time into a block on the stack, so that none of it
+is garbage; stopped, returning NIL, once CANCEL's car turns true, else T.
 Complexity: O(END - START), little more than finding the newlines."
   (let ((size (tuatara.text:rope-octet-length rope))
         (block (make-array 65536 :element-type '(unsigned-byte 8)))
@@ -176,27 +171,21 @@ there (\\[conflict-markers-mode])."
   "Where CONFLICT of BUFFER's <<<<<<< line starts now."
   (tuatara.text:anchor-position (conflict-start conflict) (tuatara.buffer:buffer-version buffer)))
 
-(defun conflict-index-from (buffer from)
-  "The index of the first of BUFFER's conflicts whose >>>>>>> line starts at
-FROM or after. Complexity: O(log conflicts)."
+(defun conflict-index-at (buffer position &key (edge #'conflict-start) after)
+  "The index of the first of BUFFER's conflicts whose line EDGE gives the
+anchor of starts at POSITION or after it, or with AFTER after it: its
+<<<<<<< line (CONFLICT-START), or its >>>>>>> line (CONFLICT-END); how many
+there are when none does. Complexity: O(log conflicts)."
   (let ((conflicts (conflict-list buffer))
         (version (tuatara.buffer:buffer-version buffer)))
     (tuatara.runtime:bisect (i 0 (length conflicts))
-      (< (tuatara.text:anchor-position (conflict-end (svref conflicts i)) version) from))))
-
-(defun conflict-index-starting (buffer position &key after)
-  "The index of the first of BUFFER's conflicts whose <<<<<<< line starts at
-POSITION or after it, or with AFTER after it; how many there are when none
-does. Complexity: O(log conflicts)."
-  (let ((conflicts (conflict-list buffer)))
-    (tuatara.runtime:bisect (i 0 (length conflicts))
-      (let ((start (conflict-start-at buffer (svref conflicts i))))
-        (if after (<= start position) (< start position))))))
+      (let ((at (tuatara.text:anchor-position (funcall edge (svref conflicts i)) version)))
+        (if after (<= at position) (< at position))))))
 
 (defun conflict-index-range (buffer start end)
   "The indices of BUFFER's conflicts that have lines from octet START below END, two values, from and below."
   (let* ((conflicts (conflict-list buffer))
-         (from (conflict-index-from buffer start)))
+         (from (conflict-index-at buffer start :edge #'conflict-end)))
     (values from (loop for i from from below (length conflicts)
                        while (< (conflict-start-at buffer (svref conflicts i)) end)
                        finally (return i)))))
@@ -212,7 +201,8 @@ O(found × log conflicts), and O(conflicts) more when some are added."
                        for conflict = (apply #'make-conflict (mapcar #'anchor places))
                        for start = (conflict-places buffer conflict)
                        when (and start
-                                 (let* ((held (conflict-list buffer)) (i (conflict-index-from buffer start)))
+                                 (let* ((held (conflict-list buffer))
+                                        (i (conflict-index-at buffer start :edge #'conflict-end)))
                                    (not (and (< i (length held)) (= start (conflict-start-at buffer (svref held i)))))))
                          collect conflict)))
       (when added
@@ -232,9 +222,10 @@ touched: a list of (START . END), octets from a line's start to the next
 line's start (or the end of the text), in order, spans that meet joined.
 Complexity: O(edits × the lines' length)."
   (let ((rope (tuatara.buffer:buffer-text buffer)) (spans '()))
-    (loop for e across (tuatara.text:batch-edits batch)
-          for p of-type fixnum across (tuatara.text:batch-positions batch)
-          do (let ((start (tuatara.text:rope-line-start rope (max 0 (- p (tuatara.text:edit-insert-length e)))))
+    (loop for k from 0 below (tuatara.text:batch-edit-count batch)
+          for p of-type fixnum = (tuatara.text:batch-edit-position batch k)
+          do (let ((start (tuatara.text:rope-line-start
+                           rope (max 0 (- p (tuatara.text:batch-edit-insert-length batch k)))))
                    (end (next-line-start buffer p)))
                (if (and spans (<= start (cdar spans)))
                    (setf (cdar spans) (max end (cdar spans)))
@@ -246,11 +237,11 @@ Complexity: O(edits × the lines' length)."
 BATCH, take out the conflicts it touched that no longer stand, take in the
 whole conflicts in the lines it touched (undo bringing one back), and when a
 marker line is left there that no conflict holds, look the buffer through
-again whole once its edits pause. A batch taking in a whole text at once
-(the file read again, or such a change undone) takes out the conflicts that
-no longer stand and has the buffer looked through again whole once its
-edits pause, up to *CONFLICT-MARKERS-MAX-BYTES*. Complexity: O(log conflicts + the lines
-touched + the conflicts among them); for a whole text, O(conflicts)."
+again whole once its edits pause. A batch taking in a whole text at once (the
+file read again, or such a change undone) takes out the conflicts that no
+longer stand and has the buffer looked through again whole once its edits
+pause, up to *CONFLICT-MARKERS-MAX-BYTES*. Complexity: O(log conflicts + the
+lines touched + the conflicts among them); for a whole text, O(conflicts)."
   (let ((rope (tuatara.buffer:buffer-text buffer))
         (version (tuatara.buffer:buffer-version buffer))
         (left-over nil))
@@ -375,33 +366,16 @@ held any does not."
           (setf (tuatara.buffer:buffer-point buffer) (conflict-start-at buffer (svref (conflict-list buffer) 0))))
         (when (and tell (or (plusp count) (eq tell t)))
           (if (plusp count)
-              (message (substitute-command-keys "~:d conflict~:p in ~a: \\<*conflict-keymap*>\\[conflict-next] goes ~
-                                                 to the next, \\[conflict-keep-first-side] and ~
-                                                 \\[conflict-keep-second-side] keep a side"
-                                                :for-format t)
+              (message "~:d conflict~:p in ~a: \\<*conflict-keymap*>\\[conflict-next] goes to the next, ~
+                        \\[conflict-keep-first-side] and \\[conflict-keep-second-side] keep a side"
                        count (tuatara.buffer:buffer-name buffer))
               (message "No conflicts in ~a" (tuatara.buffer:buffer-name buffer))))))))
 
-(defun conflict-keymap-follows (buffer)
-  "True when the keys BUFFER has for itself (BUFFER-OVERRIDE-KEYMAP) are those CONFLICT-FOLLOW-KEYMAP put there."
-  (let ((own (buffer-override-keymap buffer)))
-    (and own (eq own (tuatara.buffer:buffer-local buffer 'conflict-keymap)))))
-
 (defun conflict-follow-keymap (buffer)
   "Give BUFFER the keys under \\`C-c ^' while it holds conflicts
-\(CONFLICT-MARKERS-ON-P), and take them away once it holds none. Where the
-buffer has keys of its own already (BUFFER-OVERRIDE-KEYMAP, as a quick edit
-or a snippet gives it), the conflicts' keys go in front of them, in a keymap
-whose parent they are, and taking them away puts those keys back as they
-were."
-  (let ((own (buffer-override-keymap buffer)))
-    (cond ((and (conflict-markers-on-p buffer) (not (conflict-keymap-follows buffer)))
-           (let ((keymap (if own (conflict-keys own) *conflict-keymap*)))
-             (setf (tuatara.buffer:buffer-local buffer 'conflict-keymap) keymap
-                   (buffer-override-keymap buffer) keymap)))
-          ((and (not (conflict-markers-on-p buffer)) (conflict-keymap-follows buffer))
-           (setf (buffer-override-keymap buffer) (keymap-parent own)
-                 (tuatara.buffer:buffer-local buffer 'conflict-keymap) nil)))))
+\(CONFLICT-MARKERS-ON-P), and take them away once it holds none, the keys
+others gave it left as they are (BUFFER-OWNED-KEYMAP)."
+  (setf (buffer-owned-keymap buffer 'conflicts) (and (conflict-markers-on-p buffer) *conflict-keymap*)))
 
 (defun conflict-look-again-p (buffer)
   "True when BUFFER, a file looked through once whose edits are not followed,
@@ -417,8 +391,8 @@ filled after it was shown."
   "After each command: look through each file EDITOR's windows show for
 conflicts, once, in the background (LOOK-AT-SHOWN-FILES), up to
 *CONFLICT-MARKERS-MAX-BYTES*; again once its text is another as it stands on
-disk, when its edits are not followed (CONFLICT-LOOK-AGAIN-P); and keep the
-keys of one holding conflicts in front of keys it was given since."
+disk, when its edits are not followed (CONFLICT-LOOK-AGAIN-P); and give the
+keys of one holding conflicts, or take them away once it holds none."
   (look-at-shown-files editor 'conflict-checked (lambda (b) (conflict-look-through b :tell :found))
                        :most *conflict-markers-max-bytes*
                        :again (lambda (b)
@@ -466,7 +440,7 @@ broken (CONFLICT-PLACES)."
 last line ends the text without a newline), as (CONFLICT START BASE
 SEPARATOR END AFTER) after CONFLICT-PLACES, or NIL."
   (let* ((conflicts (conflict-list buffer))
-         (i (conflict-index-from buffer (tuatara.buffer:buffer-line-start buffer at))))
+         (i (conflict-index-at buffer (tuatara.buffer:buffer-line-start buffer at) :edge #'conflict-end)))
     (when (< i (length conflicts))
       (let ((places (multiple-value-list (conflict-places buffer (svref conflicts i)))))
         (destructuring-bind (start &optional base separator end after) places
@@ -481,8 +455,8 @@ the one before (-1), and say which of how many it is."
   (let* ((buffer (current-buffer))
          (conflicts (conflict-list buffer))
          (i (if (plusp direction)
-                (conflict-index-starting buffer (point) :after t)
-                (1- (conflict-index-starting buffer (point))))))
+                (conflict-index-at buffer (point) :after t)
+                (1- (conflict-index-at buffer (point))))))
     (if (< -1 i (length conflicts))
         (progn (goto (conflict-start-at buffer (svref conflicts i)))
                (message "Conflict ~:d of ~:d" (1+ i) (length conflicts)))
@@ -498,13 +472,14 @@ the one before (-1), and say which of how many it is."
 
 (defun conflict-done-words (buffer)
   "What is said once the last conflict of BUFFER is put right: that none is
-left, and, for a file in git, how to stage it."
+left, and, for a file in git, how to stage it; not for the copy here of a
+file on another machine."
   (format nil (substitute-command-keys "No conflicts left in ~a~:[~;: save it (\\[save-buffer]), then \\[git] and ~
                                         \\<git-status-mode>\\[git-stage] on its line stage it~]"
                                        :for-format t)
           (tuatara.buffer:buffer-name buffer)
           (let ((file (tuatara.buffer:buffer-file buffer)))
-            (and file (tuatara.git:repository-top (tuatara.io:parent-path file))))))
+            (and file (not (buffer-remote buffer)) (tuatara.git:repository-top (tuatara.io:parent-path file))))))
 
 (defun conflict-outside-words ()
   "What is said when point is in no conflict."
@@ -538,7 +513,7 @@ to stage the file, point where the conflict was."
                (conflict-follow-keymap buffer)
                (let* ((conflicts (conflict-list buffer))
                       (left (length conflicts))
-                      (i (conflict-index-starting buffer start)))
+                      (i (conflict-index-at buffer start)))
                  (cond ((zerop left) (goto start) (message "~a" (conflict-done-words buffer)))
                        (t (goto (conflict-start-at buffer (svref conflicts (if (< i left) i 0))))
                           (message "Kept ~a; ~:d conflict~:p left" what left))))))))))

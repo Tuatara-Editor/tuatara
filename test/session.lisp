@@ -83,6 +83,33 @@ A session file not of its own kind is left alone, nothing in it evaluated. Off, 
         (true (tuatara.frontend.fake:fake-frame-showing f "1 file no longer there")))
       (forget-session-buffers))))
 
+(define-test (session directory-listed-safely-kept-so)
+  ;; a directory listed safely is kept by the session, and by a place set in it, as listed safely, and opened so
+  (with-test-directory (dir)
+    (let* ((native (tuatara.io:native dir))
+           (list (tuatara.defaults::rimu-show-directory native :safe t :show #'identity))
+           (entry (tuatara.defaults::session-entry list))
+           (place (tuatara.defaults::file-place-here list)))
+      (is eq :safe-directory (first entry))
+      (is equal entry (tuatara.defaults::session-line-entry
+                       (tuatara.defaults::session-words (tuatara.defaults::session-entry-words entry))))
+      (tuatara.buffer:kill-buffer list)
+      ;; opened again in an editor, its views in place
+      (let ((opened nil) (gone-to nil))
+        (flet ((safe-p (buffer) (and buffer (tuatara.io:safe-visit-p buffer) t))
+               (done (buffer) (when (and buffer (tuatara.buffer:live-buffer-p buffer)) (tuatara.buffer:kill-buffer buffer))))
+          (auto-save-session
+           (list (list :until (lambda ()
+                                (let ((buffer (tuatara.defaults::session-open entry)))
+                                  (setf opened (safe-p buffer))
+                                  (done buffer))
+                                (let ((buffer (tuatara.defaults::go-to-file-place "place" place)))
+                                  (setf gone-to (safe-p buffer))
+                                  (done buffer))
+                                t))))
+          (true opened)
+          (true gone-to))))))
+
 (define-test (session frames-kept-and-opened-again)
   ;; each frame's windows kept in a section of its own, the frame worked in first; opened again
   ;; as frames, in a window and in a terminal alike

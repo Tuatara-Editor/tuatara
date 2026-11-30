@@ -38,6 +38,15 @@ aside; NIL when none is, and for an empty LABEL."
                      (when (string-equal label title) (return start))))
                  (setf start (1+ end)))))))
 
+(defun markdown-destination-target (destination)
+  "Where a Markdown link whose destination is written DESTINATION leads:
+DESTINATION without the <...> one with spaces is written in, as
+MARKDOWN-LINK-DESTINATION writes it."
+  (let ((end (1- (length destination))))
+    (if (and (plusp end) (char= (char destination 0) #\<) (char= (char destination end) #\>))
+        (subseq destination 1 end)
+        destination)))
+
 (defun markdown-follow-link (buffer)
   "Follow the Markdown link point is on in BUFFER: to the heading of this file
 #an-anchor (a table of contents's) leads to, else one titled as its label; to
@@ -51,6 +60,7 @@ on a link."
                       (length (tuatara.buffer:buffer-string buffer :start start :end point)))))
     (multiple-value-bind (label target) (and column (markdown-link-at line column))
       (when target
+        (setf target (markdown-destination-target target))
         (cond ((uiop:string-prefix-p "#" target)
                (let* ((parse (org-text-now buffer))
                       (text (org-parse-text parse))
@@ -59,11 +69,16 @@ on a link."
                      (org-goto-char parse at)
                      (message "No heading here for ~a" target))))
               ((open-address-p target) (open-address target))
-              ((string= target "") (message "The link leads nowhere"))
-              (t (visit-path (tuatara.io:native (tuatara.io:expand-path (subseq target 0 (or (position #\# target)
-                                                                                             (length target)))
-                                                                        :directory (buffer-directory buffer)))
-                             :safe (tuatara.io:safe-visit-p buffer))))
+              ;; a file's name as written in an address, My%20Notes.md for "My Notes.md"
+              (t (let ((name (tuatara.io:percent-decoded
+                              (subseq target 0 (or (position #\# target) (length target))))))
+                   ;; a NUL (%00) would end the name where the system reads it, leading to another file
+                   (if (or (string= name "") (find-if (lambda (c) (tuatara.text:control-code-p (char-code c))) name))
+                       (message "The link leads nowhere")
+                       (let ((path (tuatara.io:native
+                                    (tuatara.io:expand-path name :directory (buffer-directory buffer)))))
+                         (when (remote-link-agreed-p path)
+                           (visit-path path :safe (tuatara.io:safe-visit-p buffer))))))))
         t))))
 
 (define-command markdown-follow-link-at-point ()

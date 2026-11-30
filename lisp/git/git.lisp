@@ -1,19 +1,20 @@
 ;;;; lisp/git/git.lisp --- Git from the editor: a repository's state, staging, commits, the log.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; C-x g shows the state of the repository the current file is in: the branch and how it stands with its upstream, the
-;;;; files not tracked, those changed and those staged, and the latest commits.
-;;;; On a file, s stages it, u unstages it, x reverses its changes (asked);
-;;;; on a section's heading, the same for all its files; on a hunk, the same
-;;;; for the hunk, and with lines selected in hunks, for those lines alone.
-;;;; TAB shows a file's changes under it, in hunks. The sections are headed
-;;;; and folded as in every list in sections: TAB on a heading folds it,
-;;;; S-TAB folds them all. n and p go to the next and the
-;;;; previous file or hunk, j and k by lines, l (or RET) visits, h closes. c
-;;;; writes a commit's message (C-c C-c commits it, C-c C-k gives it up), P
-;;;; pushes, F pulls, L lists the log, d shows every change, g looks again.
-;;;; In a file's own buffer M-x git-stage-hunk and M-x git-unstage-hunk do it for the hunk at
-;;;; point. Git runs as a job in the background: nothing waits for it.
+;;;; C-x g shows the state of the repository the current file is in: the
+;;;; branch and how it stands with its upstream, the files not tracked, those
+;;;; changed and those staged, and the latest commits. On a file, s stages
+;;;; it, u unstages it, x reverses its changes (asked); on a section's
+;;;; heading, the same for all its files; on a hunk, the same for the hunk,
+;;;; and with lines selected in hunks, for those lines alone. TAB shows a
+;;;; file's changes under it, in hunks. The sections are headed and folded as
+;;;; in every list in sections: TAB on a heading folds it, S-TAB folds them
+;;;; all. n and p go to the next and the previous file or hunk, j and k by
+;;;; lines, l (or RET) visits, h closes. c writes a commit's message (C-c C-c
+;;;; commits it, C-c C-k gives it up), P pushes, F pulls, L lists the log, d
+;;;; shows every change, g looks again. In a file's own buffer M-x
+;;;; git-stage-hunk and M-x git-unstage-hunk do it for the hunk at point. Git
+;;;; runs as a job in the background: nothing waits for it.
 ;;;;
 ;;;; Git runs programs a repository names for itself (hooks on a commit,
 ;;;; filters as it compares files), so it is run only for a project you
@@ -27,7 +28,8 @@
 (in-package #:tuatara.git)
 
 (define-setting *git-log-length* 200
-  "How many commits \\[git-log] lists.
+  "How many commits \\[git-log] lists, and how many of a directory's history
+\\[git-rewind] reads at a time, reading the next as you go past them.
 - a whole number: that many commits, 200 as standard."
   :values (integer 1 *))
 
@@ -225,11 +227,14 @@ wrong is said when it failed."
                  then :after after :quiet quiet))
 
 (defun git-top (buffer)
-  "The top of the repository BUFFER's file or directory is in, or NIL."
-  (let ((directory (or (let ((file (tuatara.buffer:buffer-file buffer))) (and file (tuatara.io:parent-path file)))
+  "The top of the repository BUFFER's file or directory is in, or NIL: NIL too
+for a file or directory on another machine, whose copy here is in none."
+  (let ((directory (or (let ((file (and (not (buffer-remote buffer)) (tuatara.buffer:buffer-file buffer))))
+                         (and file (tuatara.io:parent-path file)))
                        (tuatara.buffer:buffer-local buffer :git-top)
                        (buffer-directory buffer))))
-    (and directory (ignoring-errors-reported ("finding the repository of ~a" directory) (repository-top directory)))))
+    (and directory (not (remote-name-p directory))
+         (ignoring-errors-reported ("finding the repository of ~a" directory) (repository-top directory)))))
 
 (defun git-here (&optional (buffer (current-buffer)))
   "The top of the repository BUFFER (the current buffer), a status, log,
@@ -329,6 +334,23 @@ the background, as a job doing DOING; then call THEN with it on the editor's
 thread, where questions are asked."
   (start-git-job doing (lambda (job) (funcall work job top)) then :quiet t))
 
+(defun git-ask-one-of (doing top reader prompt none then &key candidates default)
+  "Ask with PROMPT for one of the things READER, a function of the job and
+TOP, reads in the background as a job doing DOING (GIT-ASK), offered in the
+order read, then call THEN with the one chosen; NONE is said instead when
+there are none. CANDIDATES, a function, makes the candidates offered of what
+was read (the things themselves, names, when NIL); DEFAULT, a function of
+what was read, gives the one offered when nothing is typed. Nothing typed and
+no default calls nothing."
+  (git-ask doing top reader
+           (lambda (things)
+             (if (null things)
+                 (message "~a" none)
+                 (let ((name (completing-read prompt (if candidates (funcall candidates things) things)
+                                              :require-match t :keep-order t
+                                              :default (and default (funcall default things)))))
+                   (when (plusp (length name)) (funcall then name)))))))
+
 (defun git-branches (job top &key remote (local t))
   "On JOB's thread: the names of the repository's branches at TOP, with LOCAL
 its own first, then with REMOTE those of its remotes (origin/main)."
@@ -395,10 +417,12 @@ most used again (*GIT-MENUS*, *GIT-SLIM-ACTIONS*)."
     (setf (tuatara.buffer:buffer-local (current-buffer) 'git-menus) (if full :slim :full))
     (message (if full "Slim git menus: the actions most used" "Full git menus: every action"))))
 
-(defparameter *git-commit-format* "--format=%x1e%H%x1f%h%x1f%ad%x1f%an%x1f%cr%x1f%D%x1f%s"
-  "How git log is asked to write each commit, for PARSE-GIT-COMMITS: a record
-separator, then its hash, short hash, date, author, how long ago it was
-made, the names at it and its subject, a unit separator between each.")
+(defparameter *git-commit-format* "--format=%x00%H%x00%h%x00%ad%x00%an%x00%cr%x00%D%x00%s"
+  "How git log is asked to write each commit, for PARSE-GIT-COMMITS: a NUL,
+then its hash, short hash, date, author, how long ago it was made, the names
+at it and its subject, a NUL between each. No field of a commit can hold a
+NUL nor, but for the names after it with --name-only -z, a new line, so
+nothing a commit says of itself can make another row.")
 
 (define-record (git-commit (:constructor make-git-commit
                                (&key hash short date author ago names subject path (graph "")))
@@ -418,45 +442,60 @@ it, with --graph. A line of the graph alone is a GIT-COMMIT with no HASH."
   (path nil :documentation "What the file of a history was called in GIT-COMMIT.")
   (graph "" :documentation "The characters of the graph before GIT-COMMIT, with --graph."))
 
-(defun parse-git-commit-fields (text)
-  "TEXT, a commit's fields as *GIT-COMMIT-FORMAT* writes them after its
-record separator, as a GIT-COMMIT; NIL when its hash is not one
-\(GIT-HASH-P), as a subject holding git's separators would make."
-  (let ((fields (uiop:split-string text :separator (list (code-char #x1f)))))
-    (when (and (>= (length fields) 7) (git-hash-p (first fields)))
-      (destructuring-bind (hash short date author ago names &rest subject) fields
-        (make-git-commit :hash hash :short short :date date :author author :ago ago :names names
-                         :subject (reduce (lambda (a b) (concatenate 'string a (string (code-char #x1f)) b))
-                                          subject))))))
+(defun git-commit-from-fields (fields)
+  "FIELDS, the seven fields *GIT-COMMIT-FORMAT* writes of a commit, as a
+GIT-COMMIT; NIL when they are not seven or its hash or short hash is not one
+\(GIT-HASH-P)."
+  (and (= (length fields) 7)
+       (destructuring-bind (hash short date author ago names subject) fields
+         (and (git-hash-p hash) (git-hash-p short :short t)
+              (make-git-commit :hash hash :short short :date date :author author :ago ago :names names
+                               :subject subject)))))
+
+(defun git-commit-reader (each)
+  "A function to be given, one at a time, the NUL-parted pieces of what git
+log printed with *GIT-COMMIT-FORMAT*, --name-only and -z, in order. EACH is
+called with each commit (a GIT-COMMIT) and each name of a file after it, one
+call for each name, as they come; a commit naming none, or whose fields are
+not a commit's (GIT-COMMIT-FROM-FIELDS), makes no call. Each record begins
+with an empty piece, which no name is, and has its seven fields by place."
+  (let ((fields '()) (wanted 0) (commit nil) (first-name nil))
+    (lambda (piece)
+      (cond ((plusp wanted)
+             (push piece fields)
+             (when (zerop (decf wanted))
+               (setf commit (git-commit-from-fields (nreverse fields)) fields '() first-name t)))
+            ((zerop (length piece)) (setf wanted 7 commit nil))
+            (commit
+             ;; the names begin on a line of their own
+             (when (and first-name (char= (char piece 0) #\Newline))
+               (setf piece (subseq piece 1)))
+             (setf first-name nil)
+             (when (plusp (length piece)) (funcall each commit piece)))))))
 
 (defun parse-git-commits (text &key names path)
   "TEXT, what git log printed with *GIT-COMMIT-FORMAT*, as a list of
 GIT-COMMITs, the latest first. With NAMES, git was asked for the names of
-the files each changed (--name-only -z): each one's PATH is the name after
-it, one naming none left out. PATH, when given, is every one's. Without
-NAMES, the lines of a graph (--graph) are kept: each commit's GRAPH, and a
-line of the graph alone a GIT-COMMIT of its own."
-  (let* ((chunks (uiop:split-string text :separator (list (code-char #x1e))))
-         ;; what comes before a commit on its line: the graph
-         (before (first chunks))
-         (commits '()))
-    (dolist (chunk (rest chunks) (nreverse commits))
-      (let* ((end (or (position-if (lambda (c) (or (char= c #\Newline) (char= c (code-char 0)))) chunk) (length chunk)))
-             (commit (parse-git-commit-fields (subseq chunk 0 end)))
-             (after (subseq chunk end)))
-        (if names
-            (let ((named (or path (string-trim (list #\Newline (code-char 0)) after))))
-              (when (and commit (plusp (length named)))
-                (setf (git-commit-path commit) named)
-                (push commit commits)))
-            (let ((lines (uiop:split-string after :separator '(#\Newline))))
-              (when commit
-                (setf (git-commit-graph commit) before (git-commit-path commit) path)
-                (push commit commits))
-              ;; the lines of the graph alone before the next commit, then the next one's graph
-              (dolist (line (butlast (rest lines)))
-                (push (make-git-commit :graph line) commits))
-              (setf before (if (rest lines) (car (last lines)) ""))))))))
+the files each changed (--name-only -z): each one's PATH is the first name
+after it, one naming none left out (GIT-COMMIT-READER). PATH, when given, is
+every one's. Without NAMES, each line is a commit and the lines of a graph
+\(--graph) are kept: each commit's GRAPH, the characters before its first
+NUL, and a line of the graph alone a GIT-COMMIT of its own."
+  (let ((commits '()))
+    (if names
+        (let ((reader (git-commit-reader (lambda (commit name)
+                                           (unless (eq commit (first commits))
+                                             (setf (git-commit-path commit) (or path name))
+                                             (push commit commits))))))
+          (dolist (piece (uiop:split-string text :separator (list (code-char 0))))
+            (funcall reader piece)))
+        (dolist (line (uiop:split-string text :separator '(#\Newline)))
+          (let* ((pieces (uiop:split-string line :separator (list (code-char 0))))
+                 (commit (git-commit-from-fields (rest pieces))))
+            (cond (commit (setf (git-commit-graph commit) (first pieces) (git-commit-path commit) path)
+                          (push commit commits))
+                  ((and (null (rest pieces)) (plusp (length line))) (push (make-git-commit :graph line) commits))))))
+    (nreverse commits)))
 
 (defun git-log-arguments (count)
   "The arguments of git log listing the latest COUNT commits as PARSE-GIT-COMMITS reads them."
@@ -602,14 +641,20 @@ of the lists of their fields; a line of another count of fields left out."
   "On JOB's thread: the stashes of the repository at TOP, the latest first, each (NAME SUBJECT)."
   (git-records (git-job-output job top (list "stash" "list" "--format=%gd%x00%gs")) 2))
 
-(defun git-stash-stamp (directory)
-  "The stamp of the list of stashes in git's own DIRECTORY, NIL when there is none:
-no stash."
-  (tuatara.io:path-stamp (concatenate 'string directory "logs/refs/stash") :follow nil :failure nil))
+(defun git-stash-stamp (common)
+  "The stamp of the list of stashes in COMMON, the directory a repository and
+all its worktrees keep their references in, NIL when there is none: no
+stash. In a repository whose references are in a table (reftable/), the
+stamp of the table's list, which changes with every reference written."
+  (tuatara.io:path-stamp (concatenate 'string common (if (tuatara.io:path-kind (concatenate 'string common "reftable/")
+                                                                               :follow nil)
+                                                         "reftable/tables.list"
+                                                         "logs/refs/stash"))
+                         :follow nil :failure nil))
 
-(defun git-uncommented-lines (text)
-  "The lines of TEXT, those beginning with # left out, joined again by newlines."
-  (format nil "~{~a~^~%~}" (remove-if (lambda (line) (uiop:string-prefix-p "#" line))
+(defun git-uncommented-lines (text &optional (comment "#"))
+  "The lines of TEXT, those beginning with COMMENT left out, joined again by newlines."
+  (format nil "~{~a~^~%~}" (remove-if (lambda (line) (uiop:string-prefix-p comment line))
                                      (uiop:split-string text :separator '(#\Newline)))))
 
 (defparameter *git-operations*
@@ -622,12 +667,21 @@ that say so, in the order they are looked for.")
 
 (defun git-directory (job top)
   "On JOB's thread: git's own directory for the repository or worktree at TOP,
-ending in /, as git says for one you trust; for one not trusted, read
-without git (GIT-REAL-DIRECTORY), for git there reads a shadow of it."
+ending in /, and as a second value the common one, where the references
+of the repository and all its worktrees are (the same for the main
+worktree), as git says for one you trust; for one not trusted, read without
+git (GIT-REAL-DIRECTORIES), for git there reads a shadow of it."
   (if (not (git-reads-only-p top))
-      (tuatara.io:slash-ended (string-right-trim "/" (git-output-line job top (list "rev-parse" "--absolute-git-dir"))))
-      (or (git-real-directory top)
-          (throw 'git-failed (format nil "~a has no directory of git's own git could read" (abbreviated-path top))))))
+      (destructuring-bind (&optional own common &rest more)
+          (uiop:split-string (git-output-line job top (list "rev-parse" "--path-format=absolute" "--git-dir"
+                                                            "--git-common-dir"))
+                             :separator '(#\Newline))
+        (declare (ignore more))
+        (values (tuatara.io:slash-ended (or own "")) (tuatara.io:slash-ended (or common own ""))))
+      (multiple-value-bind (own common) (git-real-directories-or-nil top)
+        (unless own
+          (throw 'git-failed (format nil "~a has no directory of git's own git could read" (abbreviated-path top))))
+        (values own common))))
 
 (defun git-operation (directory)
   "What git is in the middle of (*GIT-OPERATIONS*), its own DIRECTORY tells, or NIL."
@@ -635,21 +689,21 @@ without git (GIT-REAL-DIRECTORY), for git there reads a shadow of it."
         when (some (lambda (file) (tuatara.io:path-kind (concatenate 'string directory file) :follow nil)) files)
           return operation))
 
-(defun git-read-state (job top directory &key previous (ignored t))
-  "On JOB's thread, read the repository at TOP, git's own DIRECTORY, as a
-GIT-STATE. The state is read by git status (taking no lock that git run
-elsewhere would meet). With IGNORED, or with no PREVIOUS state, the files it
-ignores are found in the same walk of its tree, a directory ignored whole being
-one entry; else they are kept from PREVIOUS, the state read before, and no
-directory ignored is walked. Its latest commits are read by git log, and its
-stashes by git stash list when it has any, kept from PREVIOUS while their list
-is as it was then."
+(defun git-read-state (job top directory &key previous (ignored t) (common directory))
+  "On JOB's thread, read the repository at TOP, git's own DIRECTORY and the
+common one COMMON (GIT-DIRECTORY), as a GIT-STATE. The state is read by git
+status (taking no lock that git run elsewhere would meet). With IGNORED, or
+with no PREVIOUS state, the files it ignores are found in the same walk of
+its tree, a directory ignored whole being one entry; else they are kept from
+PREVIOUS, the state read before, and no directory ignored is walked. Its
+latest commits are read by git log, and its stashes by git stash list when
+it has any, kept from PREVIOUS while their list is as it was then."
   (let* ((walk (or ignored (null previous)))
          (state (parse-git-status (git-job-output job top (list* "status" "--porcelain=v2" "--branch" "-z"
                                                                  "--untracked-files=normal"
                                                                  (and walk (list "--ignored=traditional")))
                                                   :environment (list "GIT_OPTIONAL_LOCKS=0"))))
-         (stamp (git-stash-stamp directory)))
+         (stamp (git-stash-stamp common)))
     (unless walk
       (setf (git-state-ignored state) (git-state-ignored previous)
             (git-state-ignored-read state) nil))
@@ -673,21 +727,20 @@ is as it was then."
 branch not pushed, those its upstream lacks when it has one, else, when the
 repository has a remote, those on no remote at all."
   (let ((range (cond ((git-state-upstream state) (and (plusp (git-state-ahead state)) (list "@{upstream}..HEAD")))
-                     ((plusp (length (string-trim '(#\Space #\Newline) (or (git-job-try job top (list "remote")) ""))))
+                     ((plusp (length (string-trim '(#\Space #\Newline) (git-job-try job top (list "remote")))))
                       (list "HEAD" "--not" "--remotes")))))
     (when range
       (setf (git-state-unpushed-to state) (git-state-upstream state)
             (git-state-unpushed-count state)
             (if (git-state-upstream state)
                 (git-state-ahead state)
-                (or (parse-integer (or (git-job-try job top (append (list "rev-list" "--count") range)) "")
-                                   :junk-allowed t) 0))
+                (or (parse-integer (git-job-try job top (append (list "rev-list" "--count") range)) :junk-allowed t)
+                    0))
             (git-state-unpushed state)
             (and (plusp (git-state-unpushed-count state))
                  (mapcar #'git-commit-line
-                         (parse-git-commits (or (git-job-try job top (append (git-log-arguments *git-recent-commits*)
-                                                                             range))
-                                                ""))))))))
+                         (parse-git-commits (git-job-try job top (append (git-log-arguments *git-recent-commits*)
+                                                                         range)))))))))
 
 ;;; Hunks
 
@@ -708,11 +761,14 @@ then each hunk, a list of its lines, the first its @@ line."
   "On JOB's thread: the changes of the file of SECTION (:UNMERGED, :UNSTAGED
 or :STAGED) of the repository at TOP (or in that directory, the paths being
 relative to it) that PATHS name, its name and, for a rename, its name
-before, as GIT-PARSE-DIFF gives them."
-  (git-parse-diff (git-job-output job top (append (list "diff" "--no-color" "--no-ext-diff")
-                                                  (and (eq section :staged) (list "--cached" "-M"))
-                                                  (list "--")
-                                                  paths))))
+before, as GIT-PARSE-DIFF gives them. An octet that is not UTF-8 is kept as
+its raw byte's character (TUATARA.TEXT:OCTETS-STRING), so that a patch made of
+these lines gives git the very octets the file holds."
+  (git-parse-diff (tuatara.text:octets-string
+                   (git-job-octets job top (append (list "diff" "--no-color" "--no-ext-diff")
+                                                   (and (eq section :staged) (list "--cached" "-M"))
+                                                   (list "--")
+                                                   paths)))))
 
 (defun git-entry-paths (file)
   "The paths FILE, an entry of a status's section (PATH KIND [ORIGINAL]), is
@@ -755,6 +811,27 @@ round its changes, which it shows as they are, it does not cover."
             (t (when (and taken (<= (1- at) line at)) (return t))
                (setf taken nil)
                (incf at))))))
+
+(defun git-line-before-hunks (hunks line)
+  "LINE (1 the first) of the text after HUNKS, the hunks of one file's diff
+in order, as the line of the text before them it stands for: moved by the
+lines each hunk wholly before it adds or takes away; a line a hunk shows as
+it was, that line; a line it adds, the line before which it is added."
+  (let ((moved 0))
+    (dolist (hunk hunks (- line moved))
+      (multiple-value-bind (old-start old-count new-start new-count) (git-hunk-range hunk)
+        ;; a side of no lines is numbered by the line before it
+        (let ((old (if (zerop old-count) (1+ old-start) old-start))
+              (new (if (zerop new-count) (1+ new-start) new-start)))
+          (cond ((< line new) (return (- line moved)))
+                ((< line (+ new new-count))
+                 (dolist (l (rest hunk) (return-from git-line-before-hunks old))
+                   (cond ((uiop:string-prefix-p "\\" l))
+                         ((uiop:string-prefix-p "-" l) (incf old))
+                         ((= new line) (return-from git-line-before-hunks old))
+                         ((uiop:string-prefix-p "+" l) (incf new))
+                         (t (incf old) (incf new)))))
+                (t (incf moved (- new-count old-count)))))))))
 
 (defun git-hunk-patch (hunk &key lines reverse)
   "HUNK, as GIT-PARSE-DIFF gives one, as a hunk of a patch making the changes
@@ -1039,7 +1116,7 @@ entries (ENTRY-LINES), when it shows only some of them: how many more files
                                   (substitute-command-keys "\\<git-status-mode>\\[git-log-menu]"))
                      :list-dim))))
        ((:unmerged :untracked :unstaged :staged :ignored)
-        (let ((left (- (or (git-status-section-count state section members) 0) (length members))))
+        (let ((left (- (git-status-section-count state section members) (length members))))
           (when (plusp left)
             (git-more-line line left *git-section-lines* "  ... ~:d more file~:p" (list :more section)))))))))
 
@@ -1077,22 +1154,58 @@ while their section was folded, are read again once it is open
                                                            :refill (lambda (b) (git-refresh-status b :fresh t))
                                                            :redraw 'git-status-render)))))
 
-(defparameter *git-watched-files* '("index" "HEAD" "logs/HEAD" "logs/refs/stash")
-  "The files in git's own directory whose change means the repository changed:
-what is staged, the commit checked out, where HEAD has been, and the
-stashes. Git changes them whenever it commits, stages, checks out, resets or
-stashes, run from the editor or from anywhere else.")
+(defparameter *git-watched-files*
+  '(("index" . :own) ("HEAD" . :own) ("logs/HEAD" . :own) ("FETCH_HEAD" . :own) ("logs/refs/stash" . :common)
+    ("packed-refs" . :common) ("reftable/tables.list" . :common))
+  "The files whose change means the repository changed, each in git's own
+directory (:OWN) or in the common one (:COMMON): what is staged, the
+commit checked out, where HEAD has been, what was fetched, the stashes and
+the references packed or in a table. Git changes them whenever it commits,
+stages, checks out, resets, fetches or stashes, run from the editor or from
+anywhere else.")
 
-(defun git-stamps (directory)
-  "The stamps of *GIT-WATCHED-FILES* in git's own DIRECTORY, NIL for one not there."
-  (mapcar (lambda (file) (tuatara.io:path-stamp (concatenate 'string directory file) :follow nil :failure nil))
-          *git-watched-files*))
+(defun git-watched-paths (directory &optional (common directory) upstream)
+  "The paths of *GIT-WATCHED-FILES* for git's own DIRECTORY and the common
+one COMMON, and with UPSTREAM, the full name of a branch's upstream
+\(refs/remotes/origin/main, GIT-UPSTREAM-REFERENCE), last, its reference,
+which a fetch, a push or a commit to it writes."
+  (append (loop for (file . where) in *git-watched-files*
+                collect (concatenate 'string (if (eq where :own) directory common) file))
+          (and upstream (list (concatenate 'string common upstream)))))
 
-(defun git-directories-of (dir)
-  "The directories in git's own DIR that *GIT-WATCHED-FILES* are in, those there."
+(defun git-upstream-reference (job top directory)
+  "On JOB's thread: the full name of the upstream of the branch checked out
+in the repository or worktree at TOP, git's own DIRECTORY, as git names it:
+refs/remotes/origin/main for a remote's branch, refs/heads/main for a branch
+of its own. NIL with HEAD detached, a branch with no upstream, or a name with
+an empty, . or .. part."
+  (let ((branch (git-head-branch top (concatenate 'string directory "HEAD"))))
+    (when branch
+      (multiple-value-bind (text ok)
+          (git-job-try job top (list "for-each-ref" "--format=%(upstream)" "--count=1"
+                                     (concatenate 'string "refs/heads/" branch)))
+        (let ((name (string-trim '(#\Newline) text)))
+          (and ok (uiop:string-prefix-p "refs/" name) (not (cl-ppcre:scan "(^|/)\\.\\.?(/|$)|//" name))
+               name))))))
+
+(defun git-paths-stamps (paths)
+  "The stamps of PATHS, NIL for one not there."
+  (mapcar (lambda (path) (tuatara.io:path-stamp path :follow nil :failure nil)) paths))
+
+(defun git-stamps (directory &optional (common directory) upstream)
+  "The stamps of the files whose change means the repository changed
+\(GIT-WATCHED-PATHS of git's own DIRECTORY, the common one COMMON and
+UPSTREAM, a remote's branch named as origin/main), NIL for one not there.
+Obsolete since 0.90.51, and to be taken out of what tuatara.git exports at
+1.0: nothing outside the git interface needs it."
+  (git-paths-stamps (git-watched-paths directory common
+                                       (and upstream (concatenate 'string "refs/remotes/" upstream)))))
+
+(defun git-directories-of (paths)
+  "The directories PATHS (GIT-WATCHED-PATHS) are in, those there."
   (remove-duplicates
-   (loop for file in *git-watched-files*
-         for directory = (concatenate 'string dir (directory-namestring file))
+   (loop for path in paths
+         for directory = (directory-namestring path)
          when (eq :directory (tuatara.io:path-kind directory))
            collect directory)
    :test #'string= :from-end t))
@@ -1109,46 +1222,70 @@ files it shows them of, and show it once read; a file with no changes left in
 its section shows none; whether it is looked at only is looked at again
 too. With FRESH, asked for (\\[git], \\[revert-buffer]), a repository read
 on a shadow has it made anew, a reference written over in place seen too,
-and one whose git took too long is tried again (FORGET-GIT-SHADOW). The stamps of git's own files are kept, and the
-directories they are in watched, for GIT-WATCH-TICK to see when the repository
-changes."
+and one whose git took too long is tried again (FORGET-GIT-SHADOW). The
+stamps of the files git changes (GIT-WATCHED-PATHS), taken before it is read,
+are kept, and the directories they are in watched, for GIT-WATCH-TICK to see
+when the repository changes. Only the reading begun last is shown, should
+an earlier one end after it."
   (let ((top (tuatara.buffer:buffer-local buffer :git-top))
         (shown (mapcar (lambda (key) (cons key (git-shown-paths buffer key)))
                        (alexandria:hash-table-keys (tuatara.buffer:buffer-local buffer 'git-shown))))
         (directory (tuatara.buffer:buffer-local buffer 'git-directory))
+        (common (tuatara.buffer:buffer-local buffer 'git-common))
         (previous (tuatara.buffer:buffer-local buffer 'git-state))
-        (ignored (not (member :ignored (list-folded buffer) :test #'equal))))
-    (setf (tuatara.buffer:buffer-local buffer 'git-reading) t
-          (tuatara.buffer:buffer-local buffer 'git-read-at) (get-internal-real-time))
-    (start-git-job "Reading the repository"
-                   (lambda (job)
-                     (when fresh (forget-git-shadow top))
-                     (let* ((look-only (git-look-only-reason top))
-                            (directory (or directory (git-directory job top)))
-                            (state (git-read-state job top directory :previous previous :ignored ignored))
-                            (diffs (loop for (key . paths) in shown
-                                         collect (cons key (git-read-diff job top (car key) paths)))))
-                       (values state diffs directory (git-stamps directory) (git-directories-of directory)
-                               (git-elsewhere-notes top) look-only)))
-                   (lambda (state diffs directory stamps watched elsewhere look-only)
-                     (when (live-buffer-p buffer)
-                       (let ((shown (tuatara.buffer:buffer-local buffer 'git-shown)))
-                         (loop for (key . diff) in diffs
-                               do (if (rest diff) (setf (gethash key shown) diff) (remhash key shown))))
-                       (unless (equal watched (tuatara.buffer:buffer-local buffer 'git-watched))
-                         (directories-followed-changed))
-                       (setf (tuatara.buffer:buffer-local buffer 'git-look-only) look-only
-                             (tuatara.buffer:buffer-local buffer 'git-state) state
-                             (tuatara.buffer:buffer-local buffer 'git-directory) directory
-                             (tuatara.buffer:buffer-local buffer 'git-stamps) stamps
-                             (tuatara.buffer:buffer-local buffer 'git-watched) watched
-                             (tuatara.buffer:buffer-local buffer 'git-elsewhere) elsewhere)
-                       (git-status-render buffer)))
-                   :after (lambda ()
-                            (when (live-buffer-p buffer)
-                              (setf (tuatara.buffer:buffer-local buffer 'git-reading) nil)
-                              (git-read-ignored-when-open buffer)))
-                   :quiet t :buffer buffer)))
+        (ignored (not (member :ignored (list-folded buffer) :test #'equal)))
+        (number (setf (tuatara.buffer:buffer-local buffer 'git-reading-number)
+                      (1+ (tuatara.buffer:buffer-local buffer 'git-reading-number 0)))))
+    (flet ((newest-p () (and (live-buffer-p buffer)
+                             (eql number (tuatara.buffer:buffer-local buffer 'git-reading-number)))))
+      (setf (tuatara.buffer:buffer-local buffer 'git-reading) t
+            (tuatara.buffer:buffer-local buffer 'git-read-at) (get-internal-real-time))
+      (start-git-job "Reading the repository"
+                     (lambda (job)
+                       (when fresh (forget-git-shadow top))
+                       (multiple-value-bind (directory common)
+                           (if directory (values directory common) (git-directory job top))
+                         (let* ((look-only (git-look-only-reason top))
+                                ;; taken first, HEAD's among them: a change made while git reads, or a branch
+                                ;; checked out with another upstream, is seen at the next look
+                                (stamps (git-paths-stamps (git-watched-paths directory common)))
+                                (upstream (git-upstream-reference job top directory))
+                                (paths (git-watched-paths directory common upstream))
+                                (stamps (append stamps (git-paths-stamps (nthcdr (length stamps) paths))))
+                                (state (git-read-state job top directory :previous previous :ignored ignored
+                                                                         :common common))
+                                (diffs (loop for (key . paths) in shown
+                                             collect (cons key (git-read-diff job top (car key) paths)))))
+                           (values state diffs directory common paths stamps (git-directories-of paths)
+                                   (git-elsewhere-notes top) look-only))))
+                     (lambda (state diffs directory common paths stamps watched elsewhere look-only)
+                       (when (newest-p)
+                         (setf (tuatara.buffer:buffer-local buffer 'git-common) common
+                               (tuatara.buffer:buffer-local buffer 'git-watched-paths) paths)
+                         (git-show-read-status buffer state diffs directory stamps watched elsewhere look-only)))
+                     :after (lambda ()
+                              (when (newest-p)
+                                (setf (tuatara.buffer:buffer-local buffer 'git-reading) nil)
+                                (git-read-ignored-when-open buffer)))
+                     :quiet t :buffer buffer))))
+
+(defun git-show-read-status (buffer state diffs directory stamps watched elsewhere look-only)
+  "Show in BUFFER, a status, its repository as GIT-REFRESH-STATUS read it:
+STATE, the DIFFS of the files shown, git's own DIRECTORY, the STAMPS of its
+files and the directories WATCHED, the notes of a repository ELSEWHERE, and
+why it is LOOK-ONLY."
+  (let ((shown (tuatara.buffer:buffer-local buffer 'git-shown)))
+    (loop for (key . diff) in diffs
+          do (if (rest diff) (setf (gethash key shown) diff) (remhash key shown))))
+  (unless (equal watched (tuatara.buffer:buffer-local buffer 'git-watched))
+    (directories-followed-changed))
+  (setf (tuatara.buffer:buffer-local buffer 'git-look-only) look-only
+        (tuatara.buffer:buffer-local buffer 'git-state) state
+        (tuatara.buffer:buffer-local buffer 'git-directory) directory
+        (tuatara.buffer:buffer-local buffer 'git-stamps) stamps
+        (tuatara.buffer:buffer-local buffer 'git-watched) watched
+        (tuatara.buffer:buffer-local buffer 'git-elsewhere) elsewhere)
+  (git-status-render buffer))
 
 (defun git-read-ignored-when-open (buffer)
   "Read BUFFER's repository again (GIT-REFRESH-STATUS) when its section of files
@@ -1221,13 +1358,13 @@ again is looked at once; one a waiting question is about, once it is answered
     (dolist (buffer shown soonest)
       ;; a status a waiting question is about is read again once it is answered
       (when (and (tuatara.buffer:buffer-local buffer 'git-disk-changed) (not (buffer-held-by-question-p buffer)))
-        (let ((directory (tuatara.buffer:buffer-local buffer 'git-directory))
+        (let ((paths (tuatara.buffer:buffer-local buffer 'git-watched-paths))
               (left (if *git-watch-seconds*
                         (- *git-watch-seconds*
                            (tuatara.runtime:seconds-since (or (tuatara.buffer:buffer-local buffer 'git-read-at) 0)))
                         0)))
           (cond ((tuatara.buffer:buffer-local buffer 'git-reading) (setf soonest t))
-                ((and directory (equalp (git-stamps directory) (tuatara.buffer:buffer-local buffer 'git-stamps)))
+                ((and paths (equalp (git-paths-stamps paths) (tuatara.buffer:buffer-local buffer 'git-stamps)))
                  (setf (tuatara.buffer:buffer-local buffer 'git-disk-changed) nil))
                 ((plusp left) (unless (eq soonest t) (setf soonest (min left (or soonest left)))))
                 (t (setf (tuatara.buffer:buffer-local buffer 'git-disk-changed) nil)
@@ -1701,7 +1838,9 @@ Complexity: O(log n)."
 
 (defun git-file-hunk (how)
   "Stage (HOW :STAGE) or unstage (:UNSTAGE) the hunk of the current file at
-point, as git has the file on disk, in the background."
+point, as git has the file on disk, in the background. To unstage, point's
+line is first found in what is staged, past the changes not staged above it
+\(GIT-LINE-BEFORE-HUNKS)."
   (let* ((buffer (current-buffer))
          (file (tuatara.buffer:buffer-file buffer))
          (top (and file (git-top-said buffer))))
@@ -1714,9 +1853,14 @@ point, as git has the file on disk, in the background."
              (start-git-job (if (eq how :stage) "Staging" "Unstaging")
                             (lambda (job)
                               (let* ((directory (tuatara.io:parent-path file))
-                                     (diff (git-read-diff job directory (if (eq how :stage) :unstaged :staged)
-                                                          (list (tuatara.io:native-file-name file))))
-                                     (hunk (find-if (lambda (h) (git-hunk-covers-p h line)) (rest diff))))
+                                     (name (list (tuatara.io:native-file-name file)))
+                                     (diff (git-read-diff job directory (if (eq how :stage) :unstaged :staged) name))
+                                     ;; the line as what is staged has it
+                                     (at (if (eq how :stage)
+                                             line
+                                             (git-line-before-hunks (rest (git-read-diff job directory :unstaged name))
+                                                                    line)))
+                                     (hunk (find-if (lambda (h) (git-hunk-covers-p h at)) (rest diff))))
                                 (when hunk
                                   (git-job-output job top (git-apply-arguments how)
                                                   :input (git-patch (first diff) (list hunk))))

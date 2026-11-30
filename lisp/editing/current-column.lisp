@@ -28,7 +28,7 @@ selected window."
   "The column point is in, as WINDOW's rulers have them, a list of one (COLUMN
 :current-column), COLUMN counted from the line's start as the window's text
 is scrolled sideways: while WINDOW is the selected window, its buffer wants
-the column (CURSOR-COLUMN-P) and point is shown; else none."
+the column (CURRENT-COLUMN-P) and point is shown; else none."
   (when (and *editor* (eq window (editor-window *editor*))
              (current-column-p (tuatara.display:window-buffer window)))
     (multiple-value-bind (row column) (tuatara.display:window-point-position window)

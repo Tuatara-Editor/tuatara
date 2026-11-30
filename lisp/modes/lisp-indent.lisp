@@ -72,8 +72,9 @@ is inside a string that the octet DELIMITER ends and that began at STRING-START,
 ROPE's octets from CHUNK-START, read ahead. SIZE is where the text ends. With
 no ROPE, CHUNK is the whole text. ON-ELEMENT, when given, is called with the
 start, the end and the depth of each complete expression. With ELEMENTS-KEPT
-NIL, the lists open keep none of the expressions inside them, and nothing is
-made for each one."
+NIL, the lists open are no LISP-FRAMEs on STACK but OPEN-COUNT pairs in OPENS,
+keeping none of the expressions inside them, and nothing is made for each
+expression or list."
   (rope nil :read-only t :documentation "The text read.")
   (size 0 :type fixnum :read-only t :documentation "Where the text ends.")
   (on-element nil :type (or null function) :read-only t
@@ -81,7 +82,11 @@ made for each one."
   (elements-kept t :read-only t
                  :documentation "Whether the lists open keep the expressions inside them (LISP-FRAME-ELEMENTS).")
   (position 0 :type fixnum :documentation "The octet reading goes on from.")
-  (stack '() :documentation "The lists open where reading stopped, the innermost first.")
+  (stack '() :documentation "The lists open where reading stopped, the innermost first, while elements are kept.")
+  (opens (make-array 0 :element-type 'fixnum) :type (simple-array fixnum (*))
+         :documentation "While elements are not kept, the lists open where reading stopped, the outermost first:
+the octet of each one's opening bracket, then where it starts, marks before the bracket included.")
+  (open-count 0 :type fixnum :documentation "How many lists OPENS holds, while elements are not kept.")
   (prefix nil :documentation "Where the marks before an expression not yet read begin, or NIL.")
   (inside nil :documentation ":STRING or :COMMENT when reading stopped inside one, else NIL.")
   (delimiter 0 :type fixnum :documentation "The octet ending the string reading stopped inside.")
@@ -93,6 +98,19 @@ made for each one."
 
 (setf (documentation 'make-lisp-scan 'function) "A LISP-SCAN of ROPE about to read from POSITION, nothing open.")
 
+(declaim (inline open-pushed))
+(defun open-pushed (opens count open start)
+  "OPENS, a scan's lists open while it keeps no elements (LISP-SCAN-OPENS),
+with the list opened at OPEN and starting at START put in place COUNT: OPENS
+itself, or a copy twice as long when it is full."
+  (declare (type (simple-array fixnum (*)) opens) (type fixnum count open start))
+  (let ((opens (if (< (1+ (* 2 count)) (length opens))
+                   opens
+                   (replace (make-array (max 32 (* 2 (length opens))) :element-type 'fixnum) opens))))
+    (setf (aref opens (* 2 count)) open
+          (aref opens (1+ (* 2 count))) start)
+    opens))
+
 (defun advance-scan (scan target)
   "Read SCAN's text on to octet TARGET, or just past it when an expression or a
 comment runs over it, and return SCAN."
@@ -103,10 +121,13 @@ comment runs over it, and return SCAN."
          (elements-kept (lisp-scan-elements-kept scan))
          (i (lisp-scan-position scan))
          (stack (lisp-scan-stack scan))
+         (opens (lisp-scan-opens scan))
+         (open-count (lisp-scan-open-count scan))
          (prefix (lisp-scan-prefix scan))
          (chunk (lisp-scan-chunk scan))
          (base (lisp-scan-chunk-start scan)))
-    (declare (type fixnum size i base) (type (simple-array (unsigned-byte 8) (*)) chunk))
+    (declare (type fixnum size i base open-count) (type (simple-array (unsigned-byte 8) (*)) chunk)
+             (type (simple-array fixnum (*)) opens))
     (labels ((at (j)
                (declare (type fixnum j))
                (let ((k (- j base)))
@@ -120,7 +141,7 @@ comment runs over it, and return SCAN."
              (element (start end)
                (declare (type fixnum start end))
                (when (and stack elements-kept) (frame-add (first stack) (or prefix start) end))
-               (when on-element (funcall on-element (or prefix start) end (length stack)))
+               (when on-element (funcall on-element (or prefix start) end (if elements-kept (length stack) open-count)))
                (setf prefix nil))
              (finish-string ()
                ;; on through the string to its end; NIL when TARGET comes first
@@ -175,14 +196,17 @@ comment runs over it, and return SCAN."
                      (59                                                        ; ; to the line's end
                       (loop while (and (< i size) (/= (at i) 10) (/= (at i) 13)) do (incf i)))
                      (40
-                      (push (make-lisp-frame i (or prefix i)) stack)
+                      (if elements-kept
+                          (push (make-lisp-frame i (or prefix i)) stack)
+                          (setf opens (open-pushed opens open-count i (or prefix i)) open-count (1+ open-count)))
                       (setf prefix nil)
                       (incf i))
                      (41
-                      (let ((frame (pop stack)))
-                        (setf prefix nil)
-                        (incf i)
-                        (when frame (element (lisp-frame-start frame) i))))
+                      (setf prefix nil)
+                      (incf i)
+                      (cond (elements-kept
+                             (let ((frame (pop stack))) (when frame (element (lisp-frame-start frame) i))))
+                            ((plusp open-count) (element (aref opens (1+ (* 2 (decf open-count)))) i))))
                      ((34 124)                                                  ; "..." or |...|
                       (setf (lisp-scan-inside scan) :string
                             (lisp-scan-delimiter scan) b
@@ -210,6 +234,8 @@ comment runs over it, and return SCAN."
                      (t (read-atom i i)))))))
     (setf (lisp-scan-position scan) i
           (lisp-scan-stack scan) stack
+          (lisp-scan-opens scan) opens
+          (lisp-scan-open-count scan) open-count
           (lisp-scan-prefix scan) prefix
           (lisp-scan-chunk scan) chunk
           (lisp-scan-chunk-start scan) base)
@@ -233,7 +259,9 @@ the octets below END are read."
                                      :on-element (and elements
                                                       (lambda (start end depth) (push (list start end depth) found))))))
     (advance-scan scan end)
-    (values (nreverse found) (mapcar #'lisp-frame-start (lisp-scan-stack scan)))))
+    (values (nreverse found)
+            (let ((opens (lisp-scan-opens scan)))
+              (loop for k from (1- (lisp-scan-open-count scan)) downto 0 collect (aref opens (1+ (* 2 k))))))))
 
 ;;; Where a line lines up
 
@@ -274,7 +302,8 @@ the octets below END are read."
             ;; forms whose names Lisp code of other dialects uses too
             ("autoload" defun) ("defalias" defun) ("defvaralias" defun) ("define-category" defun)
             ("condition-case" 2) ("save-excursion" 0) ("save-restriction" 0) ("save-current-buffer" 0)
-            ("while" 1) ("handling-errors-reported" (4 4 &rest (&whole 2 &lambda &body))) ("ignore-errors" 0) ("with-no-warnings" 0)
+            ("while" 1) ("handling-errors-reported" (4 4 &rest (&whole 2 &lambda &body))) ("ignore-errors" 0)
+            ("with-no-warnings" 0)
             ("dlet" 1) ("letrec" 1) ("while-let" 1) ("named-let" 2) ("cl-flet" 1)
             ("if-let" 2) ("if-let*" 2) ("when-let" 1) ("when-let*" 1) ("and-let*" 1)
             ("with-temp-file" 1) ("with-timeout" 1)
@@ -339,7 +368,7 @@ character cut at either end shows as its octets."
 past those marks (' ` , @ and #, not the # of #\\x) and blanks between them."
   (let ((p position))
     (loop for b = (lisp-octet line p)
-          while (or (member b '(32 9 10 12 13 39 96 44 64))
+          while (or (lisp-blank-octet-p b) (member b '(39 96 44 64))
                     (and (= b 35) (/= (lisp-octet line (1+ p)) 92)))
           do (incf p))
     p))
@@ -573,19 +602,21 @@ expression is no symbol."
 
 (defun extended-loop-p (line frame)
   "True when the loop form in FRAME is an extended loop: its second expression,
-before the line or after, is a keyword or a word, not a list."
+before the line or after, is a keyword or a word, not a list. Looked for after
+the line no more than *LISP-INDENT-REACH* octets on, past which it is taken to
+be extended, as when the form ends with no second expression."
   (let ((count (lisp-frame-count frame)))
     (if (>= count 2)
         (let ((b (lisp-octet line (element-start frame 1))))
           (or (= b 58) (alphanumericp (code-char b))))
         ;; the second expression comes at or after the line: look in the text
         (let* ((rope (lisp-line-rope line))
-               (size (tuatara.text:rope-octet-length rope))
-               (p (if (= count 1) (element-end frame 0) (1+ (lisp-frame-open frame)))))
+               (p (if (= count 1) (element-end frame 0) (1+ (lisp-frame-open frame))))
+               (size (min (tuatara.text:rope-octet-length rope) (+ p *lisp-indent-reach*))))
           (loop
             (when (>= p size) (return t))
             (let ((b (tuatara.text:rope-octet rope p)))
-              (cond ((member b '(32 9 10 12 13)) (incf p))
+              (cond ((lisp-blank-octet-p b) (incf p))
                     ((= b 59) (setf p (1+ (tuatara.text:rope-line-end rope p))))
                     ((= b 41) (return t))
                     (t (return (or (= b 58) (alphanumericp (code-char b))))))))))))

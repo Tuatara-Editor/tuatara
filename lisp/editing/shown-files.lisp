@@ -61,19 +61,26 @@ stopped; NIL for a look started again or stopped since."
       (setf (tuatara.buffer:buffer-local buffer key) nil)
       (not (eq (tuatara.runtime:job-status job) :stopped)))))
 
+(defun surroundings-refusal (buffer)
+  "Why the file BUFFER shows may not be looked at with what is around it (its
+directory, its repository), a phrase, or NIL when it may: BUFFER has no file,
+or opened it safely, whose surroundings may not be read, or shows text no
+program may see (decrypted: :PLAINTEXT), or the copy of a file on another
+machine, whose surroundings here are not its own."
+  (cond ((null (tuatara.buffer:buffer-file buffer)) "it has no file")
+        ((tuatara.io:safe-visit-p buffer) "it is opened safely")
+        ((buffer-remote buffer) "it is the copy of a file on another machine")
+        ((tuatara.io:buffer-plaintext-p buffer) "its text was decrypted")))
+
 (defun look-at-shown-files (editor key look &key again (most most-positive-fixnum))
   "Look at each file EDITOR's windows show: LOOK, a function of its buffer,
 called once, the buffer's local KEY marking it done, for a file of at most
 MOST octets; AGAIN, a function of the buffer, called each time after, when
-given. Never a file opened safely, whose surroundings may not be read, nor
-one whose text no program may see (decrypted: :PLAINTEXT), nor the copy of a
-file on another machine, whose surroundings here are not its own."
+given. Never a file whose surroundings may not be looked at
+\(SURROUNDINGS-REFUSAL)."
   (do-frames-windows (window editor)
     (let ((b (tuatara.display:window-buffer window)))
-      (when (and (tuatara.buffer:buffer-file b)
-                 (not (tuatara.io:safe-visit-p b))
-                 (not (buffer-remote b))
-                 (not (tuatara.io:buffer-plaintext-p b)))
+      (unless (surroundings-refusal b)
         (cond ((null (tuatara.buffer:buffer-local b key))
                (setf (tuatara.buffer:buffer-local b key) t)
                (when (<= (tuatara.buffer:buffer-size b) most)

@@ -1,22 +1,21 @@
 #!/usr/bin/env bash
 # tools/distro-packages.sh --- Make Tuatara into Fedora, Ubuntu and Arch packages.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-# Make build/packages/: a Fedora package (.rpm), an Ubuntu package (.deb) and
-# an Arch package (.pkg.tar.zst), each installed with the system's own package
+# Make build/packages/: a Fedora package (.rpm), an Ubuntu package (.deb) and an
+# Arch package (.pkg.tar.zst), each installed with the system's own package
 # manager, which also fetches the libraries Tuatara needs (GTK 4, ncurses,
 # OpenSSL's crypto, zstd, the C++ runtime) and offers the programs some of its
 # features run, recommended (enchant for spelling, bubblewrap, ImageMagick,
 # poppler's tools, git, man-db with groff, libnotify, bsdtar, 7-Zip) or
 # suggested (GnuPG, xdg-utils, LibreOffice, TeX Live): the packages
 # *outside-programs* names (lisp/files/outside-programs.lisp), which a test
-# holds the lists here to. All three hold Tuatara as
-# tools/release.sh lays it out, in
-# /usr/lib/tuatara/, with the command tuatara in /usr/bin, the desktop entries
-# (Tuatara, and Tuatara (client), which opens files in a window of the daemon),
-# written by the program itself, and the icons; each is made by its system's own tools (rpmbuild, dpkg-deb,
-# makepkg) in a container of the system's image pinned in tools/containers.sh,
-# kept between runs. They are for Fedora 44, Ubuntu 26.04 and later, and Arch
-# as it is.
+# holds the lists here to. All three hold Tuatara as tools/release.sh lays it
+# out, in /usr/lib/tuatara/, with the command tuatara in /usr/bin, the desktop
+# entries (Tuatara, and Tuatara (client), which opens files in a window of the
+# daemon), written by the program itself, and the icons; each is made by its
+# system's own tools (rpmbuild, dpkg-deb, makepkg) in a container of the
+# system's image pinned in tools/containers.sh, kept between runs. They are for
+# Fedora 44, Ubuntu 26.04 and later, and Arch as it is.
 #
 # The version is Tuatara's (tuatara.asd) with the day and commit it is made
 # from, as each system writes a snapshot's; the packager is TUATARA_PACKAGER
@@ -34,7 +33,6 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 . tools/containers.sh
-. tools/inside.sh
 
 check=""
 systems=()
@@ -49,7 +47,7 @@ done
 
 out="$root/build/packages"
 stage="$out/root"
-version=$(sed -n 's/^ *:version "\(.*\)"$/\1/p' tuatara.asd)
+version=$(tuatara_version .)
 commit=$(git rev-parse --short=7 HEAD)
 day=$(git log -1 --format=%cd --date=format:%Y%m%d HEAD)
 changelog_day=$(LC_ALL=C git log -1 --format=%cd --date=format:'%a %b %d %Y' HEAD)
@@ -135,7 +133,7 @@ Packager: $packager
 ExclusiveArch: x86_64
 AutoProv: no
 Requires: gtk4 ncurses-libs openssl-libs libzstd libstdc++
-Recommends: enchant2 bubblewrap ImageMagick poppler-utils git-core man-db groff-base libnotify bsdtar 7zip
+Recommends: enchant2 bubblewrap ImageMagick poppler-utils git-core >= 2.41 man-db groff-base libnotify bsdtar 7zip
 Suggests: gnupg2 xdg-utils libreoffice-writer libreoffice-calc libreoffice-impress texlive-xetex texlive-luatex
 
 %description
@@ -167,10 +165,16 @@ EOF
 ubuntu() {
   local container=tuatara-package-ubuntu deb=/tmp/package/root
   pinned_container "$container" "$ubuntu_image" 'true'
-  refresh_container "$container" 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq >/dev/null'
+  refresh_container "$container" \
+    'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq >/dev/null'
   put_stage "$container" /tmp/package
+  licences_note='The licences of SBCL (sbcl/), of the Lisp libraries compiled into the program'
+  licences_note+=' (lisp/NAME/), of the terminal library (LICENSE-ghostty) and of what it compiles in'
+  licences_note+=' (terminal/NAME/, terminal/licenses.tsv) and of each grammar (grammars/NAME/, grammars.tsv)'
+  licences_note+=' are in /usr/share/licenses/tuatara/.'
   podman exec "$container" sh -c "mkdir -p $deb/DEBIAN $deb/usr/share/doc/tuatara &&
-    { cat $deb/usr/share/licenses/tuatara/LICENSE; printf '\n%s\n' 'The licences of SBCL (sbcl/), of the Lisp libraries compiled into the program (lisp/NAME/), of the terminal library (LICENSE-ghostty) and of what it compiles in (terminal/NAME/, terminal/licenses.tsv) and of each grammar (grammars/NAME/, grammars.tsv) are in /usr/share/licenses/tuatara/.'; } > $deb/usr/share/doc/tuatara/copyright"
+    { cat $deb/usr/share/licenses/tuatara/LICENSE
+      printf '\n%s\n' '$licences_note'; } > $deb/usr/share/doc/tuatara/copyright"
   podman exec -i "$container" sh -c "cat > $deb/DEBIAN/control" <<EOF
 Package: tuatara
 Version: $deb_version
@@ -178,7 +182,8 @@ Architecture: amd64
 Maintainer: $packager
 Installed-Size: $(du -sk "$stage" | cut -f1)
 Depends: libc6 (>= 2.43), libgtk-4-1, libncursesw6, libssl3t64 | libssl3, libzstd1, libstdc++6
-Recommends: libenchant-2-2, bubblewrap, imagemagick, poppler-utils, git, man-db, groff-base, libnotify-bin, libarchive-tools, 7zip
+Recommends: libenchant-2-2, bubblewrap, imagemagick, poppler-utils, git (>= 1:2.41), man-db, groff-base,
+ libnotify-bin, libarchive-tools, 7zip
 Suggests: gnupg, xdg-utils, libreoffice-writer, libreoffice-calc, libreoffice-impress, texlive-xetex, texlive-luatex
 Section: editors
 Priority: optional
@@ -216,7 +221,7 @@ optdepends=('enchant: spelling'
             'openjpeg2: pictures'
             'libjxl: pictures'
             'poppler: PDF files'
-            'git: the git interface'
+            'git>=2.41: the git interface'
             'man-db: manual pages'
             'groff: manual pages'
             'libnotify: notifications told on the desktop'
@@ -249,7 +254,8 @@ check_package() {
   local container="tuatara-check-$1" file status=0
   file=$(package_file "$1")
   podman rm -f -t 0 "$container" >/dev/null 2>&1 || true
-  podman run -d --name "$container" --security-opt unmask=/proc/* --security-opt label=disable "$2" sleep infinity >/dev/null
+  podman run -d --name "$container" --security-opt unmask=/proc/* --security-opt label=disable \
+    "$2" sleep infinity >/dev/null
   podman exec "$container" mkdir -p /tmp/package &&
   podman cp "$out/$file" "$container:/tmp/package/$file" &&
   podman exec "$container" sh -c "$3" >/dev/null &&
@@ -291,7 +297,8 @@ if [ -n "$check" ]; then
       fedora) check_package fedora "$fedora_image" "dnf -y -q install /tmp/package/$rpm_file util-linux-script" ;;
       ubuntu) check_package ubuntu "$ubuntu_image" "apt-get update -qq &&
                 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /tmp/package/$deb_file" ;;
-      arch) check_package arch "$arch_image" "pacman -Sy --noconfirm -q && pacman -U --noconfirm /tmp/package/$arch_file" ;;
+      arch) check_package arch "$arch_image" \
+        "pacman -Sy --noconfirm -q && pacman -U --noconfirm /tmp/package/$arch_file" ;;
     esac
   done
 fi

@@ -104,10 +104,6 @@ change; NIL for a buffer whose lines end with a newline alone."
                      (setf (tuatara.buffer:buffer-local buffer 'org-fresh-returns) (cons version returns))
                      returns)))))))
 
-(defun org-returns-before (returns position)
-  "How many of RETURNS (ORG-STRIP-RETURNS) are before POSITION."
-  (tuatara.runtime:bisect (mid 0 (length returns)) (< (aref returns mid) position)))
-
 (defun org-raw-char->char (returns char)
   "The character of a text Org reads at the character CHAR of the raw text it
 was read from, which lost RETURNS (ORG-STRIP-RETURNS): the carriage returns
@@ -124,7 +120,8 @@ at a line's end standing before its carriage return and line feed (CR LF). For
 a text read from a part of BUFFER, BASE is the character of BUFFER the part
 begins at, RETURNS those the part's text left out."
   (tuatara.text:char->byte (tuatara.buffer:buffer-text buffer)
-                           (+ base (if returns (+ position (org-returns-before returns position)) position))))
+                           (+ base position
+                              (if returns (tuatara.runtime:first-index-at-or-after returns position) 0))))
 
 (defun org-byte->char (buffer byte returns &optional (base 0))
   "The character of the text Org reads of BUFFER at its octet BYTE: the
@@ -204,10 +201,11 @@ RESULT in one step, EDITOR, when given, woken for it."
                (setf (org-state-wanted state) nil
                      (org-state-worker state) nil)
                (return)))))
-    ;; ended however it ended: the next parse asked for starts a worker of its own
+    ;; ended however it ended: the next parse asked for, of this version too, starts a worker of its own
     (sb-thread:with-mutex ((org-state-lock state))
       (when (eq (org-state-worker state) sb-thread:*current-thread*)
-        (setf (org-state-worker state) nil)))))
+        (setf (org-state-worker state) nil
+              (org-state-wanted state) nil)))))
 
 (defun org-worker-alive-p (state)
   "True while STATE has a parse worker running."
@@ -349,11 +347,12 @@ gives the parse of the text as it is now."
   (eql (org-state-version (org-buffer-state buffer)) (tuatara.buffer:buffer-version buffer)))
 
 (defun org-parse-now (buffer)
-  "BUFFER's ORG-PARSE of its text as it is now, NIL when it has no Org
-structure: a small buffer parsed at once (*ORG-PARSE-AT-ONCE*); a large one
-whose parse is behind its text waited for while it is parsed in the
-background, asked for again when no worker is left to parse it, the editor
-reading keys meanwhile (\\`C-g' gives the command up)."
+  "BUFFER's ORG-PARSE of its text as it is now, always one, a text the parser
+cannot read read as holding nothing (ORG-UNPARSED): a small buffer parsed at
+once (*ORG-PARSE-AT-ONCE*); a large one whose parse is behind its text
+waited for while it is parsed in the background, asked for again when no
+worker is left to parse it, the editor reading keys meanwhile (\\`C-g' gives
+the command up)."
   (let ((state (org-buffer-state buffer))
         (version (tuatara.buffer:buffer-version buffer)))
     (if (or (<= (tuatara.buffer:buffer-size buffer) *org-parse-at-once*)
@@ -491,7 +490,7 @@ BUFFER's whole parse (ORG-PARSE-NOW), waited for when it is behind."
 \(ORG-PARSE-NOW), for a command that found what is at a place in the part
 and goes on to look through the whole note."
   (if (org-parse-view parse)
-      (or (org-parse-now (org-parse-buffer parse)) parse)
+      (org-parse-now (org-parse-buffer parse))
       parse))
 
 (defun org-parse-point (parse)

@@ -460,7 +460,8 @@ def fence(scratch, editor):
            "XDG_STATE_HOME": dirs["state"], "XDG_DATA_HOME": dirs["data"], "XDG_CACHE_HOME": dirs["cache"],
            "XDG_RUNTIME_DIR": dirs["runtime"], "TMPDIR": dirs["tmp"], "GNUPGHOME": dirs["keys"],
            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
-    if editor == "emacs" and os.environ.get("BENCH_EMACS_VLF"):
+    # both Emacs entries read the one init file, which reads this
+    if editor.startswith("emacs") and os.environ.get("BENCH_EMACS_VLF"):
         env["BENCH_EMACS_VLF"] = os.environ["BENCH_EMACS_VLF"]
     return env
 
@@ -898,6 +899,9 @@ def main():
     args = parser.parse_args()
     wrap = shlex.split(args.wrap)
     editors = args.editors.split(",")
+    if args.scenario == "replace":
+        # an editor with no way of replacing every match (emacs-writable) has no replace run
+        editors = [e for e in editors if "replace_all" in EDITORS[e]]
     with open(os.path.join(args.data, "manifest.json")) as f:
         manifest = json.load(f)
     entries = []

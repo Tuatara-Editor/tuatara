@@ -52,9 +52,16 @@ with a letter or digit, and nothing after them, not even a line end."
 (defun start-template-import (path make)
   "Ask the template's name (offered from PATH's) and make the document at
 PATH a template and its note template with MAKE in the background; nothing
-when PATH is NIL, no document named."
-  (let ((name (and path (read-string "Template name: " :initial (title-slug (tuatara.io:native-file-stem path))))))
+when PATH is NIL, no document named. A document Tuatara may not read with
+its own readers (READ-HERE-REASON: from outside, evidence, or shown safely)
+is refused before anything is asked, nothing of it read."
+  (let* ((withheld (and path (read-here-reason (tuatara.io:native path) (current-buffer))))
+         (name (and path (not withheld)
+                    (read-string "Template name: " :initial (title-slug (tuatara.io:native-file-stem path))))))
     (cond ((null path))
+          (withheld
+           (message "~a is not made a template: ~a, so Tuatara does not read it"
+                    (tuatara.io:native-file-name path) withheld))
           ((zerop (length name)) (message "No name: nothing made"))
           ((not (template-name-p name))
            (message "A template's name is letters, digits, - and _: nothing made"))
@@ -85,11 +92,12 @@ When it is done a new note begun from it is shown, and
 \\[org-export-docx] then writes a document that looks as the one given, your
 values in its fields and your text in its design. Its macros, comments and
 tracked changes are left out; nothing in it is run, and nothing is written
-beside it. In the background."
+beside it. A document from outside or in evidence is not read (READ-HERE-P).
+In the background."
   (let* ((buffer (current-buffer))
          (shown (let ((shown (or (let ((view (pdf-view-of buffer)))
                                    (and view (pdf-view-maker view) (pdf-view-path view)))
-                                 (tuatara.buffer:buffer-local buffer 'office-reading))))
+                                 (shown-file buffer :copy t))))
                   (and shown (eq :docx (getf (office-file-format shown) :kind)) shown))))
     (start-template-import (or shown (read-native-path "Word document to make a template of: " :kind :file))
                            #'docx-import)))
@@ -107,9 +115,10 @@ also its note template, NAME in ~/.config/tuatara/note-templates/. That is
 text as Org (sections, lists, tables, pictures, footnotes) to write over. When
 it is done a new note begun from it is shown, and
 \\[insert-formatted-note-template] NAME begins each one after.
-\\[org-export-latex-pdf] then writes a PDF that looks as the document given. A
-document that has {{{body}}} already is taken as it is. Nothing in it is run,
-the files it \\inputs are not read, and nothing is written beside it. In the
+\\[org-export-latex-pdf-enhanced] then writes a PDF that looks as the document
+given. A document that has {{{body}}} already is taken as it is. Nothing in it
+is run, the files it \\inputs are not read, and nothing is written beside it. A
+document from outside or in evidence is not read (READ-HERE-P). In the
 background."
   (let* ((file (tuatara.buffer:buffer-file (current-buffer)))
          (shown (and file (string-equal "tex" (tuatara.io:native-file-type file)) (tuatara.io:native file))))

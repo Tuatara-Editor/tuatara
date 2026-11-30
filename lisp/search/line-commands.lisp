@@ -92,25 +92,25 @@ read-only buffer."
   "Delete the lines the selection touches in which a regular expression, asked
 for in the minibuffer, finds a match. That is every line any part of a match
 lies on, as one search of the text finds the matches, a match running over
-several lines deleting them all. ^ and $ are a line's start and end, so that ^$
-deletes the empty lines. Smart case, as in search: a pattern with a capital
-letter, or naming a case ([[:upper:]], \\p{Lu}), heeds case. Says how many were
-deleted. In a file of records cut into columns, a CSV, a log, JSON Lines and the
-others \\[search-filter-show-records] names, a column is asked for first
-\(nothing for the whole line), the pattern tried on its value alone, and a
-header line always stays. A column of a line longer than *REWRITE-LINE-LIMIT*
-octets would be tried on its first part alone, so then nothing is deleted, and
-that is said. Without a selection, does nothing and
+several lines deleting them all. ^ and $ are a line's start and end, so that
+^$ deletes the empty lines. Smart case, as in search: a pattern with a capital
+letter, or naming a case ([[:upper:]], \\p{Lu}), heeds case. Says how many
+were deleted. In a file of records cut into columns, a CSV, a log, JSON Lines
+and the others \\[search-filter-show-records] names, a column is asked for
+first (nothing for the whole line), the pattern tried on its value alone, and
+a header line always stays. A column of a line longer than
+*REWRITE-LINE-LIMIT* octets would be tried on its first part alone, so then
+nothing is deleted, and that is said. Without a selection, does nothing and
 says so; a large selection is handled in the background."
   (filter-lines 'flush-lines nil))
 
 (define-command keep-lines ()
   "Delete the lines the selection touches in which a regular expression, asked
-for in the minibuffer, finds no match, keeping those it matches. The pattern is
-found as for flush-lines, in a file of records on the column asked for, nothing
-deleted when a line is longer than *REWRITE-LINE-LIMIT* octets. Says how many
-were deleted. Without a selection, does nothing and
-says so; a large selection is handled in the background."
+for in the minibuffer, finds no match, keeping those it matches. The pattern
+is found as for flush-lines, in a file of records on the column asked for,
+nothing deleted when a line is longer than *REWRITE-LINE-LIMIT* octets. Says
+how many were deleted. Without a selection, does nothing and says so; a large
+selection is handled in the background."
   (filter-lines 'keep-lines t))
 
 (define-command list-keep-records ()

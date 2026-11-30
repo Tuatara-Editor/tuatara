@@ -116,10 +116,17 @@ changes files in a buffer opened safely (MODE-COMMAND-REFUSAL)."
 (defun command-candidates (&key everywhere)
   "Completion candidates for every command that can run here (not those made for
 another kind of buffer or for keys alone), or with EVERYWHERE for every command
-there is: its key bindings in brackets right after its name, and the first
-sentence of its docstring at the right."
-  (let ((keymaps (active-keymaps *editor*)))
+there is, each name once: its key bindings in brackets right after its name,
+and the first sentence of its docstring at the right."
+  (let ((keymaps (active-keymaps *editor*))
+        (named (make-hash-table :test 'equal)))
+    ;; one candidate a name: a package's command and the stub that stood for it before it loaded are one command
+    ;; by name, the package's own (made as the package loaded, not while the editor runs) taken
     (loop for symbol being the hash-keys of *commands*
+          do (let* ((name (symbol-name symbol)) (kept (gethash name named)))
+               (when (or (null kept) (and (command-made-while-running-p kept) (not (command-made-while-running-p symbol))))
+                 (setf (gethash name named) symbol))))
+    (loop for symbol being the hash-values of named
           unless (and (not everywhere) (or (key-only-command-p symbol) (command-refusal-reason symbol)))
           collect (let ((symbol symbol)
                         (name (string-downcase (symbol-name symbol))))
@@ -160,9 +167,10 @@ them."
     (complete-at-point-in b :words t)))
 
 (defun complete-at-point-in (b &key quiet words)
-  "Complete the word at point of B as its major mode offers (MODE-COMPLETION-AT-POINT);
-where it offers nothing, with WORDS the words of the buffers (WORD-COMPLETION-AT-POINT),
-or with WORDS :ONLY those alone; where nothing is offered, say so, unless QUIET."
+  "Complete the word at point of B as its major mode offers
+\(MODE-COMPLETION-AT-POINT); where it offers nothing, with WORDS the words of
+the buffers (WORD-COMPLETION-AT-POINT), or with WORDS :ONLY those alone; where
+nothing is offered, say so, unless QUIET."
   (flet ((complete (&optional start end candidates annotate document constituent keep-order)
            (if (null start)
                (unless quiet (message "Nothing to complete here"))

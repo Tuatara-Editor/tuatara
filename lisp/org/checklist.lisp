@@ -72,8 +72,8 @@ it and the item, and return true; else NIL."
   (let ((buffer (current-buffer)))
     (when (org-checkbox-line-p (buffer-line-head buffer (point)))
       (let* ((parse (org-parse-now buffer))
-             (position (and parse (org-parse-point parse)))
-             (item (and parse (org-checkbox-item-at (org-parse-tree parse) (org-parse-text parse) position))))
+             (position (org-parse-point parse))
+             (item (org-checkbox-item-at (org-parse-tree parse) (org-parse-text parse) position)))
         (when item
           (funcall function parse position item)
           t)))))
@@ -141,7 +141,7 @@ large note only the part holding OCTET is read (ORG-PARSE-AT-NOW)."
   "After the TODO keyword of the headline point is on changed in BUFFER: the
 headline above brought up to date, as ORG-SUMMARY-TODO does."
   (let* ((parse (org-parse-now buffer))
-         (headline (and parse (org-current-headline (org-parse-tree parse) (org-parse-point parse))))
+         (headline (org-current-headline (org-parse-tree parse) (org-parse-point parse)))
          (parent (and headline (org-node-parent headline))))
     (when (and parent (eq (org-node-type parent) 'headline))
       (org-summary-todo buffer (org-parse-octet parse (org-node-begin parent))))))

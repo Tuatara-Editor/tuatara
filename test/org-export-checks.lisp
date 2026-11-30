@@ -118,7 +118,10 @@
       (sb-posix:utimes file (+ 946684800 43200) (+ 946684800 43200))
       (let ((html (tuatara.defaults::org-html-document text :file file)))
         (true (search "Changed 2000-01-01" html) "~a" html)
-        (true (search (format nil "made ~d" (nth-value 5 (decode-universal-time (get-universal-time)))) html))))))
+        (true (search (format nil "made ~d" (nth-value 5 (decode-universal-time (get-universal-time)))) html)))
+      ;; the time now is Org's, which a test or a background job fixes
+      (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 12 1 6 2031)))
+        (true (search "made 2031" (tuatara.defaults::org-html-document text :file file)))))))
 
 (define-test (latex-export export-drawer-after-a-last-line-unended)
   ;; a heading on the last line, no newline after it: the drawer goes on a line of its own below it

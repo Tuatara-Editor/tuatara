@@ -8,14 +8,15 @@
   (:import-from #:tuatara.buffer #:hex-view-p)
   (:documentation "The layout engine producing glyph rows from snapshots and window state; faces,
 fonts, rich cells, windows and frames.")
-  (:export #:buffer-header-line #:add-replacements #:remove-replacements #:buffer-replacements-p
+  (:export #:buffer-header-line #:static-header-line #:add-replacements #:remove-replacements #:buffer-replacements-p
            #:buffer-replacements)
   (:export #:escape-controls #:shown-name)
-  (:export #:*direction-controls* #:*escaped-invisibles* #:in-ranges-p #:fit-columns #:pad-columns #:shorten-string
+  (:export #:*direction-controls* #:in-ranges-p #:fit-columns #:pad-columns #:shorten-string
            #:fill-words #:*screen-column-reach*)
   (:export #:char-columns #:cluster-columns #:mark-code-p #:*mark-base* #:string-columns #:string-column-starts
            #:chars-in-columns #:docstring-paragraphs #:next-tab-stop #:char-display #:control-char-display
-           #:raw-byte-display #:*invisible-characters* #:invisible-code-p #:hiding-code-p #:invisible-code-display
+           #:raw-byte-display #:*invisible-characters* #:invisible-code-p #:hiding-code-p #:hiding-at-p
+           #:misleading-code-p #:line-separator-code-p #:invisible-code-display
            #:host-invisible-characters-p #:invisible-characters-of
            #:row #:row-p #:row-string #:row-bytes #:row-start #:row-end #:row-columns #:row-continuation-p #:row-last-p
            #:row-shown-end #:row-truncated-p
@@ -27,7 +28,8 @@ fonts, rich cells, windows and frames.")
            #:shown-ranges #:lines-left-out #:visible-line-start #:visible-line-end #:point-out-of-folds
            #:*fold-ellipsis* #:row-faces #:row-char-bytes #:row-spans #:row-extend #:merge-face #:apply-highlights
            #:layout #:point-row-column
-           #:face #:define-face #:find-face #:set-face-attributes #:resolve-face-spec #:face-ground #:cursor-colour
+           #:face #:define-face #:find-face #:set-face-attributes #:add-face #:faces-version #:resolve-face-spec
+           #:face-ground #:cursor-colour
            #:resolve-face-underline-colour #:combine-faces #:resolve-face-font #:*row-scaling* #:row-scale #:text-scale
            #:row-float-start
            #:face-attribute #:*faces* #:*face-generation* #:*theme-generation* #:make-face-cache #:face-cache-table
@@ -50,7 +52,7 @@ fonts, rich cells, windows and frames.")
            #:window-page-sideways #:advance-column #:screen-slice-keys #:buffer-slice-keys #:buffer-screen-column
            #:buffer-move-to-screen-column #:buffer-screen-slice #:scroll-lines
            #:host-tab-width #:sensible-tab-width #:tab-width-of #:host-soft-wrap #:window-wraps-p
-           #:window-layout-rows #:window-row-start #:rows-back #:row-away
+           #:window-layout-rows #:window-row-start #:rows-back #:row-away #:window-fill-to-end
            #:window-point #:window-point-anchor #:window-start-anchor #:window-divider #:window-use-time
            #:window-full-height
            #:window-header-rows #:window-text-top

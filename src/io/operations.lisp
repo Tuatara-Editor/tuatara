@@ -364,8 +364,9 @@ no regular file now."
 empty file open as OUT: its contents, its mode (but for setuid, setgid and
 sticky), modification time and extended attributes; TO-PATH for messages.
 True when all of it was copied; NIL when CANCEL, a cons, had a true car
-first (OUT then holds part of it)."
-  (when (or (clone-fd in out)
+first (OUT then holds part of it). PROGRESS, when given, is told the octets
+copied so far, a clone's all at once."
+  (when (or (and (clone-fd in out) (progn (when progress (funcall progress (stamp-size stamp))) t))
             (copy-fd-contents in out (stamp-size stamp) :path to-path :cancel cancel :progress progress))
     (copy-xattrs in out)
     (sb-posix:fchmod out (logand (stamp-mode stamp) #o777))
@@ -491,6 +492,7 @@ their paths, for messages), DEPTH directories down the tree (CHECK-TREE-DEPTH)."
                          (unless (copy-entry-at from-fd name to-fd name (entry-path path name) (entry-path to-path name)
                                                 cancel progress skipped (1+ depth))
                            (setf whole nil)))
+                       (copy-xattrs from-fd to-fd)
                        (sb-posix:fchmod to-fd (logand (stamp-mode stamp) #o777))
                        (check-call (set-fd-modification-time to-fd (stamp-mtime stamp)) "set the time of" to-path)
                        whole)
@@ -609,7 +611,8 @@ true, more than LIMIT entries were found, or a directory could not be read."
             (when fd (sb-posix:close fd)))
         (file-system-error () (values removed nil))))))
 
-(defun walk-directory (root function &key list breadth-first max-depth same-device follow-links cancel limit)
+(defun walk-directory (root function &key list breadth-first max-depth same-device no-pseudo follow-links cancel
+                                           limit)
   "Go through the directory ROOT (a native name ending in /) and the directories under
 it, ROOT first, calling FUNCTION with three arguments. On entering a directory,
 they are the directory (a native name ending in /), its path from ROOT (\"\" for
@@ -623,16 +626,18 @@ FOLLOW-LINKS, and never when it leads to a directory above it, which would be
 entered round and round. With MAX-DEPTH, no directory more than MAX-DEPTH
 below ROOT is entered. With SAME-DEVICE, no directory of another file system
 than ROOT's is entered (a drive mounted below it, /proc), nor one that could
-not be examined. LIST, a function of a directory, gives its entries in place
+not be examined. With NO-PSEUDO, no directory of a pseudo file system (/proc,
+/sys) is entered, while the drives mounted below ROOT are. LIST, a function
+of a directory, gives its entries in place
 of TUATARA.IO:DIRECTORY-ENTRIES (NIL for a directory that cannot be read); an
 entry of only (NAME KIND) counts as no link. CANCEL, a cons, ends the walk
 when its car turns true, looked at as each directory is entered; LIMIT ends it
 once that many directories were entered. True when every directory wanted was
 gone through, NIL when CANCEL or LIMIT ended it."
-  (let ((device (and same-device (let ((stamp (path-stamp root :failure nil)))
-                                   (and stamp (stamp-dev stamp)))))
-        (entered 0)
-        (waiting '()) (last nil))
+  (let* ((root-stamp (and (or same-device no-pseudo follow-links) (path-stamp root :failure nil)))
+         (device (and root-stamp (stamp-dev root-stamp)))
+         (entered 0)
+         (waiting '()) (last nil))
     (labels ((entries (directory)
                (if list
                    (funcall list directory)
@@ -640,7 +645,11 @@ gone through, NIL when CANCEL or LIMIT ended it."
                      (directory-entries directory :stamps t))))
              (key (stamp)
                (and stamp (cons (stamp-dev stamp) (stamp-ino stamp))))
-             (enter (directory relative depth above)
+             (pseudo-p (path here stamp)
+               ;; the file system is asked for only where the device changes
+               (and no-pseudo stamp (not (eql here (stamp-dev stamp)))
+                    (eq :pseudo (file-system-class (path-file-system path :follow nil)))))
+             (enter (directory relative depth above here)
                (when (or (and cancel (car cancel)) (and limit (>= entered limit)))
                  (return-from walk-directory nil))
                (incf entered)
@@ -654,15 +663,17 @@ gone through, NIL when CANCEL or LIMIT ended it."
                               (or (null max-depth) (< depth max-depth))
                               (or (not same-device) (and stamp (eql device (stamp-dev stamp))))
                               ;; a link to a directory above it would be entered round and round
-                              (not (and follow-links stamp (member (key stamp) above :test #'equal))))
+                              (not (and follow-links stamp (member (key stamp) above :test #'equal)))
+                              (not (pseudo-p (concatenate 'string directory name) here stamp)))
                      (let ((dir (list (concatenate 'string directory name "/")
                                       (concatenate 'string relative name "/")
                                       (1+ depth)
-                                      (and follow-links (cons (key stamp) above)))))
+                                      (and follow-links (cons (key stamp) above))
+                                      (if stamp (stamp-dev stamp) here))))
                        (cond ((not breadth-first) (apply #'enter dir))
                              (last (setf (cdr last) (list dir) last (cdr last)))
                              (t (setf waiting (list dir) last waiting)))))))))
-      (enter (directory-name root) "" 0 (and follow-links (list (key (path-stamp root :failure nil)))))
+      (enter (directory-name root) "" 0 (and follow-links (list (key root-stamp))) device)
       (loop while waiting
             do (let ((dir (pop waiting)))
                  (unless waiting (setf last nil))
@@ -842,20 +853,31 @@ when neither is."
     (ensure-private-directory home)
     (if (eql device (let ((stamp (path-stamp home))) (and stamp (stamp-dev stamp))))
         (values (ensure-trash home) nil)
-        (let* ((top (mount-top (parent-path path)))
-               (uid (sb-posix:getuid))
-               (shared (path-join top ".Trash"))
-               (shared-stamp (path-stamp shared :follow nil)))
-          (dolist (trash (append (and shared-stamp
-                                      (eq (stamp-kind shared-stamp) :directory)
-                                      (logtest (stamp-mode shared-stamp) #o1000)
-                                      (list (path-join shared (format nil "~d/" uid))))
-                                 (list (path-join top (format nil ".Trash-~d/" uid))))
-                         (error 'file-system-error :operation "put in the trash" :path path
-                                                   :reason "the trash on its drive has links in it or is not yours"))
-            (when (and (tuatara.runtime:ignoring-errors-reported ("making the trash ~a" trash) (ensure-trash trash))
-                       (drive-trash-sound-p trash top))
-              (return (values trash top))))))))
+        (let ((top (mount-top (parent-path path))))
+          (values (drive-trash path top) top)))))
+
+(defun drive-trash (path top)
+  "The trash on the drive whose top is TOP that a file at PATH goes to, as
+TRASH-FOR says: .Trash/UID under a shared .Trash an administrator made, else
+.Trash-UID, the first that is sound (DRIVE-TRASH-SOUND-P), made where it is
+not there yet. One already there that is not a directory of yours itself (a
+symbolic link put there) is left alone, nothing made where it leads. A
+FILE-SYSTEM-ERROR when neither will do."
+  (let* ((uid (sb-posix:getuid))
+         (shared (path-join top ".Trash"))
+         (shared-stamp (path-stamp shared :follow nil)))
+    (dolist (trash (append (and shared-stamp
+                                (eq (stamp-kind shared-stamp) :directory)
+                                (logtest (stamp-mode shared-stamp) #o1000)
+                                (list (path-join shared (format nil "~d/" uid))))
+                           (list (path-join top (format nil ".Trash-~d/" uid))))
+                   (error 'file-system-error :operation "put in the trash" :path path
+                                             :reason "the trash on its drive has links in it or is not yours"))
+      (when (and (or (null (path-stamp (string-right-trim "/" trash) :follow nil :failure nil))
+                     (real-directory-p trash :owner uid))
+                 (tuatara.runtime:ignoring-errors-reported ("making the trash ~a" trash) (ensure-trash trash))
+                 (drive-trash-sound-p trash top))
+        (return trash)))))
 
 (defun clean-path (path &key strict relative)
   "PATH, a native name taken from the root, with . and .. taken away as they
@@ -1030,7 +1052,7 @@ trash for it."
                (write-octets fd (tuatara.text:string-octets
                                  (format nil "[Trash Info]~%Path=~a~%DeletionDate=~a~%"
                                          (url-path (trash-info-path path top))
-                                         (tuatara.runtime:local-time-stamp time #\T)))
+                                         (local-time-stamp time #\T)))
                              :path info)
             (sb-posix:close fd))
           (handler-case (rename-checked path (target n))

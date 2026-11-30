@@ -22,6 +22,50 @@
           (let ((again (tuatara.defaults::toc-change made :markdown markdown))) (if (integerp again) :changed again))
           "~a again" (file-namestring path)))))
 
+(define-test (org toc-many-headlines-of-one-title-in-time)
+  ;; four thousand headlines called Notes, and one whose own title is a numbered anchor: one try each
+  (let* ((text (format nil "* Contents :TOC:~%* Notes 2~%~{* ~a~%~}" (make-list 4000 :initial-element "Notes")))
+         (replacement nil)
+         (seconds (least-seconds (lambda () (setf replacement (nth-value 2 (tuatara.defaults::toc-change text)))))))
+    (true (< seconds 1/2) "~,2f s" seconds)
+    (true (search "[[#notes-2][Notes 2]]" replacement))
+    (true (search "[[#notes-1][Notes]]" replacement))
+    (true (search "[[#notes-3][Notes]]" replacement))
+    (false (search "[[#notes-2][Notes]]" replacement))
+    (true (search "[[#notes-4000][Notes]]" replacement))))
+
+(define-test (org toc-looked-for-on-headline-lines)
+  ;; :toc in prose does not have the note read and its headlines gone through on saving; a tagged headline does
+  (let ((prose (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "toc-prose")
+                                           :text (format nil "Words about :toc tags.~%* Only a headline~%")))
+        (tagged (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "toc-tagged")
+                                            :text (format nil "* Contents :TOC:~%* One~%"))))
+    (unwind-protect
+         (progn
+           (multiple-value-bind (made calls) (counting-calls (tuatara.defaults::org-text-now)
+                                               (tuatara.defaults::toc-update prose :quiet t))
+             (false made)
+             (is = 0 calls))
+           (true (let ((tuatara.defaults::*current-buffer* tagged)) (tuatara.defaults::toc-update tagged :quiet t)))
+           (true (search "[[#one][One]]" (tuatara.buffer:buffer-string tagged))))
+      (tuatara.buffer:kill-buffer prose)
+      (tuatara.buffer:kill-buffer tagged))))
+
+(define-test (org dblock-params-read-past-an-empty-list)
+  ;; an empty list is a value like any other: what follows it is read too
+  (is equal '(:scope nil :maxlevel 3 :block "today")
+      (tuatara.defaults::dblock-read-params ":scope () :maxlevel 3 :block today")))
+
+(define-test (org clocktable-match-made-once)
+  ;; a clock table's :match is made into its predicate once for the table and all its steps
+  (let ((tuatara.defaults::*clocktable-parses* (make-hash-table :test 'equal)))
+    (multiple-value-bind (predicate calls)
+        (counting-calls (tuatara.defaults::org-match-predicate)
+          (tuatara.defaults::clocktable-match-predicate "+work")
+          (tuatara.defaults::clocktable-match-predicate "+work"))
+      (true predicate)
+      (is = 1 calls))))
+
 (define-test (org toc-leaves-out-standard-keywords)
   ;; WAIT and CANCELLED, standard keywords, are left out of a table of contents as TODO and DONE are
   (let ((replacement (nth-value 2 (tuatara.defaults::toc-change (format nil "* Contents :TOC:~%* WAIT Call~%* CANCELLED Fence~%")))))
@@ -459,8 +503,8 @@
              (tuatara.frontend.fake:fake-queue-keys f "M-x o r g - m o d e RET")
              (dolist (turn turns)
                (cond ((eq turn :go)
-                      (tuatara.frontend.fake:fake-queue-action f (lambda () (setf *slow-writer-go* t))))
-                     ((functionp turn) (tuatara.frontend.fake:fake-queue-action f turn))
+                      (tuatara.frontend.fake:fake-queue-event f (lambda () (setf *slow-writer-go* t))))
+                     ((functionp turn) (tuatara.frontend.fake:fake-queue-event f turn))
                      (t (tuatara.frontend.fake:fake-queue-keys f turn))))
              (let ((tuatara.defaults::*dblock-wait* 0))
                (values f (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
@@ -489,7 +533,7 @@
                (when scratch (tuatara.buffer:kill-buffer scratch)))
              (tuatara.buffer:make-buffer "*scratch*" :text text)
              (tuatara.frontend.fake:fake-queue-keys f "M-x o r g - m o d e RET j C-c C-c")
-             (tuatara.frontend.fake:fake-queue-action
+             (tuatara.frontend.fake:fake-queue-event
               f (lambda ()
                   (let ((job (find "*scratch*" (tuatara.defaults::running-jobs)
                                    :key (lambda (job) (tuatara.buffer:buffer-name (tuatara.runtime:job-buffer job)))
@@ -528,28 +572,37 @@
   ;; a source block from its #+begin_src line to its #+end_src line, as the parse has it
   (let* ((text (format nil "Before~%#+begin_src sh~%echo~%#+end_src~%~%After~%"))
          (tree (tuatara.defaults::org-parse text)))
-    (false (tuatara.defaults::org-src-block-at tree 2))
-    (true (tuatara.defaults::org-src-block-at tree (search "begin" text)))
-    (true (tuatara.defaults::org-src-block-at tree (search "echo" text)))
-    (true (tuatara.defaults::org-src-block-at tree (+ 3 (search "#+end_src" text))))
-    (false (tuatara.defaults::org-src-block-at tree (search "After" text)))))
+    (false (tuatara.defaults::org-node-of-type-at tree 2 'tuatara.defaults::src-block))
+    (true (tuatara.defaults::org-node-of-type-at tree (search "begin" text) 'tuatara.defaults::src-block))
+    (true (tuatara.defaults::org-node-of-type-at tree (search "echo" text) 'tuatara.defaults::src-block))
+    (true (tuatara.defaults::org-node-of-type-at tree (+ 3 (search "#+end_src" text)) 'tuatara.defaults::src-block))
+    (false (tuatara.defaults::org-node-of-type-at tree (search "After" text) 'tuatara.defaults::src-block))))
 
-(define-test (org dblock-copies-no-large-edited-buffer)
-  ;; an edited file mapped from disk, larger than a dynamic block reads: not copied when a block is asked for
+(define-test (org dblock-copies-only-edited-org-and-named-files)
+  ;; an edited file mapped from disk is copied for a block only when it is an Org buffer or has a formatted name:
+  ;; a data file larger than a block reads is not copied on the editor's thread
   (with-test-directory (dir)
-    (let* ((path (namestring (merge-pathnames "big.csv" dir)))
-           (buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "big.csv")
-                                               :text (make-string 5000 :initial-element #\x))))
-      (setf (tuatara.buffer:buffer-file buffer) path
-            (tuatara.buffer:buffer-mapping buffer) :mapped)
-      (tuatara.buffer:buffer-mark-saved buffer -1)
+    (let* ((names '("big.csv" "notes.org" "20261129T101010--plain-note.txt"))
+           (paths (mapcar (lambda (name) (namestring (merge-pathnames name dir))) names))
+           (buffers (loop for name in names
+                          for path in paths
+                          collect (let ((buffer (tuatara.buffer:make-buffer
+                                                 (tuatara.buffer:unique-buffer-name name)
+                                                 :text (make-string 5000 :initial-element #\x))))
+                                    (setf (tuatara.buffer:buffer-file buffer) path
+                                          (tuatara.buffer:buffer-mapping buffer) :mapped)
+                                    (when (search ".org" name)
+                                      (tuatara.defaults::set-major-mode buffer 'tuatara.defaults::org-mode))
+                                    (tuatara.buffer:buffer-mark-saved buffer -1)
+                                    buffer))))
       (unwind-protect
-           (progn
-             (let ((tuatara.defaults::*org-file-read-limit* 1000))
-               (false (nth-value 1 (gethash path (tuatara.defaults::dblock-snapshot-sources)))))
-             (is = 5000 (length (gethash path (tuatara.defaults::dblock-snapshot-sources)))))
-        (setf (tuatara.buffer:buffer-mapping buffer) nil)
-        (tuatara.buffer:kill-buffer buffer)))))
+           (let ((sources (tuatara.defaults::dblock-snapshot-sources)))
+             (false (nth-value 1 (gethash (first paths) sources)) "a data file edited is read from disk")
+             (is = 5000 (length (gethash (second paths) sources)) "an Org buffer edited is copied")
+             (is = 5000 (length (gethash (third paths) sources)) "a formatted-name note edited is copied"))
+        (dolist (buffer buffers)
+          (setf (tuatara.buffer:buffer-mapping buffer) nil)
+          (tuatara.buffer:kill-buffer buffer))))))
 
 (define-test (org formatted-blocks-nested-repeats-refused)
   ;; a note's own pattern that repeats a repeated part is never run: the block stays as it was
@@ -600,3 +653,9 @@
         (mapcar #'tuatara.defaults::formatted-signature
                 (tuatara.defaults::formatted-sequence-family "1" (cons (cons "/notes/x" "20260101T090004==1--x.org")
                                                                        files))))))
+
+(define-test (org property-lines-under-headlines-read)
+  ;; a #+PROPERTY: line under a headline counts for the whole file, as in Org
+  (let* ((text (format nil "* Code~%#+begin_src sh~%echo~%#+end_src~%* Settings~%#+PROPERTY: header-args :tangle out.sh~%"))
+         (tree (tuatara.defaults::org-parse text)))
+    (is string= ":tangle out.sh" (tuatara.defaults::org-file-properties-read tree "header-args"))))

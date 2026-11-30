@@ -8,7 +8,6 @@
 set -euo pipefail
 root="$1"; out="$2"; sources="$3"; record="$4"
 . "$root/tools/grammar-build.sh"
-fetch() { fetch_grammar "$sources/$1" "$2" "$3"; }  # fetch repository $2 at commit $3 into $sources/$1
 cli="$root/build/tools/tree-sitter"
 get_cli() {  # download the tree-sitter program from $1 unless it is there, checked against SHA-256 $2
   if [ ! -x "$cli" ] || [ "$(cat "$cli.sha256" 2>/dev/null)" != "$2" ]; then
@@ -22,7 +21,7 @@ while IFS=$'\t' read -r name url commit license subpath; do
   echo "  $name ($license) at ${commit:0:12}" >&2
   case "$name" in
     tree-sitter-cli) get_cli "$url" "${commit#sha256:}" ;;
-    *) fetch "$name" "$url" "$commit" ;;
+    *) fetch_commit "$sources/$name" "$url" "$commit" || exit 1 ;;
   esac
 done < <(grammar_manifest)
 # then the licences, to go with the release: the licence files of the grammar
@@ -35,9 +34,7 @@ while IFS=$'\t' read -r name url commit license subpath; do
   [ "$name" = tree-sitter-cli ] && continue
   dir="$sources/$name"; kept="$out/licenses/$name"; found=""
   for place in "$dir${subpath:+/$subpath}" "$dir"; do
-    # LICENSE, COPYING and the like, and the texts of a LICENSES/ directory (REUSE)
-    found=$({ find "$place" -maxdepth 1 -type f -iregex ".*/\(licen[cs]e\|copying\|unlicense\)[^/]*"
-              if [ -d "$place/LICENSES" ]; then find "$place/LICENSES" -maxdepth 1 -type f; fi; } | sort)
+    found="$(bash "$root/tools/licence-names.sh" --files "$place")"
     [ -n "$found" ] && break
   done
   text="$root/syntax/licenses/$name.txt"
@@ -72,30 +69,29 @@ while IFS=$'\t' read -r name url commit license subpath; do
   fi
 done < <(grammar_manifest)
 if [ -n "$unlicensed" ]; then
-  echo "tools/grammars.sh: no licence for:$unlicensed. Its text goes in syntax/licenses/NAME.txt, or the grammar is left out." >&2
+  echo "tools/grammars.sh: no licence for:$unlicensed. Its text goes in syntax/licenses/NAME.txt," \
+       "or the grammar is left out." >&2
   exit 1
 fi
 if [ -n "$untexted" ]; then
-  echo "tools/grammars.sh: the licence files of$untexted name a licence without its text, as shown above. The text goes in syntax/licenses/NAME.txt, carried beside them." >&2
+  echo "tools/grammars.sh: the licence files of$untexted name a licence without its text, as shown above." \
+       "The text goes in syntax/licenses/NAME.txt, carried beside them." >&2
   exit 1
 fi
 if [ -n "$needless" ]; then
-  echo "tools/grammars.sh: syntax/licenses/ has a text for$needless, whose own licence files hold the texts of their licences: delete it." >&2
+  echo "tools/grammars.sh: syntax/licenses/ has a text for$needless, whose own licence files hold the texts" \
+       "of their licences: delete it." >&2
   exit 1
 fi
 if [ -n "$misnamed" ]; then
-  echo "tools/grammars.sh: syntax/grammars.tsv names the licence of$misnamed otherwise than its licence files, as shown above. The fourth column is made to say what the files grant, or the grammar is left out." >&2
+  echo "tools/grammars.sh: syntax/grammars.tsv names the licence of$misnamed otherwise than its licence files," \
+       "as shown above. The fourth column is made to say what the files grant, or the grammar is left out." >&2
   exit 1
 fi
 # then the library and the grammars are compiled, each grammar as
 # tools/grammar-build.sh says, from its pinned commit with nothing changed and
 # only when what it compiles is what was recorded
 recorded="$root/syntax/grammar-inputs.sha256"
-pristine() { pristine_grammar "$sources/$1"; }
-inputs_of() { grammar_inputs_of "$root" "$1" "$2"; }  # the SHA-256 of what compiling $1 (subdirectory $2) reads
-checked() {  # stop unless the checkout of $1 (subpath $2) is its pinned commit as fetched, hashing as recorded
-  grammar_checked "$1" "$sources/$1" "$recorded" "$(inputs_of "$1" "$2")" || exit 1
-}
 if [ -n "$record" ]; then
   # --record: the hashes of those named (all when none), written in the order of the manifest
   set -- $record; shift
@@ -104,10 +100,15 @@ if [ -n "$record" ]; then
     wanted=1
     if [ $# -gt 0 ]; then wanted=0; for one in "$@"; do [ "$one" = "$name" ] && wanted=1; done; fi
     if [ "$wanted" = 1 ]; then
-      pristine "$name"
-      echo "$(inputs_of "$name" "$subpath")  $name"
+      pristine_grammar "$sources/$name" || exit 1
+      hash="$(grammar_inputs_of "$root" "$name" "$subpath")"
+      if [ -z "$hash" ]; then
+        echo "tools/grammars.sh: a file $name compiles could not be read: nothing recorded." >&2
+        exit 1
+      fi
+      echo "$hash  $name"
     else
-      grep "  $name\$" "$recorded" || true
+      awk -v n="$name" '$2 == n' "$recorded"
     fi
   done < <(grammar_manifest))"
   { grep "^#" "$recorded"; echo "$lines"; } > "$recorded.new"
@@ -123,8 +124,8 @@ while IFS=$'\t' read -r name url commit license subpath; do
     tree-sitter-cli|*/*) ;;
     tree-sitter)
       # with syntax/patches/tree-sitter.patch applied, as a grammar is
-      pristine "$name"
-      checked "$name" ""
+      pristine_grammar "$dir" || exit 1
+      grammar_checked "$name" "$dir" "$recorded" "$(grammar_inputs_of "$root" "$name" "")" || exit 1
       [ -f "$root/syntax/patches/tree-sitter.patch" ] &&
         https_git -C "$dir" apply "$root/syntax/patches/tree-sitter.patch"
       # without its assertions, as the grammars are: one that fails would end
@@ -138,7 +139,8 @@ while IFS=$'\t' read -r name url commit license subpath; do
       rm -f "$out/libtuatara-syntax.so" ;;
     *)
       patch="$root/syntax/patches/$name.patch"
-      made="$commit ${grammar_cflags[*]} $(cat "$root/syntax/safe-ctype.h" "$root/syntax/counted-memory.h" | sha256sum | cut -c1-16)"
+      made="$commit ${grammar_cflags[*]}"
+      made="$made $(cat "$root/syntax/safe-ctype.h" "$root/syntax/counted-memory.h" | sha256sum | cut -c1-16)"
       [ -f "$patch" ] && made="$made $(sha256sum < "$patch" | cut -c1-16)"
       [ -f "$src/scanner.cc" ] && made="$made c++ ${grammar_cxxflags[*]}"
       if [ ! -f "$out/$name.so" ] || [ "$(cat "$out/$name.commit" 2>/dev/null)" != "$made" ]; then
@@ -151,5 +153,5 @@ done < <(grammar_manifest)
 # a grammar left out of the manifest is left out of what is built
 for made in "$out"/*.so; do
   name="$(basename "$made" .so)"
-  grammar_manifest | cut -f1 | grep -qx "$name" || rm -f "$made" "$out/$name.commit"
+  grammar_listed "$name" || rm -f "$made" "$out/$name.commit"
 done

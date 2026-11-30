@@ -20,12 +20,21 @@ the one that ends last before it (EXPRESSION-BEFORE); NIL when there is none."
         (values start end)
         (expression-before buffer position))))
 
-(defun expansion-text (expansion package width)
+(defun expansion-text (expansion package width &optional names)
   "EXPANSION pretty-printed as Lisp text read in PACKAGE writes it, in lower
 case, lines at most WIDTH columns where it can; a structure met again inside
-itself written #1= ... #1#, so that printing it ends."
+itself written #1= ... #1#, so that printing it ends. NAMES, the names
+READ-EXPANSION-CALL left out of every package, are written as they were typed,
+without #:."
   (let ((*package* package) (*print-case* :downcase) (*print-pretty* t) (*print-circle* t)
-        (*print-right-margin* (max 40 width)) (*print-length* nil) (*print-level* nil) (*print-readably* nil))
+        (*print-right-margin* (max 40 width)) (*print-length* nil) (*print-level* nil) (*print-readably* nil)
+        (*print-pprint-dispatch* (copy-pprint-dispatch)))
+    (when names
+      (set-pprint-dispatch `(member ,@names)
+                           (lambda (stream name)
+                             (write-string (let ((*print-gensym* nil) (*print-circle* nil) (*print-pretty* nil))
+                                             (prin1-to-string name))
+                                           stream))))
     (handling-errors-reported ("printing a macro's expansion")
         (with-output-to-string (out)
           (pprint expansion out)
@@ -43,30 +52,125 @@ itself written #1= ... #1#, so that printing it ends."
     (tuatara.buffer:buffer-mark-saved b)
     (display-buffer b :other t :at :start)))
 
+(define-condition expansion-refused (error)
+  ((words :initarg :words :reader expansion-refused-words))
+  (:report (lambda (condition stream) (write-string (expansion-refused-words condition) stream)))
+  (:documentation "Signalled while a macro call is read to be expanded, when the
+text holds what must not be read: EXPANSION-REFUSED-WORDS says why."))
+
+(defparameter *expansion-readtable*
+  (let ((table (copy-readtable nil)))
+    (loop for (character words) in '((#\. "#. in it would run code as it is read")
+                                     (#\S "#S in it would make a structure as it is read")
+                                     (#\A "#A in it would make an array as it is read")
+                                     (#\P "#P in it would make a pathname as it is read"))
+          do (let ((words words))
+               (set-dispatch-macro-character #\# character
+                                             (lambda (stream character argument)
+                                               (declare (ignore stream character argument))
+                                               (error 'expansion-refused :words words))
+                                             table)))
+    table)
+  "The readtable a macro call is read with to be expanded: the standard one,
+but #., #S, #A and #P, which would run code or make objects as they are read,
+refuse the text instead.")
+
+(defun refused-name-words (symbol)
+  "Why a macro call that names SYMBOL anywhere in it is not expanded, or NIL
+when it may be: expanding a MACROLET runs its macros' own code, and the
+expander runs the value forms of operators of its own (those of SB-WALKER and
+SB-CLTL2) and may run those of the compiler's other special operators."
+  (cond ((eq symbol 'macrolet) "it holds a macrolet, whose macros would run as it expands")
+        ((not (symbolp symbol)) nil)
+        ((and (symbol-package symbol)
+              (member (symbol-package symbol) (list (find-package '#:sb-walker) (find-package '#:sb-cltl2))))
+         (format nil "it names ~a, which the expander itself runs" (string-downcase (symbol-name symbol))))
+        ((and (special-operator-p symbol) (not (eq (symbol-package symbol) (find-package '#:common-lisp))))
+         (format nil "it names ~a, a special operator of SBCL's own" (string-downcase (symbol-name symbol))))))
+
+(defun absent-name-words (text)
+  "Why TEXT, Lisp text, is not read to be expanded because reading it would
+make a name, or NIL: a name written with its package (package::name), whose
+package is there but has no such name yet, would be made in that package as
+it is read. Keywords are made as any reading makes them. Package names are
+found as *PACKAGE* finds them."
+  (map-lisp-tokens (lambda (start end)
+                     (when (find #\: text :start start :end end)
+                       (multiple-value-bind (package-name symbol-name) (lisp-name-parts (subseq text start end))
+                         (let ((package (and (stringp package-name) (find-package package-name))))
+                           (when (and package
+                                      (not (eq package (find-package :keyword)))
+                                      (not (nth-value 1 (find-symbol symbol-name package))))
+                             (return-from absent-name-words
+                               (format nil "it names ~a, which ~a does not have"
+                                       (subseq text start end) (string-downcase (package-name package)))))))))
+                   text)
+  nil)
+
 (defun read-expansion-call (text package)
   "The macro call TEXT read in PACKAGE, and as a second value why it is not
 expanded, or NIL when it may be: expanding only looks, so nothing in the text
-may run. The call is read once, here, with #. refused, since #. would run code
-as it is read; the text must be that one expression and nothing after it; and a
-MACROLET's macros run their own code as they expand, so one is refused."
-  (handling-errors-reported ("reading a macro call to expand")
-      (multiple-value-bind (form end)
-          (let ((*package* package) (*read-eval* nil)) (read-from-string text))
-        (labels ((holds-macrolet-p (x seen)
-                   (cond ((eq x 'macrolet) t)
-                         ((and (consp x) (not (gethash x seen)))
-                          (setf (gethash x seen) t)
-                          (or (holds-macrolet-p (car x) seen) (holds-macrolet-p (cdr x) seen))))))
-          (cond ((find-if-not #'blank-char-p text :start end)
-                 (values nil "the text holds more than the one expression"))
-                ((holds-macrolet-p form (make-hash-table :test 'eq))
-                 (values nil "it holds a macrolet, whose macros would run as it expands"))
-                (t (values form nil)))))
-    (reader-error (e)
-      (values nil (if (search "*READ-EVAL*" (string-upcase (tuatara.runtime:condition-words e)))
-                      "#. in it would run code as it is read"
-                      (format nil "it cannot be read: ~a" (tuatara.runtime:failure-words e :said t)))))
-    (error (e) (values nil (format nil "it cannot be read: ~a" (tuatara.runtime:failure-words e :said t))))))
+may run. The call is read once, here, with *EXPANSION-READTABLE*; the text must
+be that one expression and nothing after it; no name in it, inside a
+backquote's commas too, may be one REFUSED-NAME-WORDS refuses; and it may hold
+only lists, names, numbers, characters, strings, vectors and commas. A name
+written without a package is PACKAGE's when PACKAGE has it, else it is made in
+no package at all, and one written with its package must be there already
+(ABSENT-NAME-WORDS), so reading leaves every package but KEYWORD as it was; the
+names made in no package are the third value."
+  (let ((throw-away (make-package (string (gensym "TUATARA-EXPANSION-")) :use '())))
+    (unwind-protect
+         (handling-errors-reported ("reading a macro call to expand")
+             (with-standard-io-syntax
+               (let ((*package* throw-away) (*readtable* *expansion-readtable*) (*read-eval* nil))
+                 (let ((absent (absent-name-words text)))
+                   (if absent
+                       (values nil absent)
+                       (multiple-value-bind (form end) (read-from-string text)
+                         (let ((seen (make-hash-table :test 'eq)) (names '()) (refusal nil))
+                           (labels ((refuse (words)
+                                      (or refusal (setf refusal words)))
+                                    (take (x)
+                                      ;; X with each name in it taken to PACKAGE's and looked at: a list or a
+                                      ;; vector changed in place, a comma made again around its expression
+                                      (cond ((symbolp x)
+                                             (when (eq (symbol-package x) throw-away)
+                                               (multiple-value-bind (found status) (find-symbol (symbol-name x) package)
+                                                 (if status
+                                                     (setf x found)
+                                                     (pushnew x names))))
+                                             (refuse (refused-name-words x))
+                                             x)
+                                            ((or (numberp x) (characterp x) (stringp x) (bit-vector-p x)) x)
+                                            ((gethash x seen) x)
+                                            ((consp x)
+                                             ;; along the list's tail by a loop, its cars by recursion
+                                             (loop for tail = x then (cdr tail)
+                                                   do (setf (gethash tail seen) t
+                                                            (car tail) (take (car tail)))
+                                                   while (and (consp (cdr tail)) (not (gethash (cdr tail) seen)))
+                                                   finally (unless (consp (cdr tail))
+                                                             (setf (cdr tail) (take (cdr tail)))))
+                                             x)
+                                            ((simple-vector-p x)
+                                             (setf (gethash x seen) t)
+                                             (dotimes (i (length x) x)
+                                               (setf (svref x i) (take (svref x i)))))
+                                            ((sb-int:comma-p x)
+                                             (setf (gethash x seen) t)
+                                             (sb-int:unquote (take (sb-int:comma-expr x)) (sb-int:comma-kind x)))
+                                            (t (refuse (format nil "it holds ~(~a~), which is not looked into"
+                                                               (type-of x)))
+                                               x))))
+                             (setf form (take form)))
+                           (cond ((find-if-not #'blank-char-p text :start end)
+                                  (values nil "the text holds more than the one expression"))
+                                 (refusal (values nil refusal))
+                                 (t (values form nil names)))))))))
+           (expansion-refused (e) (values nil (expansion-refused-words e)))
+           (error (e) (values nil (format nil "it cannot be read: ~a" (tuatara.runtime:failure-words e :said t)))))
+      ;; the names PACKAGE lacks stay, in no package
+      (delete-package throw-away))))
 
 (defun macroexpand-at-point (all)
   "Expand the macro call at point (EXPRESSION-AT-OR-BEFORE) once, or with ALL
@@ -77,7 +181,7 @@ prefix argument put it in after the call."
     (multiple-value-bind (start end) (expression-at-or-before b (point))
       (if (null start)
           (say-no-expression end "No expression at point to expand")
-          (multiple-value-bind (form refusal)
+          (multiple-value-bind (form refusal names)
               (read-expansion-call (tuatara.buffer:buffer-string b :start start :end end) (lisp-package b))
             (let* ((result (and (not refusal)
                                 (run-evaluation (list (list (if all 'sb-cltl2:macroexpand-all 'macroexpand-1)
@@ -91,7 +195,8 @@ prefix argument put it in after the call."
                           (show-evaluation-backtrace result))
                          (t (let ((expansion (expansion-text (first (evaluation-values result))
                                                              (evaluation-package result)
-                                                             (tuatara.display:window-width (current-window)))))
+                                                             (tuatara.display:window-width (current-window))
+                                                             names)))
                               (if insert
                                   (goto (tuatara.buffer:buffer-insert
                                          b end (format nil "~%~a" (string-trim '(#\Newline) expansion))))

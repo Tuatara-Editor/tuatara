@@ -228,9 +228,9 @@ file of test/org/, the same nodes, positions and properties as tools/org-oracle.
       (labels ((check ()
                  (if (and (not (org-faces-include f 1 "TODO" :org-todo))
                           (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))
-                     (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-action f #'check))
+                     (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f #'check))
                      (tuatara.frontend.fake:fake-queue-keys f "j"))))
-        (tuatara.frontend.fake:fake-queue-action f #'check))
+        (tuatara.frontend.fake:fake-queue-event f #'check))
       (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
                                     :buffer (let ((b (tuatara.buffer:make-buffer "background.org" :text *org-coloured*)))
                                               (tuatara.defaults::set-major-mode b 'tuatara.defaults::org-mode)
@@ -289,7 +289,7 @@ seconds; the editor draws after it as it does when woken."
                  (unless (or (and own (tuatara.syntax:helper-alive own))
                              (> (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
                    (sleep 0.02)
-                   (tuatara.frontend.fake:fake-queue-action
+                   (tuatara.frontend.fake:fake-queue-event
                     (tuatara.command::frame-frontend (tuatara.command::editor-frame tuatara.command:*editor*))
                     #'wait)))))
       #'wait)))
@@ -414,10 +414,10 @@ seconds; the editor draws after it as it does when woken."
       (labels ((wait ()
                  (if (and (not (tuatara.defaults::rules-ready-p language))
                           (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
-                     (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-action f #'wait))
+                     (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f #'wait))
                      ;; the editor redrawn as it is when woken, nothing typed into the block
                      (tuatara.frontend.fake:fake-queue-keys f "C-l"))))
-        (tuatara.frontend.fake:fake-queue-action f #'wait))
+        (tuatara.frontend.fake:fake-queue-event f #'wait))
       (tuatara.command:run-editor f
                                   :setup #'tuatara.defaults:install-defaults
                                   :buffer (tuatara.buffer:find-buffer "*scratch*")))
@@ -448,13 +448,13 @@ seconds; the editor draws after it as it does when woken."
                     (wait-drawn ()
                       (if (and (not (drawn-p))
                                (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
-                          (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-action f #'wait-drawn))
+                          (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f #'wait-drawn))
                           (progn (setf plain-at-first (and (drawn-p) (not (org-row-coloured-p f 2 "def"))))
                                  (sb-thread:signal-semaphore letting-go)
                                  ;; nothing typed after
-                                 (tuatara.frontend.fake:fake-queue-action f (org-code-parser-awaited))))))
+                                 (tuatara.frontend.fake:fake-queue-event f (org-code-parser-awaited))))))
              (tuatara.frontend.fake:fake-queue-keys f "M-x o r g - m o d e RET")
-             (tuatara.frontend.fake:fake-queue-action f #'wait-drawn)
+             (tuatara.frontend.fake:fake-queue-event f #'wait-drawn)
              (without-grammar-questions
                (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults :buffer buffer)))
         (sb-thread:signal-semaphore letting-go)
@@ -529,7 +529,7 @@ seconds; the editor draws after it as it does when woken."
              (count "tuatara org parse" (sb-thread:list-all-threads) :key #'sb-thread:thread-name :test #'equal)))
       (dotimes (i 12)
         (tuatara.frontend.fake:fake-queue-keys f (if (zerop i) "i x" "x"))
-        (tuatara.frontend.fake:fake-queue-action f (lambda () (setf most (max most (parsers))))))
+        (tuatara.frontend.fake:fake-queue-event f (lambda () (setf most (max most (parsers))))))
       (tuatara.frontend.fake:fake-queue-keys f "C-g")
       (let ((buffer (tuatara.buffer:make-buffer "big.org" :text text)))
         (tuatara.defaults::set-major-mode buffer 'tuatara.defaults::org-mode)
@@ -793,3 +793,57 @@ seconds; the editor draws after it as it does when woken."
     (multiple-value-bind (text f) (after (format nil "[[x][y]][[z][w]]~%") "C-c C-l" "[[x][y]]" "RET RET")
       (is string= (format nil "[[z][w]]~%") text)
       (true (tuatara.frontend.fake:fake-frame-showing f "The link is no longer there")))))
+
+(define-modal-test (org todo-change-keeps-point-in-the-body)
+  ;; point in an entry's body stays on its word as CLOSED: is put in under the headline and taken out again
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 18 1 10 2026))
+        (tuatara-user:*org-log-done* :time))
+    (dolist (keys '("C-c C-t C-c C-t" "C-c C-t C-c C-t C-c C-t"))
+      (multiple-value-bind (f editor) (run-keys (format nil "M-x o r g - m o d e RET j C-u 1 0 l ~a" keys)
+                                                :text (format nil "* TODO Task~%body text HERE more~%")
+                                                :width 60 :height 12)
+        (declare (ignore f))
+        (let ((text (session-text editor)))
+          (true (uiop:string-prefix-p "HERE" (subseq text (min (length text) (session-point editor))))
+                "~s, point ~d" text (session-point editor)))))))
+
+(define-modal-test (org done-writes-one-closed)
+  ;; a planning line that has a CLOSED: already is given the new one in its place, never a second
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 18 1 10 2026))
+        (tuatara-user:*org-log-done* :time))
+    (is string= (format nil "* DONE a~%CLOSED: [2026-10-01 Thu 18:00] SCHEDULED: <2026-10-05 Mon>~%")
+        (org-text-after "C-c C-t C-c C-t"
+                        (format nil "* TODO a~%CLOSED: [2026-01-01 Thu 10:00] SCHEDULED: <2026-10-05 Mon>~%")))))
+
+(define-modal-test (org repeat-leaves-blocks-as-they-are)
+  ;; a repeating task made done clears its own checkboxes, never the lines of a source or example block under it
+  (let* ((tuatara.defaults::*org-now* (encode-universal-time 0 0 18 1 11 2026))
+         (after (org-text-after "C-c C-t C-c C-t"
+                                (format nil "* TODO Task~%SCHEDULED: <2026-11-01 Sun +1w>~%- [X] mine~%~
+                                             #+begin_example~%- [X] sample output [2/3]~%#+end_example~%~
+                                             #+begin_src sh~%- [-] half~%#+end_src~%"))))
+    (true (search "- [ ] mine" after) "~a" after)
+    (true (search "- [X] sample output [2/3]" after) "~a" after)
+    (true (search "- [-] half" after) "~a" after)))
+
+(define-test (org property-drawer-without-end-is-no-drawer)
+  ;; a :PROPERTIES: line with no :END: is no drawer: a property set goes in a drawer of its own, the text left whole
+  (is equal '(":PROPERTIES:" ":LAST_REPEAT: x" ":END:" ":PROPERTIES:" "words" "more")
+      (tuatara.defaults::org-entry-lines-with '(":PROPERTIES:" "words" "more") "LAST_REPEAT" "x"))
+  (is equal '("SCHEDULED: <2026-10-05 Mon>" ":PROPERTIES:" ":A:        1" ":LAST_REPEAT: x" ":END:" "body")
+      (tuatara.defaults::org-entry-lines-with '("SCHEDULED: <2026-10-05 Mon>" ":PROPERTIES:" ":A:        1" ":END:" "body")
+                                              "LAST_REPEAT" "x")))
+
+(define-test (org move-one-time-refused-when-the-headline-went)
+  ;; moving one time of a repeating entry: the headline gone while the date was asked is refused, not an error
+  (let ((said nil))
+    (with-functions-replaced ((tuatara.defaults::read-org-date
+                               (lambda (&rest arguments)
+                                 (declare (ignore arguments))
+                                 (let ((buffer (tuatara.command:current-buffer)))
+                                   (tuatara.buffer:buffer-delete buffer 0 (tuatara.buffer:buffer-size buffer)))
+                                 (tuatara.defaults::org-read-ts "<2026-10-07 Wed>"))))
+      (let ((f (run-keys "M-x o r g - m o d e RET C-c C-s t" :text (format nil "* TODO Mow~%SCHEDULED: <2026-10-05 Mon +1w>~%")
+                                                                :width 100 :height 12)))
+        (setf said (tuatara.frontend.fake:fake-frame-showing f "nothing moved"))))
+    (true said)))

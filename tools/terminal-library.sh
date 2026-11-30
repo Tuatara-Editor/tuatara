@@ -49,12 +49,9 @@ if ! command -v zig >/dev/null || [ "$(zig version)" != "$zig_wanted" ]; then
        "(have: $(zig version 2>/dev/null || echo none)); HACKING.org says where to get it" >&2
   exit 1
 fi
-if [ "$(https_git -C "$sources" rev-parse HEAD 2>/dev/null)" != "$commit" ]; then
-  rm -rf "$sources"; mkdir -p "$sources"
-  https_git -C "$sources" init -q
-  https_git -C "$sources" fetch -q --depth 1 "$repository" "$commit"
-  https_git -C "$sources" checkout -q FETCH_HEAD
-fi
+# a build stopped part way is never taken for a whole one
+rm -f "$stamp"
+fetch_commit "$sources" "$repository" "$commit"
 rm -rf "$out.new"
 (cd "$sources" && zig build -Demit-lib-vt -Dlib-version-string="$version" -Doptimize=ReleaseSafe \
   -Dtarget="$target" --prefix "$out.new" >/dev/null)
@@ -75,8 +72,11 @@ zon_hash() {
 from_package() {
   local dir="$zig_cache/p/$2"
   mkdir -p "$licences/$1"
-  if [ -d "$dir" ]; then cp "$dir/$3" "$licences/$1/" 2>/dev/null || missing "$1" "$3"
-  else tar -xzOf "$dir.tar.gz" "$2/$3" > "$licences/$1/$(basename "$3")" 2>/dev/null || missing "$1" "$3"; fi
+  if [ -d "$dir" ]; then
+    cp "$dir/$3" "$licences/$1/" 2>/dev/null || missing "$1" "$3"
+  else
+    tar -xzOf "$dir.tar.gz" "$2/$3" > "$licences/$1/$(basename "$3")" 2>/dev/null || missing "$1" "$3"
+  fi
 }
 # the file at $3, which must have the SHA-256 $4, as licence $2 of $1: fetched
 # once and kept in build/licence-cache/ by its SHA-256, so that the library

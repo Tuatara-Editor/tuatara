@@ -1,4 +1,4 @@
-;;;; frontends/tui/desktop.lisp --- The desktop's entries: Tuatara's applications, and the daemon at login.
+;;;; src/program/desktop.lisp --- The desktop's entries: Tuatara's applications, and the daemon at login.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; Every desktop entry of Tuatara is made here, each kind from its template
@@ -10,7 +10,7 @@
 ;;;; tools/distro-packages.sh and tools/appimage.sh have the program write the
 ;;;; two application entries, asked by its environment (WRITE-APPLICATION-ENTRIES).
 
-(in-package #:tuatara.terminal)
+(in-package #:tuatara.program)
 
 (defparameter *desktop-templates*
   (loop for (kind . file) in '((:application . "tuatara.desktop.in") (:client . "tuatara-client.desktop.in")
@@ -65,7 +65,7 @@ asked by TUATARA_DESKTOP_ENTRIES naming DIRECTORY in its environment."
     (tuatara.io:ensure-directories directory)
     (loop for kind in '(:application :client)
           for path = (tuatara.io:path-join directory (cdr (assoc kind *desktop-entry-files*)))
-          do (tuatara.io:replace-file path (desktop-entry kind :program program) :mode #o600)
+          do (tuatara.io:replace-file path (desktop-entry kind :program program) :mode #o600 :follow-links t)
           collect path)))
 
 (defun desktop-entries-refusal (directory arguments &key (self tuatara.io:*saved-program*))

@@ -73,7 +73,7 @@ its body after; the whole text its body when it has no such head
 \(TEMPLATE-HEAD)."
   (multiple-value-bind (head body) (template-head text)
     (let ((key (cdr (assoc "key" head :test #'string=))))
-      (make-snippet (or (cdr (assoc "name" head :test #'string=)) (pathname-name file-name))
+      (make-snippet (or (cdr (assoc "name" head :test #'string=)) (tuatara.io:native-file-stem file-name))
                     (and key (plusp (length key)) key)
                     body))))
 
@@ -248,15 +248,16 @@ PATTERN), PATTERN as FORMAT-TIME writes it.")
 
 (defun snippet-value (name buffer selected)
   "What $NAME stands for in BUFFER, SELECTED the text selected: a string, or
-NIL for a name it does not know."
-  (let ((file (tuatara.buffer:buffer-file buffer))
+NIL for a name it does not know. A file on another machine is named as you
+would give it, /ssh:HOST:/path (BUFFER-VISITED-NAME)."
+  (let ((file (buffer-visited-name buffer))
         (date (cdr (assoc name *snippet-date-values* :test #'string=))))
     (cond (date (format-time date (get-universal-time)))
           ((string= name "TM_SELECTED_TEXT") (or selected ""))
           ((string= name "TM_FILENAME") (if file (tuatara.io:native-file-name file) ""))
           ((string= name "TM_FILENAME_BASE") (if file (tuatara.io:native-file-stem file) ""))
-          ((string= name "TM_DIRECTORY") (if file (tuatara.io:native (tuatara.io:parent-path file)) ""))
-          ((string= name "TM_FILEPATH") (if file (tuatara.io:native file) ""))
+          ((string= name "TM_DIRECTORY") (if file (tuatara.io:parent-path file) ""))
+          ((string= name "TM_FILEPATH") (or file ""))
           ((string= name "AUTHOR") (user-full-name)))))
 
 ;;; Fields
@@ -287,12 +288,13 @@ buffer.")
 
 (defun render-snippet (parts buffer selected indent)
   "PARTS, a snippet's body read (PARSE-SNIPPET-BODY), as the text it puts in
-BUFFER, each new line after INDENT, and its fields: two values, the text and a
-list of SNIPPET-FIELDs in the order of the text, their START and END octets of
-the text."
-  (let ((out (make-string-output-stream)) (at 0) (fields '()) (count 0))
+BUFFER, each line ending as BUFFER's lines do and each new line after INDENT,
+and its fields: two values, the text and a list of SNIPPET-FIELDs in the order
+of the text, their START and END octets of the text."
+  (let ((out (make-string-output-stream)) (at 0) (fields '()) (count 0)
+        (line-break (concatenate 'string (tuatara.buffer:buffer-newline buffer) indent)))
     (labels ((emit (s)
-               (let ((s (cl-ppcre:regex-replace-all (string #\Newline) s (format nil "~%~a" indent))))
+               (let ((s (cl-ppcre:regex-replace-all "\\r?\\n" s line-break)))
                  (write-string s out)
                  (incf at (tuatara.text:string-octet-length s))))
              (walk (parts outer)
@@ -337,9 +339,9 @@ it or holding it. A snippet with no 0 ends after its text."
 SNIPPET-FIELDs in the order of the text. ORDER is those \\`TAB' goes to, in turn
 \(ORDER-FIELDS). START and END are anchors at the ends of all of it. AT is the
 index in ORDER of the field the cursor went to. FRESH is true while that field's
-text is as the snippet gave it, typing replacing it. KEPT is the buffer's
-override keymap before. UNDO-SINCE is the buffer's undo stack before a field's
-text was replaced, so that the replacing is one change to undo."
+text is as the snippet gave it, typing replacing it. UNDO-SINCE is the buffer's
+undo stack before a field's text was replaced, so that the replacing is one
+change to undo."
   (buffer nil :documentation "The buffer SESSION put its snippet in.")
   (fields nil :documentation "The fields of the snippet of SESSION, in the order of the text.")
   (order nil :documentation "The fields of SESSION that TAB goes to, in turn.")
@@ -348,7 +350,6 @@ text was replaced, so that the replacing is one change to undo."
   (at -1 :documentation "The index in its ORDER of the field of SESSION the cursor went to, -1 before the first.")
   (fresh nil
          :documentation "True while the text of that field of SESSION is as the snippet gave it, typing replacing it.")
-  (kept nil :documentation "The override keymap of the buffer of SESSION before it.")
   (undo-since nil
               :documentation "The undo stack of the buffer of SESSION before a field's text was replaced, so that the
 replacing is one change to undo."))
@@ -405,7 +406,7 @@ no longer gone to nor filled in."
   (let ((buffer (snippet-session-buffer session)))
     (when (eq (buffer-snippet buffer) session)
       (setf (tuatara.buffer:buffer-local buffer 'snippet-session) nil
-            (buffer-override-keymap buffer) (snippet-session-kept session)))))
+            (buffer-owned-keymap buffer 'snippet) nil))))
 
 (defun leave-snippet (session)
   "End SESSION's snippet with the cursor after $0's text, or after the
@@ -469,9 +470,8 @@ field."
           (let ((session (make-snippet-session buffer fields (order-fields fields)
                                                (tuatara.text:make-anchor version start :bias :before)
                                                (tuatara.text:make-anchor version after :bias :after))))
-            (setf (snippet-session-kept session) (buffer-override-keymap buffer)
-                  (tuatara.buffer:buffer-local buffer 'snippet-session) session
-                  (buffer-override-keymap buffer) *snippet-keymap*)
+            (setf (tuatara.buffer:buffer-local buffer 'snippet-session) session
+                  (buffer-owned-keymap buffer 'snippet) *snippet-keymap*)
             (go-to-field session 0))))))
 
 (define-command snippet-next-field ()
@@ -554,7 +554,8 @@ text was typed over or left."
 
 (defun snippet-key-before (buffer)
   "The snippet whose key stands before point in BUFFER, after a blank or at
-its line's start, and where the key starts, as two values; NIL when there is none."
+its line's start, and where the key starts, as two values; NIL when there is
+none."
   (let* ((point (tuatara.buffer:buffer-point buffer))
          (rope (tuatara.buffer:buffer-text buffer))
          (from (loop for from from (max (tuatara.buffer:buffer-line-start buffer point) (- point 256))

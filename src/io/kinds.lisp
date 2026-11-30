@@ -419,9 +419,10 @@ is, the processor it is for."
 (defun box-children (octets start end)
   "The boxes (atoms) in OCTETS from START below END, each (TYPE DATA-START
 DATA-END), as MP4, QuickTime and HEIF files keep their parts; at most 10,000,
-one whose size does not fit ending the list."
-  (let ((boxes '()) (at start))
-    (loop while (and (<= (+ at 8) end) (< (length boxes) 10000))
+one whose size does not fit ending the list. O(boxes)."
+  (let ((boxes '()) (count 0) (at start))
+    (declare (type fixnum count))
+    (loop while (and (<= (+ at 8) end) (< count 10000))
           do (let ((size (octets-integer octets at 4 :big-endian t))
                    (type (octets-ascii octets (+ at 4) (+ at 8)))
                    (header 8))
@@ -430,6 +431,7 @@ one whose size does not fit ending the list."
                  (0 (setf size (- end at))))
                (when (or (null size) (< size header) (> (+ at size) end)) (return))
                (push (list type (+ at header) (+ at size)) boxes)
+               (incf count)
                (incf at size)))
     (nreverse boxes)))
 
@@ -524,6 +526,8 @@ is told by the names of the entries in it, not by words in their contents."
             ((and mimetype (search "opendocument.text" mimetype)) (values "OpenDocument text" :odt))
             ((and mimetype (search "opendocument.spreadsheet" mimetype)) (values "OpenDocument spreadsheet" :ods))
             ((and mimetype (search "opendocument.presentation" mimetype)) (values "OpenDocument presentation" :odp))
+            ((and mimetype (search "opendocument.graphics" mimetype)) (values "OpenDocument drawing" :odg))
+            ((and mimetype (search "opendocument.formula" mimetype)) (values "OpenDocument formula" :odf))
             ((office "word/document.xml" "word/") (values "Word document (OOXML)" :docx))
             ((office "xl/workbook.xml" "xl/") (values "Excel workbook (OOXML)" :xlsx))
             ((office "ppt/presentation.xml" "ppt/") (values "PowerPoint presentation (OOXML)" :pptx))
@@ -585,24 +589,31 @@ plain text, and as a second value its kind."
     (:ico "ico" "cur") (:heif "heic" "heif")
     (:avif "avif") (:jp2 "jp2" "jpx" "jpf" "jph") (:j2k "j2k" "j2c" "jpc" "jhc") (:jxl "jxl")
     (:psd "psd" "psb") (:xcf "xcf") (:svg "svg") (:pdf "pdf") (:postscript "ps" "eps" "ai")
-    (:rtf "rtf") (:ole "doc" "xls" "ppt" "msg" "msi" "vsd" "pub" "dot" "xlt" "pot" "pps")
+    (:rtf "rtf") (:ole "doc" "xls" "ppt" "msg" "msi" "vsd" "pub" "dot" "xlt" "pot" "pps" "db")
     (:docx "docx" "docm" "dotx" "dotm") (:xlsx "xlsx" "xlsm" "xltx" "xltm")
     (:pptx "pptx" "pptm" "potx" "potm" "ppsx" "ppsm")
-    (:odt "odt" "ott") (:ods "ods" "ots") (:odp "odp" "otp") (:epub "epub") (:apk "apk") (:jar "jar" "war" "ear")
-    (:zip "zip" "whl" "xpi" "crx" "nupkg" "cbz" "kmz" "ipa")
-    (:gzip "gz" "tgz") (:bzip2 "bz2" "tbz" "tbz2") (:xz "xz" "txz") (:zstd "zst" "zstd" "tzst") (:lz4 "lz4")
+    (:odt "odt" "ott") (:ods "ods" "ots") (:odp "odp" "otp") (:odg "odg" "otg") (:odf "odf")
+    (:epub "epub") (:apk "apk") (:jar "jar" "war" "ear")
+    (:zip "zip" "whl" "xpi" "crx" "nupkg" "cbz" "kmz" "ipa" "kra" "ora" "xmind" "3mf" "vsix" "appx" "msix" "aar")
+    (:gzip "gz" "tgz" "svgz" "emz" "wmz") (:bzip2 "bz2" "tbz" "tbz2") (:xz "xz" "txz") (:zstd "zst" "zstd" "tzst")
+    (:lz4 "lz4")
     (:7z "7z") (:rar "rar" "cbr") (:tar "tar") (:cpio "cpio") (:ar "a" "deb" "lib") (:rpm "rpm")
     (:iso "iso") (:squashfs "squashfs" "sqsh" "sqfs" "snap") (:qcow "qcow" "qcow2") (:vmdk "vmdk") (:vhdx "vhdx")
     (:pe "exe" "dll" "sys" "efi" "scr" "ocx" "cpl" "drv" "com") (:java-class "class") (:wasm "wasm") (:fasl "fasl")
     (:mp4 "mp4" "m4v" "m4a" "m4b" "mov" "3gp" "3g2" "f4v" "qt") (:matroska "mkv" "mka" "mks" "mk3d" "webm")
     (:avi "avi") (:wav "wav") (:mp3 "mp3") (:ogg "ogg" "oga" "ogv" "opus" "spx") (:flac "flac") (:midi "mid" "midi")
     (:mpeg "mpg" "mpeg" "vob" "m2v") (:aiff "aif" "aiff" "aifc")
-    (:sqlite "sqlite" "sqlite3" "db" "db3" "s3db" "sl3") (:pcap "pcap" "cap" "dmp") (:pcapng "pcapng")
+    (:sqlite "sqlite" "sqlite3" "db" "db3" "s3db" "sl3" "mbtiles" "gpkg") (:pcap "pcap" "cap" "dmp") (:pcapng "pcapng")
     (:lnk "lnk") (:evtx "evtx") (:pst "pst" "ost") (:minidump "dmp" "mdmp")
     (:font "ttf" "otf" "ttc" "woff" "woff2") (:desktop "desktop") (:pem "pem" "crt" "cer" "key" "pub" "csr")
-    (:html "html" "htm" "xhtml") (:xml "xml" "xsd" "xsl" "xslt" "rss" "atom" "plist" "svg" "kml" "gpx"))
+    (:html "html" "htm" "xhtml")
+    (:xml "xml" "xsd" "xsl" "xslt" "rss" "atom" "plist" "svg" "kml" "gpx" "xhtml" "html" "htm" "xaml" "csproj"
+          "vcxproj" "resx" "config" "manifest" "nuspec" "wsdl" "ui" "glade" "xul"))
   "For each kind of file OCTETS-KIND tells, the extensions its names usually
-have; a kind not here, or a script or an executable, has no rule.")
+have; a kind not here, or a script or an executable, has no rule. A kind many
+formats are made of (a zip, a compound file, SQLite, XML) lists the extensions
+of those formats OCTETS-KIND tells no further: a drawing of Krita is a zip, a
+Windows thumbnail cache a compound file.")
 
 (defun openpgp-packet-header (octets at)
   "The OpenPGP packet whose header is in OCTETS at AT: three values, its tag,
@@ -692,9 +703,13 @@ octets, up to 64 KB, the more kinds are told (a disc image's mark is 32 KB in)."
         ;; compressed data and archives
         ((is '(#x1F #x8B))
          (values (joined-words "gzip compressed data"
-                        (and (logtest (or (octet-at o 3) 0) 8)
-                             (let ((end (and (> (length o) 10) (position 0 o :start 10))))
-                               (and end (format nil "was ~a" (octets-ascii o 10 end))))))
+                        (let* ((flags (or (octet-at o 3) 0))
+                               ;; the name comes after the extra field, when there is one
+                               (start (if (logtest flags 4)
+                                          (let ((extra (octets-integer o 10 2))) (and extra (+ 12 extra)))
+                                          10))
+                               (end (and (logtest flags 8) start (> (length o) start) (position 0 o :start start))))
+                          (and end (format nil "was ~a" (octets-ascii o start end)))))
                  :gzip))
         ((and (is "BZh") (octet-at o 3) (<= 49 (octet-at o 3) 57)) (values "bzip2 compressed data" :bzip2))
         ((is '(#xFD 55 122 88 90 0)) (values "xz compressed data" :xz))
@@ -796,8 +811,10 @@ for a name with no extension."
 
 (defun kind-name-disagrees-p (kind name)
   "True when NAME, a file's name, has an extension its KIND (OCTETS-KIND's
-keyword) is not known by: a picture named .txt. A name with no extension, a
-name starting with its only dot, and a kind without a rule never disagree."
+keyword) is not known by (*KIND-EXTENSIONS*): a picture named .txt, a zip
+archive named .txt or .jpg, though not one named .kra. A name with no
+extension, a name starting with its only dot, and a kind without a rule never
+disagree."
   (let* ((extension (let ((type (native-file-type name))) (and type (string-downcase type))))
          (known (cdr (assoc kind *kind-extensions*))))
     (and extension known (not (member extension known :test #'string=)) t)))

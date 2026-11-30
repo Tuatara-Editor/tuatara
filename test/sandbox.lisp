@@ -900,6 +900,42 @@ except OSError as e: print(e.errno)'")))
       (is = 946681200 (sb-posix:stat-atime (sb-posix:stat path)))
       (is string= "0123456789" (alexandria:read-file-into-string path)))))
 
+(define-test (sandbox held-reaches-no-socket-nor-signal)
+  ;; a program held by Landlock from the editor makes no socket, so reaches none of yours (one listening here
+  ;; in the test's directory), and signals no process, the editor among them; its home and its filter are in
+  ;; no shared /tmp
+  (when (tuatara.io::landlock-program)
+    (with-test-directory (dir)
+      (let ((path (namestring (merge-pathnames "bus" dir)))
+            (listener (make-instance 'sb-bsd-sockets:local-socket :type :stream)))
+        (unwind-protect
+             (progn
+               (sb-bsd-sockets:socket-bind listener path)
+               (sb-bsd-sockets:socket-listen listener 1)
+               (when (tuatara.io:sandbox-find-program "python3")
+                 (multiple-value-bind (text outcome)
+                     (sandbox-shell (format nil "python3 -c 'import socket~%s = socket.socket(socket.AF_UNIX)~%~
+                                                 s.connect(\"~a\")~%print(\"connected\")'" path)
+                                    :landlock t)
+                   (false (search "connected" text))
+                   (is eq :failed outcome)))
+               (multiple-value-bind (text outcome)
+                   (sandbox-shell (format nil "kill -0 ~d && echo signalled" (sb-posix:getpid)) :landlock t)
+                 (false (search "signalled" text))
+                 (is eq :failed outcome)))
+          (sb-bsd-sockets:socket-close listener))))
+    (flet ((filters-in-tmp ()
+             (count-if (lambda (entry) (uiop:string-prefix-p "tuatara-filter-" (first entry)))
+                       (tuatara.io:directory-entries "/tmp/"))))
+      (let ((before (filters-in-tmp)) (kept tuatara.io::**landlock**))
+        (setf tuatara.io::**landlock** nil)
+        (unwind-protect
+             (multiple-value-bind (text outcome) (sandbox-shell "echo \"$HOME\"" :landlock t)
+               (is eq :done outcome)
+               (true (uiop:string-prefix-p (tuatara.io::held-runs-directory) text) "~a" text))
+          (setf tuatara.io::**landlock** kept))
+        (is = before (filters-in-tmp))))))
+
 (define-test (sandbox places-reaching-outside-refused)
   ;; /tmp and the sandbox's other own directories, and the directory of your programs' sockets or one holding
   ;; it, are never shown: through a socket there a program outside the sandbox would act for the one shut in
@@ -909,6 +945,10 @@ except OSError as e: print(e.errno)'")))
       (fail (tuatara.io::mount-arguments '() (list place) '()) tuatara.io:file-system-error "~a to write" place))
     (fail (tuatara.io::mount-arguments (list (cons "/tmp" "/shown")) '() '()) tuatara.io:file-system-error)
     (fail (tuatara.io:sandbox-run "true" '() :directories '("/tmp/")) tuatara.io:file-system-error))
+  ;; the system's sockets neither, under /run however it is written, but where drives are mounted
+  (dolist (place '("/run/dbus" "/run/dbus/system_bus_socket" "/var/run/dbus" "/run/podman"))
+    (true (tuatara.io::place-unshown-why place) "~a" place))
+  (false (tuatara.io::place-unshown-why "/run/media/someone/stick"))
   ;; a directory within /tmp, a single file, and the root (never shown, and no error) are let by
   (true (search '("--ro-bind-try" "/tmp/tuatara-test-dir" "/tmp/tuatara-test-dir")
                 (tuatara.io::mount-arguments '("/tmp/tuatara-test-dir") '() '()) :test #'equal))
@@ -937,33 +977,61 @@ except OSError as e: print(e.errno)'")))
         (is eq :done (nth-value 1 (tuatara.io:sandbox-run-on-file (namestring mvg) "magick" (list "MVG:-[0]" "PAM:-"))))))))
 
 (define-test (sandbox directories-shown)
-  ;; a directory shown read only where it is, one to write in, one whose writes go elsewhere, and where it starts
+  ;; a directory shown read only where it is, one to write in, one whose writes go elsewhere, and where it starts;
+  ;; the writes kept in the tests' cache, on a file system that can hold them, as the editor's own are
   (with-test-directory (dir)
-    (let* ((root (string-right-trim "/" (namestring dir)))
-           (shown (format nil "~a/shown" root)) (written (format nil "~a/written" root))
-           (lower (format nil "~a/lower" root)) (upper (format nil "~a/upper" root)) (work (format nil "~a/work" root))
-           (hidden (format nil "~a/hidden" root)))
-      (dolist (d (list shown written lower upper work hidden)) (ensure-directories-exist (format nil "~a/" d)))
-      (alexandria:write-string-into-file "shown" (format nil "~a/a.txt" shown))
-      (alexandria:write-string-into-file "lower" (format nil "~a/l.txt" lower))
-      (alexandria:write-string-into-file "hidden" (format nil "~a/h.txt" hidden))
-      (multiple-value-bind (text outcome said)
-          (sandbox-shell (format nil "pwd; cat ~a/a.txt; echo; echo x > ~a/b.txt || echo refused; echo made > made.txt;
-cat ~a/l.txt; echo; echo new > ~a/n.txt && cat ~a/n.txt; cat ~a/h.txt 2>/dev/null || echo unseen"
-                                 shown shown lower lower lower hidden)
-                         :directories (list shown) :writable (list written) :overlays (list (list lower upper work))
-                         :directory written :output-limit 4096)
-        (is eq :done outcome "~a" said)
-        (is equal (list written "shown" "refused" "lower" "new" "unseen")
-            (remove "" (uiop:split-string text :separator '(#\Newline)) :test #'string=)))
-      ;; written where it may, the directory seemingly written in as it was, its writes kept apart
-      (is string= (format nil "made~%") (alexandria:read-file-into-string (format nil "~a/made.txt" written)))
-      (false (probe-file (format nil "~a/b.txt" shown)))
-      (false (probe-file (format nil "~a/n.txt" lower)))
-      (when (tuatara.io::bwrap-version-at-least-p 0 11)
-        (is string= (format nil "new~%") (alexandria:read-file-into-string (format nil "~a/n.txt" upper))))
-      ;; the system's own directory in WORK, left unreadable, made removable
-      (when (probe-file (format nil "~a/work/" work)) (sb-posix:chmod (format nil "~a/work" work) #o700))))
+    (with-test-directory (cached :in-cache t)
+      (let* ((root (string-right-trim "/" (namestring dir)))
+             (shown (format nil "~a/shown" root)) (written (format nil "~a/written" root))
+             (lower (format nil "~a/lower" root)) (upper (format nil "~aupper" (namestring cached)))
+             (work (format nil "~awork" (namestring cached))) (hidden (format nil "~a/hidden" root)))
+        (dolist (d (list shown written lower upper work hidden)) (ensure-directories-exist (format nil "~a/" d)))
+        (alexandria:write-string-into-file "shown" (format nil "~a/a.txt" shown))
+        (alexandria:write-string-into-file "lower" (format nil "~a/l.txt" lower))
+        (alexandria:write-string-into-file "hidden" (format nil "~a/h.txt" hidden))
+        (multiple-value-bind (text outcome said)
+            (sandbox-shell (format nil "pwd; cat ~a/a.txt; echo; echo x > ~a/b.txt || echo refused;
+echo made > made.txt; cat ~a/l.txt; echo; echo new > ~a/n.txt && cat ~a/n.txt; cat ~a/h.txt 2>/dev/null || echo unseen"
+                                   shown shown lower lower lower hidden)
+                           :directories (list shown) :writable (list written) :overlays (list (list lower upper work))
+                           :directory written :output-limit 4096)
+          (is eq :done outcome "~a" said)
+          (is equal (list written "shown" "refused" "lower" "new" "unseen")
+              (remove "" (uiop:split-string text :separator '(#\Newline)) :test #'string=)))
+        ;; written where it may, the directory seemingly written in as it was, its writes kept apart
+        (is string= (format nil "made~%") (alexandria:read-file-into-string (format nil "~a/made.txt" written)))
+        (false (probe-file (format nil "~a/b.txt" shown)))
+        (false (probe-file (format nil "~a/n.txt" lower)))
+        (when (tuatara.io::bwrap-version-at-least-p 0 11)
+          (is string= (format nil "new~%") (alexandria:read-file-into-string (format nil "~a/n.txt" upper))))
+        ;; the system's own directory in WORK, left unreadable, made removable
+        (when (probe-file (format nil "~a/work/" work)) (sb-posix:chmod (format nil "~a/work" work) #o700))
+        ;; writes kept where they cannot be (a container's own directories, overlayfs): the directory shown read
+        ;; only, the program run all the same
+        (let ((elsewhere (format nil "~a/upper-on-overlayfs" root)))
+          (ensure-directories-exist (format nil "~a/" elsewhere))
+          (ensure-directories-exist (format nil "~a-work/" elsewhere))
+          (sb-int:encapsulate 'tuatara.io::path-file-system 'overlayfs
+                              (lambda (function path &rest arguments)
+                                (if (equal path elsewhere) #x794c7630 (apply function path arguments))))
+          (unwind-protect
+               (multiple-value-bind (text outcome said)
+                   (sandbox-shell (format nil "cat ~a/l.txt; echo; echo new > ~a/m.txt || echo refused" lower lower)
+                                  :overlays (list (list lower elsewhere (format nil "~a-work" elsewhere))))
+                 (is eq :done outcome "~a" said)
+                 (is equal '("lower" "refused")
+                     (remove "" (uiop:split-string text :separator '(#\Newline)) :test #'string=)))
+            (sb-int:unencapsulate 'tuatara.io::path-file-system 'overlayfs))
+          (false (probe-file (format nil "~a/m.txt" lower)))
+          ;; but kept on any other file system, ZFS say, where the system takes them
+          (when (tuatara.io::bwrap-version-at-least-p 0 11)
+            (sb-int:encapsulate 'tuatara.io::path-file-system 'zfs
+                                (lambda (function path &rest arguments)
+                                  (if (equal path elsewhere) tuatara.io::+zfs-magic+ (apply function path arguments))))
+            (unwind-protect
+                 (true (find "--overlay" (tuatara.io::mount-arguments '() '() (list (list lower elsewhere work)))
+                             :test #'string=))
+              (sb-int:unencapsulate 'tuatara.io::path-file-system 'zfs)))))))
   ;; a directory reached through a link at the root (/home to /var/home) is found either way; a home that is no
   ;; one's is named, as the tests' own lies elsewhere and the developer's is not to be looked in
   (let ((arguments (tuatara.io::mount-arguments (list (format nil "/home/tuatara-test-nobody-~d/projects"
@@ -1281,6 +1349,33 @@ cat ~a/l.txt; echo; echo new > ~a/n.txt && cat ~a/n.txt; cat ~a/h.txt 2>/dev/nul
                                                      (sb-posix:read in (sb-sys:vector-sap buffer) 64))))))))
             (sb-posix:close in))))))
 
+(define-test (sandbox scope-named-when-proc-says-little)
+  ;; where /proc does not give the namespace of process ids, the scopes' names still read back,
+  ;; and their editor is never taken for gone, as that cannot be told
+  (let ((saved tuatara.io::**scope-owner**))
+    (setf tuatara.io::**scope-owner** nil)
+    (unwind-protect
+         (with-functions-replaced ((tuatara.io::pid-namespace (lambda () nil)))
+           (let ((name (tuatara.io::scope-name)))
+             (true (tuatara.io::scope-name-owner name) "~a" name)
+             (false (tuatara.io::scope-left-p name))))
+      (setf tuatara.io::**scope-owner** saved))))
+
+(define-test (sandbox signal-sent-when-pidfd-refused)
+  ;; a process descriptor refused (a filter answering EPERM) still lets the signal go, by number
+  (let ((process (sb-ext:run-program (tuatara.io:find-program "sleep") '("30") :wait nil)))
+    (unwind-protect
+         (with-functions-replaced ((tuatara.io::open-pidfd (lambda (pid)
+                                                              (declare (ignore pid))
+                                                              (values nil sb-posix:eperm))))
+           (true (tuatara.io::signal-process-if (sb-ext:process-pid process) (constantly t) sb-unix:sigterm))
+           (sb-ext:process-wait process)
+           (false (sb-ext:process-alive-p process)))
+      (when (sb-ext:process-alive-p process)
+        (sb-ext:process-kill process sb-unix:sigkill)
+        (sb-ext:process-wait process))
+      (sb-ext:process-close process))))
+
 (define-test (sandbox untaken-work-let-go-when-replaced)
   ;; work handed to the starting thread by an asker gone without waiting, never taken, lets go of what it
   ;; holds when the next start takes its place
@@ -1350,3 +1445,20 @@ but its standard input and outputs, and put back what was open there after."
          (sb-posix:close fd)))))
   ;; a program told to keep descriptor 3 is refused before it starts
   (fail (tuatara.io::start-program '("/bin/true") :preserve-fds '(3)) 'error))
+
+(define-test (sandbox starting-thread-stands-alike)
+  ;; the thread programs are started from stands where background work stands, whichever thread
+  ;; made it, so that the programs started from it stand alike in every session
+  (flet ((starter-niceness ()
+           (tuatara.io:in-starter (lambda () (tuatara.runtime::%getpriority 0 (tuatara.runtime::%gettid))))))
+    (let ((wanted (min 19 (+ (tuatara.runtime::%getpriority 0 (sb-posix:getpid))
+                             tuatara.runtime::*background-niceness*))))
+      (unwind-protect
+           (progn
+             (tuatara.io::end-starters)
+             (is = wanted (starter-niceness) "made from this thread")
+             (tuatara.io::end-starters)
+             (is = wanted (sb-thread:join-thread (tuatara.runtime:make-guarded-thread #'starter-niceness
+                                                                                    :name "tuatara test asker"))
+                 "made from work in the background"))
+        (tuatara.io::end-starters)))))

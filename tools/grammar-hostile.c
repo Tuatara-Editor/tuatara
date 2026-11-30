@@ -66,7 +66,19 @@ static Text read_file(const char *path) {
   return t;
 }
 
-static const char *openers[] = {"(", "[", "{", "<", "\"", "'", "`", "/*", "<!--", "{{", "{%", "#(", "$(", "${", "\"\"\"", "f\"", "r#\"", "\\begin{x}", "<<EOF\n"};
+static const char *openers[] = {"(", "[", "{", "<", "\"", "'", "`", "/*", "<!--", "{{", "{%", "#(", "$(", "${",
+                                "\"\"\"", "f\"", "r#\"", "\\begin{x}", "<<EOF\n"};
+
+/* the row and column of the octet OFFSET of TEXT, as the editor gives them to
+   tree-sitter: the lines before it, and the octets since the last line end */
+static TSPoint point_at(const char *text, uint32_t offset) {
+  TSPoint point = {0, 0};
+  for (uint32_t i = 0; i < offset; i++) {
+    if (text[i] == '\n') { point.row++; point.column = 0; }
+    else point.column++;
+  }
+  return point;
+}
 
 /* one hostile text, of the kind KIND, into T */
 static void make_text(Text *t, int kind) {
@@ -79,7 +91,8 @@ static void make_text(Text *t, int kind) {
     break;
   }
   case 1: { /* not UTF-8: lone continuations, overlong and cut sequences, surrogates */
-    static const char *bad[] = {"\x80", "\xbf", "\xc0\xaf", "\xe0\x80\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xf8\x88\x80\x80\x80", "\xff", "\xfe", "\xe2\x82", "\xc3"};
+    static const char *bad[] = {"\x80", "\xbf", "\xc0\xaf", "\xe0\x80\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80",
+                                "\xf8\x88\x80\x80\x80", "\xff", "\xfe", "\xe2\x82", "\xc3"};
     size_t n = 1000 + next_random() % 20000;
     for (size_t i = 0; i < n; i++) {
       if (next_random() % 3) put_string(t, bad[next_random() % (sizeof bad / sizeof *bad)]);
@@ -93,7 +106,10 @@ static void make_text(Text *t, int kind) {
     for (size_t i = 0; i < depth; i++) put_string(t, open);
     put_string(t, "x");
     if (next_random() % 2) {
-      const char *close = strcmp(open, "(") == 0 ? ")" : strcmp(open, "[") == 0 ? "]" : strcmp(open, "{") == 0 ? "}" : open;
+      const char *close = strcmp(open, "(") == 0   ? ")"
+                          : strcmp(open, "[") == 0 ? "]"
+                          : strcmp(open, "{") == 0 ? "}"
+                                                   : open;
       for (size_t i = 0; i < depth; i++) put_string(t, close);
     }
     break;
@@ -194,7 +210,8 @@ int main(int argc, char **argv) {
     put(&edited, in, added);
     put(&edited, t.text + at + cut, t.length - at - cut);
     TSInputEdit edit = {.start_byte = at, .old_end_byte = at + cut, .new_end_byte = at + added,
-                        .start_point = {0, at}, .old_end_point = {0, at + cut}, .new_end_point = {0, at + added}};
+                        .start_point = point_at(t.text, at), .old_end_point = point_at(t.text, at + cut),
+                        .new_end_point = point_at(edited.text, at + added)};
     ts_tree_edit(tree, &edit);
     input.payload = &edited;
     clock_gettime(CLOCK_MONOTONIC, &deadline);

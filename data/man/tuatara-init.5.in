@@ -1,4 +1,4 @@
-.\" tuatara-init(5): the parts between @ signs are made by frontends/tui/man-pages.lisp.
+.\" tuatara-init(5): the parts between @ signs are made by src/program/man-pages.lisp.
 .TH TUATARA-INIT 5 "" "Tuatara @VERSION@" "File Formats"
 .ad l
 .SH NAME

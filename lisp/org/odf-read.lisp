@@ -71,44 +71,8 @@ comments it has had so far, a plist of :FOOTNOTE, :ENDNOTE and :COMMENT.")
           (gethash "http://purl.org/dc/elements/1.1/" table) "dc")
     table)
   "The prefix the OpenDocument standard writes each of its namespaces with, by
-the namespace's name: the names the reader looks for are written so.")
-
-(defun odf-standard-names (tree)
-  "TREE, a part of the OpenDocument file being read as XML-PARSE reads it, its
-elements' and attributes' names written in place with the prefixes the standard
-gives their namespaces (*ODF-NAMESPACES*), whatever prefixes the file binds
-them to, so that what the file holds is read as its program shows it. A name
-of another namespace written with one of those prefixes gets x- before it, and
-is passed over as the file's program passes it over."
-  (let ((standard (loop for prefix being the hash-values of *odf-namespaces* collect prefix)))
-    (labels ((named (name bindings element)
-               (let* ((colon (position #\: name))
-                      (prefix (cond (colon (subseq name 0 colon)) (element "") (t nil))))
-                 (if (or (null prefix) (equal prefix "xmlns"))
-                     name
-                     (let* ((space (cdr (assoc prefix bindings :test #'string=)))
-                            (wanted (and space (gethash space *odf-namespaces*)))
-                            (local (if colon (subseq name (1+ colon)) name)))
-                       (cond ((equal wanted prefix) name)
-                             (wanted (concatenate 'string wanted ":" local))
-                             ((member prefix standard :test #'string=) (concatenate 'string "x-" name))
-                             (t name))))))
-             (walk (node bindings)
-               (when (consp node)
-                 (dolist (attribute (second node))
-                   (let ((name (car attribute)))
-                     (cond ((string= name "xmlns") (push (cons "" (cdr attribute)) bindings))
-                           ((uiop:string-prefix-p "xmlns:" name)
-                            (push (cons (subseq name 6) (cdr attribute)) bindings)))))
-                 (setf (first node) (named (first node) bindings t))
-                 (dolist (attribute (second node))
-                   (setf (car attribute) (named (car attribute) bindings nil)))
-                 (dolist (child (cddr node))
-                   (walk child bindings)))))
-      (when tree
-        (dolist (child (xml-children tree))
-          (walk child '())))
-      tree)))
+the namespace's name: the names the reader looks for are written so
+\(XML-STANDARD-NAMES).")
 
 (defun odf-read-styles ()
   "The styles of the OpenDocument file being read (*ODF-STYLES*), from
@@ -209,8 +173,32 @@ comment and when, and what is not text left out."
     (cond (box (format nil "[text box: ~a]" (org-safe-line (office-value (string-trim " " (odf-plain-text box))))))
           (image (format nil "[picture~@[ ~a~]~@[: ~a~]]" (let ((href (xml-attribute image "xlink:href")))
                                                             (and href (org-safe-line href))) alt))
-          ((xml-find-all frame "draw:object") "[an embedded object]")
+          ((or (xml-find-all frame "draw:object") (xml-find-all frame "draw:object-ole"))
+           (format nil "[an embedded object~@[: ~a~]]"
+                   (let* ((object (or (first (xml-find-all frame "draw:object-ole"))
+                                      (first (xml-find-all frame "draw:object"))))
+                          (href (xml-attribute object "xlink:href")))
+                     (and href (plusp (length href)) (org-safe-line href)))))
           (t (format nil "[a drawing~@[: ~a~]]" alt)))))
+
+(defun odf-comment (annotation)
+  "The comment ANNOTATION (office:annotation) of the file being read, as a list
+of who wrote it and when (each NIL when it does not say) and its words, on
+one line."
+  (flet ((of (name) (let ((e (xml-child annotation name))) (and e (xml-all-text e)))))
+    (list (of "dc:creator") (of "dc:date")
+          (format nil "~{~a~^ ~}" (mapcar (lambda (p) (string-trim " " (odf-plain-text p)))
+                                          (xml-local-children annotation "p"))))))
+
+(defun odf-write-condition (element control out)
+  "Write to OUT what CONTROL, a format control, makes of the condition of
+ELEMENT (a conditional text or a field hiding its paragraph) and the words it
+shows when the condition holds and when it does not, each as a value of the
+note shows it."
+  (format out control
+          (org-safe-line (office-value (or (xml-attribute element "text:condition") "")))
+          (org-safe-line (office-value (or (xml-attribute element "text:string-value-if-true") "")))
+          (org-safe-line (office-value (or (xml-attribute element "text:string-value-if-false") "")))))
 
 (defun odf-read-inline (node out)
   "Write the text, spans, links, notes and comments of NODE (a paragraph or
@@ -247,18 +235,11 @@ heading, or what it holds) to OUT as Org text."
                      *odf-notes*)
                (format out "[fn:~a]" label)))
             ((string= name "office:annotation")
-             (let* ((label (format nil "c~d" (incf (getf *odf-note-numbers* :comment 0))))
-                    (author (let ((a (xml-child child "dc:creator"))) (and a (xml-all-text a))))
-                    (date (let ((d (xml-child child "dc:date"))) (and d (xml-all-text d))))
-                    (words (format nil "~{~a~^ ~}" (mapcar (lambda (p) (string-trim " " (odf-plain-text p)))
-                                                           (xml-local-children child "p")))))
-               (push (cons label
-                           (format nil
-                                   "Comment by ~a~@[, ~a~]: ~a"
-                                   (org-safe-line (or author "someone"))
-                                   (and date (org-safe-line date))
-                                   (org-safe-line (office-value words))))
-                     *odf-notes*)
+             (let ((label (format nil "c~d" (incf (getf *odf-note-numbers* :comment 0)))))
+               (destructuring-bind (author date words) (odf-comment child)
+                 (push (cons label (format nil "Comment by ~a~@[, ~a~]: ~a" (org-safe-line (or author "someone"))
+                                           (and date (org-safe-line date)) (org-safe-line (office-value words))))
+                       *odf-notes*))
                (format out "[fn:~a]" label)))
             ((string= name "text:change-start")
              (let* ((id (xml-attribute child "text:change-id")) (change (gethash id *odf-changes*)))
@@ -277,6 +258,11 @@ heading, or what it holds) to OUT as Org text."
                  (write-string (docx-read-marked (org-escaped-words (getf change :text)) '(:strike)) out))))
             ((string= name "text:hidden-text")
              (format out "[hidden: ~a]" (org-safe-line (or (xml-attribute child "text:string-value") ""))))
+            ((string= name "text:conditional-text")
+             (odf-read-inline child out)
+             (odf-write-condition child " [conditional text, when ~a: ~a; else: ~a]" out))
+            ((string= name "text:hidden-paragraph")
+             (odf-write-condition child "[this paragraph hidden when ~a]" out))
             ((member name '("draw:frame" "draw:custom-shape" "draw:rect" "draw:ellipse" "draw:g") :test #'string=)
              (write-string (odf-frame-words child) out))
             ((member name
@@ -389,7 +375,8 @@ text, a section, a cell, a header) to OUT as Org text."
              (let ((level (max 1 (min 8 (or (docx-read-number child "text:outline-level") 1))))
                    (text (string-trim '(#\Space #\Tab) (with-output-to-string (s) (odf-read-inline child s)))))
                (office-spend (length text))
-               (format out "~a ~a~%~%" (make-string level :initial-element #\*) (org-safe-line text :escaped t))))
+               (format out "~a ~a~%~%" (make-string level :initial-element #\*)
+                       (org-heading-words (org-safe-line text :escaped t)))))
             ((string= name "text:p")
              (let* ((style (xml-attribute child "text:style-name"))
                     (text (string-trim '(#\Space #\Tab) (with-output-to-string (s) (odf-read-inline child s))))
@@ -400,6 +387,17 @@ text, a section, a cell, a header) to OUT as Org text."
                      (t (format out "~a~%~%" (org-guarded-lines text))))))
             ((string= name "text:list") (odf-read-list child out 0 nil numbers) (terpri out))
             ((string= name "table:table") (odf-read-table child out))
+            ((and (string= name "text:section") (member (xml-attribute child "text:display") '("none" "condition")
+                                                         :test #'equal))
+             (let ((section (org-safe-line (office-value (or (xml-attribute child "text:name") ""))))
+                   (condition (xml-attribute child "text:condition")))
+               ;; its name is written twice, before and after
+               (office-spend (length section))
+               (format out "[hidden section ~a~:[~;, shown when ~a~]:]~%~%" section
+                       (equal (xml-attribute child "text:display") "condition")
+                       (org-safe-line (office-value (or condition ""))))
+               (odf-read-block child out)
+               (format out "[end of hidden section ~a]~%~%" section)))
             ((member name '("draw:frame" "draw:custom-shape" "draw:g") :test #'string=)
              (format out "~a~%~%" (odf-frame-words child)))
             ((member name
@@ -597,7 +595,8 @@ out (it is the heading). With NOTES, the notes' text alone."
 (defun odf-slide-write (page number out)
   "Write to OUT the slide PAGE of the presentation being read, its NUMBER in
 order: a heading with its title, marked (hidden) when its style hides it, its
-text, its speaker notes under a heading of their own."
+text, its speaker notes and its reviewers' comments under headings of their
+own."
   (let ((title (format nil "~{~a~^ ~}"
                        (loop for frame in (xml-children page)
                              when (and (consp frame) (equal (xml-attribute frame "presentation:class") "title"))
@@ -606,33 +605,72 @@ text, its speaker notes under a heading of their own."
     (slide-write-as-note out (format nil "Slide ~d" number) (odf-style (xml-attribute page "draw:style-name") :hidden)
                          title
                          (lambda (s) (odf-slide-write-shapes page s))
-                         (and notes (lambda (s) (odf-slide-write-shapes page s :notes notes))))))
+                         (and notes (lambda (s) (odf-slide-write-shapes page s :notes notes)))
+                         (mapcar #'odf-comment (xml-find-all page "office:annotation")))))
 
 ;;; The note
 
-(defun odf-outside-links ()
-  "The addresses outside it the file being read links to (links, linked
-pictures, sections, sheets and data), sorted, each once, as many as
-OFFICE-LISTED gives; none is followed."
-  (let ((outside (make-hash-table :test 'equal)))
+(defparameter *odf-standard-parts*
+  '("mimetype" "content.xml" "styles.xml" "meta.xml" "settings.xml" "manifest.rdf" "layout-cache"
+    "META-INF/manifest.xml" "META-INF/documentsignatures.xml" "META-INF/macrosignatures.xml"
+    "Thumbnails/thumbnail.png")
+  "The parts of an OpenDocument file that are its own wherever it refers to
+them: its text, styles, facts and settings, its manifest and signatures, its
+thumbnail.")
+
+(defparameter *odf-macro-directories* '("Basic/" "Scripts/" "Dialogs/")
+  "The directories of an OpenDocument file that hold its macros and their
+dialogues, listed as macros.")
+
+(defparameter *odf-referred-directories* '("Pictures/" "ObjectReplacements/")
+  "The directories of an OpenDocument file that hold its pictures and the
+pictures shown for its objects: a file in them is its own when its content or
+styles refer to it.")
+
+(defun odf-standard-part-p (name referenced)
+  "True when NAME, an entry of the OpenDocument file being read, is one of its
+own parts, not a file embedded in it: one of *ODF-STANDARD-PARTS*, its
+settings under Configurations2/, its macros (*ODF-MACRO-DIRECTORIES*, listed
+as macros), or a picture of *ODF-REFERRED-DIRECTORIES* that REFERENCED, a
+table of the names its content and styles refer to, holds."
+  (or (member name *odf-standard-parts* :test #'string=)
+      (uiop:string-prefix-p "Configurations2/" name)
+      (some (lambda (directory) (uiop:string-prefix-p directory name)) *odf-macro-directories*)
+      (and (some (lambda (directory) (uiop:string-prefix-p directory name)) *odf-referred-directories*)
+           (gethash name referenced))))
+
+(defun odf-references ()
+  "The places the file being read refers to in its content and styles (links,
+linked pictures, sections, sheets and data), as two values: the addresses
+outside it, a list, none followed; and a table of the names of its own parts
+it refers to (Pictures/1.png), each true."
+  (let ((outside (make-hash-table :test 'equal))
+        (inside (make-hash-table :test 'equal)))
     (dolist (part '("content.xml" "styles.xml"))
       (let ((tree (docx-reading-part part)))
         (labels ((walk (n)
                    (when (consp n)
                      (dolist (attribute '("xlink:href" "table:href"))
                        (let ((href (xml-attribute n attribute)))
-                         (when (and href (plusp (length href)) (not (uiop:string-prefix-p "#" href))
-                                    (or (cl-ppcre:scan "^[A-Za-z][A-Za-z0-9+.-]*:" href) (uiop:string-prefix-p "/" href)
-                                        (uiop:string-prefix-p "../" href)))
-                           (setf (gethash href outside) t))))
+                         (when (and href (plusp (length href)) (not (uiop:string-prefix-p "#" href)))
+                           (if (or (cl-ppcre:scan "^[A-Za-z][A-Za-z0-9+.-]*:" href) (uiop:string-prefix-p "/" href)
+                                   (uiop:string-prefix-p "../" href))
+                               (setf (gethash href outside) t)
+                               (setf (gethash (string-left-trim "/" (if (uiop:string-prefix-p "./" href)
+                                                                         (subseq href 2)
+                                                                         href))
+                                              inside)
+                                     t)))))
                      (mapc #'walk (xml-children n)))))
           (when tree (walk tree)))))
-    (office-listed outside)))
+    (values (alexandria:hash-table-keys outside) inside)))
 
 (defun odf-minutes (duration)
-  "DURATION, as the file writes a time spent (PT1H30M), in minutes, or NIL."
+  "DURATION, as the file writes a time spent (PT1H30M), in minutes, or NIL;
+NIL for one with a number of more than nine digits."
   (multiple-value-bind (match parts)
-      (cl-ppcre:scan-to-strings "^P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:[\\d.]+S)?)?$" (or duration ""))
+      (cl-ppcre:scan-to-strings "^P(?:(\\d{1,9})D)?(?:T(?:(\\d{1,9})H)?(?:(\\d{1,9})M)?(?:[\\d.]{1,20}S)?)?$"
+                                (or duration ""))
     (and match (+ (* 1440 (if (aref parts 0) (parse-integer (aref parts 0)) 0))
                   (* 60 (if (aref parts 1) (parse-integer (aref parts 1)) 0))
                   (if (aref parts 2) (parse-integer (aref parts 2)) 0)))))
@@ -646,53 +684,72 @@ macros, embedded files or links outside it."
          (names (mapcar (lambda (e) (getf e :name)) (docx-reading-entries *docx-reading*)))
          (statistic (and meta (first (xml-find-all meta "meta:document-statistic"))))
          (template (and meta (first (xml-find-all meta "meta:template")))))
-    (flet ((meta (name) (xml-first-text meta name)))
-      (office-about-section
-       what path
-       (append
-        (list (cons "Title" (meta "dc:title")) (cons "Subject" (meta "dc:subject"))
-              (cons "Made by" (meta "meta:initial-creator")) (cons "Last changed by" (meta "dc:creator"))
-              (cons "Made" (meta "meta:creation-date")) (cons "Last changed" (meta "dc:date"))
-              (cons "Printed" (let ((by (meta "meta:printed-by")) (date (meta "meta:print-date")))
-                                (and (or by date) (format nil "~@[~a~]~:[~; by ~]~@[~a~]" date (and by date) by))))
-              (cons "Revision" (meta "meta:editing-cycles"))
-              (cons "Keywords"
-                    (and meta (format nil "~{~a~^, ~}" (mapcar (lambda (k) (string-trim " " (xml-all-text k)))
-                                                               (xml-find-all meta "meta:keyword")))))
-              (cons "Description" (meta "dc:description")) (cons "Program" (meta "meta:generator"))
-              (cons "Template" (and template (format nil "~a (not fetched)"
-                                                     (or (xml-attribute template "xlink:title")
-                                                         (xml-attribute template "xlink:href") ""))))
-              (cons "Editing time"
-                    (let ((m (odf-minutes (meta "meta:editing-duration")))) (and m (format nil "~d minutes" m))))
-              (cons "Pages, words" (and statistic
-                                        (let ((p (xml-attribute statistic "meta:page-count"))
-                                              (w (xml-attribute statistic "meta:word-count")))
-                                          (and (or p w)
-                                               (format nil "~@[~a pages~]~:[~;, ~]~@[~a words~]" p (and p w) w))))))
-        (loop for field in (and meta (xml-find-all meta "meta:user-defined"))
-              collect (cons (format nil "Field ~a" (or (xml-attribute field "meta:name") ""))
-                            (string-trim " " (xml-all-text field)))))
-       :more more
-       :macros (remove-if-not (lambda (n)
-                                (and (or (uiop:string-prefix-p "Basic/" n) (uiop:string-prefix-p "Scripts/" n))
-                                     (not (uiop:string-suffix-p n "/"))))
-                              names)
-       :events (remove-duplicates (loop for part in '("content.xml" "styles.xml")
-                                        for tree = (docx-reading-part part)
-                                        append (and tree
-                                                    (mapcar (lambda (e)
-                                                              (or (xml-attribute e "xlink:href")
-                                                                  (xml-attribute e "script:macro-name") ""))
-                                                            (xml-find-all tree "script:event-listener"))))
-                                  :test #'string=)
-       :embedded (sort (remove-duplicates (loop for n in names
-                                                when (and (uiop:string-prefix-p "Object " n) (find #\/ n))
-                                                collect (subseq n 0 (position #\/ n)))
-                                          :test #'string=)
-                       #'string<)
-       :outside (odf-outside-links)
-       :changes (if *odf-changes* (hash-table-count *odf-changes*) 0)))))
+    (multiple-value-bind (outside referenced) (odf-references)
+      (flet ((meta (name) (xml-first-text meta name)))
+        (office-about-section
+         what path
+         (append
+          (list (cons "Title" (meta "dc:title")) (cons "Subject" (meta "dc:subject"))
+                (cons "Made by" (meta "meta:initial-creator")) (cons "Last changed by" (meta "dc:creator"))
+                (cons "Made" (meta "meta:creation-date")) (cons "Last changed" (meta "dc:date"))
+                (cons "Printed" (let ((by (meta "meta:printed-by")) (date (meta "meta:print-date")))
+                                  (and (or by date) (format nil "~@[~a~]~:[~; by ~]~@[~a~]" date (and by date) by))))
+                (cons "Revision" (meta "meta:editing-cycles"))
+                (cons "Keywords"
+                      (and meta (format nil "~{~a~^, ~}" (mapcar (lambda (k) (string-trim " " (xml-all-text k)))
+                                                                 (xml-find-all meta "meta:keyword")))))
+                (cons "Description" (meta "dc:description")) (cons "Program" (meta "meta:generator"))
+                (cons "Template" (and template (format nil "~a (not fetched)"
+                                                       (or (xml-attribute template "xlink:title")
+                                                           (xml-attribute template "xlink:href") ""))))
+                (cons "Editing time"
+                      (let ((m (odf-minutes (meta "meta:editing-duration")))) (and m (format nil "~d minutes" m))))
+                (cons "Pages, words" (and statistic
+                                          (let ((p (xml-attribute statistic "meta:page-count"))
+                                                (w (xml-attribute statistic "meta:word-count")))
+                                            (and (or p w)
+                                                 (format nil "~@[~a pages~]~:[~;, ~]~@[~a words~]" p (and p w) w))))))
+          (let ((fields (and meta (xml-find-all meta "meta:user-defined"))))
+            (append (loop for field in fields
+                          for n below *office-most-listed*
+                          collect (cons (format nil "Field ~a" (or (xml-attribute field "meta:name") ""))
+                                        (string-trim " " (xml-all-text field))))
+                    (let ((more (- (length fields) *office-most-listed*)))
+                      (and (plusp more) (list (cons "More fields" (format nil "~:d (*office-most-listed*)" more))))))))
+         :more more
+         :macros (remove-if-not (lambda (n)
+                                  (and (some (lambda (directory) (uiop:string-prefix-p directory n))
+                                             *odf-macro-directories*)
+                                       (not (uiop:string-suffix-p n "/"))))
+                                names)
+         :events (remove-duplicates (loop for part in '("content.xml" "styles.xml")
+                                          for tree = (docx-reading-part part)
+                                          append (and tree
+                                                      (mapcar (lambda (e)
+                                                                (or (xml-attribute e "xlink:href")
+                                                                    (xml-attribute e "script:macro-name") ""))
+                                                              (xml-find-all tree "script:event-listener"))))
+                                    :test #'string=)
+         :embedded (loop for n in names
+                         unless (or (uiop:string-suffix-p n "/") (odf-standard-part-p n referenced))
+                           collect (if (uiop:string-prefix-p "Object " n)
+                                       (subseq n 0 (or (position #\/ n) (length n)))
+                                       n))
+         :outside outside)))))
+
+(defun odf-data-connections (body)
+  "The data connections of BODY, an OpenDocument file's body, as the note names
+them: a database's name, a DDE connection's program, topic and item; none is
+made."
+  (append (mapcar (lambda (c) (or (xml-attribute c "table:database-name") (xml-attribute c "office:name") "unnamed"))
+                  (append (xml-find-all body "table:database-source-sql")
+                          (xml-find-all body "table:database-source-table")
+                          (xml-find-all body "table:database-source-query")))
+          (mapcar (lambda (c)
+                    (format nil "~{~a~^ ~}" (remove nil (list (xml-attribute c "office:dde-application")
+                                                              (xml-attribute c "office:dde-topic")
+                                                              (xml-attribute c "office:dde-item")))))
+                  (append (xml-find-all body "office:dde-source") (xml-find-all body "text:dde-connection-decl")))))
 
 (defun odf-locked-p ()
   "True when the file being read is locked with a password: its manifest says its text is encrypted."
@@ -704,7 +761,8 @@ macros, embedded files or links outside it."
 
 (defun odf-read-text-note (path body)
   "The note of the OpenDocument text whose BODY (office:text) is being read from PATH."
-  (let* ((*odf-changes* (odf-read-changes body))
+  (let* ((about (odf-read-about path "document" (office-connections-line (odf-data-connections body))))
+         (*odf-changes* (odf-read-changes body))
          (*odf-open-changes* '())
          (*odf-inserted* (make-array 0 :element-type 'character :adjustable t :fill-pointer 0))
          (*odf-notes* '())
@@ -722,7 +780,7 @@ macros, embedded files or links outside it."
                            (gethash id *odf-changes*) change)))))
              *odf-changes*)
     (concatenate 'string
-                 (odf-read-about path "document")
+                 (office-about-changes about (hash-table-count *odf-changes*))
                  headers
                  (office-text-section text)
                  (let ((changes '()))
@@ -742,39 +800,28 @@ macros, embedded files or links outside it."
   (let* ((sheets (xml-local-children body "table"))
          (hidden (count-if (lambda (sheet) (odf-style (xml-attribute sheet "table:style-name") :hidden)) sheets))
          (left *sheet-most-cells*)
+         (about (odf-read-about path "spreadsheet"
+                                (with-output-to-string (s)
+                                  (format s "- Sheets :: ~d~@[, ~d hidden~]~%"
+                                          (length sheets) (and (plusp hidden) hidden))
+                                  (write-string (office-connections-line (odf-data-connections body)) s)
+                                  (format s "- Values :: as last saved with the file; ~
+no formula is worked out here~%"))))
          (text (office-written-text
                 (lambda (s)
                   (loop for sheet in sheets
                         for n from 1
-                        do (format s "* Sheet ~d: ~a~:[~; (hidden)~]~%" n
-                                   (org-safe-line (or (xml-attribute sheet "table:name") ""))
-                                   (odf-style (xml-attribute sheet "table:style-name") :hidden))
+                        do (format s "* ~a~%"
+                                   (org-heading-words (format nil "Sheet ~d: ~a~:[~; (hidden)~]" n
+                                                              (org-safe-line (or (xml-attribute sheet "table:name") ""))
+                                                              (odf-style (xml-attribute sheet "table:style-name")
+                                                                         :hidden))))
                         (if (<= left 0)
                             (format s
                                     "Not read: the first ~:d cells were (*sheet-most-cells*).~%~%"
                                     *sheet-most-cells*)
                             (decf left (odf-sheet-write sheet s left))))))))
-    (concatenate 'string
-                 (odf-read-about path "spreadsheet"
-                                 (with-output-to-string (s)
-                                   (format s
-                                           "- Sheets :: ~d~@[, ~d hidden~]~%"
-                                           (length sheets)
-                                           (and (plusp hidden) hidden))
-                                   (let ((sources (append (xml-find-all body "table:database-source-sql")
-                                                          (xml-find-all body "table:database-source-table")
-                                                          (xml-find-all body "table:database-source-query")
-                                                          (xml-find-all body "office:dde-source"))))
-                                     (when sources
-                                       (format s "- Data connections :: ~{~a~^, ~} (none made)~%"
-                                               (mapcar (lambda (c)
-                                                         (org-safe-line (or (xml-attribute c "table:database-name")
-                                                                            (xml-attribute c "office:dde-application")
-                                                                            (xml-attribute c "office:name") "unnamed")))
-                                                       sources))))
-                                   (format s "- Values :: as last saved with the file; ~
-no formula is worked out here~%")))
-                 text)))
+    (concatenate 'string about text)))
 
 (defun odf-read-presentation-note (path body)
   "The note of the OpenDocument presentation (or drawing) whose BODY is being read from PATH."
@@ -782,8 +829,9 @@ no formula is worked out here~%")))
          (hidden (count-if (lambda (page) (odf-style (xml-attribute page "draw:style-name") :hidden)) pages)))
     (concatenate 'string
                  (odf-read-about path "presentation"
-                                 (format nil "- Slides :: ~d~@[, ~d hidden~]~%" (length pages)
-                                         (and (plusp hidden) hidden)))
+                                 (format nil "- Slides :: ~d~@[, ~d hidden~]~%~a" (length pages)
+                                         (and (plusp hidden) hidden)
+                                         (office-connections-line (odf-data-connections body))))
                  (office-written-text
                   (lambda (s) (loop for page in pages for n from 1 do (odf-slide-write page n s)))))))
 
@@ -793,9 +841,7 @@ what it holds) as an Org note, from its OCTETS when they are given, as this
 file's header says, no larger than *OFFICE-NOTE-SIZE-LIMIT* characters; CANCEL,
 a cons, stops the reading when its car turns true. Signals ZIP-ERROR or an
 error when it cannot be read, or is locked with a password."
-  (let ((*docx-reading* (docx-reading-of path octets cancel)))
-    (dolist (part '("META-INF/manifest.xml" "meta.xml" "styles.xml" "content.xml"))
-      (odf-standard-names (docx-reading-part part)))
+  (let ((*docx-reading* (docx-reading-of path octets cancel *odf-namespaces*)))
     (when (odf-locked-p)
       (refuse "~a is locked with a password, and is not read" (tuatara.io:native-file-name path)))
     (let* ((content (docx-reading-part "content.xml"))

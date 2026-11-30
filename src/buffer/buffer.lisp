@@ -102,24 +102,48 @@ what was attached to it (parsers, processes).")
 (defvar *before-edit-functions* '()
   "Functions called with (BUFFER EDITS) before EDITS change BUFFER's text: a
 vector of TUATARA.TEXT:EDIT in the text as it is now, sorted, a whole text
-swapped given as one edit from 0 to its end. One may signal an error to refuse
-them: nothing is changed then. The defaults ask here before an edit spoils the
-work of a job running over the text it touches.")
+swapped given as one edit from 0 to its end. A text too large to copy put in
+by a splice (BUFFER-SPLICE-SPANS) is given by a stand-in, its first and last
+octets with a newline between them when it may hold one (SPLICED-STAND-IN).
+One may signal an error to refuse them: nothing is changed then. The edits are
+read during the call and not kept: those of an undo or a redo are filled in
+again by the next one. The defaults ask here before an edit spoils the work of
+a job running over the text it touches.")
+
+(defvar *whole-text-swapped* nil
+  "True while *BEFORE-EDIT-FUNCTIONS* are told of a buffer's whole text
+swapped at once, as reading its file again does, rather than edited: the
+one edit from 0 to its end is then no deletion.")
 
 (defun run-before-edit (buffer edits)
   "Call *BEFORE-EDIT-FUNCTIONS* with BUFFER and EDITS, a vector of
 TUATARA.TEXT:EDIT about to change its text, or :ALL for the whole text
-swapped. O(functions) when they have nothing to say of EDITS."
+swapped (*WHOLE-TEXT-SWAPPED* true meanwhile). O(functions) when they have
+nothing to say of EDITS."
   (when *before-edit-functions*
-    (let ((edits (if (eq edits :all) (vector (tuatara.text:make-edit 0 (buffer-size buffer))) edits)))
+    (let ((*whole-text-swapped* (eq edits :all))
+          (edits (if (eq edits :all) (vector (tuatara.text:make-edit 0 (buffer-size buffer))) edits)))
       (dolist (f *before-edit-functions*) (funcall f buffer edits)))))
 
-(defun text-rope (text)
-  "TEXT, a string, an octet vector or a rope, as a rope."
-  (etypecase text
-    (tuatara.text:rope text)
-    (string (tuatara.text:string->rope text))
-    ((array (unsigned-byte 8) (*)) (tuatara.text:octets->rope (coerce text 'tuatara.text:octets)))))
+(defvar *spliced-octets-shown* 4096
+  "Octets of a text put in by a splice up to which *BEFORE-EDIT-FUNCTIONS* are
+given the text itself; past it, a stand-in (SPLICED-STAND-IN).")
+
+(defun spliced-stand-in (rope)
+  "What *BEFORE-EDIT-FUNCTIONS* are given as the text ROPE that a splice puts
+in: its octets, up to *SPLICED-OCTETS-SHOWN* of them, else its first and last
+octets with a newline between them when it may hold a line break (its line
+ends not counted yet, or some), which say whether it begins or ends a line
+and whether it puts a line break in; NIL for no text. Complexity: O(log n)
+past the limit."
+  (let ((length (if rope (tuatara.text:rope-octet-length rope) 0)))
+    (cond ((zerop length) nil)
+          ((<= length *spliced-octets-shown*) (tuatara.text:rope-octets rope))
+          (t (let ((breaks (or (not (tuatara.text:rope-indexed-p rope)) (tuatara.text:rope-holds-return-p rope)
+                               (plusp (tuatara.text:rope-lines rope)))))
+               (coerce (list* (tuatara.text:rope-octet rope 0)
+                              (append (and breaks (list 10)) (list (tuatara.text:rope-octet rope (1- length)))))
+                       'tuatara.text:octets))))))
 
 (defun text-octets (text)
   "TEXT, a string, an octet vector or a rope, as octets in UTF-8."
@@ -133,7 +157,7 @@ swapped. O(functions) when they have nothing to say of EDITS."
 a rope), visiting FILE if given. NAME must not be in use."
   (when (find-buffer name)
     (refuse "A buffer named ~s already exists." name))
-  (let* ((rope (text-rope text))
+  (let* ((rope (tuatara.text:make-rope text))
          (version (tuatara.text:make-version rope))
          (buffer (make-instance 'buffer :name name :version version :file file)))
     (setf (buffer-point-anchor buffer) (tuatara.text:make-anchor version 0 :bias :after)
@@ -391,7 +415,7 @@ says, and return what it returns."
                (*narrowings-lifted* (cons entry *narrowings-lifted*)))
           (setf (buffer-narrowing buffer) nil)
           (unwind-protect (let ((*narrowing-in-force* nil)) (funcall function))
-            (when (cdr entry)
+            (when (and (cdr entry) (live-buffer-p buffer))
               (setf (buffer-narrowing buffer) narrowing
                     (buffer-point buffer) (tuatara.text:anchor-position here (buffer-version buffer)))
               (keep-within-narrowing buffer)))))))
@@ -477,11 +501,13 @@ it: in forensic work, a change silently made impossible to take back would
 be evidence lost.
 
 With a number, a buffer's undo and redo together keep at most that many
-octets: the text each change took away and put in, about a hundred octets
-more for each change, and, for a large change made in one piece (cutting or
-replacing across a whole file), the part of the old text no longer in the
-new. Text still read from the file on disk costs nothing and is not counted,
-so cutting a gigabyte out of a file just opened holds little.
+octets: the text each change took away and put in, one to two hundred
+octets more for each change and 24 to 32 more for each further place of a
+change made at many places at once, and, for a large change made in one
+piece (cutting or replacing across a whole file), the part of the old text
+no longer in the new. Text still read from the file on disk costs nothing
+and is not counted, so cutting a gigabyte out of a file just opened holds
+little.
 
 When a change takes a buffer past the limit, its oldest changes are let go
 until about three quarters of the limit is held, so that this does not
@@ -497,10 +523,6 @@ says so once, naming the buffer."
   "Functions called with a buffer the first time its oldest changes are let go
 because its undo history reached *UNDO-LIMIT*: this is where the editor says
 so.")
-
-(defconstant +edit-octets+ 96
-  "The octets of memory each edit kept for undo takes besides its text: its
-record and its place in the change it belongs to.")
 
 (defmethod (setf buffer-undo-stack) :after ((value null) (buffer buffer))
   "An emptied undo stack holds nothing."
@@ -538,14 +560,13 @@ a mapped file costs nothing."
 
 (defun batch-held-octets (buffer batch)
   "The octets of memory BATCH, a change on BUFFER's undo or redo stack, holds:
-for edits their text taken away and put in, and +EDIT-OCTETS+ each; for a swap
-of the whole text SWAP-HELD-OCTETS, worked out once."
+for edits TUATARA.TEXT:BATCH-OCTETS; for a swap of the whole text
+SWAP-HELD-OCTETS, worked out once."
   (let ((swap (tuatara.text:batch-swap batch)))
     (if swap
         (let ((table (buffer-swap-held buffer)))
           (or (gethash batch table) (setf (gethash batch table) (swap-held-octets swap))))
-        (loop for edit across (tuatara.text:batch-edits batch)
-              sum (+ +edit-octets+ (tuatara.text:edit-insert-length edit) (tuatara.text:edit-delete-length edit))))))
+        (tuatara.text:batch-octets batch))))
 
 (defun group-held-octets (buffer group)
   "The octets of memory GROUP, an undo group of BUFFER, holds."
@@ -637,8 +658,11 @@ buffer is read-only (BUFFER-READ-ONLY-P), in the hex view (HEX-VIEW-P) for
 edits that would change the buffer's size (CHECK-HEX-VIEW-SIZE), and outside
 a narrowing as CHECK-WITHIN-NARROWING says. A text whose lines are still being
 counted is edited at once: the count is made again around the edits once it
-ends (TUATARA.IO:FINISH-INDEXING)."
+ends (TUATARA.IO:FINISH-INDEXING). No edits change nothing: no new version, no
+undo step, the buffer not marked modified, and no positions returned."
   (check-not-read-only buffer)
+  (when (zerop (length edits))
+    (return-from buffer-edit (make-array 0 :element-type 'fixnum)))
   (when (hex-view-p buffer)
     (check-hex-view-size buffer (reduce #'+ edits :key (lambda (e) (- (tuatara.text:edit-insert-length e)
                                                                       (tuatara.text:edit-delete-length e))))))
@@ -647,12 +671,12 @@ ends (TUATARA.IO:FINISH-INDEXING)."
                             (tuatara.text:edit-start (elt edits 0))
                             (tuatara.text:edit-end (elt edits (1- (length edits))))))
   (run-before-edit buffer edits)
-  (multiple-value-bind (version batch) (tuatara.text:version-commit (buffer-version buffer) edits)
+  (multiple-value-bind (version batch positions) (tuatara.text:version-commit (buffer-version buffer) edits)
     (setf (buffer-version buffer) version)
     (note-new-content buffer batch)
     (record-batch buffer batch group)
     (tuatara.runtime:run-hook (buffer-change-functions buffer) buffer batch)
-    (tuatara.text:batch-positions batch)))
+    positions))
 
 (defvar *large-edit-octets* (* 64 1024 1024)
   "Octets from which a deletion, or an insertion of a rope, is made as one
@@ -686,8 +710,11 @@ span go to its start (in the first, after ROPE when their bias is :AFTER),
 those after it move with the text. Refused at once when BUFFER is read-only,
 in the hex view when it would change the size (CHECK-HEX-VIEW-SIZE), outside a
 narrowing as CHECK-WITHIN-NARROWING says, and when a span's edge is not a
-character's (CHECK-POSITION) or the spans are out of order. Returns the offset just after
-ROPE; NIL, nothing done, for no SPANS."
+character's (CHECK-POSITION) or the spans are out of order.
+*BEFORE-EDIT-FUNCTIONS* see the spans first, each as an edit taking it away,
+the first putting in ROPE (SPLICED-STAND-IN), and may refuse them before the
+new text is made. Returns the offset just after ROPE; NIL, nothing done, for
+no SPANS."
   (when (null spans) (return-from buffer-splice-spans nil))
   (check-not-read-only buffer)
   (let ((before 0))
@@ -701,6 +728,13 @@ ROPE; NIL, nothing done, for no SPANS."
                                  (reduce #'+ spans :key (lambda (span) (- (cdr span) (car span))))))
   (check-within-narrowing buffer (car (elt spans 0)) (cdr (elt spans (1- (length spans)))))
   (ensure-indexed buffer)
+  (run-before-edit buffer (let ((first t))
+                            (map 'simple-vector (lambda (span)
+                                                  (tuatara.text:make-edit (car span) (cdr span)
+                                                                          (when first
+                                                                            (setf first nil)
+                                                                            (spliced-stand-in rope))))
+                                 spans)))
   (let* ((spans (coerce spans 'simple-vector))
          (n (length spans))
          (length (if rope (tuatara.text:rope-octet-length rope) 0))
@@ -719,8 +753,9 @@ ROPE; NIL, nothing done, for no SPANS."
     ;; they stand in the new text, both rise
     (flet ((forward (p bias)
              (let ((i (1- (tuatara.runtime:bisect (k 0 n) (<= (car (svref spans k)) p)))))
+               ;; a position at a span's end is in it: at the first, before ROPE or after it by its bias
                (cond ((minusp i) p)
-                     ((>= p (cdr (svref spans i))) (+ p (svref shift (1+ i))))
+                     ((> p (cdr (svref spans i))) (+ p (svref shift (1+ i))))
                      (t (+ (car (svref spans i)) (svref shift i)
                            (if (and (zerop i) (eq bias :after)) length 0))))))
            (backward (q bias)
@@ -732,7 +767,7 @@ ROPE; NIL, nothing done, for no SPANS."
                      (if (< q (+ here (if (zerop i) length 0)))
                          (car (svref spans i))
                          (- q (svref shift (1+ i)))))))))
-      (buffer-swap-text buffer new #'forward #'backward))
+      (buffer-swap-text buffer new #'forward #'backward :asked t))
     (+ (car (svref spans 0)) length)))
 
 (defun buffer-delete (buffer start end &key group)
@@ -758,28 +793,24 @@ nothing: no new version, no undo step, the buffer not marked modified."
           ((or (> (- end start) *large-edit-octets*)
                (and (not empty) (tuatara.text:rope-p text)
                     (> (tuatara.text:rope-octet-length text) *large-edit-octets*)))
-           (buffer-splice buffer start end (and (not empty) (text-rope text))))
+           (buffer-splice buffer start end (and (not empty) (tuatara.text:make-rope text))))
           (t (let ((octets (text-octets text)))
                (aref (buffer-edit buffer
                                   (vector (tuatara.text:make-edit start end (if empty nil octets)))
                                   :group group)
                      0))))))
 
-(defun commit-without-record (buffer edits)
-  "Commit EDITS to BUFFER without touching the undo stacks; return the batch.
-A text whose lines are still being counted is edited at once, as BUFFER-EDIT
-does."
-  (multiple-value-bind (version batch) (tuatara.text:version-commit (buffer-version buffer) edits)
-    (setf (buffer-version buffer) version)
-    (tuatara.runtime:run-hook (buffer-change-functions buffer) buffer batch)
-    batch))
+(defun take-version (buffer version batch)
+  "Make VERSION, made by BATCH from BUFFER's version, BUFFER's text without
+touching the undo stacks, and tell BUFFER-CHANGE-FUNCTIONS; return BATCH."
+  (setf (buffer-version buffer) version)
+  (tuatara.runtime:run-hook (buffer-change-functions buffer) buffer batch)
+  batch)
 
 (defun commit-swap-without-record (buffer rope forward backward)
   "Swap BUFFER's whole text for ROPE without touching the undo stacks; return the batch."
   (multiple-value-bind (version batch) (tuatara.text:version-swap (buffer-version buffer) rope forward backward)
-    (setf (buffer-version buffer) version)
-    (tuatara.runtime:run-hook (buffer-change-functions buffer) buffer batch)
-    batch))
+    (take-version buffer version batch)))
 
 (defun buffer-swap-text (buffer rope forward backward &key asked)
   "Make ROPE the whole text of BUFFER as one undoable step, for a change too
@@ -790,8 +821,8 @@ and undo swaps the old text back. Signals an error when the buffer is
 read-only, and in the hex view when ROPE is not the size of the text it
 takes the place of (CHECK-HEX-VIEW-SIZE). *BEFORE-EDIT-FUNCTIONS* see the
 whole text changed first, and may refuse it, unless ASKED says the caller
-asked them already (RUN-BEFORE-EDIT with :ALL), before the new text was
-made. Returns the batch."
+asked them already (RUN-BEFORE-EDIT, with :ALL or the edits the change
+makes), before the new text was made. Returns the batch."
   (let ((batch (swap-whole-text buffer rope forward backward :asked asked)))
     (record-batch buffer batch)
     batch))
@@ -818,11 +849,11 @@ Returns where the first edit taken back starts, or NIL."
                (commit-swap-without-record buffer (tuatara.text:swap-before swap)
                                            (tuatara.text:swap-backward swap) (tuatara.text:swap-forward swap))
                nil)
-        (let ((inverse (tuatara.text:inverse-edits (tuatara.text:batch-edits batch)
-                                                   (tuatara.text:batch-positions batch))))
-          (when check (run-before-edit buffer inverse))
-          (commit-without-record buffer inverse)
-          (and (plusp (length inverse)) (tuatara.text:edit-start (aref inverse 0)))))))
+        (multiple-value-bind (version made)
+            (tuatara.text:text-before-batch (buffer-version buffer) batch
+                                            (and check (lambda (edits) (run-before-edit buffer edits))))
+          (take-version buffer version made)
+          (and (plusp (tuatara.text:batch-edit-count made)) (tuatara.text:batch-edit-start made 0))))))
 
 (defun make-batch-again (buffer batch &optional check)
   "Make BATCH, a change taken back from BUFFER, again, without touching the
@@ -833,27 +864,19 @@ it. Returns the new batch."
         (progn (when check (run-before-edit buffer :all))
                (commit-swap-without-record buffer (tuatara.text:swap-after swap)
                                            (tuatara.text:swap-forward swap) (tuatara.text:swap-backward swap)))
-        (let ((edits (map 'simple-vector
-                          (lambda (e) (tuatara.text:make-edit (tuatara.text:edit-start e) (tuatara.text:edit-end e)
-                                                              (tuatara.text:edit-insert e)))
-                          (tuatara.text:batch-edits batch))))
-          (when check (run-before-edit buffer edits))
-          (commit-without-record buffer edits)))))
+        (multiple-value-bind (version made)
+            (tuatara.text:text-after-batch (buffer-version buffer) batch
+                                          :before (and check (lambda (edits) (run-before-edit buffer edits))))
+          (take-version buffer version made)))))
 
 (defun changed-outside-p (buffer before start end)
   "True when the changes BUFFER's text went through since its version BEFORE
-reached outside the stretch from START to END of the text of BEFORE, the
-stretch followed through each change. A swap of the whole text ends the
-looking."
-  (let ((batches (tuatara.text:version-batches before (buffer-version buffer))))
-    (unless (eq batches :whole)
-      (dolist (batch batches nil)
-        (when (some (lambda (edit)
-                      (or (< (tuatara.text:edit-start edit) start) (> (tuatara.text:edit-end edit) end)))
-                    (tuatara.text:batch-edits batch))
-          (return t))
-        (setf start (tuatara.text:map-position start batch :before)
-              end (tuatara.text:map-position end batch :after))))))
+reached outside the stretch from START to END of the text of BEFORE
+\(TUATARA.TEXT:CHANGED-STRETCHES). A swap of the whole text counts as
+reaching outside, for what it changed is not known. O(edits since)."
+  (let ((stretches (tuatara.text:changed-stretches before (buffer-version buffer))))
+    (or (eq stretches :whole)
+        (some (lambda (stretch) (or (< (first stretch) start) (> (second stretch) end))) stretches))))
 
 (defvar *undoing* nil
   "True while BUFFER-UNDO or BUFFER-REDO takes back or makes again a change,
@@ -935,9 +958,10 @@ FORGET-UNDO-PLACE."
 of that text, as a new cons; NIL when BATCH swapped the whole text or one of
 its edits touches SPAN (TUATARA.RUNTIME:SPAN-TOUCHED-P)."
   (unless (or (tuatara.text:batch-swap batch)
-              (some (lambda (e)
-                      (tuatara.runtime:span-touched-p span (tuatara.text:edit-start e) (tuatara.text:edit-end e)))
-                    (tuatara.text:batch-edits batch)))
+              (dotimes (k (tuatara.text:batch-edit-count batch))
+                (when (tuatara.runtime:span-touched-p span (tuatara.text:batch-edit-start batch k)
+                                                      (tuatara.text:batch-edit-end batch k))
+                  (return t))))
     (cons (tuatara.text:map-position (car span) batch :after)
           (tuatara.text:map-position (cdr span) batch :before))))
 
@@ -955,9 +979,7 @@ changes swapped the whole text."
           (let ((text (buffer-text buffer)) (back '()))
             ;; taken back the newest first, each batch's inverse on the text it made
             (dolist (batch made)
-              (multiple-value-bind (before batch)
-                  (tuatara.text:edits-batch text (tuatara.text:inverse-edits (tuatara.text:batch-edits batch)
-                                                                             (tuatara.text:batch-positions batch)))
+              (multiple-value-bind (before batch) (tuatara.text:text-before-batch text batch)
                 (setf text before)
                 (push batch back)))
             (setf back (nreverse back))
@@ -1008,9 +1030,9 @@ meanwhile."
                    (multiple-value-bind (held found) (gethash batch (buffer-swap-held buffer))
                      (when found (setf (gethash new (buffer-swap-held buffer)) held)))
                    (push new new-group)
-                   (let ((positions (tuatara.text:batch-positions new)))
-                     (when (plusp (length positions))
-                       (setf last-position (aref positions (1- (length positions))))))))
+                   (let ((n (tuatara.text:batch-edit-count new)))
+                     (when (plusp n)
+                       (setf last-position (tuatara.text:batch-edit-position new (1- n)))))))
                (setf done t))
           (unless done
             (dolist (batch new-group) (take-back-batch buffer batch))
@@ -1087,16 +1109,16 @@ joins."
          (before (and (plusp at) (tuatara.text:rope-octet rope (1- at))))
          (after (and (< at size) (tuatara.text:rope-octet rope at)))
          (n (length text)))
-    (if (zerop n)
-        text
-        (let ((out text))
-          (when (and (eql before 13) (not (eql after 10)) (char= (char text 0) #\Newline))
-            (setf out (copy-seq out))
-            (loop for i from 0 below n while (char= (char out i) #\Newline) do (setf (char out i) #\Return)))
-          (when (and (eql after 10) (not (eql before 13)) (char= (char out (1- n)) #\Return))
-            (when (eq out text) (setf out (copy-seq out)))
-            (loop for i from (1- n) downto 0 while (char= (char out i) #\Return) do (setf (char out i) #\Newline)))
-          out))))
+    (cond ((zerop n) text)
+          ((and (eql before 13) (not (eql after 10)) (char= (char text 0) #\Newline))
+           (let ((out (copy-seq text)))
+             (loop for i from 0 below n while (char= (char out i) #\Newline) do (setf (char out i) #\Return))
+             out))
+          ((and (eql after 10) (not (eql before 13)) (char= (char text (1- n)) #\Return))
+           (let ((out (copy-seq text)))
+             (loop for i from (1- n) downto 0 while (char= (char out i) #\Return) do (setf (char out i) #\Newline))
+             out))
+          (t text))))
 
 (defun detect-line-ending (rope &key (start 0) (end (tuatara.text:rope-octet-length rope)))
   "How the lines of ROPE's text from START below END end, judged by its first
@@ -1141,13 +1163,13 @@ the newline both."
     (if (< end (buffer-size buffer)) (buffer-forward-char buffer end) end)))
 
 (defun buffer-forward-line (buffer byte &optional (n 1))
-  "Two values: the octet where the line N lines after the one holding BYTE of
-BUFFER starts (before it, for negative N), and how many of those N lines there
-were not, the text ending first: 0 when all were. While BUFFER is narrowed,
-the lines of the part commands reach (BUFFER-START, BUFFER-END), its first
-starting where the part does. Going on past the last line ends at the end of
-the text, which counts as a line gone to when that line has no line end and
-BYTE was not at the end already. Linear in N."
+  "The octet where the line N lines after the one holding BYTE of BUFFER
+starts (before it, for negative N). A second value says how many of those N
+lines there were not, the text ending first, and is 0 when all were. While
+BUFFER is narrowed, the lines of the part commands reach (BUFFER-START,
+BUFFER-END), its first starting where the part does. Going on past the last
+line ends at the end of the text, which counts as a line gone to when that
+line has no line end and BYTE was not at the end already. Linear in N."
   (multiple-value-bind (low high) (buffer-bounds buffer)
     (let* ((rope (buffer-text buffer))
            (byte (within-narrowing buffer byte))

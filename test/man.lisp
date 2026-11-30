@@ -208,6 +208,18 @@ faces, its references links; reading what man prints; asking for pages.")
     (is equal '((:foreground 0)) (changes "38;5;4:3"))
     (is equal '((:foreground-rgb #x000304)) (changes "38;2;1:2;3;4"))))
 
+(define-test (man underline-colour-passed-over)
+  ;; an underline's colour (58) takes its parts with it, by semicolons as by colons: none is
+  ;; read as a code of its own
+  (flet ((changes (text)
+           (let ((out '()))
+             (tuatara.text:sgr-changes (lambda (what value) (push (list what value) out)) text 0 (length text))
+             (nreverse out))))
+    (is equal '() (changes "58;5;31"))
+    (is equal '() (changes "58;2;1;2;44"))
+    (is equal '() (changes "58:5:31"))
+    (is equal '((:bold t) (:foreground 2)) (changes "1;58;2;1;2;44;32"))))
+
 (define-test (man underline-style-none-not-underlined)
   ;; an underline whose style is none (4:0) leaves the text plain
   (multiple-value-bind (text marks)

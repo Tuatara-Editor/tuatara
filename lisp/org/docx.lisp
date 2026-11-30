@@ -150,7 +150,8 @@ ten of its glyphs that width. NIL otherwise."
                                     (let ((head (table "head")) (hhea (table "hhea")) (hmtx (table "hmtx")))
                                       (when (and head hhea hmtx)
                                         (let* ((units (tuatara.text:octets-integer octets (+ head 18) 2 :big-endian t))
-                                               (metrics (tuatara.text:octets-integer octets (+ hhea 34) 2 :big-endian t))
+                                               (metrics (tuatara.text:octets-integer octets (+ hhea 34) 2
+                                                                                     :big-endian t))
                                                (widths (loop for i below metrics
                                                              collect (tuatara.text:octets-integer
                                                                       octets (+ hmtx (* 4 i)) 2 :big-endian t)))
@@ -257,7 +258,7 @@ it, as their own and the rest as text."
 
 (defun docx-as-written (node)
   "NODE's text as it is written, as runs."
-  (docx-run (subseq *org-export-text* (org-node-begin node) (- (org-node-end node) (org-node-post-blank node)))))
+  (docx-run (org-export-written node)))
 
 (defun docx-string (string)
   "STRING, a line of Org text such as a keyword's value, as runs (ORG-PARSE-LINE)."
@@ -273,19 +274,20 @@ the PDF measures its box, holding none of what it hides."
   "The style of the paragraphs being written, or NIL for the normal one.")
 
 (defun docx-footnote (node out)
-  "Write the footnote reference NODE to OUT, its text among the document's footnotes."
-  (let* ((definition (org-export-footnote-text
-                      node
-                      (lambda (inline)
-                        (format nil "<w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr>~a</w:p>"
-                                (docx-objects inline)))
-                      (lambda (found)
-                        (with-output-to-string (s)
-                          (let ((*docx-paragraph-style* "FootnoteText"))
-                            (dolist (child (org-node-children found))
-                              (docx-element child s)))))))
-         (id (+ 2 (length (docx-footnotes *docx*)))))
-    (when (org-export-option "f")
+  "Write the footnote reference NODE to OUT, its text among the document's
+footnotes; nothing, its text not written, when the option f leaves notes out."
+  (when (org-export-option "f")
+    (let* ((definition (org-export-footnote-text
+                        node
+                        (lambda (inline)
+                          (format nil "<w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr>~a</w:p>"
+                                  (docx-objects inline)))
+                        (lambda (found)
+                          (with-output-to-string (s)
+                            (let ((*docx-paragraph-style* "FootnoteText"))
+                              (dolist (child (org-node-children found))
+                                (docx-element child s)))))))
+           (id (+ 2 (length (docx-footnotes *docx*)))))
       (push (cons id (if (and definition (search "<w:p" definition)) definition
                          (format nil
                                  "<w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr>~a</w:p>"
@@ -356,7 +358,7 @@ else as its words (ORG-EXPORT-LINK-KIND)."
        (when (string-equal (org-property node :back-end) "docx")
          (let ((value (org-property node :value)))
            (when (uiop:string-prefix-p "redacted:" value)
-             (write-string (docx-redaction (or (whole-number value :start 9) 1)) out)))))
+             (write-string (docx-redaction (org-redaction-width value)) out)))))
       (footnote-reference (docx-footnote node out))
       (link (docx-link node out))
       (target (write-string (docx-bookmarked node "") out))
@@ -758,9 +760,7 @@ says repeat header: no. The lines its lines setting prints (TABLE-LINES), as the
 PDF's are, above, under the header, between its parts and under it as standard.
 With the template's table style, the style's unless the drawer gives lines."
   (if (not (eq (org-property node :type) 'org))
-      (docx-verbatim (subseq *org-export-text*
-                             (org-node-post-affiliated node)
-                             (- (org-node-end node) (org-node-post-blank node))) out)
+      (docx-verbatim (org-export-written node (org-node-post-affiliated node)) out)
       (multiple-value-bind (rows special standard cookies columns) (org-export-table-shape node)
         (let* ((header (export-table-header rows))
                (repeat (not (export-setting-no-p node "repeat header")))

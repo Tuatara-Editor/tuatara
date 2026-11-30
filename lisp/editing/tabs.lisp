@@ -80,15 +80,26 @@ fill; NIL means *TAB-WIDTH*.")
   "The columns from one tab stop to the next in the text being measured (see *TAB-COLUMNS*)."
   (tuatara.display:sensible-tab-width (or *tab-columns* *tab-width*) 4))
 
+(defun blanks-reach (octets start end width &optional (column most-positive-fixnum))
+  "Walk the blanks a line of OCTETS begins with (spaces, tabs and carriage
+returns: TUATARA.TEXT:BLANK-LINE-OCTET-P) from START below END, a tab going to
+the next of the stops WIDTH columns apart, up to the first octet that is not
+one or the first that reaches COLUMN: where the walk stopped and the column
+there, as two values."
+  (declare (type (simple-array (unsigned-byte 8) (*)) octets) (type fixnum start end width column))
+  (let ((i start) (at 0))
+    (declare (type fixnum i at))
+    (loop while (and (< i end) (< at column) (tuatara.text:blank-line-octet-p (aref octets i)))
+          do (incf at (tuatara.display:advance-column (aref octets i) at 0 width nil))
+             (incf i))
+    (values i at)))
+
 (defun line-blanks (octets &optional (width (tab-columns)))
   "The blanks OCTETS, a line without its newline, begins with (spaces, tabs
 and carriage returns): how many octets, whether the line holds nothing else,
 and the column its text starts at as the screen shows it, a tab going to the
-next of the stops WIDTH columns apart, as three values."
-  (let ((p 0) (column 0))
-    (loop while (and (< p (length octets)) (tuatara.text:blank-line-octet-p (aref octets p)))
-          do (incf column (tuatara.display:advance-column (aref octets p) column 0 width nil))
-             (incf p))
+next of the stops WIDTH columns apart, as three values (BLANKS-REACH)."
+  (multiple-value-bind (p column) (blanks-reach octets 0 (length octets) width)
     (values p (= p (length octets)) column)))
 
 (defun rope-line-blanks (rope line &optional (width (tab-columns)))
@@ -137,14 +148,57 @@ not before COLUMN."
 
 ;;; Naming a major mode
 
+(defun edit-distance (a b &optional most)
+  "How many letters must be put in, taken out, changed or swapped with the one
+beside them to make the string A into B (Damerau's distance, each letter
+changed once at most), case ignored. With MOST, a number past MOST in place of
+any distance greater than MOST, told from the lengths alone when they differ
+by more: a long name then costs nothing. Three rows of B's length are made."
+  (let ((la (length a)) (lb (length b)))
+    (if (and most (> (abs (- la lb)) most))
+        (1+ most)
+        (let ((before (make-array (1+ lb) :element-type 'fixnum :initial-element 0))
+              (above (make-array (1+ lb) :element-type 'fixnum))
+              (row (make-array (1+ lb) :element-type 'fixnum)))
+          (dotimes (j (1+ lb)) (setf (aref above j) j))
+          (loop for i from 1 to la
+                do (setf (aref row 0) i)
+                   (loop for j from 1 to lb
+                         do (let ((cost (if (char-equal (char a (1- i)) (char b (1- j))) 0 1)))
+                              (setf (aref row j) (min (1+ (aref above j)) (1+ (aref row (1- j)))
+                                                      (+ (aref above (1- j)) cost)))
+                              (when (and (> i 1) (> j 1)
+                                         (char-equal (char a (1- i)) (char b (- j 2)))
+                                         (char-equal (char a (- i 2)) (char b (1- j))))
+                                (setf (aref row j) (min (aref row j) (1+ (aref before (- j 2))))))))
+                   (when (and most (> (reduce #'min row) most))
+                     (return-from edit-distance (1+ most)))
+                   (rotatef before above row))
+          (aref above lb)))))
+
+(defun name-near-p (given text)
+  "True when TEXT is a letter or two from GIVEN, as a mistyping of it would be
+(EDIT-DISTANCE): one letter for a GIVEN of four letters or fewer, two for a
+longer one; TEXT the same as GIVEN, case ignored, counts too."
+  (let ((most (if (<= (length given) 4) 1 2)))
+    (<= (edit-distance given text most) most)))
+
 (defun mode-named (name)
   "The major mode NAME stands for, matched by name from any package: the mode
 of that name, or the one of that name with -mode after it, as org stands for
-org-mode. Signals an error when there is none."
+org-mode. Signals an error when there is none, naming the few modes whose
+names are a letter or two from it (NAME-NEAR-P)."
   (let ((modes (mode-names)))
     (or (find (symbol-name name) modes :key #'symbol-name :test #'string=)
         (find (concatenate 'string (symbol-name name) "-MODE") modes :key #'symbol-name :test #'string=)
-        (refuse "No major mode called ~(~a~); there are ~{~(~a~)~^, ~}." name modes))))
+        (let* ((given (string-downcase (symbol-name name)))
+               (near (loop for mode in modes
+                           for text = (string-downcase (symbol-name mode))
+                           when (or (name-near-p given text)
+                                    (and (uiop:string-suffix-p text "-mode")
+                                         (name-near-p given (subseq text 0 (- (length text) 5)))))
+                             collect text)))
+          (refuse "No major mode called ~a~@[; perhaps ~{~a~^, ~}~]." given (subseq near 0 (min 3 (length near))))))))
 
 ;;; Commands
 

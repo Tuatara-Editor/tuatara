@@ -5,8 +5,7 @@
   (:use #:cl #:alexandria)
   (:import-from #:tuatara.runtime #:define-record #:refuse #:define-setting #:quit #:quit-words)
   (:import-from #:tuatara-user #:*use-system-clipboard* #:*cursor-shape* #:*cursor-colour* #:message #:current-buffer
-                #:*messages-kept* #:*mode-line-name-limit* #:*gui-title* #:place-buffers
-                #:*split-height-threshold*
+                #:*messages-kept* #:*mode-line-name-limit* #:*gui-title* #:place-buffers #:*split-height-threshold*
                 #:*split-width-threshold* #:*show-completion-count* #:*prompt-above-candidates* #:*key-hint-rows*
                 #:*backtrace-on-error*)
   (:import-from #:tuatara.buffer #:live-buffer-p)
@@ -14,12 +13,12 @@
   (:documentation "Events, keymaps and key-sequence reading in precedence order, interactive calls,
 hooks, the minibuffer core, the modal state slot.")
   (:export #:escape-controls #:escape-format-tildes)
-  (:export #:buffer-override-keymap #:buffer-given-directory #:buffer-mode-name #:buffer-kind)
+  (:export #:buffer-override-keymap #:buffer-owned-keymap #:buffer-given-directory #:buffer-mode-name #:buffer-kind)
   (:export #:keymap #:keymap-p #:make-keymap #:define-key #:define-keys #:label-keys #:lookup-key #:keymaps-lookup
            #:map-keymap-bindings #:keymap-parent #:keymap-entries #:keymap-name #:unbind-commands-if
-           #:define-command #:define-command-alias #:key-only-command-p #:find-command #:command-symbol #:command-names
+           #:define-command #:define-command-alias #:key-only-command-p #:find-command #:command-symbol
            #:*commands*
-           #:*keymaps-generation* #:forget-command #:install-command
+           #:*keymaps-generation* #:forget-command #:install-command #:command-made-while-running-p
            #:quit #:keyboard-quit-signal #:editor #:editor-p #:make-editor #:*editor* #:current-buffer
            #:selected-window-buffer
            #:*current-buffer* #:with-buffer-current #:buffer-list #:host-command-refusal #:sandbox-outcome-words
@@ -34,7 +33,7 @@ hooks, the minibuffer core, the modal state slot.")
            #:quit-key-p #:*keys-as-typed* #:wait-interruptibly #:wait-until-interruptibly #:wait-while-interruptibly
            #:run-and-wait-interruptibly #:wait-for-clipboard-text
            #:editor-unread #:editor-deferred #:running-editor #:defer-action #:call-with-editor-held
-           #:away-from-editor-p #:wake-editor #:later #:later-p #:take-answer
+           #:away-from-editor-p #:on-editor-thread-p #:wake-editor #:later #:later-p #:take-answer
            #:editor-frontend #:editor-window #:editor-global-keymap #:editor-state-keymap #:editor-minibuffer-keymap
            #:editor-message #:editor-kill-ring #:editor-running #:editor-last-command #:editor-this-command
            #:editor-prefix-argument #:prefix-argument #:prefix-count #:set-prefix #:prefix-given
@@ -47,18 +46,21 @@ hooks, the minibuffer core, the modal state slot.")
            #:host-startup-buffer #:*line-highlight-functions*
            #:resize #:run-command #:handle-key #:default-mode-line
            #:candidate #:make-candidate #:candidate-string #:candidate-annotation #:candidate-value #:candidate-result
-           #:candidate-group #:candidate-columns #:candidate-suffix #:candidate-rank #:candidate-ranked #:group-candidates #:match-spans
+           #:candidate-group #:candidate-columns #:candidate-suffix #:candidate-rank #:candidate-ranked
+           #:group-candidates #:match-spans
            #:join-fields #:fit-fields #:fields-columns #:panel-columns
            #:filter-candidates #:component-match #:first-sentence #:where-is #:prefix-entries
            #:set-key-label #:key-label
            ;; keys named in text
-           #:substitute-command-keys #:unmark-keys #:text-spans #:mark-key #:key-mark-p #:key-description< #:command-key
+           #:substitute-command-keys #:format-with-keys #:unmark-keys #:text-spans #:mark-key #:key-mark-p
+           #:key-description< #:command-key
            #:host-keymap-named #:keymap-summary #:valid-key-text-p #:host-key-keymaps
            #:completing-read #:completing-read-value #:key-waiting-p #:completion #:editor-completion #:editor-key-hints
            #:editor-width #:editor-height
            #:active-keymaps #:host-state-keymaps #:host-show-prefix-help #:resolve-keys #:panel-rows
            #:input-components #:components-score
-           #:*highlight-functions* #:*view-change-functions* #:look-at-views-again #:*key-hint-focus-functions*
+           #:*highlight-functions* #:add-highlight-function #:remove-highlight-function
+           #:*view-change-functions* #:look-at-views-again #:*key-hint-focus-functions*
            #:*job-highlight-functions*
            #:*syntax-highlight-functions* #:*text-highlight-functions* #:window-highlights-for #:window-syntax
            #:read-key #:read-key-choice #:read-event #:*tick-functions* #:*last-input-time*
@@ -69,8 +71,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:editor-minibuffer-prompt #:editor-minibuffer-text #:editor-minibuffer-point
            ;; windows
            #:editor-windows #:frames-windows
-           #:ring-bell #:mode-line-alarm-start #:editor-frames #:editor-frame #:frame-window #:open-frame
-           #:open-frame-asked-for #:*most-frames* #:remove-frame
+           #:ring-bell #:mode-line-alarm-start #:editor-frames #:editor-frame #:frame-window #:frame-frontend
+           #:open-frame #:open-frame-asked-for #:*most-frames* #:remove-frame
            #:do-frames-windows #:*question-variables*
            ;; clients
            #:client #:client-p #:make-client #:current-client #:editor-clients #:frame-client #:client-frontend
@@ -97,7 +99,7 @@ hooks, the minibuffer core, the modal state slot.")
            #:define-repeat-keys #:*repeat-maps* #:*not-repeatable* #:editor-repeatable #:editor-repeat-map
            ;; recorded keys
            #:start-keys-recording #:stop-keys-recording #:drop-command-keys #:keys-recording-p #:keys-playing-p
-           #:quit-while-playing-p
+           #:quit-while-playing-p #:pending-quit-p
            #:play-keys #:note-command-failed #:*keys-play-progress*
            #:*show-completion-count* #:*prompt-above-candidates* #:completion-count-prefix #:*panel-max-rows*
            #:define-menu #:open-menu #:keep-menu-open #:menu-named #:menu-entry-argument #:menu-entry-command

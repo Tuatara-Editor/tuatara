@@ -37,9 +37,15 @@ when it ends a block or begins one of prose, else NIL."
 nearest #+begin_ or #+end_ line above is a #+begin_ of such a block."
   (eq :verbatim (lines-above buffer line #'org-block-line-kind)))
 
-(defmethod mode-verbatim-after ((mode org-mode) text verbatim)
-  "A #+begin_ or #+end_ line says; any other line leaves it as it was."
+(defun org-verbatim-after (text verbatim)
+  "Whether the line after TEXT, a line of Org, is inside a block whose contents
+are not prose, VERBATIM telling whether TEXT is: a #+begin_ or #+end_ line
+says; any other line leaves it as it was."
   (case (org-block-line-kind text)
     (:verbatim t)
     (:outside nil)
     (t verbatim)))
+
+(defmethod mode-verbatim-after ((mode org-mode) text verbatim)
+  "A #+begin_ or #+end_ line says; any other line leaves it as it was."
+  (org-verbatim-after text verbatim))

@@ -3,9 +3,9 @@
 ;;;;
 ;;;; Over a large stretch the search for matches to put cursors at runs in the
 ;;;; background, cut into pieces searched on all but two cores at once, and the
-;;;; cursors stand when it ends. Past their limit only the cursors in sight are held; what the verb
-;;;; did at those is written on the other lines by a job of its own once it is
-;;;; done, and the buffer is not saved before that job is.
+;;;; cursors stand when it ends. Past their limit only the cursors in sight are
+;;;; held; what the verb did at those is written on the other lines by a job of
+;;;; its own once it is done, and the buffer is not saved before that job is.
 
 (in-package #:tuatara.defaults)
 
@@ -198,7 +198,8 @@ asking began; and how far the answers have moved them since."
        (lambda (pos)
          (values (from pos) (and (< row high) row) high))))))
 
-(defun piece-search (offsets rope matcher scope groups from to &key limit counter allowed folds hidden halt seen count-on)
+(defun piece-search (offsets rope matcher scope groups from to
+                     &key limit counter allowed folds hidden halt seen count-on)
   "Find the matches of MATCHER in the piece of SCOPE from FROM below TO
 \(PIECE-MATCHES, which takes ROPE, GROUPS, HALT and ALLOWED, the first match on
 each line alone when ALLOWED is given), adding the start and end of each to
@@ -428,8 +429,8 @@ its turn, SCOPE followed meanwhile."
                  :checkpoint *rewrite-checkpoint* :hook *rewrite-piece-hook*)))
       (launch-rewrite job "tuatara split" (format nil "~:d octets in ~d piece~:p, at most ~:d (~(~a~))"
                                                   (scope-extent scope) (length pieces) cap why))
-      ;; the selection searched let go meanwhile: a key typed before the split comes acts at the cursor, not on all of
-      ;; it
+      ;; the selection searched let go meanwhile: a key typed before the split comes acts at the
+      ;; cursor, not on all of it
       (setf (tuatara.buffer:buffer-mark-active-p buffer) nil)
       (say-in-background (job-words :search :doing (format nil "~a for ~a" words regexp))
                          "the split comes when it is done")

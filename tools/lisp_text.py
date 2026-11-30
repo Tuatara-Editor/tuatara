@@ -11,7 +11,7 @@ QUOTES = re.compile(r"#?['`,@]+")
 
 
 def is_comment(token):
-    """Whether TOKEN, one of TOKENS', is a comment."""
+    """True when TOKEN, one of those TOKENS gives, is a comment."""
     return token.startswith((";", "#|"))
 
 

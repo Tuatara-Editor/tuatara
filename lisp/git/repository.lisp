@@ -14,10 +14,11 @@
 (defun git-submodule-line-path (line)
   "The path in LINE, one of git submodule status: the state's letter, the
 commit, the path (spaces in it kept), and, in brackets, what the commit is
-described as; NIL when there is none."
+described as, which one not checked out (-) has not; NIL when there is none."
   (let* ((from (position #\Space line :start (min 1 (length line))))
          (path (and from (string-trim " " (subseq line from))))
-         (described (and path (plusp (length path)) (char= (char path (1- (length path))) #\))
+         (described (and path (plusp (length path)) (char/= (char line 0) #\-)
+                         (char= (char path (1- (length path))) #\))
                          (search " (" path :from-end t))))
     (let ((path (if described (subseq path 0 described) path)))
       (and path (plusp (length path)) path))))
@@ -33,32 +34,43 @@ or clashing."
                         (case (char line 0)
                           (#\- "not checked out") (#\+ "at another commit") (#\U "clashing") (t "as recorded")))))
 
+(defun git-submodule-paths (top)
+  "The paths the .gitmodules of the repository at TOP names (its path =
+lines), read without git and with the care of GIT-SMALL-FILE; NIL when it
+names none, or is not a small file of its own."
+  (let ((text (handler-case (git-small-file top (concatenate 'string top ".gitmodules") ".gitmodules")
+                (git-refused () ""))))
+    (loop for line in (uiop:split-string text :separator '(#\Newline))
+          for words = (string-trim '(#\Space #\Tab #\Return) line)
+          for equals = (position #\= words)
+          when (and equals (string= "path" (string-right-trim '(#\Space #\Tab) (subseq words 0 equals))))
+            collect (string-trim "\"" (string-trim '(#\Space #\Tab) (subseq words (1+ equals)))))))
+
 (defun git-submodules (job top)
   "On JOB's thread: the submodules of the repository at TOP (PARSE-GIT-SUBMODULES),
-none without a .gitmodules; in a repository not trusted, those its index
-records, each not looked into (their own settings could name programs)."
+none without a .gitmodules; in a repository not trusted, those of the paths
+its .gitmodules names (GIT-SUBMODULE-PATHS) that its index records, each not
+looked into (their own settings could name programs)."
   (and (tuatara.io:path-kind (concatenate 'string top ".gitmodules") :follow nil)
        (if (git-look-only-reason top)
-           (loop for entry in (uiop:split-string (git-job-output job top (list "ls-files" "--stage" "-z"))
-                                                 :separator (list (code-char 0)))
-                 for tab = (position #\Tab entry)
-                 when (and tab (uiop:string-prefix-p "160000 " entry))
-                   collect (list (subseq entry (1+ tab)) "not looked into"))
+           (let ((paths (git-submodule-paths top)))
+             (and paths
+                  (loop for entry in (uiop:split-string (git-job-output job top (list* "ls-files" "--stage" "-z" "--"
+                                                                                        paths))
+                                                        :separator (list (code-char 0)))
+                        for tab = (position #\Tab entry)
+                        when (and tab (uiop:string-prefix-p "160000 " entry))
+                          collect (list (subseq entry (1+ tab)) "not looked into"))))
            (parse-git-submodules (git-job-output job top (list "submodule" "status"))))))
 
 (defun git-ask-submodule (prompt top then)
   "Ask with PROMPT for a submodule of the repository at TOP (the one on
 point's line of a status first), then call THEN with its path."
   (let ((at (git-entry-at :submodule)))
-    (git-ask "Reading the submodules" top #'git-submodules
-             (lambda (modules)
-               (if (null modules)
-                   (message "No submodule")
-                   (let ((path (completing-read prompt
-                                                (mapcar (lambda (m) (make-candidate (first m) :annotation (second m)))
-                                                        modules)
-                                                :require-match t :default (or at (first (first modules))))))
-                     (when (plusp (length path)) (funcall then path))))))))
+    (git-ask-one-of "Reading the submodules" top #'git-submodules prompt "No submodule" then
+                    :candidates (lambda (modules)
+                                  (mapcar (lambda (m) (make-candidate (first m) :annotation (second m))) modules))
+                    :default (lambda (modules) (or at (first (first modules)))))))
 
 (define-command git-submodule-add ()
   "Add a repository, its address asked for, as a submodule at a path asked
@@ -141,9 +153,9 @@ addresses again, remove one or show its status. \\`C-h' there lists every action
 
 (defun git-ignore-pattern (top &optional directory)
   "The pattern offered for ignoring the file on point's line of a status, or
-the current file: its path from TOP, or from DIRECTORY (the directory it is in,
-ending in /), anchored with a /, its
-characters git would read as a pattern's taken as themselves (GIT-IGNORE-ESCAPED)."
+the current file: its path from TOP, or from DIRECTORY (the directory it is
+in, ending in /), anchored with a /, its characters git would read as a
+pattern's taken as themselves (GIT-IGNORE-ESCAPED)."
   (let ((path (git-file-here top)))
     (if path
         (let ((from (if directory (subseq (concatenate 'string top path) (length directory)) path)))
@@ -196,8 +208,8 @@ current file's directory, :PRIVATE git's own exclude file, which is never
 committed."
   (with-git-repository (top)
     (let* ((directory (and (eq where :directory)
-                        (let ((path (git-file-here top)))
-                          (if path (tuatara.io:parent-path (concatenate 'string top path)) top))))
+                           (let ((path (git-file-here top)))
+                             (if path (tuatara.io:parent-path (concatenate 'string top path)) top))))
            (pattern (string-left-trim '(#\Space) (read-string "Ignore: " :initial (git-ignore-pattern top directory)))))
       (cond ((zerop (length (string-trim '(#\Space) pattern))) (message "No pattern given: nothing ignored"))
             ((find #\Newline pattern) (message "A pattern is one line"))

@@ -9,19 +9,28 @@
 # pinned_container NAME IMAGE SETUP  starts the container NAME, kept from one
 # run to the next, first making it from IMAGE and running the shell command
 # SETUP in it when there is none, or when the one there was made from another
-# image; a container whose SETUP failed is not kept.
+# image; a container whose SETUP failed is not kept. It returns 1, with
+# podman not asked anything, when the environment is not the account's own
+# (tools/inside.sh, own_environment_p): podman would move to a new pause
+# process and lose the containers running. Every podman command of the scripts
+# that source this file comes after it.
 #
 # refresh_container NAME COMMAND  runs the shell command COMMAND (the system's
 # package update and upgrade) in the started container NAME, so that every
 # build works with the packages' current versions, not those of the day the
 # container was made; the image stays the pinned one, and what the build then
 # takes from the container is recorded (tools/appimage.sh's manifest).
-ubuntu_image=docker.io/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
-fedora_image=registry.fedoraproject.org/fedora:44@sha256:12151022b0ec7cb4d70ae14e4a4d319377323265d7198b69dd53ec92713198d5
-arch_image=docker.io/library/archlinux:latest@sha256:e43f1fd80e073992c5f173efbbbf65144170bf60aeb7369940087d63eacea8f4
+ubuntu_digest=sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+fedora_digest=sha256:12151022b0ec7cb4d70ae14e4a4d319377323265d7198b69dd53ec92713198d5
+arch_digest=sha256:e43f1fd80e073992c5f173efbbbf65144170bf60aeb7369940087d63eacea8f4
+ubuntu_image=docker.io/library/ubuntu:26.04@$ubuntu_digest
+fedora_image=registry.fedoraproject.org/fedora:44@$fedora_digest
+arch_image=docker.io/library/archlinux:latest@$arch_digest
+. "$(dirname "${BASH_SOURCE[0]}")/inside.sh"
 
 pinned_container() {
   local name="$1" image="$2" setup="$3"
+  own_environment_p || return 1
   if podman container exists "$name" &&
      [ "$(podman container inspect -f '{{index .Config.Labels "tuatara.image"}}' "$name")" != "$image" ]; then
     podman rm -f "$name" >/dev/null

@@ -1,52 +1,64 @@
 #!/usr/bin/env python3
 # tools/possible-copies.py --- Show what looks like a copy: a branch's additions, alike bodies, pass-throughs.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-# Lists the definitions (defun, defmacro, defgeneric, defmethod, defvar,
-# defparameter) that the changes from BASE to HEAD add, and under each the
-# five entries of test/api/reuse-index.txt nearest to it: those whose
-# docstring's first sentence shares meaningful words with the new one, or
-# whose name shares parts (split at "-") with the new name; rarer words weigh
-# more, and one the docstring names outright more still. The definition itself
-# (same name, same file) is left out. Only the diff, the changed files and the
-# index are read; nothing is loaded.
-# Two more reports read the whole tree (lisp/, src/ and frontends/):
-#   --bodies         the pairs of definitions whose bodies are alike. A body
-#                    is read with its local variables numbered by first use
-#                    and each literal as its kind, so a copy with other
-#                    names and other strings still matches. The score is
-#                    the share of 4-token runs the two bodies have in common;
-#                    short bodies (under 40 tokens) by 3-token runs, and
-#                    only with each other.
-#   --pass-through   the functions whose whole body calls one other function
-#                    with the arguments it was given, in the order given;
-#                    those the reuse index lists (exported) are named apart.
-# With --meaning, each added definition also gets the five definitions of the whole tree nearest to it by
-# meaning, internal ones too, ranked by a local embedding model (tools/meaning.py, which says how to set it up);
-# the two lists are labelled. Without the model it says so in one line and gives the word list alone.
-#   --where TEXT...  the ten definitions nearest by meaning to each description TEXT, for finding where code that does
-#                    something already lives.
-#   --alike-meaning  the pairs of definitions whose names and docstrings are alike by meaning (the same model), the
-#                    tree's candidates for a merge. Each pair gives both names, files and lines, the cosine and, where
-#                    both are functions, the --bodies score; pairs alike in both come first. Left out as noise: the
-#                    methods of one generic function, a function and its setf, two definitions of the
-#                    same name, two names that differ only by parts naming a direction or an end
-#                    (forward, next, start, day) or by the order of a conversion (byte->char, char->byte), pairs where
-#                    one docstring or body names the other, pairs of one file with bodies too short to compare, and
-#                    the pairs listed in test/api/kept-apart.txt. Each line of that file is
-#                    "NAME-A NAME-B reason": two names as written in the code, either order, then the reason the
-#                    two were read and judged distinct. Lines starting with ; are comments. Without the model it
-#                    prints one line saying so and ends well. The vectors are cached (see tools/meaning.py), so a
-#                    later run embeds only what changed.
-# Usage: tools/possible-copies.sh [--meaning] BASE [HEAD]
-#        tools/possible-copies.sh --where "what the code would do" ...
-#        tools/possible-copies.sh --bodies [--packages] [--threshold SCORE]
-#        tools/possible-copies.sh --pass-through [--packages]
-#        tools/possible-copies.sh --alike-meaning [--packages] [--threshold COSINE] [--top N]
-#   HEAD is a commit; without it the working tree is compared, new files included.
-#   --packages adds the package repositories in ../tuatara-packages/*/.
-#   SCORE is a percentage, 60 unless given. COSINE is 0.85 unless given; N, the pairs shown, 100.
-"""Show what looks like a copy: a branch's additions, alike bodies and pass-throughs; see the comment above."""
-# Run through tools/possible-copies.sh, from the root of the checkout it looks at.
+"""Show what looks like a copy: a branch's additions, alike bodies and pass-throughs.
+
+Lists the definitions (defun, defmacro, defgeneric, defmethod, defvar,
+defparameter) that the changes from BASE to HEAD add, and under each the
+five entries of test/api/reuse-index.txt nearest to it: those whose
+docstring's first sentence shares meaningful words with the new one, or
+whose name shares parts (split at "-") with the new name; rarer words weigh
+more, and one the docstring names outright more still. The definition itself
+(same name, same file) is left out. Only the diff, the changed files and the
+index are read; nothing is loaded.
+Two more reports read the whole tree (lisp/, src/ and frontends/):
+  --bodies         the pairs of definitions whose bodies are alike. A body
+                   is read with its local variables numbered by first use
+                   and each literal as its kind, so a copy with other
+                   names and other strings still matches. The score is
+                   the share of 4-token runs the two bodies have in common;
+                   short bodies (under 40 tokens) by 3-token runs, and
+                   only with each other.
+  --pass-through   the functions whose whole body calls one other function
+                   with the arguments it was given, in the order given;
+                   those the reuse index lists (exported) are named apart.
+With --meaning, each added definition also gets the five definitions of the
+whole tree nearest to it by meaning, internal ones too, ranked by a local
+embedding model (tools/meaning.py, which says how to set it up); the two
+lists are labelled. Without the model it says so in one line and gives the
+word list alone.
+  --where TEXT...  the ten definitions nearest by meaning to each
+                   description TEXT, for finding where code that does
+                   something already lives.
+  --alike-meaning  the pairs of definitions whose names and docstrings are
+                   alike by meaning (the same model), the tree's candidates
+                   for a merge. Each pair gives both names, files and lines,
+                   the cosine and, where both are functions, the --bodies
+                   score; pairs alike in both come first. Left out as noise:
+                   the methods of one generic function, a function and its
+                   setf, two definitions of the same name, two names that
+                   differ only by parts naming a direction or an end
+                   (forward, next, start, day) or by the order of a
+                   conversion (byte->char, char->byte), pairs where one
+                   docstring or body names the other, pairs of one file with
+                   bodies too short to compare, and the pairs listed in
+                   test/api/kept-apart.txt. Each line of that file is
+                   "NAME-A NAME-B reason": two names as written in the code,
+                   either order, then the reason the two were read and
+                   judged distinct. Lines starting with ; are comments.
+                   Without the model it prints one line saying so and ends
+                   well. The vectors are cached (see tools/meaning.py), so a
+                   later run embeds only what changed.
+Usage: tools/possible-copies.sh [--meaning] BASE [HEAD]
+       tools/possible-copies.sh --where "what the code would do" ...
+       tools/possible-copies.sh --bodies [--packages] [--threshold SCORE]
+       tools/possible-copies.sh --pass-through [--packages]
+       tools/possible-copies.sh --alike-meaning [--packages] [--threshold COSINE] [--top N]
+  HEAD is a commit; without it the working tree is compared, new files included.
+  --packages adds the package repositories in ../tuatara-packages/*/.
+  SCORE is a percentage, 60 unless given. COSINE is 0.85 unless given; N, the pairs shown, 100.
+Run through tools/possible-copies.sh, from the root of the checkout it looks at.
+"""
 import json
 import math
 import os
@@ -100,11 +112,19 @@ def name_parts(name):
     return {stem(p) for p in parts if p and p not in STOP_PARTS and len(p) > 1}
 
 
+def read_text(path):
+    """The text of the file at PATH, read as UTF-8, an octet that is not UTF-8 read as the replacement character."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
 def read_index():
     """The entries of the index as dicts of name, words, parts, sentence and file."""
     entries = []
-    for line in open(INDEX, encoding="utf-8"):
-        found = re.match(r"^(\S+(?: \(internal\))?)  (\S+)  (.*)  (\S+)$", line.rstrip("\n"))
+    with open(INDEX, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    for line in lines:
+        found = re.match(r"^(\S+(?: \(internal\))?)  (\S+)  (.*)  (\S+)$", line)
         if not found:
             continue
         qualified, kind, sentence, file = found.groups()
@@ -144,13 +164,12 @@ def added_definitions(base, head):
             lines.setdefault(path, []).append(line[1:])
     if not head:
         for path in run("git", "ls-files", "--others", "--exclude-standard", "--", "*.lisp").split():
-            lines.setdefault(path, []).extend(l for l in open(path, encoding="utf-8").read().splitlines()
-                                              if l.startswith("("))
+            lines.setdefault(path, []).extend(each for each in read_text(path).splitlines() if each.startswith("("))
     found = []
     for path, added in lines.items():
         if path.startswith(("test/", "tools/", ".project/")):
             continue
-        text = run("git", "show", f"{head}:{path}") if head else open(path, encoding="utf-8").read()
+        text = run("git", "show", f"{head}:{path}") if head else read_text(path)
         for line in added:
             match = re.match(r"\((" + "|".join(DEFINERS) + r")\s+(\(setf\s+\S+?\)|[^\s()]+)", line)
             if not match:
@@ -193,7 +212,7 @@ def meaning_corpus(packages=False, plain=False):
     found = []
     pattern = re.compile(r"^\((" + "|".join(MEANING_DEFINERS) + r")\s+(\(setf\s+\S+?\)|[^\s()]+)", re.M)
     for path in source_files(packages):
-        text = open(path, encoding="utf-8", errors="replace").read()
+        text = read_text(path)
         for match in pattern.finditer(text):
             doc = re.sub(r"\s+", " ", docstring(text, match.start())).strip()
             name = match.group(2).lower()
@@ -285,7 +304,7 @@ def tree_definitions(packages):
     found = []
     pattern = re.compile(r"^\((" + "|".join(TREE_DEFINERS) + r")\s+(\(setf\s+\S+?\)|[^\s()]+)", re.M)
     for path in source_files(packages):
-        text = open(path, encoding="utf-8", errors="replace").read()
+        text = read_text(path)
         for match in pattern.finditer(text):
             elements = split_form(text, match.start())
             lambda_list = next((n for n, e in enumerate(elements[2:], 2) if e.startswith("(")), None)
@@ -429,7 +448,7 @@ def kept_apart():
     if not os.path.exists(KEPT_APART):
         return set()
     pairs = set()
-    for line in open(KEPT_APART, encoding="utf-8"):
+    for line in read_text(KEPT_APART).splitlines():
         words = line.split()
         if len(words) >= 2 and not line.startswith(";"):
             pairs.add(frozenset((words[0].lower(), words[1].lower())))
@@ -462,7 +481,9 @@ def mirrored(a, b):
 def same_thing(a, b):
     """True when definitions A and B, (file, name, ...) tuples, are no pair worth a look: the same name (the methods
     of a generic function), a function and its setf, or two mirrored names."""
-    unwrap = lambda name: re.sub(r"^\(setf\s+(\S+?)\)$", r"\1", name)
+    def unwrap(name):
+        """NAME, or the name inside it when it is (setf NAME)."""
+        return re.sub(r"^\(setf\s+(\S+?)\)$", r"\1", name)
     return unwrap(a[1]) == unwrap(b[1]) or mirrored(unwrap(a[1]), unwrap(b[1]))
 
 
@@ -543,12 +564,12 @@ def pass_throughs(packages):
         if len(body) != 1 or not body[0].startswith("(") or name.startswith("("):
             continue
         parts = [t for t in tokens_of(parameters) if t not in "()"]
-        call = [t for t in tokens_of(body[0])]
+        call = list(tokens_of(body[0]))
         if any(t.startswith("&") and t.lower() not in ("&optional", "&rest") for t in parts) or call.count("(") != 1:
             continue
         words = [t.lower() for t in call[1:-1]]
         arguments = [p.lower() for p in parts if p.lower() not in ("&optional", "&rest")]
-        if words and words[0] == "apply" and "&rest" in [p.lower() for p in parts]:
+        if len(words) > 1 and words[0] == "apply" and "&rest" in [p.lower() for p in parts]:
             words = words[1:]
             words[0] = words[0].lstrip("#'")
         if words and words[1:] == arguments and words[0] != name and not words[0].startswith(("'", "#")):
@@ -568,7 +589,9 @@ def report_pass_through(packages):
     """Print the pass-through functions: those nothing lists as exported first, then the exported ones."""
     exported = {e["name"] for e in read_index()}
     found = pass_throughs(packages)
-    kept = lambda name: name in exported or ":" in name
+    def kept(name):
+        """True when NAME is exported or documented in the reuse index."""
+        return name in exported or ":" in name
     internal = [f for f in found if not kept(f[1])]
     api = [f for f in found if kept(f[1])]
     print(f"{len(internal)} functions that only call another with their own arguments")
@@ -579,33 +602,14 @@ def report_pass_through(packages):
         print(f"  {name}  {path}  calls {target}")
 
 
-def main(argv):
-    """Make the report ARGV, the command line without the program's name, asks for; return the exit status."""
-    if argv[:1] == ["--where"]:
-        return report_where(argv[1:]) if argv[1:] else sys.exit("usage: --where DESCRIPTION...")
-    options = {a for a in argv if a in ("--bodies", "--pass-through", "--packages", "--meaning", "--alike-meaning")}
-    threshold = 0.85 if "--alike-meaning" in options else 60.0
-    top = 100
-    for flag in ("--threshold", "--top"):
-        if flag in argv:
-            at = argv.index(flag)
-            if flag == "--top":
-                top = int(argv[at + 1])
-            else:
-                threshold = float(argv[at + 1])
-            argv = argv[:at] + argv[at + 2:]
-    if "--alike-meaning" in options:
-        return report_alike_meaning("--packages" in options, threshold, top)
-    argv = [a for a in argv if a not in options]
-    if "--bodies" in options:
-        return report_alike("--packages" in options, threshold)
-    if "--pass-through" in options:
-        return report_pass_through("--packages" in options)
-    if not 1 <= len(argv) <= 2:
-        sys.exit("usage: tools/possible-copies.sh [--meaning] BASE [HEAD] | --bodies [--packages] [--threshold SCORE] "
-                 "| --pass-through [--packages] | --where DESCRIPTION... "
-                 "| --alike-meaning [--packages] [--threshold COSINE] [--top N]")
-    base, head = argv[0], (argv[1] if len(argv) > 1 else None)
+USAGE = ("usage: tools/possible-copies.sh [--meaning] BASE [HEAD] | --bodies [--packages] [--threshold SCORE] "
+         "| --pass-through [--packages] | --where DESCRIPTION... "
+         "| --alike-meaning [--packages] [--threshold COSINE] [--top N]")
+
+
+def report_added(base, head, meaning):
+    """Print, under each definition the changes from BASE to HEAD (the working tree when None) add, the entries of
+    the reuse index nearest to it by words, and with MEANING those of the whole tree nearest by meaning."""
     entries = read_index()
     frequency = {}
     for entry in entries:
@@ -614,9 +618,9 @@ def main(argv):
     scale = RAREST / math.log(len(entries))
     weight = {t: scale * math.log(len(entries) / n) for t, n in frequency.items()}
     added = added_definitions(base, head)
-    if "--meaning" in options and not added:
+    if meaning and not added:
         print(f"no definitions added since {base}")
-    corpus = meaning_corpus() if "--meaning" in options and added else []
+    corpus = meaning_corpus() if meaning and added else []
     meant = by_meaning(corpus, [f"{name}: {doc}" for _, name, doc in added], MEANING_SHOWN) if corpus else None
     for number, (path, name, doc) in enumerate(added):
         terms = sentence_words(doc) | name_parts(name)
@@ -641,4 +645,36 @@ def main(argv):
                 print(f"  {points:5.3f}  {other}  {file}")
 
 
-main(sys.argv[1:])
+def main(argv):
+    """Make the report ARGV, the command line without the program's name, asks for; return the exit status."""
+    if argv[:1] == ["--where"]:
+        return report_where(argv[1:]) if argv[1:] else sys.exit("usage: --where DESCRIPTION...")
+    options = {a for a in argv if a in ("--bodies", "--pass-through", "--packages", "--meaning", "--alike-meaning")}
+    threshold = 0.85 if "--alike-meaning" in options else 60.0
+    top = 100
+    for flag in ("--threshold", "--top"):
+        if flag in argv:
+            at = argv.index(flag)
+            try:
+                value = argv[at + 1]
+                if flag == "--top":
+                    top = int(value)
+                else:
+                    threshold = float(value)
+            except (IndexError, ValueError):
+                sys.exit(f"{flag} needs a number. {USAGE}")
+            argv = argv[:at] + argv[at + 2:]
+    if "--alike-meaning" in options:
+        return report_alike_meaning("--packages" in options, threshold, top)
+    argv = [a for a in argv if a not in options]
+    if "--bodies" in options:
+        return report_alike("--packages" in options, threshold)
+    if "--pass-through" in options:
+        return report_pass_through("--packages" in options)
+    if not 1 <= len(argv) <= 2:
+        sys.exit(USAGE)
+    return report_added(argv[0], argv[1] if len(argv) > 1 else None, "--meaning" in options)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

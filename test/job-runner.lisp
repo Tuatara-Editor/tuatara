@@ -56,13 +56,13 @@ when given, with the job. Returns the frontend, the editor and the job."
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (tuatara.buffer:make-buffer "*scratch*" :text "abc")
-    (tuatara.frontend.fake:fake-queue-action
+    (tuatara.frontend.fake:fake-queue-event
      f (lambda ()
          (setf job (funcall make (tuatara.command:current-buffer)))
          (tuatara.runtime:start-job-thread job work :name "tuatara test job")))
     (queue-test-keys f keys)
     (when after
-      (tuatara.frontend.fake:fake-queue-action f (lambda () (funcall after job))))
+      (tuatara.frontend.fake:fake-queue-event f (lambda () (funcall after job))))
     (let ((editor (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
                                                 :buffer (tuatara.buffer:find-buffer "*scratch*"))))
       (values f editor job))))
@@ -263,8 +263,24 @@ questions asked, the first first; what would be shown below them is kept in
              (sb-int:unencapsulate 'tuatara.runtime:make-guarded-thread 'none))
            (is eq :failed (tuatara.runtime:job-status job))
            (true (search "Could not create" (tuatara.runtime:job-error job)))
+           ;; waited for, it has ended already, with or without a command loop
+           (finish (tuatara.runtime:host-wait-for-job (make-instance 'tuatara.runtime:host) job "Sorting"))
+           (finish (tuatara.runtime:host-wait-for-job (make-instance 'tuatara.defaults::defaults-host) job "Sorting"))
            (true (tuatara.runtime:stop-and-settle job))
            (tuatara.runtime:forget-job job))
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (job-runner taking-in-makes-nothing-for-running-jobs)
+  ;; looking for jobs to take in, while many run, makes nothing for each of them
+  (let ((b (tuatara.buffer:make-buffer "job-runner taking in" :text "abc")))
+    (unwind-protect
+         (flet ((made (count)
+                  (let ((tuatara.runtime:*jobs*
+                          (loop repeat count collect (tuatara.defaults::%make-sort-job :buffer b :words "Sorting"))))
+                    (nth-value 2 (measuring (dotimes (i 100) (tuatara.runtime:take-in-jobs)))))))
+           (true (tuatara.runtime:job-running-p (tuatara.defaults::%make-sort-job :buffer b :words "Sorting")))
+           (let ((each (/ (- (made 1000) (made 100)) 900 100)))
+             (true (< each 1) "~,2f octets for each running job" each)))
       (tuatara.buffer:kill-buffer b))))
 
 (define-test (job-runner background-result-out-of-stack)

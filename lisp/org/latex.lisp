@@ -258,18 +258,20 @@ when its :EXPORT: drawer says contents: no."
            (title (with-output-to-string (s) (org-latex-headline-title headline s)))
            (numbered (org-export-numbered-p headline))
            (listed (not (export-setting-no-p headline "contents")))
+           ;; the first headline tagged appendix, or set annex: yes, begins the annexes, on a page of
+           ;; their own, the rest as the template makes them; said before what is under it is written,
+           ;; so that a headline under it tagged so too does not begin them again
+           (annexes (when (and (not (org-latex-appendix *org-export*))
+                               (or (some #'org-latex-appendix-tag-p (org-property headline :tags))
+                                   (string-equal (org-export-setting headline "annex") "yes")))
+                      (setf (org-latex-appendix *org-export*) t)))
            ;; what is under it, in the columns and type its :EXPORT: drawer gives it
            (contents (with-output-to-string (s)
                        (org-latex-with-settings headline s
                                                 (lambda (s)
                                                   (dolist (child (org-node-children headline))
                                                     (org-latex-element child s)))))))
-      ;; the first headline tagged appendix, or set annex: yes, begins the annexes, on a page of
-      ;; their own, the rest as the template makes them
-      (when (and (not (org-latex-appendix *org-export*))
-                 (or (some #'org-latex-appendix-tag-p (org-property headline :tags))
-                     (string-equal (org-export-setting headline "annex") "yes")))
-        (setf (org-latex-appendix *org-export*) t)
+      (when annexes
         (format out "\\clearpage~%\\appendix~%"))
       (write-string (org-latex-mark headline) out)
       (if command
@@ -289,7 +291,8 @@ when its :EXPORT: drawer says contents: no."
           (let* ((ends (org-listed-headline-ends (org-node-parent headline)))
                  (environment (if (org-export-option "num") "enumerate" "itemize")))
             (when (eq headline (car ends)) (format out "\\begin{~a}~%" environment))
-            (format out "\\item ~a~%\\label{~a}~%~a" title (org-latex-label headline) contents)
+            (format out "\\item~a~a~%\\label{~a}~%~a" (org-latex-item-gap title) title (org-latex-label headline)
+                    contents)
             (when (eq headline (cdr ends)) (format out "\\end{~a}~%" environment)))))))
 
 ;;; Elements
@@ -506,6 +509,12 @@ and END where the element is in the text."
         do (if (char= (char string i) *org-latex-mark-open*)
                (setf i (1+ (position *org-latex-mark-close* string :start i)))
                (return (char string i)))))
+
+(defun org-latex-item-gap (text)
+  "What goes between \\item and TEXT, the text of an item with no label of its
+own: \" {}\" when TEXT begins with [, which LaTeX would take for the item's
+label, else a space."
+  (if (eql #\[ (org-latex-visible-start text)) " {}" " "))
 
 (defun org-latex-element (node out)
   "Write the element NODE to OUT, marked as coming from it (ORG-LATEX-MARK)
@@ -752,10 +761,9 @@ none, numbers, letters, Letters, roman, Roman)."
           (let ((label (cond (tag (format nil "~@[~a ~]~a" checkbox (org-latex-string tag))) (checkbox checkbox))))
             (write-string (org-latex-mark item) out)
             (write-string "\\item" out)
-            (cond (label (format out "[{~a}] " label))
-                  ;; text beginning with [ is not taken for the item's label
-                  ((eql #\[ (org-latex-visible-start contents)) (write-string " {}" out))
-                  (t (write-char #\Space out)))
+            (if label
+                (format out "[{~a}] " label)
+                (write-string (org-latex-item-gap contents) out))
             (format out "~a~%" contents)))))
     (format out "\\end{~a}~%" environment)))
 
@@ -1005,9 +1013,7 @@ environment (tabular, tabularx, tabulary, longtable), :width, :align,
 enhanced export a table with no :environment or :align of its own is laid
 out to fit (ORG-LATEX-FITTED-TABLE)."
   (if (not (eq (org-property node :type) 'org))
-      (org-latex-verbatim (subseq *org-export-text* (org-node-post-affiliated node)
-                                  (- (org-node-end node) (org-node-post-blank node)))
-                          out)
+      (org-latex-verbatim (org-export-written node (org-node-post-affiliated node)) out)
       (multiple-value-bind (rows special standard cookies columns) (org-export-table-shape node)
         (let* ((attributes (org-export-attributes node "latex"))
                (environment (or (getf attributes :environment) "tabular"))
@@ -1062,12 +1068,8 @@ out to fit (ORG-LATEX-FITTED-TABLE)."
 
 (defun org-latex-objects-text (node &key newlines)
   "The contents of NODE, text and objects, as LaTeX, without the line break at its end."
-  (if (org-node-contents-begin node)
-      (string-right-trim '(#\Newline)
-                         (with-output-to-string (s)
-                           (org-latex-objects-between (org-node-children node) (org-node-contents-begin node)
-                                                      (org-node-contents-end node) s :newlines newlines)))
-      ""))
+  (org-export-contents-text node (lambda (objects begin end out)
+                                   (org-latex-objects-between objects begin end out :newlines newlines))))
 
 (defun org-latex-string (string)
   "STRING, a line of Org text such as a keyword's value, as LaTeX (ORG-PARSE-LINE)."
@@ -1120,7 +1122,7 @@ description (ORG-EXPORT-LINK-KIND)."
 
 (defun org-latex-as-written (node)
   "The object NODE as it stands in the text, without the spaces after it, as LaTeX."
-  (latex-escape (subseq *org-export-text* (org-node-begin node) (- (org-node-end node) (org-node-post-blank node)))))
+  (latex-escape (org-export-written node)))
 
 (defun org-latex-object (node out)
   "Write the object NODE to OUT."
@@ -1132,10 +1134,11 @@ description (ORG-EXPORT-LINK-KIND)."
     ((code verbatim) (write-string (latex-texttt (org-property node :value)) out))
     (inline-src-block (write-string (latex-texttt (org-property node :value)) out))
     (entity (let ((entry (gethash (org-property node :name) *org-entities-latex*)))
-              (if (and entry (org-export-option "e"))
-                  (format out (if (cdr entry) "\\(~a\\)" "~a~:[~;{}~]") (car entry)
-                          (and (not (cdr entry)) (alpha-char-p (char (car entry) (1- (length (car entry)))))))
-                  (write-string (org-latex-as-written node) out))))
+              (cond ((not (and entry (org-export-option "e"))) (write-string (org-latex-as-written node) out))
+                    ;; one with no LaTeX (\zwj, \lrm, \rlm) writes nothing, as in Org
+                    ((zerop (length (car entry))))
+                    (t (format out (if (cdr entry) "\\(~a\\)" "~a~:[~;{}~]") (car entry)
+                               (and (not (cdr entry)) (alpha-char-p (char (car entry) (1- (length (car entry)))))))))))
     (latex-fragment (write-string (org-property node :value) out))
     ;; \relax, as a line after the break beginning with [ would be read as a length
     (line-break (format out "\\\\\\relax~%"))
@@ -1282,10 +1285,7 @@ as written."
       (export-note "@~a: LaTeX cannot take a citation key with % # { } \\ ~~ ^ $ or & in it, so the citation is ~
 written as text" unfit))
     (if (or (null way) (notany #'identity keyed) unfit)
-        (write-string (latex-escape (subseq *org-export-text*
-                                            (org-node-begin node)
-                                            (- (org-node-end node) (org-node-post-blank node))))
-                      out)
+        (write-string (org-latex-as-written node) out)
         (flet ((note (text) (let ((text (string-trim " " text))) (and (plusp (length text)) (latex-escape text))))
                (full (name) (or (cdr (assoc name *org-cite-names* :test #'string=)) name)))
           (let* ((global-prefix (and (not (first keyed)) (first parts)))
@@ -1447,13 +1447,14 @@ are written."
           ((null (keyword-values)) nil)
           ;; a picture the note names from where it may not come: its place and its conditions empty
           ((member name (org-export-refused *org-export*) :test #'string=) nil)
-          ((progn (org-refuse-hidden-as-written name way (keyword-values)) nil))
-          ((eq way :raw) (format nil "~{~a~^~%~}" (keyword-values)))
-          ((eq way :path)
-           (let ((path (template-picture-path (first (keyword-values)))))
-             (when path (push path (org-latex-paths *org-export*)))
-             path))
-          (t (format nil "~{~a~^\\newline ~}" (mapcar #'org-latex-string (keyword-values)))))))))
+          (t
+           (org-refuse-hidden-as-written name way (keyword-values))
+           (case way
+             (:raw (format nil "~{~a~^~%~}" (keyword-values)))
+             (:path (let ((path (template-picture-path (first (keyword-values)))))
+                      (when path (push path (org-latex-paths *org-export*)))
+                      path))
+             (t (format nil "~{~a~^\\newline ~}" (mapcar #'org-latex-string (keyword-values)))))))))))
 
 (defun org-latex-parts (text &key file (engine "xelatex") enhanced lines)
   "TEXT, an Org document, FILE its file or NIL, written as a LaTeX document for

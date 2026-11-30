@@ -227,6 +227,24 @@ ended have: the frames shown, the one with no screen left out."
   (dolist (name '("" "a/b" "../x" "with space" "ā"))
     (false (tuatara.defaults::daemon-name-p name) "~s taken for a name" name)))
 
+(define-test (daemon refused-where-no-locks-are-kept)
+  ;; on a file system that keeps no locks a daemon refuses to start, saying why, as nothing could keep a second
+  ;; from starting beside it; a state file there is still written, taken as locked
+  (sb-int:encapsulate 'tuatara.runtime:lock-fd 'no-locks (lambda (function &rest arguments)
+                                                         (declare (ignore function arguments))
+                                                         :unlocked))
+  (unwind-protect
+       (progn
+         (let ((refused (handler-case (progn (tuatara.defaults::close-daemon
+                                              (tuatara.defaults::open-daemon "no-locks-test"))
+                                             nil)
+                          (tuatara.runtime:refusal (condition) (princ-to-string condition)))))
+           (true (and refused (search "keeps no locks" refused)) "~a" refused))
+         (with-test-directory (dir)
+           (let ((path (namestring (merge-pathnames "state" dir))))
+             (is eq :written (tuatara.io:call-with-state-lock path (lambda () :written))))))
+    (sb-int:unencapsulate 'tuatara.runtime:lock-fd 'no-locks)))
+
 (define-test (daemon refusal-said-to-the-client)
   ;; a client refused before its hello is told why, in words it shows; one of another build is told to restart
   (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
@@ -237,7 +255,7 @@ ended have: the frames shown, the one with no screen left out."
                      (tuatara.frontend:remote-refused (condition) (tuatara.frontend:remote-refused-words condition)))))
         (is string= "This daemon is another user's" words)))
     (sb-posix:close theirs))
-  (let ((words (tuatara.terminal::refusal-words
+  (let ((words (tuatara.program::refusal-words
                 (make-condition 'tuatara.frontend:remote-refused :words "x" :other "Tuatara 0.0.1") "work")))
     (true (search "the daemon work runs Tuatara 0.0.1" words))
     (true (search "tuatara --stop=work" words))))
@@ -449,12 +467,12 @@ ended have: the frames shown, the one with no screen left out."
                (true (shows local "ykept"))
                (setf tuatara-user:*auto-save* nil)
                (let ((said (with-output-to-string (*error-output*)
-                             (is eql 1 (tuatara.terminal::run-client (list :stop name :files '()) :terminal nil)))))
+                             (is eql 1 (tuatara.program::run-client (list :stop name :files '()) :terminal nil)))))
                  (true (search "kept.txt" said))
                  (true (search "goes on" said)))
                (true (sb-thread:thread-alive-p thread) "not stopped")
                (setf tuatara-user:*auto-save* t)
-               (is eql 0 (tuatara.terminal::run-client (list :stop name :files '()) :terminal nil))
+               (is eql 0 (tuatara.program::run-client (list :stop name :files '()) :terminal nil))
                (is eql 1 (first (client-ends runner)))
                (true (not (eq :late (sb-thread:join-thread thread :timeout 30 :default :late))))
                (let ((copy (tuatara.defaults::auto-save-path file)))
@@ -575,7 +593,7 @@ ended have: the frames shown, the one with no screen left out."
 
 (define-test (daemon options-read)
   ;; the command line of a daemon, a client and a stop
-  (flet ((options (&rest arguments) (tuatara.terminal::read-options arguments :directory "/nonexistent/")))
+  (flet ((options (&rest arguments) (tuatara.program::read-options arguments :directory "/nonexistent/")))
     (is string= "default" (getf (options "--daemon") :daemon))
     (is string= "work" (getf (options "--daemon=work") :daemon))
     (is string= "work" (getf (options "--client=work" "--start" "a.txt") :client))
@@ -612,10 +630,10 @@ ended have: the frames shown, the one with no screen left out."
                  (frames (live-client-frames)))
             (sb-posix:close (tuatara.io:listen-at gone))
             (unwind-protect
-                 (let* ((tuatara.terminal::*status-seconds* 1)
+                 (let* ((tuatara.program::*status-seconds* 1)
                         (code nil)
                         (said (with-output-to-string (*standard-output*)
-                                (setf code (tuatara.terminal::list-daemons))))
+                                (setf code (tuatara.program::list-daemons))))
                         (lines (uiop:split-string said :separator '(#\Newline))))
                    (is = 0 code)
                    (flet ((line (daemon) (find-if (lambda (line) (uiop:string-prefix-p (format nil "~a " daemon) line))
@@ -646,7 +664,7 @@ ended have: the frames shown, the one with no screen left out."
          (progn
            (sb-posix:chmod tuatara.defaults::*runtime-directory* #o700)
            (is string= (format nil "No daemon is running~%")
-               (with-output-to-string (*standard-output*) (tuatara.terminal::list-daemons))))
+               (with-output-to-string (*standard-output*) (tuatara.program::list-daemons))))
       (uiop:delete-directory-tree (pathname tuatara.defaults::*runtime-directory*) :validate #'tests-own-path-p))))
 
 (define-test (daemon standing-when-asking-fails)
@@ -659,9 +677,9 @@ ended have: the frames shown, the one with no screen left out."
                           (declare (ignore function fd seconds))
                           (error "a stand-in failure")))
     (unwind-protect
-         (let ((standing (tuatara.terminal::daemon-standing name)))
+         (let ((standing (tuatara.program::daemon-standing name)))
            (is equal "not answering: a stand-in failure" standing)
-           (is equal "not answering: a stand-in failure" (tuatara.terminal::standing-words standing)))
+           (is equal "not answering: a stand-in failure" (tuatara.program::standing-words standing)))
       (sb-int:unencapsulate 'tuatara.frontend:ask-editor-status 'failing)
       (sb-posix:close listening)
       (tuatara.io:remove-file path))))
@@ -704,7 +722,7 @@ ended have: the frames shown, the one with no screen left out."
                                       "GPG_TTY=/dev/pts/1" "TMUX=/tmp/t" "LD_LIBRARY_PATH=/x" "APPDIR=/x"
                                       "TUATARA_APPIMAGE=1" "TUATARA_DAEMON=other"))))
     (is equal '("TUATARA_DAEMON=kaka" "HOME=/home/k" "PATH=/bin" "LC_TIME=mi_NZ" "XDG_RUNTIME_DIR=/run/user/1")
-        (tuatara.io:restricted-environment tuatara.terminal::*daemon-variables* "TUATARA_DAEMON=kaka"))))
+        (tuatara.io:restricted-environment tuatara.program::*daemon-variables* "TUATARA_DAEMON=kaka"))))
 
 (define-test (daemon terminal-checked)
   ;; a terminal a client names is lent only when it is a terminal device of the user's, by a plain path
@@ -1311,14 +1329,14 @@ returns true when it would have been. The function is left out again after."
   ;; tuatara --client --fallback with no daemon running: nothing said, an editor of its own instead
   (let ((name (format nil "none~d" (incf *test-daemons*))))
     (let ((said (with-output-to-string (*error-output*)
-                  (is eq :fallback (tuatara.terminal::run-client (list :client name :fallback t :files '())
+                  (is eq :fallback (tuatara.program::run-client (list :client name :fallback t :files '())
                                                                  :terminal t)))))
       (is string= "" said))
     ;; as the desktop's Tuatara (client) starts it, in a window, with no terminal
-    (is eq :fallback (tuatara.terminal::run-client (list :client name :fallback t :gui t :files '())
+    (is eq :fallback (tuatara.program::run-client (list :client name :fallback t :gui t :files '())
                                                    :terminal nil :desktop nil))
     (let ((said (with-output-to-string (*error-output*)
-                  (is eql 1 (tuatara.terminal::run-client (list :client name :files '()) :terminal t)))))
+                  (is eql 1 (tuatara.program::run-client (list :client name :files '()) :terminal t)))))
       (true (search "no daemon named" said)))))
 
 (define-test (daemon client-collects-often)
@@ -1328,14 +1346,14 @@ returns true when it would have been. The function is left out again after."
   (let ((was (sb-ext:bytes-consed-between-gcs)))
     (unwind-protect
          (progn
-           (tuatara.terminal::fit-heap (list "--client" "--gui"))
+           (tuatara.program::fit-heap (list "--client" "--gui"))
            (is = tuatara.defaults::*client-nursery-octets* (sb-ext:bytes-consed-between-gcs))
            (true (<= (sb-ext:bytes-consed-between-gcs) (* 64 1024 1024))))
       (setf (sb-ext:bytes-consed-between-gcs) was))))
 
 (define-test (daemon lifetime-options-read)
   ;; --fallback goes with --client alone; --generate-autostart with nothing but --daemon=NAME
-  (flet ((options (&rest arguments) (tuatara.terminal::read-options arguments :directory "/nonexistent/")))
+  (flet ((options (&rest arguments) (tuatara.program::read-options arguments :directory "/nonexistent/")))
     (true (getf (options "--client" "--fallback" "a.txt") :fallback))
     (let ((read (options "--gui" "--client" "--fallback" "a.txt")))
       (false (getf read :error) "~a" (getf read :error))
@@ -1555,7 +1573,7 @@ returns true when it would have been. The function is left out again after."
   (sb-int:encapsulate 'tuatara.io:session-log 'no-log (lambda (function &rest arguments)
                                                         (declare (ignore function arguments))
                                                         nil))
-  (let ((fd (unwind-protect (tuatara.terminal::daemon-output "test")
+  (let ((fd (unwind-protect (tuatara.program::daemon-output "test")
               (sb-int:unencapsulate 'tuatara.io:session-log 'no-log))))
     (true fd)
     (when fd
@@ -1981,11 +1999,11 @@ alpha.txt and gamma.txt, so that both have alpha.txt and show it."
      (in-daemon (lambda () (tuatara.buffer:buffer-insert (tuatara.buffer:find-buffer "alpha.txt") 0 "changed ")))
      (type-keys one "C-x k RET")
      ;; a question would hold the daemon's editor, so it is put away before the daemon is looked at
-     (let ((asked (shows one "kill anyway" 2)))
+     (let ((asked (shows one "Kill modified buffer" 2)))
        (false asked "nothing asked")
        (when asked
          (type-keys one "C-g")
-         (true (wait-until (lambda () (not (showing-now one "kill anyway"))) 10))))
+         (true (wait-until (lambda () (not (showing-now one "Kill modified buffer"))) 10))))
      (true (wait-until (lambda () (equal '(2) (buffer-owners "alpha.txt"))) 10) "left to the second client")
      (true (wait-until (lambda () (not (equal "alpha.txt" (shown-in-client 1)))) 10) "the first shows another")
      (is equal '(1) (buffer-owners (shown-in-client 1)) "one of its own")
@@ -1993,7 +2011,7 @@ alpha.txt and gamma.txt, so that both have alpha.txt and show it."
      (true (in-daemon (lambda () (tuatara.buffer:buffer-modified-p (tuatara.buffer:find-buffer "alpha.txt"))))
            "its changes kept")
      (type-keys two "C-x k RET")
-     (true (shows two "modified; kill anyway") "the last to have it is asked")
+     (true (shows two "Kill modified buffer") "the last to have it is asked")
      (type-keys two "y e s RET")
      (true (wait-until (lambda () (eq :none (buffer-owners "alpha.txt"))) 10) "and kills it")
      (true (wait-until (lambda () (equal '(2) (buffer-owners (shown-in-client 2)))) 10)
@@ -2029,3 +2047,16 @@ alpha.txt and gamma.txt, so that both have alpha.txt and show it."
      (true (wait-until (lambda () (eq :none (buffer-owners "alpha.txt"))) 10) "the shared file is killed")
      (is eq :none (buffer-owners "beta.txt"))
      (is eq :none (buffer-owners "gamma.txt")))))
+
+(define-test (daemon ready-said-after-another-line-at-once)
+  ;; a line printed by the init file and "ready" written together: the start sees the daemon ready at once,
+  ;; though both lines were read from its output in one go
+  (with-test-directory (dir)
+    (let ((tuatara.io:*saved-program*
+            (tuatara.io:native (put-program (merge-pathnames "daemon.sh" dir)
+                                            (format nil "#!/bin/sh~%printf 'a note\\nready\\n'~%sleep 4~%"))))
+          (tuatara.frontend:*starting-seconds* 5)
+          (start (get-internal-real-time)))
+      (is = 0 (let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
+                (tuatara.program::start-daemon "ready-at-once" nil)))
+      (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 3)))))

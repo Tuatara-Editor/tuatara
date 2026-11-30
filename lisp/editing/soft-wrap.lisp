@@ -81,10 +81,11 @@ indicator stands where a number would); 0 otherwise."
   (if line (values "" nil) (values *soft-wrap-indicator* :wrap-indicator)))
 
 (defun soft-wrap-row-range (editor window rows)
-  "The row of WINDOW that point is on, as a list of one (START END :soft-wrap-row)
-range over ROWS, when its buffer wraps its lines and highlights the line point
-is on (HL-LINE-P): painted over the line's :current-line, so that the two may be
-coloured apart. NIL otherwise, and in windows not selected."
+  "The row of WINDOW that point is on, as a list of one (START END
+:soft-wrap-row) range over ROWS, when its buffer wraps its lines and
+highlights the line point is on (CURRENT-LINE-P): painted over the line's
+:current-line, so that the two may be coloured apart. NIL otherwise, and in
+windows not selected."
   (let ((buffer (tuatara.display:window-buffer window))
         (point (tuatara.display:window-point window)))
     (when (and (eq window (editor-window editor)) (soft-wrap-p buffer) (current-line-p buffer))

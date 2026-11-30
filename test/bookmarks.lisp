@@ -6,6 +6,10 @@
 (define-test bookmarks
   :description "C-x m m keeps where point is in a file under a name, C-x m b goes back there in a later session, found again when the text above it changed, and C-x m l manages them as the buffer list does buffers: marks, deleting, renaming.")
 
+(defun bookmark-of (name path &optional categories)
+  "A bookmark called NAME at the start of the file at PATH, in CATEGORIES."
+  (tuatara.defaults::bookmark-record name path 0 "" categories nil))
+
 (define-test (bookmarks set-and-jump)
   (with-test-directory (dir)
     (let ((tuatara.defaults::*modal-editing* nil)
@@ -62,7 +66,7 @@
   (with-test-directory (dir)
     (let ((threads '()) (here sb-thread:*current-thread*))
       (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks*
-                                        (list (list "seen" (namestring (merge-pathnames "seen.txt" dir)) 0 "")))
+                                        (list (bookmark-of "seen" (namestring (merge-pathnames "seen.txt" dir)))))
       (sb-int:encapsulate 'tuatara.defaults::file-place-kind 'where
                           (lambda (function path) (push sb-thread:*current-thread* threads) (funcall function path)))
       (unwind-protect
@@ -79,7 +83,7 @@
   (with-test-directory (dir)
     (let ((tuatara.defaults::*modal-editing* nil))
       (flet ((keep (name path) (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks*
-                                                                  (list (list name (namestring path) 0 "")))))
+                                                                  (list (bookmark-of name (namestring path))))))
         (unwind-protect
              (progn
                (alexandria:write-string-into-file "a" (merge-pathnames "a.txt" dir))
@@ -119,7 +123,8 @@
           (file (namestring (merge-pathnames "a.txt" dir))))
       (alexandria:write-string-into-file "a" file)
       (flet ((keep (name &rest categories)
-               (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (list name file 0 "" categories))))
+               (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks*
+                                                 (list (bookmark-of name file categories))))
              (shown (keys)
                ;; each from a list with no section folded
                (let ((list (tuatara.buffer:find-buffer "*Bookmarks*")))
@@ -230,8 +235,8 @@
       (alexandria:write-string-into-file "x" here)
       (unwind-protect
            (progn
-             (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (list "gone" missing 0 "")))
-             (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (list "here" here 0 "")))
+             (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (bookmark-of "gone" missing)))
+             (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (bookmark-of "here" here)))
              (multiple-value-bind (f editor) (run-keys "C-x m b g o n e RET" :width 120)
                (true (tuatara.frontend.fake:fake-frame-showing f "is no longer there"))
                (false (equal "missing.txt" (tuatara.buffer:buffer-name (session-buffer editor)))))
@@ -255,9 +260,9 @@
                (session-text (nth-value 1 (run-keys keys :width 120 :height 20)))))
         (unwind-protect
              (progn
-               (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (list "plain" file 0 "" '())))
+               (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (bookmark-of "plain" file)))
                (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks*
-                                                 (list (list "named" file 0 "" '("No category" "work"))))
+                                                 (list (bookmark-of "named" file '("No category" "work"))))
                (let ((text (shown "C-x m l C-p TAB")))
                  (true (search "▸ No category (1)" text) "~a" text)
                  (true (search "▾ No category (1)" text) "~a" text))
@@ -281,8 +286,8 @@
                (run-keys keys :width 120 :height 20)))
         (unwind-protect
              (progn
-               (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (list "one" one 0 "")))
-               (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (list "two" two 0 "")))
+               (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (bookmark-of "one" one)))
+               (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (bookmark-of "two" two)))
                ;; two, the latest, renamed one: no keeps both
                (manage "C-x m l r C-a C-k o n e RET n o RET")
                (is equal '("one" "two") (sort (tuatara.defaults::bookmark-names) #'string<))
@@ -305,7 +310,8 @@
         (unwind-protect
              (progn
                (dolist (name '("x" "y" "z"))
-                 (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (list name file 0 "" '("c1")))))
+                 (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks*
+                                                   (list (bookmark-of name file '("c1")))))
                (let ((text (manage "C-x m l C-u 2 m")))
                  (is = 2
                      (count-if (lambda (l) (uiop:string-prefix-p "  >" l))
@@ -326,7 +332,7 @@
       (alexandria:write-string-into-file "a" file)
       (unwind-protect
            (progn
-             (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (list "x" file 0 "" '("c1"))))
+             (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (bookmark-of "x" file '("c1"))))
              (let ((list (tuatara.buffer:find-buffer "*Bookmarks*")))
                (when list (tuatara.buffer:kill-buffer list)))
              (let ((text (session-text (nth-value 1 (run-keys "C-x m l C-p o" :width 120 :height 20)))))
@@ -365,8 +371,8 @@
   (with-test-directory (dir)
     (let ((gate (sb-thread:make-semaphore)))
       (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks*
-                                        (list (list "far" "/ssh:nohost:/etc/hosts" 0 "")
-                                              (list "near" (namestring (merge-pathnames "near.txt" dir)) 0 "")))
+                                        (list (bookmark-of "far" "/ssh:nohost:/etc/hosts")
+                                              (bookmark-of "near" (namestring (merge-pathnames "near.txt" dir)))))
       (sb-int:encapsulate 'tuatara.defaults::file-place-kind 'held
                           (lambda (function path)
                             (unless (tuatara.defaults::remote-name-p path)

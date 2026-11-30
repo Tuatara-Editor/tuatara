@@ -287,18 +287,19 @@ an entry of *ARCHIVE-KINDS*) with ARGUMENTS shut in (TUATARA.IO:SANDBOX-RUN),
 starting in the directory START, shown COPY, the sealed copy of the archive
 it reads (CALL-WITH-ARCHIVE-COPY), at *ARCHIVE-SEEN-PATH*, DIRECTORIES read
 only, LINKS as it has them (TUATARA.IO:SANDBOX-RUN) and WRITABLE to write in,
-FILES as it has them, writing no file larger than FILE-LIMIT octets (NIL: no limit), its environment ARCHIVE-ENVIRONMENT's,
-for SECONDS at most; stopped when CANCEL's car turns true. 7-Zip and bsdtar
-are given PASSWORD, or nothing, when they ask for one, on their standard
-input. What it printed, as text, up to
-OUTPUT-LIMIT octets (NIL: let go; with OUTPUT-KEPT NIL, counted, never kept,
-and NIL returned); an ARCHIVE-PROGRAM-FAILED saying why when it does not end
-well (ARCHIVE-FAILURE-WORDS)."
+FILES as it has them, writing no file larger than FILE-LIMIT octets (NIL: no
+limit), its environment ARCHIVE-ENVIRONMENT's, for SECONDS at most; stopped
+when CANCEL's car turns true. 7-Zip and bsdtar are given PASSWORD, or nothing,
+when they ask for one, on their standard input. What it printed, as text, up
+to OUTPUT-LIMIT octets (NIL: let go; with OUTPUT-KEPT NIL, counted, never
+kept, and NIL returned); an ARCHIVE-PROGRAM-FAILED saying why when it does not
+end well (ARCHIVE-FAILURE-WORDS)."
   (multiple-value-bind (output outcome said)
       (tuatara.io:sandbox-run (program-path program) arguments
                               :seconds seconds :output-limit output-limit :output-kept output-kept
                               :file-limit file-limit :cancel cancel :directories directories
-                              :links links :writable writable :files (if copy (acons *archive-seen-path* copy files) files)
+                              :links links :writable writable
+                              :files (if copy (acons *archive-seen-path* copy files) files)
                               :environment (archive-environment) :directory start
                               :secret (and (not (eq program :tar)) (or password "")))
     (unless (eq outcome :done)
@@ -817,7 +818,7 @@ to the minute for those bsdtar reads, which also says the format it read. A
 character that would hide another or turn a line's direction is written as
 its code. Nothing is unpacked: tar, 7-Zip or bsdtar reads it in the
 background, shut in the sandbox."
-  (let* ((path (shown-file-argument "List archive: "))
+  (let* ((path (shown-file-argument "List archive: " :copy t))
          (stamp (tuatara.io:path-stamp path)))
     (cond ((null stamp) (message "~a is not there" (abbreviated-path path)))
           ((not (eq (tuatara.io:stamp-kind stamp) :regular)) (message "~a is not a regular file: nothing listed"

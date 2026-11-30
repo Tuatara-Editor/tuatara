@@ -167,6 +167,30 @@ templates those in DIRECTORY's capture-templates/ (none unless a test makes them
         (true (search "CLOCK: [2026-03-20 Fri 14:09]" working)))
       (true tuatara.defaults::*org-clock*))))
 
+(define-test (capture odd-template-names-and-escaped-dates)
+  ;; a template file named with [ or * is named by its file's name; %%t is a percent sign then t, no date
+  (let ((template (tuatara.defaults::read-capture-template "/tmp/idea[1.txt" (format nil "# key: i~%# --~%x~%"))))
+    (is string= "idea[1" (tuatara.defaults::capture-template-name template)))
+  (is string= "idea*" (tuatara.defaults::capture-template-name
+                       (tuatara.defaults::read-capture-template "/tmp/idea*.txt" (format nil "# key: i~%# --~%x~%"))))
+  (false (nth-value 2 (tuatara.defaults::org-capture-fill "50%%target")))
+  (true (nth-value 2 (tuatara.defaults::org-capture-fill "Due %t"))))
+
+(define-modal-test (capture meeting-clocked-after-a-checkbox-item)
+  ;; a clock that ran on a list item with a checkbox goes on there after the meeting, not on the headline above
+  (with-capture (dir agenda)
+    (let ((task (namestring (merge-pathnames "task.org" dir))))
+      (alexandria:write-string-into-file (format nil "* Working~%- [ ] Draft~%") task)
+      (run-keys (list "j M-x o r g - c l o c k - i n RET"
+                      (lambda () (setf tuatara.defaults::*org-now* (+ *journal-moment* 600)))
+                      "SPC a c M P l a n RET A n n a RET N o t e s"
+                      (lambda () (setf tuatara.defaults::*org-now* (+ *journal-moment* 1800)))
+                      "C-c C-c")
+                :file task :width 100 :height 16)
+      (let ((working (tuatara.buffer:buffer-string (tuatara.io:visit-file task))))
+        (true (cl-ppcre:scan "(?m)^ +CLOCK: \\[2026-03-20 Fri 14:09\\]$" working) "~a" working)
+        (false (cl-ppcre:scan "(?m)^CLOCK:" working) "~a" working)))))
+
 (define-modal-test (capture meeting-planned-on-a-date)
   (with-capture (dir agenda)
     ;; m plans a meeting: its date asked as C-c C-s asks it, no clock; M, a capital, a template of its own

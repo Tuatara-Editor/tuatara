@@ -52,6 +52,10 @@ selects C, and .PY selects Python.")
 \(REGEX MODE SCANNER): the expression as written, the mode it selects, and the
 expression compiled once.")
 
+(defvar *mode-precedence* (make-hash-table :test 'eq :synchronized t)
+  "MODE-PRECEDENCE's answer for each class asked about since a major mode was
+last defined or forgotten.")
+
 (defun find-mode (name)
   "The MODE-INFO of major mode NAME, or NIL."
   (gethash name *modes*))
@@ -103,14 +107,15 @@ longer listed; a buffer in it stays so. Its command is forgotten apart
 \(FORGET-COMMAND)."
   (drop-auto-mode-rules name)
   (remhash name *modes*)
-  (forget-modal-classes))
+  (forget-mode-tree))
 
-(defun forget-modal-classes ()
-  "Make every mode work out its modal class again when next asked, after a
-mode is defined again or forgotten: a mode's class follows the modes it is
-made from."
+(defun forget-mode-tree ()
+  "Make what follows from the tree of modes be worked out again when next
+asked, after a mode is defined again or forgotten: each mode's modal class,
+and the modes each is made from (MODE-PRECEDENCE)."
   (loop for info being the hash-values of *modes*
-        do (setf (mode-info-known-modal-class info) nil)))
+        do (setf (mode-info-known-modal-class info) nil))
+  (clrhash *mode-precedence*))
 
 (defun register-major-mode (name parent doc &key lighter modal-class comment block-comment extensions file-names
                                                  interpreters patterns largest-file)
@@ -125,7 +130,7 @@ replacing its auto-mode rules. Called by DEFINE-MAJOR-MODE."
           (mode-info-comment info) (if (stringp comment) (list comment comment) comment)
           (mode-info-block-comment info) block-comment
           (mode-info-largest info) largest-file)
-    (forget-modal-classes)
+    (forget-mode-tree)
     (unless (mode-info-keymap info)
       (setf (mode-info-keymap info) (tuatara.command:make-keymap :name (string-downcase (symbol-name name)))))
     (setf (tuatara.command:keymap-parent (mode-info-keymap info)) (and parent (mode-keymap parent)))
@@ -260,13 +265,19 @@ for example), or NIL.")
 (defun mode-precedence (mode)
   "The names of the registered modes MODE is made from, most specific first,
 MODE's own first: MODE a major mode, or the name of one (none for a name of
-no class)."
+no class). Worked out once for each class while the modes stay as they are
+\(*MODE-PRECEDENCE*), the list then shared: the caller does not change it."
   (let ((class (if (symbolp mode) (find-class mode nil) (class-of mode))))
     (when class
-      (unless (sb-mop:class-finalized-p class) (sb-mop:finalize-inheritance class))
-      (loop for c in (sb-mop:class-precedence-list class)
-            for name = (class-name c)
-            when (find-mode name) collect name))))
+      (multiple-value-bind (known found) (gethash class *mode-precedence*)
+        (if found
+            known
+            (progn
+              (unless (sb-mop:class-finalized-p class) (sb-mop:finalize-inheritance class))
+              (setf (gethash class *mode-precedence*)
+                    (loop for c in (sb-mop:class-precedence-list class)
+                          for name = (class-name c)
+                          when (find-mode name) collect name))))))))
 
 (defun names-mode-p (given name)
   "True when GIVEN, a name written in a setting, stands for the major mode
@@ -288,17 +299,13 @@ modes MODE is made from. The nearest mode decides: what is said of org-mode
 counts before what is said of text-mode, which Org is made from. SETTINGS is a
 list whose entries are (NAME . VALUE) or a bare NAME, which means T; a NAME is
 matched as NAMES-MODE-P has it, and the first entry for a mode counts. Linear
-in the modes MODE is made from times the entries."
-  (let ((class (and mode settings (if (symbolp mode) (find-class mode nil) (class-of mode)))))
-    (when class
-      (unless (sb-mop:class-finalized-p class) (sb-mop:finalize-inheritance class))
-      (dolist (class (sb-mop:class-precedence-list class))
-        (let ((name (class-name class)))
-          (when (find-mode name)
-            (dolist (entry settings)
-              (when (names-mode-p (if (consp entry) (car entry) entry) name)
-                (return-from mode-setting (values (if (consp entry) (cdr entry) t) t))))))))
-    (values nil nil)))
+in the modes MODE is made from times the entries (MODE-PRECEDENCE)."
+  (when settings
+    (dolist (name (and mode (mode-precedence mode)))
+      (dolist (entry settings)
+        (when (names-mode-p (if (consp entry) (car entry) entry) name)
+          (return-from mode-setting (values (if (consp entry) (cdr entry) t) t))))))
+  (values nil nil))
 
 (defun mode-value (mode settings global &optional defaults)
   "The value of a setting chosen by major mode that MODE (an instance, or a

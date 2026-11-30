@@ -40,4 +40,4 @@
 
 (run-steps #'steps (second (uiop:command-line-arguments)))
 
-(tuatara.terminal:main (list "--gui" (first (uiop:command-line-arguments))))
+(tuatara.program:main (list "--gui" (first (uiop:command-line-arguments))))

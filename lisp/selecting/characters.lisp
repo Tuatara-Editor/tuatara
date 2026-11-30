@@ -19,9 +19,16 @@ code with no character given it yet."
 least four hexadecimal digits."
   (format nil "U+~4,'0X" (if (characterp char) (char-code char) char)))
 
+(defvar *character-name-table* nil
+  "Every character that has a Unicode name, as a vector of (CODE . NAME) in
+order of code, once listed (LIST-CHARACTER-NAMES); NIL before. Kept for the
+session: finding the names is the slow part of listing them.")
+
 (defvar *character-names* nil
-  "Every character that has a Unicode name, as completion candidates in order
-of code, once listed (CHARACTER-NAMES); NIL before.")
+  "A weak pointer to the characters' names as completion candidates
+\(CHARACTER-NAMES), made from *CHARACTER-NAME-TABLE*, or NIL before they are
+first made: \\[insert-char] used again soon after finds them at once, and
+the next collection of garbage lets them go.")
 
 (defvar *character-names-thread* nil
   "The thread listing the characters' names, running or ended, or NIL.")
@@ -34,33 +41,58 @@ character before it on a dotted circle, as Unicode's charts show one."
       (string char)))
 
 (defun list-character-names ()
-  "Every character that has a Unicode name, as completion candidates in order
-of code: each matched by its name, shown as the character, its name and its
-code (U+00E9), its value the code. Control characters are left out."
-  (loop for code below char-code-limit
-        for char = (code-char code)
-        for spaced = (if char (unicode-name char) "")
-        when (plusp (length spaced))
-        collect (make-candidate spaced :value code
-                                :columns (list (list (character-shown char) nil 3)
-                                               spaced
-                                               (list (code-point-label code) :completion-annotation)))))
+  "Every character that has a Unicode name, as a vector of (CODE . NAME) in
+order of code. Control characters are left out."
+  (coerce (loop for code below char-code-limit
+                for char = (code-char code)
+                for spaced = (if char (unicode-name char) "")
+                when (plusp (length spaced))
+                  collect (cons code spaced))
+          'simple-vector))
+
+(defun character-candidates (table)
+  "TABLE, as LIST-CHARACTER-NAMES gives it, as completion candidates: each
+matched by its name, shown as the character, its name and its code (U+00E9),
+its value the code."
+  (map 'list (lambda (entry)
+               (destructuring-bind (code . spaced) entry
+                 (make-candidate spaced :value code
+                                        :columns (list (list (character-shown (code-char code)) nil 3)
+                                                       spaced
+                                                       (list (code-point-label code) :completion-annotation)))))
+       table))
+
+(defun kept-character-names ()
+  "The characters' names as completion candidates while they are still held
+\(*CHARACTER-NAMES*), else NIL."
+  (and *character-names* (sb-ext:weak-pointer-value *character-names*)))
 
 (defun character-names ()
-  "The characters' names as completion candidates (*CHARACTER-NAMES*), listed
-on a thread of their own the first time, the editor reading keys meanwhile:
-\\`C-g' gives up the command, the listing going on, for next time. A listing
-that failed is started again; NIL while there are still no names."
-  (or *character-names*
+  "The characters' names as completion candidates, those still held
+\(*CHARACTER-NAMES*), else made on a thread of their own, the editor reading
+keys meanwhile; the names are found the first time and kept
+\(*CHARACTER-NAME-TABLE*), the candidates held only until garbage is
+collected: \\`C-g' gives up the command, the listing going on, for next
+time. A listing that failed is started again; NIL while there are still no
+names."
+  (or (kept-character-names)
       (let ((thread *character-names-thread*))
-        (run-and-wait-interruptibly (if (and thread (sb-thread:thread-alive-p thread))
-                                        thread
-                                        (setf *character-names-thread*
-                                              (tuatara.runtime:make-guarded-thread
-                                               (lambda () (setf *character-names* (list-character-names)))
-                                               :name "tuatara character names")))
-                                    :message "Listing the characters' names...")
-        *character-names*)))
+        (or (run-and-wait-interruptibly (if (and thread (sb-thread:thread-alive-p thread))
+                                            thread
+                                            (setf *character-names-thread*
+                                                  (tuatara.runtime:make-guarded-thread
+                                                   (lambda ()
+                                                     (let ((names (character-candidates
+                                                                   (or *character-name-table*
+                                                                       (setf *character-name-table*
+                                                                             (list-character-names))))))
+                                                       ;; the thread, ended, holds them no longer once let go
+                                                       (setf *character-names* (sb-ext:make-weak-pointer names)
+                                                             *character-names-thread* nil)
+                                                       names))
+                                                   :name "tuatara character names")))
+                                        :message "Listing the characters' names...")
+            (kept-character-names)))))
 
 (defun character-code-from (input)
   "The character code INPUT gives: a Unicode name in any case, its words apart by spaces or _; hex digits (e9,

@@ -135,6 +135,34 @@ and fourth values."
       (true (tuatara.runtime:wait-until (lambda () (not (pid-alive-p pid))) 5))
       (is eql 0 (search "hup" (or (ignore-errors (file-text said)) "")) "told of the hangup first"))))
 
+(define-test (emulator writer-never-writes-past-the-close)
+  ;; a writer held up past the stop never writes into a file that has taken its pseudo-terminal's number since
+  (with-test-directory (dir)
+    (let* ((e (tuatara.terminal-emulator::start-emulator "sh" '() :columns 40 :rows 6))
+           (number (tuatara.terminal-emulator::emulator-fd e))
+           (gate (sb-thread:make-semaphore))
+           (path (namestring (merge-pathnames "other" dir)))
+           (other (sb-posix:open path (logior sb-posix:o-creat sb-posix:o-wronly) #o600)))
+      (sb-int:encapsulate 'tuatara.io:write-octets 'held
+                          (lambda (function fd octets &rest arguments)
+                            (when (equalp octets #(120 121 122))
+                              (sb-thread:wait-on-semaphore gate :timeout 10))
+                            (apply function fd octets arguments)))
+      (unwind-protect
+           (progn
+             (tuatara.terminal-emulator::emulator-input e "xyz")
+             (sleep 0.2)
+             (tuatara.terminal-emulator::stop-emulator e)
+             ;; the number the pseudo-terminal had, taken by another file
+             (sb-posix:dup2 other number)
+             (sb-thread:signal-semaphore gate)
+             (sleep 0.5)
+             (is = 0 (with-open-file (in path :element-type '(unsigned-byte 8)) (file-length in))))
+        (sb-int:unencapsulate 'tuatara.io:write-octets 'held)
+        (sb-thread:signal-semaphore gate)
+        (sb-posix:close other)
+        (ignore-errors (sb-posix:close number))))))
+
 (define-test (emulator ends-cleanly)
   (let ((e (tuatara.terminal-emulator::start-emulator "sh" '() :columns 40 :rows 6)))
     (true (tuatara.terminal-emulator::emulator-alive-p e))

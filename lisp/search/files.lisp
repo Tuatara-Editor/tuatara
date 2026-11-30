@@ -58,8 +58,7 @@ sees (CORPUS-LINES)."
 
 (defun corpus-file-at (corpus position)
   "The index in CORPUS of the file holding byte POSITION of its text."
-  (let ((starts (file-corpus-starts corpus)))
-    (max 0 (1- (tuatara.runtime:bisect (middle 0 (length starts)) (<= (aref starts middle) position))))))
+  (tuatara.runtime:last-index-at-or-before (file-corpus-starts corpus) position))
 
 (defvar *search-input-matchers* (cons nil nil)
   "The input last searched for and its matchers, as ((INPUT REGEX) . MATCHERS),
@@ -115,44 +114,114 @@ file tells it."
   "The least octets of text each thread searches at once for the lines of a
 search (CORPUS-LINES); a text smaller than two of them is searched on one.")
 
+(defun corpus-file-end (corpus index)
+  "Where the INDEX-th file of CORPUS ends in its text, the newline put after it
+\(FILE-CORPUS-JOINED) included."
+  (let ((starts (file-corpus-starts corpus)))
+    (if (< (1+ index) (length starts))
+        (aref starts (1+ index))
+        (tuatara.text:rope-octet-length (file-corpus-rope corpus)))))
+
+(defun corpus-scan-stretch (corpus from to matchers give &key carry (marked from) crlf note-end halt)
+  "Call GIVE with each line of CORPUS (INDEX LINE OFFSET TEXT, as CORPUS-LINES
+lists it) from FROM below TO that the first of MATCHERS finds and the others
+find on too, CRLF true when its lines end with a carriage return and a
+newline; the lines before MARKED were given already, and a match before ran
+on to CARRY when it is given. GIVE returns true to stop. NOTE-END, when
+given, is called with where each match of the first ends; HALT, when given,
+is asked now and then whether to give up. Each file is searched as a text of
+its own unless the first cannot tell (MATCHER-LINE-ALONE-P). Returns where
+the next line to give may start."
+  (let ((first (first matchers))
+        (others (rest matchers))
+        (rope (file-corpus-rope corpus))
+        (starts (file-corpus-starts corpus))
+        ;; the octets after a file's text that are no part of it
+        (added (if (file-corpus-joined corpus) 1 0))
+        (done nil) (s 0) (file -1) (file-limit 0))
+    (declare (type fixnum s file file-limit))
+    (labels ((take (line-start text-end after)
+               ;; one line for each line matched, when the other words are on it too, an
+               ;; empty match as well, each seeing its file's text and no more
+               (when (and (not done)
+                          (let* ((bound (max text-end (- file-limit added))) (to (min after bound)))
+                            (every (lambda (matcher)
+                                     (stretch-matches (lambda (&rest match) (declare (ignore match)) t)
+                                                      rope matcher line-start to (= to bound) nil nil
+                                                      bound (aref starts file)))
+                                   others)))
+                 (let ((line (1+ (- (tuatara.text:byte->line rope line-start)
+                                    (tuatara.text:byte->line rope (aref starts file))))))
+                   (setf done (funcall give (list file line (max 0 (- s line-start))
+                                                  (tuatara.text:rope-string rope :start line-start
+                                                                                 :end text-end)))))))
+             (unit-of (at from) (line-holding rope at from crlf))
+             (found (start e)
+               (setf s start)
+               (when (>= start file-limit)
+                 (setf file (corpus-file-at corpus start) file-limit (corpus-file-end corpus file)))
+               ;; after a file's last line end, or in an empty file, there is no line
+               (unless (and (= start e) (= start (- file-limit added))
+                            (tuatara.text:rope-line-start-p rope start))
+                 (when note-end (funcall note-end e))
+                 (setf marked (map-match-units #'take #'unit-of start e marked to)))
+               done)
+             (scan-from (at to bound floor)
+               ;; the matches from AT below TO, empty ones too, the pattern seeing the text
+               ;; from FLOOR to BOUND
+               (stretch-matches (lambda (start e m g) (declare (ignore m g)) (found start e))
+                                rope first at to (= to bound) nil halt bound floor)))
+      (when carry
+        (setf file (corpus-file-at corpus from) file-limit (corpus-file-end corpus file))
+        (found from carry)
+        (setf from carry))
+      (cond ((>= from to))
+            ;; no match can tell where a file begins or ends: the files searched as one text
+            ((matcher-line-alone-p first)
+             (scan-from from to (corpus-file-end corpus (corpus-file-at corpus (1- to))) 0))
+            ;; each file searched as a text of its own, the newline put after it never seen
+            (t (loop with index = (corpus-file-at corpus from)
+                     while (and (< from to) (not done) (not (and halt (funcall halt))))
+                     do (let* ((end (corpus-file-end corpus index)) (text-end (- end added)))
+                          (scan-from from (min to text-end) text-end (aref starts index))
+                          (setf from end index (1+ index))))))
+      marked)))
+
 (defun corpus-lines
     (corpus input &key (regex t) stop (most *search-files-lines-limit*) (start 0) end (parallel t) carry)
   "The lines of CORPUS matching INPUT: with REGEX, its words (separated by
-spaces) each a regular expression, all found on the line, in any order; else
-the whole of it as literal text. A line is matched by the longest word when any
-part of a match of it lies on the line, from the line holding the match's first
-octet through the line holding its last; each such line is given once, when the
-other words are found on it too. Each file is searched as a text of its own:
-no match runs from one file into the next or takes the newline put after a
-file (FILE-CORPUS-JOINED), \\A and \\z match where the file begins and ends,
-and a lookbehind sees nothing of the file before. The files are searched as one
-text all the same for a pattern that cannot tell (MATCHER-LINE-ALONE-P). A list
-of (INDEX LINE OFFSET TEXT) in file order, at most MOST
-\(*SEARCH-FILES-LINES-LIMIT*), between the octets START and END of its text
-\(all of it by default). INDEX is the file's index and LINE the line's number
-in it (from 1). OFFSET is the offset in the line where the longest word's first
-match on it begins (0 for a match coming from the line before). TEXT is the
-line. A file whose lines end with a carriage return and a newline is searched
-as such (CORPUS-CRLF): $ matches before the carriage return, and the line given
-leaves it off. The text is cut at line starts into chunks, at most four for
-each core. Each is searched on its own and their lines joined in order. A chunk
-into which a match of the one before runs is searched again from where that
-match ends. So a search of words found on many lines takes no longer than one
-of a rare word and finds what one scan finds. With PARALLEL false, the search
-runs on this thread alone. The text past END is seen by a match running on into
-it, and a third value is where the last such match ends; CARRY, when given, is
-where one of the text before START ended, the lines from START through it
-matched and the search going on from there. NIL at once when STOP, asked every
-few milliseconds on each thread, answers true, and a second value true then."
+spaces) each a regular expression, all found on the line, in any order; else the
+whole of it as literal text. A line is matched by the longest word when any part
+of a match of it lies on the line, from the line holding the match's first octet
+through the line holding its last, or an empty match is in it, as a search
+filter matches it; each such line is given once, its text without its line end,
+when the other words are found on it too. Each file is searched as a text of its
+own: no match runs from one file into the next or takes the newline put after a
+file (FILE-CORPUS-JOINED), \\A and \\z match where the file begins and ends, and
+a lookbehind sees nothing of the file before. The files are searched as one text
+all the same for a pattern that cannot tell (MATCHER-LINE-ALONE-P). A list of
+\(INDEX LINE OFFSET TEXT) in file order, at most MOST
+\(*SEARCH-FILES-LINES-LIMIT*), between the octets START and END of its text (all
+of it by default). INDEX is the file's index and LINE the line's number in it
+\(from 1). OFFSET is the offset in the line where the longest word's first match
+on it begins (0 for a match coming from the line before). TEXT is the line. A
+file whose lines end with a carriage return and a newline is searched as such
+\(CORPUS-CRLF): $ matches before the carriage return, and the line given leaves
+it off. The text is cut at line starts into chunks, at most four for each core.
+Each is searched on its own and their lines joined in order. A chunk into which
+a match of the one before runs is searched again from where that match ends. So
+a search of words found on many lines takes no longer than one of a rare word
+and finds what one scan finds. With PARALLEL false, the search runs on this
+thread alone. The text past END is seen by a match running on into it, and a
+third value is where the last such match ends; CARRY, when given, is where one
+of the text before START ended, the lines from START through it matched and the
+search going on from there. NIL at once when STOP, asked every few milliseconds
+on each thread, answers true, and a second value true then."
   (let* ((rope (file-corpus-rope corpus))
          (crlf (corpus-crlf corpus))
          (starts (file-corpus-starts corpus))
-         ;; the octets after a file's text that are no part of it
-         (added (if (file-corpus-joined corpus) 1 0))
          (size (min (or end (tuatara.text:rope-octet-length rope)) (tuatara.text:rope-octet-length rope))))
-    (labels ((file-end (index)
-               (if (< (1+ index) (length starts)) (aref starts (1+ index)) (tuatara.text:rope-octet-length rope)))
-             (scan (from to carry)
+    (labels ((scan (from to carry)
                ;; the lines from FROM below TO, in order, at most MOST, a match before having run on
                ;; to CARRY; T as a second value when stopped; where its last match ends when past TO
                (let* ((lines '()) (count 0) (stopped nil) (marked from) (reach (or carry 0))
@@ -168,62 +237,14 @@ few milliseconds on each thread, answers true, and a second value true then."
                                  (matchers (search-input-matchers input regex)))
                             (when matchers
                               (setf marked
-                                    (scan-stretch from stretch-end (and carry (> carry from) carry) marked
-                                                  (first matchers) (rest matchers) (= ending 1)
-                                                  (lambda (line) (push line lines) (incf count) (>= count most))
-                                                  (lambda (e) (setf reach (max reach e)))
-                                                  halt)))
+                                    (corpus-scan-stretch corpus from stretch-end matchers
+                                                         (lambda (line) (push line lines) (incf count) (>= count most))
+                                                         :carry (and carry (> carry from) carry) :marked marked
+                                                         :crlf (= ending 1)
+                                                         :note-end (lambda (e) (setf reach (max reach e)))
+                                                         :halt halt)))
                             (setf from stretch-end index next carry nil)))
-                 (values (nreverse lines) stopped (and (> reach to) reach))))
-             (scan-stretch (from to carry marked first others crlf give note-end halt)
-               ;; GIVE each line from FROM below TO that FIRST finds and OTHERS find on too, those
-               ;; before MARKED given already, a match before having run on to CARRY: where the
-               ;; next line to give may start
-               (let ((done nil) (s 0) (file -1) (file-limit 0))
-                 (declare (type fixnum s file file-limit))
-                 (labels ((take (line-start text-end after)
-                            (declare (ignore after))
-                            ;; one line for each line matched, when the other words are on it too, each
-                            ;; seeing its file's text and no more
-                            (when (and (not done)
-                                       (every (lambda (matcher)
-                                                (map-matcher-matches (lambda (&rest match) (declare (ignore match)) t)
-                                                                     rope matcher line-start text-end
-                                                                     :bound (max text-end (- file-limit added))
-                                                                     :floor (aref starts file)))
-                                              others))
-                              (let ((line (1+ (- (tuatara.text:byte->line rope line-start)
-                                                 (tuatara.text:byte->line rope (aref starts file))))))
-                                (setf done (funcall give (list file line (max 0 (- s line-start))
-                                                               (tuatara.text:rope-string rope :start line-start
-                                                                                              :end text-end)))))))
-                          (unit-of (at from) (line-holding rope at from crlf))
-                          (found (start e)
-                            (setf s start)
-                            (when (>= start file-limit)
-                              (setf file (corpus-file-at corpus start) file-limit (file-end file)))
-                            (funcall note-end e)
-                            (setf marked (map-match-units #'take #'unit-of start e marked to))
-                            done)
-                          (scan-from (at to bound floor)
-                            ;; the matches from AT below TO, the pattern seeing the text from FLOOR to BOUND
-                            (map-matcher-matches (lambda (start e m g) (declare (ignore m g)) (found start e))
-                                                 rope first at to :bound bound :floor floor :texts nil :halt halt)))
-                   (when carry
-                     (setf file (corpus-file-at corpus from) file-limit (file-end file))
-                     (found from carry)
-                     (setf from carry))
-                   (cond ((>= from to))
-                         ;; no match can tell where a file begins or ends: the files searched as one text
-                         ((matcher-line-alone-p first)
-                          (scan-from from to (file-end (corpus-file-at corpus (1- to))) 0))
-                         ;; each file searched as a text of its own, the newline put after it never seen
-                         (t (loop with index = (corpus-file-at corpus from)
-                                  while (and (< from to) (not done) (not (and halt (funcall halt))))
-                                  do (let* ((end (file-end index)) (text-end (- end added)))
-                                       (scan-from from (min to text-end) text-end (aref starts index))
-                                       (setf from end index (1+ index))))))
-                   marked))))
+                 (values (nreverse lines) stopped (and (> reach to) reach)))))
       (when (and stop (funcall stop))
         (return-from corpus-lines (values nil t)))
       (let* ((length (- size start))
@@ -261,12 +282,31 @@ as a match may reach (TUATARA.SYNTAX:*REGEX-LONGEST-MATCH*) when that is more.
 That way a match running on past a piece's end is seen as one scan of the whole
 file sees it.")
 
+(defparameter *search-disk-before* 4096
+  "How many octets before each piece of a file searched from disk are read
+with it (LINES-ON-DISK), for a lookbehind to see them; \\A matches only where
+the file begins.")
+
 (defparameter *search-disk-longest-line* (* 64 1024 1024)
   "The longest line of a file searched from disk that is searched whole, and
 how much further than the octets read ahead a match is followed
 \(LINES-ON-DISK). What is read at a time grows by up to this to hold such a
 line or such a match. A longer line is searched in pieces of this size, and a
 match across their edge is missed.")
+
+(defun open-text-to-search (path)
+  "The file at PATH opened for reading to be searched, as a file descriptor
+\(FD), when it is a regular file of text (READ-TEXT-FILE), never through a
+link; NIL when it is no text or cannot be opened, which is said."
+  (and (multiple-value-bind (octets why) (read-text-file path :most 0)
+         (or octets (eq why :too-large)))
+       (ignoring-errors-reported ("opening ~a to search" path)
+         (tuatara.io:open-for-reading path t :accept '(:regular) :follow nil))))
+
+(defun lines-moved (lines by)
+  "LINES, each (INDEX LINE OFFSET TEXT) as CORPUS-LINES gives them, with each
+LINE number moved on by BY."
+  (mapcar (lambda (line) (list* (first line) (+ by (second line)) (cddr line))) lines))
 
 (defun lines-on-disk
     (path relative root input &key (regex t) cancel (most *search-files-lines-limit*) (inside "") (parallel t))
@@ -279,16 +319,15 @@ before the next, so that a gigantic file is never held in memory whole. The
 octets after a piece are read with it, a match running on into them seen whole
 and the next piece searched on from where it ends, so that the lines are those
 one scan of the whole file finds (what is read grows for a longer line or
-match, up to *SEARCH-DISK-LONGEST-LINE* more). Nothing for a file that is no
+match, up to *SEARCH-DISK-LONGEST-LINE* more). The octets before a piece
+are read with it too (*SEARCH-DISK-BEFORE*), so that a lookbehind sees them
+and \\A matches only where the file begins. Nothing for a file that is no
 text (READ-TEXT-FILE). At most MOST; CANCEL, a cons, stops it when its car
 turns true. A second value is true when the file, within INSIDE, was not
 searched, being no text or not readable."
   (let ((found '()) (count 0) (unread nil))
     (when (uiop:string-prefix-p inside relative)
-      (let ((fd (and (multiple-value-bind (octets why) (read-text-file path :most 0)
-                       (or octets (eq why :too-large)))
-                     (ignoring-errors-reported ("opening ~a to search" path)
-                       (tuatara.io:open-for-reading path t :accept '(:regular) :follow nil)))))
+      (let ((fd (open-text-to-search path)))
         (if (null fd)
             (setf unread t)
           (unwind-protect
@@ -296,50 +335,50 @@ searched, being no text or not readable."
                                            (tuatara.io:fd-stamp fd path))))
                               (if stamp (tuatara.io:stamp-size stamp) *search-disk-piece*)))
                       (ahead (max *search-disk-piece* tuatara.syntax:*regex-longest-match*))
-                      (limit (+ *search-disk-longest-line* ahead))
+                      (limit (+ *search-disk-before* *search-disk-longest-line* ahead))
                       ;; no larger than the file, so that a small one costs little
-                      (buffer (make-array (max 1 (min (+ *search-disk-piece* ahead) size))
+                      (buffer (make-array (max 1 (min (+ *search-disk-before* *search-disk-piece* ahead) size))
                                           :element-type '(unsigned-byte 8)))
                       (offset 0) (lines-before 0) (carry nil))
                  (loop
                    (when (or (car cancel) (>= count most)) (return))
-                   (let ((got (or (ignoring-errors-reported ("reading ~a to search" path)
-                                    (tuatara.io:read-fd-at fd buffer offset :path path))
-                                  0)))
-                     (when (zerop got) (return))
-                     (let* ((whole (or (< got (length buffer)) (>= (+ offset got) size)))
-                            ;; the piece: up to its last line end before what is read ahead
+                   (let* ((back (min offset *search-disk-before*))
+                          (got (or (ignoring-errors-reported ("reading ~a to search" path)
+                                     (tuatara.io:read-fd-at fd buffer (- offset back) :path path))
+                                   0)))
+                     (when (<= got back) (return))
+                     (let* ((whole (or (< got (length buffer)) (>= (+ offset (- got back)) size)))
+                            ;; the piece: from OFFSET, BACK into what was read, up to its last line end
+                            ;; before what is read ahead
                             (newline (and (not whole)
                                           (or (tuatara.text:octets-line-end-position-backward
-                                               buffer 0 (max 0 (min got (- (length buffer) ahead))) got)
-                                              (tuatara.text:octets-line-end-position-backward buffer 0 got nil))))
+                                               buffer back (max back (min got (- (length buffer) ahead))) got)
+                                              (tuatara.text:octets-line-end-position-backward buffer back got nil))))
                             (growing (< (length buffer) limit)))
                        (if (and (not whole) (null newline) growing)
                            (setf buffer (grown-octets buffer limit))
-                           (let ((end (if newline (1+ newline) got))
-                                 (corpus (make-file-corpus (tuatara.text:octets->rope
-                                                            (coerce (subseq buffer 0 got) 'tuatara.text:octets))
-                                                           (vector relative) (vector 0) root)))
+                           (let* ((end (if newline (1+ newline) got))
+                                  (rope (tuatara.text:octets->rope (coerce (subseq buffer 0 got) 'tuatara.text:octets)))
+                                  ;; the lines of what is read before the piece, seen by a lookbehind only
+                                  (seen-before (tuatara.text:byte->line rope back))
+                                  (corpus (make-file-corpus rope (vector relative) (vector 0) root)))
                              (multiple-value-bind (lines stopped reach)
                                  (corpus-lines corpus input :regex regex :most (- most count)
                                                             :stop (lambda () (car cancel))
-                                                            :parallel parallel :end end :carry carry)
+                                                            :parallel parallel :start back :end end
+                                                            :carry (and carry (+ back carry)))
                                (declare (ignore stopped))
                                (if (and reach (>= reach got) (not whole) growing)
                                    ;; a match running to the end of what was read: read more and search again
                                    (setf buffer (grown-octets buffer limit))
                                    (progn
-                                     (dolist (candidate (line-candidates corpus
-                                                                         (mapcar (lambda (line)
-                                                                                   (list* (first line)
-                                                                                          (+ lines-before (second line))
-                                                                                          (cddr line)))
-                                                                                 lines)
-                                                                         inside))
+                                     (dolist (candidate (line-candidates
+                                                         corpus (lines-moved lines (- lines-before seen-before))
+                                                         inside))
                                        (push candidate found)
                                        (incf count))
-                                     (incf lines-before (tuatara.text:octets-line-ends buffer 0 end got))
-                                     (incf offset end)
+                                     (incf lines-before (tuatara.text:octets-line-ends buffer back end got))
+                                     (incf offset (- end back))
                                      (setf carry (and reach (> reach end) (- reach end))))))))))))
             (ignoring-errors-reported ("closing ~a" path) (sb-posix:close fd))))))
     (values (nreverse found) unread)))
@@ -592,24 +631,81 @@ many files, UNREAD, were not searched; NIL when none of these."
                                  (and (plusp unread) (format nil "~:d file~:p not searched" unread))))))
     (and notes (format nil "~{~a~^; ~}" notes))))
 
+(define-record (file-pieces (:constructor make-file-pieces (corpora large read-all)) (:copier nil))
+  "The text of files read for a search of files as it comes in, between the
+editor's thread, which takes it in (FILE-PIECES-ADD), and the thread
+searching it, which waits for each piece (FILE-PIECES-WAIT): every slot is
+read and written under LOCK alone. CORPORA are the pieces read so far, each a
+FILE-CORPUS; LARGE the text files too large to keep, each (RELATIVE PATH),
+searched from disk; READ-ALL true once nothing more will come."
+  (lock (sb-thread:make-mutex :name "search pieces") :documentation "The lock of FILE-PIECES.")
+  (more (sb-thread:make-waitqueue :name "search pieces read")
+        :documentation "Woken when pieces come to FILE-PIECES or all is read.")
+  (corpora '() :documentation "The pieces of FILE-PIECES read so far, each a FILE-CORPUS, in order.")
+  (large '() :documentation "The files of FILE-PIECES too large to keep, each (RELATIVE PATH), in order.")
+  (read-all nil :documentation "True once nothing more comes to FILE-PIECES."))
+
+(setf (documentation 'make-file-pieces 'function) "Return the text of files read for a search (see FILE-PIECES).")
+
+(defun file-pieces-add (pieces new done)
+  "Take NEW into PIECES, what a reading of files gave since (GATHER-FILE-TEXTS):
+each a FILE-CORPUS, (:LARGE RELATIVE PATH) for a file too large to keep, or
+(:UNREAD ...) for one not read; with DONE, nothing more will come. The thread
+waiting is woken. Returns how many files were not read."
+  (let ((unread 0))
+    (sb-thread:with-mutex ((file-pieces-lock pieces))
+      (let ((corpora '()) (large '()))
+        (dolist (thing new)
+          (case (and (consp thing) (first thing))
+            (:large (push (rest thing) large))
+            (:unread (incf unread))
+            (t (push thing corpora))))
+        (setf (file-pieces-corpora pieces) (append (file-pieces-corpora pieces) (nreverse corpora))
+              (file-pieces-large pieces) (append (file-pieces-large pieces) (nreverse large))))
+      (when done (setf (file-pieces-read-all pieces) t))
+      (when (or new done) (sb-thread:condition-broadcast (file-pieces-more pieces))))
+    unread))
+
+(defun file-pieces-wait (pieces index cancel)
+  "The INDEX-th piece of PIECES, a FILE-CORPUS, waited for while more may come;
+NIL when there are no more, or once CANCEL's car turns true, which is looked
+at every tenth of a second."
+  (let ((lock (file-pieces-lock pieces)))
+    (sb-thread:with-mutex (lock)
+      (loop until (or (< index (length (file-pieces-corpora pieces))) (file-pieces-read-all pieces) (car cancel))
+            do (tuatara.runtime:wait-on (file-pieces-more pieces) lock 0.1))
+      (and (< index (length (file-pieces-corpora pieces))) (not (car cancel))
+           (nth index (file-pieces-corpora pieces))))))
+
+(defun file-pieces-large-files (pieces)
+  "The files of PIECES too large to keep, each (RELATIVE PATH), as they are now."
+  (sb-thread:with-mutex ((file-pieces-lock pieces))
+    (copy-list (file-pieces-large pieces))))
+
+(defun file-pieces-files-read (pieces)
+  "How many files the pieces of PIECES hold while more may come to it; NIL once
+all is read."
+  (sb-thread:with-mutex ((file-pieces-lock pieces))
+    (and (not (file-pieces-read-all pieces))
+         (loop for corpus in (file-pieces-corpora pieces) sum (length (file-corpus-paths corpus))))))
+
 (defun search-files-as-read (root prompt &key preview)
   "Ask with PROMPT for words to find in the files under ROOT, read in the
 background meanwhile (GATHER-FILE-TEXTS), or kept read already
 \(*INDEXED-DIRECTORIES*): the lines that have them listed as they are typed,
 and as more files are read; visit the chosen line's file there. Each input is
 searched on a thread of its own, the lines coming in as they are found. A new
-key stops it and starts the next, so that typing never waits, in the middle
-of a pattern slow on a text too; a pattern that takes more than
+key stops it and starts the next, so that typing never waits, in the middle of
+a pattern slow on a text too; a pattern that takes more than
 *SEARCH-FILES-SLOW-SECONDS* on one stretch of text is given up, the question
-saying slow pattern. What is typed is
-a regular expression's words, \\<pattern>\\[search-toggle-regex] switching to
-literal text and back, and PROMPT is shown after the kind (Regex search files
-in ~/x/: , Literal search files in ~/x/: , PATTERN-KIND-WORDS). In a directory
-under one kept read, only its files' text is searched. Files past the limits
-are searched from disk once the rest is (LINES-ON-DISK-MANY). Choosing, or
-leaving the question, stops the reading and the search. With PREVIEW, the
-file of the line selected is shown meanwhile, at that line, opened safely
-\(CALL-WITH-WINDOW-PREVIEW)."
+saying slow pattern. What is typed is a regular expression's words,
+\\<pattern>\\[search-toggle-regex] switching to literal text and back, and
+PROMPT is shown after the kind (Regex search files in ~/x/: , Literal search
+files in ~/x/: , PATTERN-KIND-WORDS). In a directory under one kept read, only
+its files' text is searched. Files past the limits are searched from disk once
+the rest is (LINES-ON-DISK-MANY). Choosing, or leaving the question, stops the
+reading and the search. With PREVIEW, the file of the line selected is shown
+meanwhile, at that line, opened safely (CALL-WITH-WINDOW-PREVIEW)."
   (declare (notinline directory-index-corpora directory-index-large directory-index-root directory-index-unread))
   (multiple-value-bind (index inside) (index-for root)
     (let* ((reading (and (null index) (gather-file-texts root)))
@@ -621,19 +717,14 @@ file of the line selected is shown meanwhile, at that line, opened safely
                                  (directory-index-unread index))
                        0))
            (unread-on-disk 0)
-           ;; the pieces of text read so far, kept read (*INDEXED-DIRECTORIES*): all there at once;
-           ;; the searching thread takes them under the lock as they come
-           (lock (sb-thread:make-mutex :name "search pieces"))
-           ;; woken when pieces come or all is read
-           (more-read (sb-thread:make-waitqueue :name "search pieces read"))
-           (corpora (if index (coerce (directory-index-corpora index) 'list) '()))
-           ;; the text files too large to keep or past the most files, each (RELATIVE PATH), searched from
-           ;; disk; those of a reading come in at the end, after LARGE-END, its last cons
-           (large (if index (directory-index-large index) '()))
-           (large-end (last large))
+           ;; the pieces of text read so far, the only state the searching thread shares; kept read
+           ;; (*INDEXED-DIRECTORIES*), all there at once
+           (pieces (make-file-pieces (if index (coerce (directory-index-corpora index) 'list) '())
+                                     (if index (copy-list (directory-index-large index)) '())
+                                     (null reading)))
            (root-name (if index (directory-index-root index) (directory-name root)))
-           (read-all (null reading))
            (editor *editor*)
+           ;; the rest is the editor thread's alone
            ;; the search of the input typed last, and the lines it found
            (searching nil) (searched-input nil) (found '())
            ;; true once the search of the input typed last has ended; the most lines it gives
@@ -651,19 +742,11 @@ file of the line selected is shown meanwhile, at that line, opened safely
            (fresh nil)
            ;; the input and kind last looked at, and why it cannot be searched for: worked out once
            (checked (list nil)))
-      (labels ((files-read () (loop for corpus in corpora sum (length (file-corpus-paths corpus))))
-               (problem (input)
+      (labels ((problem (input)
                  (let ((key (cons input regex)))
                    (if (equal (car checked) key)
                        (cdr checked)
                        (cdr (setf checked (cons key (search-input-problem input regex)))))))
-               (piece (i cancel)
-                 ;; the I-th piece, waited for while more may come; NIL when there are no more or
-                 ;; CANCEL's car turned true
-                 (sb-thread:with-mutex (lock)
-                   (loop until (or (< i (length corpora)) read-all (car cancel))
-                         do (sb-thread:condition-wait more-read lock :timeout 0.1))
-                   (and (< i (length corpora)) (not (car cancel)) (nth i corpora))))
                (start-search (input)
                  (when searching (stop-gathering searching))
                  (setf searched-input (list input regex) fresh t searched-all nil slow nil unread-on-disk 0
@@ -680,7 +763,7 @@ file of the line selected is shown meanwhile, at that line, opened safely
                                (lambda ()
                                  (let ((count 0))
                                    (loop for i from 0
-                                         for corpus = (piece i cancel)
+                                         for corpus = (file-pieces-wait pieces i cancel)
                                          while (and corpus (< count most))
                                          do (multiple-value-bind (from to) (corpus-range corpus inside)
                                               (when from
@@ -694,7 +777,7 @@ file of the line selected is shown meanwhile, at that line, opened safely
                                    ;; then the files too large to keep, from disk, once all is read
                                    (when (< count most)
                                      (multiple-value-bind (candidates skipped)
-                                         (lines-on-disk-many (sb-thread:with-mutex (lock) (copy-list large))
+                                         (lines-on-disk-many (file-pieces-large-files pieces)
                                                              root-name input :regex regex :cancel cancel
                                                              :most (- most count) :inside inside)
                                        (dolist (candidate candidates)
@@ -709,16 +792,8 @@ file of the line selected is shown meanwhile, at that line, opened safely
                  (let ((changed (shiftf toggled nil)) (working nil))
                    (when reading
                      (multiple-value-bind (new done) (take-gathered reading)
-                       (sb-thread:with-mutex (lock)
-                         (dolist (thing new)
-                           (case (and (consp thing) (first thing))
-                             (:large (let ((end (list (rest thing))))
-                                       (if large-end (setf (cdr large-end) end) (setf large end))
-                                       (setf large-end end)))
-                             (:unread (incf unread) (setf changed t))
-                             (t (setf corpora (append corpora (list thing))))))
-                         (when done (setf read-all t))
-                         (when (or new done) (sb-thread:condition-broadcast more-read)))
+                       (let ((more-unread (file-pieces-add pieces new done)))
+                         (when (plusp more-unread) (incf unread more-unread) (setf changed t)))
                        (unless done (setf working t))))
                    (when searching
                      (multiple-value-bind (new done) (take-gathered searching)
@@ -736,7 +811,7 @@ file of the line selected is shown meanwhile, at that line, opened safely
                              ((gathering-slow-p searching) (unless slow (setf slow t changed t)))
                              (t (setf searched-all t)))))
                    ;; while files are read: how many so far
-                   (values changed working (and (not read-all) (files-read)))))
+                   (values changed working (file-pieces-files-read pieces))))
                (lines (input)
                  (cond ((or (< (length (string-trim " " input)) *search-files-min-input*)
                            (problem input))
@@ -811,8 +886,9 @@ with no file; with a prefix argument, in a directory asked for. As you type,
 every line with all the words typed (each a regular expression, in any order,
 ignoring case unless it has a capital) is listed as path:line: text, once
 *SEARCH-FILES-MIN-INPUT* characters are typed. The files are read in the
-background as you type and searched as they are read. \\<pattern>\\[search-toggle-regex] switches to literal text,
-what is typed found as it stands, spaces and all, and back.
+background as you type and searched as they are read.
+\\<pattern>\\[search-toggle-regex] switches to literal text, what is typed
+found as it stands, spaces and all, and back.
 \\<minibuffer>\\[minibuffer-finish] visits the file at that line (the first,
 once all are read, unless you moved to one), and then \\[next-place] and
 \\[previous-place] go to the lines listed after it and before it; with

@@ -34,4 +34,5 @@ modification counters, versions and undo.")
            #:unique-buffer-name
            #:buffer-line-ending #:buffer-crlf-p #:buffer-newline #:whole-line-ends #:unjoined-line-ends #:lf-newlines
            #:crlf-newlines #:cr-newlines #:text-for-buffer #:detect-line-ending
-           #:*find-file-functions* #:*kill-buffer-functions* #:*before-edit-functions* #:run-before-edit))
+           #:*find-file-functions* #:*kill-buffer-functions* #:*before-edit-functions* #:run-before-edit
+           #:*whole-text-swapped*))

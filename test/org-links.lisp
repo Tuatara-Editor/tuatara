@@ -169,8 +169,7 @@
                          :text (format nil "~%")
                          :width 120
                          :height 16)))
-        (true (tuatara.frontend.fake:fake-frame-showing f "Regex match file names [incomplete]"))
-        (true (tuatara.frontend.fake:fake-frame-showing f "Regex match file names [incomplete; finish it, or C-g gives up]: ("))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Regex match file names [incomplete]: ("))
         (false (tuatara.frontend.fake:fake-frame-showing f "No link inserted")))
       (is string= (format nil "[[formatted-match:(a)][(a)]]~%")
           (session-text (nth-value 1 (run-keys "M-x m a t c h - f o r m a t t e d - f i l e s - l i n k RET ( RET a ) RET RET"
@@ -275,11 +274,11 @@
     (labels ((wait-for-labels ()
                (if (and (not (search "See Org" (tuatara.frontend.fake:fake-screen-line f 0)))
                         (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))
-                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-action f #'wait-for-labels))
+                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f #'wait-for-labels))
                    (progn (tuatara.frontend.fake:fake-queue-keys f "i x")
-                          (tuatara.frontend.fake:fake-queue-action
+                          (tuatara.frontend.fake:fake-queue-event
                            f (lambda () (setf typed-frame (tuatara.frontend.fake:fake-screen-line f 0))))))))
-      (tuatara.frontend.fake:fake-queue-action f #'wait-for-labels))
+      (tuatara.frontend.fake:fake-queue-event f #'wait-for-labels))
     (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
                                   :buffer (let ((b (tuatara.buffer:make-buffer "links.org" :text (format nil "See [[https://orgmode.org][Org]] here.~%"))))
                                             (tuatara.defaults::set-major-mode b 'tuatara.defaults::org-mode)
@@ -605,3 +604,70 @@
               "~a" link))
       (let ((buffer (tuatara.buffer:find-buffer "20260101T101010--a-note.org")))
         (when buffer (tuatara.buffer:kill-buffer buffer))))))
+
+(define-test (org link-to-another-machine-asked-first)
+  ;; a link to a file on another machine connects there only after a yes; a no connects nowhere
+  (with-test-directory (dir)
+    (let ((note (namestring (merge-pathnames "note.org" dir)))
+          (asked '()) (visited '()))
+      (alexandria:write-string-into-file
+       (format nil "[[/ssh:beacon.invalid:/x][Appendix]] [[file:/ssh:beacon.invalid:/y][Two]]~%") note)
+      (flet ((follow (at answer)
+               (with-functions-replaced ((tuatara.defaults::yes-or-no-p* (lambda (prompt &key details)
+                                                                            (push (list prompt details) asked)
+                                                                            answer))
+                                         (tuatara.defaults::visit-remote (lambda (name safe show)
+                                                                           (declare (ignore safe show))
+                                                                           (push name visited)
+                                                                           (tuatara.buffer:make-buffer
+                                                                            (tuatara.buffer:unique-buffer-name "*far*")))))
+                 (run-keys (list (lambda ()
+                                   (let* ((buffer (tuatara.defaults::visit-path note))
+                                          (parse (tuatara.defaults::org-parse-now buffer)))
+                                     (tuatara.defaults::org-follow-link
+                                      parse (tuatara.defaults::org-node-of-type-at
+                                             (tuatara.defaults::org-parse-tree parse) at 'tuatara.defaults::link
+                                             :titles t)))))
+                           :width 80 :height 12))))
+        (follow 3 nil)
+        (follow 42 nil)
+        (is = 2 (length asked))
+        (is equal '() visited)
+        (true (search "beacon.invalid" (first (first asked))))
+        (true (search "/ssh:beacon.invalid:/y" (second (first asked))))
+        (follow 3 t)
+        (is equal '("/ssh:beacon.invalid:/x") visited))
+      (let ((buffer (tuatara.buffer:find-buffer "note.org")))
+        (when buffer (tuatara.buffer:kill-buffer buffer))))))
+
+(define-test (org latex-link-label-with-a-bare-special-refused)
+  ;; a LaTeX link's label holding a bare % # & (or _ ^ outside maths) is refused, as unpaired braces are
+  (let ((mode (make-instance 'tuatara.defaults::latex-mode)))
+    (dolist (label '("50% off" "R&D" "a_b" "x^2" "#1"))
+      (true (tuatara.defaults::mode-link-label-problem mode label) "~a" label))
+    (dolist (label '("50\\% off" "R\\&D" "$x^2$ and $a_b$" "plain words" "\\textbf{bold}"))
+      (false (tuatara.defaults::mode-link-label-problem mode label) "~a" label))))
+
+(define-test (org latex-link-label-offered-from-a-title-escaped)
+  ;; a note's title offered as the label of a LaTeX link has its special characters written as text, so the
+  ;; offer is one the label check takes; Org's own label is offered as it is
+  (let ((latex (make-instance 'tuatara.defaults::latex-mode))
+        (org (make-instance 'tuatara.defaults::org-mode)))
+    (dolist (title '("50% off" "R&D at #1" "a_b and x^2" "Plan {A} \\ B" "plain words"))
+      (let ((offered (tuatara.defaults::mode-link-suggested-label latex title)))
+        (false (tuatara.defaults::mode-link-label-problem latex offered) "~a offered as ~a" title offered)))
+    (is string= "50\\% off" (tuatara.defaults::mode-link-suggested-label latex "50% off"))
+    (is string= "Dots ... and LaTeX" (tuatara.defaults::mode-link-suggested-label latex "Dots ... and LaTeX"))
+    (is string= "50% off" (tuatara.defaults::mode-link-suggested-label org "50% off"))))
+
+(define-test (org stored-link-to-a-long-line-bounded)
+  ;; a link stored on a line of a file not Org holds the start of the line, not all of a long one
+  (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*long*")
+                                            :text (format nil "~a~%" (make-string 100000 :initial-element #\x)))))
+    (unwind-protect
+         (progn
+           (setf (tuatara.buffer:buffer-file buffer) "/tmp/long-line.txt")
+           (let ((link (tuatara.defaults::org-link-to-here buffer)))
+             (true (uiop:string-prefix-p "file:" link))
+             (true (< (length link) 400) "~:d characters" (length link))))
+      (tuatara.buffer:kill-buffer buffer))))

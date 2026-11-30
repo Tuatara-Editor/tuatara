@@ -74,7 +74,8 @@ worked out on its own, at PARAGRAPH-LEVEL or from its own first letter."
                                              (incf shown)
                                              (format t "~&BidiTest ~a (~a): levels ~a, wanted ~a; ~
                                                         order ~a, wanted ~a~%"
-                                                     (subseq line 0 semicolon) bit got-levels levels got-order order))))))))))
+                                                     (subseq line 0 semicolon) bit got-levels levels
+                                                     got-order order))))))))))
     (values passed total)))
 
 (defun run-bidi-character-test (path)

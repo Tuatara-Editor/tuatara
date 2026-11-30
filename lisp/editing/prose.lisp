@@ -27,8 +27,15 @@ begun after a blank or at the line's start and not closed yet."
       (cl-ppcre:scan "(?:^|[ \\t])(?:~[^ \\t~][^~]*|=[^ \\t=][^=]*)$" line-text)))
 
 (defun line-before (buffer position)
-  "The text of BUFFER's line up to POSITION."
-  (tuatara.buffer:buffer-string buffer :start (tuatara.buffer:buffer-line-start buffer position) :end position))
+  "The text of BUFFER's line up to POSITION, at most its last 4 KB: a link or
+code span begun further back than that is taken as closed. O(log n), the
+line however long."
+  (let ((start (tuatara.buffer:buffer-line-start buffer position)))
+    (tuatara.buffer:buffer-string
+     buffer :start (if (<= (- position start) 4096)
+                       start
+                       (tuatara.text:rope-char-start (tuatara.buffer:buffer-text buffer) (- position 4096)))
+            :end position)))
 
 (defun prose-buffer-p (buffer)
   "True when BUFFER's major mode is one for text, prose throughout but its
@@ -56,10 +63,11 @@ syntax tree, or one whose syntax tree is up to date."
 (defun prose-p (buffer position)
   "True when the octet POSITION of BUFFER is in prose: in an Org buffer as its
 parse tells; in another mode of text (PROSE-BUFFER-P) outside the code,
-tables, links and maths its syntax tree names, and anywhere in one with no
-syntax tree; in a programming language only inside a comment. Never in a
-line's link or code span not closed yet. NIL where a syntax tree is needed
-and is not ready (PROSE-READY-P)."
+tables, links and maths its syntax tree names, and never in a line's link or
+code span not closed yet (HALF-TYPED-P); anywhere in one with no syntax
+tree, where a backquote or a bracket marks nothing; in a programming
+language only inside a comment. NIL where a syntax tree is needed and is not
+ready (PROSE-READY-P)."
   (cond ((typep (buffer-major-mode buffer) 'org-mode) (org-prose-p buffer position))
         ((prose-buffer-p buffer)
          (or (null (tuatara.syntax:buffer-syntax buffer))
@@ -79,7 +87,5 @@ read once for all of them."
              (text (and parse (org-parse-text parse)))
              (ranges (org-buffer-laid-out-ranges buffer (and parse (org-parse-tree parse)) text)))
         (lambda (position)
-          (let ((at (org-parse-char parse position)))
-            (loop while (and ranges (<= (cdar ranges) at)) do (pop ranges))
-            (org-text-prose-p ranges text at))))
+          (org-text-prose-p ranges text (org-parse-char parse position))))
       (lambda (position) (prose-p buffer position))))

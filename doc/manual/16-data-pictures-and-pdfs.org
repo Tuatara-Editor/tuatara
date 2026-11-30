@@ -579,7 +579,10 @@ invoice may hold its own figures as a spreadsheet, for example. ~a~ lists the
 files embedded in the PDF in a buffer beside it. There, ~n~ and ~p~ move from
 one to the next, and ~RET~, ~l~, ~o~ or ~s~ saves the one on the line. Tuatara
 asks where to put it and writes it there as it is. It never opens or runs an
-embedded file. If the PDF has none, the echo area says so. A PDF from outside
+embedded file. If the PDF has none, the echo area says so. A name can hold a
+line break, and a line of it can read as another file's: when the list has
+more such lines than the PDF has files, the echo area says that where one
+name ends is in doubt. A PDF from outside
 that was replaced on disk since you opened it is not read again: the saving
 is refused.
 
@@ -668,6 +671,26 @@ stay asleep, and links to the internet are not followed. To edit the document,
 ~O~ opens it in your desktop's program. If that program offers to run the
 document's macros, say no unless you trust where the file came from.
 
+The text's first section says what the file holds that could act or reach
+outside: its macros and embedded files, found as the office program finds
+them whatever they are called, the addresses it links to, the fields of a Word
+document that fetch from elsewhere or run a program (=INCLUDEPICTURE=,
+=DDEAUTO=), a workbook's defined names, with =Auto_Open= and its kin among the
+macros run on events, and its data connections, DDE links among them. A file
+an OpenDocument file carries in its own directories is listed too, unless its
+text shows it as a picture; its dialogues are listed with its macros. The
+first section is read before the text, so it always has room; each name in
+it is cut short as a long value is. In the text, a field's instruction stands
+where the field is, as =[field: ...]=, and the address of a =HYPERLINK= field
+is found wherever it stands among the field's switches; a hidden section of an
+OpenDocument text is marked, and a conditional text shows its other words too;
+a chunk of another document that Word shows in the text is marked where it
+stands; the comments on a workbook's cells and on a slide are listed; a chart
+or a SmartArt diagram shows its words, at most 500 of them, and says how many
+more it has. A heading's words stay words: a heading that begins =TODO=, a
+keyword of your own or =COMMENT=, even after a space, or ends =:noexport:= is
+not a task or left out of an export.
+
 Two settings keep a document read as text within bounds. A small Office file
 can stand for a great deal of text. Reading stops at =*office-note-size-limit*=
 characters and the text says that the rest is left out. A single cell or
@@ -752,6 +775,17 @@ PowerPoint or OpenDocument file is read by a second Tuatara shut in by the
 sandbox, from the file as it was when the report began, so a file put in its
 place meanwhile is never read. Nothing in it is run, and the time your
 computer keeps for when the file was last read is left as it was.
+
+A file larger than 64 MB is read at its first and last 32 MB only, and the
+report says so. A place the file points to beyond its first 32 MB is then
+left unread, never looked up somewhere else. A PDF's later saves are written
+at its end, so its saves are counted in both parts ("at least 2 times") and
+its title and author are read from the last save found at the end.
+
+A PDF can keep parts packed so that they must be unpacked before they can be
+searched. When one of them could not be unpacked, because it is too large or
+damaged, the report says so under =Not searched=. No line under =Holds= then
+does not mean that the PDF holds no JavaScript or other things that act.
 
 For an encrypted file, the report can also say whose the keys are, by looking
 them up in your own keyring. That runs the gpg program, so Tuatara asks first.

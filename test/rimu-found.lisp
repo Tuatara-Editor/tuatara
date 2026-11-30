@@ -21,9 +21,9 @@ then has KEYS typed."
                (let ((f (tuatara.command:editor-frontend tuatara.command:*editor*)))
                  (if (and (not (searches-done))
                           (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
-                     (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-action f #'check))
+                     (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f #'check))
                      ;; one tick more, for the job to be taken in
-                     (progn (tuatara.frontend.fake:fake-queue-action f (lambda () nil))
+                     (progn (tuatara.frontend.fake:fake-queue-event f (lambda () nil))
                             (tuatara.frontend.fake:fake-queue-keys f keys))))))
       #'check)))
 

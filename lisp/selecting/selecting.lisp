@@ -248,26 +248,28 @@ fold hides, but not all of it, is not deleted: the fold is shown instead."
             (tuatara.buffer:buffer-delete (current-buffer) s e) (goto s))))))
 
 (define-command delete-selection-or-char ()
-  "Delete the selection into the kill ring; without one, delete COUNT
-characters at point, which are not saved: a character under the cursor is a
-typo being fixed, not a cut. A line selection is widened to whole lines.
-A rectangle goes to the rectangle store instead, where \\<normal>\\[yank-rectangle] pastes it from.
-With lines banked (\\[bank-lines]), they are killed, with the lines of any selection, as one.
-What would take part of the text a fold hides, but not all of it, is not
-deleted: the fold is shown instead, and the key pressed again deletes."
+  "Delete the selection into the kill ring; without one, delete COUNT characters
+at point, which are not saved: a character under the cursor is a typo being
+fixed, not a cut. A line selection is widened to whole lines. A rectangle goes
+to the rectangle store instead, where \\<normal>\\[yank-rectangle] pastes it
+from. With lines banked (\\[bank-lines]), they are killed, with the lines of any
+selection, as one. What would take part of the text a fold hides, but not all of
+it, is not deleted: the fold is shown instead, and the key pressed again
+deletes."
   (cond ((rectangle-live-p (current-buffer)) (delete-selected-rectangle))
         ((banked-p) (delete-banked))
         (t (kill-selection-or-chars :widen t))))
 
 (define-command copy-selection-or-char ()
-  "Copy the selection, or COUNT characters at point when nothing is selected.
-A line selection is widened to whole lines, the last line given its line
-end when the text ends without one, so that it pastes as a line of its own. At the end of the buffer
-there is nothing to copy. A rectangle is copied to the rectangle store, where
-\\<normal>\\[yank-rectangle] pastes it from; the kill ring and the system clipboard are left alone.
-With lines banked (\\[bank-lines]), they are copied, with the lines of any selection, as
-one. The lines search filters hide (\\[search-filter-regex]) are left out, in
-a rectangle too: only the lines shown are copied."
+  "Copy the selection, or COUNT characters at point when nothing is selected. A
+line selection is widened to whole lines, the last line given its line end when
+the text ends without one, so that it pastes as a line of its own. At the end of
+the buffer there is nothing to copy. A rectangle is copied to the rectangle
+store, where \\<normal>\\[yank-rectangle] pastes it from; the kill ring and the
+system clipboard are left alone. With lines banked (\\[bank-lines]), they are
+copied, with the lines of any selection, as one. The lines search filters hide
+\(\\[search-filter-regex]) are left out, in a rectangle too: only the lines
+shown are copied."
   (when (rectangle-live-p (current-buffer))
     (return-from copy-selection-or-char (copy-selected-rectangle)))
   (when (banked-p)
@@ -301,15 +303,16 @@ when the line end was put after it."
 (define-command yank-over-selection ()
   "Paste the last kill COUNT times, replacing the selection if there is one,
 its lines ending as the buffer's do; what another program copied to the system
-clipboard since counts as the last kill. A line selection is replaced as whole lines: a kill that ends
-with a newline slots in as complete lines, one that does not keeps the taken
-newline. Not over a rectangle, whose shape a kill does not have: \\<normal>\\[yank-rectangle]
-pastes the rectangle store. Lines banked (\\[bank-lines]) are a selection too: the paste
-replaces them, with the lines of any selection made. A rectangle killed or
-copied with \\[kill-region] or \\[kill-ring-save] goes in as a block, as
-\\[yank] puts it, each row COUNT times across. What would replace part of the
-text a fold hides, but not all of it, is not pasted over: the fold is shown
-instead, and the key pressed again pastes."
+clipboard since counts as the last kill. A line selection is replaced as whole
+lines: a kill that ends with a newline slots in as complete lines, one that
+does not keeps the taken newline. Not over a rectangle, whose shape a kill
+does not have: \\<normal>\\[yank-rectangle] pastes the rectangle store. Lines
+banked (\\[bank-lines]) are a selection too: the paste replaces them, with the
+lines of any selection made. A rectangle killed or copied with \\[kill-region]
+or \\[kill-ring-save] goes in as a block, as \\[yank] puts it, each row COUNT
+times across. What would replace part of the text a fold hides, but not all of
+it, is not pasted over: the fold is shown instead, and the key pressed again
+pastes."
   (when (rectangle-live-p (current-buffer))
     (return-from yank-over-selection (message "~a is undefined on a rectangle" (pressed-key-name))))
   (take-in-clipboard)
@@ -365,6 +368,36 @@ In the background when the lines hold more than *REWRITE-THRESHOLD* octets."
 
 ;;; The position ring and jump-back
 
+(define-record (cursors-place (:constructor make-cursors-place (places primary column)) (:copier nil))
+  "Cursors that ended, kept as one entry of a buffer's position ring for
+\\[jump-back]: PLACES, a vector of each cursor's place (a PLACE of a split),
+whose two anchors follow the edits made since, with what it selected; PRIMARY,
+the one point was in; COLUMN, where cursors added to them go."
+  (places #() :documentation "The places of the cursors that ended, a vector.")
+  (primary nil :documentation "The place of the cursors that ended that point was in.")
+  (column 0 :documentation "The column on the screen cursors added to them go to."))
+
+(setf (documentation 'make-cursors-place 'function)
+      "A CURSORS-PLACE of the cursors' PLACES, PRIMARY and COLUMN.")
+
+(defun push-position (buffer entry)
+  "Put ENTRY, an anchor or a CURSORS-PLACE, first in BUFFER's position ring, the
+oldest let go past *POSITION-RING-MAX*, the next \\[jump-back] going to it."
+  (let ((ring (cons entry (tuatara.buffer:buffer-local buffer 'position-ring '()))))
+    (let ((past (nthcdr (1- *position-ring-max*) ring)))
+      (when past (setf (cdr past) nil)))
+    (setf (tuatara.buffer:buffer-local buffer 'position-ring) ring
+          (tuatara.buffer:buffer-local buffer 'position-index) 0)))
+
+(defun keep-ended-cursors (buffer places primary column)
+  "Keep the cursors of BUFFER that end, at PLACES, PRIMARY the one point is in
+and COLUMN where new ones went, as one entry of its position ring, the newest,
+for \\[jump-back] to bring back (CURSORS-PLACE): their anchors follow the
+edits made from now on, kept only while the ring keeps the entry. Point's own
+place before the command is not kept beside it."
+  (push-position buffer (make-cursors-place places primary column))
+  (setf (tuatara.buffer:buffer-local buffer 'selection-last-anchor) nil))
+
 (defun track-position (editor)
   "After every command, record the previous point in the buffer's position ring
 when point moved. The previous point is kept as an anchor made while it was
@@ -378,29 +411,29 @@ functions."
     (when (and last
                (/= (tuatara.text:anchor-position last version) now)
                (not (eq (editor-this-command editor) 'jump-back)))
-      (let ((ring (tuatara.buffer:buffer-local b 'position-ring '())))
-        (push last ring)
-        (let ((past (nthcdr (1- *position-ring-max*) ring)))
-          (when past (setf (cdr past) nil)))
-        (setf (tuatara.buffer:buffer-local b 'position-ring) ring
-              (tuatara.buffer:buffer-local b 'position-index) 0
-              last nil)))
+      (push-position b last)
+      (setf last nil))
     (if last
         (tuatara.text:anchor-move last version now)
         (setf (tuatara.buffer:buffer-local b 'selection-last-anchor) (tuatara.text:make-anchor version now)))))
 
 (define-command jump-back ()
   "Rotate to the next stored position in the ring and jump there; press again
-to cycle. Meant for taking back a mis-keyed jump."
+to cycle. Meant for taking back a mis-keyed jump. Cursors that ended (a key
+they do not have, \\`C-g' twice, a click) are one position of the ring:
+reaching it brings every one of them back, each with its selection, in NORMAL
+state."
   (let* ((b (current-buffer))
          (ring (tuatara.buffer:buffer-local b 'position-ring '())))
     (if (null ring)
         (message "No positions recorded yet")
         (let* ((index (mod (+ (tuatara.buffer:buffer-local b 'position-index 0) (1- (max 1 (prefix)))) (length ring)))
-               (anchor (nth index ring)))
-          (goto (tuatara.text:anchor-position anchor (tuatara.buffer:buffer-version b)))
+               (entry (nth index ring)))
           (setf (tuatara.buffer:buffer-local b 'position-index) (mod (1+ index) (length ring)))
-          (message "Position ~a of ~a" (1+ index) (length ring))))))
+          (if (cursors-place-p entry)
+              (bring-back-cursors b entry (format nil "position ~a of ~a" (1+ index) (length ring)))
+              (progn (goto (tuatara.text:anchor-position entry (tuatara.buffer:buffer-version b)))
+                     (message "Position ~a of ~a" (1+ index) (length ring))))))))
 
 ;;; Marking the expression around point
 
@@ -554,8 +587,7 @@ them when they are all commented: with the language's marker (;; in Lisp, //
 in Rust, # in shell scripts and Org) at their smallest indentation, or each
 line between the two a comment has where it has an end (<!-- --> in HTML,
 /* */ in CSS). The selection ends."
-  (unless (on-selected-lines #'comment-or-uncomment-lines)
-    (message "No comment syntax is defined")))
+  (comment-lines-said (on-selected-lines #'comment-or-uncomment-lines)))
 
 ;;; Indenting lines
 

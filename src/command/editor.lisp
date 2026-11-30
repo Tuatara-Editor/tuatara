@@ -86,8 +86,8 @@ before its prompt (3/12, or \"\" for its place kept empty); else NIL.")
         :documentation "The box of words shown under the cursor in FRAME (SHOW-NOTE), as (BUFFER POSITION PARAGRAPHS),
 or NIL.")
   (minibuffer-completer nil
-                        :documentation "While the minibuffer of FRAME reads, the function that completes the word at its
-cursor, or NIL.")
+                        :documentation "While the minibuffer of FRAME reads, the function
+\\<minibuffer>\\[minibuffer-complete] calls to complete the word at its cursor, or NIL.")
   (height 24 :type fixnum :documentation "Rows of the whole display of FRAME.")
   (width 80 :type fixnum :documentation "Columns of the whole display of FRAME.")
   (message nil :documentation "Transient text shown in the echo area of FRAME, or NIL.")
@@ -114,8 +114,8 @@ it.")
                    :documentation "True while the command that set the transient map of FRAME runs: that one is not
 asked whether it keeps it.")
   (menu nil
-        :documentation "The menu open now in FRAME, the arguments it has on and those it was opened with, as (MENU
-ARGUMENTS OPENED), or NIL (OPEN-MENU).")
+        :documentation "The menu open now in FRAME, as a MENU-STATE holding the arguments it has on and those it
+was opened with, or NIL (OPEN-MENU).")
   (title-shown nil :documentation "The buffer name and *GUI-TITLE* the title of FRAME was last made from, as a list.")
   (deferred '()
             :documentation "Events that ended a command's question in FRAME, the window closed or files dropped, to be
@@ -193,100 +193,61 @@ for those; and as a third value, true while text is typed. NIL for
   (pre-command-functions '() :documentation "Functions called with (EDITOR
 COMMAND) before every command runs."))
 
-(defmacro define-frame-accessor (name slot documentation &key read-only)
+(defun document-frame-accessor (name reader)
+  "Give NAME, a function of an editor, and its SETF when it has one, the
+docstring of READER, the frame's own accessor, said of the editor's current
+frame."
+  (let ((text (format nil "~a~%FRAME is EDITOR's current frame (~a)." (documentation reader 'function) reader)))
+    (setf (documentation name 'function) text)
+    (when (fboundp `(setf ,name))
+      (setf (documentation `(setf ,name) 'function) text))))
+
+(defmacro define-frame-accessor (name slot &key read-only)
   "Define NAME, a function of an editor, as SLOT of the editor's current frame,
-documented by DOCUMENTATION; SETF, INCF and PUSH on it change that frame's,
-unless READ-ONLY."
+documented as the frame's slot is; SETF, INCF and PUSH on it change that
+frame's, unless READ-ONLY."
   (let ((reader (symbolicate 'frame- slot)))
     `(progn
        (declaim (inline ,name ,@(unless read-only `((setf ,name)))))
        (defun ,name (editor)
-         ,documentation
          (,reader (editor-frame editor)))
        ,@(unless read-only
            `((defun (setf ,name) (value editor)
-               ,documentation
-               (setf (,reader (editor-frame editor)) value)))))))
+               (setf (,reader (editor-frame editor)) value))))
+       (document-frame-accessor ',name ',reader))))
 
-(define-frame-accessor editor-frontend frontend
-  "The frontend of EDITOR's current frame." :read-only t)
-(define-frame-accessor editor-window window
-  "The selected window of EDITOR's current frame, the one commands act on.")
-(define-frame-accessor editor-minibuffer-prompt minibuffer-prompt
-  "The prompt shown while the minibuffer of EDITOR's current frame is active.")
-(define-frame-accessor editor-minibuffer-text minibuffer-text
-  "The text typed so far in the minibuffer of EDITOR's current frame.")
-(define-frame-accessor editor-minibuffer-point minibuffer-point
-  "The cursor position within the minibuffer text of EDITOR's current frame.")
-(define-frame-accessor editor-minibuffer-count minibuffer-count
-  "While a question that is no completing read counts something, what it shows
-before its prompt in EDITOR's current frame (3/12, or \"\" for its place kept
-empty); else NIL.")
-(define-frame-accessor editor-minibuffer-active minibuffer-active
-  "True while the minibuffer of EDITOR's current frame reads input.")
-(define-frame-accessor editor-completion completion
-  "The COMPLETION state while a completing read is active in EDITOR's current frame, or NIL.")
-(define-frame-accessor editor-popup popup
-  "The list of completions shown beside the cursor in EDITOR's current frame (COMPLETE-IN-TEXT), or NIL.")
-(define-frame-accessor editor-note note
-  "The box of words shown under the cursor in EDITOR's current frame (SHOW-NOTE),
-as (BUFFER POSITION PARAGRAPHS), or NIL.")
-(define-frame-accessor editor-minibuffer-completer minibuffer-completer
-  "While the minibuffer of EDITOR's current frame reads, the function
-\\<minibuffer>\\[minibuffer-complete] calls to complete the word at its cursor, or NIL.")
-(define-frame-accessor editor-height height
-  "Rows of the whole display of EDITOR's current frame.")
-(define-frame-accessor editor-width width
-  "Columns of the whole display of EDITOR's current frame.")
-(define-frame-accessor editor-message message
-  "Transient text shown in the echo area of EDITOR's current frame, or NIL.")
-(define-frame-accessor editor-pending pending
-  "Key specs of an unfinished key sequence typed in EDITOR's current frame.")
-(define-frame-accessor editor-prefix-argument prefix-argument
-  "The numeric prefix argument for the current command, given in EDITOR's current frame, or NIL.")
-(define-frame-accessor editor-unread unread
-  "Events of EDITOR's current frame read while the editor waited on work of its
-own, to be handled next, in order.")
-(define-frame-accessor editor-prefix-digits prefix-digits
-  "True when the prefix argument for the current command in EDITOR's current frame was typed as a number, not given
-by \\[universal-argument] alone.")
-(define-frame-accessor editor-collecting-prefix collecting-prefix
-  "True while \\[universal-argument] collects digits for the prefix argument in EDITOR's current frame:
-:DIGITS once a digit has come since the last \\[universal-argument].")
-(define-frame-accessor editor-this-key this-key
-  "The key that completed the current command's key sequence in EDITOR's current frame.")
-(define-frame-accessor editor-transient-map transient-map
-  "A keymap consulted before all others in EDITOR's current frame while its
-commands keep it (SET-TRANSIENT-MAP), or NIL.")
-(define-frame-accessor editor-transient-keep transient-keep
-  "The function of a command that says whether the transient map of EDITOR's current frame stays after it.")
-(define-frame-accessor editor-transient-exit transient-exit
-  "The function called when the transient map of EDITOR's current frame goes, or NIL.")
-(define-frame-accessor editor-transient-fresh transient-fresh
-  "True while the command that set the transient map of EDITOR's current frame
-runs: that one is not asked whether it keeps it.")
-(define-frame-accessor editor-menu menu
-  "The menu open now in EDITOR's current frame, the arguments it has on and
-those it was opened with, as (MENU ARGUMENTS OPENED), or NIL (OPEN-MENU).")
-(define-frame-accessor editor-title-shown title-shown
-  "The buffer name and *GUI-TITLE* the title of EDITOR's current frame was last made from, as a list.")
-(define-frame-accessor editor-deferred deferred
-  "Events that ended a command's question in EDITOR's current frame, the window
-closed or files dropped, to be handled once it is done, oldest first.")
-(define-frame-accessor editor-last-command last-command
-  "The command run before the current one in EDITOR's current frame.")
-(define-frame-accessor editor-repeatable repeatable
-  "The last command run in EDITOR's current frame other than repeat, the prefix
-argument it had and the key that ran it, as (COMMAND ARGUMENT . KEY).")
-(define-frame-accessor editor-repeat-map repeat-map
-  "The keymap of keys that repeat the command just run in EDITOR's current
-frame by themselves (DEFINE-REPEAT-KEYS), while it is in force, or NIL.")
-(define-frame-accessor editor-keys-recording keys-recording
-  "The keys being recorded in EDITOR's current frame, a RECORDING, or NIL while none are.")
-(define-frame-accessor editor-keys-playing keys-playing
-  "While recorded keys are played into EDITOR's current frame, the PLAYING they
-are read from: READ-EVENT gives its keys before any typed, and nothing is
-drawn; NIL otherwise.")
+(define-frame-accessor editor-frontend frontend :read-only t)
+(define-frame-accessor editor-window window)
+(define-frame-accessor editor-minibuffer-prompt minibuffer-prompt)
+(define-frame-accessor editor-minibuffer-text minibuffer-text)
+(define-frame-accessor editor-minibuffer-point minibuffer-point)
+(define-frame-accessor editor-minibuffer-count minibuffer-count)
+(define-frame-accessor editor-minibuffer-active minibuffer-active)
+(define-frame-accessor editor-completion completion)
+(define-frame-accessor editor-popup popup)
+(define-frame-accessor editor-note note)
+(define-frame-accessor editor-minibuffer-completer minibuffer-completer)
+(define-frame-accessor editor-height height)
+(define-frame-accessor editor-width width)
+(define-frame-accessor editor-message message)
+(define-frame-accessor editor-pending pending)
+(define-frame-accessor editor-prefix-argument prefix-argument)
+(define-frame-accessor editor-unread unread)
+(define-frame-accessor editor-prefix-digits prefix-digits)
+(define-frame-accessor editor-collecting-prefix collecting-prefix)
+(define-frame-accessor editor-this-key this-key)
+(define-frame-accessor editor-transient-map transient-map)
+(define-frame-accessor editor-transient-keep transient-keep)
+(define-frame-accessor editor-transient-exit transient-exit)
+(define-frame-accessor editor-transient-fresh transient-fresh)
+(define-frame-accessor editor-menu menu)
+(define-frame-accessor editor-title-shown title-shown)
+(define-frame-accessor editor-deferred deferred)
+(define-frame-accessor editor-last-command last-command)
+(define-frame-accessor editor-repeatable repeatable)
+(define-frame-accessor editor-repeat-map repeat-map)
+(define-frame-accessor editor-keys-recording keys-recording)
+(define-frame-accessor editor-keys-playing keys-playing)
 
 (define-record (later (:constructor later (start)) (:copier nil))
   "An answer that is to come, as a feature that asks a program gives it: START,
@@ -479,7 +440,8 @@ chosen at first. CANDIDATES holds the matches of the word, INDEX the chosen
 one (-1 for none) and SCROLL the first shown. SEPARATOR is true once
 \\<popup>\\[popup-insert-separator] put a space in the word, which then goes on
 past spaces. INPUT-SEEN is the word the candidates were matched against. SHOWN
-is the documentation last shown, as (CANDIDATE ROOM LINES WIDTH), and
+is the documentation last shown, as (CANDIDATE ROOM LINES WIDTH ROWS), ROWS
+the box made of it once drawn, and
 LIST-KEPT the list last drawn, with what it was drawn from."
   (target nil :read-only t :documentation "The buffer the completed word is in, or :MINIBUFFER.")
   (start nil :read-only t :documentation "Where the completed word starts: an anchor in a
@@ -499,8 +461,8 @@ the text after it in the minibuffer.")
 a space in the word.")
   (input-seen nil :documentation "The word the candidates were matched against.")
   (shown nil :documentation "The documentation last shown, as (CANDIDATE ROOM LINES
-WIDTH): its lines broken for ROOM columns, the box WIDTH wide
-(DOCUMENTATION-LINES).")
+WIDTH ROWS): its lines broken for ROOM columns, the box WIDTH wide
+(DOCUMENTATION-LINES), and its rows once made (POPUP-DOCUMENTATION-BOX).")
   (list-kept nil :documentation "The list last drawn and what it was drawn from, as
 \(FROM ROWS WIDTH) (POPUP-LIST-BOX), or NIL."))
 
@@ -698,6 +660,11 @@ FUNCTION), for the editor's thread to run (TAKE-IN-THREAD-MESSAGES).")
   (let ((running *running-editor*))
     (and running (not (eq (cdr running) sb-thread:*current-thread*)))))
 
+(defun on-editor-thread-p ()
+  "True on the thread the running editor's session runs on; NIL on any other,
+and while no editor runs."
+  (and (running-editor) (not (away-from-editor-p))))
+
 (defmethod tuatara.runtime:host-wake ((host editor-host))
   "Wake the running editor (WAKE-EDITOR) from another thread."
   (let ((running *running-editor*))
@@ -779,6 +746,19 @@ case, when TEXT does not hold it already."
         (format nil "~a; ~a~a" text (string-downcase (subseq also 0 1)) (subseq also 1))
         text)))
 
+(defun format-with-keys (destination control &rest arguments)
+  "Format CONTROL with ARGUMENTS to DESTINATION, as FORMAT does, the keys it
+names as SUBSTITUTE-COMMAND-KEYS reads them (\\=\\[COMMAND] and the rest)
+written in as they are bound now and marked to be shown in their face
+\(UNMARK-KEYS takes the marks out)."
+  (apply #'format destination (substitute-command-keys control :marks t :for-format t) arguments))
+
+(defun echo-area-text (control arguments)
+  "CONTROL formatted with ARGUMENTS (FORMAT-WITH-KEYS) as the echo area shows
+it: its control and direction characters written out (ESCAPE-CONTROLS), so
+that it takes one line and hides nothing, and its keys in their face."
+  (unmark-keys (escape-controls (apply #'format-with-keys nil control arguments))))
+
 (defun message (control &rest arguments)
   "Show a formatted message in the echo area until the next command, and keep
 it in the *Messages* buffer (LOG-MESSAGE). The keys CONTROL names as
@@ -791,8 +771,7 @@ shown after it. Said while a secret is at hand, it is shown but not kept.
 Control and direction characters in it, from a name or text from elsewhere,
 are written out (ESCAPE-CONTROLS), so that it takes one line and hides
 nothing."
-  (let ((text (unmark-keys (escape-controls (apply #'format nil (substitute-command-keys control :marks t :for-format t)
-                                                   arguments)))))
+  (let ((text (echo-area-text control arguments)))
     (when tuatara.runtime:*secret-at-hand*
       (setf (gethash text *secret-messages*) t))
     (cond (*messages-gathered*
@@ -814,9 +793,7 @@ nothing."
 in *Messages*: the keys of a sequence being typed, prompts. Control and
 direction characters in it are written out (ESCAPE-CONTROLS), as MESSAGE
 writes them."
-  (setf (editor-message *editor*)
-        (unmark-keys (escape-controls (apply #'format nil (substitute-command-keys control :marks t :for-format t)
-                                             arguments)))))
+  (setf (editor-message *editor*) (echo-area-text control arguments)))
 
 (defun keyboard-quit-signal (&optional words)
   "Signal QUIT: abandon the current command or minibuffer read, saying WORDS,

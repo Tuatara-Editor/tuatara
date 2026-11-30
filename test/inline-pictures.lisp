@@ -30,16 +30,16 @@ frontend show pictures. Returns the frontend and the editor."
                             tuatara.runtime:*jobs*))
              (check ()
                (if (and (busy) (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
-                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-action f #'check))
+                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f #'check))
                    (dolist (item (if (listp more) more (list more)))
-                     (cond ((functionp item) (tuatara.frontend.fake:fake-queue-action f item))
+                     (cond ((functionp item) (tuatara.frontend.fake:fake-queue-event f item))
                            ((consp item)
                             (destructuring-bind (base column row) item
                               (tuatara.frontend.fake:fake-queue-event
                                f (tuatara.frontend:make-event :key :key (tuatara.frontend:make-key base :column column
                                                                                                         :row row)))))
                            (t (queue-test-keys f item)))))))
-      (tuatara.frontend.fake:fake-queue-action f #'check))
+      (tuatara.frontend.fake:fake-queue-event f #'check))
     (values f (without-grammar-questions
                 (tuatara.command:run-editor f :files (list file) :setup #'tuatara.defaults:install-defaults)))))
 
@@ -580,7 +580,7 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
                                  (inline-row inline-column inline-columns inline-rows &rest more2)
                                  (align-row align-column align-columns align-rows &rest more3))
                 images
-              (declare (ignore more1 more2 more3 display-columns align-column))
+              (declare (ignore more1 more2 more3 display-columns align-column align-columns))
               ;; the display formula centred below Above, the rows it takes blank
               (is = 1 display-row)
               (true (plusp display-column))
@@ -631,6 +631,23 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
         (true (search "\\newcommand{\\R}" preamble))
         (false (search "documentclass" preamble))
         (false (search "begin{document}" preamble))))))
+
+(define-test (inline-pictures latex-formulas-unclosed-in-one-pass)
+  ;; a paragraph of openers that never close is read once, not once an opener: 16,000 of them in a few
+  ;; tenths of a second where each was read to the paragraph's end before
+  (let ((text (with-output-to-string (s)
+                (format s "\\begin{document}~%")
+                (dotimes (i 16000) (write-string "\\[ x " s))
+                (format s "~%"))))
+    (with-test-buffer (b "*latex-openers*" :text text)
+      (let ((start (get-internal-real-time)))
+        (is eq nil (tuatara.defaults::latex-formulas b 0 (min 8192 (tuatara.buffer:buffer-size b))))
+        (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 1)))))
+  ;; a closer later in the paragraph is still found after openers of another kind that never close
+  (with-test-buffer (b "*latex-openers*" :text (format nil "\\begin{document}~%\\( a \\( b $c$ \\[ d \\]~%"))
+    (is equal '("$c$" "\\[ d \\]")
+        (mapcar (lambda (picture) (tuatara.defaults::formula-text (tuatara.defaults::inline-picture-source picture)))
+                (tuatara.defaults::latex-formulas b 0 (tuatara.buffer:buffer-size b))))))
 
 (define-test (inline-pictures latex-formulas-drawn)
   ;; a LaTeX file whose preamble takes in a package of its own the sandbox does not show: its formulas drawn all
@@ -802,3 +819,29 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
     (false (tuatara.defaults::org-picture-link-p (link "[[file:a.eps]]")))
     (true (tuatara.defaults::org-image-link-p (link "[[file:a.eps]]") tuatara.defaults::*org-latex-image-types*))
     (is eq t (tuatara.defaults::org-image-link-p (link "[[file:a.png]]") (constantly :anything)))))
+
+(define-test (inline-pictures sizes-kept-within-bound)
+  ;; the sizes of picture files looked at long ago are let go once many are kept, not kept for the session
+  (let ((tuatara.defaults::*inline-picture-sizes* (make-hash-table :test 'equal))
+        (long-ago (- (get-internal-real-time) (* 120 internal-time-units-per-second))))
+    (dotimes (i tuatara.defaults::*inline-picture-sizes-kept*)
+      (setf (gethash (format nil "/nonexistent/~d.png" i) tuatara.defaults::*inline-picture-sizes*)
+            (list long-ago nil)))
+    (tuatara.defaults::inline-picture-size "/nonexistent/new.png")
+    (is = 1 (hash-table-count tuatara.defaults::*inline-picture-sizes*))))
+
+(define-test (inline-pictures float-gone-meanwhile)
+  ;; a picture the text goes round, begun above the window's start, gone by the time the frame is drawn:
+  ;; nothing placed, no error on the display path
+  (let* ((buffer (tuatara.buffer:make-buffer "float-gone" :text (format nil "a~%b~%")))
+         (window (tuatara.display:make-window buffer)))
+    (sb-int:encapsulate 'tuatara.defaults::inline-pictures-p 'on (lambda (function buffer)
+                                                                    (declare (ignore function buffer))
+                                                                    t))
+    (sb-int:encapsulate 'tuatara.display:window-float-in-force 'on (lambda (function &rest arguments)
+                                                                      (declare (ignore function arguments))
+                                                                      (values (list 0 0 2) 0)))
+    (unwind-protect (finish (tuatara.defaults::inline-pictures-in-rows window #()))
+      (sb-int:unencapsulate 'tuatara.defaults::inline-pictures-p 'on)
+      (sb-int:unencapsulate 'tuatara.display:window-float-in-force 'on)
+      (tuatara.buffer:kill-buffer buffer))))

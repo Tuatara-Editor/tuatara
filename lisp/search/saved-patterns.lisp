@@ -16,7 +16,9 @@
 
 (defun valid-pattern-name-p (name)
   "True when NAME may name a saved pattern: small letters, then digits too."
-  (and (cl-ppcre:scan "^[a-z][a-z0-9]*$" name) t))
+  (and (plusp (length name))
+       (char<= #\a (char name 0) #\z)
+       (every (lambda (c) (or (char<= #\a c #\z) (char<= #\0 c #\9))) name)))
 
 (defun parse-saved-pattern-line (line)
   "The saved pattern LINE writes, (NAME KIND PATTERN WORDS), KIND :REGEX or

@@ -327,6 +327,25 @@ question as PATTERN/REPLACEMENT."
             (is equal finds (construct-finds pattern text) "~a: ~a on ~s" written pattern text)
             (is equal finds (construct-finds-in-string pattern text) "~a: ~a on ~s, in a string" written pattern text))))))
 
+(define-test (search-constructs escapes-written-whole)
+  ;; a possessive quantifier after \\p{...}, \\P{...} or \\k<name> repeats all of it; \\x{...} naming no
+  ;; character is refused, never read as a NUL and what follows; \\R takes a carriage return and line
+  ;; feed together and never gives the line feed back
+  (let ((crlf (format nil "a~c~cb" #\Return #\Newline)))
+    (dolist (case `(("\\p{L}++" "ab1cd" ("ab" "cd"))
+                    ("\\P{Lu}*+B" "xyB" ("xyB"))
+                    ("(?<n>a)\\k<n>++" "aaa" ("aaa"))
+                    ("a\\R\\n" ,crlf ())
+                    ("a\\Rb" ,crlf (,crlf))
+                    ("\\x{41}" "zA" ("A"))))
+      (destructuring-bind (pattern text finds) case
+        (is equal finds (construct-finds pattern text) "~s on ~s" pattern text)
+        (is equal finds (construct-finds-in-string pattern text) "~s on ~s, in a string" pattern text)))
+    (dolist (pattern '("\\x{D800}" "\\x{zz}" "\\x{110000}" "\\x{41" "\\x{}"))
+      (let ((found (construct-finds pattern (format nil "~c{D800}{zz}" (code-char 0)))))
+        (true (and (eq :refused (first found)) (search "names no character" (second found)))
+              "~s: ~s" pattern found)))))
+
 (define-test (search-constructs encoded-blocks-and-onions)
   ;; SHA3-256 as FIPS 202 gives it
   (is string= "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
@@ -433,6 +452,23 @@ question as PATTERN/REPLACEMENT."
                                              (- (sb-ext:get-bytes-consed) before)))))
                 (true (< consed (* 64 1024)) "~a over 5,000 lines consed ~:d octets" pattern consed)))))))))
 
+(define-test (search-constructs large-repeats-compiled-in-little-room)
+  ;; a fixed text or set repeated a great many times is compiled at once and found; from a file, a
+  ;; pattern standing for more than one's own named patterns may is refused
+  (let ((text (concatenate 'string "x" (make-string 200001 :initial-element #\a) "b")))
+    (dolist (pattern '("a{200000}b" "(?:ab){150000}" "[ab]{250000}"))
+      (let ((start (thread-cpu-time)))
+        (true (tuatara.syntax:compile-regex pattern) "~s compiles" pattern)
+        (true (< (- (thread-cpu-time) start) (* 2 internal-time-units-per-second))
+              "~s compiles at once" pattern)))
+    (is equal (list (list 2 200003)) (matches-of-scan text "a{200000}b"))
+    (is equal (list 2 200003) (multiple-value-call #'found-span
+                                (tuatara.syntax:regex-search-forward (tuatara.text:string->rope text) "a{200000}b"))))
+  (true (handler-case (progn (tuatara.syntax:compile-pattern "a{200000}" :untrusted t) nil)
+          (tuatara.syntax::pattern-refused () t))
+        "a{200000} from a file refused")
+  (true (tuatara.syntax:compile-pattern "a{2000}" :untrusted t) "a{2000} from a file compiled"))
+
 (define-test (search-constructs date-patterns)
   ;; dates read and compared as dates: their edges, their times and offsets, in a search of
   ;; the text and in a string alike
@@ -525,6 +561,13 @@ question as PATTERN/REPLACEMENT."
              (false (tuatara.defaults::state-list-find saved "dotted")))
         (forget "dotted")
         (forget "keano")))))
+
+(define-test (search-constructs saved-pattern-names)
+  ;; a saved pattern's name is small letters, then digits too, and nothing after them
+  (dolist (name '("kea" "k2" "a1b2"))
+    (true (tuatara.defaults::valid-pattern-name-p name) "~s" name))
+  (dolist (name (list "" "2k" "Kea" "ke-a" (format nil "kea~%") (format nil "~%kea") "kea "))
+    (false (tuatara.defaults::valid-pattern-name-p name) "~s" name)))
 
 (define-test (search-constructs saved-pattern-forgotten-while-naming)
   ;; a saved pattern forgotten with forget-named-pattern while the job naming the saved ones at start is on its

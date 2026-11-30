@@ -16,11 +16,6 @@
 
 (in-package #:tuatara.defaults)
 
-(defun static-header-line (text &optional spans)
-  "A header line that never changes, as TUATARA.DISPLAY:BUFFER-HEADER-LINE
-takes one: TEXT, with SPANS, each (START END FACE), over it."
-  (lambda (window) (declare (ignore window)) (values text spans)))
-
 (defparameter *decoding-carried-settings*
   (append tuatara.io:*sandbox-carried-settings*
           '(*pdf-decoders* *pdf-text-pages* *image-decoders* *magick-largest-side* *picture-memory*
@@ -160,9 +155,9 @@ or NIL."
   (find-if (lambda (decoder) (tuatara.io:sandbox-find-program (first (getf decoder :text)))) *pdf-decoders*))
 
 (defun decoding-unavailable-words (decoder what decoders)
-  "Why WHAT (words: pictures, its text) cannot be decoded at all, in words: the
-sandbox not ready (NO-SANDBOX-WORDS), or DECODER, the first of DECODERS found,
-NIL (NO-DECODER-WORDS); NIL when it can be."
+  "Why WHAT (words such as pictures, its text) cannot be decoded at all, in
+words: the sandbox not ready (NO-SANDBOX-WORDS), or DECODER, the first of
+DECODERS found, NIL (NO-DECODER-WORDS); NIL when it can be."
   (let ((status (tuatara.io:sandbox-status)))
     (cond ((not (eq status :ready)) (no-sandbox-words status))
           ((null decoder) (no-decoder-words what decoders)))))
@@ -243,10 +238,13 @@ perhaps empty), the rest kept."
 picture being damaged (cut short, its data corrupt), what it drew being only
 part of it, without the program's name and where in its source it said it
 (Premature end of JPEG file); NIL when it says nothing of the kind."
-  (let ((line (find-if (lambda (line) (cl-ppcre:scan "(?i)premature end|corrupt|truncat|damaged|unexpected end|insufficient image data" line))
+  (let ((line (find-if (lambda (line)
+                         (cl-ppcre:scan
+                          "(?i)premature end|corrupt|truncat|damaged|unexpected end|insufficient image data" line))
                        (uiop:split-string (or said "") :separator '(#\Newline)))))
     (and line (escape-controls
-               (string-trim " " (cl-ppcre:regex-replace "(?: [`'(].*| @ .*)$" (cl-ppcre:regex-replace "^[a-z]+: " line "") ""))))))
+               (string-trim " " (cl-ppcre:regex-replace "(?: [`'(].*| @ .*)$"
+                                                        (cl-ppcre:regex-replace "^[a-z]+: " line "") ""))))))
 
 (defparameter *pdf-info-fields*
   '(("Title" "Subject" "Keywords" "Author" "Creator" "Producer" "CreationDate" "ModDate")
@@ -256,11 +254,11 @@ part of it, without the program's name and where in its source it said it
 start of a line, as two lists: those holding the PDF's own words, which may
 have line breaks in them, then those pdfinfo finds for itself, a line each.")
 
-(defun info-field-index (line names)
-  "Where among NAMES the name LINE begins with, before its colon, is; NIL when
-it begins with none of them."
+(defun info-field-index (line names &key (test #'string=))
+  "Where among NAMES the name LINE begins with, before its colon, is, names
+compared by TEST; NIL when it begins with none of them."
   (let ((colon (position #\: line)))
-    (and colon (position (subseq line 0 colon) names :test #'string=))))
+    (and colon (position (subseq line 0 colon) names :test test))))
 
 (defun info-fields (info)
   "INFO, what an :INFO program printed of a PDF, as its fields in order, each
@@ -268,9 +266,11 @@ the text of one: its name, a colon and its value, with the line breaks the
 PDF's own words hold. The fields pdfinfo finds for itself (*PDF-INFO-FIELDS*)
 are read from the end, a line each, each before the one after it in their
 order; a line Name: value naming no field of either list, one a newer pdfinfo
-writes, is read past as a field of its own. The lines above them hold the
-PDF's own words: a line beginning one of those fields after the one before it
-in their order begins that field, any other line is part of the field before.
+writes, is read past as a field of its own, but one naming a field of either
+list in other capitals (PAGES: 9) is the PDF's words. The lines above them
+hold the PDF's own words: a line beginning one of those fields after the one
+before it in their order begins that field, any other line is part of the
+field before.
 So the PDF's words never pass for a field pdfinfo found, such as how many
 pages it has or whether it has JavaScript; a line of them can pass only for
 another field of its own words, or one pdfinfo is not known to write. When no
@@ -287,6 +287,8 @@ field pdfinfo finds is read, debug mode says so."
                       (index (info-field-index line found)))
                  (cond ((and index (< index limit)) (setf limit index))
                        ((or index (info-field-index line own)
+                            (info-field-index line found :test #'string-equal)
+                            (info-field-index line own :test #'string-equal)
                             (not (cl-ppcre:scan "^[A-Z][A-Za-z ]*: " line)))
                         (loop-finish)))
                  (push line tail)
@@ -308,20 +310,31 @@ NIL: the fields as INFO-FIELDS reads them, so that no words of the PDF stand
 in for what the program found."
   (dolist (field (info-fields info))
     (let ((colon (position #\: field)))
-      (when (and colon (string-equal name (subseq field 0 colon)))
+      (when (and colon (string= name (subseq field 0 colon)))
         (return (string-trim " " (subseq field (1+ colon))))))))
 
 (defun pdf-pages-text (text)
   "TEXT, pages as the text program prints them, a form feed after each, with a
-line saying where each page after the first begins."
-  (let ((pages (uiop:split-string text :separator '(#\Page))))
+line saying where each page after the first begins; as a second value where
+those lines begin, characters of the text, a vector, so that nothing need
+look for them in a text whose own words may read the same."
+  (let ((pages (uiop:split-string text :separator '(#\Page)))
+        (out (make-string-output-stream)) (at 0) (marks '()) (line-start t))
     (when (and (rest pages) (string= "" (string-trim '(#\Newline #\Space) (first (last pages)))))
       (setf pages (butlast pages)))
-    (with-output-to-string (out)
+    (flet ((put (string)
+             (write-string string out)
+             (incf at (length string))
+             (when (plusp (length string))
+               (setf line-start (char= (char string (1- (length string))) #\Newline)))))
       (loop for page in pages
             for n from 1
-            do (when (> n 1) (format out "~&~%── Page ~d ──~%~%" n))
-               (write-string page out)))))
+            do (when (> n 1)
+                 (put (if line-start (string #\Newline) (format nil "~%~%")))
+                 (push at marks)
+                 (put (format nil "── Page ~d ──~%~%" n)))
+               (put page)))
+    (values (get-output-stream-string out) (coerce (nreverse marks) 'simple-vector))))
 
 (defun page-size (info)
   "The width and height of the first page as INFO (what the :INFO program
@@ -352,13 +365,14 @@ its notes, (TEXT . FACE)."
 
 (defun decode-pdf (fd &key cancel (limit (expt 2 20)) pixels on-info ((:text text-wanted) t))
   "The text of the PDF open as file descriptor (FD), taken out in the sandbox,
-as four values: the text of its first *PDF-TEXT-PAGES* pages, up to LIMIT
+as five values: the text of its first *PDF-TEXT-PAGES* pages, up to LIMIT
 octets (1 MB unless given; NIL when there is none); notes about it for a
 line over it, each (TEXT . FACE): how many pages, JavaScript and encryption
 in :warning, or why there is no text in :comment; and with PIXELS, a list
 of the most width and height in pixels, its first page drawn as large as
-fits there (a TUATARA.FRONTEND:IMAGE), or NIL; and what its :INFO program
-said of it (pages, their size), as text. Waits for the programs: call it
+fits there (a TUATARA.FRONTEND:IMAGE), or NIL; what its :INFO program said of
+it (pages, their size), as text; and where in the text each page after the
+first begins (PDF-PAGES-TEXT's second value). Waits for the programs: call it
 from a thread working in the background. CANCEL, a cons, stops them when
 its car turns true; NIL, NIL, NIL then. ON-INFO, when given, is called with
 what the :INFO program said as soon as it has, before the text is taken
@@ -367,7 +381,8 @@ first page drawn."
   (let ((decoder (find-pdf-decoder))
         (notes '())
         (info "")
-        (text nil))
+        (text nil)
+        (marks #()))
     (flet ((note (text &optional face) (push (cons text face) notes))
            (stopped () (return-from decode-pdf (values nil nil nil)))
            (run (spec values output-limit)
@@ -406,13 +421,14 @@ first page drawn."
                        (t
                         (when (or (eq outcome :too-much) (and pages (> pages *pdf-text-pages*)))
                           (note ", the text of its start" :comment))
-                        (setf text (pdf-pages-text all))))))
-              (t (note (format nil ", not decoded: ~a" (sandbox-outcome-words outcome said :label program)) :comment))))))
+                        (setf (values text marks) (pdf-pages-text all))))))
+              (t (note (format nil ", not decoded: ~a" (sandbox-outcome-words outcome said :label program))
+                       :comment))))))
       ;; the first page drawn
       (values text (reverse notes)
               (and pixels (decode-pdf-page fd 1 (first pixels) (second pixels) :info info :cancel cancel
                                                                                   :decoder decoder))
-              info))))
+              info marks))))
 
 (defun decode-pdf-page (fd page width height &key info cancel (decoder (find-pdf-decoder)))
   "Page PAGE (from 1) of the PDF open as file descriptor (FD), drawn in the
@@ -549,7 +565,8 @@ whole, up to *PICTURE-MEMORY*."
          (let ((need (+ (* 1024 1024 1024) (* 64 (or octets 0)))))
            (max (or tuatara-user:*sandbox-memory* 0) (if *picture-memory* (min need *picture-memory*) need))))
         ((and pixels (not (eq kind :jpeg)))
-         (max (or tuatara-user:*sandbox-memory* 0) (+ (* 512 1024 1024) (* (+ 32 (* 4 channels)) pixels) (or octets 0))))
+         (max (or tuatara-user:*sandbox-memory* 0)
+              (+ (* 512 1024 1024) (* (+ 32 (* 4 channels)) pixels) (or octets 0))))
         (t tuatara-user:*sandbox-memory*)))
 
 (defparameter *pictures-sized-first* '(:jp2 :j2k :jxl)
@@ -924,7 +941,8 @@ size: its :PROGRAM's keywords given (DECODER-ARGUMENTS)."
          :layers (and (not layer) (list "-define" "tiff:ignore-layers=true"))
          :limits (let ((side (princ-to-string *magick-largest-side*)))
                    (list* "-limit" "Width" side "-limit" "Height" side
-                          (and *picture-memory* (list "-limit" "Pixels" (princ-to-string (floor *picture-memory* 32))))))
+                          (and *picture-memory*
+                               (list "-limit" "Pixels" (princ-to-string (floor *picture-memory* 32))))))
          :size (list (format nil "~dx~d~:[>~;~]" (max 1 width) (max 1 height) enlarge))
          :density (and density (list "-density" (princ-to-string density)))
          :jpeg-hint (and (eq kind :jpeg) (getf decoder :jpeg-hint)
@@ -1050,3 +1068,11 @@ program shut in by the sandbox (its :sandboxed local): Sandboxed, as the
 text of a PDF, or the picture of an image or a page."
   (declare (ignore editor))
   (and (tuatara.buffer:buffer-local buffer :sandboxed) "Sandboxed"))
+
+(defun install-decoding ()
+  "Have \\[keyboard-quit] stop the work in the background of the buffer at
+hand that decodes a file or searches a view (DECODING-JOB), and the mode line
+say Sandboxed of a buffer whose view a program shut in made, whichever view
+it is."
+  (pushnew 'stop-decoding *keyboard-quit-functions*)
+  (pushnew 'sandboxed-mode-line *mode-line-functions*))

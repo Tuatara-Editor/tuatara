@@ -1,11 +1,10 @@
-;;;; lisp/modes/more-languages-programming.lisp --- The programming languages Helix knows, in major modes named as
-;;;; Emacs's.
+;;;; lisp/modes/more-languages-programming.lisp --- Modes for the programming languages Helix knows.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; Each language is parsed with the grammar and coloured, indented and
 ;;;; selected by the rules Helix uses for it (syntax/), in a major mode named as
-;;;; the one Emacs or its best-known package edits it with. A file type another
-;;;; mode already claims stays that mode's.
+;;;; the one Emacs or its best-known package edits it with. A file type or a
+;;;; #! program another mode already claims stays that mode's.
 ;;;;
 ;;;; Written by tools/languages/generate.py: change that, not this file.
 
@@ -179,7 +178,7 @@
   "Regular expressions inside other languages, parsed with tree-sitter-regex."
   :grammar "regex" :modes nil :indent 4 :queries "regex" :injection-names "regex")
 
-(define-major-mode emacs-lisp-mode prog-mode
+(define-major-mode emacs-lisp-mode lisp-family-mode
   "Emacs Lisp source. Only read and coloured here: nothing of it is evaluated."
   :lighter "ELisp"
   :comment (";" ";;")
@@ -335,7 +334,7 @@
   "Julia source, parsed with tree-sitter-julia."
   :grammar "julia" :modes (julia-mode) :indent 4 :queries "julia" :injection-names "julia" :definitions :textobjects)
 
-(define-major-mode clojure-mode prog-mode
+(define-major-mode clojure-mode lisp-family-mode
   "Clojure source. Only read and coloured here: nothing of it is evaluated."
   :lighter "Clojure"
   :comment (";" ";;")
@@ -346,7 +345,7 @@
   :grammar "clojure" :modes (clojure-mode) :indent 2 :queries "clojure" :injection-names "clojure|clj|edn|boot"
   :definitions :textobjects)
 
-(define-major-mode scheme-mode prog-mode
+(define-major-mode scheme-mode lisp-family-mode
   "Scheme source. Only read and coloured here: nothing of it is evaluated."
   :lighter "Scheme"
   :comment (";" ";;")
@@ -358,7 +357,7 @@
   :grammar "scheme" :modes (scheme-mode) :indent 2 :queries "scheme" :injection-names "scheme"
   :definitions :textobjects)
 
-(define-major-mode racket-mode prog-mode
+(define-major-mode racket-mode lisp-family-mode
   "Racket source. Only read and coloured here: nothing of it is evaluated."
   :lighter "Racket"
   :comment (";" ";;")
@@ -369,7 +368,7 @@
   "Racket source, parsed with tree-sitter-scheme."
   :grammar "scheme" :modes (racket-mode) :indent 2 :queries "racket")
 
-(define-major-mode fennel-mode prog-mode
+(define-major-mode fennel-mode lisp-family-mode
   "Fennel source. Only read and coloured here: nothing of it is evaluated."
   :lighter "Fennel"
   :comment (";" ";;")
@@ -656,7 +655,7 @@
   "Haxe source, parsed with tree-sitter-haxe."
   :grammar "haxe" :modes (haxe-mode) :indent 4 :queries "haxe" :injection-names "hx|haxe")
 
-(define-major-mode janet-mode prog-mode
+(define-major-mode janet-mode lisp-family-mode
   "Janet source. Only read and coloured here: nothing of it is evaluated."
   :lighter "Janet"
   :comment "#"
@@ -667,7 +666,7 @@
   "Janet source, parsed with tree-sitter-janet-simple."
   :grammar "janet-simple" :modes (janet-mode) :indent 2 :queries "janet" :injection-names "janet")
 
-(define-major-mode hy-mode prog-mode
+(define-major-mode hy-mode lisp-family-mode
   "Hy source. Only read and coloured here: nothing of it is evaluated."
   :lighter "Hy"
   :comment (";" ";;")
@@ -867,7 +866,7 @@
   "BASIC source, parsed with tree-sitter-basic."
   :grammar "basic" :modes (basic-mode) :indent 2 :queries "basic" :injection-names "basic" :definitions :textobjects)
 
-(define-major-mode bass-mode prog-mode
+(define-major-mode bass-mode lisp-family-mode
   "Bass scripts: a Lisp for running commands. Only read and coloured here: nothing of it is evaluated."
   :lighter "Bass"
   :comment (";" ";;")
@@ -1022,8 +1021,7 @@
   "Literate Haskell: prose with Haskell code in it."
   :lighter "LitHaskell"
   :comment "--"
-  :extensions ("lhs")
-  :interpreters ("runhaskell" "stack"))
+  :extensions ("lhs"))
 
 (define-language haskell-literate
   "Literate Haskell: prose with Haskell code in it, parsed with tree-sitter-haskell-literate."
@@ -1278,7 +1276,7 @@
   "Slint: a markup for user interfaces, parsed with tree-sitter-slint."
   :grammar "slint" :modes (slint-mode) :indent 4 :queries "slint" :injection-names "slint" :definitions :textobjects)
 
-(define-major-mode slisp-mode prog-mode
+(define-major-mode slisp-mode lisp-family-mode
   "SlightLisp source. Only read and coloured here: nothing of it is evaluated."
   :lighter "SLisp"
   :comment (";" ";;")
@@ -1469,7 +1467,7 @@
   "Wren scripts, parsed with tree-sitter-wren."
   :grammar "wren" :modes (wren-mode) :indent 2 :queries "wren" :injection-names "wren" :definitions :textobjects)
 
-(define-major-mode yuck-mode prog-mode
+(define-major-mode yuck-mode lisp-family-mode
   "Yuck: the widgets of eww."
   :lighter "Yuck"
   :comment (";" ";;")

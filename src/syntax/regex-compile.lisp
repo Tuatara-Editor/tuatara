@@ -10,7 +10,7 @@
 
 (sb-ext:defglobal **compiled-regexes** (make-hash-table :test 'equal :weakness :value :synchronized t)
   "The scanners COMPILE-REGEX made that are still in use, by the pattern and
-how it was compiled (case folding, CRLF, thoroughness): the same pattern is
+how it was compiled (case folding and thoroughness): the same pattern is
 compiled once while its scanner is kept.")
 
 (sb-ext:defglobal **recent-regexes** (make-array 4 :initial-element nil)
@@ -56,41 +56,51 @@ syntax error, for a pattern that cannot be used (REGEX-PROBLEM words why)."
                   (svref **recent-regexes** (mod (incf **recent-regex-count**) (length **recent-regexes**)))
                   scanner))))))
 
+(defun engine-scanners (tree filtered case-fold &key (guarded t))
+  "The scanners of TREE, a cl-ppcre parse tree with its case folded
+\(FOLD-TREE): the one for any text, its lines ending as every text's do
+\(LINE-TREE), and as a second value the one for a text whose lines end at
+newlines alone, which is quicker, or NIL when it would be the same; as a
+third value the tree the first is made from. At the end of a window cut short
+of the text (WINDOW-CUT-TREE) those answer as the text would for \\z and \\Z
+alone. A fourth value, unless not GUARDED, is a cons of the two that answer so
+for $, \\b, \\B and lookaheads too, or NIL when they would be the same
+\(REGEX-TRAITS-GUARDED). FILTERED when TREE holds named patterns read by code
+\(FILTER-TREE); CASE-FOLD as for COMPILE-REGEX."
+  (let ((cl-ppcre:*use-bmh-matchers* t))
+    ;; constant text found by skipping (Boyer-Moore-Horspool): three times faster
+    ;; where matches are many and case is folded
+    (flet ((trees-of (exact)
+             (let ((cut (window-cut-tree tree :case-fold case-fold :exact exact)))
+               (cons (line-tree cut :exact exact) (line-tree cut :returns nil :exact exact))))
+           (scanners-of (trees)
+             (flet ((scanner-of (tree)
+                      ;; card numbers: read by code as they are matched
+                      (cl-ppcre:create-scanner (if filtered (filter-tree tree) tree)
+                                               :case-insensitive-mode case-fold :multi-line-mode t)))
+               (cons (scanner-of (car trees)) (and (not (equal (cdr trees) (car trees))) (scanner-of (cdr trees)))))))
+      (let* ((trees (trees-of nil))
+             (scanners (scanners-of trees))
+             (exact (and guarded (trees-of t))))
+        (values (car scanners) (cdr scanners) (car trees)
+                (and exact (not (equal exact trees)) (scanners-of exact)))))))
+
 (defun compile-engine-pattern (regex case-fold thorough)
   "COMPILE-REGEX's work on REGEX, as ENGINE-PATTERN gives it."
   (let* ((tree (handler-case (cl-ppcre:parse-string regex) (cl-ppcre:ppcre-syntax-error () nil)))
          (filtered (and tree (search *filter-mark* regex)))
          ;; case ignored as Unicode folds it: s the long s too, sigma the final sigma
          (folded (and tree (multiple-value-list (fold-tree tree case-fold))))
-         ;; \z and \Z at the text's end, not at each window's
-         (ends (and tree (text-end-tree (first folded))))
-         (lines (and tree (line-tree ends)))
-         (scanner (let ((cl-ppcre:*use-bmh-matchers* t))
-                    ;; constant text found by skipping (Boyer-Moore-Horspool): three times faster
-                    ;; where matches are many and case is folded
-                    (cl-ppcre:create-scanner (cond (filtered
-                                                    ;; card numbers: read by code as they are matched
-                                                    (filter-tree lines))
-                                                   (tree lines)
-                                                   (t regex))
-                                             :case-insensitive-mode case-fold :multi-line-mode t)))
-         ;; for text without a carriage return, where its lines end at newlines alone, the
-         ;; pattern as written does the same, and quicker
-         (plain (and tree (not (equal (if (stringp ends) (list :sequence ends) ends) lines))
-                     (let ((cl-ppcre:*use-bmh-matchers* t))
-                       (cl-ppcre:create-scanner (if filtered (filter-tree ends) ends)
-                                                :case-insensitive-mode case-fold :multi-line-mode t))))
+         (scanners (and tree (multiple-value-list (engine-scanners (first folded) filtered case-fold))))
+         (scanner (or (first scanners)
+                      (cl-ppcre:create-scanner regex :case-insensitive-mode case-fold :multi-line-mode t)))
+         (plain (second scanners))
          ;; the pattern as it was before its letters took in what they fold with past ASCII: it finds
          ;; the same in text that is all ASCII, and quicker; not when a character of it past ASCII
          ;; folds with an ASCII letter, which only the pattern folded finds there
          (narrow (and tree (second folded) (notany #'folds-with-ascii-p (second folded))
-                      (let* ((ends (text-end-tree tree)) (lines (line-tree ends)) (cl-ppcre:*use-bmh-matchers* t))
-                        (flet ((scanner-of (tree)
-                                 (cl-ppcre:create-scanner (if filtered (filter-tree tree) tree)
-                                                          :case-insensitive-mode case-fold :multi-line-mode t)))
-                          (cons (scanner-of lines)
-                                (and (not (equal (if (stringp ends) (list :sequence ends) ends) lines))
-                                     (scanner-of ends))))))))
+                      (multiple-value-bind (scanner plain) (engine-scanners tree filtered case-fold :guarded nil)
+                        (cons scanner plain)))))
     (when tree
       ;; (?i) and the like, and a group's own, (?i:a): what a match must hold, and
       ;; whether it stays within a line, cannot be read from the text then
@@ -114,7 +124,8 @@ syntax error, for a pattern that cannot be used (REGEX-PROBLEM words why)."
           (setf (gethash scanner **regex-traits**)
                 (let ((line-bound (and (not flags) (not (crosses-lines-p tree)))))
                   (make-regex-traits :needle (and literal (needle-octets literal case-fold)) :fold case-fold
-                                     :shape shape :plain plain
+                                     :shape shape :plain plain :guarded (fourth scanners)
+                                     :taken (and (fourth scanners) (ascii-taken tree case-fold))
                                      :variants (and (or literal shape) (fold-variants (second folded)))
                                      :narrow narrow
                                      :prefix (and (or literal shape) prefix-p)
@@ -122,7 +133,9 @@ syntax error, for a pattern that cannot be used (REGEX-PROBLEM words why)."
                                      ;; a filter may read the lines around its own
                                      :alone (and line-bound (not filtered) (line-alone-p tree))
                                      :end-anchored (end-anchored-p tree)
-                                     :context (max +regex-context+ (lookbehind-octets lines))
+                                     ;; a character more than the lookbehinds reach: the first of a window, taken
+                                     ;; for the text's (\A), is never one they land on but at the text's start
+                                     :context (max +regex-context+ (+ 4 (lookbehind-octets (third scanners))))
                                      :reach (let ((most (and thorough (not line-bound) (tree-max-octets tree))))
                                               (cond ((or (not thorough) line-bound) +regex-overlap+)
                                                     (most (min *regex-longest-match* (max +regex-overlap+ most)))
@@ -158,8 +171,8 @@ taken the other way round when INVERTED, matches CHAR in either case."
                             (:non-digit-class (not (char<= #\0 c #\9)))
                             (:whitespace-char-class (tuatara.text:blank-char-p c))
                             (:non-whitespace-char-class (not (tuatara.text:blank-char-p c)))
-                            (:word-char-class (or (alphanumericp c) (char= c #\_)))
-                            (:non-word-char-class (not (or (alphanumericp c) (char= c #\_))))))
+                            (:word-char-class (regex-word-char-p c))
+                            (:non-word-char-class (not (regex-word-char-p c)))))
                          ((eq (first item) :range) (char<= (second item) c (third item)))
                          ((eq (first item) :property) (funcall (character-property (second item)) c))
                          ((eq (first item) :inverted-property) (not (funcall (character-property (second item)) c)))))
@@ -277,19 +290,23 @@ has no upper-case letter (for a regular expression, outside an escape, and
 naming no case: REGEX-CASE-FOLD-P). With OR-TEXT, a PATTERN that is no
 regular expression is taken as literal text; otherwise that signals, as
 COMPILE-REGEX does. With UNTRUSTED, for a pattern from a file, a regular
-expression that repeats a repeated part without bound (NESTED-REPEAT-P) is
-refused as one that is no regular expression is."
+expression that repeats a repeated part without bound (NESTED-REPEAT-P), or
+that stands for more characters than one of your own named patterns may
+\(*OWN-NAMED-PATTERN-MOST*, REPEATED-SIZE), is refused as one that is no
+regular expression is."
   (flet ((text ()
            (compile-regex (cl-ppcre:quote-meta-chars pattern)
                           :case-fold (if fold-given case-fold (case-fold-p pattern))))
          (regex ()
+           (when (and untrusted (> (repeated-size (engine-pattern pattern)) *own-named-pattern-most*))
+             (refuse-pattern "not run from a file: it stands for more than ~:d characters" *own-named-pattern-most*))
            (let ((cause (and untrusted (nested-repeat-p pattern))))
              (when cause
-               (refuse-pattern (format nil "not run from a file: ~a, which can take for ever"
-                                       (ecase cause
-                                         (:repeat "a repeat of a part that itself repeats")
-                                         (:back-reference "a repeat of a back-reference to a group that repeats")
-                                         (:choice "a repeat of a choice whose choices may start alike"))))))
+               (refuse-pattern "not run from a file: ~a, which can take for ever"
+                               (ecase cause
+                                 (:repeat "a repeat of a part that itself repeats")
+                                 (:back-reference "a repeat of a back-reference to a group that repeats")
+                                 (:choice "a repeat of a choice whose choices may start alike")))))
            (compile-regex pattern :case-fold (if fold-given case-fold (regex-case-fold-p pattern)))))
     (cond ((not regex) (text))
           (or-text (or (tuatara.runtime:ignoring-errors-reported ("reading ~s as a regular expression" pattern)
@@ -297,3 +314,11 @@ refused as one that is no regular expression is."
                            ((or cl-ppcre:ppcre-syntax-error pattern-refused) () nil)))
                        (text)))
           (t (regex)))))
+
+(defun compile-pattern-or-why (pattern &rest options)
+  "A scanner for PATTERN as COMPILE-PATTERN makes it with OPTIONS, or NIL and,
+as a second value, the condition saying why it is no regular expression, or
+why it was refused (PATTERN-REFUSED)."
+  (handler-case (apply #'compile-pattern pattern options)
+    ((or cl-ppcre:ppcre-syntax-error pattern-refused) (condition)
+      (values nil condition))))

@@ -58,6 +58,28 @@
     (tuatara.buffer:buffer-undo b)
     (is string= "aé b c d" (tuatara.buffer:buffer-string b))))
 
+;; the functions told of a splice before it is made see the text it puts in place of its first span:
+;; itself, or past a limit its first and last octets with a newline between them when it may hold one
+(define-test (buffer splice-told-what-goes-in)
+  (with-test-buffer (b "*told*" :text "abcdef")
+    (let* ((told '())
+           (tuatara.buffer:*before-edit-functions*
+             (list (lambda (buffer edits)
+                     (declare (ignore buffer))
+                     (push (map 'list (lambda (e)
+                                        (list (tuatara.text:edit-start e) (tuatara.text:edit-end e)
+                                              (map 'string #'code-char (or (tuatara.text:edit-insert e) #()))))
+                                edits)
+                           told)))))
+      (tuatara.buffer:buffer-splice-spans b (list (cons 1 1) (cons 3 4)) (tuatara.text:string->rope "XY"))
+      (let ((tuatara.buffer::*spliced-octets-shown* 2))
+        (tuatara.buffer:buffer-splice b 0 0 (tuatara.text:string->rope "pqrs"))
+        (tuatara.buffer:buffer-splice b 0 0 (tuatara.text:string->rope (format nil "p~%s"))))
+      (is equal (list (list (list 1 1 "XY") (list 3 4 ""))
+                      (list (list 0 0 "ps"))
+                      (list (list 0 0 (format nil "p~%s"))))
+          (reverse told)))))
+
 (define-test (buffer replace-joins-undo-group)
   ;; a replacement given :group undoes with the change before it, as typing does
   (with-test-buffer (b "*u*" :text "abc")
@@ -101,6 +123,38 @@
     (tuatara.buffer:buffer-insert b 0 "X")
     (false (tuatara.buffer:buffer-redo b))
     (is string= "Xabcdef" (tuatara.buffer:buffer-string b))))
+
+;; whoever holds a version is given every batch made since, whatever the undo
+;; history kept of them and whenever the collector ran
+(define-test (buffer batches-kept-by-the-version)
+  (let ((*random-state* (sb-ext:seed-random-state 2911))
+        (tuatara.buffer:*undo-limit* 400) (tuatara.buffer:*undo-let-go-functions* '()))
+    (with-test-buffer (b "*batches*" :text "one two three")
+      (let ((held '()))
+        (dotimes (step 200)
+          (push (tuatara.buffer:buffer-version b) held)
+          (let ((size (length (tuatara.buffer:buffer-string b))))
+            (case (random 7)
+              ((0 1 2) (tuatara.buffer:buffer-insert b (random (1+ size)) (string (code-char (+ 97 (random 26))))
+                                                     :group (zerop (random 3))))
+              (3 (when (plusp size)
+                   (let ((start (random size)))
+                     (tuatara.buffer:buffer-delete b start (min size (+ start 1 (random 3)))
+                                                   :group (zerop (random 3))))))
+              (4 (tuatara.buffer:buffer-undo b))
+              (5 (tuatara.buffer:buffer-redo b))
+              (6 (when (zerop (random 4)) (tuatara.buffer:forget-history b))))))
+        (loop repeat 3 do (sb-sys:scrub-control-stack) (sb-ext:gc :full t))
+        (let ((now (tuatara.buffer:buffer-version b)))
+          (dolist (version held)
+            (let ((batches (tuatara.text:version-batches version now)))
+              (true (listp batches) "version ~a is given ~s" (tuatara.text:version-number version) batches)
+              (when (listp batches)
+                (is string= (tuatara.buffer:buffer-string b)
+                    (tuatara.text:rope-string
+                     (reduce (lambda (rope batch)
+                               (tuatara.text:apply-edits rope (tuatara.text::batch-redo-edits batch)))
+                             batches :initial-value (tuatara.text:version-rope version))))))))))))
 
 (define-test (buffer lines-and-columns)
   (with-test-buffer (b "*l*" :text (format nil "one~%twoé~%three"))
@@ -235,23 +289,21 @@
                   for swap = (tuatara.text:batch-swap batch)
                   sum (if swap
                           (tuatara.buffer::swap-held-octets swap)
-                          (loop for e across (tuatara.text:batch-edits batch)
-                                sum (+ tuatara.buffer::+edit-octets+ (tuatara.text:edit-insert-length e)
-                                       (tuatara.text:edit-delete-length e)))))))
+                          (tuatara.text:batch-octets batch)))))
 
 (defun hundred-octets-at-end (buffer)
   "Put a hundred x at the end of BUFFER, an undo group of its own."
   (tuatara.buffer:buffer-insert buffer (tuatara.buffer:buffer-size buffer) (make-string 100 :initial-element #\x)))
 
 (define-test (buffer undo-limit-lets-go-oldest)
-  ;; each insertion holds 196 octets: past 1000 the oldest go until at most 750 is held
-  (let ((tuatara.buffer:*undo-limit* 1000) (tuatara.buffer:*undo-let-go-functions* '()))
+  ;; each insertion holds 256 octets: past 1300 the oldest go until at most 975 is held
+  (let ((tuatara.buffer:*undo-limit* 1300) (tuatara.buffer:*undo-let-go-functions* '()))
     (with-test-buffer (b "*undo limit*" :text "start")
       (let ((texts (list (tuatara.buffer:buffer-string b))))
         (loop repeat 10 do (hundred-octets-at-end b) (push (tuatara.buffer:buffer-string b) texts))
         (is = 4 (length (tuatara.buffer:buffer-undo-stack b)))
         (is = (recounted-undo-octets b) (tuatara.buffer:buffer-undo-octets b))
-        (true (<= (tuatara.buffer:buffer-undo-octets b) 1000))
+        (true (<= (tuatara.buffer:buffer-undo-octets b) 1300))
         ;; the four newest undo, the fifth is gone
         (loop for i from 1 to 4
               do (true (tuatara.buffer:buffer-undo b))
@@ -263,6 +315,107 @@
         (is string= (first texts) (tuatara.buffer:buffer-string b))
         (is = (recounted-undo-octets b) (tuatara.buffer:buffer-undo-octets b))))))
 
+(define-test (buffer undo-redo-at-many-places-round-trips)
+  ;; edits at many places, some typed on into one group, undone and redone at random: the text is always
+  ;; the one the history stands at, and what the stacks hold is what their batches hold
+  (let ((*random-state* (sb-ext:seed-random-state 1306)) (tuatara.buffer:*undo-limit* nil))
+    (with-test-buffer (b "*undo at places*" :text (random-text 200))
+      (let ((done (list (tuatara.buffer:buffer-string b))) (undone '()))
+        (dotimes (step 200)
+          (case (random 4)
+            (0 (when (tuatara.buffer:buffer-undo b)
+                 (push (pop done) undone)))
+            (1 (when (tuatara.buffer:buffer-redo b)
+                 (push (pop undone) done)))
+            (t (let ((s (tuatara.buffer:buffer-string b)))
+                 (multiple-value-bind (edits expected) (if (zerop (random 2)) (random-batch s) (random-shared-batch s))
+                   (when (plusp (length edits))
+                     (let ((group (and (rest done) (zerop (random 3)))))
+                       (tuatara.buffer:buffer-edit b edits :group group)
+                       ;; typed on into the newest group: one undo takes both back
+                       (when group (pop done))
+                       (push expected done)
+                       (setf undone '())))))))
+          (is string= (first done) (tuatara.buffer:buffer-string b))
+          (is = (recounted-undo-octets b) (tuatara.buffer:buffer-undo-octets b)))))))
+
+(define-test (buffer redo-counts-empty-inserts-alike)
+  ;; deletions at four places, each with an empty insert of its own, as a rewrite to nothing gives them; a
+  ;; change after; both taken back and the first made again: the count is what the batches hold
+  (let ((tuatara.buffer:*undo-limit* nil))
+    (with-test-buffer (b "*redo empty inserts*" :text "a1b2c3d4e5")
+      (tuatara.buffer:buffer-edit b (coerce (loop for k below 4
+                                                  collect (tuatara.text:make-edit
+                                                           (+ 1 (* 2 k)) (+ 2 (* 2 k))
+                                                           (make-array 0 :element-type '(unsigned-byte 8))))
+                                            'simple-vector))
+      (tuatara.buffer:buffer-insert b 0 "x")
+      (true (tuatara.buffer:buffer-undo b))
+      (true (tuatara.buffer:buffer-undo b))
+      (true (tuatara.buffer:buffer-redo b))
+      (is string= "abcde5" (tuatara.buffer:buffer-string b))
+      (is = (recounted-undo-octets b) (tuatara.buffer:buffer-undo-octets b)))))
+
+(define-test (buffer undo-of-one-deletion-copies-it-once)
+  ;; one large deletion taken back puts back the octets it kept, not a copy of them: one more octet deleted
+  ;; makes its u about one octet more (two before)
+  (let ((tuatara.buffer:*undo-limit* nil))
+    (flet ((undo-cost (size)
+             (with-test-buffer (b "*one deletion*" :text (make-string (+ size 1000) :initial-element #\a))
+               (tuatara.buffer:buffer-edit b (vector (tuatara.text:make-edit 500 (+ 500 size))))
+               (let ((before (sb-ext:get-bytes-consed)))
+                 (true (tuatara.buffer:buffer-undo b))
+                 (prog1 (- (sb-ext:get-bytes-consed) before)
+                   (is = (+ size 1000) (tuatara.buffer:buffer-size b)))))))
+      ;; the first u in the image does work of its own, once
+      (undo-cost (* 2 1024 1024))
+      (let ((small (undo-cost (* 2 1024 1024))) (large (undo-cost (* 4 1024 1024))))
+        (true (< (/ (- large small) (* 2 1024 1024)) 1.5))))))
+
+(define-test (buffer undo-and-redo-at-many-places-copy-little)
+  ;; replacements of their own at many places, and one insert at many places, taken back and made again
+  ;; ten times: the batch each u and redo makes keeps the octets the one before kept, not a copy joined
+  ;; again, and the edits applied put in their parts of them and keep nothing of what they take away.
+  ;; One more place costs replacements a u about 140 octets and a redo about 245 (290 and 455 when each
+  ;; edit had copies of its own). Undo and redo fill in the same EDIT records again, so that one insert
+  ;; at many places makes none a place
+  (let ((tuatara.buffer:*undo-limit* nil))
+    (flet ((costs (n edit)
+             (with-test-buffer (b "*places*" :text (with-output-to-string (o) (loop repeat n do (write-string "ab" o))))
+               (tuatara.buffer:buffer-edit b (coerce (loop for k below n collect (funcall edit k)) 'simple-vector))
+               (let ((made (tuatara.buffer:buffer-string b)) (undo 0) (redo 0))
+                 (dotimes (i 10)
+                   (let ((before (sb-ext:get-bytes-consed)))
+                     (true (tuatara.buffer:buffer-undo b))
+                     (incf undo (- (sb-ext:get-bytes-consed) before))
+                     (setf before (sb-ext:get-bytes-consed))
+                     (true (tuatara.buffer:buffer-redo b))
+                     (incf redo (- (sb-ext:get-bytes-consed) before))))
+                 (is string= made (tuatara.buffer:buffer-string b))
+                 (values (/ undo 10) (/ redo 10)))))
+           (replacement (k)
+             (tuatara.text:make-edit (* 2 k) (1+ (* 2 k))
+                                     (tuatara.text:string-octets
+                                      (concatenate 'string (string (code-char (+ 97 (mod k 26))))
+                                                   (make-string 119 :initial-element #\z))))))
+      (let ((x (tuatara.text:string-octets "x")))
+        (flet ((insert (k) (tuatara.text:make-edit (* 2 k) (* 2 k) x))
+               (per-place (edit)
+                 ;; the first u and redo in the image do work of their own, once
+                 (costs 1000 edit)
+                 (multiple-value-bind (undo-few redo-few) (costs 1000 edit)
+                   (multiple-value-bind (undo-many redo-many) (costs 2000 edit)
+                     (values (/ (- undo-many undo-few) 1000) (/ (- redo-many redo-few) 1000))))))
+          (multiple-value-bind (undo redo) (per-place #'replacement)
+            (true (< undo 200) "~,1f octets a place for a u" undo)
+            (true (< redo 320) "~,1f octets a place for a redo" redo))
+          ;; one insert at 4,000 places: a u and a redo make far less than a record a place (main made
+          ;; about 617 and 141 KB; with a record a place they made about 90 and 84 octets a place)
+          (costs 4000 #'insert)
+          (multiple-value-bind (undo redo) (costs 4000 #'insert)
+            (true (< undo 300000) "~:d octets a u" undo)
+            (true (< redo 60000) "~:d octets a redo" redo)))))))
+
 (define-test (buffer undo-limit-keeps-newest-group)
   ;; a change larger than the limit is kept whole, and undoes
   (let ((tuatara.buffer:*undo-limit* 100) (tuatara.buffer:*undo-let-go-functions* '()))
@@ -270,7 +423,9 @@
       (tuatara.buffer:buffer-insert b 0 "y")
       (tuatara.buffer:buffer-insert b 0 (make-string 1000 :initial-element #\z))
       (is = 1 (length (tuatara.buffer:buffer-undo-stack b)))
-      (is = (+ 1000 tuatara.buffer::+edit-octets+) (tuatara.buffer:buffer-undo-octets b))
+      (let ((held (tuatara.buffer:buffer-undo-octets b)))
+        (is = (recounted-undo-octets b) held)
+        (true (< 1000 held 1200)))
       (true (tuatara.buffer:buffer-undo b))
       (is string= "yabc" (tuatara.buffer:buffer-string b))
       (false (tuatara.buffer:buffer-undo b)))))
@@ -358,11 +513,34 @@
           (true (< four-thousand
                    (+ 0.02 (* 8 thousand))) "1,000 keys ~,3f s, 4,000 keys ~,3f s" thousand four-thousand))))))
 
+(define-test (buffer carry-past-a-batch-grows-with-its-edits)
+  ;; a batch of edits made while a job ran is carried past the pieces an earlier batch left in a
+  ;; time growing with the edits and pieces, not with their product
+  (flet ((carry-time (count)
+           (flet ((batch (step offset)
+                    (let ((text (make-string (+ offset (* count step)) :initial-element #\a)))
+                      (nth-value 1 (tuatara.text:edits-batch
+                                    (tuatara.text:make-rope text)
+                                    (coerce (loop with x = (tuatara.text:string-octets "x")
+                                                  for i below count
+                                                  for at = (+ offset (* i step))
+                                                  collect (tuatara.text:make-edit at at x))
+                                            'simple-vector))))))
+             (let ((pieces (tuatara.buffer::carry-pieces)) (same (lambda (p bias) (declare (ignore bias)) p)))
+               (tuatara.buffer::carry-pieces-past pieces same (batch 20 0))
+               (let ((start (thread-cpu-time)))
+                 (tuatara.buffer::carry-pieces-past pieces same (batch 21 5))
+                 (prog1 (- (thread-cpu-time) start)
+                   (true (> (fill-pointer pieces) (* 3 count)) "pieces after two batches of ~:d" count)))))))
+    (carry-time 1000)
+    (let ((few (max 1 (carry-time 4000))) (many (carry-time 16000)))
+      (true (< many (* 8 few)) "~:d for 16,000 edits against ~:d for 4,000 (internal time units)" many few))))
+
 (define-test (buffer undo-limit-change-where-begun)
   ;; with a limit, a job's change laid out where it began still undoes right: the edits made
   ;; meanwhile first, then the job's change; of the history under it the oldest let go, never
   ;; the part a place in the history stands on
-  (let ((tuatara.buffer:*undo-limit* 1700) (tuatara.buffer:*undo-let-go-functions* '()))
+  (let ((tuatara.buffer:*undo-limit* 2000) (tuatara.buffer:*undo-let-go-functions* '()))
     (with-test-buffer (b "*undo where begun*" :text "abcdef")
       (loop repeat 5 do (hundred-octets-at-end b))
       (let* ((since (tuatara.buffer:buffer-undo-stack b))
@@ -383,7 +561,7 @@
           (is eq :where-begun (tuatara.buffer:buffer-take-in-job-result
                                b final same same :since since :begun (tuatara.text:make-swap begun rope same same)))
           (is = (recounted-undo-octets b) (tuatara.buffer:buffer-undo-octets b))
-          (true (<= (tuatara.buffer:buffer-undo-octets b) 1700))
+          (true (<= (tuatara.buffer:buffer-undo-octets b) 2000))
           (loop repeat 5 do (true (tuatara.buffer:buffer-undo b)))
           (is string= done-string (tuatara.buffer:buffer-string b))
           (true (tuatara.buffer:buffer-undo b))
@@ -392,6 +570,43 @@
           (false (tuatara.buffer:buffer-undo b))
           (loop repeat 8 do (true (tuatara.buffer:buffer-redo b)))
           (is string= (tuatara.text:rope-string final) (tuatara.buffer:buffer-string b)))))))
+
+(define-test (buffer undo-point-whatever-change-functions-do)
+  ;; point after an undo stands where the change taken back began, though a function told of the change
+  ;; takes back a change in another buffer meanwhile
+  (with-test-buffer (a "*undo point a*" :text "0123456789")
+    (with-test-buffer (b "*undo point b*" :text "abcdefghij")
+      (tuatara.buffer:buffer-edit a (vector (tuatara.text:make-edit 5 5 (tuatara.text:string-octets "x"))))
+      (tuatara.buffer:buffer-edit b (vector (tuatara.text:make-edit 0 0 (tuatara.text:string-octets "y"))))
+      (push (lambda (buffer batch)
+              (declare (ignore buffer batch))
+              (when (tuatara.buffer:buffer-undo-stack b) (tuatara.buffer:buffer-undo b)))
+            (tuatara.buffer:buffer-change-functions a))
+      (true (tuatara.buffer:buffer-undo a))
+      (is string= "0123456789" (tuatara.buffer:buffer-string a))
+      (is string= "abcdefghij" (tuatara.buffer:buffer-string b))
+      (is = 5 (tuatara.buffer:buffer-point a)))))
+
+(define-test (buffer carried-changes-keep-their-inserts)
+  ;; changes made while a job ran, carried onto its result laid out where it began, keep the
+  ;; octets they put in as they were kept, not copies of them
+  (let ((same (lambda (p bias) (declare (ignore bias)) p)))
+    (with-test-buffer (b "*carried inserts*" :text "abcdef")
+      (let ((since (tuatara.buffer:buffer-undo-stack b)))
+        (tuatara.buffer:buffer-edit b (vector (tuatara.text:make-edit 4 4 (tuatara.text:string-octets "one"))
+                                              (tuatara.text:make-edit 6 6 (tuatara.text:string-octets "two"))))
+        (let* ((made (first (first (tuatara.buffer:buffer-undo-stack b))))
+               (begun (tuatara.buffer:buffer-text-at b since))
+               (rope (tuatara.text:splice-rope begun 0 3 (tuatara.text:string->rope "ABC")))
+               (final (tuatara.text:string->rope "ABCdoneeftwo")))
+          (is eq :where-begun (tuatara.buffer:buffer-take-in-job-result
+                               b final same same :since since :begun (tuatara.text:make-swap begun rope same same)))
+          (is string= "ABCdoneeftwo" (tuatara.buffer:buffer-string b))
+          (let ((carried (find-if (lambda (batch) (and (not (eq batch made)) (null (tuatara.text:batch-swap batch))
+                                                       (= 2 (tuatara.text:batch-edit-count batch))))
+                                  (apply #'append (tuatara.buffer:buffer-undo-stack b)))))
+            (true carried)
+            (is eq (tuatara.text::batch-inserts made) (tuatara.text::batch-inserts carried))))))))
 
 (define-test (buffer job-result-checked-against-changes-carried)
   ;; a result that the changes made meanwhile do not lead to, though as long, goes on top, not where the job began
@@ -500,3 +715,91 @@
         (tuatara.buffer:buffer-insert b 0 "zero")
         (is = 0 (tuatara.defaults::put-text-by-lines b rope nil :edits edits))
         (is string= (concatenate 'string "zero" new) (tuatara.buffer:buffer-string b))))))
+
+(define-test (buffer splice-keeps-before-anchors-before)
+  ;; text spliced in at a place leaves what stays before it there before it, as a small edit does:
+  ;; the mark, and the start of the part narrowed to, which then holds the text put in
+  (let ((tuatara.buffer:*large-edit-octets* 4)
+        (b (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "splice bias") :text "abcdefgh")))
+    (unwind-protect
+         (progn
+           (setf (tuatara.buffer:buffer-mark b) 4)
+           (tuatara.buffer:narrow-buffer b 4 8)
+           (tuatara.buffer:buffer-insert b 4 (tuatara.text:string->rope "XXXXXXXX"))
+           (is = 4 (tuatara.buffer:buffer-mark b))
+           (is equal '(4 16) (multiple-value-list (tuatara.buffer:buffer-bounds b)))
+           ;; at the end of the text a splice replaces: before what goes in
+           (tuatara.buffer:widen-buffer b)
+           (setf (tuatara.buffer:buffer-mark b) 12)
+           (tuatara.buffer:buffer-replace b 4 12 (tuatara.text:string->rope "YYYYYYYYYY"))
+           (is = 4 (tuatara.buffer:buffer-mark b)))
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (buffer no-edits-change-nothing)
+  (let ((b (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "no edits") :text "abc")))
+    (unwind-protect
+         (let ((version (tuatara.buffer:buffer-version b)))
+           (is = 0 (length (tuatara.buffer:buffer-edit b #())))
+           (is eq version (tuatara.buffer:buffer-version b))
+           (false (tuatara.buffer:buffer-modified-p b))
+           (false (tuatara.buffer:buffer-undo-stack b)))
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (buffer undo-of-a-splice-outside-said)
+  ;; undoing a change outside the part shown says so, whether it was an edit or a splice; one
+  ;; inside does not
+  (flet ((outside (large start end narrow-start narrow-end)
+           (let ((tuatara.buffer:*large-edit-octets* (if large 2 (* 64 1024 1024)))
+                 (b (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "undo outside")
+                                                :text "0123456789abcdef")))
+             (unwind-protect
+                  (progn (tuatara.buffer:buffer-delete b start end)
+                         (tuatara.buffer:narrow-buffer b narrow-start narrow-end)
+                         (nth-value 1 (tuatara.buffer:buffer-undo b)))
+               (tuatara.buffer:kill-buffer b)))))
+    (true (outside nil 0 4 6 10))
+    (true (outside t 0 4 6 10))
+    (false (outside nil 6 7 2 10))))
+
+(define-test (buffer splice-asked-about-its-spans)
+  ;; a splice shows the functions that may refuse an edit the spans it takes away, not the whole
+  ;; text, and a refusal leaves the text as it was
+  (let* ((tuatara.buffer:*large-edit-octets* 4)
+         (seen '())
+         (refuse nil)
+         (tuatara.buffer:*before-edit-functions*
+           (list (lambda (buffer edits)
+                   (declare (ignore buffer))
+                   (push (map 'list (lambda (e) (list (tuatara.text:edit-start e) (tuatara.text:edit-end e))) edits)
+                         seen)
+                   (when refuse (error "refused for a test")))))
+         (b (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "splice asked") :text "0123456789abcdef")))
+    (unwind-protect
+         (progn
+           (tuatara.buffer:buffer-delete b 2 10)
+           (is equal '(((2 10))) seen)
+           (is string= "01abcdef" (tuatara.buffer:buffer-string b))
+           (setf refuse t)
+           (fail (tuatara.buffer:buffer-delete b 1 7))
+           (is string= "01abcdef" (tuatara.buffer:buffer-string b)))
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (buffer lines-sharing-a-hash-still-differ)
+  ;; two lines whose hashes are made the same are still two lines: the differences are found by the
+  ;; text, for the edits that change a buffer and for the lines a diff shows
+  (flet ((alike (function &rest arguments)
+           (let ((hashes (apply function arguments)))
+             (make-array (length hashes) :element-type 'fixnum :initial-element 7))))
+    (sb-int:encapsulate 'tuatara.defaults::rope-line-hashes 'alike #'alike)
+    (sb-int:encapsulate 'tuatara.defaults::string-hashes 'alike #'alike)
+    (unwind-protect
+         (let* ((old (format nil "one~%two~%three~%"))
+                (new (format nil "one~%2~%three~%"))
+                (rope (tuatara.text:string->rope old)))
+           (is string= new (tuatara.text:rope-string
+                            (tuatara.text:apply-edits rope (tuatara.defaults::line-edits rope new))))
+           (is equal '((:removed "two") (:added "2"))
+               (tuatara.defaults::line-diff '("one" "two" "three") '("one" "2" "three")))
+           (true (search "-two" (tuatara.defaults::unified-diff '("one" "two" "three") '("one" "2" "three")))))
+      (sb-int:unencapsulate 'tuatara.defaults::rope-line-hashes 'alike)
+      (sb-int:unencapsulate 'tuatara.defaults::string-hashes 'alike))))

@@ -105,6 +105,24 @@ decided on."
   (false (tuatara.packages::tuatara-fits-p "9.0"))
   (false (tuatara.packages::tuatara-fits-p (format nil "~a.1" (tuatara:version)))))
 
+(define-test (package-trust plain-transport-only-when-asked)
+  ;; git for packages goes over http:// only with :plain t, and over git:// never without it; 127.0.0.1 port 1,
+  ;; where nothing listens, so nothing leaves this machine
+  (with-test-directory (dir)
+    (let ((probe (namestring dir)))
+      (tuatara.packages::package-git probe "init" "--quiet")
+      (flet ((said (plain address)
+               (handler-case (let ((tuatara.packages::*package-plain-transport* plain)
+                                   (tuatara.packages::*package-git-seconds* 20))
+                               (tuatara.packages::package-git probe "ls-remote" address "HEAD")
+                               "answered")
+                 (error (condition) (princ-to-string condition)))))
+        (false (search "not allowed" (said t "http://127.0.0.1:1/x.git")))
+        (false (search "not allowed" (said t "git://127.0.0.1:1/x.git")))
+        (true (search "not allowed" (said nil "git://127.0.0.1:1/x.git")))
+        (true (search "not allowed" (said nil "http://127.0.0.1:1/x.git")))
+        (true (search "not allowed" (said t "ftp://127.0.0.1:1/x.git")))))))
+
 (define-test (package-trust newer-tuatara-passed-over)
   ;; the newest commits need a newer Tuatara: the newest that fits is taken; saying nothing fits
   (with-trust-repository (dir where)
@@ -521,14 +539,15 @@ the tests' own keyring lacks: the directory and the key's fingerprint."
              (and key (let ((n (subseq key (length "GIT_CONFIG_KEY_") (position #\= key))))
                         (let ((value (find-if (lambda (e) (uiop:string-prefix-p (format nil "GIT_CONFIG_VALUE_~a=" n) e)) environment)))
                           (subseq value (1+ (position #\= value)))))))))
-    (let ((tuatara.packages::*package-plain-transport* nil))
-      (is equal "never" (setting "protocol.http.allow"))
-      (is equal "never" (setting "protocol.git.allow"))
-      (is equal "never" (setting "protocol.ftp.allow"))
-      (is equal "/dev/null" (setting "core.hooksPath")))
-    (let ((tuatara.packages::*package-plain-transport* t))
-      (false (setting "protocol.http.allow"))
-      (is equal "never" (setting "protocol.ftp.allow"))))
+    (flet ((protocols ()
+             (find-if (lambda (e) (uiop:string-prefix-p "GIT_ALLOW_PROTOCOL=" e))
+                      (tuatara.packages::package-git-environment))))
+      ;; git holds to GIT_ALLOW_PROTOCOL whatever its configuration says
+      (let ((tuatara.packages::*package-plain-transport* nil))
+        (is equal "GIT_ALLOW_PROTOCOL=https:ssh:file" (protocols))
+        (is equal "/dev/null" (setting "core.hooksPath")))
+      (let ((tuatara.packages::*package-plain-transport* t))
+        (is equal "GIT_ALLOW_PROTOCOL=https:ssh:file:http:git" (protocols)))))
   (fail (tuatara-user:package-source "ftp" "ftp://example.org/pkgv.git"))
   (fail (tuatara-user:load-package "pkgv" :source "ftps://example.org/pkgv.git")))
 
@@ -584,6 +603,23 @@ the tests' own keyring lacks: the directory and the key's fingerprint."
         (is equal bob-print (second (tuatara.defaults::state-list-find tuatara.packages::*package-trust* where)))
         ;; the tag was fetched apart: nothing written into the directory kept
         (is equal before (alexandria:read-file-into-string fetch-head)))))))
+
+(define-test (package-trust tag-not-fetched-not-read-as-unsigned)
+  ;; a directory fetched by its commit, checked for a signed tag: never taken for the commit, unsigned
+  (with-trust-repository (dir where)
+    (let* ((bob (trust-ssh-key dir "bob"))
+           (commit (trust-version dir "one"))
+           (kept (namestring (merge-pathnames "kept/" dir))))
+      (trust-git dir "-c" "gpg.format=ssh" "-c" (format nil "user.signingkey=~a" bob) "tag" "-s" "v1" "-m" "v1")
+      (tuatara.io:ensure-private-directory kept)
+      (tuatara.packages::package-git kept "init" "--quiet")
+      (tuatara.packages::package-git kept "fetch" "--quiet" "--depth=1" where commit)
+      (let ((signature (tuatara.packages::package-signature kept commit "v1" where)))
+        (is eq :error (getf signature :status))
+        (true (search "not fetched by its tag" (tuatara.packages::signer-words signature))))
+      ;; fetched by the tag, its signature is the one read
+      (tuatara.packages::package-git kept "fetch" "--quiet" "--depth=1" where "refs/tags/v1")
+      (false (eq :none (getf (tuatara.packages::package-signature kept commit "v1" where) :status))))))
 
 (define-test (package-trust signatures-read-strictly)
   ;; a tag's signature is its last block, not one written in its message
@@ -927,3 +963,15 @@ the tests' own keyring lacks: the directory and the key's fingerprint."
         (true (search (format nil "signed by the key ~a" alice-print) details) "~s" details)
         (true (search "v  shows its source" details))
         (false (tuatara.buffer:find-buffer "*Question*"))))))
+
+(define-test (package-trust fetched-by-tag-read-by-native-name)
+  ;; a packages directory whose name holds * or [ is read by its name as it is, not as a pattern
+  (with-test-directory (dir)
+    (let ((directory (concatenate 'string (tuatara.io:native dir) "odd*[name]/")))
+      (sb-posix:mkdir directory #o700)
+      (sb-posix:mkdir (concatenate 'string directory ".git") #o700)
+      (put-file (sb-ext:parse-native-namestring (concatenate 'string directory ".git/FETCH_HEAD"))
+                (format nil "0123~c~ctag 'v1' of https://example.invalid/p~%" #\Tab #\Tab))
+      (true (tuatara.packages::fetched-by-tag-p directory "v1"))
+      (false (tuatara.packages::fetched-by-tag-p directory "v2"))
+      (false (tuatara.packages::fetched-by-tag-p (concatenate 'string (tuatara.io:native dir) "none*/") "v1")))))

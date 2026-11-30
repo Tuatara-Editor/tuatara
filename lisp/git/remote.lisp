@@ -17,32 +17,44 @@
 
 (in-package #:tuatara.git)
 
-(defun git-network-environment (&rest settings)
-  "What git is given to fetch or push, with SETTINGS, each (KEY VALUE), of its
-configuration besides, when nobody is asked what ssh asks (GIT-NETWORK-VARIABLES)."
-  (git-network-variables nil nil settings))
+(defparameter *git-protocols* "https:ssh:git:file"
+  "The protocols git may reach a server by, as GIT_ALLOW_PROTOCOL lists them:
+https, ssh, git and directories on this computer.")
 
-(defun git-network-variables (ssh asking settings)
+(defun git-network-environment (settings &optional (protocols *git-protocols*))
+  "What git is given to fetch or push, with SETTINGS, each (KEY VALUE), of its
+configuration besides, by PROTOCOLS alone, when nobody is asked what ssh asks
+\(GIT-NETWORK-VARIABLES)."
+  (git-network-variables nil nil settings protocols))
+
+(defun git-network-variables (ssh asking settings &optional (protocols *git-protocols*))
   "The environment (NAME=VALUE strings) git reaches a server with, SETTINGS,
-each (KEY VALUE), of its configuration besides: only over https, ssh, git
-and to directories on this computer, so never to run a program an address
-names (ext::, or NAME:: for a helper git-remote-NAME), nor the ssh a
-repository's own configuration names. The keys and credentials it needs come from your agent
-and helpers. With SSH, the command running ssh, and ASKING, its environment
-\(CALL-ANSWERING-SSH), what ssh asks is put to you in the minibuffer: a key
-not seen before, a key's passphrase. Without, a key's passphrase the agent
-does not hold is asked in ssh's own window on a desktop
+each (KEY VALUE), of its configuration besides: only by PROTOCOLS, a list as
+GIT_ALLOW_PROTOCOL takes it, which git holds to whatever its configuration
+says (protocol.NAME.allow), so never to run a program an address names
+\(ext::, or NAME:: for a helper git-remote-NAME), nor the ssh a repository's
+own configuration names. The keys and credentials it needs come from your
+agent and helpers. Ssh is run by its full path, the system's
+\(TUATARA.IO:SYSTEM-PROGRAM), never one a PATH naming the repository's own
+directory would find. With SSH, the command running ssh, and ASKING, its
+environment (CALL-ANSWERING-SSH), what ssh asks is put to you in the
+minibuffer: a key not seen before, a key's passphrase. Without, a key's
+passphrase the agent does not hold is asked in ssh's own window on a desktop
 \(SSH-ASKPASS-WINDOW-P), never on the terminal, with no desktop ssh asks
-nothing and fails, and a server whose key ssh does not know yet is refused."
-  (let ((askpass (and (null ssh) (ssh-askpass-window-p))))
-    (append (cond ((and ssh (plain-path-p (first ssh)))
-                   (cons (format nil "GIT_SSH_COMMAND=~{~a~^ ~}" ssh) asking))
-                  (ssh (cons (format nil "GIT_SSH_COMMAND=ssh~{ ~a~}" (rest ssh)) asking))
+nothing and fails, and a server whose key ssh does not know yet is refused.
+With no ssh installed, git is given a command that fails at once."
+  (let* ((askpass (and (null ssh) (ssh-askpass-window-p)))
+         (program (or (first ssh) (system-ssh)))
+         ;; a shell runs it: the path quoted unless plain; with none, a failure of the shell's own, found nowhere
+         (word (cond ((null program) "exit 1 #")
+                     ((plain-path-p program) program)
+                     (t (tuatara.text:shell-quoted program)))))
+    (append (cond (ssh (cons (format nil "GIT_SSH_COMMAND=~a~{ ~a~}" word (rest ssh)) asking))
                   (askpass
-                   (list "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=yes" (format nil "SSH_ASKPASS=~a" askpass)
-                         "SSH_ASKPASS_REQUIRE=force"))
-                  (t (list "GIT_SSH_COMMAND=ssh -o BatchMode=yes")))
-            (list "GIT_ALLOW_PROTOCOL=https:ssh:git:file" (format nil "GIT_CONFIG_COUNT=~d" (length settings)))
+                   (list (format nil "GIT_SSH_COMMAND=~a -o StrictHostKeyChecking=yes" word)
+                         (format nil "SSH_ASKPASS=~a" askpass) "SSH_ASKPASS_REQUIRE=force"))
+                  (t (list (format nil "GIT_SSH_COMMAND=~a -o BatchMode=yes" word))))
+            (list (format nil "GIT_ALLOW_PROTOCOL=~a" protocols) (format nil "GIT_CONFIG_COUNT=~d" (length settings)))
             (loop for (key value) in settings
                   for i from 0
                   collect (format nil "GIT_CONFIG_KEY_~d=~a" i key)
@@ -58,6 +70,22 @@ minibuffer meanwhile when someone can answer (CALL-ANSWERING-SSH)."
                           (lambda (ssh asking) (funcall function (git-network-variables ssh asking '()))))
       (funcall function environment)))
 
+(defparameter *git-network-commands* '("fetch" "pull" "push" "clone" "ls-remote" "fetch-pack" "send-pack"
+                                       "submodule" "subtree" "svn")
+  "The git commands that may reach a server (GIT-REACHES-SERVER-P).")
+
+(defun git-reaches-server-p (words)
+  "True when git run with WORDS may reach a server: its command (after any
+options before it) is one of *GIT-NETWORK-COMMANDS*, or is remote update,
+show, prune or set-head. A git alias is not told from the command it is for."
+  (let* ((rest (git-command-words words))
+         (command (first rest)))
+    (and command
+         (or (member command *git-network-commands* :test #'string=)
+             (and (string= command "remote")
+                  (member (second rest) '("update" "show" "prune" "set-head") :test #'equal)))
+         t)))
+
 (defun git-over-network (doing top arguments done)
   "Run git with ARGUMENTS for the repository at TOP over the network, as a job
 doing DOING, saying DONE once it has (GIT-RUN), and that it works in the
@@ -68,17 +96,10 @@ background meanwhile; what ssh asks is put to you (CALL-WITH-GIT-ENVIRONMENT)."
 (defun git-ask-remote (prompt top then)
   "Ask with PROMPT for a remote of the repository at TOP (origin first when
 it has one), then call THEN with its name; said so when it has none."
-  (git-ask "Reading the remotes" top
-           #'git-remote-names
-           (lambda (remotes)
-             (if (null remotes)
-                 (message "~a" (substitute-command-keys "No remote: \\[git-remote-add] adds one"))
-                 (let ((name (git-read-name prompt remotes
-                                            :require-match t
-                                            :default (if (member "origin" remotes :test #'string=)
-                                                         "origin"
-                                                         (first remotes)))))
-                   (when name (funcall then name)))))))
+  (git-ask-one-of "Reading the remotes" top #'git-remote-names prompt
+                  (substitute-command-keys "No remote: \\[git-remote-add] adds one")
+                  (lambda (remote) (when (git-name-p remote) (funcall then remote)))
+                  :default (lambda (remotes) (if (member "origin" remotes :test #'string=) "origin" (first remotes)))))
 
 ;;; Fetching
 
@@ -298,7 +319,7 @@ line (GIT-COMMAND-REFUSAL)."
                      (message "Nothing run: ~a" refusal)
                      (git-show-output (format nil "Running git ~a" (first words)) top words "*git output*"
                                       :mode 'special-mode :empty (format nil "git ~a printed nothing" (first words))
-                                      :environment :network
+                                      :environment (and (git-reaches-server-p words) :network)
                                       :after (lambda () (git-refresh-repository top)))))))
         (cond ((not ok) (message "A quote is left open: nothing run"))
               ((null words) (message "Nothing to run"))

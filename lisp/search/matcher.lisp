@@ -67,6 +67,26 @@ whether it ignores case."
   (scanner nil :documentation "MATCHER's compiled regular expression, for one of KIND :REGEX.")
   (fold nil :documentation "True when MATCHER ignores case."))
 
+(defun quoted-literal-text (pattern)
+  "The plain text PATTERN, a regular expression, finds when it is no more than
+that text with its special characters escaped (SEARCH-QUOTE), as foo\\.bar
+finds foo.bar; NIL when anything in it is special, or a backslash comes
+before a letter or digit (\\d, \\x41), or it holds a raw byte."
+  (with-output-to-string (out)
+    (let ((i 0) (n (length pattern)))
+      (loop while (< i n)
+            do (let ((c (char pattern i)))
+                 (cond ((char= c #\\)
+                        (let ((next (and (< (1+ i) n) (char pattern (1+ i)))))
+                          (unless (and next (< (char-code next) 128) (not (alphanumericp next))
+                                       (graphic-char-p next) (char/= next #\Space))
+                            (return-from quoted-literal-text nil))
+                          (write-char next out)
+                          (incf i 2)))
+                       ((or (tuatara.syntax:regex-special-char-p c) (tuatara.text:raw-byte-code-p (char-code c)))
+                        (return-from quoted-literal-text nil))
+                       (t (write-char c out) (incf i))))))))
+
 (defun make-pattern-matcher (pattern &key regex (fold (if regex
                                                            (tuatara.syntax:regex-case-fold-p pattern)
                                                            (tuatara.syntax:case-fold-p pattern)))
@@ -74,27 +94,26 @@ whether it ignores case."
   "How to find PATTERN, a regular expression when REGEX is true, else literal
 text: a MATCHER, or NIL and the reason the pattern does not compile. FOLD
 ignores case, by default when the pattern has no capital letter and names no
-case ([[:upper:]], \\p{Lu}). A regular expression with no special character is
-found as literal text, which is several times faster and finds the same
-matches. Not so when COMPILED asks for it compiled whatever it is (a
-rectangle's rows are matched as text). Literal text is compiled when case is
-ignored and it has letters beyond ASCII, whose other case only the regular
-expression knows, when it holds a raw byte, which then matches only a byte
-standing on its own, never one inside a character, and when it holds a
-newline, which matches a line end of either kind (TUATARA.SYNTAX:BY-PATTERN-P).
-^ and $ match at every kind of line end (TUATARA.SYNTAX:COMPILE-REGEX)."
-  (let ((by-pattern (tuatara.syntax:by-pattern-p pattern fold)))
+case ([[:upper:]], \\p{Lu}). A regular expression with no special character,
+or none but those escaped (QUOTED-LITERAL-TEXT), is found as the literal text
+it stands for, which is several times faster and finds the same matches. Not
+so when COMPILED asks for it compiled whatever it is (a rectangle's rows are
+matched as text). Literal text is compiled when case is ignored and it has
+letters beyond ASCII, whose other case only the regular expression knows,
+when it holds a raw byte, which then matches only a byte standing on its own,
+never one inside a character, and when it holds a newline, which matches a
+line end of either kind (TUATARA.SYNTAX:BY-PATTERN-P). ^ and $ match at every
+kind of line end (TUATARA.SYNTAX:COMPILE-REGEX)."
+  (let* ((plain (and regex (not compiled) (plusp (length pattern))
+                     (if (tuatara.syntax:literal-pattern-p pattern) pattern (quoted-literal-text pattern))))
+         (by-pattern (tuatara.syntax:by-pattern-p (or plain pattern) fold)))
     (cond ((and (not regex) by-pattern)
            (%make-matcher :regex pattern (tuatara.syntax:compile-pattern pattern :regex nil :case-fold fold) fold))
-          ((or (not regex)
-               (and (not compiled) (not by-pattern) (plusp (length pattern))
-                    (tuatara.syntax:literal-pattern-p pattern)))
-           (%make-matcher :literal pattern nil fold))
+          ((not regex) (%make-matcher :literal pattern nil fold))
+          ((and plain (plusp (length plain)) (not by-pattern)) (%make-matcher :literal plain nil fold))
           (t (handling-errors-reported ("compiling a search pattern")
-                 (handler-case (%make-matcher :regex pattern
-                                              (tuatara.syntax:compile-regex pattern :case-fold fold) fold)
-                   ((or tuatara.syntax:pattern-refused cl-ppcre:ppcre-syntax-error) (e)
-                     (values nil (regex-problem e))))
+                 (multiple-value-bind (scanner why) (tuatara.syntax:compile-pattern-or-why pattern :case-fold fold)
+                   (if scanner (%make-matcher :regex pattern scanner fold) (values nil (regex-problem why))))
                (error (e) (values nil (regex-problem e))))))))
 
 (defun matcher-within-line-p (matcher)
@@ -126,42 +145,45 @@ when FUNCTION returns true; NIL when HALT answers true, or all are done."
       (tuatara.syntax:map-regex-matches function rope (matcher-scanner matcher) from to
                                         :bound bound :texts texts :halt halt :empty empty :floor floor)))
 
-(defun rope-empty-match-at-p (rope scanner position)
+(defun rope-empty-match-at-p (rope scanner position &optional (floor 0))
   "True when SCANNER, a compiled regular expression, matches nothing just at
-POSITION of ROPE, the end of a stretch searched, with the line before it for
-context (4 KB at most)."
-  (let ((text (tuatara.text:lenient-string
-               (tuatara.text:rope-octets rope
-                                         :start (max (tuatara.text:rope-line-start rope position) (- position 4096))
-                                         :end position))))
+POSITION of ROPE, the end of a stretch searched, with the 4 KB before it for
+context, from the start of a character, never before FLOOR, where the text
+begins. The context is decoded as a scan decodes it, an octet that is no
+part of UTF-8 as its raw byte's character, so that the pattern sees the same
+text at POSITION as everywhere else."
+  (let* ((start (tuatara.text:rope-char-start rope (max floor (- position 4096))))
+         (text (tuatara.text:octets-string (tuatara.text:rope-octets rope :start start :end position))))
     (multiple-value-bind (start end)
         (tuatara.runtime:stoppable (cl-ppcre:scan scanner text :start (length text) :real-start-pos 0))
       (and start (= start end (length text))))))
 
-(defun stretch-matches (function rope matcher start end ends texts halt &optional (bound end))
+(defun stretch-matches (function rope matcher start end ends texts halt &optional (bound end) (floor 0))
   "Call FUNCTION with (MATCH-START MATCH-END MATCHED GROUPS) for each match of
 MATCHER in ROPE from START below END, the pattern seeing no text past BOUND
-\(END unless given), empty ones too, one just after a match as well; with
-ENDS, the empty match just at END as well, which a scan does not reach
-\(EMPTY-MATCH-AT-END-P). MATCHED and GROUPS only with TEXTS. True, stopped,
-when FUNCTION returns true; NIL when HALT, when given, answers true, or the
-stretch is done."
+\(END unless given) nor before FLOOR (where the text begins, 0 unless given),
+empty ones too, one just after a match as well; with ENDS, the empty match
+just at END as well, which a scan does not reach (EMPTY-MATCH-AT-END-P).
+MATCHED and GROUPS only with TEXTS. True, stopped, when FUNCTION returns true;
+NIL when HALT, when given, answers true, or the stretch is done."
   (if (eq (matcher-kind matcher) :literal)
       ;; plain text, found as octets: never an empty match
       (map-matcher-matches function rope matcher start end :bound bound :texts texts :halt halt)
-      (or (map-matcher-matches function rope matcher start end :empty t :bound bound :texts texts :halt halt)
+      (or (map-matcher-matches function rope matcher start end :empty t :bound bound :texts texts :halt halt
+                                                               :floor floor)
           (and ends (not (and halt (funcall halt))) (<= start end)
-               (empty-match-at-end-p rope matcher end)
+               (empty-match-at-end-p rope matcher end floor)
                (funcall function end end (and texts "") nil)))))
 
-(defun empty-match-at-end-p (rope matcher end)
+(defun empty-match-at-end-p (rope matcher end &optional (floor 0))
   "True when MATCHER, a regular expression, matches nothing just at END of
 ROPE, the end of a stretch searched, where a scan of the stretch does not
 reach; never just after a newline: there begins the line after the stretch,
-or after a text's last newline the empty line that is no line."
+or after a text's last newline the empty line that is no line. The pattern
+sees nothing before FLOOR, where the text begins."
   (and (eq (matcher-kind matcher) :regex)
        (not (and (plusp end) (= end (tuatara.text:rope-line-start rope end))))
-       (rope-empty-match-at-p rope (matcher-scanner matcher) end)))
+       (rope-empty-match-at-p rope (matcher-scanner matcher) end floor)))
 
 (defun map-match-units (function unit-of start end marked limit)
   "Call FUNCTION with (UNIT-START TEXT-END AFTER) for each line or record a
@@ -187,16 +209,18 @@ where the one after the last looked at starts, MARKED for the next match."
                (setf at after)))
     marked))
 
-(defun matcher-search (rope matcher from limit &key (forward t) (bound limit) stop)
+(defun matcher-search (rope matcher from limit &key (forward t) bound stop)
   "The first match of MATCHER in ROPE from FROM towards LIMIT (later when
 FORWARD, else earlier), its start and end as two values (and for a regular
-expression the matched text and groups), or NIL; a regular expression sees no
-text past BOUND. Going forward a match starts at or after FROM, going back
-before it. Empty matches are found too, as every count and replacement finds
-them (STRETCH-MATCHES): going forward, the one just at LIMIT as well. STOP,
-when given, is asked now and then whether to give way, and :STOPPED is the
-end then."
-  (let ((fold (matcher-fold matcher)))
+expression the matched text and groups), or NIL; no match runs past BOUND,
+by default LIMIT going forward and FROM going back, and a regular expression
+sees no text past it. Going forward a match starts at or after FROM, going
+back before it. Empty matches are found too, as every count and replacement
+finds them (STRETCH-MATCHES): going forward, the one just at LIMIT as well,
+and going back from past BOUND, the one just at BOUND. STOP, when given, is
+asked now and then whether to give way, and :STOPPED is the end then."
+  (let ((fold (matcher-fold matcher))
+        (bound (or bound (if forward limit from))))
     (if (eq (matcher-kind matcher) :literal)
         (if forward
             (tuatara.syntax:search-forward rope
@@ -207,7 +231,10 @@ end then."
                                            :stop stop)
             (tuatara.syntax:search-backward rope
                                             (matcher-pattern matcher)
-                                            :start from
+                                            ;; ending by BOUND, as going forward a match ends by LIMIT
+                                            :start (max limit
+                                                        (min from (1+ (- bound (tuatara.text:string-octet-length
+                                                                                (matcher-pattern matcher))))))
                                             :end limit
                                             :case-fold fold
                                             :stop stop))
@@ -220,8 +247,12 @@ end then."
                         (t (values start end))))
               (tuatara.syntax:regex-search-forward rope (matcher-scanner matcher) :start from :end limit :bound bound
                                                                                   :stop stop :empty t))
-            (tuatara.syntax:regex-search-backward rope (matcher-scanner matcher) :start from :end limit :bound bound
-                                                                                 :stop stop :empty t)))))
+            ;; from past BOUND, the empty match just at BOUND comes first, as it does going forward
+            (if (and (> from bound) (>= bound limit) (empty-match-at-end-p rope matcher bound))
+                (values bound bound "" nil)
+                (tuatara.syntax:regex-search-backward rope (matcher-scanner matcher) :start (min from bound)
+                                                                                     :end limit :bound bound
+                                                                                     :stop stop :empty t))))))
 
 (defun symbol-char-p (char &optional (buffer (current-buffer)))
   "True for the characters of a symbol in BUFFER: letters, digits, _ and -, and
@@ -237,25 +268,29 @@ pkg:name)."
 symbol's in BUFFER."
   (if (typep (buffer-major-mode buffer) 'lisp-mode)
       "[^\\s()\"'`,;|]"
-      "[\\p{L}0-9_-]"))
+      "[\\p{L}\\p{Nd}_-]"))
 
-(defun search-quote (text regex &key whole (parsed t))
-  "TEXT written so that the search prompt finds it as it is, that is in a regular
+(defun search-quote (text regex &key whole (parsed t) prefix)
+  "TEXT written so that the prompt asking finds it as it is: in a regular
 expression (REGEX true) its special characters escaped, and with WHOLE true
-kept from matching inside a longer symbol of the current buffer: no symbol
+kept from matching inside a longer symbol of the current buffer, no symbol
 character (SYMBOL-CHAR-P) just before or after it. PARSED true, the default,
-when the prompt reads a pattern and a replacement: then in literal text / and
-\\ are escaped, and a % that would open the string; else literal text is
-itself."
-  (if (and (not regex) (not parsed))
-      text
-      (let ((quoted (with-output-to-string (out)
+when the prompt reads a pattern and a replacement: then / is escaped, and in
+literal text \\ too; else literal text is itself. PREFIX true when the prompt
+reads a prefix (PATTERN-PREFIX) and TEXT goes at its start: a - or % that
+would be read as one is escaped. The one way literal text is quoted for a
+regular expression."
+  (let ((quoted (if (and (not regex) (not parsed))
+                    text
+                    (with-output-to-string (out)
                       (loop for c across text
-                            do (when (find c (if regex "\\^$.|?*+()[]{}/" "\\/")) (write-char #\\ out))
-                               (write-char c out)))))
-        (when (and regex whole (plusp (length text)))
-          (let ((chars (symbol-chars-pattern)))
-            (setf quoted (format nil "(?<!~a)~a(?!~a)" chars quoted chars))))
-        (if (and (plusp (length quoted)) (char= (char quoted 0) #\%))
-            (concatenate 'string "\\" quoted)
-            quoted))))
+                            do (when (cond ((not regex) (find c "\\/"))
+                                           (t (or (tuatara.syntax:regex-special-char-p c) (and parsed (char= c #\/)))))
+                                 (write-char #\\ out))
+                               (write-char c out))))))
+    (when (and regex whole (plusp (length text)))
+      (let ((chars (symbol-chars-pattern)))
+        (setf quoted (format nil "(?<!~a)~a(?!~a)" chars quoted chars))))
+    (if (and prefix (plusp (length quoted)) (find (char quoted 0) "-%"))
+        (concatenate 'string "\\" quoted)
+        quoted)))

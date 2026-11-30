@@ -133,6 +133,11 @@ or NIL when it cannot be written; and the words saying why not."
            ;; the days of the week switched on are the only ones it comes on
            (let ((days (repeat-weekdays-on arguments)))
              (cond ((and days (= every 1)) (rule :weekdays days))
+                   ;; its times may be seven times EVERY apart, past what the next time is looked for in
+                   ((and days (> (* 7 every) *org-rule-reach*))
+                    (values nil (format nil "Every ~d days only on chosen weekdays comes as much as ~:d days ~
+                                             apart, more than a date by rule is looked ahead (~:d)"
+                                        every (* 7 every) *org-rule-reach*)))
                    (days (rule :all (list (rule :cyclic every start) (rule :weekdays days))))
                    (end (rule :cyclic every start))
                    (t (repeater every #\d)))))
@@ -151,12 +156,14 @@ or NIL when it cannot be written; and the words saying why not."
            (let ((months (repeat-months start every)))
              (cond ((null end) (repeater every #\m))
                    (months (rule :date t months (nth-value 2 (day-date start))))
-                   (t (values nil (format nil "Every ~d months has no end date: 12 must be a multiple of it" every))))))
+                   (t (values nil (format nil "Every ~d months cannot be given an end: only every 1, 2, 3, 4, 6 or ~
+                                                    12 months can" every))))))
           ((member kind '("monthly-nth" "monthly-last") :test #'string=)
            (let ((months (repeat-months start every)))
              (if months
                  (rule :float months (weekday start) (if (string= kind "monthly-last") -1 (repeat-nth start)) nil)
-                 (values nil (format nil "Every ~d months on a weekday: 12 must be a multiple of it" every)))))
+                 (values nil (format nil "Every ~d months on a weekday cannot be written: only every 1, 2, 3, 4, 6 ~
+                                                 or 12 months can" every)))))
           ((string= kind "yearly")
            (multiple-value-bind (y m d) (day-date start)
              (declare (ignore y))
@@ -454,9 +461,14 @@ one of *ORG-AGENDA-AUTOSAVE-FILES*, and is drawn again.")
 
 (defun org-call-where (buffer position function)
   "Call FUNCTION in BUFFER, point at POSITION, in the whole buffer, the place
-being perhaps outside the part shown; nothing when BUFFER is gone."
+being perhaps outside the part shown; nothing when BUFFER is gone. POSITION
+may be an anchor of BUFFER's text (TUATARA.TEXT:MAKE-ANCHOR), for a place
+kept while the buffer changed: where it is now."
   (when (live-buffer-p buffer)
-    (let ((*current-buffer* buffer))
+    (let ((*current-buffer* buffer)
+          (position (if (integerp position)
+                        position
+                        (tuatara.text:anchor-position position (tuatara.buffer:buffer-version buffer)))))
       (tuatara.buffer:with-narrowing-lifted (buffer)
         (setf (tuatara.buffer:buffer-point buffer) (min position (tuatara.buffer:buffer-size buffer)))
         (funcall function)))))
@@ -481,12 +493,14 @@ an ORG-TS or NIL, is the date the question starts from (READ-ORG-DATE)."
         (let* ((text (let ((typed (string-trim " " (or (second asked) "")))) (and (plusp (length typed)) typed)))
                (day (or (third asked) (and current (org-ts-day-number current)) (org-today)))
                (buffer (current-buffer))
-               (position (tuatara.buffer:buffer-point buffer))
+               ;; the place kept as the text changes while the menu is open
+               (place (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer)
+                                                (tuatara.buffer:buffer-point buffer)))
                (after *org-after-date-written*)
                (occurrence *org-agenda-occurrence*))
           (setf *repeat-menu-target*
                 (lambda (value)
-                  (org-call-where buffer position (lambda ()
+                  (org-call-where buffer place (lambda ()
                                                     (let ((*org-agenda-occurrence* occurrence))
                                                       (funcall then value))))
                   (when after (funcall after))))

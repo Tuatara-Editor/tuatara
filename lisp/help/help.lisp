@@ -467,15 +467,53 @@ docstring changed in place does not move)."
   "The most characters of a variable's value \\[describe-variable] shows; past
 them the value is cut short, and said to be.")
 
+(defclass printed-within-stream (sb-gray:fundamental-character-output-stream)
+  ((out :initarg :out :documentation "The string stream the characters written go to.")
+   (left :initarg :left :documentation "How many more characters may be written."))
+  (:documentation "A stream of characters that takes its first LEFT characters
+into OUT and, at the one after, stops the printing (PRINTED-WITHIN)."))
+
+(defmethod sb-gray:stream-write-char ((stream printed-within-stream) char)
+  "Write CHAR to STREAM's string, or stop the printing when STREAM has taken all it may."
+  (with-slots (out left) stream
+    (when (<= left 0) (throw 'printed-within t))
+    (decf left)
+    (write-char char out)))
+
+(defmethod sb-gray:stream-write-string ((stream printed-within-stream) string &optional (start 0) end)
+  "Write STRING from START below END to STREAM's string, as much as it may take,
+then stop the printing when that was not all."
+  (with-slots (out left) stream
+    (let* ((end (or end (length string))) (taken (min left (- end start))))
+      (write-string string out :start start :end (+ start taken))
+      (decf left taken)
+      (when (< taken (- end start)) (throw 'printed-within t))
+      string)))
+
+(defmethod sb-gray:stream-line-column ((stream printed-within-stream))
+  "No column is kept: the printer then lays out as it would on a fresh line."
+  nil)
+
+(defun printed-within (value most)
+  "VALUE written readably as PRIN1 writes it, at most MOST characters of it, as
+two values: the text, and true when it was cut there. The printing stops at
+MOST characters, so that a value of millions of characters costs no more
+than MOST to show."
+  (let* ((out (make-string-output-stream))
+         (cut (catch 'printed-within
+                (prin1 value (make-instance 'printed-within-stream :out out :left most))
+                nil)))
+    (values (get-output-stream-string out) cut)))
+
 (defun variable-value-text (value)
   "VALUE written as \\[describe-variable] shows it: lists and vectors to 50
 items and 8 levels deep, at most *VARIABLE-VALUE-SHOWN* characters, a value
-cut short said to be."
-  (let ((text (let ((*print-length* 50) (*print-level* 8) (*print-circle* t) (*print-lines* 200))
-                (prin1-to-string value))))
-    (if (> (length text) *variable-value-shown*)
-        (format nil "~a ... (cut short)" (subseq text 0 *variable-value-shown*))
-        text)))
+cut short said to be. It is printed only as far as is shown, so a value
+holding a text of millions of characters shows at once."
+  (multiple-value-bind (text cut)
+      (let ((*print-length* 50) (*print-level* 8) (*print-circle* nil) (*print-lines* 200))
+        (printed-within value *variable-value-shown*))
+    (if cut (format nil "~a ... (cut short)" text) text)))
 
 (defun describe-variable-pieces (symbol)
   "The help for the variable SYMBOL, as pieces (SHOW-HELP-PIECES): its value

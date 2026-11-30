@@ -146,9 +146,9 @@ closed."
 KEY: with DENOTE in Org's regexp syntax, case ignored; else as
 Tuatara's searches read it, case ignored unless it has a capital letter. NIL
 when there is none; :BAD, and said, when it is no regular expression, is not
-text (a list), or could take for ever on some text (NESTED-REPEAT-TREE-P: a
-repeat of a repeat, a back-reference to a repeated group, choices that start
-alike): a pattern from a file is never run then."
+text (a list), or could take for ever on some text (NESTED-REPEAT-TREE-P),
+such as a repeat of a repeat, a back-reference to a repeated group or choices
+that start alike, as a pattern from a file is never run then."
   (let ((regex (formatted-param params key)))
     (cond ((null regex) nil)
           ((not (stringp regex))
@@ -183,9 +183,15 @@ Hidden files and directories, backups and names with no identifier left out,
 links to directories not followed, and the directories whose path from there
 EXCLUDED, a scanner, matches. A list of (PATH . RELATIVE), PATH the native path,
 RELATIVE the path from that directory. Each directory is listed as every walk
-lists it (DIRECTORY-LISTING)."
+lists it (DIRECTORY-LISTING); none once the most files are found."
   (let ((count 0) (said nil))
-    (labels ((walk (directory relative)
+    (labels ((enough ()
+               (when (>= count *formatted-block-most-files*)
+                 (unless said
+                   (setf said t)
+                   (message "A dynamic block looks at the first ~:d files only" *formatted-block-most-files*))
+                 t))
+             (walk (directory relative)
                (dblock-check-stop)
                (let ((entries (sort (loop for (name kind) in (index-directory-entries
                                                               (directory-listing directory :rules nil))
@@ -198,16 +204,12 @@ lists it (DIRECTORY-LISTING)."
                                 (inside (concatenate 'string relative name)))
                             (case kind
                               (:directory
-                               (unless (and excluded (cl-ppcre:scan excluded inside))
+                               (unless (or (and excluded (cl-ppcre:scan excluded inside)) (enough))
                                  (push (walk (concatenate 'string path "/") (concatenate 'string inside "/")) below)))
                               (:regular
-                               (when (name-parts name)
-                                 (if (>= count *formatted-block-most-files*)
-                                     (unless said
-                                       (setf said t)
-                                       (message "A dynamic block looks at the first ~:d files only"
-                                                *formatted-block-most-files*))
-                                     (progn (incf count) (push (cons path inside) own))))))))
+                               (when (and (name-parts name) (not (enough)))
+                                 (incf count)
+                                 (push (cons path inside) own))))))
                  (nconc (apply #'nconc (nreverse below)) (nreverse own)))))
       (walk (directory-name *formatted-file-directory*) ""))))
 
@@ -236,28 +238,29 @@ reads them, DENOTE saying how). :BAD when one of them is no regular expression."
 
 ;;; Names, kinds and titles
 
-(defun formatted-file-name-of (path)
-  "The name of the file at PATH, a path written with slashes, without its
-directory."
-  (subseq path (1+ (or (position #\/ path :from-end t) -1))))
+(defun formatted-name-parts (file)
+  "The parts of the name of FILE, (PATH . RELATIVE), as NAME-PARTS gives them:
+its identifier, signature, title and keywords, four values, each NIL when
+the name has none."
+  (name-parts (tuatara.io:native-file-name (cdr file))))
 
 (defun formatted-identifier (file)
   "The identifier in the name of FILE, (PATH . RELATIVE), or NIL."
-  (values (name-parts (formatted-file-name-of (cdr file)))))
+  (values (formatted-name-parts file)))
 
 (defun formatted-signature (file)
   "The signature in the name of FILE, (PATH . RELATIVE), or NIL."
-  (nth-value 1 (name-parts (formatted-file-name-of (cdr file)))))
+  (nth-value 1 (formatted-name-parts file)))
 
 (defun formatted-name-title (file)
   "The title in the name of FILE, (PATH . RELATIVE), as it is written there
 (my-title), or NIL."
-  (nth-value 2 (name-parts (formatted-file-name-of (cdr file)))))
+  (nth-value 2 (formatted-name-parts file)))
 
 (defun formatted-name-keywords (file)
   "The keywords in the name of FILE, (PATH . RELATIVE), as one string as they
 are written there (alpha_beta), or NIL."
-  (let ((keywords (nth-value 3 (name-parts (formatted-file-name-of (cdr file))))))
+  (let ((keywords (nth-value 3 (formatted-name-parts file))))
     (and keywords (format nil "~{~a~^_~}" keywords))))
 
 (defun formatted-file-kind (file &optional text)
@@ -265,7 +268,7 @@ are written there (alpha_beta), or NIL."
 :ORG (.org), :MARKDOWN-YAML or, when its TEXT has a title = line and no title:
 line, :MARKDOWN-TOML (.md), :TEXT (.txt); NIL for another kind of file, an
 encrypted one too."
-  (let ((extension (name-extension (formatted-file-name-of (cdr file)))))
+  (let ((extension (name-extension (tuatara.io:native-file-name (cdr file)))))
     (cond ((string-equal extension ".org") :org)
           ((string-equal extension ".md")
            (if (and text (not (cl-ppcre:scan "(?im)^title[ \\t]*:" text)) (cl-ppcre:scan "(?im)^title[ \\t]*=" text))
@@ -336,9 +339,10 @@ labels it, the titles as their notes write them, each read as a note of its
 own kind; with INCLUDE-DATE the title and the date of its identifier; with
 ID-ONLY the identifier alone."
   (with-output-to-string (out)
-    (loop for file in files
+    (loop with count = (max 1 (length files))
+          for file in files
           for i from 0
-          do (dblock-progress (/ i (max 1 (length files))))
+          do (dblock-progress (/ i count))
           (let ((description
                  (cond (id-only nil)
                        (include-date
@@ -385,26 +389,27 @@ them in order. REVERSE turns the order round, but for random."
 ;;; Links in a note's text
 
 (defparameter *formatted-org-link-re*
-  (cl-ppcre:create-scanner
-   "\\[\\[denote:([^\\]\\[]*?)(?:::.*)?\\]\\[(.*?)\\]\\]|\\[\\[denote:([^\\]\\[]*?)\\]\\]")
-  "A link to a note by its identifier as an Org note writes it, labelled or not: the
-identifier the first or the third group.")
+  (cl-ppcre:create-scanner "\\[\\[denote:([^\\]\\[:\\n]*)(?:::[^\\]\\[\\n]*)?\\][\\]\\[]")
+  "A link to a note by its identifier as an Org note writes it, labelled or
+not, to the note or a place in it: the identifier the first group. Only the
+link's start is matched, up to its label or its end, so that no run of text
+is read again for each bracket of a line.")
 
 (defparameter *formatted-markdown-link-re*
   (cl-ppcre:create-scanner
-   "\\[(.*?)\\]\\(denote:([^\\]\\[]*?)\\)|\\[\\[denote:([^\\]\\[]*?)\\]\\]")
+   "\\]\\(denote:([^\\]\\[()\\s:]*)(?:::[^\\]\\[()\\n]*)?\\)|\\[\\[denote:([^\\]\\[:\\n]*)(?:::[^\\]\\[\\n]*)?\\]\\]")
   "A link to a note by its identifier as Markdown writes it, or as an Org note
-writes one with no label: the identifier the second or the third group.")
+writes one with no label: the identifier the first or the second group. Only
+what follows a Markdown link's label is matched, so that no run of text is
+read again for each bracket of a line.")
 
 (defun formatted-linked-identifiers (text kind)
   "The identifiers the links of TEXT, a note of KIND, lead to, each once, in a
-hash table."
+hash table. Complexity: O(the length of TEXT)."
   (let ((found (make-hash-table :test 'equal))
         (markdown (member kind '(:markdown-yaml :markdown-toml))))
     (cl-ppcre:do-scans (start end starts ends (if markdown *formatted-markdown-link-re* *formatted-org-link-re*) text)
-      (let ((group (if markdown
-                       (if (aref starts 1) 1 2)
-                       (if (aref starts 0) 0 2))))
+      (let ((group (if (aref starts 0) 0 1)))
         (when (aref starts group)
           (setf (gethash (subseq text (aref starts group) (aref ends group)) found) t))))
     found))
@@ -417,9 +422,10 @@ order: by kind, Org, Markdown, then text; of each kind first those with a link
 to the note itself, then those with a link to a place in it (::), each in the
 order of FILES. Each file is read once, and its text let go."
   (let ((whole (make-hash-table)) (place (make-hash-table)))
-    (loop for file in files
+    (loop with count = (max 1 (length files))
+          for file in files
           for i from 0
-          do (dblock-progress (/ i (max 1 (length files))))
+          do (dblock-progress (/ i count))
           (let* ((text (and (formatted-file-kind file) (formatted-file-text file)))
                  (kind (and text (formatted-file-kind file text))))
             (when (and text (gethash identifier (formatted-linked-identifiers text kind)))
@@ -436,9 +442,10 @@ order of FILES. Each file is read once, and its text let go."
   "The FILES, (PATH . RELATIVE) each, whose text links to the place CUSTOM-ID
 of the note IDENTIFIER (IDENTIFIER::#CUSTOM-ID), in order."
   (let ((target (format nil "~a::#~a" identifier custom-id)))
-    (loop for file in files
+    (loop with count = (max 1 (length files))
+          for file in files
           for i from 0
-          do (dblock-progress (/ i (max 1 (length files))))
+          do (dblock-progress (/ i count))
           when (and (formatted-file-kind file)
                     (let ((text (formatted-file-text file))) (and text (search target text))))
           collect file)))
@@ -571,9 +578,11 @@ with no title or no tags gets no headline. NIL when it cannot be read."
       (cl-ppcre:all-matches-as-strings "[0-9]+|[A-Za-z]+" (remove #\= sequence))))
 
 (defun formatted-sequence-key (sequence)
-  "What SEQUENCE is ordered by: each level padded
-on the left to five places, the levels joined by =."
-  (format nil "~{~a~^=~}" (mapcar (lambda (part) (format nil "~5@a" part)) (formatted-sequence-parts sequence))))
+  "What SEQUENCE is ordered by, as strings are (STRING<): each level written
+after its length, so that a shorter one comes first however long they are
+\(99999 before 100000, z before za), the levels joined by =."
+  (format nil "~{~a~^=~}" (mapcar (lambda (part) (format nil "~6,'0d~a" (length part) part))
+                                  (formatted-sequence-parts sequence))))
 
 (defun formatted-sequence-files (files)
   "Those of FILES, (PATH . RELATIVE) each, whose signature is a sequence."
@@ -670,7 +679,7 @@ links to none of them."
 or with :this-heading-only to the headline it is under (its CUSTOM_ID); NIL,
 and said, when the note has no identifier or the headline no CUSTOM_ID."
   (let* ((own (formatted-own-path))
-         (identifier (and own (values (name-parts (formatted-file-name-of own))))))
+         (identifier (and own (values (name-parts (tuatara.io:native-file-name own))))))
     (cond ((null identifier)
            (message "This file has no identifier in its name: nothing links to it")
            nil)
@@ -701,9 +710,10 @@ SEPARATOR (FORMATTED-JOINED), after the #+name: line PARAMS ask for."
 the block's progress told as it goes: at most *FORMATTED-BLOCK-MOST-TEXT*
 characters of them, the files past that never read, and said to be."
   (let ((total 0) (pieces '()))
-    (loop for file in files
+    (loop with count = (max 1 (length files))
+          for file in files
           for i from 0
-          do (dblock-progress (/ i (max 1 (length files))))
+          do (dblock-progress (/ i count))
              (let ((piece (or (funcall function file) "")))
                (when (> (incf total (length piece)) *formatted-block-most-text*)
                  (message "The block holds the first ~:d characters of the files only" *formatted-block-most-text*)
@@ -792,7 +802,7 @@ read it (smart case, \\<pattern>\\[search-toggle-regex] for literal text), the f
 matches listed as it is typed; NIL, and said, when it is no regular expression."
   (let ((regex (read-formatted-files-query words #'formatted-files-matching)))
     (cond ((string= regex "") (message "No regular expression given") nil)
-          ((formatted-files-scanner regex) regex)
+          ((tuatara.syntax:compile-pattern-or-why regex) regex)
           (t (message "~a is no regular expression" regex) nil))))
 
 (defun formatted-block-params (regex sort &rest more)
@@ -814,7 +824,7 @@ as a word for its #+BEGIN: line."
   "Ask for one of the files with formatted names whose signature is a
 sequence, listed in the order of their sequences as they are found in the
 background (READ-FORMATTED-FILE); its sequence, or NIL when none was chosen."
-  (flet ((sequence-of (relative) (nth-value 1 (name-parts (formatted-file-name-of relative)))))
+  (flet ((sequence-of (relative) (nth-value 1 (name-parts (tuatara.io:native-file-name relative)))))
     (let ((chosen (read-formatted-file "The file whose sequence to list: "
                                        :keep (lambda (relative) (formatted-sequence-p (sequence-of relative)))
                                        :predicate #'string<

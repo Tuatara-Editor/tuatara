@@ -221,7 +221,8 @@
                         (let* ((buffer (tuatara.defaults::visit-path a :safe t))
                                (parse (tuatara.defaults::org-parse-now buffer)))
                           (tuatara.defaults::org-follow-link
-                           parse (tuatara.defaults::org-link-at (tuatara.defaults::org-parse-tree parse) 3)))))
+                           parse (tuatara.defaults::org-node-of-type-at (tuatara.defaults::org-parse-tree parse) 3
+                                                              'tuatara.defaults::link :titles t)))))
                 :width 80 :height 12)
       (let ((target (tuatara.buffer:find-buffer "b.org")))
         (true target)
@@ -252,3 +253,46 @@
           (is eq nil (first (tuatara.defaults::org-files-headings (list path)))))
         (wait-for-thread-named "tuatara agenda files read")
         (tuatara.buffer:buffer-mark-saved buffer)))))
+
+(define-test (org refile-target-not-opened-on-the-editor-thread)
+  ;; a refile target that is no agenda file is read as the agenda reads its files, never visited for it, and a large
+  ;; one in the background
+  (with-test-directory (dir)
+    (let ((path (namestring (merge-pathnames "elsewhere.org" dir)))
+          (tuatara-user:*org-agenda-files* '()))
+      (alexandria:write-string-into-file (format nil "* One~%* Two~%") path)
+      (multiple-value-bind (headings visits)
+          (counting-calls (tuatara.io:visit-file)
+            (let ((tuatara.defaults::*org-agenda-at-once* 0))
+              (first (tuatara.defaults::org-files-headings (list path)))))
+        (is = 0 visits)
+        (is eq nil headings))
+      (wait-for-thread-named "tuatara agenda files read")
+      (is equal '(("One") ("Two")) (mapcar #'second (first (tuatara.defaults::org-files-headings (list path))))))))
+
+(define-test (org agenda-entry-with-many-checkboxes-read-once)
+  ;; a headline's own text is read past its checkbox items in one pass, not each line against every item
+  (flet ((seconds (n)
+           (let* ((text (with-output-to-string (s)
+                          (format s "* TODO Big list~%<2026-11-29 Sun>~%")
+                          (dotimes (i n) (format s "- [ ] item ~d~%" i))))
+                  (tree (tuatara.defaults::org-parse text))
+                  (entry nil))
+             (let ((tuatara.defaults::*org-text* text))
+               (tuatara.defaults::org-walk-entries
+                (lambda (e headline)
+                  (setf (tuatara.defaults::agenda-entry-skip e)
+                        (mapcar #'cdr (tuatara.defaults::org-agenda-checkbox-items headline))
+                        entry e))
+                "/x.org" text tree :agenda t))
+             (let ((start (get-internal-real-time)))
+               (tuatara.defaults::agenda-entry-read-text entry)
+               (values (/ (- (get-internal-real-time) start) internal-time-units-per-second) entry)))))
+    (multiple-value-bind (took entry) (seconds 16000)
+      (true (< took 1/4) "~,2f s" took)
+      (is equal '("<2026-11-29 Sun>") (tuatara.defaults::agenda-entry-stamps entry)))))
+
+(define-test (org agenda-heading-keeps-a-bold-title-star)
+  ;; the heading the agenda reads loses its stars and the blanks after them, never a star of the title's own
+  (let ((entries (tuatara.defaults::org-agenda-file-entries "/x.org" (format nil "* Top~%** *Urgent* call~%"))))
+    (is equal '("Top" "*Urgent* call") (mapcar #'tuatara.defaults::agenda-entry-heading entries))))

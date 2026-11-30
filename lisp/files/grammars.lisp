@@ -103,7 +103,7 @@ has no grammar of."
                                       (tuatara.syntax:user-grammar-store)))
          append (loop for path in (ignoring-errors-reported ("listing ~a" dir)
                                     (directory (merge-pathnames "*.so" dir) :resolve-symlinks nil))
-                      for name = (pathname-name path)
+                      for name = (tuatara.io:native-file-stem path)
                       when (tuatara.syntax:user-grammar-p name) collect name))
    :test #'string=))
 
@@ -261,7 +261,8 @@ kept (a full disk, the directory no use), said once."
                         (sum (octets-sha256 octets)))
                    (handling-errors-reported ("keeping the ~a grammar" name)
                        (progn (tuatara.io:write-new-file new octets :sync t)
-                              (sb-posix:rename (uiop:native-namestring new) (uiop:native-namestring path))
+                              (tuatara.io:rename-path (uiop:native-namestring new) (uiop:native-namestring path)
+                                                      :replace t)
                               (state-list-put *user-grammar-sums* (list (cons name sum)))
                               (setf (gethash name (user-grammar-records)) sum)
                               (remhash name *user-grammar-verdicts*)
@@ -311,13 +312,13 @@ thread loading it."
   "LANGUAGE named for a person: the mode-line name of its first mode, else its own name."
   (let ((mode (first (language-modes language))))
     (or (and mode (ignoring-errors-reported ("naming ~(~a~)" mode) (tuatara.modes:mode-lighter mode)))
-        (string-downcase (symbol-name (language-name language))))))
+        (language-key language))))
 
 (defun note-grammar-answer (language on)
   "Keep the answer ON (true for on) for LANGUAGE's grammar, between sessions as
 well; turned on, a grammar you added is kept as its file is now
 \(STORE-USER-GRAMMAR)."
-  (let ((name (string-downcase (symbol-name (language-name language)))))
+  (let ((name (language-key language)))
     (when (and on (tuatara.syntax:user-grammar-file (language-grammar language)))
       (store-user-grammar (language-grammar language)))
     (state-list-put *grammar-answers* (list (cons name on)))
@@ -361,7 +362,7 @@ how to turn it on later. Any other key says which keys answer and asks again.
        (message "The ~a grammar is on" words))
       (#\n (note-grammar-answer language nil)
        (message "~a" (grammar-stays-off-words language)))
-      (t (push (string-downcase (symbol-name (language-name language))) *grammars-not-now*)
+      (t (push (language-key language) *grammars-not-now*)
        (message "~a; asked again when Tuatara starts again" (grammar-stays-off-words language))))))
 
 (defvar *grammar-asking* nil
@@ -374,7 +375,7 @@ this session nor answered (a grammar you added, never turned on as it is, is
 asked about again), or NIL."
   (let ((language (and (tuatara.buffer:live-buffer-p buffer) (tuatara.buffer:buffer-local buffer :grammar-off))))
     (and language
-         (let ((name (string-downcase (symbol-name (language-name language)))))
+         (let ((name (language-key language)))
            (and (not (member name *grammars-not-now* :test #'string=))
                 (not (grammar-on-p language))
                 ;; an answer of before, for a grammar now one you added and
@@ -426,7 +427,7 @@ grammar of its own, or with modes of its own."
               when (and (or (language-modes language)
                             (string-equal (language-grammar language) (symbol-name (language-name language))))
                         (eq (and on t) (grammar-on-p language)))
-                collect (string-downcase (symbol-name (language-name language))))
+                collect (language-key language))
         #'string<))
 
 (defun read-grammar-language (prompt on)
@@ -435,7 +436,7 @@ offering the current buffer's when it is one; the language chosen, or NIL."
   (let* ((own (buffer-language (current-buffer)))
          (names (grammar-language-candidates on))
          (default (and own (eq (and on t) (grammar-on-p own))
-                       (string-downcase (symbol-name (language-name own))))))
+                       (language-key own))))
     (if (null names)
         (progn (message "Every grammar is ~:[on~;off~]" on) nil)
         (find-language (completing-read prompt names :require-match t :default default)))))
@@ -450,7 +451,7 @@ asking; \\[turn-off-grammar] turns one off again."
     (when language
       (note-grammar-answer language t)
       (setf *grammars-not-now*
-            (remove (string-downcase (symbol-name (language-name language))) *grammars-not-now* :test #'string=))
+            (remove (language-key language) *grammars-not-now* :test #'string=))
       (grammars-changed)
       (message "The ~a grammar is on" (language-words language)))))
 

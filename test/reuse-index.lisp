@@ -42,12 +42,14 @@
 
 (defun reuse-index-packages ()
   "The Tuatara packages the index covers, in name order: every one but the tests', their compile gate's, the
-benchmarks' and the loader of the source starters (tools/this-tree.lisp), which the tests do not load."
+benchmarks', the loader of the source starters (tools/this-tree.lisp), which the tests do not load, and the
+manual's builders (tools/manual-tables.lisp, tools/manual-html.lisp), which only some tests load."
   (sort (remove-if-not (lambda (package)
                          (let ((name (package-name package)))
                            (and (>= (length name) 7) (string-equal "TUATARA" name :end2 7)
                                 (not (member name
-                                             '("TUATARA.TESTS" "TUATARA.BENCH" "TUATARA-COMPILE-GATE" "TUATARA.THIS-TREE")
+                                             '("TUATARA.TESTS" "TUATARA.BENCH" "TUATARA-COMPILE-GATE"
+                                               "TUATARA.THIS-TREE" "TUATARA.MANUAL-TABLES" "TUATARA.MANUAL-HTML")
                                              :test #'string=)))))
                        (list-all-packages))
         #'string< :key #'package-name))

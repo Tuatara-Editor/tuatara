@@ -29,6 +29,21 @@ or HEAD; one that deleted it left out."
                                                     (and at (list "--end-of-options" at))
                                                     (list "--" path)))))
 
+(defun git-directory-history-page (job top path skip count)
+  "On JOB's thread: the commits of PATH, a directory (from TOP, . for TOP
+itself), in the repository at TOP, the latest first, after the SKIP latest:
+COUNT of them at most, as a vector of GIT-COMMITs, and true as a second
+value when there are more."
+  (let ((revisions (coerce (parse-git-commits (git-job-output job top (list "log" "--date=short" *git-commit-format*
+                                                                            (format nil "--skip=~d" skip)
+                                                                            (format nil "-n~d" (1+ count))
+                                                                            "--" path))
+                                              :path path)
+                           'simple-vector)))
+    (if (> (length revisions) count)
+        (values (subseq revisions 0 count) t)
+        (values revisions nil))))
+
 (defun git-rewind-revision-octets (job top revision)
   "On JOB's thread: the file as REVISION, a GIT-COMMIT of its history, left
 it, as octets, read from the repository at TOP; no more than
@@ -47,18 +62,20 @@ closes.")
   "True when BUFFER goes through a file's or a directory's history (\\[git-rewind]),
 its history read or still being read."
   (and (or (tuatara.buffer:buffer-local buffer 'git-rewind-revisions)
-           (eq (buffer-override-keymap buffer) *git-rewind-keymap*))
+           (buffer-owned-keymap buffer 'git-rewind))
        t))
 
 (defun git-rewind-words (buffer index)
   "What is said of the commit INDEX (0 the latest) of BUFFER's history: which
-of how many, its short hash, date, author and subject."
+of how many, + after them while there are older ones to read, its short
+hash, date, author and subject."
   (let ((revisions (tuatara.buffer:buffer-local buffer 'git-rewind-revisions)))
     (let ((revision (svref revisions index)))
       (format nil
-              "~:d of ~:d: ~a ~a ~a: ~a"
+              "~:d of ~:d~:[~;+~]: ~a ~a ~a: ~a"
               (1+ index)
               (length revisions)
+              (tuatara.buffer:buffer-local buffer 'git-rewind-more)
               (git-commit-short revision)
               (git-commit-date revision)
               (escape-controls (git-commit-author revision)) (escape-controls (git-commit-subject revision))))))
@@ -69,7 +86,7 @@ before is killed) in MODE for a history in the repository at TOP, saying it
 is being read, read only, its keys *GIT-REWIND-KEYMAP*'s. Returns it."
   (let ((buffer (fresh-made-buffer name mode (format nil "Reading the history...~%"))))
     (git-set-top buffer top)
-    (setf (buffer-override-keymap buffer) *git-rewind-keymap*)
+    (setf (buffer-owned-keymap buffer 'git-rewind) *git-rewind-keymap*)
     (show-buffer buffer)
     buffer))
 
@@ -106,22 +123,30 @@ the first). LIST is the directory's history it was opened from, if any."
                             (index (min (length newer) (max 0 (1- (length revisions))))))
                        (values revisions index
                                (and (plusp (length revisions))
-                                    (git-rewind-revision-octets job top (svref revisions index))))))
-                   (lambda (revisions index octets)
+                                    (git-rewind-revision-octets job top (svref revisions index)))
+                               (git-rewind-candidates revisions))))
+                   (lambda (revisions index octets candidates)
+                     (setf (tuatara.buffer:buffer-local buffer 'git-rewind-candidates) candidates)
                      (cond ((zerop (length revisions))
                             (git-rewind-given-up buffer (format nil "~a has no history in git" (escape-controls path))))
                            ((tuatara.io:binary-head-p octets)
-                            (git-rewind-given-up buffer (format nil "~a is not text: \\[git-log-file] lists its commits"
-                                                                (escape-controls path))))
+                            (git-rewind-given-up buffer (format nil "~a is not text: ~a lists its commits"
+                                                                (escape-controls path)
+                                                                (substitute-command-keys "\\[git-log-file]"))))
                            (t (git-rewind-file-begin buffer (concatenate 'string top path) revisions index octets
                                                      line))))
+                   ;; a history that could not be read, or a job stopped, shows nothing: the buffer goes
+                   :after (lambda ()
+                            (when (and (live-buffer-p buffer)
+                                       (null (tuatara.buffer:buffer-local buffer 'git-rewind-revisions)))
+                              (git-rewind-given-up buffer nil)))
                    :quiet t :buffer buffer)))
 
 (defun git-rewind-given-up (buffer words)
   "End BUFFER, a file's history that has nothing to show, the window going
-back to what it showed before, and say WORDS, with their keys put in."
+back to what it showed before, and say WORDS, when given."
   (tuatara.buffer:kill-buffer buffer)
-  (message "~a" (substitute-command-keys words)))
+  (when words (message "~a" words)))
 
 (defun git-staged-rename-source (job top path)
   "On JOB's thread: the name the file PATH (from TOP) has in HEAD of the
@@ -183,15 +208,46 @@ the history is still being read and none is shown yet."
 
 (defun git-rewind-move (by)
   "Show the current history BY commits older (newer for a negative BY), said
-so at its ends."
+so at its ends; past the oldest commit of a directory's history read so far,
+the next *GIT-LOG-LENGTH* are read (GIT-REWIND-READ-MORE)."
   (let ((buffer (current-buffer)))
     (when (git-rewind-commit-shown buffer)
       (let ((revisions (tuatara.buffer:buffer-local buffer 'git-rewind-revisions))
             (index (+ (tuatara.buffer:buffer-local buffer 'git-rewind-wanted) by))
             (what (if (rimu-source buffer) "directory" "file")))
         (cond ((< index 0) (message "This is the latest commit of the ~a" what))
-              ((>= index (length revisions)) (message "This is the first commit of the ~a" what))
-              (t (git-rewind-show buffer index)))))))
+              ((< index (length revisions)) (git-rewind-show buffer index))
+              ((tuatara.buffer:buffer-local buffer 'git-rewind-more) (git-rewind-read-more buffer index))
+              (t (message "This is the first commit of the ~a" what)))))))
+
+(defun git-rewind-read-more (buffer index)
+  "Read in the background the next *GIT-LOG-LENGTH* commits of BUFFER's
+history, a directory's not read to its end, and show the commit INDEX (0 the
+latest) once they are read, or say the first is shown when there is none
+so old. Asked again while they are read, nothing more is done."
+  (unless (tuatara.buffer:buffer-local buffer 'git-rewind-reading-more)
+    (let ((top (git-here buffer))
+          (path (tuatara.buffer:buffer-local buffer 'git-rewind-more))
+          (skip (length (tuatara.buffer:buffer-local buffer 'git-rewind-revisions)))
+          (count *git-log-length*))
+      (setf (tuatara.buffer:buffer-local buffer 'git-rewind-reading-more) t)
+      (message "Reading older commits...")
+      (start-git-job "Reading older commits"
+                     (lambda (job)
+                       (multiple-value-bind (revisions more) (git-directory-history-page job top path skip count)
+                         (values revisions more (git-rewind-candidates revisions skip))))
+                     (lambda (revisions more candidates)
+                       (let ((all (concatenate 'simple-vector
+                                               (tuatara.buffer:buffer-local buffer 'git-rewind-revisions) revisions)))
+                         (setf (tuatara.buffer:buffer-local buffer 'git-rewind-revisions) all
+                               (tuatara.buffer:buffer-local buffer 'git-rewind-candidates)
+                               (append (tuatara.buffer:buffer-local buffer 'git-rewind-candidates) candidates)
+                               (tuatara.buffer:buffer-local buffer 'git-rewind-more) (and more path))
+                         (if (< index (length all))
+                             (git-rewind-show buffer index)
+                             (message "This is the first commit of the directory"))))
+                     :after (lambda () (setf (tuatara.buffer:buffer-local buffer 'git-rewind-reading-more) nil))
+                     :quiet t :buffer buffer))))
 
 (define-command git-rewind-older ()
   "Show the file or directory of this history as the commit before left it."
@@ -201,21 +257,28 @@ so at its ends."
   "Show the file or directory of this history as the commit after left it."
   (git-rewind-move -1))
 
+(defun git-rewind-candidates (revisions &optional (start 0))
+  "The candidates of \\[git-rewind-to] for REVISIONS, a history's commits:
+each one's short hash, date, author and subject, its place in the history
+taken, the first of REVISIONS at START. Made with the history, on the thread
+reading it."
+  (loop for revision across revisions
+        for i from start
+        collect (make-candidate (format nil "~a ~a ~a: ~a" (git-commit-short revision) (git-commit-date revision)
+                                        (escape-controls (git-commit-author revision))
+                                        (escape-controls (git-commit-subject revision)))
+                                :value i)))
+
 (define-command git-rewind-to ()
   "Show the file or directory of this history as a commit chosen from its log
-left it, the latest first, by its hash, date, author or subject."
+left it, the latest first, by its hash, date, author or subject: of a
+directory's, from the commits read so far (\\[git-rewind-older] past the oldest
+reads more)."
   (when (git-rewind-commit-shown (current-buffer))
     (let ((index (completing-read-value
                   "Rewind to: "
-                  (loop for revision across (tuatara.buffer:buffer-local (current-buffer) 'git-rewind-revisions)
-                        for i from 0
-                        collect (make-candidate (format nil
-                                                        "~a ~a ~a: ~a"
-                                                        (git-commit-short revision)
-                                                        (git-commit-date revision)
-                                                        (escape-controls (git-commit-author revision))
-                                                        (escape-controls (git-commit-subject revision)))
-                                                :value i))
+                  (or (tuatara.buffer:buffer-local (current-buffer) 'git-rewind-candidates)
+                      (git-rewind-candidates (tuatara.buffer:buffer-local (current-buffer) 'git-rewind-revisions)))
                   :require-match t :keep-order t)))
       (when (integerp index) (git-rewind-show (current-buffer) index)))))
 
@@ -306,13 +369,14 @@ in it, nor is a file that is not text shown."
                                             0))))))))
 
 (defun git-rewind-shown (buffer)
-  "The commit BUFFER's history shows, a GIT-COMMIT, and
-as a second value which it is (0 the latest) of how many, a third; NIL when
-BUFFER shows none."
+  "The commit BUFFER's history shows, a GIT-COMMIT, and as a second value
+which it is (0 the latest) of how many read, a third, and as a fourth true
+while older ones are still to be read; NIL when BUFFER shows none."
   (let ((revisions (tuatara.buffer:buffer-local buffer 'git-rewind-revisions)))
     (let ((at (tuatara.buffer:buffer-local buffer 'git-rewind-at)))
       (when (and revisions at)
-        (values (svref revisions at) at (length revisions))))))
+        (values (svref revisions at) at (length revisions)
+                (and (tuatara.buffer:buffer-local buffer 'git-rewind-more) t))))))
 
 (defun git-rewind-mode-line (editor buffer)
   "What the mode line of a history adds first: Rewind and the short hash of
@@ -323,10 +387,11 @@ the commit shown, lit up in the warning colour (:mode-line-rewind)."
 
 (defun git-rewind-mode-line-place (editor buffer)
   "What the mode line of a history adds after GIT-REWIND-MODE-LINE: the date
-of the commit shown, and which of how many it is."
+of the commit shown, and which of how many it is, + after them while there
+are older ones to read."
   (declare (ignore editor))
-  (multiple-value-bind (revision at count) (git-rewind-shown buffer)
-    (and revision (format nil "~a ~:d/~:d" (git-commit-date revision) (1+ at) count))))
+  (multiple-value-bind (revision at count more) (git-rewind-shown buffer)
+    (and revision (format nil "~a ~:d/~:d~:[~;+~]" (git-commit-date revision) (1+ at) count more))))
 
 (defun install-git-rewind ()
   "Bind \\`C-x G' to \\[git-rewind], beside \\`C-x g' for the status, and the keys of a

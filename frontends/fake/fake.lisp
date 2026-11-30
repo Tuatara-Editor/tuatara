@@ -10,7 +10,7 @@
            #:fake-row-faces #:fake-row-scales #:fake-face-history #:fake-frame-with #:fake-pending #:fake-clipboard
            #:fake-primary #:fake-titles
            #:fake-font-steps #:fake-fonts #:fake-font #:fake-toggles #:fake-font-faces #:fake-desktop-style
-           #:fake-queue-action #:fake-images #:fake-image-history #:fake-raised #:fake-bells))
+           #:fake-images #:fake-image-history #:fake-raised #:fake-bells))
 
 (in-package #:tuatara.frontend.fake)
 
@@ -21,9 +21,10 @@
            :documentation "Rows of the fake screen.")
    (colours :initarg :colours :initform 256 :accessor fake-colours
             :documentation "How many colours the fake screen claims to show; 0 for a monochrome terminal.")
-   (source :initarg :source :initform (list '()) :reader fake-source
-           :documentation "A list cell whose first element holds the queued events, delivered in order, then
-:quit; shared by the fake frontends of one editor's frames, as frames share one source of events.")
+   (source :initarg :source :initform (cons '() nil) :reader fake-source
+           :documentation "A cons of the queued events, delivered in order, then :quit, and the last
+cell of their list, where the next is added; shared by the fake frontends of one editor's frames, as
+frames share one source of events.")
    (pending :initform nil :accessor fake-pending
             :documentation "What FRONTEND-INPUT-PENDING-P answers: NIL, as though every key
 arrived after the work before it finished; true, as though keys were typed
@@ -46,7 +47,11 @@ lists of (START END SCALE SHIFT HEIGHT).")
    (frames :initform 0 :accessor fake-frames
            :documentation "Number of frames painted.")
    (history :initform '() :accessor fake-history
-            :documentation "Every frame painted, newest first, each a vector of strings.")
+            :documentation "Every frame painted, newest first, each a vector of strings; only
+the last when KEEP-HISTORY is false.")
+   (keep-history :initarg :keep-history :initform t :reader fake-keep-history
+                 :documentation "True when every frame painted is kept in the histories; false to
+keep the last alone, so that a long run holds no more than one frame.")
    (face-history :initform '() :accessor fake-face-history
                  :documentation "The faces of every frame painted, newest first, each a cons (SPANS
 . ROW-FACES) of vectors.")
@@ -74,7 +79,7 @@ terminal, whose font is not its own.")
 list, when it shows pictures; NIL when it shows none.")
    (images :initform '() :accessor fake-images
            :documentation "The pictures put in the last frame, each (IMAGE ROW COLUMN COLUMNS ROWS
-OFFSET), in the order put.")
+OFFSET), in the order put once the frame has ended (the last put first while it is painted).")
    (image-history :initform '() :accessor fake-image-history
                   :documentation "The pictures of every frame painted, newest first, as FAKE-IMAGES has them.")
    (raised :initform 0 :accessor fake-raised
@@ -89,32 +94,31 @@ first; only for a fake window (FONT-STEPS set)."))
 (tuatara.runtime:document-accessors 'fake-frontend)
 
 (defun make-fake-frontend (&key (width 40) (height 8) (colours 256) font-steps fonts font-faces desktop-style
-                                cell-pixels joining)
+                                cell-pixels joining (keep-history t))
   "Return a fake frontend with a WIDTH by HEIGHT screen showing COLOURS colours.
 FONT-STEPS, a number, makes it a window whose font can be scaled. FONTS is the
 font families it offers, FONT-FACES what it lists of them with their variants,
 and DESKTOP-STYLE the desktop's style it reports. CELL-PIXELS, a list of a
 cell's width and height in pixels, makes it show pictures. JOINING, another
 fake frontend, makes it paint another frame of that one's editor: the two read
-their events from one queue."
+their events from one queue. KEEP-HISTORY false keeps only the last frame
+painted, for a run of many keys whose memory is measured."
   (make-instance 'fake-frontend :width width :height height :colours colours :font-steps font-steps
                                 :fonts fonts :font-faces font-faces :desktop-style desktop-style
-                                :cell-pixels cell-pixels :source (if joining (fake-source joining) (list '()))))
+                                :cell-pixels cell-pixels :keep-history keep-history
+                                :source (if joining (fake-source joining) (cons '() nil))))
 
 (defmethod tuatara.frontend:frontend-another ((f fake-frontend))
   ;; a fake window opens another beside it, alike, reading the same events; a fake terminal none
   (when (fake-font-steps f)
     (make-fake-frontend :width (fake-width f) :height (fake-height f) :colours (fake-colours f) :font-steps 0
                         :fonts (fake-fonts f) :font-faces (fake-font-faces f) :desktop-style (fake-desktop-style f)
-                        :cell-pixels (fake-cell-pixels f) :joining f)))
+                        :cell-pixels (fake-cell-pixels f) :joining f :keep-history (fake-keep-history f))))
 
 (defun fake-events (frontend)
   "The events queued on FRONTEND and not yet delivered, in order."
   (car (fake-source frontend)))
 
-(defun (setf fake-events) (events frontend)
-  "Make EVENTS the events queued on FRONTEND."
-  (setf (car (fake-source frontend)) events))
 
 (defmethod tuatara.frontend:frontend-images-p ((f fake-frontend))
   (and (fake-cell-pixels f) t))
@@ -123,7 +127,7 @@ their events from one queue."
   (values-list (fake-cell-pixels f)))
 
 (defmethod tuatara.frontend:frontend-put-image ((f fake-frontend) image row column columns rows &optional offset)
-  (setf (fake-images f) (append (fake-images f) (list (list image row column columns rows offset)))))
+  (push (list image row column columns rows offset) (fake-images f)))
 
 (defmethod tuatara.frontend:frontend-colour-count ((f fake-frontend))
   (fake-colours f))
@@ -194,8 +198,15 @@ their events from one queue."
     (if (functionp pending) (and (funcall pending f) t) pending)))
 
 (defun fake-queue-event (frontend event)
-  "Append EVENT to FRONTEND's queue."
-  (setf (fake-events frontend) (append (fake-events frontend) (list event))))
+  "Append EVENT to FRONTEND's queue, at once however many wait. EVENT may be a
+function of no arguments: called when its turn comes, which then wakes the
+editor as FRONTEND-WAKE does, for what changes outside the editor, such as
+the desktop's style."
+  (let ((source (fake-source frontend)) (cell (list event)))
+    (if (car source)
+        (setf (cddr source) cell)
+        (setf (car source) cell))
+    (setf (cdr source) cell)))
 
 (defun fake-queue-keys (frontend keys &key frame)
   "Queue key events for KEYS, a key sequence as a string (\"C-x C-f a b\"),
@@ -216,19 +227,13 @@ typed in FRAME, one of the editor's frames, when given."
   (values (fake-width f) (fake-height f)))
 
 (defmethod tuatara.frontend:frontend-read-event ((f fake-frontend))
-  (let ((event (pop (fake-events f))))
+  (let ((event (pop (car (fake-source f)))))
     (cond ((functionp event)
-           ;; an action queued in its turn (FAKE-QUEUE-ACTION): done, and the editor woken
+           ;; a function queued in its turn (FAKE-QUEUE-EVENT): called, and the editor woken
            (funcall event)
            (tuatara.frontend:make-event :tick))
           (event)
           (t (tuatara.frontend:make-event :quit)))))
-
-(defun fake-queue-action (frontend function)
-  "Queue FUNCTION, called when its turn comes among FRONTEND's events, which then
-wakes the editor as FRONTEND-WAKE does: for what changes outside the editor, such
-as the desktop's style."
-  (fake-queue-event frontend function))
 
 (defmethod tuatara.frontend:frontend-desktop-style ((f fake-frontend))
   (fake-desktop-style f))
@@ -262,8 +267,10 @@ as the desktop's style."
 
 (defmethod tuatara.frontend:frontend-end-frame ((f fake-frontend))
   (incf (fake-frames f))
+  (unless (fake-keep-history f)
+    (setf (fake-history f) '() (fake-image-history f) '() (fake-face-history f) '()))
   (push (copy-seq (fake-screen f)) (fake-history f))
-  (push (fake-images f) (fake-image-history f))
+  (push (setf (fake-images f) (nreverse (fake-images f))) (fake-image-history f))
   (push (cons (copy-seq (fake-spans f)) (copy-seq (fake-row-faces f))) (fake-face-history f)))
 
 (defun fake-frame-with (frontend text)

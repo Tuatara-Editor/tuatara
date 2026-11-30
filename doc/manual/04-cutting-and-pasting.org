@@ -81,7 +81,7 @@ cursor, and the region grows as you move away from it.
 | none  | ~C-w~             | =kill-region=        | Cuts the region. A rectangle is cut as a block that ~C-y~ pastes as a block. |
 | none  | ~M-w~             | =kill-ring-save=     | Copies the region and leaves it in place. Lines that a search filter hides are left out of the copy. |
 | none  | ~C-y~             | =yank=               | Pastes the newest cut at the cursor, or what another program copied to the system clipboard since. The mark is left at the start of the pasted text, so ~C-x C-x~ selects it. |
-| ~D~   | ~C-k~             | =kill-line=          | Cuts from the cursor to the end of the line. At the end of a line it cuts the line end. |
+| ~D~   | ~C-k~             | =kill-line=          | Cuts from the cursor to the end of the line. At the end of a line, or with only spaces and tabs after the cursor, it cuts the line end too. A number cuts to the start of the line that many lines on, 0 cuts back to the start of the line, and a negative number cuts back that many lines. |
 | none  | ~C-S-<backspace>~ | =kill-whole-line=    | Cuts the whole line and its line end. A number cuts that many lines, a negative number that many lines back, and 0 cuts the line without its line end. |
 | none  | ~M-z~             | =zap-up-to-char=     | Asks for a character, then cuts up to the next one of that kind and leaves it. A number takes the Nth one, and a negative number goes back. |
 | none  | ~M-x zap-to-char~ | =zap-to-char=        | The same, but the character is cut too. |
@@ -221,7 +221,8 @@ easy way to gather lines that are far apart. Banking works in NORMAL state.
 You can bank a line, move away and bank another. Banked lines follow the text
 through edits, and they stay banked until you take them out of the bank or
 until ~y~, ~d~ or ~p~ uses them. ~C-g~ leaves them as they are, and ~c~ does
-not act on them.
+not act on them. The matches of a search, and those ~r r~ is about to replace,
+show over banked lines in their own colours.
 
 #+begin_try Try it, with a shopping list
 1. 1. Open =~/shopping.txt= from the first try, or make a new file with six

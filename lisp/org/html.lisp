@@ -6,10 +6,10 @@
 ;;;; out by something else (tools/manual-html.lisp, the manual). The document is
 ;;;; read as the LaTeX and Word exports read it (ORG-EXPORT-TAKE-IN): the same
 ;;;; macros, keywords, options, tags left out and link targets. Every character
-;;;; of the document is escaped: nothing in it is run, and the #+HTML: lines,
-;;;; raw HTML blocks and @@html: snippets a page could carry are left out, which
-;;;; the export says when it is done. The stylesheet's colours come from the Ao
-;;;; theme (WEB-PAGE-COLOURS).
+;;;; of the document is escaped, so that nothing in it is run, and the #+HTML:
+;;;; lines, raw HTML blocks and @@html: snippets a page could carry are left
+;;;; out, which the export says when it is done. The stylesheet's colours come
+;;;; from the Ao theme (WEB-PAGE-COLOURS).
 
 (in-package #:tuatara.defaults)
 
@@ -19,9 +19,6 @@ colours: each colour is a variable (var(--bg) and the like) ORG-HTML-STYLESHEET 
 
 (defparameter *org-html-image-types* '("png" "jpg" "jpeg" "gif" "svg" "webp")
   "The kinds of file, by their names' endings, a browser shows as a picture.")
-
-(defparameter *org-html-most-redacted* 200
-  "The most characters of a black bar standing for redacted text.")
 
 (define-record (org-html (:copier nil))
   "What writing one Org document as HTML knows beyond its reading (*ORG-EXPORT*):
@@ -72,7 +69,7 @@ dashes and an ellipsis unless #+OPTIONS: -:nil; each line break a <br> with NEWL
 
 (defun org-html-as-written (node)
   "The text of the object NODE as the note writes it, escaped: what has no HTML of its own."
-  (xml-escape (subseq *org-export-text* (org-node-begin node) (- (org-node-end node) (org-node-post-blank node)))))
+  (xml-escape (org-export-written node)))
 
 (defun org-html-objects-between (objects begin end out newlines)
   "Write the text from BEGIN below END to OUT, OBJECTS the objects in it, as
@@ -84,13 +81,8 @@ HTML and the rest escaped, each line break a <br> with NEWLINES."
 
 (defun org-html-objects-text (node &key newlines)
   "The contents of NODE, text and objects, as HTML, without the line break at its end."
-  (if (org-node-contents-begin node)
-      (string-right-trim
-       '(#\Newline)
-       (with-output-to-string (s)
-         (org-html-objects-between (org-node-children node) (org-node-contents-begin node)
-                                   (org-node-contents-end node) s newlines)))
-      ""))
+  (org-export-contents-text node (lambda (objects begin end out)
+                                   (org-html-objects-between objects begin end out newlines))))
 
 (defun org-html-line (string)
   "STRING, a line of Org text such as a keyword's value, as HTML (ORG-PARSE-LINE)."
@@ -520,7 +512,7 @@ else as its description or its target, as words (ORG-EXPORT-LINK-KIND)."
        (let ((back-end (org-property node :back-end)) (value (org-property node :value)))
          (cond ((string-equal back-end "html") (org-html-note "A raw HTML snippet"))
                ((and (string-equal back-end "docx") (uiop:string-prefix-p "redacted:" value))
-                (let ((n (min *org-html-most-redacted* (or (whole-number value :start 9) 1))))
+                (let ((n (org-redaction-width value)))
                   (format out "<span class=\"redacted\">~a</span>" (make-string n :initial-element #\█)))))))
       (footnote-reference (org-html-footnote node out))
       (link (org-html-link node out))

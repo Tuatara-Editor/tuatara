@@ -17,9 +17,14 @@
   Quicklisp of its own, nothing of yours in it: =tools/lisp-archives.sh
   install= makes it from the pinned Quicklisp client, index and listed
   archives, each checked by its SHA-256 (the downloads are kept in
-  =build/lisp-downloads/=). Libraries only the tests use (Parachute and the
-  rest) are not listed: install them once, before =lock=, or add them as
-  below.
+  =build/lisp-downloads/=). The libraries only the tests use (Parachute and
+  what it loads) are listed too. The check also looks at the unpacked library
+  Quicklisp loads from each archive (a different version, or a file changed,
+  stops it), and =tools/quicklisp.lisp= runs it whenever the tests, the fuzzers
+  or the manual's build load Quicklisp, so no way of loading skips it. A
+  Quicklisp you have used for years holds other libraries, which are left
+  alone, and downloads one it lacks over plain HTTP: run
+  =tools/lisp-archives.sh lock= on it once.
 - A C and C++ compiler, git and make, for the tree-sitter grammars.
 - Zig 0.17.0, the version =lisp/terminal/library.pin= names, for the terminal
   library: =https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz=,
@@ -241,9 +246,14 @@ tracked code, Org and Markdown line past its column as =file:line: length=
 and the total; tables, lines that are only a link, and source and example
 blocks are left out. =--summary= gives the count for each file. ROOT is any
 repository, a package's too. The test =(definitions long-lines-listed)=
-prints the total and never fails on it. =tools/git-hooks/commit-msg= adds
-Signed-off-by and warns about a subject or body line over 72; install it
-like the pre-commit hook.
+prints the total and never fails on it. A tracked script with no ending is
+code when its first line starts =#!=. =tools/git-hooks/commit-msg= adds
+Signed-off-by (and refuses the commit when git was given no name or address,
+in the configuration or in =GIT_COMMITTER_NAME= and =GIT_COMMITTER_EMAIL=) and
+warns about a subject or body line over 72 columns, counted by =line-check.py=
+(=line-check.py --message FILE=) as it counts every line, leaving out what
+=git commit -v= puts below its scissors line; it is installed with the
+pre-commit hook (below).
 
 ** Names reached across packages
 
@@ -307,11 +317,20 @@ lists up to 20 entries added and removed.
 
 =tools/git-hooks/pre-commit= keeps it current: when a commit stages a Lisp
 file, it runs =tools/reuse-index.sh= and adds the index to the commit if it
-changed. It works in a worktree too. Without the toolbox it warns and lets the
-commit go; the test still catches the drift. Install it once in the main
-checkout, next to the =commit-msg= hook (worktrees share the hooks directory):
+changed, unless a Lisp file has changes not staged. It works in a worktree
+too. Without the toolbox it warns and lets the commit go; the test still
+catches the drift. Both hooks are run from =tools/git-hooks/= itself, so a
+change to them reaches every checkout and worktree with the commit that makes
+it. Set that once in the main checkout (worktrees share the setting); a copy
+of a hook in =.git/hooks/= is then no longer run and may be deleted:
 
-: cp tools/git-hooks/pre-commit "$(git rev-parse --git-common-dir)/hooks/"
+: git config core.hooksPath tools/git-hooks
+
+Git then runs the hooks of the branch at hand: a branch that is not your own
+and was checked out to try, or to read, runs its own pre-commit and commit-msg
+at the first commit or amend made on it, with your rights and outside any
+sandbox. Read =tools/git-hooks/= of such a branch before committing on it, or
+commit there with =--no-verify=.
 
 =tools/possible-copies.sh= runs =tools/possible-copies.py=, whose help says
 every way to ask it (=--where=, =--bodies=, =--pass-through= and the others).

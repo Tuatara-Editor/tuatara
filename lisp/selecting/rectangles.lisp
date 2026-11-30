@@ -603,6 +603,69 @@ in the background."
            (let ((after (replace-rectangle-rows b (region-rectangle-rows b) text)))
              (when after (goto after))))))))
 
+(define-record (rows-job (:constructor make-rows-job) (:copier nil))
+  "What a background job over a rectangle's rows changes. It works in ROPE, on
+the lines from the one starting at TOP (line number TOP-LINE) to the one
+starting at BOTTOM, the job's text ending at HIGH and the whole text at TOTAL,
+between the columns LEFT and RIGHT. CRLF (carriage return and line feed) is
+true when a carriage return before a newline ends the lines. The columns are
+on the screen, a tab TAB-WIDTH columns at most, a tab across an edge made
+spaces outside it as its row changes. With TAB-WIDTH NIL, they count
+characters. KIND says what changes. :CUT and :DELETE empty each row. :CHANGE
+puts TEXT (octets) in its place, a row short of the block padded out to it
+with spaces unless PAD is false (with LEFT = RIGHT, TEXT goes in at that
+column, or at the end of a shorter line). :APPEND puts TEXT at the end of each
+line. :WRAP puts OPEN before and CLOSE after it, and :UNWRAP takes them off
+where they stand just outside it (WRAPPED-MATCH). :PASTE puts SOURCE's rows,
+each REPEAT times across, in place of its rows, or with LEFT = RIGHT in at
+that column. The rows past the text's end go on new lines (NEWLINE) at its
+end. :CLEAR blanks each row, a line ending inside the block cut at its left
+column and one shorter than the block left alone. :NUMBER puts in place of
+each row what NUMBERING, a function of the row's index from 0, gives (octets),
+a short row padded out to the block. :NUMBER-IN puts it in at the block's left
+column, replacing nothing. :TYPE writes what was typed at a cursor on each row
+\(TYPED-ROW). TEXT goes in place of the columns, or at the line's end with
+AT-END. The BACK characters before them and the FORWARD after them are deleted
+too. The rows starting at the offsets SKIP holds (a hash table) are left as
+they are, and with SHOWN, the lines FOLDS hide. REFUSED counts, in its car,
+the rows :TYPE could not change. FOLDS are the folds of the text as the job
+began (FOLDS-NOW). A row whose change would take part of the text one hides,
+but not all of it, is left as it is, and counted in the car of HIDDEN."
+  (rope nil :documentation "The text ROWS-JOB works in.")
+  (top 0 :type fixnum :documentation "The start of the first line ROWS-JOB changes.")
+  (bottom 0 :type fixnum :documentation "The start of the last line ROWS-JOB changes.")
+  (top-line 0 :type fixnum :documentation "The line number of the first line ROWS-JOB changes.")
+  (high 0 :type fixnum :documentation "Where the text of ROWS-JOB ends.")
+  (total 0 :type fixnum :documentation "Where the whole text ends.")
+  (left 0 :type fixnum :documentation "The column where the block of ROWS-JOB starts.")
+  (right 0 :type fixnum :documentation "The column where the block of ROWS-JOB ends.")
+  (crlf nil :documentation "True when a carriage return before a newline ends the lines of ROWS-JOB.")
+  (kind nil
+        :documentation "What ROWS-JOB changes: :CUT, :DELETE, :CHANGE, :APPEND, :WRAP, :UNWRAP, :PASTE, :CLEAR,
+:NUMBER, :NUMBER-IN or :TYPE.")
+  (text nil :documentation "The octets ROWS-JOB puts in, for the kinds that put text.")
+  (open nil :documentation "The octets ROWS-JOB puts before each row for :WRAP, or takes off for :UNWRAP.")
+  (close nil :documentation "The octets ROWS-JOB puts after each row for :WRAP, or takes off for :UNWRAP.")
+  (source nil :documentation "The rectangle :PASTE puts in.")
+  (repeat 1 :type fixnum :documentation "How many times :PASTE puts each row of its SOURCE across.")
+  (newline nil :documentation "The octets that start a new line when :PASTE goes past the end of the text.")
+  (pad t :documentation "True when a row short of the block is padded out to it with spaces.")
+  (skip nil :documentation "A hash table of the starts of the rows ROWS-JOB leaves as they are.")
+  (shown nil :documentation "True when ROWS-JOB leaves the lines its FOLDS hide as they are.")
+  (at-end nil :documentation "True when TEXT goes at the end of the line rather than in place of the columns.")
+  (back 0 :type fixnum :documentation "How many characters before the columns :TYPE deletes too.")
+  (forward 0 :type fixnum :documentation "How many characters after the columns :TYPE deletes too.")
+  (refused (list 0) :documentation "A list whose car counts the rows :TYPE could not change.")
+  (numbering nil
+             :documentation "The function giving the octets :NUMBER and :NUMBER-IN put in each row, from the row's
+index from 0.")
+  (folds nil :documentation "The folds of the text as ROWS-JOB began.")
+  (hidden (list 0)
+          :documentation "A list whose car counts the rows left as they are because their change would take part of a
+hidden text.")
+  (tab-width nil
+             :documentation "The most columns a tab takes on the screen, or NIL when the columns count characters."))
+
 (defun rows-change-now (buffer kind &key numbering open close)
   "Make the change KIND (ROWS-JOB) to the rows of BUFFER's rectangle at once,
 as the background job would make it, NUMBERING, OPEN and CLOSE as it has
@@ -736,69 +799,6 @@ around, when it stands around every row in sight."
 
 ;;; A rows job: what changes on each row, read by the job's mapper (to map
 ;;; positions through the change) and made by its own writer (the text itself)
-
-(define-record (rows-job (:constructor make-rows-job) (:copier nil))
-  "What a background job over a rectangle's rows changes. It works in ROPE, on
-the lines from the one starting at TOP (line number TOP-LINE) to the one
-starting at BOTTOM, the job's text ending at HIGH and the whole text at TOTAL,
-between the columns LEFT and RIGHT. CRLF (carriage return and line feed) is
-true when a carriage return before a newline ends the lines. The columns are
-on the screen, a tab TAB-WIDTH columns at most, a tab across an edge made
-spaces outside it as its row changes. With TAB-WIDTH NIL, they count
-characters. KIND says what changes. :CUT and :DELETE empty each row. :CHANGE
-puts TEXT (octets) in its place, a row short of the block padded out to it
-with spaces unless PAD is false (with LEFT = RIGHT, TEXT goes in at that
-column, or at the end of a shorter line). :APPEND puts TEXT at the end of each
-line. :WRAP puts OPEN before and CLOSE after it, and :UNWRAP takes them off
-where they stand just outside it (WRAPPED-MATCH). :PASTE puts SOURCE's rows,
-each REPEAT times across, in place of its rows, or with LEFT = RIGHT in at
-that column. The rows past the text's end go on new lines (NEWLINE) at its
-end. :CLEAR blanks each row, a line ending inside the block cut at its left
-column and one shorter than the block left alone. :NUMBER puts in place of
-each row what NUMBERING, a function of the row's index from 0, gives (octets),
-a short row padded out to the block. :NUMBER-IN puts it in at the block's left
-column, replacing nothing. :TYPE writes what was typed at a cursor on each row
-\(TYPED-ROW). TEXT goes in place of the columns, or at the line's end with
-AT-END. The BACK characters before them and the FORWARD after them are deleted
-too. The rows starting at the offsets SKIP holds (a hash table) are left as
-they are, and with SHOWN, the lines FOLDS hide. REFUSED counts, in its car, the rows :TYPE could not change. FOLDS
-are the folds of the text as the job began (FOLDS-NOW). A row whose change
-would take part of the text one hides, but not all of it, is left as it is,
-and counted in the car of HIDDEN."
-  (rope nil :documentation "The text ROWS-JOB works in.")
-  (top 0 :type fixnum :documentation "The start of the first line ROWS-JOB changes.")
-  (bottom 0 :type fixnum :documentation "The start of the last line ROWS-JOB changes.")
-  (top-line 0 :type fixnum :documentation "The line number of the first line ROWS-JOB changes.")
-  (high 0 :type fixnum :documentation "Where the text of ROWS-JOB ends.")
-  (total 0 :type fixnum :documentation "Where the whole text ends.")
-  (left 0 :type fixnum :documentation "The column where the block of ROWS-JOB starts.")
-  (right 0 :type fixnum :documentation "The column where the block of ROWS-JOB ends.")
-  (crlf nil :documentation "True when a carriage return before a newline ends the lines of ROWS-JOB.")
-  (kind nil
-        :documentation "What ROWS-JOB changes: :CUT, :DELETE, :CHANGE, :APPEND, :WRAP, :UNWRAP, :PASTE, :CLEAR,
-:NUMBER, :NUMBER-IN or :TYPE.")
-  (text nil :documentation "The octets ROWS-JOB puts in, for the kinds that put text.")
-  (open nil :documentation "The octets ROWS-JOB puts before each row for :WRAP, or takes off for :UNWRAP.")
-  (close nil :documentation "The octets ROWS-JOB puts after each row for :WRAP, or takes off for :UNWRAP.")
-  (source nil :documentation "The rectangle :PASTE puts in.")
-  (repeat 1 :type fixnum :documentation "How many times :PASTE puts each row of its SOURCE across.")
-  (newline nil :documentation "The octets that start a new line when :PASTE goes past the end of the text.")
-  (pad t :documentation "True when a row short of the block is padded out to it with spaces.")
-  (skip nil :documentation "A hash table of the starts of the rows ROWS-JOB leaves as they are.")
-  (shown nil :documentation "True when ROWS-JOB leaves the lines its FOLDS hide as they are.")
-  (at-end nil :documentation "True when TEXT goes at the end of the line rather than in place of the columns.")
-  (back 0 :type fixnum :documentation "How many octets before the columns :TYPE deletes too.")
-  (forward 0 :type fixnum :documentation "How many octets after the columns :TYPE deletes too.")
-  (refused (list 0) :documentation "A list whose car counts the rows :TYPE could not change.")
-  (numbering nil
-             :documentation "The function giving the octets :NUMBER and :NUMBER-IN put in each row, from the row's
-index from 0.")
-  (folds nil :documentation "The folds of the text as ROWS-JOB began.")
-  (hidden (list 0)
-          :documentation "A list whose car counts the rows left as they are because their change would take part of a
-hidden text.")
-  (tab-width nil
-             :documentation "The most columns a tab takes on the screen, or NIL when the columns count characters."))
 
 (defun rows-job-slice-keys (spec)
   "The keys TUATARA.TEXT:MAP-LINE-SLICES takes to cut the rows of the job SPEC."

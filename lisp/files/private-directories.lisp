@@ -89,10 +89,12 @@ directory, are its own to judge."
              (lock (tuatara.io:path-join directory "owner.lock")))
         (unless (equal directory own)
           (if (eq (tuatara.io:path-kind lock :follow nil) :regular)
-              (let ((host (ignoring-errors-reported ("reading ~a" lock)
-                            (tuatara.text:lenient-string (tuatara.io:file-octets lock :limit 1024))))
-                    (fd (ignoring-errors-reported ("opening ~a" lock) (sb-posix:open lock sb-posix:o-rdwr))))
-                (when (and fd (equal host (machine-instance)) (tuatara.runtime:lock-fd fd))
+              (let* ((host (ignoring-errors-reported ("reading ~a" lock)
+                             (tuatara.text:lenient-string (tuatara.io:file-octets lock :limit 1024))))
+                     ;; never through a link, never inherited by a program started meanwhile; NIL when held
+                     (fd (and (equal host (machine-instance))
+                              (ignoring-errors-reported ("opening ~a" lock) (tuatara.io:open-lock-file lock)))))
+                (when fd
                   (when before
                     (ignoring-errors-reported ("ending what ~a held" directory) (funcall before directory)))
                   (ignoring-errors-reported ("deleting ~a" directory) (tuatara.io:delete-tree directory)))

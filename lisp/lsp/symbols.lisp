@@ -150,11 +150,11 @@ headings."
                               (lsp-promise server "textDocument/documentSymbol"
                                            (tuatara.text:json-object "textDocument" (doc-identifier doc)))))
               (byte (doc-byte-function doc server)))
-          (lambda (rope tree halt)
+          (lambda (rope tree halt low high most)
             (multiple-value-bind (result error) (lsp-promise-wait promise :halt halt)
               (let ((symbols (and (null error) (tuatara.text:json-items result))))
                 (cond (error (error "~a could not list the names: ~a" name (lsp-error-words error)))
-                      ((zerop (length symbols)) (funcall own rope tree halt))
+                      ((zerop (length symbols)) (funcall own rope tree halt low high most))
                       (t (line-headings (document-symbol-headings symbols byte) rope))))))))))
 
 ;;; The project's names

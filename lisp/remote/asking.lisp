@@ -4,7 +4,8 @@
 ;;;; A connection to a server's files runs ssh with nobody at its terminal, so
 ;;;; what it would ask there comes here: ssh runs a small script (SSH_ASKPASS)
 ;;;; in the connection's private directory, which passes the question through one
-;;;; named pipe of that directory and prints the answer it gets through the other.
+;;;; named pipe of that directory and prints the answer it gets through a named
+;;;; pipe of its own, so that each answer reaches the question it answers.
 ;;;; A script needs no program of its own, in a package or an AppImage, and
 ;;;; starts at once. The words of a question may be a server's, so they are
 ;;;; cleaned before they are shown; a password or passphrase is read hidden,
@@ -30,17 +31,32 @@
                [ \"$SSH_ASKPASS_PROMPT\" = none ] && exit 0~@
                export LC_ALL=C~@
                cd \"${0%/*}\" || exit 1~@
-               exec 3<answer || exit 1~@
-               printf '%.4000s\\0' \"$1\" >question || exit 1~@
+               [ -p question ] || exit 1~@
+               mkfifo -m 600 \"answer.$$\" || exit 1~@
+               e=$TUATARA_ASKING_PID~@
+               kill -0 \"$e\" 2>/dev/null || e=~@
+               (while sleep 1; do~@
+               ~2@T[ -p question ] && { [ -z \"$e\" ] || kill -0 \"$e\" 2>/dev/null; } && continue~@
+               ~2@Trm -f \"answer.$$\"; kill $$; exit~@
+               done) </dev/null >/dev/null 2>&1 &~@
+               w=$!~@
+               trap 'kill $w 2>/dev/null; rm -f \"answer.$$\"' EXIT~@
+               printf '%s\\0%.4000s\\0' \"$$\" \"$1\" >question || exit 1~@
+               exec 3<\"answer.$$\" || exit 1~@
                IFS= read -r given <&3 || exit 1~@
                [ \"$given\" = y ] || exit 1~@
-               exec head -n 1 <&3~%")
+               head -n 1 <&3~%")
   "What ssh runs for each question (SSH_ASKPASS), in the connection's
-directory: it does nothing for a mere notice of ssh's, else passes the question
-on, its first 4000 octets at most, counted as octets whatever the language set,
-and reads a first line, y when an answer follows; the answer goes from the pipe
-to ssh by a program reading one line of it, through no argument and no variable
-of the shell. Any other first line ends it with a failure.")
+directory: it does nothing for a mere notice of ssh's, else makes a named
+pipe of its own for the answer, answer.PID, and passes on its process ID and
+the question, its first 4000 octets at most, counted as octets whatever the
+language set. It reads a first line from its pipe, y when an answer follows;
+the answer goes from the pipe to ssh by a program reading one line of it,
+through no argument and no variable of the shell. Any other first line, or
+the pipe closed with nothing in it, ends it with a failure. So does the
+editor ending (TUATARA_ASKING_PID, when that process can be seen) or the pipe
+of questions being taken away while it waits, which a second process of the
+script looks at each second.")
 
 (defparameter *ssh-question-seconds* 2
   "How long the rest of a question of ssh's is waited for once the first of
@@ -50,22 +66,26 @@ at a time.")
 (defparameter *ssh-connecting-seconds* 1
   "How long a connection to a server has taken before the echo area says so.")
 
-(define-record (ssh-asking (:constructor make-ssh-asking (host jump directory question answer)) (:copier nil))
+(define-record (ssh-asking (:constructor make-ssh-asking (host jump directory question)) (:copier nil))
   "How ssh's questions for one connection reach you. HOST is the machine asked
 for. JUMP is the machines ssh goes through to it (ProxyJump), or NIL. DIRECTORY
-is the connection's private directory. QUESTION and ANSWER are this end of the
-named pipes the script uses, as file descriptors. ASKED is how many questions
-it has asked. SAID is how many octets of what ssh wrote on its error output
-have been shown."
+is the connection's private directory. QUESTION is this end of the named pipe
+the scripts pass their questions through, as a file descriptor, and PENDING
+what was read from it past the last question, octets, or NIL. SKIPPING is how
+many zero octets of a question cut off in time are still to come, what comes
+up to them dropped. ASKED is how many questions it has asked. SAID is how many
+octets of what ssh wrote on its error output have been shown."
   (host "" :type string :read-only t :documentation "The machine ASKING's connection is to, as ssh takes it.")
   (jump nil :read-only t :documentation "The machines ASKING's ssh goes through, or NIL.")
   (directory "" :type string :read-only t :documentation "The private directory of ASKING's connection.")
   (question 0 :type fixnum :read-only t :documentation "This end of ASKING's pipe of questions.")
-  (answer 0 :type fixnum :read-only t :documentation "This end of ASKING's pipe of answers.")
+  (pending nil :documentation "What was read from ASKING's pipe of questions past the last question, or NIL.")
+  (skipping 0 :type fixnum
+            :documentation "How many zero octets of a question cut off are still to come on ASKING's pipe.")
   (asked 0 :type fixnum :documentation "How many questions ASKING's connection has asked.")
   (said 0 :type fixnum :documentation "How many octets of what ASKING's ssh wrote have been shown."))
 
-(setf (documentation 'make-ssh-asking 'function) "An SSH-ASKING for HOST with those pipes."
+(setf (documentation 'make-ssh-asking 'function) "An SSH-ASKING for HOST with that pipe of questions."
       (documentation 'ssh-asking-p 'function) "True when OBJECT is an SSH-ASKING.")
 
 (defvar *ssh-may-ask* t
@@ -95,19 +115,18 @@ the words of a question of ssh's."
     (and jump (string/= jump "none") (tuatara.frontend:shown-words jump))))
 
 (defun open-ssh-asking (program directory host &key (jump t))
-  "An SSH-ASKING for a connection to HOST through ssh, PROGRAM, its pipes and
-script made in DIRECTORY, private to you; each pipe held open both ways here, so
-that the script never waits to open one and sees it end should the editor. A
-TUATARA.IO:FILE-SYSTEM-ERROR when they cannot be made, nothing left open. With
+  "An SSH-ASKING for a connection to HOST through ssh, PROGRAM, its pipe of
+questions and script made in DIRECTORY, private to you; the pipe held open both
+ways here, so that a script never waits to open it. A
+TUATARA.IO:FILE-SYSTEM-ERROR when it cannot be made, nothing left open. With
 JUMP NIL, HOST is words naming the server for the questions, not a host ssh
 is asked about, and no machine ssh goes through is looked for."
-  (flet ((pipe (name) (tuatara.io:open-named-pipe (tuatara.io:path-join directory name))))
-    (tuatara.io:write-new-file (ssh-asking-script-path directory) *ssh-asking-script* :mode #o700)
-    (let ((question (pipe "question")) (made nil))
-      (unwind-protect
-           (prog1 (make-ssh-asking host (and jump (ssh-jump program host)) directory question (pipe "answer"))
-             (setf made t))
-        (unless made (sb-posix:close question))))))
+  (tuatara.io:write-new-file (ssh-asking-script-path directory) *ssh-asking-script* :mode #o700)
+  (let ((question (tuatara.io:open-named-pipe (tuatara.io:path-join directory "question"))) (made nil))
+    (unwind-protect
+         (prog1 (make-ssh-asking host (and jump (ssh-jump program host)) directory question)
+           (setf made t))
+      (unless made (sb-posix:close question)))))
 
 (defun ssh-asking-script-path (directory)
   "Where the script ssh runs for a question is in DIRECTORY, the connection's."
@@ -124,11 +143,44 @@ DIRECTORY, the first *PROGRAM-SAID-LIMIT* octets at most; NIL when it cannot be 
                             (tuatara.io:file-octets (ssh-error-path directory) :limit tuatara.io:*program-said-limit*)))
 
 (defun close-ssh-asking (asking)
-  "Take away ASKING's pipes and close them: a question asked later finds none
-and ends with no answer, one waiting for its answer ends with none too."
-  (flet ((path (name) (tuatara.io:path-join (ssh-asking-directory asking) name)))
-    (tuatara.io:close-named-pipe (ssh-asking-question asking) (path "question"))
-    (tuatara.io:close-named-pipe (ssh-asking-answer asking) (path "answer"))))
+  "Take away ASKING's pipe of questions and close it, and end each question
+waiting for its answer with none, its pipe taken away: a question asked later
+finds no pipe and ends with no answer too."
+  (let ((directory (ssh-asking-directory asking)))
+    (tuatara.io:close-named-pipe (ssh-asking-question asking) (tuatara.io:path-join directory "question"))
+    (dolist (entry (tuatara.io:directory-entries directory))
+      (when (uiop:string-prefix-p "answer." (first entry))
+        (send-ssh-answer asking (subseq (first entry) 7) nil)))))
+
+(defun ssh-answer-path (asking number)
+  "The named pipe the script asking with the process ID NUMBER, text, reads
+its answer from, in ASKING's directory; NIL when NUMBER is no such ID or no
+named pipe is there."
+  (and (<= 1 (length number) 10) (every #'digit-char-p number)
+       (let ((path (tuatara.io:path-join (ssh-asking-directory asking) (format nil "answer.~a" number))))
+         (and (eq :fifo (tuatara.io:path-kind path :follow nil)) path))))
+
+(defun send-ssh-answer (asking number reply)
+  "Send REPLY, octets, to the script of ASKING's ssh with the process ID
+NUMBER, through its own named pipe (SSH-ANSWER-PATH), then take the pipe
+away; with REPLY NIL, the pipe is closed with nothing in it, which ends the
+script with no answer. A script gone, or not yet reading its pipe after
+*SSH-QUESTION-SECONDS*, is sent nothing."
+  (let ((path (ssh-answer-path asking number)))
+    (when path
+      (let ((deadline (tuatara.runtime:deadline-in *ssh-question-seconds*)) (fd nil))
+        (unwind-protect
+             (progn
+               ;; the script opens its pipe just after asking; until then it has no reader
+               (loop (setf fd (tuatara.io:open-named-pipe-to-write path))
+                     (when (or fd (null reply) (tuatara.runtime:deadline-passed-p deadline))
+                       (return))
+                     (sleep 1/100))
+               (when (and fd reply)
+                 (tuatara.io:write-octets fd reply)))
+          (when fd (sb-posix:close fd))
+          (ignoring-errors-reported ("taking away ~a" path)
+            (tuatara.io:remove-file-if-there path)))))))
 
 (defun ssh-asking-options (asking)
   "The ssh options of a connection with ASKING, or NIL for one with nobody to
@@ -141,10 +193,12 @@ keys added to an agent); with none, nothing is asked at all."
       (list "-o" "BatchMode=yes")))
 
 (defun ssh-asking-environment (asking)
-  "The settings of ssh's environment for a connection with ASKING; none without ASKING."
+  "The settings of ssh's environment for a connection with ASKING, its script
+told the editor's process ID (*SSH-ASKING-SCRIPT*); none without ASKING."
   (and asking
        (list (format nil "SSH_ASKPASS=~a" (ssh-asking-script-path (ssh-asking-directory asking)))
-             "SSH_ASKPASS_REQUIRE=force")))
+             "SSH_ASKPASS_REQUIRE=force"
+             (format nil "TUATARA_ASKING_PID=~d" (sb-posix:getpid)))))
 
 (define-record (awaited-answer (:constructor make-awaited-answer ()) (:copier nil))
   "An answer waited for from the editor's thread: STATE is :WAITING, then
@@ -233,7 +287,8 @@ question is for before it, so that a server cannot begin one in these forms."
                             text)
              (cl-ppcre:scan "(?s)\\AWarning: the \\S+ host key for '.*\\(yes/no\\)\\? *\\z" text))
          :key)
-        ((cl-ppcre:scan "\\A(Enter passphrase for key '[^\\n]*'|Enter PIN for [^\\n]* key [^\\n]*|Enter PIN for '[^\\n]*'): *\\z"
+        ((cl-ppcre:scan (concatenate 'string "\\A(Enter passphrase for key '[^\\n]*'|Enter PIN for [^\\n]* key [^\\n]*"
+                                     "|Enter PIN for '[^\\n]*'): *\\z")
                         text)
          :local)
         (t :server)))
@@ -317,58 +372,91 @@ asked, as two values: its warnings to you and the rest (SSH-SAID-PARTS)."
                                                                                            (length octets)))))
       (setf (ssh-asking-said asking) (length octets)))))
 
-(defun read-ssh-question (fd)
-  "The question waiting on FD, a pipe of questions of ssh's, as octets, up to
-the zero octet the script ends it with: read as it comes, in as many pieces
-as the script writes it, for *SSH-QUESTION-SECONDS* at most once it has
-begun. As a second value, true when it came whole. One longer than
+(defun read-ssh-question (asking)
+  "The question waiting in ASKING's pipe of questions, as three values: the
+process ID of the script asking, text, the question, octets, and true when
+it came whole. A script writes its ID and its question, each ended by a zero
+octet; they are read as they come, in as many pieces as the script writes
+them, for *SSH-QUESTION-SECONDS* at most once they have begun, and what comes
+after them is kept for the next question (PENDING). One longer than
 +SSH-MOST-QUESTION+ octets is read to its end all the same, so that its rest
-is never taken for another question, and is not whole: its first octets
-are given. NIL when nothing is waiting."
-  (let ((octets (tuatara.text:make-octets +ssh-most-question+)) (end 0) (over nil) (deadline nil))
-    (loop
-      ;; past the bound, the rest is read into OVER and let go of
-      (let* ((at (if over 0 end))
-             (got (tuatara.io:with-octets-sap (sap (or over octets))
-                    (sb-unix:unix-read fd (sb-sys:sap+ sap at) (- +ssh-most-question+ at)))))
-        (when (and got (plusp got))
-          (let ((zero (position 0 (or over octets) :start at :end (+ at got))))
-            (cond (over (when zero (return (values octets nil))))
-                  (t (incf end got)
-                     (when zero (return (values (subseq octets 0 zero) t)))
-                     (when (= end +ssh-most-question+)
-                       (setf over (tuatara.text:make-octets +ssh-most-question+))))))))
-      (cond ((zerop end) (return nil))
-            ((null deadline) (setf deadline (tuatara.runtime:deadline-in *ssh-question-seconds*)))
-            ((tuatara.runtime:deadline-passed-p deadline) (return (values (subseq octets 0 end) nil))))
-      (tuatara.io:wait-for-fds (list fd) (max 1/100 (tuatara.runtime:seconds-left deadline))))))
+is never taken for another question, and is not whole: its first octets are
+given. One cut off in time is not whole either, and its rest, when it comes,
+is dropped (SKIPPING); with its process ID cut off too, nothing names the
+script that asked, and NIL is given. NIL when nothing is waiting."
+  (let ((fd (ssh-asking-question asking))
+        (chunk (tuatara.text:make-octets +ssh-most-question+))
+        (number (tuatara.text:make-octets 10)) (numbered 0)
+        (question (tuatara.text:make-octets +ssh-most-question+)) (asked 0)
+        (ended 0) (whole t) (begun nil) (deadline nil))
+    (labels ((take (octets end)
+               ;; the octets below END taken in; once both parts have ended, what is left kept and true
+               (dotimes (i end nil)
+                 (let ((octet (aref octets i)))
+                   (cond ((plusp (ssh-asking-skipping asking))
+                          ;; the rest of a question cut off before
+                          (when (zerop octet) (decf (ssh-asking-skipping asking))))
+                         ((progn (setf begun t) (zerop octet))
+                          (when (= (incf ended) 2)
+                            (setf (ssh-asking-pending asking) (and (< (1+ i) end) (subseq octets (1+ i) end)))
+                            (return t)))
+                         ((zerop ended)
+                          (if (< numbered (length number))
+                              (setf (aref number numbered) octet numbered (1+ numbered))
+                              (setf whole nil)))
+                         ((< asked +ssh-most-question+)
+                          (setf (aref question asked) octet asked (1+ asked)))
+                         (t (setf whole nil))))))
+             (given (whole)
+               (values (tuatara.text:lenient-string (subseq number 0 numbered)) (subseq question 0 asked) whole))
+             (cut-off ()
+               ;; its rest dropped as it comes; without its whole process ID, nobody to answer
+               (setf (ssh-asking-skipping asking) (- 2 ended))
+               (if (zerop ended) nil (given nil))))
+      (let ((pending (shiftf (ssh-asking-pending asking) nil)))
+        (when (and pending (take pending (length pending)))
+          (return-from read-ssh-question (given whole))))
+      (loop
+        (let ((got (tuatara.io:with-octets-sap (sap chunk)
+                     (sb-unix:unix-read fd sap (length chunk)))))
+          (when (and got (plusp got) (take chunk got))
+            (return (given whole))))
+        (cond ((not begun) (return nil))
+              ((null deadline) (setf deadline (tuatara.runtime:deadline-in *ssh-question-seconds*)))
+              ((tuatara.runtime:deadline-passed-p deadline) (return (cut-off))))
+        (tuatara.io:wait-for-fds (list fd) (max 1/100 (tuatara.runtime:seconds-left deadline)))))))
 
 (defun answer-ssh-question (asking)
-  "Read the question waiting in ASKING's pipe (READ-SSH-QUESTION), put it to
-you, and send back the answer, or that there is none, as for a question that
-did not come whole. True when one was given; NIL when none was or too many
+  "Read each question waiting in ASKING's pipe (READ-SSH-QUESTION), put it to
+you, and send the answer, or that there is none, as for a question that did
+not come whole, back to the script that asked it (SEND-SSH-ANSWER): a second
+question read with the first is answered after it, not left until the pipe
+is written again. True when each was given; NIL when one was not or too many
 have been asked, and the connection should end."
   (let ((tuatara.runtime:*secret-at-hand* t))
-    (multiple-value-bind (question whole) (read-ssh-question (ssh-asking-question asking))
-      (when (null question) (return-from answer-ssh-question t))
-      (when (<= (incf (ssh-asking-asked asking)) +ssh-most-questions+)
-        (let* ((answer (and whole (ask-ssh-person asking (tuatara.text:lenient-string question))))
-               (line (if answer (tuatara.text:string-octets answer) (tuatara.text:make-octets 0)))
-               (given (and answer (<= (length line) +ssh-most-answer+)))
-               (end-at (and given (or (position 10 line) (length line))))
-               (reply (tuatara.text:make-octets (if given (+ 3 end-at) 2))))
-          (unwind-protect
-               (progn
-                 (setf (aref reply 0) (char-code (if given #\y #\n))
-                       (aref reply 1) 10)
-                 (when given
-                   (replace reply line :start1 2 :end2 end-at)
-                   (setf (aref reply (1- (length reply))) 10))
-                 (tuatara.io:write-octets (ssh-asking-answer asking) reply)
-                 (and given t))
-            (wipe-string answer)
-            (fill line 0)
-            (fill reply 0)))))))
+    (loop
+      (multiple-value-bind (number question whole) (read-ssh-question asking)
+        (when (null number) (return t))
+        (unless (and (<= (incf (ssh-asking-asked asking)) +ssh-most-questions+)
+                     (let* ((answer (and whole (ask-ssh-person asking (tuatara.text:lenient-string question))))
+                            (line (if answer (tuatara.text:string-octets answer) (tuatara.text:make-octets 0)))
+                            (given (and answer (<= (length line) +ssh-most-answer+)))
+                            (end-at (and given (or (position 10 line) (length line))))
+                            (reply (tuatara.text:make-octets (if given (+ 3 end-at) 2))))
+                       (unwind-protect
+                            (progn
+                              (setf (aref reply 0) (char-code (if given #\y #\n))
+                                    (aref reply 1) 10)
+                              (when given
+                                (replace reply line :start1 2 :end2 end-at)
+                                (setf (aref reply (1- (length reply))) 10))
+                              (send-ssh-answer asking number reply)
+                              given)
+                         (wipe-string answer)
+                         (fill line 0)
+                         (fill reply 0))))
+          (return nil))
+        (unless (ssh-asking-pending asking) (return t))))))
 
 ;;; Questions of ssh run by another program
 
@@ -401,7 +489,7 @@ all the same, and a passphrase is read hidden. WHO names the server in the
 questions (the server of git fetch). FUNCTION gets NIL and NIL when nobody
 can be asked (SSH-CAN-ASK-P) or ssh is not installed. The questions stop,
 and their directory goes, once FUNCTION returns; its values are returned."
-  (let ((program (tuatara.io:system-program *ssh-program*)))
+  (let ((program (system-ssh)))
     (if (not (and program (ssh-can-ask-p program)))
         (funcall function nil nil)
         (let ((directory (new-private-directory (private-cache-directory "remote/")))

@@ -178,8 +178,8 @@ the rows of text it had (WINDOW-FULL-HEIGHT)."
 (defun split-area (area side new &optional size)
   "Put the window NEW on SIDE of AREA (:above, :below, :left or :right),
 taking SIZE rows or columns of AREA, as laid out last (half of them, the
-smaller half, when SIZE is NIL). Signals an error when the new window or what
-is left of AREA would be smaller than *WINDOW-MIN-HEIGHT* or
+smaller half, when SIZE is NIL). Refuses (TUATARA.RUNTIME:REFUSE) when the new
+window or what is left of AREA would be smaller than *WINDOW-MIN-HEIGHT* or
 *WINDOW-MIN-WIDTH* allow. Returns NEW."
   (let* ((arrangement (arrangement-of side))
          (extent (area-extent area arrangement))
@@ -187,7 +187,7 @@ is left of AREA would be smaller than *WINDOW-MIN-HEIGHT* or
          (least (if (eq arrangement :stacked) *window-min-height* *window-min-width*)))
     (when (or (< size least)
               (< (- extent size) (area-least area arrangement *window-min-height* *window-min-width*)))
-      (error "Not enough room to split the window"))
+      (tuatara.runtime:refuse "Not enough room to split the window"))
     (let ((part (/ size extent))
           (parent (area-parent area))
           (after (member side '(:below :right))))
@@ -231,10 +231,10 @@ arranged as it is gives its areas to that split."
 (defun delete-area (window)
   "Take WINDOW out of the layout. Its room goes to the area before it in its
 split (above or to the left), or when it is first, to the one after it; a
-split left holding one area gives way to it. Signals an error for the only
-window. Returns the whole layout that remains."
+split left holding one area gives way to it. Refuses (TUATARA.RUNTIME:REFUSE)
+the only window. Returns the whole layout that remains."
   (let ((parent (area-parent window)))
-    (unless parent (error "This is the only window"))
+    (unless parent (tuatara.runtime:refuse "This is the only window"))
     (let* ((siblings (split-children parent))
            (position (position window siblings))
            (heir (if (plusp position) (nth (1- position) siblings) (nth (1+ position) siblings))))

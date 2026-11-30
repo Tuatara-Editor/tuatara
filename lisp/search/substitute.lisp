@@ -12,9 +12,11 @@
 
 (in-package #:tuatara.defaults)
 
-(defvar *last-search-pattern* nil
-  "The pattern of the most recent search or replacement as (PATTERN . REGEX-P).
-A replacement typed with an empty pattern, //new, uses it.")
+(defvar *last-search* nil
+  "The most recent search or replacement, a PATTERN-ENTRY, or NIL before the
+first: an empty \\[regex-search-forward] \\<search>\\[search-repeat-forward]
+searches for it again, and a replacement typed with an empty pattern, /new,
+uses its pattern.")
 
 (define-record (search-line (:constructor make-search-line (&key reach pattern replacement flags problem))
                            (:copier nil))
@@ -96,9 +98,12 @@ PATTERN-PREFIX reads it: none, - or %; \\- and \\% at the start stand for a -
 and a % themselves; with PREFIX false none is read, the pattern being all that
 comes before the first /. With REPLACING false the question takes no
 replacement (\\<normal>\\[split-selection]): all after the prefix is the
-pattern, a slash no separator. An empty pattern before a replacement reuses the last
-search's. Flags: c n i I; g is refused, every match on a line being asked for
-with - in front (an unknown flag where no prefix is read). Returns a SEARCH-LINE."
+pattern, a slash no separator. An empty pattern before a replacement reuses the
+last search's (*LAST-SEARCH*) with the meaning it was typed with: literal text
+quoted for a regular expression, and a regular expression refused where literal
+text is read. Flags: c n i I; g is refused, every match on a line being asked
+for with - in front (an unknown flag where no prefix is read). Returns a
+SEARCH-LINE."
   (multiple-value-bind (reach rest) (if prefix (pattern-prefix string) (values nil string))
     (let* ((parts (if replacing (split-search-line rest regex) (list rest)))
            (pattern (first parts))
@@ -108,9 +113,10 @@ with - in front (an unknown flag where no prefix is read). Returns a SEARCH-LINE
       (unless regex
         (setf pattern (unescape-literal pattern)))
       (when (and replacement (zerop (length pattern)))
-        (if *last-search-pattern*
-            (setf pattern (car *last-search-pattern*))
-            (setf problem "no previous pattern")))
+        (let ((last (and *last-search* (pattern-as-asked *last-search* :regex regex))))
+          (cond (last (setf pattern last))
+                (*last-search* (setf problem "the last pattern was a regex"))
+                (t (setf problem "no previous pattern")))))
       (let ((bad (find-if-not (lambda (c) (find c "cniI")) flags)))
         (when bad
           (setf problem (if (and prefix (char= bad #\g))
@@ -127,6 +133,14 @@ true, else literal text in which \\/ is a slash and \\\\ a backslash."
   (let ((line (parse-search-line text regex :replacing nil)))
     (values (search-line-reach line) (search-line-pattern line))))
 
+(defun search-line-entry (line regex)
+  "LINE, a SEARCH-LINE, as a PATTERN-ENTRY, kept as what it means: its
+pattern, a regular expression when REGEX is true, its reach, replacement and
+flags."
+  (make-pattern-entry (search-line-pattern line) regex :reach (search-line-reach line)
+                                                       :replacement (search-line-replacement line)
+                                                       :flags (search-line-flags line)))
+
 (defun search-line-fold (line regex)
   "True when LINE's pattern is matched ignoring case: flag i says so and I says
 not, the later of them winning; otherwise when the pattern has no upper-case
@@ -138,17 +152,19 @@ and a regular expression names no case ([[:upper:]], \\p{Lu})."
           (regex (tuatara.syntax:regex-case-fold-p (search-line-pattern line)))
           (t (tuatara.syntax:case-fold-p (search-line-pattern line))))))
 
-(defun search-line-matcher (line regex &optional compiled)
+(defun search-line-matcher (line regex &optional compiled
+                                                (thorough (or tuatara.syntax:*regex-thorough*
+                                                              (and (search-line-replacement line) t))))
   "How to find LINE's pattern (MAKE-PATTERN-MATCHER): a MATCHER, or NIL and
 the reason the pattern does not compile. REGEX tells whether it is a regular
 expression; case is ignored as its flags say (SEARCH-LINE-FOLD). COMPILED has
-it compiled whatever it is, as a rectangle's rows need it. A line with
-a replacement, to replace or to count, finds every match of up to
-TUATARA.SYNTAX:*REGEX-LONGEST-MATCH* octets whole, however many lines it
-runs across (TUATARA.SYNTAX:*REGEX-THOROUGH*): what is replaced, counted and
-lit leaves no match out for being long. A plain search keeps the shorter
-reach, which is quicker as it is typed."
-  (let ((tuatara.syntax:*regex-thorough* (or tuatara.syntax:*regex-thorough* (and (search-line-replacement line) t))))
+it compiled whatever it is, as a rectangle's rows need it. THOROUGH, by
+default true for a line with a replacement, to replace or to count, finds
+every match of up to TUATARA.SYNTAX:*REGEX-LONGEST-MATCH* octets whole,
+however many lines it runs across (TUATARA.SYNTAX:*REGEX-THOROUGH*): what is
+replaced and counted leaves no match out for being long. A plain search
+keeps the shorter reach, which is quicker as it is typed."
+  (let ((tuatara.syntax:*regex-thorough* thorough))
     (make-pattern-matcher (search-line-pattern line) :regex regex :fold (search-line-fold line regex)
                                                      :compiled compiled)))
 
@@ -422,18 +438,6 @@ whole text goes on (TUATARA.SYNTAX:JOIN-PIECES)."
                  end)))))
       (values total nil))))
 
-(defun next-line-match (rope matcher regex from high &optional stop)
-  "The first match of MATCHER in ROPE starting at or after FROM and ending by
-HIGH as (START END TEXT GROUPS), or NIL, TEXT given when REGEX or case is
-ignored. STOP, when given, is asked now and then whether to give way, and
-:STOPPED is the answer then."
-  (when (<= from high)
-    (multiple-value-bind (s e m g) (matcher-search rope matcher from high :stop stop)
-      (cond (s (list s e (or m (and (or regex (matcher-fold matcher))
-                                    (tuatara.text:rope-string rope :start s :end e)))
-                     g))
-            ((eq e :stopped) :stopped)))))
-
 (defun replacement-sets-case-p (replacement)
   "True when REPLACEMENT, read in a regular expression, says the case it
 writes: \\u, \\U, \\l or \\L in it (EXPAND-REPLACEMENT)."
@@ -530,24 +534,34 @@ matched again."
   "A NEXT-MATCH for QUERY-REPLACE-LOOP over PIECES of BUFFER, (START . END) in
 order: from an offset, the next match within a piece, without ALL the first
 on each of its lines (FIRST-ON-LINE-GATE), each told where it stands after
-the replacements made since (ASKED-WHERE-IT-STANDS). As a second value, a
-REST for its \\`!': from an offset, the matches left, as PIECES-LINE-MATCHES
-gives them, told where they stand now. STOP is asked now and then while
-matches are looked for, as NEXT-LINE-MATCH asks it."
+the replacements made since (ASKED-WHERE-IT-STANDS). The matches are those
+one scan of the piece finds, as a replacement made at once finds them: the
+scan goes on from the offset, where the last match asked at ended, and the
+matches it passes over may hide others. As a second value, a REST for its
+\\`!': from an offset, the matches left, as PIECES-LINE-MATCHES gives them,
+told where they stand now. STOP is asked now and then while matches are
+looked for, and :STOPPED is the answer once it answers true."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (pieces (coerce pieces 'simple-vector))
-         (i 0) (allowed 0) (gate (first-on-line-gate rope 0 all)))
+         (texts (or regex (matcher-fold matcher)))
+         (i 0) (gate (first-on-line-gate rope 0 all)))
     (asked-where-it-stands
      buffer
      (lambda (pos)
        (loop while (< i (length pieces))
-             do (let* ((piece (aref pieces i))
-                       (m (next-line-match rope matcher regex (max pos (car piece) allowed) (cdr piece) stop)))
-                  (cond ((eq m :stopped) (return m))
-                        ;; looked for from ALLOWED on, so the gate lets it through
-                        (m (setf allowed (funcall gate (first m) (second m)))
-                           (return m))
-                        (t (setf i (1+ i) allowed 0 gate (first-on-line-gate rope 0 all)))))))
+             do (let ((piece (aref pieces i)) (found nil) (stopped nil))
+                  (when (<= (max pos (car piece)) (cdr piece))
+                    (stretch-matches (lambda (s e m g)
+                                       (when (funcall gate s e)
+                                         (setf found (list s e (or m (and texts (tuatara.text:rope-string
+                                                                                 rope :start s :end e)))
+                                                           g))))
+                                     rope matcher (max pos (car piece)) (cdr piece) t texts
+                                     (and stop (lambda () (or stopped (setf stopped (and (funcall stop) t)))))
+                                     (cdr piece)))
+                  (cond (found (return found))
+                        (stopped (return :stopped))
+                        (t (setf i (1+ i) gate (first-on-line-gate rope 0 all)))))))
      (lambda (pos)
        (pieces-line-matches rope matcher regex
                             (loop for j from i below (length pieces)
@@ -672,19 +686,19 @@ answering."
   "Carry out LINE, a search line with a replacement, in BUFFER on the matches
 that start at or after LOW and end by HIGH, the scope WORDS names (\"on this
 line\"). REGEX tells whether the pattern is a regular expression, and so
-whether the replacement reads & and \\1 (EXPAND-REPLACEMENT) or is literal text
-(LITERAL-REPLACEMENT). Without ALL only the first match on each line is
-replaced, with it every match. FLAGS, those typed and those of the command that
-opened the prompt: c asks at each match; n only counts. When the pattern ignored case, each replacement
-takes the case of what it replaces (MATCH-CASE-KIND, CASE-LIKE). The
-replacements are one edit batch and point stays at ORIGIN. A scope of more
-than *REWRITE-THRESHOLD* octets, matches too many to hold in memory, or a
-pattern so slow on this text that one line holds it up
-\(TUATARA.RUNTIME:*SLOW-CALL-SECONDS*), go to a replacement in the background
-instead (START-REWRITE), and the editor stays usable. PIECES, when given, are
-the stretches (START . END) in order within LOW and HIGH the replacement is
-limited to, the cursors' lines say; their matches are gathered here, never in
-the background. BLOCK, when given, is a large rectangle's scope
+whether the replacement reads & and \\1 (EXPAND-REPLACEMENT) or is literal
+text (LITERAL-REPLACEMENT). Without ALL only the first match on each line is
+replaced, with it every match. FLAGS, those typed and those of the command
+that opened the prompt: c asks at each match; n only counts. When the pattern
+ignored case, each replacement takes the case of what it replaces
+\(MATCH-CASE-KIND, CASE-LIKE). The replacements are one edit batch and point
+stays at ORIGIN. A scope of more than *REWRITE-THRESHOLD* octets, matches too
+many to hold in memory, or a pattern so slow on this text that one line holds
+it up (TUATARA.RUNTIME:*SLOW-CALL-SECONDS*), go to a replacement in the
+background instead (START-REWRITE), and the editor stays usable. PIECES, when
+given, are the stretches (START . END) in order within LOW and HIGH the
+replacement is limited to, the cursors' lines say; their matches are gathered
+here, never in the background. BLOCK, when given, is a large rectangle's scope
 \(BLOCK-SCOPE), its rows the lines from LOW below HIGH: the matches are those
 in its columns, replaced in sight at once and the rest in the background
 \(REWRITE-AFTER-SIGHT), or with c asked at as the rows are come to
@@ -696,7 +710,7 @@ or counted here."
   (let ((matcher (search-line-matcher line regex (and block t))))
     (let* ((replacement (search-line-replacement line))
            (replacement-for (replacement-function replacement regex matcher (tuatara.buffer:buffer-newline buffer))))
-      (setf *last-search-pattern* (cons (search-line-pattern line) regex)
+      (setf *last-search* (search-line-entry line regex)
             (tuatara.buffer:buffer-mark-active-p buffer) nil)
       (cond
         ((and block (asking-flags-p flags))

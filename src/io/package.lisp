@@ -11,8 +11,7 @@
                 #:command-words #:software-version-numbers #:software-version-at-least-p #:octets-words #:drop-cached)
   (:import-from #:tuatara-user #:*no-file-directory* #:*cache-directory* #:*state-directory* #:*sandbox*
                 #:*sandbox-seconds* #:*sandbox-memory* #:*sandbox-input-limit* #:*sandbox-memory-copy-limit*
-                #:*sandbox-total-memory*
-                #:*sandbox-seccomp* #:*program-output-limit* #:*directory-tree-depth-limit*
+                #:*sandbox-total-memory* #:*sandbox-seccomp* #:*program-output-limit* #:*directory-tree-depth-limit*
                 #:*ext4-save-in-place*)
   (:documentation "Files: visiting them so that no other program can change the text shown,
 saving them so that no crash or power cut loses a file, noticing when they change on
@@ -21,7 +20,7 @@ file system offers them. It also copies, moves, deletes and wipes files and dire
 keeps the trash, and runs programs, shut in a sandbox when they read files from
 elsewhere.")
   (:export
-   #:buffer-file-stamp #:buffer-plaintext-p
+   #:buffer-file-stamp #:note-file-renamed #:buffer-plaintext-p
    ;; errors
    #:file-system-error #:file-system-error-operation #:file-system-error-path #:file-system-error-reason
    #:file-system-error-errno
@@ -44,7 +43,8 @@ elsewhere.")
    #:writer-octets #:writer-sap #:writer-rope #:writer-spaces #:copy-xattrs #:host-save-transform #:wipe-file
    #:copy-on-write-p #:fd-xattr-names #:fd-xattr-value #:path-times
    ;; waiting
-   #:terminal-window-size #:set-terminal-window-size #:wait-for-fds #:open-named-pipe #:close-named-pipe
+   #:terminal-window-size #:set-terminal-window-size #:wait-for-fds #:open-named-pipe #:open-named-pipe-to-write
+   #:close-named-pipe
    #:make-wake-pipe #:wake #:drain-wake-pipe #:close-wake-pipe
    #:poll-fd #:socket-pair #:shut-socket #:listen-at #:accept-on #:connect-to #:peer-credentials #:peer-process
    #:pidfd-process #:mount-namespace #:started-by-ssh-server-p #:+most-socket-path+ #:send-with-descriptors
@@ -62,7 +62,9 @@ elsewhere.")
    #:jxl-file-header #:jpeg-segments #:box-children #:box-find #:*compound-file-signature*
    #:kind-name-disagrees-p #:name-kinds
    #:sandbox-status #:sandbox-status-now #:sandbox-run #:sandbox-start #:end-sandbox #:*sandbox-carried-settings*
-   #:end-sandboxes #:sandbox-memory-scope-p #:shown-place-p #:real-place #:sealed-copy #:sealed-copy-intact-p #:close-sealed-copy #:sandbox-input-refusal
+   #:end-sandboxes #:sandbox-memory-scope-p #:shown-place-p #:place-unshown-why #:place-unshown-words #:real-place
+   #:sealed-copy
+   #:sealed-copy-intact-p #:close-sealed-copy #:sandbox-input-refusal
    #:memory-file #:call-with-memory-file #:sealed-file-size #:sandbox-run-on-file #:sandbox-find-program
    #:system-program #:sandbox-filtered-p #:mark-shut-in
    #:*sandbox-path* #:*sandbox-file-limit* #:find-program #:program-search-path #:*default-program-path*
@@ -89,16 +91,18 @@ elsewhere.")
    ;; new names, and what a program shut in came to
    #:random-name #:numbered-name #:create-free-file #:copy-to-free-name #:call-with-free-file #:append-to-file
    ;; files read whole, zip archives
-   #:fd-octets #:crc32 #:zip-octets #:zip-entries #:zip-entry-octets #:zip-locked-p #:inflate #:deflate #:zlib-deflate #:zip-error
+   #:fd-octets #:crc32 #:zip-octets #:zip-entries #:zip-entry-octets #:zip-locked-p #:inflate #:deflate #:zlib-deflate
+   #:zip-error
    #:*zip-largest-entry* #:*zip-largest-ratio*
    ;; memory outside Lisp
    #:with-octets-sap #:with-foreign-memory #:sap-octets #:%read #:%free #:%send #:%realloc
    ;; visiting, checking, saving, reverting
    #:*memory-read-limit* #:*lease-large-files* #:*clone-large-files* #:*snapshot-large-files* #:*snapshot-free-margin*
    #:open-for-reading #:open-for-writing #:open-file-text #:visit-file #:buffer-for-file #:copy-descriptor-to-scratch
+   #:copy-descriptor
    #:scratch-file-text #:safe-visit-p #:end-safe-visit #:safe-visit-reason #:host-visit-safely-reason #:binary-head-p
    #:+binary-sample+ #:file-head #:call-with-file-heads #:open-examined
-   #:buffer-arriving-p #:refuse-arriving-file #:note-disk-status #:*index-job-hook* #:index-job-of #:index-job-status
+   #:buffer-arriving-p #:refuse-arriving-file #:note-disk-status #:index-job-of #:index-job-status
    #:index-progress #:start-indexing #:finish-indexing #:stop-indexing
    #:counted-line-number #:buffer-known-line-number #:counted-line-start #:counted-lines #:file-isolation #:file-status
    #:finish-snapshots #:snapshots

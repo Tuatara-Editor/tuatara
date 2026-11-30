@@ -56,7 +56,7 @@ a vector: NIL for a kind of no face in *LSP-SEMANTIC-FACES*."
 to colour the code once they come while its buffer's text is still as asked
 of. They are read in the background (DECODE-TOKENS), against the text as it
 was sent, and moved with the text typed meanwhile as they are shown."
-  (let ((server (and *lsp-semantic-tokens* (doc-server-offers doc "semanticTokensProvider")))
+  (let ((server (and *lsp-semantic-tokens* (doc-server-offers doc "semanticTokensProvider" "semantic-tokens")))
         (buffer (lsp-doc-buffer doc)))
     (when (and server (tuatara.text:json-get (lsp-server-capabilities server) "semanticTokensProvider" "full"))
       (let ((version (lsp-doc-version doc)))

@@ -125,12 +125,14 @@ available unqualified, and the public API of TUATARA is used.")
            #:*formatted-file-types* #:*search-files-min-input* #:*search-files-limit* #:*indexed-directories*
            #:*indexed-files-most*
            #:*daemon-indicator* #:*processing-indicator* #:*indexing-indicator* #:*searching-indicator*
+           #:*language-server-indicator* #:*syntax-tree-indicator*
            #:*indexes-kept-on-disk* #:*preview-files* #:*preview-formatted-files* #:*preview-formatted-search*
            #:*preview-file-search* #:*preview-buffers* #:*search-results-save-files*
            #:*search-files-lines-limit* #:*typing-pause* #:*line-record-modes*
            ;; the kill ring and the system clipboard
            #:*kill-ring-length* #:*kill-ring-octets* #:*undo-limit* #:*use-system-clipboard* #:*clipboard-size-limit*
-           #:*show-completion-count* #:*prompt-above-candidates* #:*key-hint-rows* #:*fill-column* #:*comment-column* #:*leader-key*
+           #:*show-completion-count* #:*prompt-above-candidates* #:*key-hint-rows* #:*fill-column* #:*comment-column*
+           #:*leader-key*
            #:*sentence-end-double-space* #:*extra-sentence-abbreviations* #:*removed-sentence-abbreviations*
            #:*git-commit-fill-column* #:*fill-paragraph-limit* #:*fill-ask-column* #:*global-current-line-mode*
            #:*global-soft-wrap-mode* #:*soft-wrap-modes* #:*centred-text-width* #:*centred-text-modes*

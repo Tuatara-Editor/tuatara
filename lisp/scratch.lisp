@@ -71,13 +71,20 @@ none is or the setting is off."
 (defun keep-scratch-text (buffer)
   "Keep BUFFER's text, a scratch buffer's, in the state directory, written in
 the background; noted as kept, so that it is not written again unchanged. A
-text longer than *REWRITE-THRESHOLD* octets is not kept, and that is said once."
+text longer than *REWRITE-THRESHOLD* octets is not kept, and the text kept
+before it grew is let go, so that the next start makes the buffer afresh
+rather than bring back an older text: once, said, each time the text grows
+past that."
   (if (<= (tuatara.buffer:buffer-size buffer) *rewrite-threshold*)
-      (state-list-put *scratch-texts* (list (cons (tuatara.buffer:buffer-name buffer)
-                                                  (tuatara.buffer:buffer-string buffer))))
+      (progn
+        (setf (tuatara.buffer:buffer-local buffer 'scratch-too-long) nil)
+        (state-list-put *scratch-texts* (list (cons (tuatara.buffer:buffer-name buffer)
+                                                    (tuatara.buffer:buffer-string buffer)))))
       (unless (tuatara.buffer:buffer-local buffer 'scratch-too-long)
         (setf (tuatara.buffer:buffer-local buffer 'scratch-too-long) t)
-        (message "~a is too long to keep between sessions" (tuatara.buffer:buffer-name buffer))))
+        (state-list-drop *scratch-texts* (list (tuatara.buffer:buffer-name buffer)))
+        (message "~a is too long to keep between sessions: it starts afresh next time; save it to a file to keep it"
+                 (tuatara.buffer:buffer-name buffer))))
   (setf (tuatara.buffer:buffer-local buffer 'scratch-kept) (tuatara.buffer:buffer-content-number buffer)))
 
 (defun keep-scratch-texts (&optional editor)

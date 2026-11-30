@@ -170,7 +170,8 @@ are in, relative :tangle files taken from its directory, else from DEFAULT.
 With the character position AT, only the file the source block there writes
 (made from all the blocks that go to it), or none when that block writes none
 or AT is in no block."
-  (let ((files '()) (names (org-named-blocks tree)) (own nil)
+  (let ((files '()) (by-path (make-hash-table :test 'equal)) (names (org-named-blocks tree)) (own nil)
+        (own-block (and at (org-node-of-type-at tree at 'src-block)))
         (directory (if org-file (tuatara.io:parent-path org-file) default))
         (base (and org-file (tuatara.io:native-file-stem org-file)))
         (*org-file-properties-kept* (cons tree (make-hash-table :test 'equal))))
@@ -183,9 +184,10 @@ or AT is in no block."
                          (when target
                            (let* ((path (tuatara.io:clean-path
                                          (tuatara.io:native (tuatara.io:expand-path target :directory directory))))
-                                  (file (or (find path files :key #'code-file-path :test #'string=)
-                                            (car (push (make-code-file :path path :text nil) files)))))
-                             (when (and at (<= (org-node-begin node) at) (org-before-blank-p node at))
+                                  (file (or (gethash path by-path)
+                                            (setf (gethash path by-path)
+                                                  (car (push (make-code-file :path path :text nil) files))))))
+                             (when (eq node own-block)
                                (setf own path))
                              (code-file-add-block file (org-block-tangled-code node arguments names) arguments)))))))
     ;; each file's text joined once, its pieces let go
@@ -245,8 +247,10 @@ Org file's directory marked."
   "True when FILE (a CODE-FILE) lands in the directory HOME (native, ending in /),
 by its name and by where its links lead."
   (and (uiop:string-prefix-p home (code-file-path file))
-       (uiop:string-prefix-p (or (ignoring-errors-reported ("finding where ~a leads" home) (tuatara.io:real-path home))
-                                 home)
+       ;; the real path has no / at its end: /work/notes is no directory of /work/notes-other/x
+       (uiop:string-prefix-p (tuatara.io:slash-ended (or (ignoring-errors-reported ("finding where ~a leads" home)
+                                                           (tuatara.io:real-path home))
+                                                         home))
                              (or (code-file-real file) (code-file-path file)))))
 
 (defun code-file-words (file)
@@ -434,7 +438,7 @@ new and changed ones only when you say so. Nothing in a block is ever run."
 
 (define-command tangle-this-code-block ()
   "Write the code file the source block at the cursor goes to (\\`C-c C-v b'),
-as tangle-all-code-blocks writes it: the file its :tangle names, worked out
+as tangle-all-code-blocks writes it, to the file its :tangle names, worked out
 from the block's line, its subtree's :header-args: and the file's. When other
 blocks of the Org file go to the same file, it is made from all of them in
 order, so that no block's code is cut out; the list says how many blocks. It

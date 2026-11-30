@@ -106,7 +106,8 @@ there is said so with NAME, nothing made in its place, and NIL is returned."
   (let* ((path (file-place-path place))
          (kind (file-place-kind path))
          (buffer (or (place-buffer path)
-                     (and (string= kind "directory") (rimu-show-in-project path :show #'identity))
+                     (and (string= kind "directory")
+                          (rimu-show-in-project path :show #'identity :safe (file-place-safe place)))
                      (let ((visited (and (string/= kind "gone")
                                          (visit-path path :safe (file-place-safe place) :show #'identity))))
                        ;; a file on another machine read at once has already taken its placeholder's place

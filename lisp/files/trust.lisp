@@ -85,14 +85,36 @@ TUATARA.IO:DOWNLOAD-DIRECTORY), as written, links not followed."
                      ((keywordp directory) (rest (assoc directory *untrusted-places*)))
                      (t (list (tuatara.io:native (tuatara.io:expand-path directory)))))))
 
+(defvar *untrusted-tops* '()
+  "Where each directory of *UNTRUSTED-DIRECTORIES* really is, as last worked
+out (UNTRUSTED-DIRECTORY-TOP): a list of (NAME KEY . TOP), NAME the directory
+as written, KEY its device and inode then, TOP where it really is.")
+
+(defun untrusted-directory-top (directory)
+  "Where DIRECTORY, one of *UNTRUSTED-DIRECTORIES* as a native name, really is,
+its links followed (REAL-PATH-SO-FAR), or NIL. Worked out again only when the
+directory found at that name is another than when it was last worked out:
+one examination of it when it is the same."
+  (let* ((stamp (tuatara.io:path-stamp directory :failure nil))
+         (key (and stamp (cons (tuatara.io:stamp-dev stamp) (tuatara.io:stamp-ino stamp))))
+         (kept (assoc directory *untrusted-tops* :test #'string=)))
+    (if (and kept key (equal key (cadr kept)))
+        (cddr kept)
+        (let ((top (ignoring-errors-reported ("following the links of ~a" directory)
+                     (tuatara.io:clean-path (tuatara.io:real-path-so-far directory) :strict t))))
+          ;; a new list each time, so that a thread reading the old one meanwhile reads it whole
+          (setf *untrusted-tops* (acons directory (cons key top)
+                                        (remove directory *untrusted-tops* :key #'car :test #'string=)))
+          top))))
+
 (defun untrusted-directory-of (path)
   "The directory of *UNTRUSTED-DIRECTORIES* that the file or directory at PATH
 is, or is in or below, by the names as given, by the file a link leads to, or
-by where their links lead (PATH-WITHIN-P, REALLY-WITHIN-P), as a native name, or
-NIL; T when *UNTRUSTED-DIRECTORIES* cannot be read, every file then counting as
-in one. Where a link leads is looked for only when there are directories, and
-never for evidence (EVIDENCE-PATH-P, its last link followed with care), whose
-links are not read."
+by where their links lead (PATH-WITHIN-P, UNTRUSTED-DIRECTORY-TOP), as a
+native name, or NIL; T when *UNTRUSTED-DIRECTORIES* cannot be read, every file
+then counting as in one. Where a link leads is looked for only when there are
+directories, and never for evidence (EVIDENCE-PATH-P, its last link followed
+with care), whose links are not read."
   (handling-errors-reported ("looking for ~a in the untrusted directories" path)
       (let ((directories (untrusted-directory-names)))
         (when directories
@@ -108,7 +130,8 @@ links are not read."
                        (or (tuatara.io:path-within-p path directory)
                            (and follow
                                 (or (tuatara.io:path-within-p leads-to directory)
-                                    (tuatara.io:really-within-p path directory)))))
+                                    (let ((top (untrusted-directory-top directory)))
+                                      (and top (tuatara.io:path-within-p leads-to top)))))))
                      directories))))
     (error () t)))
 
@@ -144,10 +167,11 @@ trusted asks again once it changes.")
   "The file or directory at PATH, or the directory holding it nearest to it,
 that is marked as come from outside, as named from PATH: it carries
 *ORIGIN-MARK*, or it, or where it really is, was made from an untrusted file
-where no mark could be written (*FROM-OUTSIDE*). NIL when none is. Each mark
-is read from what a name leads to, links followed by the system, so that
-no link is read here unless something is in *FROM-OUTSIDE*; reading the marks
-changes no time of a file."
+where no mark could be written (*FROM-OUTSIDE*). NIL when none is. The second
+value is :KEPT when it is in *FROM-OUTSIDE*, :MARKED when it carries the mark.
+Each mark is read from what a name leads to, links followed by the system, so
+that no link is read here unless something is in *FROM-OUTSIDE*; reading the
+marks changes no time of a file."
   (let ((path (string-right-trim "/" path))
         (kept (state-list-entries *from-outside*)))
     (flet ((kept-p (place)
@@ -157,12 +181,13 @@ changes no time of a file."
                        (or (tuatara.io:path-within-p (tuatara.io:slash-ended place) entry)
                            (and real (tuatara.io:path-within-p (tuatara.io:slash-ended real) entry))))
                      kept))))
-      (or (and kept (kept-p (if (string= path "") "/" path)) path)
+      (if (and kept (kept-p (if (string= path "") "/" path)))
+          (values path :kept)
           (loop for place = path then (string-right-trim "/" (tuatara.io:parent-path place))
                 for named = (if (string= place "") "/" place)
                 when (ignoring-errors-reported ("reading the marks of ~a" named)
                        (tuatara.io:path-xattr-p named *origin-mark* :follow t))
-                  return named
+                  return (values named :marked)
                 until (string= place ""))))))
 
 (defun origin-marked-entry (directory)
@@ -188,7 +213,7 @@ evidence there."
 
 (defun mark-from-outside (path origin &key evidence)
   "Mark PATH, a file or directory here just made from ORIGIN, an untrusted file
-or directory here or on another machine, as come from outside: it carries
+or directory here or on another machine, as come from outside. It carries
 *ORIGIN-MARK* with ORIGIN as a file: address (as written for another
 machine's), so that it, all it holds and every copy of it Tuatara makes stay
 untrusted (UNTRUSTED-PATH-P) wherever they are moved. PATH is remembered in
@@ -207,11 +232,20 @@ another machine or not there."
                    (ignoring-errors-reported ("marking ~a as come from outside" path)
                      (tuatara.io:set-path-xattr path *origin-mark*
                                                 (if (remote-name-p origin) origin (format nil "file://~a" origin)))))
-        (state-list-put *from-outside* (list (tuatara.io:slash-ended
-                                              (or (ignoring-errors-reported ("finding where ~a is" path)
-                                                    (tuatara.io:real-path-so-far path))
-                                                  path)))))
+        (state-list-put *from-outside* (list (tuatara.io:slash-ended (place-kept-from-outside path)))))
       (sb-ext:atomic-incf (car *marks-made*)))))
+
+(defun place-kept-from-outside (path)
+  "Where PATH, a native name with no / at its end, really is, as kept in
+*FROM-OUTSIDE*: a link by its own place, its directory's real path and its
+name, never by where it leads, so that a link to a directory of your own
+leaves that directory as it was."
+  (or (ignoring-errors-reported ("finding where ~a is" path)
+        (if (eq :symlink (tuatara.io:path-kind path :follow nil))
+            (tuatara.io:path-join (tuatara.io:real-path-so-far (tuatara.io:parent-path path))
+                                  (tuatara.io:native-file-name path))
+            (tuatara.io:real-path-so-far path)))
+      path))
 
 (defmacro keeping-untrusted ((from to) &body body)
   "Run BODY, which makes TO, a file or directory, from FROM, by a copy, a move
@@ -231,19 +265,40 @@ it is remembered instead. BODY's values."
                               :evidence (and ,evidence (tuatara.io:same-stamped-file-p
                                                         ,evidence (tuatara.io:path-stamp ,made :follow nil)))))))))
 
-(defun evidence-reason (path &optional stamp)
+(defparameter *in-evidence-words* "it is in the evidence directory "
+  "How the reason a file in an evidence directory opens safely begins
+\(EVIDENCE-VISIT-REASON), by which such a reason is told (EVIDENCE-REASON-P).")
+
+(defparameter *second-name-words*
+  "it has more than one name, and one may be in an evidence directory (*evidence-directories*)"
+  "The reason a file with another name that may be in an evidence directory opens safely (EVIDENCE-REASON).")
+
+(defun evidence-reason (path &optional stamp look)
   "Why the file at PATH, a full native name, is evidence, a phrase, or NIL: it
-is in an evidence directory (EVIDENCE-VISIT-REASON, links followed), or, given
-its STAMP, has another name that may be in one (EVIDENCE-INODE-P)."
+is in an evidence directory (EVIDENCE-VISIT-REASON, links followed), or, by
+its STAMP, has another name that may be in one (EVIDENCE-INODE-P). With LOOK
+and no STAMP, its stamp is looked at, while evidence directories are set, only
+once its path has shown it is in none: looking reads the links on the way,
+which changes their access times."
   (cond ((evidence-visit-reason path))
-        ((and stamp (evidence-inode-p stamp))
-         "it has more than one name, and one may be in an evidence directory (*evidence-directories*)")))
+        ((let ((stamp (or stamp (and look (evidence-rules) (tuatara.io:path-stamp path :failure nil)))))
+           (and stamp (evidence-inode-p stamp)))
+         *second-name-words*)))
+
+(defun evidence-reason-p (why)
+  "True when WHY, the reason a file opened safely, is one EVIDENCE-REASON gives:
+the file was evidence, or had another name that might be, when it opened. A
+reason of another kind cannot be taken for one, as every other names a place
+from / or ~."
+  (and (stringp why)
+       (or (eql 0 (search *in-evidence-words* why)) (string= why *second-name-words*))))
 
 (defun untrusted-reason (path &optional stamp)
   "Why the file or directory at PATH came from outside and is not trusted, a
 phrase, or NIL when it is trusted: it is evidence (EVIDENCE-VISIT-REASON,
-links followed), or, given its STAMP, has another name that may be in an
-evidence directory (EVIDENCE-INODE-P); it is in one of *UNTRUSTED-DIRECTORIES*
+links followed), or has another name that may be in an evidence directory
+\(EVIDENCE-INODE-P), told by its STAMP, which is looked at when not given
+\(EVIDENCE-REASON); it is in one of *UNTRUSTED-DIRECTORIES*
 \(UNTRUSTED-DIRECTORY-OF), in the cache's copies of outside files
 \(UNTRUSTED-CACHE-P), or it or a directory holding it is marked as come from
 outside (ORIGIN-MARKED-PLACE). When *UNTRUSTED-DIRECTORIES* cannot be read,
@@ -252,16 +307,20 @@ every file is untrusted, and the reason says so."
                    path))
          (directory nil)
          (marked nil)
+         (how nil)
          (local (not (remote-name-p path))))
     ;; evidence first: what follows reads the links on the way, which would change their access times
-    (cond ((evidence-reason path stamp))
+    (cond ((evidence-reason path stamp local))
           ((eq (setf directory (untrusted-directory-of path)) t) "*untrusted-directories* could not be read")
           (directory (format nil "it is in ~a (*untrusted-directories*)" directory))
           ((and local (untrusted-cache-p path)) "it is a copy of a file from outside, in Tuatara's cache")
-          ((and local (setf marked (origin-marked-place path)))
-           (if (string= (string-right-trim "/" path) marked)
-               "it is marked as come from outside (user.xdg.origin.url)"
-               (format nil "~a, holding it, is marked as come from outside (user.xdg.origin.url)" marked))))))
+          ((and local (progn (setf (values marked how) (origin-marked-place path)) marked))
+           (let ((words (if (eq how :kept)
+                            "kept as come from outside (made from an untrusted file where no mark could be written)"
+                            "marked as come from outside (user.xdg.origin.url)")))
+             (if (string= (string-right-trim "/" path) marked)
+                 (format nil "it is ~a" words)
+                 (format nil "~a, holding it, is ~a" marked words)))))))
 
 (defun untrusted-path-p (path)
   "True when the file or directory at PATH came from outside and is not
@@ -270,17 +329,26 @@ programs get a copy of, where a note's export takes files from and which
 projects run their own programs are all told by it alone."
   (and (untrusted-reason path) t))
 
+(defun read-here-reason (path &optional buffer)
+  "Why Tuatara may not read the file at PATH with its own readers in the
+editor, outside the sandbox (a zip's or an XML reader, a package's reader of
+mail, the pictures inside a picture), a phrase, or NIL when it may: it is
+being visited safely or shown as a file from outside (*VISITING-SAFELY*),
+BUFFER, the list or view it is read from, is opened safely (SAFE-VISIT-P), it
+came from outside (UNTRUSTED-REASON), or it is or may be evidence
+\(MAY-BE-EVIDENCE-P)."
+  (cond (*visiting-safely* "it is being visited safely")
+        ((and buffer (tuatara.io:safe-visit-p buffer))
+         (format nil "~a is opened safely" (tuatara.buffer:buffer-name buffer)))
+        ((untrusted-reason path))
+        ((may-be-evidence-p path) "it is or may be evidence (*evidence-directories*)")))
+
 (defun read-here-p (path &optional buffer)
   "True when Tuatara may read the file at PATH with its own readers in the
-editor, outside the sandbox (a zip's or an XML reader, a package's reader of
-mail, the pictures inside a picture): not while it is being visited safely or
-shown as a file from outside (*VISITING-SAFELY*), nor when it came from
-outside (UNTRUSTED-PATH-P), is or may be evidence (MAY-BE-EVIDENCE-P), or
-BUFFER, the list or view it is read from, is opened safely (SAFE-VISIT-P)."
-  (not (or *visiting-safely*
-           (and buffer (tuatara.io:safe-visit-p buffer))
-           (untrusted-path-p path)
-           (may-be-evidence-p path))))
+editor, outside the sandbox (READ-HERE-REASON gives why not): not while it is
+visited safely, nor when BUFFER, the list or view it is read from, is opened
+safely, it came from outside or it is or may be evidence."
+  (not (read-here-reason path buffer)))
 
 (defun mode-for-shown-text (path octets)
   "The major mode for OCTETS, the text of the file at PATH, shown in a buffer
@@ -414,7 +482,7 @@ a second value while it is still being looked through for one."
 
 (defun project-look-only-reason (root)
   "Why the project at ROOT is only looked at, never run, a phrase; NIL when
-it is trusted, or not yet answered: it is, is in or holds an evidence directory
+it is trusted, or not yet answered. It is, is in or holds an evidence directory
 \(PROJECT-EVIDENCE-WORDS), which no trust lifts; or it was answered look
 only (PROJECT-LOOK-ONLY-P). :PENDING as a second value while it is still
 being looked through for evidence directories: the answer is to be asked again."
@@ -425,8 +493,8 @@ being looked through for evidence directories: the answer is to be asked again."
 (defun trust-question (real)
   "The question asked of the project at REAL, the same words whatever asks, as
 two values: the short prompt it is answered at, and its choices as
-READ-KEY-CHOICE takes them, each key's words shown beside it: all a yes
-allows, what look only does, and that no leaves it to be asked again."
+READ-KEY-CHOICE takes them, each key's words shown beside it. They say all a
+yes allows, what look only does, and that no leaves it to be asked again."
   (values (format nil "Trust ~a?" (abbreviated-path real))
           (list (cons "y" (format nil "its language servers start by themselves and run its code, git runs the ~
                                        programs it names (hooks, filters), and its build commands run (M-x compile)."))

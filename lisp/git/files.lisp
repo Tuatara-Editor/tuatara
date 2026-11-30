@@ -23,18 +23,29 @@ the commit on the line, \\[list-visit-other] with the blame kept selected;
   "The blame is laid out in columns beside the file's lines: its lines never wrap."
   nil)
 
+(defun git-zone-seconds (zone)
+  "ZONE, an offset from UTC as git writes one (+0200, -0530), in seconds; 0
+when it is not one."
+  (if (and (= (length zone) 5) (find (char zone 0) "+-") (every #'digit-char-p (subseq zone 1)))
+      (* (if (char= (char zone 0) #\-) -1 1)
+         (+ (* 3600 (parse-integer zone :start 1 :end 3)) (* 60 (parse-integer zone :start 3))))
+      0))
+
 (defun parse-git-blame (text)
   "TEXT, what git blame --porcelain printed, as a list of (HASH AUTHOR DATE
 LINE), a line of the file each, HASH NIL for one not committed yet, DATE the
-author's day as YYYY-MM-DD, worked out once for each commit."
+author's day as YYYY-MM-DD in the author's own time zone, as git log writes
+it, worked out once for each commit."
   (let ((commits (make-hash-table :test 'equal)) (rows '()) (hash nil))
     (dolist (line (uiop:split-string text :separator '(#\Newline)))
       (cond ((and (plusp (length line)) (char= (char line 0) #\Tab))
              (let ((commit (gethash hash commits)))
-               (destructuring-bind (&optional author time date) commit
+               (destructuring-bind (&optional author time zone date) commit
                  (unless (or date (null time))
-                   (setf date (tuatara.dates:format-time "%Y-%m-%d" (+ time +unix-epoch+))
-                         (third commit) date))
+                   (setf date (tuatara.dates:format-time "%Y-%m-%d" (+ time (git-zone-seconds (or zone ""))
+                                                                       +unix-epoch+)
+                                                         :utc t)
+                         (fourth commit) date))
                  (push (list (and (notevery (lambda (c) (char= c #\0)) hash) (subseq hash 0 (min 8 (length hash))))
                              (or author "")
                              (or date "")
@@ -44,10 +55,12 @@ author's day as YYYY-MM-DD, worked out once for each commit."
              (setf (first (gethash hash commits)) (subseq line 7)))
             ((uiop:string-prefix-p "author-time " line)
              (setf (second (gethash hash commits)) (parse-integer line :start 12 :junk-allowed t)))
+            ((uiop:string-prefix-p "author-tz " line)
+             (setf (third (gethash hash commits)) (subseq line 10)))
             ((let ((space (position #\Space line)))
                (and space (git-hash-p (subseq line 0 space))))
              (setf hash (subseq line 0 (position #\Space line)))
-             (unless (gethash hash commits) (setf (gethash hash commits) (list nil nil nil))))))
+             (unless (gethash hash commits) (setf (gethash hash commits) (list nil nil nil nil))))))
     (nreverse rows)))
 
 (defparameter *git-blame-columns* '(("Commit" :width 8 :elide nil) ("Author" :width 16) ("Date" :width 10) ("Line"))
@@ -169,6 +182,7 @@ revision, rename or delete it.
   "Give a blame the keys of a list whose entries are opened (ENTRY-LIST-KEYS),
 and refuse the commands that change the file at hand, or what git keeps of
 it, in a buffer opened safely."
-  (dolist (command '(git-stage-file git-unstage-file git-delete-file git-rename-file git-reset-file))
+  (dolist (command '(git-stage-file git-unstage-file git-delete-file git-rename-file git-reset-file git-stage-hunk
+                     git-unstage-hunk))
     (pushnew command *file-changing-commands*))
   (entry-list-keys 'git-blame-mode "a file's blame (\\[git-blame])"))

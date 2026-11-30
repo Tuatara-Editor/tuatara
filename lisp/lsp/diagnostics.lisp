@@ -560,7 +560,7 @@ window, selected."
 
 (defun install-diagnostics ()
   "Show what the language servers find: underlined, beside the lines, in the mode line."
-  (pushnew 'diagnostic-highlights *highlight-functions*)
+  (add-highlight-function 'diagnostic-highlights :marks)
   (pushnew 'diagnostic-mode-line *mode-line-functions*)
   (add-gutter-provider :diagnostics 'diagnostic-gutter-width 'diagnostic-gutter-cell
                        :prepare 'diagnostic-gutter-prepare)

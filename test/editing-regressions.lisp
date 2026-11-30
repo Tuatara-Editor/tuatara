@@ -200,6 +200,25 @@ three runs."
                    10)))
       (is eq t safe))))
 
+(define-test (editing-regressions markdown-link-to-a-name-with-spaces)
+  ;; a link to a file whose name has spaces, written %20 or in <...> as CommonMark has it, opens that file
+  (with-test-directory (dir)
+    (let ((a (namestring (merge-pathnames "a.md" dir))))
+      (put-file a (format nil "[n](My%20Notes.md)~%[b](<a b.md#part>)~%"))
+      (put-file (merge-pathnames "My Notes.md" dir) (format nil "# N~%"))
+      (put-file (merge-pathnames "a b.md" dir) (format nil "# B~%"))
+      (dolist (case '((1 "My Notes.md") (22 "a b.md")))
+        (destructuring-bind (point name) case
+          (auto-save-session
+           (list (list :until (lambda ()
+                                (let ((buffer (tuatara.defaults::visit-path a)))
+                                  (setf (tuatara.buffer:buffer-point buffer) point)
+                                  (tuatara.defaults::markdown-follow-link buffer))
+                                t))
+                 (list :until (lambda () (tuatara.buffer:find-buffer name)) 10)))
+          (true (tuatara.buffer:find-buffer name) "~a" name)))
+      (kill-buffers-visiting dir))))
+
 (define-test (editing-regressions own-file-never-written-through-a-link)
   ;; a link where a file of yours would go, even one leading nowhere, is left as it is
   (with-test-directory (dir)
@@ -352,3 +371,48 @@ three runs."
       (true (< (garbage-of (lambda () (tuatara.defaults::tutor-pattern-highlights b 0 size))) 200000)
             "~:d octets in 100 calls"
             (garbage-of (lambda () (tuatara.defaults::tutor-pattern-highlights b 0 size)))))))
+
+(define-test (editing-regressions failing-preview-shows-nothing)
+  ;; a preview whose showing fails shows nothing, its error never taken for a place
+  (with-editor-session (editor)
+    (finish (tuatara.defaults::call-with-window-preview
+             (lambda (candidate made) (declare (ignore candidate made)) (error "cannot show it"))
+             (lambda (preview) (funcall preview "x"))))))
+
+(define-test (editing-regressions full-name-of-commas-alone)
+  ;; an account made without a full name (",,," in its entry) gives its login name
+  (let ((tuatara-user:*user-full-name* nil))
+    (sb-int:encapsulate 'sb-posix:passwd-gecos 'empty (lambda (function entry) (declare (ignore function entry)) ",,,"))
+    (unwind-protect
+         (is string= (sb-posix:passwd-name (sb-posix:getpwuid (sb-posix:getuid))) (tuatara.defaults::user-full-name))
+      (sb-int:unencapsulate 'sb-posix:passwd-gecos 'empty))))
+
+(define-test (editing-regressions unknown-mode-named-shortly)
+  ;; a mode's name mistyped is refused with the names nearest to it, not with every mode there is
+  (let ((said (handler-case (progn (tuatara.defaults::mode-named :org-mod) nil)
+                (error (e) (tuatara.runtime:failure-words e)))))
+    (true said)
+    (true (< (length said) 200) "~d characters: ~a" (length said) said)
+    (true (search "org" said))))
+
+(define-test (editing-regressions pair-without-parentheses)
+  ;; M-( with ( taken out of the pairs puts the bracket on both sides, never NIL
+  (let ((tuatara-user:*pair-delimiters* '((#\[ . #\]))))
+    (is string= "((" (session-text (nth-value 1 (run-keys "M-(" :text ""))))))
+
+(define-test (editing-regressions long-unknown-mode-named-cheaply)
+  ;; a file may name a mode of thousands of letters: no mode's name is near one so long, and finding that
+  ;; makes next to nothing, where a table of every pair of letters was made for each mode before
+  (flet ((made (letters)
+           (let ((name (make-symbol (make-string letters :initial-element #\Q)))
+                 (before (sb-ext:get-bytes-consed)))
+             (true (handler-case (progn (tuatara.defaults::mode-named name) nil) (error () t)))
+             (- (sb-ext:get-bytes-consed) before))))
+    (made 8)
+    (let ((short (made 8)) (long (made 3000)))
+      (true (< long (+ short (* 256 1024))) "~:d octets for 8 letters, ~:d for 3,000" short long)))
+  (is = 2 (tuatara.defaults::edit-distance "python" "pyhtno"))
+  (true (> (tuatara.defaults::edit-distance "python" "pyhtnooo" 2) 2))
+  (is = 1 (tuatara.defaults::edit-distance "Org" "orgg"))
+  (true (tuatara.defaults::name-near-p "pyhton" "python"))
+  (false (tuatara.defaults::name-near-p "lisp" "list-")))

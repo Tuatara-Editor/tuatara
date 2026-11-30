@@ -5,33 +5,49 @@
 
 ;;; Edits
 
-(define-record (edit (:constructor make-edit (start end &optional insert)) (:copier nil))
+(define-record (edit (:constructor make-edit
+                         (start end &optional insert (insert-start 0) (insert-end (if insert (length insert) 0))))
+                     (:copier nil))
   "One edit against a text: delete the octets from START below END (byte offsets
-in the text the edit applies to) and put INSERT, an octet vector or NIL, in their
-place. A pure insertion has START = END; a pure deletion has no INSERT. After
-APPLY-EDITS, DELETED holds the octets that were removed, for undo."
+in the text the edit applies to) and put the octets of INSERT, an octet vector
+or NIL, from INSERT-START below INSERT-END (all of it unless told otherwise)
+in their place. A pure insertion has START = END; a pure deletion has no
+INSERT. Applying an edit leaves it as it is (APPLY-EDITS gives what it took
+away when asked)."
   (start 0 :type fixnum :documentation "Byte offset where EDIT's deleted range starts.")
   (end 0 :type fixnum :documentation "Byte offset where EDIT's deleted range ends (exclusive).")
-  (insert nil :type (or null octets) :documentation "The octets EDIT inserts, or NIL.")
-  (deleted nil
-           :documentation "The octets EDIT removed, filled in by APPLY-EDITS; NIL
-before that or when nothing was deleted."))
+  (insert nil :type (or null octets) :documentation "The octet vector EDIT inserts octets of, or NIL.")
+  (insert-start 0 :type fixnum :documentation "Where the octets EDIT inserts start in its INSERT.")
+  (insert-end 0 :type fixnum :documentation "Where the octets EDIT inserts end in its INSERT (exclusive)."))
 
 (setf (documentation 'make-edit 'function)
-      "Return an EDIT deleting byte range START below END and inserting INSERT (an octet vector or NIL).")
+      "Return an EDIT deleting byte range START below END and inserting the octets of INSERT (an octet vector
+or NIL) from INSERT-START below INSERT-END, all of it unless they are given.")
 
 (declaim (inline edit-insert-length edit-delete-length))
 (defun edit-insert-length (edit)
   "Number of octets EDIT inserts."
-  (let ((insert (edit-insert edit))) (if insert (length (the octets insert)) 0)))
+  (- (edit-insert-end edit) (edit-insert-start edit)))
 (defun edit-delete-length (edit)
   "Number of octets EDIT deletes."
   (- (edit-end edit) (edit-start edit)))
 
+(defun edit-insert-whole-p (edit)
+  "True when EDIT inserts the whole of its INSERT vector (or has none). O(1)."
+  (let ((insert (edit-insert edit)))
+    (or (null insert) (and (zerop (edit-insert-start edit)) (= (edit-insert-end edit) (length (the octets insert)))))))
+
+(defun edit-inserted-octets (edit)
+  "The octets EDIT inserts as a vector of their own: its INSERT itself when it
+inserts all of it, else a copy of its part; NIL when it has no INSERT."
+  (let ((insert (edit-insert edit)))
+    (cond ((null insert) nil)
+          ((edit-insert-whole-p edit) insert)
+          (t (subseq insert (edit-insert-start edit) (edit-insert-end edit))))))
+
 (defun check-edits (rope edits)
   "Signal an error unless EDITS (a simple-vector of EDIT) are within ROPE, sorted
-by START and non-overlapping. Also clears each edit's DELETED slot, so the same
-edit objects can be applied again. Returns true when two edits that both insert
+by START and non-overlapping. Returns true when two edits that both insert
 meet (one ends where the next starts, or only deletions right after the one
 stand between), and as a second value true when an edit inserts nothing or
 octets beginning with a newline or ending with a carriage return, which could
@@ -43,13 +59,12 @@ Complexity: O(number of edits)."
         (looked-at nil))
     (declare (type fixnum total previous-end))
     (loop for e of-type edit across edits
-          do (when (edit-deleted e) (setf (edit-deleted e) nil))
-             (let ((insert (edit-insert e)))
-               (unless (or edges (and insert (eq insert looked-at)))
-                 (setf edges (or (null insert) (zerop (length (the octets insert)))
-                                 (= 10 (aref (the octets insert) 0))
-                                 (= 13 (aref (the octets insert) (1- (length (the octets insert))))))
-                       looked-at insert)))
+          do (let ((insert (edit-insert e)))
+               (unless (or edges (and insert (eq insert looked-at) (edit-insert-whole-p e)))
+                 (setf edges (or (null insert) (zerop (edit-insert-length e))
+                                 (= 10 (aref (the octets insert) (edit-insert-start e)))
+                                 (= 13 (aref (the octets insert) (1- (edit-insert-end e)))))
+                       looked-at (and (edit-insert-whole-p e) insert))))
              (unless (and (<= 0 (edit-start e)) (<= (edit-start e) (edit-end e)) (<= (edit-end e) total))
                (error "Edit ~a..~a is outside the text (0..~a) or reversed." (edit-start e) (edit-end e) total))
              (unless (<= previous-end (edit-start e))
@@ -86,6 +101,16 @@ edited stretch + edit sizes)."
                  (rebuild-leaf middle (+ leaf-start lo) edits i j scratch)
                  (if (< hi size) (vector (%make-span mapping (+ offset hi) (- size hi) -1 -1 -1 -1 -1 -1)) #()))))
 
+(declaim (inline put-taken))
+(defun put-taken (taken k at octets start end)
+  "Put the octets of OCTETS from START below END, which edit K takes away
+from AT on in its range, where they go in TAKEN: NIL when they are not
+wanted, else a cons of the octet vector of all the edits take away, one
+edit's after another, and a fixnum vector of where each edit's start."
+  (when taken
+    (replace (the octets (car taken)) octets :start1 (+ (aref (the fixvec (cdr taken)) k) at)
+                                            :start2 start :end2 end)))
+
 (defun rebuild-leaf (node leaf-start edits i j scratch)
   "Apply EDITS[I..J) to NODE (a leaf or span), whose text starts at byte
 LEAF-START of the whole rope, and return a simple-vector of the in-memory leaves
@@ -93,7 +118,8 @@ that replace it (empty when all of its text is deleted). Edits that begin before
 LEAF-START are deletions continuing from an earlier leaf; their insertions
 belong to the leaf where they began. SCRATCH is a cons whose car is an octet
 vector of +SPAN-SIZE+ octets that a span's content is copied into, made when
-the first span is edited and reused across the batch.
+the first span is edited and reused across the batch; its cdr, when what the
+edits take away is wanted, is as PUT-TAKEN takes it.
 Complexity: O(leaf size + edit sizes)."
   (declare (type fixnum leaf-start i j) (type simple-vector edits) (type cons scratch)
            (optimize speed (safety 1)))
@@ -106,11 +132,21 @@ Complexity: O(leaf size + edit sizes)."
                               0)))
          (base (if (leaf-p node) (leaf-start node) 0))
          (old-len (node-bytes node))
-         (new-len old-len)
-         (indexed (node-indexed-p node))
+         (new-len (let ((size old-len))
+                    (declare (type fixnum size))
+                    (loop for k of-type fixnum from i below j
+                          for e of-type edit = (aref edits k)
+                          do (incf size (- (if (and (edit-insert e) (>= (edit-start e) leaf-start))
+                                               (edit-insert-length e)
+                                               0)
+                                           (max 0 (- (min old-len (- (edit-end e) leaf-start))
+                                                     (max 0 (- (edit-start e) leaf-start)))))))
+                    size))
+         ;; a leaf grown past +MAX-LEAF+ is cut again and each part counted then: not counted here too
+         (indexed (and (node-indexed-p node) (<= new-len +max-leaf+)))
          (dchars 0) (dutf16 0) (dlines 0) (dinvalid 0) (dreturns 0) (ins-returns 0) (dnewlines 0) (ins-newlines 0)
          ;; Multi-cursor commands share one insertion vector across all edits:
-         ;; summarise it once, not once per edit.
+         ;; summarise it once, not once per edit (one inserted whole each time).
          (last-ins nil) (ins-chars 0) (ins-utf16 0) (ins-lines 0) (ins-invalid 0) (same 0)
          ;; a carriage return deleted, inserted or just before an edit may end a line
          ;; or not by what comes to follow it: the line ends are counted again
@@ -128,7 +164,7 @@ Complexity: O(leaf size + edit sizes)."
              (incf dreturns (* same ins-returns))
              (incf dnewlines (* same ins-newlines))
              (setf same 0)))
-      ;; Pass 1: the new length, the count deltas, and the deleted octets for undo.
+      ;; Pass 1: the count deltas, and the deleted octets for undo.
       (loop for k of-type fixnum from i below j
             for e of-type edit = (aref edits k)
             do (let ((s (max 0 (- (edit-start e) leaf-start)))
@@ -137,7 +173,6 @@ Complexity: O(leaf size + edit sizes)."
                  (when (and indexed (> s 0) (= 13 (aref old (+ base s -1))))
                    (setf recount t))
                  (when (> en s)
-                   (decf new-len (- en s))
                    (when indexed
                      (multiple-value-bind (c u l v r n) (summarise old (+ base s) (+ base en))
                        (declare (type fixnum c u l v r n))
@@ -148,19 +183,18 @@ Complexity: O(leaf size + edit sizes)."
                        (decf dreturns r)
                        (decf dnewlines n)
                        (when (plusp r) (setf recount t))))
-                   (push (subseq old (+ base s) (+ base en)) (edit-deleted e)))
+                   (put-taken (cdr scratch) k (- (+ leaf-start s) (edit-start e)) old (+ base s) (+ base en)))
                  (when (and (edit-insert e) (>= (edit-start e) leaf-start))
                    (let ((ins (edit-insert e)))
                      (declare (type octets ins))
                      (when indexed
-                       (unless (eq ins last-ins)
+                       (unless (and (eq ins last-ins) (edit-insert-whole-p e))
                          (take-inserts)
                          (multiple-value-setq (ins-chars ins-utf16 ins-lines ins-invalid ins-returns ins-newlines)
-                           (summarise ins 0 (length ins)))
-                         (setf last-ins ins)
+                           (summarise ins (edit-insert-start e) (edit-insert-end e)))
+                         (setf last-ins (and (edit-insert-whole-p e) ins))
                          (when (plusp ins-returns) (setf recount t)))
-                       (incf same))
-                     (incf new-len (length ins))))))
+                       (incf same))))))
       (take-inserts))
     (if (zerop new-len)
         #()
@@ -178,8 +212,8 @@ Complexity: O(leaf size + edit sizes)."
                      (when (and (edit-insert e) (>= (edit-start e) leaf-start))
                        (let ((ins (edit-insert e)))
                          (declare (type octets ins))
-                         (replace new ins :start1 dst)
-                         (incf dst (length ins))))))
+                         (replace new ins :start1 dst :start2 (edit-insert-start e) :end2 (edit-insert-end e))
+                         (incf dst (edit-insert-length e))))))
           (replace new old :start1 dst :start2 (+ base src) :end2 (+ base old-len))
           (cond ((> new-len +max-leaf+) (chunk-octets new 0 new-len))
                 (indexed (vector (%make-leaf new 0 new-len
@@ -271,13 +305,15 @@ SCRATCH is passed down to REBUILD-LEAF."
                (setf count (merge-small-leaves new count)))
              (group-into-branches new count)))))
 
-(defun insert-shape (insert)
-  "Two values for INSERT, an octet vector or NIL: whether it begins with a
-continuation octet, and how many octets at its end begin a sequence it does
+(defun insert-shape (edit)
+  "Two values for the octets EDIT inserts: whether they begin with a
+continuation octet, and how many octets at their end begin a sequence they do
 not finish."
-  (if (or (null insert) (zerop (length insert)))
-      (values nil 0)
-      (values (continuation-byte-p (aref insert 0)) (octets-pending insert 0 (length insert)))))
+  (let ((insert (edit-insert edit)))
+    (if (or (null insert) (zerop (edit-insert-length edit)))
+        (values nil 0)
+        (values (continuation-byte-p (aref insert (edit-insert-start edit)))
+                (octets-pending insert (edit-insert-start edit) (edit-insert-end edit))))))
 
 (defun continuation-at-p (rope byte)
   "True when the octet at BYTE of ROPE is a continuation octet; NIL at the end."
@@ -299,12 +335,16 @@ on to where a character starts."
 (defun group-replacement (rope edits members start end)
   "The octets that replace START below END of ROPE for the edits of EDITS whose
 indices, in order, are MEMBERS: the old octets around and between their ranges
-and their inserts."
+and their inserts; one edit's own insert, not a copy, when it alone covers
+START below END."
+  (let ((only (and (null (rest members)) (aref edits (first members)))))
+    (when (and only (= start (edit-start only)) (= end (edit-end only)))
+      (return-from group-replacement (or (edit-inserted-octets only) (make-octets 0)))))
   (let ((parts '()) (at start))
     (dolist (k members)
       (let ((e (aref edits k)))
         (when (< at (edit-start e)) (push (rope-octets rope :start at :end (edit-start e)) parts))
-        (when (edit-insert e) (push (edit-insert e) parts))
+        (when (edit-insert e) (push (edit-inserted-octets e) parts))
         (setf at (edit-end e))))
     (when (< at end) (push (rope-octets rope :start at :end end) parts))
     (join-octets (nreverse parts))))
@@ -368,11 +408,13 @@ newline after it in ROPE, or next to another edit."
         (let* ((e (svref edits k)) (insert (edit-insert e)))
           (declare (type edit e))
           (when (if insert
-                    (let ((size (length (the octets insert))))
+                    (let ((size (edit-insert-length e)))
                       (if (zerop size)
                           (and (return-before k (edit-start e)) (newline-after k (edit-end e)))
-                          (or (and (= 10 (aref (the octets insert) 0)) (return-before k (edit-start e)))
-                              (and (= 13 (aref (the octets insert) (1- size))) (newline-after k (edit-end e))))))
+                          (or (and (= 10 (aref (the octets insert) (edit-insert-start e)))
+                                   (return-before k (edit-start e)))
+                              (and (= 13 (aref (the octets insert) (1- (edit-insert-end e))))
+                                   (newline-after k (edit-end e))))))
                     (and (return-before k (edit-start e)) (newline-after k (edit-end e))))
             (return t)))))))
 
@@ -383,12 +425,33 @@ continuation octet: one right after the other, or with only deletions between
 them that take away all that stood between."
   (let ((last nil) (reach -1))
     (loop for e across edits
-          thereis (and last (edit-insert e) (= reach (edit-start e))
-                       (plusp (nth-value 1 (insert-shape (edit-insert last))))
-                       (insert-shape (edit-insert e)))
-          do (cond ((edit-insert e) (setf last e))
+          thereis (and last (plusp (edit-insert-length e)) (= reach (edit-start e))
+                       (plusp (nth-value 1 (insert-shape last)))
+                       (insert-shape e))
+          ;; an edit that puts in nothing stands between none
+          do (cond ((plusp (edit-insert-length e)) (setf last e))
                    ((/= reach (edit-start e)) (setf last nil)))
              (setf reach (edit-end e)))))
+
+(defun sealed-inserts-p (edits)
+  "True when every edit of EDITS puts octets in that can join none around
+them: they begin with no continuation octet, end with no sequence left
+unfinished, and begin with no newline nor end with a carriage return. Such
+edits bring together no octets that stood apart, so nothing they leave
+forms a character across their edges. An insert shared by many edits is
+looked at once. Complexity: O(edits)."
+  (declare (type simple-vector edits) (optimize speed))
+  (let ((last nil))
+    (loop for e across edits
+          for insert = (edit-insert e)
+          always (and insert
+                      (or (and (eq insert last) (edit-insert-whole-p e))
+                          (and (plusp (edit-insert-length e))
+                               (/= 10 (aref (the octets insert) (edit-insert-start e)))
+                               (/= 13 (aref (the octets insert) (1- (edit-insert-end e))))
+                               (multiple-value-bind (continues pending) (insert-shape e)
+                                 (and (not continues) (zerop pending)))
+                               (setf last (if (edit-insert-whole-p e) insert t))))))))
 
 (defun widen-edits (rope edits &optional (meeting t) (edges t))
   "EDITS (a sorted simple-vector) as they are; or, where octets they bring
@@ -396,10 +459,11 @@ together could form one character across their edges, edits grouped and
 widened so that each group's octets are counted as the one run they become.
 The first case is possible only where ROPE holds raw bytes, or where inserts
 of raw bytes meet, or where a carriage return and a newline would meet
-\(JOINING-RETURNS-P). Edits within three octets of each other go together. A
-group grows over the unfinished octets before it and the continuation octets
-after it, and over a carriage return before it or a newline after it that
-would meet one it brings. Returns the edits to apply and, when they differ, a
+\(JOINING-RETURNS-P), and never where every edit puts in octets that join
+nothing (SEALED-INSERTS-P). Edits within three octets of each other go
+together. A group grows over the unfinished octets before it and the
+continuation octets after it, and over a carriage return before it or a
+newline after it that would meet one it brings. Returns the edits to apply and, when they differ, a
 vector giving for each of EDITS the index of the one that holds it and where
 its own range starts within that one's. MEETING false says no two edits that
 insert meet, and EDGES false that none inserts nothing or octets beginning
@@ -407,7 +471,8 @@ with a newline or ending with a carriage return (CHECK-EDITS finds out both)."
   (let ((n (length edits)))
     (if (or (zerop n)
             (and (zerop (node-invalid (rope-root rope))) (not (and meeting (joining-inserts-p edits)))
-                 (not (and edges (joining-returns-p rope edits)))))
+                 (not (and edges (joining-returns-p rope edits))))
+            (sealed-inserts-p edits))
         (values edits nil)
         (let ((groups '()) (done '()) (changed nil))
           (dotimes (k n)
@@ -441,68 +506,99 @@ with a newline or ending with a carriage return (CHECK-EDITS finds out both)."
                            (setf (aref widened g) (make-edit start end (and (plusp (length octets)) octets)))))
                 (values widened owners)))))))
 
-(defun apply-edits (rope edits)
-  "Apply EDITS to ROPE and return two values: the new rope, and a fixnum vector
+(defun apply-edits (rope edits &key deleted)
+  "Apply EDITS to ROPE and return six values: the new rope; a fixnum vector
 with, for each edit, the byte offset in the new text just after its insertion
-(or at its deletion point). EDITS is a sequence of EDIT objects sorted by START
-and non-overlapping; positions are byte offsets in ROPE at character boundaries.
-Each edit's DELETED slot is filled with the removed octets for undo. ROPE is
-unchanged. Edited file-backed spans become in-memory leaves; the rest of the
-file stays mapped. ROPE may be still uncounted, a file freshly opened: a span
-whose counts are unknown keeps the octets on either side of its edits as
-uncounted spans (REBUILD-UNCOUNTED-SPAN), and the new rope is uncounted too,
-for INDEX-ROPE to count, given ROPE counted as donor. Complexity: O(number of
-edits + touched leaves + log n)."
+(or at its deletion point), moved on to the end of the character there when
+the edit joined octets around it into one; the edits as applied, a
+simple-vector; their positions likewise; the octets the edits as applied
+took away, one edit's after another (NIL when they took none), given with
+DELETED true or when they are not EDITS; and when they are not, a fixnum
+vector of where each of EDITS's own octets start among them (NIL when
+EDITS are as applied, their octets one after another). EDITS is a sequence
+of EDIT objects sorted by START and non-overlapping, left as they are;
+positions are byte offsets in ROPE at character boundaries. The edits as
+applied are EDITS themselves, unless octets an edit brings together form one
+character across its edges (WIDEN-EDITS): then they are edits widened to
+whole characters in both texts, so that their inverse (INVERSE-EDITS) does
+too. ROPE is unchanged. Edited file-backed spans
+become in-memory leaves; the rest of the file stays mapped. ROPE may be still
+uncounted, a file freshly opened: a span whose counts are unknown keeps the
+octets on either side of its edits as uncounted spans
+\(REBUILD-UNCOUNTED-SPAN), and the new rope is uncounted too, for INDEX-ROPE
+to count, given ROPE counted as donor. Complexity: O(number of edits +
+touched leaves + log n), and the octets taken away when they are wanted."
   (let* ((edits (coerce edits 'simple-vector))
          (n (length edits)))
     (multiple-value-bind (applied owners) (multiple-value-call #'widen-edits rope edits (check-edits rope edits))
       (let* ((m (length applied))
              (root (rope-root rope))
-             (scratch (list nil))
+             ;; what the edits as applied take away, kept for undo when they were widened
+             (taken (and (or deleted owners)
+                         (let ((size (loop for e across applied sum (edit-delete-length e))))
+                           (and (plusp size)
+                                (let ((offsets (make-array m :element-type 'fixnum)) (at 0))
+                                  (declare (type fixnum at))
+                                  (dotimes (k m)
+                                    (setf (aref offsets k) at)
+                                    (incf at (edit-delete-length (svref applied k))))
+                                  (cons (make-octets size) offsets))))))
+             (scratch (cons nil taken))
              (nodes (cond ((zerop m) (vector root))
                           ((branch-p root) (rebuild-branch root 0 applied 0 m scratch))
                           (t (rebuild-leaf root 0 applied 0 m scratch))))
              (new-root (if (zerop (length nodes))
                            (make-leaf (make-octets 0))
                            (build-tree nodes)))
-             (positions (make-array n :element-type 'fixnum))
-             (delta 0))
-        (declare (type fixnum m delta))
-        ;; Collapse a root with a single child; finish the deleted-octets records.
+             (applied-deleted (car taken)))
+        (declare (type fixnum m))
+        ;; Collapse a root with a single child.
         (loop while (and (branch-p new-root) (= 1 (length (branch-children new-root))))
               do (setf new-root (aref (branch-children new-root) 0)))
-        (loop for e across applied
-              do (let ((pieces (edit-deleted e)))
-                   (when pieces
-                     (setf (edit-deleted e)
-                           (if (null (cdr pieces))
-                               (car pieces)
-                               (join-octets (nreverse pieces)))))))
-        ;; widened edits hand each edit its own deleted octets
-        (when owners
-          (loop for k from 0 below n
-                for e = (aref edits k)
-                do (destructuring-bind (g . offset) (aref owners k)
-                     (setf (edit-deleted e)
-                           (and (> (edit-end e) (edit-start e))
-                                (subseq (edit-deleted (aref applied g)) offset (+ offset (edit-delete-length e))))))))
-        (loop for k of-type fixnum from 0 below n
-              for e of-type edit = (aref edits k)
-              do (setf (aref positions k) (+ (edit-start e) delta (edit-insert-length e)))
-                 (incf delta (- (edit-insert-length e) (edit-delete-length e))))
-        (values (%make-rope new-root) positions)))))
+        (flet ((ends-of (edits)
+                 (let ((positions (make-array (length edits) :element-type 'fixnum)) (delta 0))
+                   (declare (type fixnum delta))
+                   (loop for k of-type fixnum from 0 below (length edits)
+                         for e of-type edit = (aref edits k)
+                         do (setf (aref positions k) (+ (edit-start e) delta (edit-insert-length e)))
+                            (incf delta (- (edit-insert-length e) (edit-delete-length e))))
+                   positions)))
+          (let ((new (%make-rope new-root)) (positions (ends-of edits)))
+            (if (not owners)
+                (values new positions edits positions applied-deleted nil)
+                (let ((starts (and applied-deleted
+                                   (let ((starts (make-array n :element-type 'fixnum)))
+                                     ;; each edit's octets stand among those of the widened edit that holds it
+                                     (loop for k from 0 below n
+                                           do (destructuring-bind (g . offset) (aref owners k)
+                                                (setf (aref starts k) (+ (aref (the fixvec (cdr taken)) g) offset))))
+                                     starts))))
+                  ;; a position inside a character the edit made moves on to its end
+                  (loop for k from 0 below n
+                        for at = (aref positions k)
+                        unless (char-boundary-p new at)
+                          do (setf (aref positions k) (rope-next-boundary new (rope-char-start new at))))
+                  (values new positions applied (ends-of applied) applied-deleted starts)))))))))
 
-(defun inverse-edits (edits positions)
+(defun inverse-edits (edits positions deleted)
   "Return a simple-vector of edits that undo EDITS after they were applied,
-given the POSITIONS vector APPLY-EDITS returned. The inverse edits are sorted and
-apply to the new text. Complexity: O(number of edits)."
+given the POSITIONS vector and the octets taken away (DELETED, one edit's
+after another) that APPLY-EDITS returned: each puts back its part of
+DELETED. The inverse edits are sorted and apply to the new text.
+Complexity: O(number of edits)."
   (let* ((edits (coerce edits 'simple-vector))
-         (out (make-array (length edits))))
+         (out (make-array (length edits)))
+         (at 0))
+    (declare (type fixnum at))
     (loop for k from 0 below (length edits)
           for e = (aref edits k)
           for after = (aref positions k)
+          for size = (edit-delete-length e)
           do (setf (aref out k)
-                   (make-edit (- after (edit-insert-length e)) after (edit-deleted e))))
+                   (if (plusp size)
+                       (make-edit (- after (edit-insert-length e)) after deleted at (+ at size))
+                       (make-edit (- after (edit-insert-length e)) after)))
+             (incf at size))
     out))
 
 (defun rope-insert (rope byte text)

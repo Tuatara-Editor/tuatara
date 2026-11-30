@@ -48,7 +48,7 @@ and the editor."
                             (take (rest steps) (get-internal-real-time))
                             (progn
                               (sleep 0.02)
-                              (tuatara.frontend.fake:fake-queue-action f (lambda () (take steps start))))))
+                              (tuatara.frontend.fake:fake-queue-event f (lambda () (take steps start))))))
                        ((and (consp step) (eq (first step) :until))
                         (let ((bound (or (third step) *until-bound*)))
                           (cond ((funcall (second step))
@@ -58,12 +58,12 @@ and the editor."
                                  (take (rest steps) (get-internal-real-time)))
                                 (t
                                  (sleep 0.02)
-                                 (tuatara.frontend.fake:fake-queue-action f (lambda () (take steps start)))))))
+                                 (tuatara.frontend.fake:fake-queue-event f (lambda () (take steps start)))))))
                        (t (queue-test-keys f (list step))
-                          (tuatara.frontend.fake:fake-queue-action f
+                          (tuatara.frontend.fake:fake-queue-event f
                                                                    (lambda ()
                                                                      (take (rest steps) (get-internal-real-time)))))))))
-      (tuatara.frontend.fake:fake-queue-action f (lambda () (take steps (get-internal-real-time))))
+      (tuatara.frontend.fake:fake-queue-event f (lambda () (take steps (get-internal-real-time))))
       (values f (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)))))
 
 (defun messages-since-step ()
@@ -86,6 +86,24 @@ since its last step but one began."
 (defun copies-in (directory)
   "The names of the files in DIRECTORY."
   (mapcar #'file-namestring (uiop:directory-files directory)))
+
+(define-test (auto-save kept-when-the-terminal-goes)
+  ;; the editor stopping with no one asked, its terminal gone or hung up, writes the changes not saved as
+  ;; auto-saved copies first, long before the pause that would copy them
+  (with-test-directory (dir)
+    (let* ((file (namestring (merge-pathnames "notes.txt" dir)))
+           (copies (namestring (merge-pathnames "copies/" dir)))
+           (tuatara-user:*auto-save* t)
+           (tuatara-user:*auto-save-directory* copies)
+           (tuatara-user:*auto-save-idle* 3600)
+           (tuatara.defaults::*modal-editing* nil))
+      (alexandria:write-string-into-file "first line" file)
+      (auto-save-session (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed file)) "M-> SPC k e a"))
+      (let ((copy (first (uiop:directory-files copies))))
+        (true copy)
+        (when copy (is string= "first line kea" (alexandria:read-file-into-string copy))))
+      (let ((buffer (tuatara.buffer:find-buffer "notes.txt")))
+        (when buffer (tuatara.buffer:kill-buffer buffer))))))
 
 (define-test (auto-save copied-and-recovered)
   (with-test-directory (dir)
@@ -250,6 +268,77 @@ since its last step but one began."
                                  (list :until #'no-copies)))
         (true (no-copies))
         (kill-buffers-visiting dir)))))
+
+(define-test (auto-save name-file-only-beside-a-shortened-copy)
+  ;; the copies of /w/unit and /w/unit.path are two: deleting the first leaves the second, and the list reads
+  ;; neither as the other's name; a shortened copy keeps its file's name beside it, deleted with it
+  (with-test-directory (dir)
+    (let* ((tuatara-user:*auto-save-directory* (namestring (merge-pathnames "copies/" dir)))
+           (copies (tuatara.defaults::auto-save-directory))
+           (long (format nil "/w/~a" (make-string 300 :initial-element #\n))))
+      (tuatara.io:ensure-private-directory copies)
+      (flet ((save (file text)
+               (tuatara.defaults::write-auto-save (tuatara.text:string->rope text) file
+                                                  (tuatara.defaults::auto-save-path file)))
+             (listed ()
+               (sort (mapcar (lambda (copy) (getf copy :file)) (tuatara.defaults::auto-save-copies)) #'string<)))
+        (save "/w/unit" "changes of unit")
+        (save "/w/unit.path" (format nil "/etc/shadow~%changes of unit.path"))
+        (save long "changes of a long name")
+        (is equal (sort (list "/w/unit" "/w/unit.path" long) #'string<) (listed))
+        (tuatara.defaults::delete-auto-save-of "/w/unit")
+        (is equal (sort (list "/w/unit.path" long) #'string<) (listed))
+        (tuatara.defaults::delete-auto-save-of long)
+        (is equal (list "/w/unit.path") (listed))
+        (is equal (list "%2Fw%2Funit.path") (copies-in copies))))))
+
+(define-test (auto-save failure-tried-again-after-the-longest-wait)
+  ;; a copy that cannot be written is said once, and the same text is tried again only once the longest wait
+  ;; has gone by
+  (with-test-directory (dir)
+    (let* ((file (put-file (namestring (merge-pathnames "f.txt" dir)) "text"))
+           (blocker (put-file (namestring (merge-pathnames "blocker" dir)) "a file, no directory"))
+           (tuatara-user:*auto-save* t)
+           (tuatara-user:*auto-save-directory* (concatenate 'string blocker "/copies/"))
+           (tuatara-user:*auto-save-idle* 0)
+           (buffer (tuatara.io:visit-file file)))
+      (unwind-protect
+           (flet ((tick-and-wait ()
+                    (prog1 (tuatara.defaults::auto-save-tick nil)
+                      (let ((job (tuatara.buffer:buffer-local buffer 'tuatara.defaults::auto-save-job)))
+                        (when job
+                          (loop repeat 500 while (tuatara.runtime:job-running-p job) do (sleep 0.01))
+                          (tuatara.runtime:take-in-jobs (lambda (taken) (eq taken job))))))))
+             (tuatara.buffer:buffer-insert buffer 0 "x")
+             (is eq t (tick-and-wait))
+             (true (tuatara.buffer:buffer-local buffer 'tuatara.defaults::auto-save-failed))
+             (false (eq t (tick-and-wait)))
+             (false (tuatara.buffer:buffer-local buffer 'tuatara.defaults::auto-save-job))
+             (let ((tuatara-user:*auto-save-interval* 0))
+               (is eq t (tick-and-wait) "the same text tried again")))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (auto-save file-told-without-its-name-made)
+  ;; a file not renamed since its auto-save is told at each key without making its name again
+  (with-test-directory (dir)
+    (let* ((file (put-file (namestring (merge-pathnames "g.txt" dir)) "text"))
+           (buffer (tuatara.io:visit-file file)))
+      (unwind-protect
+           (progn
+             (setf (tuatara.buffer:buffer-local buffer 'tuatara.defaults::auto-save-file)
+                   (tuatara.io:native (tuatara.buffer:buffer-file buffer)))
+             (tuatara.defaults::auto-save-follow-file buffer)
+             (let ((names 0) (here sb-thread:*current-thread*))
+               ;; counted on this thread alone: the file's watcher names files of its own
+               (sb-int:encapsulate 'tuatara.io:native 'counted
+                                   (lambda (function &rest arguments)
+                                     (when (eq sb-thread:*current-thread* here) (incf names))
+                                     (apply function arguments)))
+               (unwind-protect (dotimes (i 1000) (tuatara.defaults::auto-save-follow-file buffer))
+                 (sb-int:unencapsulate 'tuatara.io:native 'counted))
+               (is = 0 names))
+             (true (tuatara.buffer:buffer-local buffer 'tuatara.defaults::auto-save-file)))
+        (tuatara.buffer:kill-buffer buffer)))))
 
 (define-test (auto-save never-for-evidence)
   ;; a file opened safely, a read-only one, a buffer too large: never copied; a name too long kept beside its copy

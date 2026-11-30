@@ -49,7 +49,7 @@ may win and then takes the colour away."
                 (e (aref captures (+ 2 (* 4 i)))))
            (when (and face (< s e))
              ;; the pattern and the capture as one number, the pattern above
-             (let* ((key (logior (ash s 31) e))
+             (let* ((key (range-key s e))
                     (old (gethash key best)))
                (when (or (null old) (>= pattern (ash old -32)))
                  (setf (gethash key best) (logior (ash pattern 32) capture))))))))
@@ -59,7 +59,8 @@ may win and then takes the colour away."
                  (let ((face (aref faces (logand value #xffffffff))))
                    ;; a capture of none wins its text but colours nothing
                    (unless (eq face :none)
-                     (setf ranges (range-cell (ash key -31) (logand key #x7fffffff) face ranges)))))
+                     (setf ranges (range-cell (ash key (- +range-key-bits+)) (ldb (byte +range-key-bits+ 0) key)
+                                              face ranges)))))
                best)
       (sort ranges (lambda (a b)
                      (or (< (first a) (first b))
@@ -102,6 +103,12 @@ end and symbol. ASKED of them need their children; PROPERTIES are the rules'
   (count 0 :type fixnum :read-only t :documentation "How many nodes hold such text.")
   (asked 0 :type fixnum :read-only t :documentation "How many of the nodes need their children."))
 
+(defun injection-name-text (rope from to)
+  "The text of ROPE from octet FROM below TO, at most 256 octets of it, cut
+before a character the limit falls in: the start of a #! line or a file name
+that names a language."
+  (tuatara.text:rope-string rope :start from :end (tuatara.text:rope-char-start rope (min to (+ from 256)))))
+
 (defun find-injection-texts (query tree rope start end from to)
   "The texts in another language QUERY, a language's injection rules, finds
 in TREE (the tree of ROPE) touching octets START below END, of them only
@@ -128,14 +135,12 @@ what lies from FROM below TO, as INJECTION-TEXTS; NIL when there are none."
                                 return (tuatara.text:rope-string rope :start from :end to)
                               ;; the language a #! line names, or a file name's
                               when (string= capture "injection.shebang")
-                                return (let* ((head (tuatara.text:rope-string rope :start from
-                                                                                   :end (min to (+ from 256))))
+                                return (let* ((head (injection-name-text rope from to))
                                               (line (string-left-trim '(#\Space #\Tab) head)))
                                          (and (> (length line) 2) (string= "#!" line :end2 2)
                                               (list :shebang (subseq line 0 (position #\Newline line)))))
                               when (string= capture "injection.filename")
-                                return (list :filename (tuatara.text:rope-string rope :start from
-                                                                                      :end (min to (+ from 256)))))))
+                                return (list :filename (injection-name-text rope from to)))))
               (children (cond ((directive-p set :injection.include-children) 0)
                               ((directive-p set :injection.include-unnamed-children) 1)
                               (t 2)))
@@ -528,23 +533,27 @@ runs. Returns at once."
              (lambda ()
                ;; counted until its trees are handed over and the editor woken
                (tuatara.runtime:counting-pending-work
-                 (let* ((*helper* helper)
-                        (*parsing-buffer* buffer)
-                        (trees (handler-case (parse-texts rope parses #'identity :helper helper)
-                                 (error () (mapcar (lambda (parse) (declare (ignore parse)) (list nil :failed))
-                                                   parses))))
-                        (current (sb-thread:with-mutex ((syntax-lock syntax))
-                                   (setf (injected-parse-trees parse) trees
-                                         (injected-parse-finished parse) t)
-                                   (sb-thread:condition-broadcast (syntax-done syntax))
-                                   (eq (syntax-injected-parse syntax) parse))))
-                   (if current
-                       (when (injected-parse-host parse)
-                         (tuatara.runtime:ignoring-errors-reported ("waking the editor after parsing text in ~a"
-                                                                    (tuatara.buffer:buffer-name buffer))
-                           (tuatara.runtime:host-wake (injected-parse-host parse))))
-                       ;; given up on meanwhile: nobody takes the trees in
-                       (loop for (tree) in trees when tree do (free-tree tree))))))
+                 (let ((*helper* helper)
+                       (*parsing-buffer* buffer)
+                       (trees :none))
+                   ;; handed over however the parse ends, a lack of memory too: each text then failed
+                   (unwind-protect
+                        (setf trees (handler-case (parse-texts rope parses #'identity :helper helper)
+                                      (error () :none)))
+                     (when (eq trees :none)
+                       (setf trees (mapcar (lambda (parse) (declare (ignore parse)) (list nil :failed)) parses)))
+                     (let ((current (sb-thread:with-mutex ((syntax-lock syntax))
+                                      (setf (injected-parse-trees parse) trees
+                                            (injected-parse-finished parse) t)
+                                      (sb-thread:condition-broadcast (syntax-done syntax))
+                                      (eq (syntax-injected-parse syntax) parse))))
+                       (if current
+                           (when (injected-parse-host parse)
+                             (tuatara.runtime:ignoring-errors-reported ("waking the editor after parsing text in ~a"
+                                                                        (tuatara.buffer:buffer-name buffer))
+                               (tuatara.runtime:host-wake (injected-parse-host parse))))
+                           ;; given up on meanwhile: nobody takes the trees in
+                           (loop for (tree) in trees when tree do (free-tree tree))))))))
              :name "tuatara parse of text in another language")))))
 
 (defun take-in-injected-parse (syntax &key (wait 0) (round t))
@@ -557,15 +566,12 @@ out again (SYNTAX-INJECTED-ROUND). True when trees were taken in. On the
 editor's thread."
   (let ((parse (syntax-injected-parse syntax)))
     (when parse
-      (let ((deadline (tuatara.runtime:deadline-in wait)))
-        (sb-thread:with-mutex ((syntax-lock syntax))
-          (loop until (injected-parse-finished parse)
-                do (let ((left (tuatara.runtime:seconds-left deadline)))
-                     (unless (plusp left) (return))
-                     (sb-thread:condition-wait (syntax-done syntax) (syntax-lock syntax) :timeout left)))
-          (if (injected-parse-finished parse)
-              (setf (syntax-injected-parse syntax) nil)
-              (setf parse nil))))
+      ;; the lock held throughout, a wait that times out too (TUATARA.RUNTIME:WAIT-ON-UNTIL)
+      (sb-thread:with-mutex ((syntax-lock syntax))
+        (if (tuatara.runtime:wait-on-until (syntax-done syntax) (syntax-lock syntax)
+                                           (lambda () (injected-parse-finished parse)) wait)
+            (setf (syntax-injected-parse syntax) nil)
+            (setf parse nil)))
       (when parse
         (let ((current (= (injected-parse-generation parse) (syntax-generation syntax)))
               (*parsing-buffer* (syntax-buffer syntax)))
@@ -753,7 +759,8 @@ sealed). BINDINGS is four numbers for each definition seen in the scopes open
 \(its name's hash, the definition, how many scopes were open, the binding of
 the same hash before it, or -1). LATEST is the latest binding of each hash.
 LEFT is the names left alone. RESOLVED is the names that name a local
-definition."
+definition. FACES is the face of each kind of definition by its capture's
+number, 0 until asked for."
   (scopes (fixnums) :read-only t :documentation "Three numbers for each scope: start, end, sealed.")
   (definitions (fixnums) :read-only t :documentation "Three numbers for each definition: start, end, capture.")
   (references (fixnums) :read-only t :documentation "Two numbers for each name used: start, end.")
@@ -763,7 +770,8 @@ definition."
   (bindings (fixnums) :read-only t :documentation "Four numbers a definition seen: hash, definition, depth, before.")
   (latest (make-hash-table) :read-only t :documentation "The latest binding of each hash of a name.")
   (left (make-hash-table) :read-only t :documentation "The names the rules leave alone.")
-  (resolved (make-hash-table) :read-only t :documentation "The names that name a local definition."))
+  (resolved (make-hash-table) :read-only t :documentation "The names that name a local definition.")
+  (faces #() :type simple-vector :documentation "The face of each kind of definition by capture, 0 until asked for."))
 
 (setf (documentation 'make-local-room 'function) "An empty LOCAL-ROOM.")
 
@@ -808,11 +816,8 @@ holds them. Names are told apart by their octets: no text is made of them."
          (scopes (local-room-scopes room)) (definitions (local-room-definitions room))
          (references (local-room-references room)) (events (local-room-events room))
          (opens (local-room-opens room)) (stack (local-room-stack room)) (bindings (local-room-bindings room))
-         (latest (clrhash (local-room-latest room))) (left (clrhash (local-room-left room)))
-         (resolved (if *local-room* (clrhash (local-room-resolved room)) (make-hash-table)))
-         ;; the face of each kind of definition, by its capture's number, asked for once
-         (faces (make-array (length roles) :initial-element 0))
-         (ranges '()))
+         (left (clrhash (local-room-left room)))
+         (resolved (clrhash (local-room-resolved room))))
     (dolist (v (list scopes definitions references events opens stack bindings))
       (setf (fill-pointer v) 0))
     (map-query-matches
@@ -826,7 +831,7 @@ holds them. Names are told apart by their octets: no text is made of them."
               (vector-push-extend (if (equal (getf (aref properties pattern) :local.scope-inherits) "false") 1 0)
                                   scopes))
              (:reference (vector-push-extend s references) (vector-push-extend e references))
-             (:left (setf (gethash (logior (ash s 31) e) left) t))
+             (:left (setf (gethash (range-key s e) left) t))
              ((nil))
              (t (vector-push-extend s definitions) (vector-push-extend e definitions)
               (vector-push-extend (aref captures (* 4 i)) definitions))))))
@@ -837,7 +842,7 @@ holds them. Names are told apart by their octets: no text is made of them."
           do (vector-push-extend (logior (ash (aref definitions i) 33) (ash 1 32) (floor i 3)) events))
     (loop for i from 0 below (length references) by 2
           for s = (aref references i) for e = (aref references (1+ i))
-          when (and (< s end) (> e start) (not (gethash (logior (ash s 31) e) left)))
+          when (and (< s end) (> e start) (not (gethash (range-key s e) left)))
             do (vector-push-extend (logior (ash s 33) (floor i 2)) events))
     (sort events #'<)
     ;; the scopes by where they open, the outer of two opening together first
@@ -845,68 +850,85 @@ holds them. Names are told apart by their octets: no text is made of them."
     (sort opens (lambda (a b)
                   (let ((sa (aref scopes (* 3 a))) (sb (aref scopes (* 3 b))))
                     (or (< sa sb) (and (= sa sb) (> (aref scopes (+ 1 (* 3 a))) (aref scopes (+ 1 (* 3 b)))))))))
-    ;; one sweep in the order of the text: the scopes open at each point; a
-    ;; name takes the latest definition of it in the scopes open, else one
-    ;; made outside every scope; scopes nest, as the nodes they are, and the
-    ;; definitions made in a scope are let go as it closes
-    (let ((next 0))
-      (labels ((close-scope ()
-                 (decf (fill-pointer stack) 2)
-                 (let ((depth (floor (length stack) 2)))
-                   (loop while (and (plusp (length bindings))
-                                    (> (aref bindings (- (length bindings) 2)) depth))
-                         do (let* ((at (- (length bindings) 4))
-                                   (hash (aref bindings at)) (before (aref bindings (+ at 3))))
-                              (if (minusp before) (remhash hash latest) (setf (gethash hash latest) before))
-                              (decf (fill-pointer bindings) 4)))))
-               (close-ended (at)
-                 (loop while (and (plusp (length stack)) (<= (aref stack (- (length stack) 2)) at))
-                       do (close-scope))))
-        (loop for event across events
-              for at = (ash event -33)
-              for index = (logand event #xffffffff)
-              do ;; open the scopes begun by here, closing those ended before each
-                 (loop while (and (< next (length opens)) (<= (aref scopes (* 3 (aref opens next))) at))
-                       do (let ((scope (* 3 (aref opens next))))
-                            (close-ended (aref scopes scope))
-                            (vector-push-extend (aref scopes (+ scope 1)) stack)
-                            (vector-push-extend (aref scopes (+ scope 2)) stack)
-                            (incf next)))
-                 (close-ended at)
-                 (if (logbitp 32 event)
-                     ;; a definition: bound in the innermost scope open, or outside them all
-                     (let* ((s (aref definitions (* 3 index))) (e (aref definitions (+ 1 (* 3 index))))
-                            (hash (name-hash rope s e)))
-                       (vector-push-extend hash bindings)
-                       (vector-push-extend index bindings)
-                       (vector-push-extend (floor (length stack) 2) bindings)
-                       (vector-push-extend (gethash hash latest -1) bindings)
-                       (setf (gethash hash latest) (- (length bindings) 4)))
-                     ;; a name used: the latest definition of the same octets, unless a
-                     ;; sealed scope open is inside the scope it was made in
-                     (let* ((s (aref references (* 2 index))) (e (aref references (+ 1 (* 2 index))))
-                            (binding (loop for b = (gethash (name-hash rope s e) latest -1)
-                                             then (aref bindings (+ b 3))
-                                           while (>= b 0)
-                                           when (let ((d (* 3 (aref bindings (+ b 1)))))
-                                                  (tuatara.text:rope-ranges-equal-p rope s e (aref definitions d)
-                                                                                    (aref definitions (+ d 1))))
-                                             return b))
-                            (sealed (loop for k from (- (length stack) 1) downto 1 by 2
-                                          when (= 1 (aref stack k)) return (1+ (floor k 2))
-                                          finally (return 0)))
-                            (capture (and binding (>= (aref bindings (+ binding 2)) sealed)
-                                          (aref definitions (+ 2 (* 3 (aref bindings (+ binding 1)))))))
-                            (kind (and capture (svref roles capture)))
-                            (face (and kind (let ((known (svref faces capture)))
-                                              (if (eql known 0)
-                                                  (setf (svref faces capture) (funcall face-of kind))
-                                                  known)))))
-                       (when kind
-                         (setf (gethash (logior (ash s 31) e) resolved) t))
-                       (when (and face (not (eq face :none)))
-                         (setf ranges (range-cell s e face ranges)))))))
-      (values (nreverse ranges) resolved))))
+    (values (sweep-local-names room rope roles face-of) resolved)))
+
+(defun sweep-local-names (room rope roles face-of)
+  "The colours of the names used in ROPE that name a local definition, ROOM
+holding the scopes, definitions and names used in the order of the text as
+LOCAL-HIGHLIGHTS gathers them, ROLES the role of each capture and FACE-OF
+what LOCAL-HIGHLIGHTS takes. Each name so used is noted in ROOM's RESOLVED.
+Returns the (START END FACE) ranges, in order. One sweep in the order of the
+text: the scopes open at each point; a name takes the latest definition of it
+in the scopes open, else one made outside every scope; scopes nest, as the
+nodes they are, and the definitions made in a scope are let go as it closes."
+  (let* ((scopes (local-room-scopes room)) (definitions (local-room-definitions room))
+         (references (local-room-references room)) (events (local-room-events room))
+         (opens (local-room-opens room)) (stack (local-room-stack room)) (bindings (local-room-bindings room))
+         (latest (clrhash (local-room-latest room))) (resolved (local-room-resolved room))
+         ;; the face of each kind of definition, by its capture's number, asked for once
+         (faces (let ((faces (local-room-faces room)))
+                  (if (= (length faces) (length roles))
+                      (fill faces 0)
+                      (setf (local-room-faces room) (make-array (length roles) :initial-element 0)))))
+         (ranges '())
+         (next 0))
+    (labels ((close-scope ()
+               (decf (fill-pointer stack) 2)
+               (let ((depth (floor (length stack) 2)))
+                 (loop while (and (plusp (length bindings))
+                                  (> (aref bindings (- (length bindings) 2)) depth))
+                       do (let* ((at (- (length bindings) 4))
+                                 (hash (aref bindings at)) (before (aref bindings (+ at 3))))
+                            (if (minusp before) (remhash hash latest) (setf (gethash hash latest) before))
+                            (decf (fill-pointer bindings) 4)))))
+             (close-ended (at)
+               (loop while (and (plusp (length stack)) (<= (aref stack (- (length stack) 2)) at))
+                     do (close-scope))))
+      (loop for event across events
+            for at = (ash event -33)
+            for index = (logand event #xffffffff)
+            do ;; open the scopes begun by here, closing those ended before each
+               (loop while (and (< next (length opens)) (<= (aref scopes (* 3 (aref opens next))) at))
+                     do (let ((scope (* 3 (aref opens next))))
+                          (close-ended (aref scopes scope))
+                          (vector-push-extend (aref scopes (+ scope 1)) stack)
+                          (vector-push-extend (aref scopes (+ scope 2)) stack)
+                          (incf next)))
+               (close-ended at)
+               (if (logbitp 32 event)
+                   ;; a definition: bound in the innermost scope open, or outside them all
+                   (let* ((s (aref definitions (* 3 index))) (e (aref definitions (+ 1 (* 3 index))))
+                          (hash (name-hash rope s e)))
+                     (vector-push-extend hash bindings)
+                     (vector-push-extend index bindings)
+                     (vector-push-extend (floor (length stack) 2) bindings)
+                     (vector-push-extend (gethash hash latest -1) bindings)
+                     (setf (gethash hash latest) (- (length bindings) 4)))
+                   ;; a name used: the latest definition of the same octets, unless a
+                   ;; sealed scope open is inside the scope it was made in
+                   (let* ((s (aref references (* 2 index))) (e (aref references (+ 1 (* 2 index))))
+                          (binding (loop for b = (gethash (name-hash rope s e) latest -1)
+                                           then (aref bindings (+ b 3))
+                                         while (>= b 0)
+                                         when (let ((d (* 3 (aref bindings (+ b 1)))))
+                                                (tuatara.text:rope-ranges-equal-p rope s e (aref definitions d)
+                                                                                  (aref definitions (+ d 1))))
+                                           return b))
+                          (sealed (loop for k from (- (length stack) 1) downto 1 by 2
+                                        when (= 1 (aref stack k)) return (1+ (floor k 2))
+                                        finally (return 0)))
+                          (capture (and binding (>= (aref bindings (+ binding 2)) sealed)
+                                        (aref definitions (+ 2 (* 3 (aref bindings (+ binding 1)))))))
+                          (kind (and capture (svref roles capture)))
+                          (face (and kind (let ((known (svref faces capture)))
+                                            (if (eql known 0)
+                                                (setf (svref faces capture) (funcall face-of kind))
+                                                known)))))
+                     (when kind
+                       (setf (gethash (range-key s e) resolved) t))
+                     (when (and face (not (eq face :none)))
+                       (setf ranges (range-cell s e face ranges)))))))
+    (nreverse ranges)))
 
 ;;; Colours for display
 
@@ -932,25 +954,27 @@ the parts of it every window shows in a frame.")
 COLOURS), or NIL when there is none."
   (assoc key (syntax-cache syntax) :test #'equal))
 
-(defmacro keep-lately (key make place &key (most '*colours-kept*))
+(defmacro keep-lately (key make place &key (most '*colours-kept*) (store nil store-p))
   "The value kept under KEY, compared with EQUAL, in PLACE, a list of (KEY .
 VALUE); else the value the form MAKE gives, kept there first with the MOST - 1
-(*COLOURS-KEPT* when not given) kept latest before it. MAKE may change PLACE;
-what is kept is put in front of what PLACE holds when it is done."
+(*COLOURS-KEPT* when not given) kept latest before it, under STORE when given
+\(a copy of a KEY made on the stack), else KEY. MAKE may change PLACE; what is
+kept is put in front of what PLACE holds when it is done."
   (let ((k (gensym "KEY")) (hit (gensym "HIT")) (value (gensym "VALUE")))
     `(let* ((,k ,key)
             (,hit (assoc ,k ,place :test #'equal)))
        (if ,hit
            (cdr ,hit)
            (let ((,value ,make))
-             (setf ,place (cons (cons ,k ,value)
+             (setf ,place (cons (cons ,(if store-p store k) ,value)
                                 (loop for entry in ,place repeat (1- ,most) collect entry)))
              ,value)))))
 
 (defun kept-colours (syntax key make)
-  "The colours kept for SYNTAX under KEY, a list compared with EQUAL; else
-those MAKE, a function of no arguments, works out, then kept with the
-*COLOURS-KEPT* - 1 used most lately. Colours kept for an older tree of the
+  "The colours kept for SYNTAX under KEY, a list compared with EQUAL, which
+may be made on the stack (a copy of it is what is kept); else those MAKE, a
+function of no arguments, works out, then kept with the *COLOURS-KEPT* - 1
+used most lately. Colours kept for an older tree of the
 text (a KEY beginning with its generation) are never asked for again: the
 latest of them give their room to the new ones (*SPARE-RANGES*), and the
 lists given out before are then no longer to be read."
@@ -967,7 +991,8 @@ lists given out before are then no longer to be read."
                        (*local-room* (or (syntax-local-room syntax)
                                          (setf (syntax-local-room syntax) (make-local-room)))))
                    (funcall make)))
-               (syntax-cache syntax)))
+               (syntax-cache syntax)
+               :store (copy-list key)))
 
 (defun moved-position (position batches &optional (bias :after))
   "POSITION, a byte offset in the text before BATCHES (edits, oldest first),
@@ -1006,7 +1031,7 @@ are moved where they are, as they are never asked for again."
         (let ((batches (edits-since syntax (first (car entry)))))
           (when (and batches (= (moved-position (second (car entry)) batches) start)
                      (= (moved-position (third (car entry)) batches) end))
-            (move-kept-ranges entry batches start end key)))))))
+            (move-kept-ranges entry batches start end (copy-list key))))))))
 
 (defun slice-highlights (syntax query faces start end injections)
   "The colours of SYNTAX's buffer text from octet START below END under QUERY,
@@ -1020,9 +1045,11 @@ While typing goes on in a text whose slices are slow to parse
 \(SLICE-PAUSED-P), the colours of the lines before the latest edits are moved
 with them instead (MOVED-SLICE-COLOURS), and the lines parsed once it pauses."
   (let* ((version (tuatara.buffer:buffer-version (syntax-buffer syntax)))
+         ;; on the stack: a copy is made only to be kept
          (key (list :slice version start end query faces (and injections (first injections))
                     (and injections (car *rules-generation*))))
          (hit (kept-entry syntax key)))
+    (declare (dynamic-extent key))
     (if hit
         (cdr hit)
         (multiple-value-bind (moved found) (and (slice-paused-p syntax) (moved-slice-colours syntax key))
@@ -1061,7 +1088,7 @@ whole text was replaced since."
             ((and (consp batches)
                   (<= (moved-position (third (car entry)) batches :before) start)
                   (>= (moved-position (fourth (car entry)) batches) end))
-             (values (move-kept-ranges entry batches start end moved-key) t))))))
+             (values (move-kept-ranges entry batches start end (copy-list moved-key)) t))))))
 
 (defun slice-colours (syntax helper rope query faces start end injections)
   "The colours SLICE-HIGHLIGHTS works out for SYNTAX's text ROPE from octet
@@ -1134,6 +1161,8 @@ ready, as SYNTAX-HIGHLIGHTS gives those of a part."
   (let ((key (list (syntax-generation syntax) start end query faces
                    (and injections (first injections)) (and locals (first locals))
                    (and injections (car *rules-generation*)) (and injections (syntax-injected-round syntax)))))
+    ;; on the stack: a copy is made only to be kept
+    (declare (dynamic-extent key))
     ;; the text edited and not parsed yet: those of before moved with it,
     ;; worked out once the parse is done
     (let ((job (syntax-job syntax)))

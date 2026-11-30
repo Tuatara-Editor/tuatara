@@ -10,16 +10,41 @@ bound for BUFFER's major mode in that state; on the core's own host, none.")
     (declare (ignore buffer state-keymap))
     nil))
 
+(defun buffer-owned-keymap (buffer owner)
+  "The keymap OWNER, a symbol naming what gave it (a snippet, the conflicts, a
+viewer), gave BUFFER above its modes' keys, or NIL. Several owners may give
+BUFFER keys at once; the newest given is consulted first (ACTIVE-KEYMAPS).
+Setting it to a keymap gives OWNER's keys, taking the place of those OWNER
+gave before or else coming first; setting it to NIL takes away OWNER's keys
+alone, the others' left in force. O(owners)."
+  (cdr (assoc owner (tuatara.buffer:buffer-local buffer :override-keymaps))))
+
+(defun (setf buffer-owned-keymap) (keymap buffer owner)
+  "Give BUFFER KEYMAP above its modes' keys as OWNER's, or with NIL take away
+OWNER's keys (BUFFER-OWNED-KEYMAP). Nothing changes, and nothing is made, when
+OWNER's keys are KEYMAP already. Returns KEYMAP."
+  (let* ((owned (tuatara.buffer:buffer-local buffer :override-keymaps))
+         (entry (assoc owner owned)))
+    (unless (eq keymap (cdr entry))
+      (setf (tuatara.buffer:buffer-local buffer :override-keymaps)
+            (cond ((null keymap) (remove entry owned))
+                  (entry (substitute (cons owner keymap) entry owned))
+                  (t (acons owner keymap owned)))))
+    keymap))
+
 (defun buffer-override-keymap (buffer)
-  "The keymap BUFFER has for itself above its modes' keys while something
-there wants keys of its own (a snippet being filled in, a file waiting for its
-passphrase, a viewer's page keys), or NIL."
-  (tuatara.buffer:buffer-local buffer :override-keymap))
+  "The keymap consulted first of those BUFFER has for itself above its modes'
+keys while something there wants keys of its own (a snippet being filled in, a
+file waiting for its passphrase, a viewer's page keys), or NIL. Each gives
+and takes away its own with BUFFER-OWNED-KEYMAP, which is what to use."
+  (cdar (tuatara.buffer:buffer-local buffer :override-keymaps)))
 
 (defun (setf buffer-override-keymap) (keymap buffer)
-  "Give BUFFER KEYMAP above its modes' keys (BUFFER-OVERRIDE-KEYMAP); NIL for
-none."
-  (setf (tuatara.buffer:buffer-local buffer :override-keymap) keymap))
+  "Give BUFFER KEYMAP above its modes' keys, or with NIL take it away, as the
+keys BUFFER-OVERRIDE-KEYMAP itself owns, the keys other owners gave left in
+force: the same as setting (BUFFER-OWNED-KEYMAP BUFFER 'BUFFER-OVERRIDE-KEYMAP).
+Better, give keys under an owner of your own with BUFFER-OWNED-KEYMAP."
+  (setf (buffer-owned-keymap buffer 'buffer-override-keymap) keymap))
 
 (defun mouse-key-window (editor key)
   "The window of EDITOR whose text KEY, a mouse key, happened over, or NIL for
@@ -32,12 +57,13 @@ a key of the keyboard or one elsewhere (WINDOW-AT-CELL)."
 First, the keys of the list of completions beside the cursor while one is
 shown (COMPLETE-IN-TEXT). Then the question's own and the minibuffer's while it
 reads (READ-STRING). Otherwise come a transient map in force
-\(SET-TRANSIENT-MAP) and the current buffer's own keys for a passing use of it
-\(BUFFER-OVERRIDE-KEYMAP, as a quick edit's from a rimu list). After them come
-the keys bound for its major mode in the modal state (HOST-STATE-KEYMAPS) and
-the modal state map. Then come the current buffer's local keymap (its major
-mode's, in the :KEYMAP local, whose parents are the parent modes' keymaps), the
-fallback map, and the global map.
+\(SET-TRANSIENT-MAP) and the keys the current buffer was given for itself,
+the newest given first (BUFFER-OWNED-KEYMAP: a snippet's, the conflicts', a
+quick edit's from a rimu list). After them come the keys bound for its major
+mode in the modal state (HOST-STATE-KEYMAPS) and the modal state map. Then
+come the current buffer's local keymap (its major mode's, in the :KEYMAP local,
+whose parents are the parent modes' keymaps), the fallback map, and the global
+map.
 For KEY, when given and a mouse key over a window's text, the buffer is that
 window's rather than the current one, so that a click acts as that buffer's
 keys say at once."
@@ -52,7 +78,7 @@ keys say at once."
                  (state (editor-state-keymap editor)))
             (add (editor-transient-map editor))
             (when buffer
-              (add (buffer-override-keymap buffer))
+              (loop for (nil . map) in (tuatara.buffer:buffer-local buffer :override-keymaps) do (add map))
               (when state
                 (dolist (map (host-state-keymaps tuatara.runtime:*host* buffer state)) (add map))))
             (add state)
@@ -536,12 +562,13 @@ taken down first."
         (editor-transient-fresh editor) t))
 
 (defun clear-transient-map (editor)
-  "Take EDITOR's transient map down, calling its exit function."
+  "Take EDITOR's transient map down, calling its exit function, guarded
+\(CALL-GUARDED): the map is down whatever the function meets."
   (let ((exit (editor-transient-exit editor)))
     (setf (editor-transient-map editor) nil
           (editor-transient-keep editor) nil
           (editor-transient-exit editor) nil)
-    (when exit (funcall exit))))
+    (when exit (call-guarded 'transient-map-exit exit))))
 
 (define-setting *backtrace-on-error* nil
   "Whether a command or an evaluation that meets an error shows the calls under
@@ -596,9 +623,9 @@ list's own keys, anywhere else; the core's own host, none.")
 (defun call-with-guard (thunk what stop &key (quit "Quit") said naming trace-wanted shown)
   "Call THUNK, a function of no arguments, for WHAT, a name for messages, so
 that the editor carries on whatever it meets. C-g in it says QUIT (NIL to say
-nothing). An error is said, Error in WHAT: and its words, or as SAID, a
-function of the words, has it. It is reported in debug mode's log with the
-calls under way within THUNK. These are made in the function named STOP, under
+nothing; :PASS lets it through to the caller). An error is said, Error in
+WHAT: and its words, or as SAID, a function of the words, has it. It is
+reported in debug mode's log with the calls under way within THUNK. These are made in the function named STOP, under
 the name NAMING, a function of no arguments, gives then, when given. Running
 out of memory or stack says Stopped and what ran out. The calls are captured
 in debug mode, or when TRACE-WANTED, a function of no arguments, says so, and
@@ -620,7 +647,10 @@ as a secret at hand: the debug log gets no strings of it."
                                              (not (typep e 'quit)))
                                     (setf trace (capture-backtrace :stop stop))))))
             (funcall thunk))
-        (quit (c) (when quit (message "~a" (or (quit-words c) quit))) nil)
+        (quit (c)
+          (when (eq quit :pass) (error c))
+          (when quit (message "~a" (or (quit-words c) quit)))
+          nil)
         (error (e)
           (let* ((tuatara.runtime:*secret-at-hand* (or tuatara.runtime:*secret-at-hand* secret-then))
                  (words (tuatara.runtime:failure-words e :said t)))
@@ -716,8 +746,9 @@ a refusal) stops recorded keys that are playing."
   (unless (member command *not-repeatable*)
     (setf (editor-last-command editor) (or (editor-this-command editor) command)))
   (cond ((editor-transient-fresh editor) (setf (editor-transient-fresh editor) nil))
+        ;; a KEEP function that fails takes the map down
         ((and (editor-transient-map editor)
-              (not (funcall (editor-transient-keep editor) command)))
+              (not (call-guarded 'transient-map-keep (editor-transient-keep editor) command)))
          (clear-transient-map editor)))
   (let ((entry (gethash command *repeat-maps*)))
     (when (and entry (repeat-keys-on-p (car entry)))
@@ -728,6 +759,14 @@ a refusal) stops recorded keys that are playing."
   (dolist (f (editor-post-command-functions editor)) (call-guarded f f editor))
   ;; a command may have set what the frontends read (M-: (setf *gui-padding* 12))
   (call-guarded 'follow-settings #'follow-settings editor))
+
+(define-command universal-argument ()
+  "Begin a numeric prefix argument: \\[universal-argument] alone means 4,
+\\[universal-argument] \\[universal-argument] 16, digits after it give their number,
+a leading minus negates."
+  (setf (editor-collecting-prefix *editor*) t)
+  (set-prefix *editor* :fresh)
+  (echo "\\[universal-argument]-"))
 
 (defun collect-prefix-key (editor key)
   "While \\[universal-argument] is collecting a numeric argument, absorb KEY if

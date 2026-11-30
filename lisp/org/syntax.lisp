@@ -110,6 +110,13 @@ FOUND): the last search for the closing NEEDLE (\\), @@, ]], )}}}) went from
 FROM and found it first at FOUND, or, FOUND NIL, not before the stretch's end
 \(ORG-SEARCH-CLOSE).")
 
+(defvar *org-balances-seen* :outside
+  "While the objects of a stretch of text are parsed, for each kind of opening
+bracket, the line looked at last: (OPEN LINE . TABLE), for the line starting
+at LINE a hash table from the place of each OPEN on it to the place just past
+the bracket that closes it, balanced, before the line or the stretch ends
+\(ORG-BALANCED-END); :OUTSIDE when no stretch is parsed.")
+
 (define-setting *org-standard-todo-keywords* '(("TODO" "WAIT") . ("DONE" "CANCELLED"))
   "The TODO keywords of an Org file with no #+TODO: line of its own.
 They are (NOT-DONE . DONE): TODO and WAIT for tasks open, DONE and CANCELLED
@@ -404,7 +411,7 @@ long alone. The timestamps and the times are groups.")
 (defparameter *org-paragraph-separate*
   (concatenate 'string
                "(?i)(?:\\*+ |\\[fn:[-_\\w]+\\]|%%\\(|[ \\t]*(?:$|\\||\\+(?:-+\\+)+[ \\t]*$"
-                "|#(?: |$|\\+(?:BEGIN_|\\S+?(?:\\[.*\\])?:[ \\t]*))"
+                "|#(?: |$|\\+(?:BEGIN_|\\S[^\\s:]*:|\\S[^\\s\\[]*\\[.*\\]:))"
                 "|:(?: |$|[-_\\w]+:[ \\t]*$)"
                 "|-{5,}[ \\t]*$"
                 "|\\\\begin\\{([A-Za-z0-9*]+)\\}"
@@ -472,9 +479,22 @@ them with them; the tags are a group.")
 (defparameter *org-drawer-end-re* "(?i)[ \\t]*:END:[ \\t]*$"
   "A drawer's last line.")
 
-(defparameter *org-property-drawer-re*
-  "(?i)[ \\t]*:PROPERTIES:[ \\t]*\\n(?:[ \\t]*:\\S+:(?: .*)?[ \\t]*\\n)*?[ \\t]*:END:[ \\t]*$"
-  "A property drawer, whole.")
+(defparameter *org-property-drawer-start-re* "(?i)[ \\t]*:PROPERTIES:[ \\t]*$"
+  "A property drawer's first line.")
+
+(defparameter *org-property-line-re* "[ \\t]*:\\S+:(?: .*)?[ \\t]*$"
+  "A line of a property drawer, :NAME: and perhaps a value.")
+
+(defun org-property-drawer-p (position limit)
+  "True when a property drawer starts at POSITION and closes before LIMIT: a
+line :PROPERTIES:, lines of properties and a line :END:. Each line is looked
+at once, so the time grows with the drawer's lines whether it closes or not."
+  (and (org-looking-at *org-property-drawer-start-re* position)
+       (loop for p = (org-next-line position) then (org-next-line p)
+             while (< p limit)
+             do (let ((end (min (org-line-end p) limit)))
+                  (cond ((org-looking-at *org-drawer-end-re* p end) (return t))
+                        ((not (org-looking-at *org-property-line-re* p end)) (return nil)))))))
 
 (defparameter *org-planning-re* "[ \\t]*(?:CLOSED:|DEADLINE:|SCHEDULED:)"
   "A planning line's start.")
@@ -517,8 +537,9 @@ is no clock line."
 (defparameter *org-footnote-definition-re* "\\[fn:([-_\\w]+)\\]"
   "A footnote definition's start, at a line's start.")
 
-(defparameter *org-dynamic-block-re* "(?i)[ \\t]*#\\+BEGIN:[ \\t]*(\\S+)(?:[ \\t]+(.*?))?[ \\t]*$"
-  "A dynamic block's first line: its name and arguments.")
+(defparameter *org-dynamic-block-re* "(?i)[ \\t]*#\\+BEGIN:[ \\t]*(\\S+)(?:[ \\t]+(.*))?$"
+  "A dynamic block's first line: its name and arguments, the arguments with
+the spaces and tabs after them.")
 
 (defparameter *org-dynamic-block-end-re* "(?i)[ \\t]*#\\+END:?[ \\t]*$"
   "A dynamic block's last line.")
@@ -550,18 +571,18 @@ already uses one by that name, else NIL."
 begins to what its list's structure says of it (ORG-LIST-STRUCTURE), the
 list read last for an item in more than one; NIL before the first list.")
 
-(defun map-org-keyword-lines (function text names)
+(defun map-org-keyword-lines (function text names &key places)
   "Call FUNCTION with the value of each #+NAME: line of TEXT, its NAME one of
 NAMES in any case, in order: what follows the colon, blanks about it left out,
-\"\" for nothing. The lines of its blocks (#+begin_ to #+end_) are passed over.
+\"\" for nothing; with PLACES, with where the line begins and ends in TEXT
+too. The lines of its blocks (#+begin_ to #+end_) are passed over.
 Complexity: O(the length of TEXT)."
-  (flet ((blank-p (c) (or (char= c #\Space) (char= c #\Tab)))
-         (begins-p (prefix at end) (and (<= (+ at (length prefix)) end)
+  (flet ((begins-p (prefix at end) (and (<= (+ at (length prefix)) end)
                                         (string-equal prefix text :start2 at :end2 (+ at (length prefix))))))
     (let ((length (length text)) (in-block nil))
       (loop for start = 0 then (1+ end)
             for end = (or (position #\Newline text :start start) length)
-            do (let ((at (or (position-if-not #'blank-p text :start start :end end) end)))
+            do (let ((at (indentation-end text start end)))
                  (cond (in-block (when (begins-p "#+end_" at end) (setf in-block nil)))
                        ((begins-p "#+begin_" at end) (setf in-block t))
                        ((begins-p "#+" at end)
@@ -569,11 +590,14 @@ Complexity: O(the length of TEXT)."
                           (when (and colon (find-if (lambda (name)
                                                       (string-equal name text :start2 (+ at 2) :end2 colon))
                                                     names))
-                            (let* ((from (or (position-if-not #'blank-p text :start (1+ colon) :end end) end))
+                            (let* ((from (indentation-end text (1+ colon) end))
                                    (to (if (< from end)
-                                           (1+ (position-if-not #'blank-p text :start from :end end :from-end t))
+                                           (1+ (position-if-not #'space-or-tab-char-p text
+                                                                :start from :end end :from-end t))
                                            from)))
-                              (funcall function (subseq text from to))))))))
+                              (if places
+                                  (funcall function (subseq text from to) start end)
+                                  (funcall function (subseq text from to)))))))))
             until (>= end length)))))
 
 (defun org-todo-keywords-of (text)
@@ -640,6 +664,14 @@ parent. NIL when there is none."
 (defun org-before-blank-p (node position)
   "True when the character POSITION is before the blank lines or spaces after NODE."
   (< position (- (org-node-end node) (org-node-post-blank node))))
+
+(defun org-node-of-type-at (tree position type &key titles)
+  "The outermost node of TYPE in TREE holding the character POSITION before
+the blank lines or spaces after it (a statistics cookie, a source block from
+its #+begin_src line to its #+end_src line), or NIL; with TITLES, headlines'
+titles looked in too."
+  (org-node-at tree position (lambda (node) (and (eq (org-node-type node) type) (org-before-blank-p node position)))
+               :titles titles))
 
 (defun org-parse (text &key todo-keywords)
   "TEXT, an Org document, parsed: its tree, an ORG-NODE of type ORG-DATA.
@@ -752,7 +784,7 @@ element, the objects of one that holds text; none deeper than *ORG-DEPTH-LIMIT*.
           (if (eq mode :planning)
               (eql #\* (org-char (org-line-start (1- position))))
               (not (org-blank-line-p (org-line-start (1- position)))))
-          (org-looking-at *org-property-drawer-re* position limit))
+          (org-property-drawer-p position limit))
      (org-property-drawer-parser position limit))
     ((/= position (org-line-start position)) (org-paragraph-parser position limit position))
     ((org-looking-at *org-clock-re* position) (org-clock-parser position limit))
@@ -932,12 +964,33 @@ blank lines its own."
                                                :contents-end (and (< contents-begin end-line) end-line))))
     (org-finish node (org-next-line end-line) limit)))
 
+(defun org-line-key (start end opening ends)
+  "Of the line of the text being parsed from START to END: when it is blanks,
+OPENING (#+ or :), a key of no blanks (as \\S matches) and a colon that ENDS,
+a function of the place after it, takes for the key's end, two values, the
+key and the rest of the line after its colon, spaces and tabs around it left
+out; else NIL. Each character is looked at a bounded number of times, so
+that a line of many colons, or one ending in a form feed, costs its length."
+  (let ((at (position-if-not (lambda (c) (member c *org-blanks*)) *org-text* :start start :end end)))
+    (when (and at (<= (+ at (length opening)) end)
+               (string= opening *org-text* :start2 at :end2 (+ at (length opening))))
+      (let ((key-start (+ at (length opening))))
+        (loop for q from (1+ key-start) below end
+              for c = (org-char (1- q))
+              while (not (blank-char-p c))
+              when (and (eql (org-char q) #\:) (funcall ends (1+ q)))
+                return (values (subseq *org-text* key-start q)
+                               (string-trim *org-blanks* (subseq *org-text* (1+ q) end))))))))
+
 (defun org-node-property-parser (position limit)
   "The property line at POSITION: its key and value."
   (declare (ignore limit))
-  (let ((node (make-org-node 'node-property :begin position :post-affiliated position)))
-    (org-scan (key value) "[ \\t]*:(\\S+?):(?:$|[ \\t]+(.*?))[ \\t]*$" position
-      (setf (org-node-properties node) (list :key key :value (or value ""))))
+  (let ((node (make-org-node 'node-property :begin position :post-affiliated position))
+        (end (org-line-end position)))
+    (multiple-value-bind (key value)
+        (org-line-key position end ":" (lambda (after) (or (= after end) (member (org-char after) *org-blanks*))))
+      (when key
+        (setf (org-node-properties node) (list :key key :value value))))
     (setf (org-node-end node) (org-next-line position))
     node))
 
@@ -983,8 +1036,9 @@ joined by newlines, and where the line after the run starts."
 (defun org-keyword-parser (position start limit affiliated)
   "The keyword line at START: #+KEY: value."
   (let ((node (make-org-node 'keyword)))
-    (org-scan (key value) "[ \\t]*#\\+(\\S+?):[ \\t]*(.*?)[ \\t]*$" start
-      (setf (org-node-properties node) (list :key (string-upcase key) :value value)))
+    (multiple-value-bind (key value) (org-line-key start (org-line-end start) "#+" (constantly t))
+      (when key
+        (setf (org-node-properties node) (list :key (string-upcase key) :value value))))
     (org-finish (org-element-with-affiliated node position start affiliated) (org-next-line start) limit)))
 
 (defun org-babel-call-parser (position start limit affiliated)
@@ -1039,7 +1093,10 @@ of any other name is a special block.")
         (let* ((type (string-upcase name))
                (contents-begin (org-next-line start))
                (contents (subseq *org-text* contents-begin end-line))
-               (parameters (or (org-scan (rest) "[ \\t]*#\\+(?i:BEGIN_)\\S+[ \\t]*(.*?)[ \\t]*$" start rest) ""))
+               (parameters (let* ((end (org-line-end start))
+                                  (after (search "_" *org-text* :start2 start :end2 end))
+                                  (rest (position-if #'blank-char-p *org-text* :start after :end end)))
+                             (if rest (string-trim *org-blanks* (subseq *org-text* rest end)) "")))
                (element-type (or (cdr (assoc type *org-block-types* :test #'string=)) 'special-block))
                (greater (member element-type '(center-block quote-block special-block)))
                (node (make-org-node element-type)))
@@ -1130,8 +1187,9 @@ once, whatever the number of edits."
         (let* ((contents-begin (org-next-line start))
                (node (make-org-node 'dynamic-block)))
           (org-scan (name arguments) *org-dynamic-block-re* start
-                    (setf (org-node-properties node)
-                          (append (list :block-name name) (and arguments (list :arguments arguments)))))
+            (let ((arguments (and arguments (string-trim *org-blanks* arguments))))
+              (setf (org-node-properties node)
+                    (append (list :block-name name) (and (plusp (length arguments)) (list :arguments arguments))))))
           (when (< contents-begin end-line)
             (setf (org-node-contents-begin node) contents-begin (org-node-contents-end node) end-line))
           (org-finish (org-element-with-affiliated node position start affiliated) (org-next-line end-line) limit)))))
@@ -1189,8 +1247,8 @@ are never closed."
                (let ((name (org-scan (n) *org-latex-begin-re* p n)))
                  (when (org-closing-line :latex name p limit)
                    (return))))
-              ((org-looking-at "[ \\t]*#\\+(\\S+?)\\[.*\\]:" p)
-               (let ((key (org-scan (k) "[ \\t]*#\\+(\\S+?)\\[.*\\]:" p k)))
+              ((org-looking-at "[ \\t]*#\\+(\\S[^\\s\\[]*)\\[.*\\]:" p)
+               (let ((key (org-scan (k) "[ \\t]*#\\+(\\S[^\\s\\[]*)\\[.*\\]:" p k)))
                  (when (member (string-upcase key) *org-dual-keywords* :test #'string=) (return))))
               (t (return))))
       (setf p (org-next-line p)))
@@ -1355,7 +1413,7 @@ far on, make one pass through the stretch."
   "The objects from BEGIN below END that TYPES allow, in order, each with its
 contents parsed; none deeper than *ORG-DEPTH-LIMIT*."
   (let ((objects '()) (p begin) (*org-object-begin* begin) (*org-object-limit* end)
-        (*org-emphasis-misses* '()) (*org-closes-seen* '()) (*org-depth* (1+ *org-depth*))
+        (*org-emphasis-misses* '()) (*org-closes-seen* '()) (*org-balances-seen* '()) (*org-depth* (1+ *org-depth*))
         (*org-line-found* (or *org-line-found* (list* nil -1 -1))))
     (when (> *org-depth* *org-depth-limit*)
       (return-from org-parse-objects '()))
@@ -1384,23 +1442,46 @@ a plain link begins.")
 (defparameter *org-link-type-longest* (1+ (reduce #'max *org-link-types* :key #'length))
   "The most characters a link type of *ORG-LINK-TYPES* and its colon take.")
 
+(defparameter *org-link-type-initials*
+  (remove-duplicates (map 'string (lambda (type) (char type 0)) *org-link-types*))
+  "The letters a link type of *ORG-LINK-TYPES* begins with.")
+
+(defparameter *org-object-initials*
+  (let ((table (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)))
+    (flet ((mark (characters bit)
+             (loop for c across characters
+                   do (setf (aref table (char-code c)) (logior bit (aref table (char-code c)))))))
+      (mark "_^*/~=+@{$<\\[" 1)
+      (mark "cCsS" 2)
+      (mark *org-link-type-initials* 4))
+    table)
+  "What each character, by its code below 128, may begin (ORG-OBJECT-CANDIDATE):
+bit 1 an object of its own, 2 call_ or src_, 4 a link's type; every other
+character begins none.")
+
 (defun org-object-candidate (start end)
   "The first place from START below END where an object may begin: one of
 _^*/~=+@{$<\\=\\[, call_ or src_, or a link's type and its colon at a word's
 start; NIL when there is none. Many places are false: each object's parser
 tells."
-  (let ((text *org-text*))
-    (declare (type simple-string text) (type fixnum start end))
+  (let ((text *org-text*) (initials *org-object-initials*))
+    (declare (type simple-string text) (type fixnum start end) (type (simple-array (unsigned-byte 8) (128)) initials))
     (loop for i of-type fixnum from start below end
           for c = (schar text i)
-          when (or (find c "_^*/~=+@{$<\\[")
-                   (and (member c '(#\c #\C #\s #\S))
-                        (org-looking-at "(?i)call_|src_" i (min end (+ i 5))))
-                   (and (alpha-char-p c)
-                        (or (= i 0) (not (alphanumericp (schar text (1- i)))))
-                        ;; held to the longest type's length, so that no search runs on through a long line
-                        (cl-ppcre:scan *org-link-type-scanner* text
-                                       :start i :end (min end (+ i *org-link-type-longest*)))))
+          for kind of-type (unsigned-byte 8) = (if (< (char-code c) 128) (aref initials (char-code c)) 0)
+          ;; the characters are compared first, so that a pattern is tried only where it may match
+          when (and (plusp kind)
+                    (or (logtest kind 1)
+                        (and (logtest kind 2)
+                             (< (1+ i) end)
+                             (char-equal (schar text (1+ i)) (if (char-equal c #\c) #\a #\r))
+                             (org-looking-at "(?i)call_|src_" i (min end (+ i 5))))
+                        (and (logtest kind 4)
+                             (or (= i 0) (not (alphanumericp (schar text (1- i)))))
+                             ;; held to the longest type's length, so that no search runs on through a long line
+                             (let ((reach (min end (+ i *org-link-type-longest*))))
+                               (and (find #\: text :start (1+ i) :end reach)
+                                    (cl-ppcre:scan *org-link-type-scanner* text :start i :end reach))))))
             return i)))
 
 (defun org-next-object (start end types)
@@ -1567,7 +1648,9 @@ back end named as ORG-EXPORT-SNIPPET-PARSER reads one.")
 
 (defun org-export-snippet-parser (p)
   "The export snippet at P: @@BACKEND:VALUE@@."
-  (org-scan (back-end) "@@([-A-Za-z0-9]+):" p
+  (org-scan (back-end) ("@@([-A-Za-z0-9]+):"
+                        :end (org-run-reach (+ p 2) (lambda (c) (or (alphanumericp c) (eql c #\-)))))
+      p
     (let ((close (org-search-close "@@" match-end)))
       (when close
         (org-object-finish (make-org-node 'export-snippet :begin p
@@ -1644,12 +1727,16 @@ split at each comma not after a backslash, each trimmed."
 
 (defun org-target-parser (p)
   "The target at P: <<TEXT>>."
-  (org-scan (value) "<<([^<>\\n \\t](?:[^<>\\n]*[^<>\\n \\t])?)>>" p
+  (org-scan (value) ("<<([^<>\\n \\t](?:[^<>\\n]*[^<>\\n \\t])?)>>"
+                     :end (org-run-reach (+ p 2) (lambda (c) (not (find c "<>"))) 1))
+      p
     (org-object-finish (make-org-node 'target :begin p :properties (list :value value)) match-end)))
 
 (defun org-radio-target-parser (p)
   "The radio target at P: <<<TEXT>>>."
-  (org-scan (value) "<<<([^<>\\n \\t](?:[^<>\\n]*[^<>\\n \\t])?)>>>" p
+  (org-scan (value) ("<<<([^<>\\n \\t](?:[^<>\\n]*[^<>\\n \\t])?)>>>"
+                     :end (org-run-reach (+ p 3) (lambda (c) (not (find c "<>"))) 2))
+      p
     (let ((node (make-org-node 'radio-target :begin p :contents-begin (+ p 3) :contents-end (+ p 3 (length value))
                                              :properties (list :value value))))
       (org-object-finish node match-end))))
@@ -1659,11 +1746,8 @@ split at each comma not after a backslash, each trimmed."
 
 (defun org-statistics-cookie-parser (p)
   "The statistics cookie at P: [N/M], [N%], [/] or [%]."
-  ;; looked for no further than its digits, % and / go: the search for its ] would run through the line
-  (org-scan () (*org-statistics-cookie-re*
-                :end (1+ (or (position-if-not (lambda (c) (or (digit-char-p c) (find c "%/"))) *org-text*
-                                              :start (1+ p) :end (org-line-end p))
-                             (1- (org-line-end p)))))
+  ;; looked for no further than its digits, % and / go
+  (org-scan () (*org-statistics-cookie-re* :end (org-run-reach (1+ p) (lambda (c) (or (digit-char-p c) (find c "%/")))))
       p
     (org-object-finish (make-org-node 'statistics-cookie :begin p
                                                          :properties (list :value (subseq *org-text* p match-end)))
@@ -1681,13 +1765,23 @@ split at each comma not after a backslash, each trimmed."
 
 (defun org-balanced-end (p open close)
   "Where the bracketed text beginning at P with OPEN ends, just past its CLOSE,
-the brackets in it balanced; NIL when unbalanced on its line."
-  (let ((depth 0))
-    (loop for q from p below *org-object-limit*
-          for c = (org-char q)
-          do (cond ((eql c #\Newline) (return nil))
-                   ((eql c open) (incf depth))
-                   ((eql c close) (decf depth) (when (zerop depth) (return (1+ q))))))))
+the brackets in it balanced; NIL when unbalanced on its line. The closings of
+every OPEN on the line are found in one pass and kept while the stretch is
+parsed, for the line looked at last (*ORG-BALANCES-SEEN*): the parser goes
+forward, so that many openings never closed read each line once."
+  (let* ((line (org-line-start p))
+         (kept (listp *org-balances-seen*))
+         (seen (and kept (find open *org-balances-seen* :key #'first))))
+    (unless (and seen (= (second seen) line))
+      (let ((table (make-hash-table)) (opened '()))
+        (loop for q from line below (min *org-object-limit* (org-line-end p))
+              for c = (org-char q)
+              do (cond ((eql c open) (push q opened))
+                       ((and (eql c close) opened) (setf (gethash (pop opened) table) (1+ q)))))
+        (setf seen (list* open line table))
+        (when kept
+          (setf *org-balances-seen* (cons seen (remove open *org-balances-seen* :key #'first))))))
+    (values (gethash p (cddr seen)))))
 
 (defun org-inline-src-block-parser (p)
   "The inline source block at P: src_LANG[HEADERS]{BODY}."
@@ -1958,11 +2052,32 @@ written, marks and all. Linear in TEXT's length."
 marks of emphasis off (ORG-EMPHASIS-OFF). Linear in TEXT's length."
   (org-emphasis-off (org-links-as-labels text)))
 
+(defun org-run-reach (start test &optional (more 0))
+  "How far a pattern can match that takes the characters from START on that
+TEST is true of, then MORE characters after the first it is false of: just
+past that one, MORE more, held to the line's end. An object's pattern that
+ends in fixed text is given this as its end, so that a search for that text
+does not run on through the line at each place the object might begin."
+  (let* ((end (org-line-end start))
+         (stop (or (position-if-not test *org-text* :start (min start end) :end end) end)))
+    (min end (+ stop 1 more))))
+
+(defun org-bracket-link-reach (p)
+  "Just past the first [ or ] not escaped by a backslash after the [[ at P, or
+the end of the stretch whose objects are parsed: as far as the target of a
+link beginning there can go."
+  (do ((q (+ p 2) (1+ q)))
+      ((>= q *org-object-limit*) *org-object-limit*)
+    (case (org-char q)
+      (#\\ (incf q))
+      ((#\[ #\]) (return (1+ q))))))
+
 (defun org-link-parser (p)
   "The link at P: [[TARGET][DESCRIPTION]], [[TARGET]], <TYPE:PATH> or a plain TYPE:PATH."
   (case (org-char p)
     (#\[
-     (org-scan (target) ("\\[\\[((?:[^][\\\\]|\\\\.)+)\\]" :end *org-object-limit*) p
+     ;; looked for no further than the first bracket not escaped, where the target ends if anywhere
+     (org-scan (target) ("\\[\\[((?:[^][\\\\]|\\\\.)+)\\]" :end (org-bracket-link-reach p)) p
        (let* ((after match-end)
               (description-end (and (eql (org-char after) #\[)
                                     (org-search-close "]]" after)))
@@ -1980,10 +2095,7 @@ marks of emphasis off (ORG-EMPHASIS-OFF). Linear in TEXT's length."
                  (org-object-finish node end))))))))
     (#\<
      ;; looked for no further than the first ], < or > after it, where it ends if anywhere
-     (org-scan (type path) ("<([a-z]+):([^]<>\\n]*?)>"
-                            :end (1+ (or (position-if (lambda (c) (find c "]<>")) *org-text*
-                                                      :start (1+ p) :end (org-line-end p))
-                                         (1- (org-line-end p)))))
+     (org-scan (type path) ("<([a-z]+):([^]<>\\n]*?)>" :end (org-run-reach (1+ p) (lambda (c) (not (find c "]<>")))))
          p
        (when (member type *org-link-types* :test #'string=)
          (org-object-finish (make-org-node 'link :begin p :properties (list :type type :path path :format 'angle

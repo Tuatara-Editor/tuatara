@@ -1,7 +1,7 @@
 ;;;; lisp/files/cache.lisp --- What the cache directory keeps to save time: kept, pinned, cleared once unused, listed.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; Copies of files read from other machines, mailboxes read by readpst and
+;;;; Copies of files read from other machines, mailboxes read by a package and
 ;;;; the other work kept in the cache directory stay there after the buffer
 ;;;; showing them is closed, to be used again rather than made again. Each is
 ;;;; an entry: a directory of its own, made for you alone. One made by a kind
@@ -19,7 +19,7 @@
 
 (define-setting *cache-keep* (* 24 60 60)
   "How long after it was last used an entry of the cache is cleared: a copy of a
-file read from another machine, a mailbox read by readpst, the index of a
+file read from another machine, a mailbox a package read, the index of a
 directory kept read, or other work kept in the cache directory
 \(\\[cache-manager]). It is last used when it stops being in use, its buffer or
 list closed, its search or reading over, or the session ended; while in use it
@@ -35,51 +35,20 @@ again when next visited.
 
 ;;; The entries kept between sessions
 
-;; An entry of the cache, as the list kept between sessions holds it, is a
-;; list (PLACE KIND KEY NAME MADE USED PINNED FACTS), compared whole by EQUAL.
-
-(defun make-cache-entry-record (place kind key name made used pinned facts)
-  "An entry of the cache as the list kept between sessions holds it. PLACE is
-its directory's path within the cache directory, ending in / (remote/x8Fq2/).
-KIND is the kind that made it (DEFINE-CACHE-KIND), \"\" for a directory only
-pinned. KEY is what finds it again among those of its kind (FIND-CACHE-ENTRY),
-or \"\". NAME is what it is, in words. MADE and USED are when it was made and
-last used, in universal time, 0 when not known. PINNED is true when it is never
-cleared by itself. FACTS is what its kind noted of it (NOTE-CACHE-ENTRY), or
-\"\"."
-  (list place kind key name made used (and pinned t) facts))
-
-(defun cache-entry-place (entry)
-  "The path of ENTRY's directory within the cache directory (MAKE-CACHE-ENTRY-RECORD)."
-  (first entry))
-
-(defun cache-entry-kind (entry)
-  "The kind that made ENTRY, \"\" for one only pinned (MAKE-CACHE-ENTRY-RECORD)."
-  (second entry))
-
-(defun cache-entry-key (entry)
-  "What finds ENTRY again among those of its kind, or \"\" (MAKE-CACHE-ENTRY-RECORD)."
-  (third entry))
-
-(defun cache-entry-name (entry)
-  "What ENTRY is, in words (MAKE-CACHE-ENTRY-RECORD)."
-  (fourth entry))
-
-(defun cache-entry-made (entry)
-  "When ENTRY was made, in universal time, 0 when not known (MAKE-CACHE-ENTRY-RECORD)."
-  (fifth entry))
-
-(defun cache-entry-used (entry)
-  "When ENTRY was last used, in universal time, 0 when not known (MAKE-CACHE-ENTRY-RECORD)."
-  (sixth entry))
-
-(defun cache-entry-pinned (entry)
-  "True when ENTRY is never cleared by itself (MAKE-CACHE-ENTRY-RECORD)."
-  (seventh entry))
-
-(defun cache-entry-facts (entry)
-  "What ENTRY's kind noted of it, or \"\" (MAKE-CACHE-ENTRY-RECORD)."
-  (eighth entry))
+(define-record (cache-entry (:type list)
+                            (:constructor make-cache-entry-record (place kind key name made used pinned facts))
+                            (:copier nil))
+  "An entry of the cache as the list kept between sessions holds it, compared
+whole by EQUAL: (PLACE KIND KEY NAME MADE USED PINNED FACTS)."
+  (place nil :documentation "The path of CACHE-ENTRY's directory within the cache directory, ending in /
+\(remote/x8Fq2/).")
+  (kind nil :documentation "The kind that made CACHE-ENTRY (DEFINE-CACHE-KIND), \"\" for a directory only pinned.")
+  (key nil :documentation "What finds CACHE-ENTRY again among those of its kind (FIND-CACHE-ENTRY), or \"\".")
+  (name nil :documentation "What CACHE-ENTRY is, in words.")
+  (made 0 :documentation "When CACHE-ENTRY was made, in universal time, 0 when not known.")
+  (used 0 :documentation "When CACHE-ENTRY was last used, in universal time, 0 when not known.")
+  (pinned nil :documentation "T when CACHE-ENTRY is never cleared by itself, else NIL.")
+  (facts nil :documentation "What CACHE-ENTRY's kind noted of it (NOTE-CACHE-ENTRY), or \"\"."))
 
 (defparameter *cache-entries-kept* 10000
   "The most entries of the cache the list kept between sessions holds, those
@@ -174,7 +143,7 @@ in /; NIL when PLACE could name something outside it."
                                        (name (cache-entry-name entry)) (used (cache-entry-used entry))
                                        (pinned (cache-entry-pinned entry)) (facts (cache-entry-facts entry)))
   "ENTRY, an entry of the cache, with KIND, KEY, NAME, USED, PINNED or FACTS changed, a new list."
-  (make-cache-entry-record (cache-entry-place entry) kind key name (cache-entry-made entry) used pinned facts))
+  (make-cache-entry-record (cache-entry-place entry) kind key name (cache-entry-made entry) used (and pinned t) facts))
 
 (defun put-cache-entry (entry)
   "Keep ENTRY in the list kept between sessions, in place of the one of its place."
@@ -208,7 +177,7 @@ away meanwhile by another thread neither stops the reading nor is half seen."
 (defun define-cache-kind (kind directory title &key open (untrusted t))
   "Make KIND, a string (\"mailbox\"), a kind of entry of the cache: its entries
 are made in DIRECTORY of the cache directory (\"mailboxes/\", ending in /), are
-listed by \\[cache-manager] under TITLE (\"Mailboxes read by readpst\"), and are
+listed by \\[cache-manager] under TITLE (\"Mailboxes read\"), and are
 opened from there by OPEN, a function of the entry's directory, its key and
 the facts noted of it (NOTE-CACHE-ENTRY), when given. With UNTRUSTED, true as
 standard, what its entries hold came from outside, read or written by a
@@ -582,11 +551,14 @@ in the directories of private directories this session made some in
 \(FORGET-OLD-COPIES), and every entry kept between sessions that is neither
 pinned nor in use; an entry whose directory is gone is forgotten. The cache
 directory is looked for first, so that a drive lost or found meanwhile is
-noticed (CACHE-ROOT)."
+noticed (CACHE-ROOT). While the directory *CACHE-DIRECTORY* names is away
+and the cache kept in memory meanwhile, the entries kept between sessions
+are left as they are: their directories are on the drive."
   (ignoring-errors-reported ("looking for the cache directory") (tuatara.io:cache-directory))
   (loop for (directory) in (locked-table-entries *old-copies-swept*)
         do (forget-old-copies directory :now now))
-  (dolist (entry (state-list-entries *cache-entries*))
+  (dolist (entry (and (not (tuatara.io:directory-in-memory-p 'tuatara-user:*cache-directory*))
+                      (state-list-entries *cache-entries*)))
     (let* ((directory (cache-place-directory (cache-entry-place entry)))
            (stamp (and directory (tuatara.io:path-stamp directory :follow nil :failure nil))))
       (cond ((null stamp) (state-list-drop *cache-entries* (list (cache-entry-place entry))))
@@ -712,9 +684,9 @@ they are still wanted. Reads the disk: for a thread of its own."
 
 (define-major-mode cache-list-mode sectioned-list-mode
   "What the cache directory keeps to save time (\\[cache-manager]), in sections by
-kind: copies of files read from other machines, mailboxes read by readpst,
-search indexes and the rest, a line each: what it is, its size, when it was
-made and last used, whether it is pinned or when it is cleared
+kind: copies of files read from other machines, mailboxes read by a package,
+search indexes and the rest. Each has a line saying what it is, its size,
+when it was made and last used, whether it is pinned or when it is cleared
 \(*CACHE-KEEP* after its last use), and whether it is in use.
 \\<cache-list-mode>\\[list-visit] opens the entry on the line: a remote file
 visited as it would be, its kept copy used when the file there is unchanged; a
@@ -784,7 +756,7 @@ CACHE-LIST-SHOW says."
 
 (define-command cache-manager ()
   "List what the cache directory keeps to save time, by kind: copies of files
-read from other machines, mailboxes read by readpst, search indexes, pictures
+read from other machines, mailboxes read by a package, search indexes, pictures
 of formulas and the rest (the logs and the compiled packages left out), with
 their sizes, when they were made and last used, whether they are pinned or when
 they are cleared (*CACHE-KEEP*), and whether they are in use. There

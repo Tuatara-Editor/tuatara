@@ -161,9 +161,12 @@ narrowed again after."
     (unwind-protect
          (funcall function
                   (lambda (candidate)
-                    (multiple-value-bind (buffer position)
+                    (destructuring-bind (&optional buffer position &rest more)
+                        ;; a preview that fails shows nothing, its condition never taken for a place
                         (and candidate (ignoring-errors-reported ("showing a choice")
-                                         (funcall show candidate (lambda (b) (pushnew b made)))))
+                                         (multiple-value-list
+                                          (funcall show candidate (lambda (b) (pushnew b made))))))
+                      (declare (ignore more))
                       ;; nothing selected for a moment (the list being worked out again):
                       ;; what is shown stays, rather than the window's own buffer and back
                       (let ((buffer (if candidate (or buffer original) (tuatara.display:window-buffer window))))

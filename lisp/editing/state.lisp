@@ -91,31 +91,32 @@ other line."
                                                            (class :remembered) (fields 1) trust line-key formerly))
                           (:copier nil))
   "A list kept between sessions in a file of the state directory. NAME is the
-file's name there. PARSE is a function making an entry of a line (NIL for a line
-to pass over). PRINT is one making the line of an entry. LIMIT-VARIABLE is the
-variable saying how many entries are kept. HEADER is lines written first, or
-NIL. PATH-OF is a function giving the path an entry is about. KEY is one giving
-what makes two entries one (PATH-OF when NIL). VERSION is the version of the
-format its lines are written in, said in the file's first line. CLASS is :KEPT
-for a list you make yourself, whose loss would lose work, or :REMEMBERED for one
-of what you did, kept for convenience. FIELDS is how many fields parted by tabs
-a line of today's format has at most. TRUST is true for a list of what you
-trusted, whose lines of a later version with more fields are not read. LINE-KEY
-is a function giving the name or path a line is about, read or not, to match
-PATH-OF, or NIL for a line not of the shape of its entries (FIELD-LINE-KEY,
-SPACED-LINE-KEY; the first field, STATE-LINE-PATH, when NIL). FORMERLY is the
-name its file had in the state directory before, or NIL; a file of that name is
-moved over to NAME when there is none of NAME (MOVE-FORMER-STATE-FILE). What is
-known of it: FILE is the native name of the file read last, its STAMP then and
-the entries it had then, DISK. PENDING is the changes made and not yet taken to
-be written, and WRITING is those being written, the latest first, each (FILE .
-CHANGE). SHOWN is the entries as STATE-LIST-ENTRIES gave them last. NOTED and
-TRIED are how many changes were made, and how many there were when the writer
-last took them. LOCK is held while these change. UNREADABLE is the file last
-said could not be read, until it is written. KNOWN-PATH is the native name of
-its file as last worked out, and PLACE is the setting of the state directory it
-was worked out for. CHANGES is how many times the entries may have changed, and
-LOOKED is when the file was last looked at for another session's change
+file's name there. PARSE is a function making an entry of a line (NIL for a
+line to pass over). PRINT is one making the line of an entry. LIMIT-VARIABLE
+is the variable saying how many entries are kept. HEADER is lines written
+first, or NIL. PATH-OF is a function giving the path an entry is about. KEY is
+one giving what makes two entries one (PATH-OF when NIL). VERSION is the
+version of the format its lines are written in, said in the file's first line.
+CLASS is :KEPT for a list you make yourself, whose loss would lose work, or
+:REMEMBERED for one of what you did, kept for convenience. FIELDS is how many
+fields parted by tabs a line of today's format has at most. TRUST is true for
+a list of what you trusted, whose lines of a later version with more fields
+are not read. LINE-KEY is a function giving the name or path a line is about,
+read or not, to match PATH-OF, or NIL for a line not of the shape of its
+entries (FIELD-LINE-KEY, SPACED-LINE-KEY; the first field, STATE-LINE-PATH,
+when NIL). FORMERLY is the name its file had in the state directory before, or
+NIL; a file of that name is moved over to NAME when there is none of NAME
+\(MOVE-FORMER-STATE-FILE). What is known of it: FILE is the native name of the
+file read last, its STAMP then and the entries it had then, DISK. PENDING is
+the changes made and not yet taken to be written, and WRITING is those being
+written, the latest first, each (FILE . CHANGE). SHOWN is the entries as
+STATE-LIST-ENTRIES gave them last. NOTED and TRIED are how many changes were
+made, and how many there were when the writer last took them. LOCK is held
+while these change. FAILING is the file last said could not be read or
+written, until it is written. KNOWN-PATH is the native name of its file as
+last worked out, and PLACE is the setting of the state directory it was worked
+out for. CHANGES is how many times the entries may have changed, and LOOKED is
+when the file was last looked at for another session's change
 \(STATE-LIST-GENERATION)."
   (name nil :documentation "The name of a STATE-LIST's file in the state directory.")
   (parse nil :documentation "The function making an entry of a line of LIST, NIL for a line to pass over.")
@@ -137,9 +138,9 @@ not read.")
             :documentation "The function giving the name or path a line of LIST is about, read or not; NIL for a line
 not of the shape of its entries.")
   (formerly nil :documentation "The name the file of LIST had in the state directory before, or NIL.")
-  (unreadable nil
-              :documentation "The native name of the file last said to be unreadable for LIST, NIL when none is, or
-after it is written.")
+  (failing nil
+           :documentation "The native name of the file last said could not be read or written for LIST, NIL when
+none is, or after it is written.")
   (known-path nil :documentation "The native name of the file of LIST as last worked out, NIL when not yet.")
   (place nil :documentation "The setting of the state directory that the KNOWN-PATH of LIST was worked out for.")
   (changes 0 :documentation "How many times the entries of LIST may have changed.")
@@ -320,11 +321,13 @@ lines of a later version are held, but not LIST's own header. In a list of
 what you trusted (TRUST), no line of a file of a later version with more
 fields than LIST's makes an entry. Empty when there is no FILE, and NIL when
 it is there and cannot be read. Lines beginning with # are comments, and lines
-beginning with @ are of a kind a later release adds, never read as entries."
+beginning with @ are of a kind a later release adds, never read as entries.
+An octet that is not UTF-8, as in a path whose name is not, is read as its raw
+byte's character, the one that wrote it, so that the path comes back whole."
   (ignoring-errors-reported ("reading ~a" file)
-    (with-open-file (in (sb-ext:parse-native-namestring file)
-                        :if-does-not-exist nil :external-format '(:utf-8 :replacement #\?))
-      (let ((all (and in (loop for line = (read-line in nil) while line when (plusp (length line)) collect line)))
+    (let ((text (and (tuatara.io:path-stamp file :failure nil)
+                     (tuatara.text:octets-string (tuatara.io:file-octets file)))))
+      (let ((all (and text (remove "" (tuatara.text:text-lines text) :test #'string=)))
             (entries '()) (count 0) (unread '()) (unread-count 0) (version 1) (most (state-list-most list))
             (comments '()) (seen (make-hash-table :test 'equal)) (lines (make-hash-table :test 'eq)))
         (dolist (line all)
@@ -442,14 +445,15 @@ given again while nothing changed; empty when there is no state directory."
         (when (state-list-shown list)
           (return-from state-list-entries (state-list-shown list)))
         (setf known t)))
-    (let ((disk (if known (state-list-disk list) (read-state-file list file)))
+    (let ((disk (and (not known) (read-state-file list file)))
           (most (state-list-most list)))
       (sb-thread:with-mutex (lock)
-        ;; what was read kept, unless the writer has put what it wrote in place meanwhile
-        (unless (and (not known) (equal file (state-list-file list)) (not (equal stamp (state-list-stamp list)))
-                     (equal (state-list-stamp list) (state-file-stamp file)))
-          (unless known
-            (incf (state-list-changes list)))
+        ;; what was read kept, unless the writer has put what it wrote in place meanwhile; nothing read when the
+        ;; file was known, so that what the writer put in place since is never taken back
+        (unless (or known
+                    (and (equal file (state-list-file list)) (not (equal stamp (state-list-stamp list)))
+                         (equal (state-list-stamp list) (state-file-stamp file))))
+          (incf (state-list-changes list))
           (setf (state-list-file list) file
                 (state-list-stamp list) stamp
                 (state-list-disk list) disk))
@@ -490,14 +494,15 @@ sessions wrote meanwhile."
     (note-state-change list (list :drop paths))))
 
 (defun write-state-file (list file changes)
-  "Write CHANGES (the oldest first) to FILE, LIST's file, holding its lock: the
-file read again, the changes made to what it has, and written back whole,
+  "Write CHANGES (the oldest first) to FILE, LIST's file, holding its lock:
+the file read again, the changes made to what it has, and written back whole,
 readable by you alone, the lines it holds that make no entry kept
-\(STATE-FILE-TEXT). :WRITTEN, with the entries written as a second value;
-:BUSY when another session held the lock for long; :UNREADABLE when the file
-is there and could not be read, and so was not written over; NIL when it
+\(STATE-FILE-TEXT). :WRITTEN, with the entries written as a second value and
+the file's stamp just after (STATE-FILE-STAMP), taken under the lock, as a
+third; :BUSY when another session held the lock for long; :UNREADABLE when the
+file is there and could not be read, and so was not written over; NIL when it
 could not be written."
-  (let ((how nil) (entries '()))
+  (let ((how nil) (entries '()) (stamp nil))
     (if (tuatara.io:call-with-state-lock
          file
          (lambda ()
@@ -509,12 +514,13 @@ could not be written."
                    (setf entries now
                          (state-contents-unread contents) unread)
                    (ignoring-errors-reported ("writing ~a" file)
-                     (tuatara.io:write-private-file file (state-file-text list contents entries))
-                     (setf how :written)))
+                     (tuatara.io:write-private-file file (state-file-text list contents entries) :follow-links t)
+                     (setf how :written
+                           stamp (state-file-stamp file))))
                  (setf how :unreadable)))
            t)
          :wait 2)
-        (if (eq how :written) (values :written entries) how)
+        (if (eq how :written) (values :written entries stamp) how)
         ;; the lock not had: another session holds it, or the directory is gone
         (and (tuatara.io:path-stamp (tuatara.io:parent-path file) :failure nil) :busy))))
 
@@ -585,8 +591,10 @@ that the changes in turn would keep."
 (defun write-state-list (list)
   "Write the changes made to LIST and not yet written, each to its file; those
 another session kept from being written wait for the next time, and those to
-a file that could not be read wait, made fewer (COMPACT-STATE-CHANGES), it said
-once in the echo area and the debug log. True when there were any."
+a file that could not be read or written wait, made fewer
+\(COMPACT-STATE-CHANGES), it said once in the echo area and the debug log, to
+be tried again at the next change and as the editor stops. True when there
+were any."
   (let ((changes (sb-thread:with-mutex ((state-list-lock list))
                    (setf (state-list-tried list) (state-list-noted list))
                    (let ((pending (state-list-pending list)))
@@ -595,37 +603,36 @@ once in the echo area and the debug log. True when there were any."
                      pending))))
     (when changes
       (dolist (file (remove-duplicates (mapcar #'car changes) :test #'string=))
-        (multiple-value-bind (how entries)
-            ;; one that cannot be written is let go of, never in the way of the others
-            (tuatara.runtime:ignoring-errors-reported ("writing ~a" file)
+        (multiple-value-bind (how entries stamp)
+            ;; one that cannot be written waits, never in the way of the others
+            (ignoring-errors-reported ("writing ~a" file)
               (write-state-file list file (changes-for file changes)))
-          (let ((stamp (and (eq how :written) (state-file-stamp file)))
-                (say nil))
+          (let ((say nil))
             (sb-thread:with-mutex ((state-list-lock list))
               (let ((mine (remove-if-not (lambda (change) (string= (car change) file)) changes)))
                 (setf (state-list-writing list)
                       (remove-if (lambda (change) (member change mine :test #'eq)) (state-list-writing list)))
                 (case how
                   (:busy (setf (state-list-pending list) (append (state-list-pending list) mine)))
-                  (:unreadable
+                  ((:unreadable nil)
                    (let ((waiting (append (remove-if-not (lambda (change) (string= (car change) file))
                                                          (state-list-pending list))
                                           mine)))
                      (setf (state-list-pending list)
                            (append (remove-if (lambda (change) (string= (car change) file)) (state-list-pending list))
                                    (compact-state-changes list waiting))))
-                   (unless (equal file (state-list-unreadable list))
-                     (setf (state-list-unreadable list) file say t)))
-                  (:written (when (equal file (state-list-unreadable list))
-                              (setf (state-list-unreadable list) nil)))))
+                   (unless (equal file (state-list-failing list))
+                     (setf (state-list-failing list) file say (if how "read" "write"))))
+                  (:written (when (equal file (state-list-failing list))
+                              (setf (state-list-failing list) nil)))))
               (when (and (eq how :written) (equal file (state-list-file list)))
                 (setf (state-list-disk list) entries
                       (state-list-stamp list) stamp))
               (incf (state-list-changes list))
               (setf (state-list-shown list) nil))
             (when say
-              (tuatara.runtime:debug-report :file "cannot read ~a: its changes wait" file)
-              (message "Cannot read ~a: its changes wait until it can be" file)))))
+              (tuatara.runtime:debug-report :file "cannot ~a ~a: its changes wait" say file)
+              (message "Cannot ~a ~a: its changes wait until it can be" say file)))))
       t)))
 
 (defvar *bare-state-directory* nil
@@ -672,7 +679,8 @@ nothing."
 sessions to be written, those another session kept from being written tried
 once more: as the editor stops. EDITOR is not used. Then the state directory of
 a bare start (*BARE-STATE-DIRECTORY*) is deleted, but only when the writer has
-ended; as an editor started bare writes none, it is always gone."
+ended; as an editor started bare writes none, it is always gone, and the
+changes made to the lists for files in it go with it."
   (declare (ignore editor))
   (when (some (lambda (list) (state-list-pending list)) *state-lists*)
     (start-state-writer))
@@ -681,10 +689,16 @@ ended; as an editor started bare writes none, it is always gone."
                     (tuatara.runtime:join-within thread))))
     (when *bare-state-directory*
       (if ended
-          (progn (ignoring-errors-reported ("deleting ~a" (car *bare-state-directory*))
-                   (tuatara.io:delete-tree (car *bare-state-directory*)))
-                 (tuatara.runtime:close-fd-quietly (cdr *bare-state-directory*) "~a" (car *bare-state-directory*))
-                 (setf *bare-state-directory* nil))
+          (let ((directory (car *bare-state-directory*)))
+            (ignoring-errors-reported ("deleting ~a" directory)
+              (tuatara.io:delete-tree directory))
+            (dolist (list *state-lists*)
+              (sb-thread:with-mutex ((state-list-lock list))
+                (setf (state-list-pending list)
+                      (remove-if (lambda (change) (uiop:string-prefix-p directory (car change)))
+                                 (state-list-pending list)))))
+            (tuatara.runtime:close-fd-quietly (cdr *bare-state-directory*) "~a" directory)
+            (setf *bare-state-directory* nil))
           (tuatara.runtime:debug-report :file "the state writer is still running: ~a is left"
                                         (car *bare-state-directory*))))))
 

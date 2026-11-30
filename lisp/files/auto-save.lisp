@@ -90,12 +90,20 @@ files."
        (not (eq (tuatara.buffer:buffer-local buffer :file-class) :pseudo))
        (<= (tuatara.buffer:buffer-size buffer) *auto-save-size-limit*)))
 
+(defun shortened-copy-p (name)
+  "True when NAME, an entry of the auto-save directory, was shortened from the
+name of the file it is of (AUTO-SAVE-PATH): it holds the ~ only a shortened
+name has. Only such a copy has the file's name kept beside it, in NAME.path."
+  (and (find #\~ name) t))
+
 (defun delete-auto-save-copy (copy)
   "Delete the auto-saved copy at COPY, and its file's name kept beside it in
-COPY.path when there is one, and have an open list of the copies shown again."
+COPY.path when its name is shortened, and have an open list of the copies
+shown again."
   (ignoring-errors-reported ("deleting ~a" copy)
     (tuatara.io:remove-file-if-there copy)
-    (tuatara.io:remove-file-if-there (concatenate 'string copy ".path")))
+    (when (shortened-copy-p (tuatara.io:native-file-name copy))
+      (tuatara.io:remove-file-if-there (concatenate 'string copy ".path"))))
   (ignoring-errors-reported ("listing the auto-saves again") (refill-open-list "*Auto-saves*" 'auto-saves-mode)))
 
 (defun delete-auto-save-of (file)
@@ -116,19 +124,32 @@ renamed or written as another file since."
       (delete-auto-save-of (tuatara.io:native file))))
   (setf (tuatara.buffer:buffer-local buffer 'auto-save-written) nil
         (tuatara.buffer:buffer-local buffer 'auto-save-seen) nil
-        (tuatara.buffer:buffer-local buffer 'auto-save-file) nil))
+        (tuatara.buffer:buffer-local buffer 'auto-save-failed) nil
+        (tuatara.buffer:buffer-local buffer 'auto-save-file) nil
+        (tuatara.buffer:buffer-local buffer 'auto-save-for) nil))
+
+(defun note-auto-save-file (buffer file)
+  "Note that BUFFER's changes are auto-saved as those of FILE, a native name:
+its file as it is now, kept as given too, so that a file not renamed since
+is told at a glance (AUTO-SAVE-FOLLOW-FILE)."
+  (setf (tuatara.buffer:buffer-local buffer 'auto-save-file) file
+        (tuatara.buffer:buffer-local buffer 'auto-save-for) (tuatara.buffer:buffer-file buffer)))
 
 (defun auto-save-follow-file (buffer)
   "When BUFFER's file has been given another name since its changes were
 auto-saved, delete the copy made under the old name, for its changes to be
-auto-saved under the new one."
+auto-saved under the new one. A file not given another file name since is
+told without making its name again: nothing is made for each key typed."
   (let ((before (tuatara.buffer:buffer-local buffer 'auto-save-file))
         (file (tuatara.buffer:buffer-file buffer)))
-    (when (and before (not (and file (equal before (tuatara.io:native file))))
+    (when (and before (not (eq file (tuatara.buffer:buffer-local buffer 'auto-save-for)))
                (not (tuatara.buffer:buffer-local buffer 'auto-save-job)))
-      (delete-auto-save-of before)
-      (setf (tuatara.buffer:buffer-local buffer 'auto-save-written) nil
-            (tuatara.buffer:buffer-local buffer 'auto-save-file) nil))))
+      (if (and file (equal before (tuatara.io:native file)))
+          (setf (tuatara.buffer:buffer-local buffer 'auto-save-for) file)
+          (progn (delete-auto-save-of before)
+                 (setf (tuatara.buffer:buffer-local buffer 'auto-save-written) nil
+                       (tuatara.buffer:buffer-local buffer 'auto-save-file) nil
+                       (tuatara.buffer:buffer-local buffer 'auto-save-for) nil))))))
 
 (define-record (auto-save-job (:include tuatara.runtime:job)
                              (:constructor make-auto-save-job (buffer content))
@@ -166,8 +187,8 @@ background."
          (directory (auto-save-directory))
          (job (make-auto-save-job buffer (tuatara.buffer:buffer-content-number buffer))))
     (setf (tuatara.buffer:buffer-local buffer 'auto-save-job) job
-          (tuatara.buffer:buffer-local buffer 'auto-save-seen) nil
-          (tuatara.buffer:buffer-local buffer 'auto-save-file) file)
+          (tuatara.buffer:buffer-local buffer 'auto-save-seen) nil)
+    (note-auto-save-file buffer file)
     (tuatara.runtime:start-job-thread
      job
      (lambda (job)
@@ -182,8 +203,8 @@ thread: as the editor stops with no one to ask whether to save it."
   (let ((file (tuatara.io:native (tuatara.buffer:buffer-file buffer))))
     (tuatara.io:ensure-private-directory (auto-save-directory))
     (write-auto-save (tuatara.text:version-rope (tuatara.buffer:buffer-version buffer)) file (auto-save-path file))
-    (setf (tuatara.buffer:buffer-local buffer 'auto-save-written) (tuatara.buffer:buffer-content-number buffer)
-          (tuatara.buffer:buffer-local buffer 'auto-save-file) file)))
+    (setf (tuatara.buffer:buffer-local buffer 'auto-save-written) (tuatara.buffer:buffer-content-number buffer))
+    (note-auto-save-file buffer file)))
 
 (defun auto-save-every-change ()
   "Write the changes not saved of every buffer that may be auto-saved
@@ -200,22 +221,30 @@ them back however the editor ends next. How many were written."
           (incf written))))))
 
 (defmethod tuatara.runtime:job-take-in ((job auto-save-job))
-  "Note the copy written, or say why it was not; a buffer saved meanwhile has
-its copy deleted, the file holding all it has."
+  "Note the copy written, or that it was not, saying why the first time it
+fails after one written; a buffer saved meanwhile has its copy deleted, the
+file holding all it has."
   (let ((buffer (auto-save-job-buffer job)))
     (when (and (live-buffer-p buffer) (eq (tuatara.buffer:buffer-local buffer 'auto-save-job) job))
       (setf (tuatara.buffer:buffer-local buffer 'auto-save-job) nil)
       (case (auto-save-job-status job)
-        (:done (setf (tuatara.buffer:buffer-local buffer 'auto-save-written) (auto-save-job-content job))
+        (:done (setf (tuatara.buffer:buffer-local buffer 'auto-save-written) (auto-save-job-content job)
+                     (tuatara.buffer:buffer-local buffer 'auto-save-failed) nil)
                (refill-open-list "*Auto-saves*" 'auto-saves-mode))
-        (:failed (message "Auto-saving ~a failed: ~a" (tuatara.buffer:buffer-name buffer)
-                          (tuatara.runtime:job-ending-words job))))
+        (:failed (unless (tuatara.buffer:buffer-local buffer 'auto-save-failed)
+                   (message "Auto-saving ~a failed: ~a" (tuatara.buffer:buffer-name buffer)
+                            (tuatara.runtime:job-ending-words job)))
+                 ;; when, in internal time units: tried again once the longest wait is over
+                 (setf (tuatara.buffer:buffer-local buffer 'auto-save-failed) (get-internal-real-time))))
       (unless (tuatara.buffer:buffer-modified-p buffer) (delete-auto-save buffer)))))
 
 (defun auto-save-tick (editor)
   "Auto-save the buffers whose changes not saved are due (*AUTO-SAVE-IDLE*,
 *AUTO-SAVE-INTERVAL*), each a job (START-AUTO-SAVE); the seconds until the
-next is due, T while one is written, or NIL."
+next is due, T while one is written, or NIL. A buffer whose auto-save failed
+is tried again once *AUTO-SAVE-INTERVAL* has gone by since, its text changed
+or not, so that a failure that has passed (a full disk given room) leaves no
+change uncopied."
   (declare (ignore editor))
   (let ((now (get-internal-real-time))
         (idle (round (* *auto-save-idle* internal-time-units-per-second)))
@@ -226,7 +255,8 @@ next is due, T while one is written, or NIL."
       (cond ((tuatara.buffer:buffer-local buffer 'auto-save-job) (setf writing t))
             ((and (tuatara.buffer:buffer-modified-p buffer) (auto-save-wanted-p buffer))
              (let ((content (tuatara.buffer:buffer-content-number buffer))
-                   (seen (tuatara.buffer:buffer-local buffer 'auto-save-seen)))
+                   (seen (tuatara.buffer:buffer-local buffer 'auto-save-seen))
+                   (failed (tuatara.buffer:buffer-local buffer 'auto-save-failed)))
                (unless (eql content (tuatara.buffer:buffer-local buffer 'auto-save-written))
                  ;; SEEN: the text's number, when it changed last, and when the first change not yet copied was
                  ;; made, in internal time units; changed in place as the text changes
@@ -235,7 +265,8 @@ next is due, T while one is written, or NIL."
                               (tuatara.buffer:buffer-local buffer 'auto-save-seen) seen))
                        ((not (eql (first seen) content))
                         (setf (first seen) content (second seen) now)))
-                 (let ((due (min (+ (second seen) idle) (+ (third seen) interval))))
+                 (let ((due (max (min (+ (second seen) idle) (+ (third seen) interval))
+                                 (if failed (+ failed interval) 0))))
                    (if (>= now due)
                        (progn (start-auto-save buffer) (setf writing t))
                        (setf soonest (if soonest (min soonest (- due now)) (- due now))))))))))
@@ -321,7 +352,7 @@ to say."
   "True when NAME, an entry of the auto-save directory, is the file holding
 the full name of a file whose copy's name is shortened (AUTO-SAVE-PATH), not
 a copy: it ends in .path and holds the ~ only a shortened name has."
-  (and (uiop:string-suffix-p name ".path") (find #\~ name) t))
+  (and (uiop:string-suffix-p name ".path") (shortened-copy-p name)))
 
 (defun auto-save-copies ()
   "The auto-saved copies there are, newest first, each a plist: :COPY, its path;
@@ -333,8 +364,8 @@ is not there)."
                                                            (tuatara.io:directory-entries directory :stamps t)))
           for copy = (concatenate 'string directory name)
           do (when (and stamp (eq own :regular) (not (auto-save-name-file-p name)))
-               (let* ((named (concatenate 'string copy ".path"))
-                      (file (if (tuatara.io:path-stamp named :failure nil)
+               (let* ((named (and (shortened-copy-p name) (concatenate 'string copy ".path")))
+                      (file (if (and named (tuatara.io:path-stamp named :failure nil))
                                 (ignoring-errors-reported ("reading ~a" named)
                                   (string-right-trim '(#\Newline) (tuatara.io:file-text named)))
                                 (ignoring-errors-reported ("reading the name ~a" name)
@@ -352,11 +383,12 @@ is not there)."
 
 (define-major-mode auto-saves-mode sectioned-list-mode
   "The auto-saved copies there are (\\[auto-saves-manager]), in sections: those
-newer than their file, those older, those whose file is gone; a line each: its
-mark, when written, how large, and the file. The list is shown again as copies
-are written and deleted. \\<auto-saves-mode>\\[list-visit] opens the file on
-the line and offers to take its changes in; on a heading it folds or unfolds
-the section, \\[list-fold-heading] folds it. \\[list-mark-entry] marks a copy (>),
+newer than their file, those older, those whose file is gone. Each has a line
+with its mark, when it was written, how large it is and the file. The list
+is shown again as copies are written and deleted.
+\\<auto-saves-mode>\\[list-visit] opens the file on the line and offers to
+take its changes in; on a heading it folds or unfolds the section,
+\\[list-fold-heading] folds it. \\[list-mark-entry] marks a copy (>),
 \\[list-mark-for-deletion] marks it for deletion (D), \\[list-unmark-entry]
 unmarks it, \\[list-unmark-all] unmarks them all. \\[list-delete-marked]
 deletes the marked copies (the one on the line when none is),
@@ -497,15 +529,27 @@ counted, the counting waking the editor (*TICK-FUNCTIONS*)."
                         newer)))
            nil))))
 
+(defun auto-save-at-exit (editor)
+  "Exit function (*EXIT-FUNCTIONS*) of EDITOR: write the changes not saved as
+auto-saved copies (AUTO-SAVE-EVERY-CHANGE) however it stopped, its terminal
+gone or hung up as well as \\[save-buffers-kill-editor] answered n, so that
+\\[recover-file] takes them back."
+  (declare (ignore editor))
+  (let ((written (auto-save-every-change)))
+    (when (plusp written)
+      (tuatara.runtime:debug-report :file "The editor stopped: ~d buffer~:p with changes auto-saved" written))))
+
 (defun install-auto-save ()
   "Have buffers' changes not saved auto-saved (*AUTO-SAVE*), their copies
-deleted on a save, a file whose copy is newer said so when visited, and how
-many have newer copies said as the editor starts; bind the keys of their list,
+deleted on a save, written as the editor stops however it stops, a file whose
+copy is newer said so when visited, and how many have newer copies said as the
+editor starts; bind the keys of their list,
 \\`P' showing the copy on the line beside it.
 The scratch buffers' text is kept with them when *SCRATCH-TEXT-KEPT* says so
 \(INSTALL-SCRATCH-TEXTS)."
   (setf *auto-saves-counting* nil)
   (pushnew 'auto-save-tick *tick-functions*)
+  (pushnew 'auto-save-at-exit *exit-functions*)
   (install-scratch-texts)
   (pushnew 'delete-auto-save *after-save-functions*)
   (pushnew 'auto-save-reverted *before-reload-functions*)

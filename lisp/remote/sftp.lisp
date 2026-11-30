@@ -56,7 +56,7 @@ before a dead connection is noticed; lower it to learn of one sooner.
 
 (defparameter *sftp-most-listed-characters* (* 8 1024 1024)
   "The most characters of names one listing of a directory on a server holds
-(8 M, room for 100,000 names of 80 characters); past them the listing is
+\(8 M, room for 100,000 names of 80 characters); past them the listing is
 cut, as past *SFTP-MOST-LISTED* entries.")
 
 (defparameter *sftp-status-words*
@@ -67,26 +67,21 @@ cut, as past *SFTP-MOST-LISTED* entries.")
 
 ;;; Fields of a packet
 
-(defun sftp-put-integer (box value count)
-  "Put the unsigned integer VALUE in COUNT octets of BOX, most significant first."
-  (let ((at (tuatara.frontend:outbox-room box count)))
-    (tuatara.text:octets-put-integer (tuatara.frontend:outbox-octets box) value count :at at :big-endian t)))
-
 (defun sftp-put (box field)
   "Put FIELD in BOX as SFTP writes it: an integer as 4 octets, a string as
 UTF-8 and octets as they are, each after its length; (:U64 N) as 8 octets;
-(:OCTETS VECTOR START END) as the octets of VECTOR from START below END, none
+\(:OCTETS VECTOR START END) as the octets of VECTOR from START below END, none
 copied first; (:ATTRIBUTES PLIST) as a file's attributes
 \(SFTP-PUT-ATTRIBUTES)."
   (etypecase field
-    (integer (sftp-put-integer box field 4))
+    (integer (tuatara.frontend:put-number box field 4 :big-endian t))
     (string (sftp-put box (tuatara.text:string-octets field)))
-    (vector (sftp-put-integer box (length field) 4)
+    (vector (tuatara.frontend:put-number box (length field) 4 :big-endian t)
             (tuatara.frontend:put-octets box (coerce field 'tuatara.text:octets)))
     (cons (ecase (first field)
-            (:u64 (sftp-put-integer box (second field) 8))
+            (:u64 (tuatara.frontend:put-number box (second field) 8 :big-endian t))
             (:octets (destructuring-bind (octets start end) (rest field)
-                       (sftp-put-integer box (- end start) 4)
+                       (tuatara.frontend:put-number box (- end start) 4 :big-endian t)
                        (tuatara.frontend:put-octets box octets start end)))
             (:attributes (sftp-put-attributes box (second field)))))))
 
@@ -96,21 +91,17 @@ copied first; (:ATTRIBUTES PLIST) as a file's attributes
 left as the server has them."
   (destructuring-bind (&key size uid gid permissions &allow-other-keys) attributes
     (let ((owner (and uid gid)))
-      (sftp-put-integer box (logior (if size 1 0) (if owner 2 0) (if permissions 4 0)) 4)
-      (when size (sftp-put-integer box size 8))
-      (when owner (sftp-put-integer box uid 4) (sftp-put-integer box gid 4))
-      (when permissions (sftp-put-integer box permissions 4)))))
-
-(defun sftp-take-integer (inbox count)
-  "The unsigned integer in the next COUNT octets of the packet being read from INBOX, most significant first."
-  (tuatara.text:octets-integer (tuatara.frontend:inbox-octets inbox) (tuatara.frontend:take-place inbox count) count
-                             :big-endian t))
+      (flet ((put (value count) (tuatara.frontend:put-number box value count :big-endian t)))
+        (put (logior (if size 1 0) (if owner 2 0) (if permissions 4 0)) 4)
+        (when size (put size 8))
+        (when owner (put uid 4) (put gid 4))
+        (when permissions (put permissions 4))))))
 
 (defun sftp-take-span (inbox most what)
   "Where the string next in the packet being read from INBOX is in its
 octets, two values, its start and end; malformed past MOST octets, WHAT
 naming it."
-  (let ((length (sftp-take-integer inbox 4)))
+  (let ((length (tuatara.frontend:take-number inbox 4 :big-endian t)))
     (unless (<= length most) (tuatara.frontend:malformed "~a of ~d octets, past its ~d" what length most))
     (let ((at (tuatara.frontend:take-place inbox length)))
       (values at (+ at length)))))
@@ -128,22 +119,21 @@ plist: :SIZE, :UID, :GID, :PERMISSIONS (the mode, its kind too), :ATIME and
 :MTIME (seconds since 1970), each when given. Flags the protocol does not
 have, or more than +SFTP-MOST-EXTENSIONS+ attributes of the server's own,
 are malformed."
-  (let ((flags (sftp-take-integer inbox 4)) (attributes '()))
-    (unless (zerop (logandc2 flags #x8000000F))
-      (tuatara.frontend:malformed "attributes with flags ~x the protocol does not have" flags))
-    (when (logtest flags 1) (setf (getf attributes :size) (sftp-take-integer inbox 8)))
-    (when (logtest flags 2)
-      (setf (getf attributes :uid) (sftp-take-integer inbox 4) (getf attributes :gid) (sftp-take-integer inbox 4)))
-    (when (logtest flags 4) (setf (getf attributes :permissions) (sftp-take-integer inbox 4)))
-    (when (logtest flags 8)
-      (setf (getf attributes :atime) (sftp-take-integer inbox 4) (getf attributes :mtime) (sftp-take-integer inbox 4)))
-    (when (logtest flags #x80000000)
-      (let ((count (sftp-take-integer inbox 4)))
-        (unless (<= count +sftp-most-extensions+)
-          (tuatara.frontend:malformed "~d attributes of the server's own, past ~d" count +sftp-most-extensions+))
-        (dotimes (k (* 2 count))
-          (sftp-take-span inbox +sftp-most-name+ "an attribute of the server's own"))))
-    attributes))
+  (flet ((take (count) (tuatara.frontend:take-number inbox count :big-endian t)))
+    (let ((flags (take 4)) (attributes '()))
+      (unless (zerop (logandc2 flags #x8000000F))
+        (tuatara.frontend:malformed "attributes with flags ~x the protocol does not have" flags))
+      (when (logtest flags 1) (setf (getf attributes :size) (take 8)))
+      (when (logtest flags 2) (setf (getf attributes :uid) (take 4) (getf attributes :gid) (take 4)))
+      (when (logtest flags 4) (setf (getf attributes :permissions) (take 4)))
+      (when (logtest flags 8) (setf (getf attributes :atime) (take 4) (getf attributes :mtime) (take 4)))
+      (when (logtest flags #x80000000)
+        (let ((count (take 4)))
+          (unless (<= count +sftp-most-extensions+)
+            (tuatara.frontend:malformed "~d attributes of the server's own, past ~d" count +sftp-most-extensions+))
+          (dotimes (k (* 2 count))
+            (sftp-take-span inbox +sftp-most-name+ "an attribute of the server's own"))))
+      attributes)))
 
 (defun sftp-long-name-links (octets start end)
   "How many names (hard links) a file has, from its long name in OCTETS
@@ -188,7 +178,7 @@ the octets are in INBOX's octets, (START . END); for :NAME, a list of
 attributes (SFTP-TAKE-ATTRIBUTES); for :EXTENDED-REPLY, where its octets are."
   (prog1
       (ecase kind
-        (:status (let ((code (sftp-take-integer inbox 4)))
+        (:status (let ((code (tuatara.frontend:take-number inbox 4 :big-endian t)))
                    (if (= (tuatara.frontend:inbox-at inbox) (tuatara.frontend:inbox-stop inbox))
                        (list code "")
                        (prog1 (list code (tuatara.frontend:shown-words
@@ -198,7 +188,7 @@ attributes (SFTP-TAKE-ATTRIBUTES); for :EXTENDED-REPLY, where its octets are."
                    (subseq (tuatara.frontend:inbox-octets inbox) start end)))
         (:data (multiple-value-bind (start end) (sftp-take-span inbox +sftp-most-packet+ "data")
                  (cons start end)))
-        (:name (let ((count (sftp-take-integer inbox 4)))
+        (:name (let ((count (tuatara.frontend:take-number inbox 4 :big-endian t)))
                  ;; each name at least the lengths of its name and long name, and its flags
                  (unless (<= (* count 12) (- (tuatara.frontend:inbox-stop inbox) (tuatara.frontend:inbox-at inbox)))
                    (tuatara.frontend:malformed "~d names, more than the packet holds" count))
@@ -219,7 +209,7 @@ attributes (SFTP-TAKE-ATTRIBUTES); for :EXTENDED-REPLY, where its octets are."
   "The version a server's first packet, read from INBOX, gives and the names
 of the extensions it offers, two values; malformed past +SFTP-MOST-EXTENSIONS+
 of them."
-  (let ((version (sftp-take-integer inbox 4)) (extensions '()))
+  (let ((version (tuatara.frontend:take-number inbox 4 :big-endian t)) (extensions '()))
     (loop while (< (tuatara.frontend:inbox-at inbox) (tuatara.frontend:inbox-stop inbox))
           do (when (>= (length extensions) +sftp-most-extensions+)
                (tuatara.frontend:malformed "more than ~d extensions" +sftp-most-extensions+))
@@ -242,7 +232,9 @@ connection is closed, so that a handle of one connection is never used on the
 next. EXTENSIONS is the names of the extensions the server offers. REAL-PATHS
 is where paths lead there as asked once for this connection
 \(REMOTE-KEPT-REAL-PATH). LEFT is the new files a write left on the server,
-to be taken away once connected again. FD is NIL while no connection is open."
+to be taken away once connected again. HANDLES-LEFT is the handles left open
+by work stopped while another held the connection, to be closed once it is
+held again. FD is NIL while no connection is open."
   (host "" :type string :read-only t :documentation "The machine LINK reaches, as ssh takes it.")
   (lock (sb-thread:make-mutex :name "sftp connection") :read-only t :documentation "The lock held while LINK is used.")
   (process nil :documentation "The ssh reaching LINK's server, a process, or NIL.")
@@ -258,7 +250,10 @@ to be taken away once connected again. FD is NIL while no connection is open."
   (asking nil :documentation "How LINK's ssh asks you what it needs, an SSH-ASKING, while it connects, or NIL.")
   (real-paths (make-hash-table :test 'equal) :read-only t
               :documentation "Where paths lead on LINK's server, as asked over this connection.")
-  (left '() :documentation "The paths of new files a write left on LINK's server, to be taken away."))
+  (left '() :documentation "The paths of new files a write left on LINK's server, to be taken away.")
+  (handles-left '()
+                :documentation "The handles work left open on LINK's server, each (GENERATION . HANDLE), to be
+closed when LINK is held again (SFTP-LET-GO-LEFT)."))
 
 (setf (documentation 'make-sftp-link 'function) "An SFTP-LINK to HOST, not yet connected."
       (documentation 'sftp-link-p 'function) "True when OBJECT is an SFTP-LINK.")
@@ -282,7 +277,7 @@ to be taken away once connected again. FD is NIL while no connection is open."
 (defun sftp-ssh-arguments (host asking)
   "The arguments of ssh reaching the SFTP server of HOST: what is asked as
 ASKING has it (SSH-ASKING-OPTIONS), no connection of another shared
-(ControlMaster), the options of *SSH-OPTIONS*, the host after --."
+\(ControlMaster), the options of *SSH-OPTIONS*, the host after --."
   (append (list "-T") (ssh-asking-options asking) (list "-o" "ControlMaster=no" "-o" "ControlPath=none")
           (ssh-option-arguments)
           (list "-s" "--" host "sftp")))
@@ -315,8 +310,21 @@ connected again when next used."
   (let ((asking (shiftf (sftp-link-asking link) nil)))
     (when asking (close-ssh-asking asking))))
 
-(define-condition sftp-refusal (tuatara.io:file-system-error) ()
-  (:documentation "Signalled when a server refuses a request, saying why: the connection stays good."))
+(define-condition sftp-refusal (tuatara.io:file-system-error)
+  ((code :initarg :code :initform nil :reader sftp-refusal-code
+         :documentation "The status the server refused with (*SFTP-STATUS-WORDS*), or NIL."))
+  (:documentation "Signalled when a server refuses a request, saying why, or
+this end refuses what it would do there: the connection stays good. CODE is the
+status the server answered with, NIL for a refusal of this end's own."))
+
+(define-condition sftp-broken (tuatara.io:file-system-error) ()
+  (:documentation "Signalled when the connection to a server is lost, or the
+server takes or says nothing in time: the connection is closed."))
+
+(define-condition sftp-left (tuatara.runtime:job-stopped) ()
+  (:documentation "Signalled when work stopped while it waited to take back a
+connection it had given up for a moment (SFTP-LET-OTHERS-IN): the connection is
+another's now, and nothing of the work touches it again."))
 
 (define-condition remote-too-large (sftp-refusal)
   ((size :initarg :size :reader remote-too-large-size))
@@ -337,7 +345,7 @@ refused for the REASON FORMAT makes of ARGUMENTS, the connection still good."
   "True when CONDITION, a refusal of a server, is its answer of the status CODE
 \(*SFTP-STATUS-WORDS*): 2 for no such file, 3 for permission denied, 5 for a
 request it took for a bad one."
-  (uiop:string-prefix-p (aref *sftp-status-words* code) (tuatara.io:file-system-error-reason condition)))
+  (and (typep condition 'sftp-refusal) (eql code (sftp-refusal-code condition))))
 
 (defun remote-missing-p (condition)
   "True when CONDITION, a refusal of a server, says there is no such file."
@@ -348,6 +356,12 @@ request it took for a bad one."
 server, refused for the REASON FORMAT makes of ARGUMENTS."
   (error 'tuatara.io:file-system-error :operation operation :path (remote-name (sftp-link-host link) path)
          :reason (apply #'format nil reason arguments)))
+
+(defun sftp-break (link operation path reason &rest arguments)
+  "Signal an SFTP-BROKEN: OPERATION on PATH, a path on LINK's server, failed
+for the REASON FORMAT makes of ARGUMENTS, the connection lost."
+  (error 'sftp-broken :operation operation :path (remote-name (sftp-link-host link) path)
+                      :reason (apply #'format nil reason arguments)))
 
 (defun sftp-await-ssh (link on-slow)
   "Wait until LINK's ssh has something to say or is gone, answering what it
@@ -366,7 +380,7 @@ FILE-SYSTEM-ERROR when a question goes unanswered."
      (let ((ready (tuatara.io:wait-for-fds fds (min 1/4 (max 0 (tuatara.runtime:seconds-left deadline))))))
        (cond ((and asking (consp ready) (member (ssh-asking-question asking) ready))
               (unless (answer-ssh-question asking)
-                (sftp-fail link "reach" "" "ssh's question was not answered: not connected"))
+                (sftp-break link "reach" "" "ssh's question was not answered: not connected"))
               (setf deadline (tuatara.runtime:deadline-in *remote-seconds*)))
              ((and (consp ready) (member fd ready)) (return deadline))
              ((tuatara.runtime:deadline-passed-p deadline) (return deadline))
@@ -391,7 +405,7 @@ area says so while a connection takes more than a moment."
 needs when there is someone to ask (SSH-CAN-ASK-P); FILE-SYSTEM-ERROR when it
 cannot be started."
   (let* ((host (sftp-link-host link))
-         (program (tuatara.io:system-program *ssh-program*)))
+         (program (system-ssh)))
     (when (host-refusal host) (sftp-fail link "reach" "" "~a" (host-refusal host)))
     (unless program (sftp-fail link "reach" "" "ssh is not installed in the system's directories of programs"))
     (setf (sftp-link-directory link) (new-private-directory (private-cache-directory "remote/")))
@@ -437,8 +451,8 @@ not know yet is refused."
   (let ((said (sftp-ssh-said link)) (host (sftp-link-host link)))
     (multiple-value-bind (words kind) (ssh-refusal-words said host)
       (when (member kind '(:changed :helper))
-        (sftp-fail link "reach" "" "~a" words)))
-    (sftp-fail link "reach" "" "ssh could not reach it~:[~*~;: ~a~]~:[~;; a machine whose key ssh does not know yet ~
+        (sftp-break link "reach" "" "~a" words)))
+    (sftp-break link "reach" "" "ssh could not reach it~:[~*~;: ~a~]~:[~;; a machine whose key ssh does not know yet ~
                                 is refused: connect once with ssh ~a and check its key~]"
                (plusp (length said)) said
                (and (null (sftp-link-asking link)) (search "host key" said :test #'char-equal))
@@ -451,10 +465,10 @@ as the next request unless it is :INIT; its number."
          (at (tuatara.frontend:outbox-fill box))
          (id (and (not (eq kind :init))
                   (setf (sftp-link-next-id link) (ldb (byte 32 0) (1+ (sftp-link-next-id link)))))))
-    (sftp-put-integer box 0 4)
-    (sftp-put-integer box (second (assoc kind *sftp-types*)) 1)
+    (tuatara.frontend:put-number box 0 4 :big-endian t)
+    (tuatara.frontend:put-number box (second (assoc kind *sftp-types*)) 1 :big-endian t)
     (when id
-      (sftp-put-integer box id 4)
+      (tuatara.frontend:put-number box id 4 :big-endian t)
       (incf (sftp-link-waiting link)))
     (dolist (field fields) (sftp-put box field))
     (tuatara.text:octets-put-integer (tuatara.frontend:outbox-octets box) (- (tuatara.frontend:outbox-fill box) at 4) 4
@@ -465,7 +479,7 @@ as the next request unless it is :INIT; its number."
   "Send what LINK's outbox holds, for OPERATION on PATH: a FILE-SYSTEM-ERROR
 when the server takes none of it for *REMOTE-SECONDS*, or has gone."
   (case (tuatara.frontend:send-outbox (sftp-link-fd link) (sftp-link-outbox link) *remote-seconds*)
-    (:stalled (sftp-fail link operation path "the server took nothing for ~d second~:p" *remote-seconds*))
+    (:stalled (sftp-break link operation path "the server took nothing for ~d second~:p" *remote-seconds*))
     ((nil) (sftp-unreached link))))
 
 (defun sftp-answer (link ids path operation &key refusals)
@@ -480,7 +494,7 @@ SFTP-REFUSAL, not signalled."
     (let ((kind (sftp-take-packet inbox)))
       (unless kind (sftp-unreached link))
       (when (eq kind :version) (tuatara.frontend:malformed "a second version"))
-      (let ((id (sftp-take-integer inbox 4)))
+      (let ((id (tuatara.frontend:take-number inbox 4 :big-endian t)))
         (unless (member id ids) (tuatara.frontend:malformed "an answer to request ~d, not asked" id))
         (let ((said (sftp-take-answer inbox kind)))
           (decf (sftp-link-waiting link))
@@ -489,14 +503,16 @@ SFTP-REFUSAL, not signalled."
                 (case code
                   (0 (values :done nil id))
                   (1 (values :end nil id))
-                  (t (let ((refusal (sftp-refusal-of
-                                     link operation path "~a~@[ (~a)~]"
-                                     (if (< code (length *sftp-status-words*))
-                                         (aref *sftp-status-words* code)
-                                         (format nil "the server gave status ~d" code))
-                                     ;; the server's words where ours say less than it may
-                                     (and (plusp (length words)) (not (member code '(2 3 8)))
-                                          (tuatara.display:shorten-string words 200)))))
+                  (t (let ((refusal (make-condition
+                                     'sftp-refusal
+                                     :code code :operation operation :path (remote-name (sftp-link-host link) path)
+                                     :reason (format nil "~a~@[ (~a)~]"
+                                                     (if (< code (length *sftp-status-words*))
+                                                         (aref *sftp-status-words* code)
+                                                         (format nil "the server gave status ~d" code))
+                                                     ;; the server's words where ours say less than it may
+                                                     (and (plusp (length words)) (not (member code '(2 3 8)))
+                                                          (tuatara.display:shorten-string words 200))))))
                        (if refusals (values :refused refusal id) (error refusal))))))
               (values kind said id)))))))
 
@@ -570,15 +586,22 @@ taken leaves it free too."
                (tuatara.runtime:job-check-stop)))
         (waited)))))
 
+(defun sftp-lost-p (condition)
+  "True when CONDITION says the connection to a server is lost or broken: an
+SFTP-BROKEN, or what the server sent breaking the protocol or coming too late."
+  (typep condition '(or sftp-broken tuatara.frontend:malformed-message)))
+
 (defun call-with-sftp (host path operation function)
   "Call FUNCTION with the connection to HOST's SFTP server, connected first
 when it is not, holding it alone; for OPERATION on PATH. A server that breaks
-the protocol, or does not answer in time, has its connection closed and a
-TUATARA.IO:FILE-SYSTEM-ERROR signalled saying so; so has one left with a
-request half asked or answered, the work stopped meanwhile. Work stopped or
-no longer wanted while it waits for the connection (CALL-HOLDING-SFTP-LINK),
-or by the time the connection is free, stops there, connecting to nothing."
-  (let ((link (sftp-link host)) (done nil))
+the protocol, or does not answer in time, has its connection closed and an
+SFTP-BROKEN signalled saying so; so has one left with a request half asked
+or answered, the work stopped or failed meanwhile. Any other condition
+FUNCTION is left by with no answer still to come, a server's refusal, a stop
+or an error here, leaves the connection good. Work stopped or no longer
+wanted while it waits for the connection (CALL-HOLDING-SFTP-LINK), or by the
+time the connection is free, stops there, connecting to nothing."
+  (let ((link (sftp-link host)) (ended nil) (lost nil) (left nil))
     (call-holding-sftp-link
      link
      (lambda ()
@@ -589,24 +612,28 @@ or by the time the connection is free, stops there, connecting to nothing."
                     (progn (unless (sftp-link-fd link)
                              (sftp-connect link)
                              (sftp-take-away-left link))
-                           (handler-bind ((tuatara.runtime:job-stopped
-                                           ;; stopped between requests, the connection stays good
+                           (sftp-let-go-left link)
+                           (handler-bind (((or error tuatara.runtime:job-stopped)
+                                           ;; refused, stopped or failed here between requests, the connection
+                                           ;; stays good
                                            (lambda (condition)
-                                             (declare (ignore condition))
-                                             (setf done (zerop (sftp-link-waiting link))))))
+                                             (setf ended t)
+                                             (when (sftp-lost-p condition)
+                                               (setf lost t))
+                                             (when (typep condition 'sftp-left)
+                                               (setf left t)))))
                              (funcall function link)))
-                  (setf done t))
+                  (setf ended t))
               (tuatara.frontend:malformed-message (condition)
-                (let ((reason (tuatara.frontend:malformed-message-reason condition)))
-                  (sftp-close link)
-                  (sftp-fail link operation path "~:[the server broke the protocol: ~a~;~*it did not answer ~
-                                                  within ~d second~:p~]"
-                             (search "in time" reason) reason *remote-seconds*)))
-              (sftp-refusal (condition)
-                ;; a request the server refused leaves the connection good, when no other waits for its answer
-                (setf done (zerop (sftp-link-waiting link)))
-                (error condition)))
-         (unless done (sftp-close link)))))))
+                (sftp-close link)
+                (sftp-break link operation path "~:[the server broke the protocol: ~a~;~*it did not answer ~
+                                                 within ~d second~:p~]"
+                            (typep condition 'tuatara.frontend:message-timeout)
+                            (tuatara.frontend:malformed-message-reason condition) *remote-seconds*)))
+         ;; answers still to come, or a connection begun again and not finished, are never read: closed; one
+         ;; left to another is not touched
+         (unless (or left (and ended (not lost) (sftp-link-fd link) (zerop (sftp-link-waiting link))))
+           (sftp-close link)))))))
 
 ;;; Requests
 
@@ -632,23 +659,42 @@ before it and random letters after."
   "Close HANDLE on LINK's server."
   (sftp-ask link :close (list handle) path "close"))
 
+(defun sftp-let-go-left (link)
+  "Close on LINK's server, held now, the handles work left open when it was
+stopped while another held the connection (SFTP-LEFT); those of a connection
+closed since went with it. One the server will not close is let go of."
+  (let ((left (loop (let ((old (sftp-link-handles-left link)))
+                      (when (eq old (sb-ext:compare-and-swap (sftp-link-handles-left link) old '()))
+                        (return old))))))
+    (loop for (generation . handle) in left
+          when (= generation (sftp-link-generation link))
+            do (handler-case (sftp-let-go link handle "")
+                 (sftp-refusal () nil)))))
+
 (defun sftp-with-handle (link kind fields path operation function)
   "What FUNCTION returns, called with a handle of LINK's server from a
 request of KIND (:OPEN or :OPENDIR) with FIELDS, for OPERATION on PATH, the
-handle closed after; closed too as FUNCTION is left for the server having
-refused a request, or the work being stopped, while no answer is still to
-come over the connection, which then stays good. A connection broken is
-closed whole, the handle with it (CALL-WITH-SFTP). The handle is closed once
-at most."
-  (let ((handle (sftp-handle link kind fields path operation)) (closed nil))
+handle closed after; closed too as FUNCTION is left for an error, the
+server's refusal or one here, or the work being stopped, while no answer is
+still to come over the connection, which then stays good. A connection broken is
+closed whole, the handle with it (CALL-WITH-SFTP). Work stopped while another
+held the connection (SFTP-LEFT) leaves the handle to be closed when the
+connection is held again (SFTP-LET-GO-LEFT). The handle is closed once at
+most."
+  (let* ((handle (sftp-handle link kind fields path operation))
+         (generation (sftp-link-generation link))
+         (closed nil))
     (multiple-value-prog1
-        (handler-bind (((or sftp-refusal tuatara.runtime:job-stopped)
+        (handler-bind (((or error tuatara.runtime:job-stopped)
                         (lambda (condition)
-                          (declare (ignore condition))
-                          (when (and (not closed) (sftp-link-fd link) (zerop (sftp-link-waiting link)))
-                            (setf closed t)
-                            (handler-case (sftp-let-go link handle path)
-                              (sftp-refusal () nil))))))
+                          (cond ((or closed (sftp-lost-p condition)))
+                                ((typep condition 'sftp-left)
+                                 (setf closed t)
+                                 (sb-ext:atomic-push (cons generation handle) (sftp-link-handles-left link)))
+                                ((and (sftp-link-fd link) (zerop (sftp-link-waiting link)))
+                                 (setf closed t)
+                                 (handler-case (sftp-let-go link handle path)
+                                   (sftp-refusal () nil)))))))
           (funcall function handle))
       (unless closed
         (setf closed t)
@@ -672,9 +718,10 @@ itself. NIL when there is no such file."
       (if (remote-missing-p condition) nil (error condition)))))
 
 (defun remote-clean-name-p (name)
-  "True when NAME, from a server, shows as it is, with no control character
-nor one that could hide or reorder what it says (TUATARA.FRONTEND:SHOWN-WORDS),
-and holds no raw byte that is not UTF-8."
+  "True when NAME, from a server, shows as it is, with no control character,
+line separator nor one that could turn round or hide what it says
+\(TUATARA.FRONTEND:SHOWN-WORDS), and holds no raw byte that is not UTF-8. A
+soft hyphen or a filler in it is shown by its code."
   (and (string= name (tuatara.frontend:shown-words name))
        (notany (lambda (c) (<= #xDC80 (char-code c) #xDCFF)) name)))
 
@@ -861,13 +908,19 @@ while it opens), then the first piece not here going on from the start."
 thread waits for it, so that a long transfer does not hold up other work on
 that server, and take it back; a FILE-SYSTEM-ERROR when it was closed
 meanwhile, even when connected again, the handles of the old connection being
-of no use on the new."
+of no use on the new. Taking it back waits a quarter of a second at a time,
+ending as a job asked to stop does once the job doing the work is asked to
+stop or the work is no longer wanted (*REMOTE-CANCEL*): SFTP-LEFT is then
+signalled, the connection not held, its handles left to be closed when it
+is held again (SFTP-WITH-HANDLE)."
   (when (plusp (sftp-link-wanting link))
     (let ((generation (sftp-link-generation link)))
       (sb-thread:release-mutex (sftp-link-lock link))
       (sb-thread:thread-yield)
       (sleep 1/100)
-      (sb-thread:grab-mutex (sftp-link-lock link))
+      (loop until (sb-thread:grab-mutex (sftp-link-lock link) :timeout 1/4)
+            do (when (or (remote-cancelled-p) (car (tuatara.runtime:current-job-cancel)))
+                 (error 'sftp-left)))
       (unless (and (sftp-link-fd link) (= generation (sftp-link-generation link)))
         (sftp-unreached link)))))
 
@@ -1094,12 +1147,13 @@ called once it is written, and what it signals leaves PATH as it was and takes
 the new file away. A server that cannot rename over a file in one step
 \(posix-rename@openssh.com) has only a new file written. A write that fails
 or is stopped takes the new file away, over a new connection when answers
-to it were still to come; when that cannot be, the new file is taken away
-once connected again (SFTP-TAKE-AWAY-LEFT)."
+to it were still to come or the connection is gone. When that cannot be, or
+the work is being stopped, the new file is taken away once connected again
+\(SFTP-TAKE-AWAY-LEFT)."
   (let* ((name (nth-value 1 (tuatara.io:path-directory-and-name path)))
          (beside (format nil ".~a.~a" name (tuatara.io:random-name)))
          (temporary (concatenate 'string (tuatara.io:path-directory-and-name path) beside))
-         (handle nil) (made nil) (taken nil))
+         (handle nil) (made nil))
     (unwind-protect
          (block replacing
            ;; written, made, and only when nothing has the name yet
@@ -1141,20 +1195,36 @@ once connected again (SFTP-TAKE-AWAY-LEFT)."
                                                   one step (posix-rename@openssh.com)")))
            (setf made nil)
            nil)
-      (if (and (sftp-link-fd link) (zerop (sftp-link-waiting link)))
-          (when handle
-            (ignoring-errors-reported ("closing ~a" temporary) (sftp-let-go link handle temporary)))
-          ;; answers still to come, or the connection gone: a new one, the handle going with the old
-          (when made
-            (ignoring-errors-reported ("connecting again to take away ~a" temporary)
-                                      (sftp-close link)
-                                      (sftp-connect link))))
-      (when (and made (sftp-link-fd link))
-        (ignoring-errors-reported ("taking away ~a" temporary)
-                                  (sftp-done link :remove (list temporary) temporary "remove")
-                                  (setf taken t)))
-      (when (and made (not taken))
-        (push temporary (sftp-link-left link))))))
+      (when made
+        (sftp-take-away-new link temporary handle)))))
+
+(defun sftp-take-away-new (link temporary handle)
+  "Take away TEMPORARY, a new file on LINK's server a write that failed or was
+stopped made (SFTP-REPLACE), HANDLE, when not NIL, open on it: closed first
+when the connection is good; when answers are still to come or the
+connection is gone, over a new connection, unless the work is being stopped.
+When it cannot be taken away now, it is once connected again
+\(SFTP-TAKE-AWAY-LEFT)."
+  (let ((taken nil))
+    (if (and (sftp-link-fd link) (zerop (sftp-link-waiting link)))
+        (when handle
+          (tuatara.runtime:ignoring-errors-and-stops ("closing ~a" temporary) (sftp-let-go link handle temporary)))
+        ;; the handle goes with the old connection
+        (progn (sftp-close link)
+               (unless (or (remote-cancelled-p) (car (tuatara.runtime:current-job-cancel))
+                           (tuatara.runtime:ignoring-errors-and-stops ("connecting again to take away ~a" temporary)
+                             (sftp-connect link)
+                             t))
+                 (sftp-close link))))
+    (when (and (sftp-link-fd link) (zerop (sftp-link-waiting link)))
+      (tuatara.runtime:ignoring-errors-and-stops ("taking away ~a" temporary)
+        (sftp-done link :remove (list temporary) temporary "remove")
+        (setf taken t)))
+    ;; answers still to come are never read: the connection closed
+    (unless (zerop (sftp-link-waiting link))
+      (sftp-close link))
+    (unless taken
+      (push temporary (sftp-link-left link)))))
 
 (defun sftp-write-in-place (link path fd size check partly)
   "Write the SIZE octets of the file open as FD over the file at PATH on LINK's
@@ -1184,6 +1254,29 @@ new text, and that is said."
                                              is left after the new text")))
          (sftp-to-disk link handle path))))))
 
+(defun sftp-write-new (link path fd size permissions partly)
+  "Write the SIZE octets of the file open as FD as a new file at PATH on
+LINK's server, made with PERMISSIONS (else the server's own), only when
+nothing has that name yet. A write that fails or is stopped takes the new
+file away when the connection lets it, else leaves it partly written and puts
+true in the car of PARTLY, a cons."
+  (let ((made nil) (done nil))
+    (unwind-protect
+         (progn
+           (sftp-with-handle
+            link :open (list path #x2A (list :attributes (list :permissions permissions))) path "write"
+            (lambda (handle)
+              (setf made t)
+              (sftp-send-octets link handle fd size path)
+              (sftp-to-disk link handle path)))
+           (setf done t))
+      (when (and made (not done))
+        (unless (and (sftp-link-fd link) (zerop (sftp-link-waiting link))
+                     (ignoring-errors-reported ("taking away ~a" path)
+                       (sftp-done link :remove (list path) path "remove")
+                       t))
+          (setf (car partly) t))))))
+
 (defun remote-upload (host path fd size &key permissions expected like linked-refusal vet (partly (list nil)))
   "Write the SIZE octets of the file open as FD as the file at PATH on HOST,
 only when the file there is as EXPECTED says, a function of its attributes (NIL
@@ -1195,16 +1288,18 @@ new file like it: its owner and group, and exactly PERMISSIONS. When the server
 will not give it those, will not let you make a file in that directory or has
 no room in a name for the new file's, or the file there has more than one name
 \(hard links, as the server's long name of it says), the file itself is written
-over in place (SFTP-WRITE-IN-PLACE). A new file refused for any other reason,
-as on a full disk or past a quota, fails the write, the file there untouched.
-Writing in place keeps the file's owner, group, permissions, other names and
-the rest SFTP cannot copy. A write that fails half-way then leaves it part
-written, and true is put in the car of PARTLY, a cons. LINKED-REFUSAL, words or
-NIL: when given, a file with more than one name is refused, saying them, not
-written in place. The attributes of the file written, and as a second value why
-it was written in place, in words, or NIL when it was replaced. With VET
-\(SFTP-REPLACE), a file that cannot be replaced is refused, never written in
-place."
+over in place (SFTP-WRITE-IN-PLACE); one not there yet is made itself
+\(SFTP-WRITE-NEW), or refused as the server refuses that. A new file refused
+for any other reason, as on a full disk or past a quota, fails the write, the
+file there untouched. Writing in place keeps the file's owner, group,
+permissions, other names and the rest SFTP cannot copy. A write in place, or
+of a new file made itself that cannot be taken away, that fails half-way leaves
+the file partly written, and true is put in the car of PARTLY, a cons.
+LINKED-REFUSAL, words or NIL: when given, a file with more than one name is
+refused, saying them, not written in place. The attributes of the file
+written, and as a second value why it was written in place, in words, or NIL
+when it was replaced. With VET (SFTP-REPLACE), a file that cannot be replaced
+is refused, never written in place."
   (call-with-sftp
    host path "write"
    (lambda (link)
@@ -1213,8 +1308,8 @@ place."
                      (why (funcall expected attributes)))
                 (when why (sftp-fail link "write" path "~a" why))
                 attributes)))
-       (check)
-       (let ((why (and like
+       (let ((there (check))
+             (why (and like
                        (let ((links (getf (sftp-entry-attributes link path) :links)))
                          (when (and links (> links 1))
                            (when linked-refusal
@@ -1225,8 +1320,10 @@ place."
            (setf why (sftp-replace link path fd size permissions like #'check vet)))
          (when (and why vet)
            (sftp-fail link "write" path "~a" why))
-         (when why
-           (sftp-write-in-place link path fd size #'check partly))
+         (cond ((null why))
+               ;; nothing there to write in place: the file itself made, or refused as the directory refuses it
+               ((null there) (sftp-write-new link path fd size permissions partly))
+               (t (sftp-write-in-place link path fd size #'check partly)))
          (values (sftp-attributes link path) why))))))
 
 (defun remote-change (host operation path &optional to)

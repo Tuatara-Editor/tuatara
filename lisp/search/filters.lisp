@@ -31,7 +31,9 @@ records, TEST, when given, tries COMPILED on a record's line in its own way
 \(\"$2\"). HIDE is true when it leaves the entries it does not match. KEPT is
 which of the list's entries it and the filters before it leave, a bit for each,
 worked out for the whole list SOURCE. COUNT is how many entries that is,
-headings aside. CUT is how many records TEST was tried on the start of alone,
+headings aside. ALONE, when the filters are judged apart, is how many entries
+it leaves on its own of the whole list, and OWN, for a list, which they are,
+a bit each. CUT is how many records TEST was tried on the start of alone,
 being longer than *REWRITE-LINE-LIMIT* octets."
   (string nil :documentation "The pattern of a search filter, as typed.")
   (kind nil :documentation "How a search filter's pattern is read: :REGEX or :LITERAL.")
@@ -47,6 +49,12 @@ line (a column), or NIL for the whole line.")
   (kept nil :documentation "Which entries a search filter and those before it leave, a bit each, or NIL.")
   (source nil :documentation "The whole list a search filter's KEPT was worked out for.")
   (count 0 :documentation "How many entries a search filter and those before it leave.")
+  (alone nil
+         :documentation "How many entries a search filter leaves on its own of the whole list, when the filters are
+judged apart; NIL when they narrow in turn.")
+  (own nil
+       :documentation "Which entries of a list a search filter leaves on its own, a bit each, when the filters are
+judged apart; NIL when they narrow in turn, and for a file of records.")
   (cut 0 :documentation "How many records a search filter tried on their start alone, being too long."))
 
 (defvar *lines-cut* nil
@@ -68,11 +76,11 @@ expression, or for literal text one made the first time it is asked for."
 (defun make-search-filter (string &key (regex t) where test part hide matcher (fold :as-typed))
   "A SEARCH-FILTER for STRING, a regular expression when REGEX is true, else
 literal text, nothing in it special; case ignored when it has no capital
-letter, as a search ignores it, or as FOLD says when it is T or NIL. MATCHER, when given, is how it is found
-\(SEARCH-MATCHER, made for it already); else one is made. WHERE names the
-part of each entry it looks at; TEST and PART how and what of a record's line
-it tries; HIDE true to leave what it does not match. Returns NIL and why when
-the pattern does not compile."
+letter, as a search ignores it, or as FOLD says when it is T or NIL. MATCHER,
+when given, is how it is found (SEARCH-MATCHER, made for it already); else one
+is made. WHERE names the part of each entry it looks at; TEST and PART how and
+what of a record's line it tries; HIDE true to leave what it does not match.
+Returns NIL and why when the pattern does not compile."
   (let* ((line (make-search-line :pattern string))
          (fold (if (eq fold :as-typed) (search-line-fold line regex) fold)))
     (multiple-value-bind (matcher why)
@@ -128,7 +136,10 @@ entries it shows, headings aside, each worked out once."
 
 (define-record (list-filtering (:constructor make-list-filtering ()) (:copier nil))
   "How a list is narrowed. FILTERS are those kept, in the order they were added.
-TYPING is the filter being typed at the search prompt, or NIL. SOURCE is the
+APART is true when each is judged on the whole list and an entry is left when
+every one leaves it, in any order; NIL when each looks only at what those
+before it left, as grep | grep does. TYPING is the filter being typed at the
+search prompt, or NIL. SOURCE is the
 whole list (a LIST-SOURCE) while filters narrow it. SHOWN is the bits of the
 entries shown, or NIL for all. JOB is the filters being worked out in the
 background. The rest is what the list says of itself (SET-SEARCH-FILTERING):
@@ -141,6 +152,9 @@ window's top. SLOW is true when it works them out because a pattern was too slow
 on this text for the editor's thread. DUE holds the filters whose job waits for
 typing to pause."
   (filters '() :documentation "The filters kept on a list, in the order they were added.")
+  (apart nil
+         :documentation "True when each filter of a list is judged on the whole of it, NIL when on what those
+before it left.")
   (typing nil :documentation "The filter being typed at the search prompt, or NIL.")
   (source nil :documentation "The whole list, a LIST-SOURCE, while filters narrow it.")
   (shown nil :documentation "The bits of the entries shown, or NIL for all of them.")
@@ -189,28 +203,27 @@ entries called records, for a buffer whose mode says so (FILTERS-HIDE-LINES-P)."
 (defun set-search-filtering (buffer &key text (nouns "entries") heading (empty-headings t) decoration searches parts
                                         light-part)
   "Say how BUFFER, a list made by RENDER-PIECES, is narrowed by search filters
-\(\\[search-filter-regex]). TEXT is a function of an entry and the name of a part
-of it (NIL for all). It gives more of the entry to match than its line, as a
-string or NIL, and is called in the background (it must not touch the editor).
-NOUNS names the entries in the plural, for the line saying how many are shown.
-HEADING is a function of an entry, true of one that heads a section. A heading
-is shown while an entry under it is, and is never matched itself. Unless
-EMPTY-HEADINGS is NIL, it is also shown while nothing at all is under it.
-DECORATION is a function of an entry, true of a line that goes with the heading
-above it (a time grid's line under a day). Such a line is never matched nor
-counted, and is shown while that heading is. With SEARCHES,
+\(\\[search-filter-regex]). TEXT is a function of an entry and the name of a
+part of it (NIL for all). It gives more of the entry to match than its line,
+as a string or NIL, and is called in the background (it must not touch the
+editor). NOUNS names the entries in the plural, for the line saying how many
+are shown. HEADING is a function of an entry, true of one that heads a
+section. A heading is shown while an entry under it is, and is never matched
+itself. Unless EMPTY-HEADINGS is NIL, it is also shown while nothing at all is
+under it. DECORATION is a function of an entry, true of a line that goes with
+the heading above it (a time grid's line under a day). Such a line is never
+matched nor counted, and is shown while that heading is. With SEARCHES,
 \\[regex-search-forward] and \\[regex-search-backward] there narrow the list
-too. PARTS names the parts of an entry a filter may look at alone (the
-headers of a message), each a string or (NAME . WORDS), WORDS shown beside
-NAME when one is asked for: \\[search-filter-show-records] and
+too. PARTS names the parts of an entry a filter may look at alone (the headers
+of a message), each a string or (NAME . WORDS), WORDS shown beside NAME when
+one is asked for: \\[search-filter-show-records] and
 \\[search-filter-hide-records] offer them in place of a table's columns, and
-TEXT is then called with the part's name, giving that part's text, or NIL
-for an entry without it, which the filter does not match. LIGHT-PART, a
-function of a part's name and a regular expression, gives the expression
-that lights the matches of a filter on that part in an entry opened
+TEXT is then called with the part's name, giving that part's text, or NIL for
+an entry without it, which the filter does not match. LIGHT-PART, a function
+of a part's name and a regular expression, gives the expression that lights
+the matches of a filter on that part in an entry opened
 \(LIGHT-SEARCH-FILTERS), its own groups written (?:...), none that count;
-without it such a filter lights nothing. Returns
-BUFFER."
+without it such a filter lights nothing. Returns BUFFER."
   (let ((filtering (list-filtering-made buffer)))
     (setf (list-filtering-text filtering) text (list-filtering-nouns filtering) nouns
           (list-filtering-heading filtering) heading (list-filtering-empty-headings filtering) empty-headings
@@ -304,7 +317,7 @@ a heading, or shows no entry at all: a section's line, (:SECTION NAME) as
 every list writes it, or what the list's own HEADING or DECORATION says is
 one. Such a line is never matched nor counted."
   (or (null entry)
-      (and (consp entry) (eq (first entry) :section))
+      (section-entry-p entry)
       (let ((heading (list-filtering-heading filtering)))
         (and heading (funcall heading entry) t))
       (decoration-entry-p filtering entry)))
@@ -351,7 +364,7 @@ CANDIDATE-P, a function of a line's index, is true, is searched as one text, a
 line after another. A line is matched when any part of a match lies on it, from
 the line holding the match's first character through the line holding its last,
 or when an empty match is in it. The lines of a file of records are matched the
-same way (LINES-MATCHING)."
+same way (LINES-MATCHING with PIPED)."
   (let ((bits (make-array (- high low) :element-type 'bit :initial-element 0))
         (scanner (search-filter-scanner filter))
         (k low))
@@ -386,33 +399,42 @@ same way (LINES-MATCHING)."
 
 (defun work-out-filter (filtering filter source previous &optional progress)
   "Which entries of SOURCE, a LIST-SOURCE, FILTER leaves of those PREVIOUS
-leaves (bits, or NIL for all), as two values: their bits and how many they
-are. The lines of the entries left are matched together (LIST-LINES-MATCHED),
-a match running over several lines matching each of them; an entry shown on
+leaves (bits, or NIL for all), as four values: their bits, how many they
+are, and when FILTERING's filters are APART how many entries of the whole
+list FILTER leaves on its own and their bits (NIL and NIL when they narrow in
+turn). The lines of the entries left are matched together (LIST-LINES-MATCHED),
+or every entry's line when FILTERING's filters are APART, a match running over
+several lines matching each of them; an entry shown on
 several lines in a row is matched by any of them, and left or not as a
 whole. PROGRESS, a function of no arguments, is called for each entry looked
 at. Headings are left for LIST-SHOWN-LINES. O(entries) matches."
   (let* ((entries (list-source-entries source))
          (lines (list-source-entry-lines source))
          (total (length entries))
+         (apart (list-filtering-apart filtering))
          (bits (make-array total :element-type 'bit :initial-element 0))
+         (own (and apart (make-array total :element-type 'bit :initial-element 0)))
          (matched (and (null (search-filter-where filter))
                        (list-lines-matched filter lines 0 total
-                                           (lambda (k) (and (or (null previous) (= 1 (sbit previous k)))
-                                                            (not (heading-entry-p filtering (svref entries k))))))))
-         (count 0) (i 0))
+                                           (lambda (k)
+                                             (and (or apart (null previous) (= 1 (sbit previous k)))
+                                                  (not (heading-entry-p filtering (svref entries k))))))))
+         (count 0) (alone 0) (i 0))
     (loop while (< i total)
           do (let ((entry (svref entries i))
                    (end (entry-end entries i)))
-               (when (and (or (null previous) (= 1 (sbit previous i)))
+               (when (and (or apart (null previous) (= 1 (sbit previous i)))
                           (not (heading-entry-p filtering entry)))
                  (when progress (funcall progress))
                  (when (eq (not (search-filter-hide filter))
                            (entry-matches-p filtering filter entry (and matched (find 1 matched :start i :end end) t)))
-                   (fill bits 1 :start i :end end)
-                   (incf count)))
+                   (incf alone)
+                   (when own (fill own 1 :start i :end end))
+                   (when (or (null previous) (= 1 (sbit previous i)))
+                     (fill bits 1 :start i :end end)
+                     (incf count))))
                (setf i end)))
-    (values bits count)))
+    (values bits count (and apart alone) own)))
 
 (defun forget-worked-out (filters)
   "Have each of FILTERS worked out again: what it leaves, and the list or
@@ -420,41 +442,57 @@ text it was worked out for, are forgotten."
   (dolist (filter filters)
     (setf (search-filter-source filter) nil (search-filter-kept filter) nil)))
 
-(defun keep-worked-out (filter source bits count &optional (cut 0))
+(defun keep-worked-out (filter source bits count &optional alone own (cut 0))
   "Keep in FILTER that it leaves the entries BITS, COUNT of them, of SOURCE,
-the whole list, CUT records tried on their start alone (LINES-DECODED).
-Returns BITS."
+the whole list, ALONE on its own when the filters are judged apart (else NIL),
+in a list the entries OWN (bits, or NIL), CUT records tried on their start
+alone (LINES-DECODED). Returns BITS."
   (setf (search-filter-kept filter) bits
         (search-filter-count filter) count
+        (search-filter-alone filter) alone
+        (search-filter-own filter) own
         (search-filter-cut filter) cut
         (search-filter-source filter) source)
   bits)
 
-(defun carry-filters-over (filtering old new)
-  "Have the filters of FILTERING, every one worked out for OLD, a list's
-source, stand for NEW, the list drawn again with entries OLD had (EQUAL),
-as when an entry is marked or a section folded: what each leaves carried
-over, nothing matched again. True when that could be done; NIL, nothing
-changed, when NEW has an entry OLD had not or a filter is not worked out.
-O(entries)."
-  (let ((chain (search-filter-chain filtering))
-        (places (make-hash-table :test 'equal))
+(defun filters-held-for (filtering old)
+  "What the filters of FILTERING leave of OLD, a list's source, as (OLD .
+HELD), HELD a list of (FILTER KEPT OWN) as they hold it, for CARRIED-FILTERS;
+NIL when one is not worked out for OLD. O(filters)."
+  (let ((chain (search-filter-chain filtering)))
+    (when (and old chain (every (lambda (filter) (eq (search-filter-source filter) old)) chain))
+      (cons old (mapcar (lambda (filter) (list filter (search-filter-kept filter) (search-filter-own filter)))
+                        chain)))))
+
+(defun carried-filters (filtering old new held)
+  "What HELD, the filters of FILTERING as they left OLD, a list's source
+\(FILTERS-HELD-FOR), leave of NEW, the list drawn again with entries OLD had
+\(EQUAL), as when an entry is marked or a section folded: nothing matched
+again. A list of (FILTER KEPT COUNT ALONE OWN), KEPT and OWN NEW's bits and
+COUNT and ALONE how many entries they leave (ALONE and OWN NIL unless the
+filters are judged apart); NIL when NEW has an entry OLD had not. It changes
+nothing, so that it runs on a job's thread. O(entries)."
+  (let ((places (make-hash-table :test 'equal))
         (entries (list-source-entries new)))
-    (when (and chain (every (lambda (filter) (eq (search-filter-source filter) old)) chain))
-      (loop for entry across (list-source-entries old)
-            for i from 0
-            when entry do (setf (gethash entry places) i))
-      (when (every (lambda (entry) (or (null entry) (nth-value 1 (gethash entry places)))) entries)
-        (dolist (filter chain t)
-          (let ((before (search-filter-kept filter))
-                (bits (make-array (length entries) :element-type 'bit :initial-element 0))
-                (count 0))
-            (loop for entry across entries
-                  for i from 0
-                  when (and entry (= 1 (sbit before (gethash entry places))))
-                    do (setf (sbit bits i) 1)
-                       (when (and (entry-start-p entries i) (not (heading-entry-p filtering entry))) (incf count)))
-            (keep-worked-out filter new bits count)))))))
+    (loop for entry across (list-source-entries old)
+          for i from 0
+          when entry do (setf (gethash entry places) i))
+    (when (every (lambda (entry) (or (null entry) (nth-value 1 (gethash entry places)))) entries)
+      (flet ((carried (before)
+               ;; BEFORE, bits of OLD's entries, for NEW's, and how many entries they leave
+               (let ((bits (make-array (length entries) :element-type 'bit :initial-element 0))
+                     (count 0))
+                 (loop for entry across entries
+                       for i from 0
+                       when (and entry (= 1 (sbit before (gethash entry places))))
+                         do (setf (sbit bits i) 1)
+                            (when (and (entry-start-p entries i) (not (heading-entry-p filtering entry)))
+                              (incf count)))
+                 (values bits count))))
+        (loop for (filter kept own) in held
+              collect (multiple-value-bind (bits count) (carried kept)
+                        (multiple-value-bind (own-bits alone) (and own (carried own))
+                          (list filter bits count alone own-bits))))))))
 
 (defun filters-to-work-out (filtering)
   "The filters of FILTERING's chain whose entries are not yet worked out for
@@ -486,9 +524,9 @@ editor's thread. For a list, that means no more text given of its entries than
 their lines, and no more text than *SEARCH-FILTER-QUICK-CHARACTERS* characters.
 For a file of records, it means no more octets to look at than that, namely
 those of the runs PREVIOUS leaves (LINES-MATCHING), or of every record when it
-is NIL."
+is NIL or the filters are APART."
   (if (list-filtering-lines filtering)
-      (< (if previous
+      (< (if (and previous (not (list-filtering-apart filtering)))
              (runs-octets previous)
              (tuatara.text:rope-octet-length (tuatara.text:version-rope (list-filtering-source filtering))))
          *search-filter-quick-characters*)

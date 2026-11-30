@@ -574,6 +574,32 @@ three
 three
 ")
     (nil "A<POINT>X<MARK>B" "C-w C-S-<backspace>" "<POINT>" "AXB")
+    (nil "<POINT>a
+b
+c
+d" "C-u 2 C-k" "<POINT>c
+d" "a
+b
+")
+    (nil "<POINT>a
+b" "C-u 5 C-k" "<POINT>" "a
+b")
+    (nil "a
+b
+c<POINT>d" "C-u 0 C-k" "a
+b
+<POINT>d" "c")
+    (nil "a
+b
+c<POINT>d" "C-u - 1 C-k" "a
+<POINT>d" "b
+c")
+    (nil "ab<POINT>   
+cd" "C-k" "ab<POINT>cd" "   
+")
+    (nil "ab<POINT> x
+cd" "C-k" "ab<POINT>
+cd" " x")
     (nil "<POINT>abcde" "M-z c" "<POINT>cde" "ab")
     (nil "<POINT>abcde abc123" "C-u 2 M-z c" "<POINT>c123" "abcde ab")
     (nil "<POINT>abcdeCXYZ" "M-z C" "<POINT>CXYZ" "abcde")
@@ -720,16 +746,17 @@ thread (*rewrite-threshold* 0)."
       (is string= (format nil ";; ;; a~%;; (b)~%") (both "V j C" (format nil ";; a~%(b)~%") mode))
       (is string= (format nil "(foo)~%  (bar)~%")
           (large-text '("V j C" "u") (format nil "(foo)~%  (bar)~%") :mode mode))))
-  ;; and it goes there, saying so
+  ;; and it goes there, saying so, each piece slowed so that the work is not done before the frame is drawn
   (with-background ()
-    (flet ((shows (keys text words &optional mode)
-             (true (tuatara.frontend.fake:fake-frame-showing
-                    (run-keys-in-turns (list keys "") :text text :width 150 :height 10 :mode mode) words)
-                   "~a" keys)))
-      (shows "% M-x u p c a s e - r e g i o n RET" "hello" "Changing the case of the region in the background")
-      (shows "V j g j" (format nil "a~%b") "Joining the lines in the background")
-      (shows "V j C" (format nil "(a)~%(b)") "Commenting or uncommenting the lines in the background"
-             'tuatara.defaults::lisp-mode)))
+    (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.1))))
+      (flet ((shows (keys text words &optional mode)
+               (true (tuatara.frontend.fake:fake-frame-showing
+                      (run-keys-in-turns (list keys "") :text text :width 150 :height 10 :mode mode) words)
+                     "~a" keys)))
+        (shows "% M-x u p c a s e - r e g i o n RET" "hello" "Changing the case of the region in the background")
+        (shows "V j g j" (format nil "a~%b") "Joining the lines in the background")
+        (shows "V j C" (format nil "(a)~%(b)") "Commenting or uncommenting the lines in the background"
+               'tuatara.defaults::lisp-mode))))
   ;; what has no way to the background says so and changes nothing
   (with-background ()
     (flet ((says (keys text what &optional mode)
@@ -954,6 +981,20 @@ thread (*rewrite-threshold* 0)."
     (:css-mode "a { b: c; }<POINT>
 " "M-x t o g g l e - c o m m e n t - l i n e s - r e t RET" "/* a { b: c; } */
 <POINT>")
+    (:bash-mode "<POINT>aaaa
+bbbb
+cccc
+dddd
+" "C-u 3 M-x t o g g l e - c o m m e n t - l i n e s - r e t RET" "# aaaa
+# bbbb
+# cccc
+<POINT>dddd
+")
+    (:bash-mode ,(format nil "<MARK>~cecho a~%<POINT>    echo b~%" #\Tab)
+     "M-x t o g g l e - c o m m e n t - l i n e s - r e t RET" ,(format nil "~c# echo a~%<POINT>    # echo b~%" #\Tab))
+    (:css-mode ,(format nil "<MARK>~ca { b: c; }~%<POINT>    d { e: f; }~%" #\Tab)
+     "M-x t o g g l e - c o m m e n t - l i n e s - r e t RET"
+     ,(format nil "~c/* a { b: c; } */~%<POINT>    /* d { e: f; } */~%" #\Tab))
     (:lisp-mode "<POINT>
 (b)
 " "M-;" ";; <POINT>
@@ -1182,3 +1223,65 @@ stands around takes it off).")
   (is string= (format nil "a b c~%d")
       (session-text (nth-value 1 (run-keys "C-u 2 M-x j o i n - s e l e c t e d - l i n e s RET"
                                            :text (format nil "a~%  b~%c~%d"))))))
+
+(define-test (simple kill-whole-line-follows-the-mode)
+  ;; C-S-<backspace> is a kill as C-w is: the Org statistics cookie above the item killed is counted again
+  (let ((text (format nil "* Tasks [1/2]~%- [X] a~%- [ ] b~%")))
+    (multiple-value-bind (f editor) (run-keys "C-n M-x k i l l - w h o l e - l i n e RET"
+                                              :file (records-file text :type "org") :width 60)
+      (declare (ignore f))
+      (is string= (format nil "* Tasks [0/1]~%- [ ] b~%") (session-text editor)))))
+
+(define-test (simple yank-refused-leaves-the-mark)
+  ;; a yank the read-only buffer refuses leaves the mark and the mark ring as they were
+  (multiple-value-bind (f editor) (run-keys "C-SPC C-f C-f M-w C-e C-x C-q C-y" :text "abcdef" :width 60)
+    (let ((b (session-buffer editor)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "read-only"))
+      (is = 0 (tuatara.buffer:buffer-mark b))
+      (is = 0 (length (tuatara.defaults::mark-ring b))))))
+
+(define-test (simple blanks-at-the-edge-of-a-narrowing)
+  ;; the spaces in sight at the start of the part shown go; those before it are not asked for
+  (multiple-value-bind (f editor)
+      (run-keys "C-f C-f C-f C-f C-SPC C-e C-x x n M-< M-x d e l e t e - h o r i z o n t a l - s p a c e RET"
+                :text "ab    cd" :width 70)
+    (declare (ignore f))
+    (tuatara.buffer:widen-buffer (session-buffer editor))
+    (is string= "ab  cd" (session-text editor))))
+
+(define-test (simple delete-spans-places-for-every-span)
+  ;; one place for each span given back, small or large, with or without text put in
+  (with-test-buffer (b "*spans*" :text "aaaa bbbb cccc")
+    (is equalp #(1 3) (tuatara.defaults::delete-spans b '((0 . 4) (5 . 9)) :replacements '("x" "y"))))
+  (with-test-buffer (b "*spans*" :text "aaaa bbbb cccc")
+    (is equalp #(0 1) (tuatara.defaults::delete-spans b '((0 . 4) (5 . 9)))))
+  (with-test-buffer (b "*spans*" :text "aaaa bbbb cccc")
+    (let ((tuatara.buffer:*large-edit-octets* 2))
+      (is equalp #(0 1) (tuatara.defaults::delete-spans b '((0 . 4) (5 . 9))))
+      (is string= "  cccc" (tuatara.buffer:buffer-string b))))
+  (with-test-buffer (b "*spans*" :text "aaaa bbbb cccc")
+    (let ((tuatara.buffer:*large-edit-octets* 2))
+      (is equalp #(2 3) (tuatara.defaults::delete-spans b '((0 . 4) (5 . 9)) :replacements '("xy")))
+      (is string= "xy  cccc" (tuatara.buffer:buffer-string b)))))
+
+(define-test (simple capitalised-across-apostrophes)
+  ;; an apostrophe between letters is part of the word, in text of any kind and in ASCII lines alike
+  (is string= "Don't It’s O'clock 'Quoted'" (tuatara.defaults::capitalised "don't it’s o'clock 'quoted'"))
+  (let ((octets (tuatara.text:string-octets "don't o'clock 'quoted'")))
+    (is string= "Don't O'clock 'Quoted'"
+        (tuatara.text:octets-string (tuatara.defaults::ascii-case octets 0 (length octets) :capital)))))
+
+(define-test (simple kill-whole-line-sends-once)
+  ;; a line killed whole from the middle reaches the clipboard once, the whole line, not its half before point
+  ;; first
+  (let ((sent '()))
+    (sb-int:encapsulate 'tuatara.defaults::send-to-clipboard 'count
+                        (lambda (function kill) (push kill sent) (funcall function kill)))
+    (unwind-protect
+         (multiple-value-bind (f editor) (run-keys "C-f C-f M-x k i l l - w h o l e - l i n e RET"
+                                                   :text (format nil "abcd~%efgh~%") :width 60)
+           (declare (ignore f))
+           (is string= (format nil "efgh~%") (session-text editor))
+           (is equal (list (format nil "abcd~%")) (mapcar (lambda (kill) (if (stringp kill) kill "rope")) sent))
+           (is string= (format nil "abcd~%") (first (tuatara.command:editor-kill-ring editor))))
+      (sb-int:unencapsulate 'tuatara.defaults::send-to-clipboard 'count))))

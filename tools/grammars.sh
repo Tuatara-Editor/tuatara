@@ -2,9 +2,9 @@
 # tools/grammars.sh --- Fetch and compile the tree-sitter library and grammars.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Fetch the tree-sitter library and the grammars listed in syntax/grammars.tsv,
-# each at its pinned commit, and compile them (in the toolbox when there is one; a scanner
-# written in C++ with the C++ compiler, the grammar linked with its library) into
-# build/grammars/: tuatara-syntax-helper (tree-sitter with syntax/syntax.c and
+# each at its pinned commit, and compile them (in the toolbox when there is
+# one; a scanner written in C++ with the C++ compiler, the grammar linked with
+# its library) into build/grammars/: tuatara-syntax-helper (tree-sitter with syntax/syntax.c and
 # syntax/helper.c, the program that runs the grammars for the editor) and
 # one NAME.so per grammar, from the directory the manifest's fifth column
 # names in its repository when it has one, and build/grammars/licenses/NAME/
@@ -32,6 +32,7 @@
 #        tools/grammars.sh --record NAME... | --all
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+. "$root/tools/grammar-build.sh"
 out="$root/build/grammars"
 sources="$root/build/grammar-sources"
 stamp="$out/.built-from"
@@ -45,7 +46,7 @@ if [ "${1:-}" = --record ]; then
     record="all"
   else
     for name in "$@"; do
-      if ! grep -v "^#" "$root/syntax/grammars.tsv" | cut -f1 | grep -qxF -- "$name"; then
+      if ! grammar_listed "$name"; then
         echo "tools/grammars.sh: no grammar called $name in syntax/grammars.tsv: nothing recorded." >&2
         exit 1
       fi
@@ -53,11 +54,21 @@ if [ "${1:-}" = --record ]; then
     record="all $*"
   fi
 fi
-wanted="$(cat "$root/syntax/grammars.tsv" "$root/syntax/grammar-inputs.sha256" "$root/syntax/syntax.c" "$root/syntax/helper.c" "$root/syntax/safe-ctype.h" "$root/syntax/counted-memory.h" "$root"/syntax/patches/*.patch "$root"/syntax/licenses/*.txt "$0" "$root/tools/grammars-inside.sh" "$root/tools/grammar-build.sh" "$root/tools/fetch.sh" "$root/tools/licence-names.sh" 2>/dev/null | sha256sum | cut -c1-16)"
+# what the build is made from: a file of them missing stops the script, saying which
+shopt -s nullglob
+inputs=("$root/syntax/grammars.tsv" "$root/syntax/grammar-inputs.sha256" "$root/syntax/syntax.c"
+        "$root/syntax/helper.c" "$root/syntax/safe-ctype.h" "$root/syntax/counted-memory.h"
+        "$root"/syntax/patches/*.patch "$root"/syntax/licenses/*.txt "$root/tools/grammars.sh"
+        "$root/tools/grammars-inside.sh" "$root/tools/grammar-build.sh" "$root/tools/fetch.sh"
+        "$root/tools/licence-names.sh")
+shopt -u nullglob
+wanted="$(cat "${inputs[@]}" | sha256sum | cut -c1-16)"
 if [ -z "$record" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$wanted" ] && [ -x "$out/tuatara-syntax-helper" ]; then
   exit 0
 fi
 mkdir -p "$out" "$sources" "$root/build/tools"
+# a build stopped part way is never taken for a whole one
+rm -f "$stamp"
 . "$root/tools/inside.sh"
 inside bash -euo pipefail "$root/tools/grammars-inside.sh" "$root" "$out" "$sources" "$record"
 [ -n "$record" ] && exit 0

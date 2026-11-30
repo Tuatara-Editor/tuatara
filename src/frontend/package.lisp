@@ -13,6 +13,7 @@ descriptions.")
            #:event #:event-p #:input-event-p #:make-event #:event-kind #:event-key #:event-width #:event-height
            #:event-files #:event-column #:event-row #:event-text #:event-frame #:dropped-name-p #:events-held
            #:event-queue #:make-event-queue #:queue-push #:queue-pop #:queue-empty-p #:queue-input-p #:tick-p
+           #:queued-frontend #:frontend-queue
            #:frontend-start #:frontend-stop #:frontend-size #:frontend-read-event #:frontend-read-event-timeout
            #:frontend-input-pending-p #:frontend-wake #:frontend-another #:frontend-frame #:frontend-raise
            #:frontend-bell
@@ -21,6 +22,7 @@ descriptions.")
            #:frontend-terminal-device #:frontend-lend-terminal #:frontend-clipboard #:frontend-set-title
            #:frontend-font-steps #:frontend-fonts #:frontend-font-faces #:frontend-set-font #:frontend-toggle-state
            #:frontend-desktop-style #:frontend-settings-changed #:frontend-renderers #:frontend-measure-drawing
+           #:renderer-name #:renderer-words
            #:padding-sides
            #:frontend-begin-frame #:frontend-put-row #:frontend-set-cursor #:frontend-end-frame
            #:image #:image-p #:make-image #:image-width #:image-height #:image-fit-scale #:image-channels #:image-pixels
@@ -33,6 +35,7 @@ descriptions.")
            ;; frontends in another process (src/frontend/remote.lisp)
            #:remote-frontend #:make-remote-frontend #:remote-client #:make-remote-client #:run-remote-client
            #:remote-refused #:remote-refused-words #:remote-refused-other #:malformed-message #:malformed-message-reason
+           #:message-timeout
            #:remote-request #:remote-exit-code #:remote-exit-words #:refuse-connection #:shut-and-close #:shown-words
            #:request #:make-request #:request-p #:request-directory #:request-terminal #:request-environment
            #:request-files #:request-safe #:request-hex #:request-standard-input #:request-diff #:request-merge
@@ -44,5 +47,5 @@ descriptions.")
            ;; the octets of a connection, sent and received, for other protocols over a local socket too
            #:outbox #:make-outbox #:outbox-octets #:outbox-fill #:outbox-room #:put-octets #:send-outbox
            #:inbox #:make-inbox #:inbox-octets #:inbox-start #:inbox-at #:inbox-stop #:inbox-deadline #:fill-inbox
-           #:take-place #:message-read #:malformed
+           #:take-place #:put-number #:take-number #:message-read #:malformed
            #:null-frontend #:make-null-frontend))

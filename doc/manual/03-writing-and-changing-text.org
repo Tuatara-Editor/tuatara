@@ -156,7 +156,7 @@ explains, and then ~d~. Press ~m w~ again before ~d~ to take one more word.
 | none  | ~DEL~                | =delete-backward-char=     | Deletes the character before the cursor. A number deletes that many. |
 | none  | ~C-d~, ~<delete>~    | =delete-char=              | Deletes the character after the cursor. A negative number deletes backwards. |
 | ~d~   | none                 | =delete-selection-or-char= | In NORMAL state. Cuts the selection, or deletes the characters under the cursor. A line selection takes the whole lines. |
-| ~D~   | ~C-k~                | =kill-line=                | Cuts the rest of the line. At the end of a line, cuts the line break, which joins the next line on. ~D~ is for NORMAL state. |
+| ~D~   | ~C-k~                | =kill-line=                | Cuts the rest of the line. At the end of a line, or with only spaces and tabs after the cursor, it cuts the line break too, which joins the next line on. A number cuts to the start of the line that many lines on, 0 cuts back to the start of the line, and a negative number cuts back that many lines. ~D~ is for NORMAL state. |
 | none  | ~C-S-<backspace>~    | =kill-whole-line=          | Cuts the whole line and its line break. A number cuts that many lines. |
 | none  | ~M-z~                | =zap-up-to-char=           | Cuts up to, and not including, the next character you type. |
 | none  | ~M-\~                | =delete-horizontal-space=  | Deletes the spaces and tabs around the cursor. With a number first, only those before it. |
@@ -206,7 +206,7 @@ ring over it, and chapter 4 describes it.
 |-------+-----------+-------------------+------------------------------------------|
 | none  | ~M-u~     | =upcase-word=     | Puts the next word in capitals and moves over it. A number does that many words, and a negative number does the words before the cursor. |
 | none  | ~M-l~     | =downcase-word=   | Puts the next word in small letters.     |
-| none  | ~M-c~     | =capitalize-word= | Makes the first letter a capital and the rest small. |
+| none  | ~M-c~     | =capitalize-word= | Makes the first letter a capital and the rest small. An apostrophe between letters belongs to the word, so =don't= becomes =Don't=. |
 | none  | ~C-x C-u~ | =upcase-region=   | Puts the selected text in capitals.      |
 | none  | ~C-x C-l~ | =downcase-region= | Puts the selected text in small letters. |
 
@@ -231,6 +231,10 @@ go unless you set =*undo-limit*=. Undo also covers work Tuatara does in the
 background. A replacement or a sort of a large file is one step, and it stands
 where you gave it: while it runs you can keep typing, and ~u~ (non-modal: ~C-/~)
 takes back your edits first and then the background job.
+
+When an undo or a redo leaves the text shorter, the window moves back so that
+no rows stay empty below its end while lines are hidden above: undoing a long
+paste in a short file shows the whole file again from its first line.
 
 *** Commands
 
@@ -338,7 +342,7 @@ past the mark and any check box: =- [ ] a task= continues six columns in.
 | Modal | Non-modal              | Command                    | What it does                           |
 |-------+------------------------+----------------------------+----------------------------------------|
 | ~g Q~ | ~M-q~                  | =fill-paragraph=           | Fills the paragraph at the cursor. In code, fills the comment there. Asks for the column first, with the buffer's offered. A number first answers the question. |
-| ~g q~ | ~C-z g q~              | =fill-region=              | Fills the paragraphs of the lines the selection touches. The lines before and after it are left alone. |
+| ~g q~ | ~C-z g q~              | =fill-region=              | Fills the paragraphs of the lines the selection touches. The lines before and after it are left alone. A selection of more than 2 MB is refused. |
 | none  | ~C-x f~                | =set-fill-column=          | Sets the fill column of this buffer for as long as Tuatara runs. A number first sets it without asking, as in ~C-u 72 C-x f~. |
 | none  | ~C-z TAB~              | =tab-to-tab-stop=          | Goes on to the next tab stop.          |
 | none  | ~C-M-\~                | =indent-region=            | Indents the selected lines as the mode indents them. |

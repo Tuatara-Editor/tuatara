@@ -479,7 +479,9 @@ another that you can see.
 
 A directory goes with everything in it, however many directories are inside. The
 setting =*directory-tree-depth-limit*= stops this at a very deep nesting, so
-that a loop made by mistake cannot run for ever.
+that a loop made by mistake cannot run for ever. A copy keeps the permissions,
+times and extended attributes of each file and directory, as far as the drive
+it goes to allows.
 
 ~M~ moves only into a directory. To move a file and also give it a new name, use
 ~R~ and a path, or copy it. When you copy a single entry you may type the
@@ -582,7 +584,10 @@ at it before you decide. ~q~ returns to your directory.
 
 A file that you trash on a USB stick goes to the stick's own trash and comes
 back to where it was. That is why the trash list has a section for each
-drive. When you pull the stick out, its trash goes with it.
+drive. When you pull the stick out, its trash goes with it. A trash on a
+stick that is not a directory of yours, a symbolic link put there for
+instance, is left alone: nothing is made where it leads, and the file is not
+trashed.
 
 The trash only moves a file. The bytes stay on the drive until the space is
 used again. If you really want a file's contents gone, ~g w~ wipes the marked

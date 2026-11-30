@@ -319,6 +319,23 @@ DESCRIPTION: (defmethod name :around (class t)), names without their packages."
           (specializers (member-if-not #'keywordp description)))
       (format nil "(defmethod ~a~{ ~a~} ~a)" (lisp-name-text symbol) (mapcar #'show qualifiers) (show specializers)))))
 
+(defun definition-sources (symbol type)
+  "Where the definitions of SYMBOL of TYPE (a key of *DEFINITION-HEADS*) are,
+as the running Lisp recorded them: a list of (SOURCE . DESCRIPTION), SOURCE an
+SB-INTROSPECT:DEFINITION-SOURCE; for a method, DESCRIPTION its qualifiers then
+the names of its specializers, (:AROUND INTEGER), else NIL."
+  (if (eq type :method)
+      (and (fboundp symbol) (typep (fdefinition symbol) 'generic-function)
+           (loop for method in (sb-mop:generic-function-methods (fdefinition symbol))
+                 collect (cons (sb-introspect:find-definition-source method)
+                               (append (method-qualifiers method)
+                                       (mapcar (lambda (specializer)
+                                                 (if (typep specializer 'sb-mop:eql-specializer)
+                                                     (list 'eql (sb-mop:eql-specializer-object specializer))
+                                                     (class-name specializer)))
+                                               (sb-mop:method-specializers method))))))
+      (mapcar #'list (sb-introspect:find-definition-sources-by-name symbol type))))
+
 (defun lisp-definitions (symbol)
   "Where SYMBOL is defined, a list of DEFINITION: the sources the running Lisp
 recorded for it, every kind of definition, and the buffers definitions of it
@@ -357,30 +374,28 @@ were evaluated from in this session."
           unless (or (and (eq type :function) (fboundp symbol)
                           (or (macro-function symbol) (typep (fdefinition symbol) 'generic-function)))
                      (and (eq type :function) (init-file-definition symbol)))
-          do (dolist (source (ignoring-errors-reported ("finding where ~s is defined" symbol)
-                               (sb-introspect:find-definition-sources-by-name symbol type)))
-               (let* ((path (sb-introspect:definition-source-pathname source))
-                      (offset (sb-introspect:definition-source-character-offset source))
-                      (form-path (sb-introspect:definition-source-form-path source))
-                      (file (and path (ignoring-errors-reported ("naming the file of ~s" symbol)
-                                        (source-file-here (namestring (translate-logical-pathname path))))))
-                      (description (ignoring-errors-reported ("describing a definition of ~s" symbol)
-                                     (sb-introspect::definition-source-description source)))
-                      (key (list file offset form-path description)))
-                 (when (and file (not (gethash key seen)))
-                   (setf (gethash key seen) t)
-                   (push (make-definition (if (eq type :method)
-                                              (method-summary symbol description)
-                                              (format nil
-                                                      "(~a ~a)"
-                                                      (if (and (eq type :function) (gethash symbol *commands*))
-                                                          "define-command"
-                                                          head)
-                                                      (lisp-name-text symbol)))
-                                          file
-                                          (let ((file file) (offset offset) (form (first form-path)))
-                                            (lambda () (locate-in-file file symbol offset form))))
-                         out)))))
+          do (loop for (source . description) in (ignoring-errors-reported ("finding where ~s is defined" symbol)
+                                                    (definition-sources symbol type))
+                   do (let* ((path (sb-introspect:definition-source-pathname source))
+                             (offset (sb-introspect:definition-source-character-offset source))
+                             (form-path (sb-introspect:definition-source-form-path source))
+                             (file (and path (ignoring-errors-reported ("naming the file of ~s" symbol)
+                                               (source-file-here (namestring (translate-logical-pathname path))))))
+                             (key (list file offset form-path description)))
+                        (when (and file (not (gethash key seen)))
+                          (setf (gethash key seen) t)
+                          (push (make-definition (if (eq type :method)
+                                                     (method-summary symbol description)
+                                                     (format nil
+                                                             "(~a ~a)"
+                                                             (if (and (eq type :function) (gethash symbol *commands*))
+                                                                 "define-command"
+                                                                 head)
+                                                             (lisp-name-text symbol)))
+                                                 file
+                                                 (let ((file file) (offset offset) (form (first form-path)))
+                                                   (lambda () (locate-in-file file symbol offset form))))
+                                out)))))
     ;; a file's definitions together, in the order they come in it
     (stable-sort (nreverse out) #'string< :key #'definition-group)))
 

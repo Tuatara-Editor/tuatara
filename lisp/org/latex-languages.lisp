@@ -2,7 +2,7 @@
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; #+LANGUAGE: sv in a note makes its PDF hyphenate, name its contents and
-;;;; captions, and its Word document name them, in Swedish.  One table
+;;;; captions, and its Word document name them, in Swedish. One table
 ;;;; (*EXPORT-LANGUAGES*) gives, for each language code, its name for
 ;;;; polyglossia (xelatex, lualatex) and for babel (pdflatex), the TeX Live
 ;;;; hyphenation patterns it needs, and the words Word's export prints.
@@ -111,8 +111,7 @@ set a language themselves; a code not in *EXPORT-LANGUAGES* is said so once
       ((null code) "")
       ((latex-loads-language-p *org-latex-template*
                                (format nil "~{~a~%~}" (append (org-export-keyword-all "LATEX_HEADER")
-                                                              (org-export-keyword-all "LATEX_HEADER_EXTRA")))
-                               (or (org-export-keyword "LATEX_CLASS_OPTIONS") ""))
+                                                              (org-export-keyword-all "LATEX_HEADER_EXTRA"))))
        "")
       (t
        (let ((row (export-language code))
@@ -158,7 +157,10 @@ CLOSING-SINGLE). A language not here, or a note with none, gets
 
 (defun export-quote-marks ()
   "The four quotation marks (opening double, closing double, opening single,
-closing single) for the note being written, by its #+LANGUAGE:."
-  (let* ((code (or (export-language-code) "en"))
-         (language (string-downcase (subseq code 0 (position-if (lambda (c) (find c "-_")) code)))))
-    (or (rest (assoc language *export-quote-marks* :test #'string=)) *english-quote-marks*)))
+closing single) for the note being written, by its #+LANGUAGE:; worked out
+once for its keywords, not for each quote mark."
+  (flet ((marks ()
+           (let* ((code (or (export-language-code) "en"))
+                  (language (string-downcase (subseq code 0 (position-if (lambda (c) (find c "-_")) code)))))
+             (or (rest (assoc language *export-quote-marks* :test #'string=)) *english-quote-marks*))))
+    (if *org-export* (org-export-per-keywords 'quote-marks #'marks) (marks))))

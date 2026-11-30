@@ -172,7 +172,9 @@ sequence is kept for the next; the command a sequence is bound to (the
 question's own keys first) runs; a character bound to nothing is typed into
 the answer. The text offered stops being selected after any key but those
 that end the question. A mark of what a deletion deletes goes with any key
-but the command that set it (MARK-MINIBUFFER-DELETION)."
+but the command that set it (MARK-MINIBUFFER-DELETION). An error in the
+command is said where the question shows its messages and the question goes
+on; \\`C-g' still ends it."
   (let* ((specs (append (editor-pending editor) (list (tuatara.frontend:key-spec key))))
          (binding (resolve-keys editor specs)))
     (cond ((keymap-p binding) (setf (editor-pending editor) specs))
@@ -181,7 +183,7 @@ but the command that set it (MARK-MINIBUFFER-DELETION)."
            (let ((command (find-command binding))
                  (marked *minibuffer-deletion-mark*))
              (if command
-                 (funcall command)
+                 (call-in-question binding command)
                  (message "No command ~a" binding))
              (unless (member binding '(minibuffer-finish minibuffer-submit-input minibuffer-cancel))
                (setf *minibuffer-initial-selected* nil))
@@ -198,10 +200,19 @@ but the command that set it (MARK-MINIBUFFER-DELETION)."
              (when *minibuffer-hidden* (wipe-string typed))))
           (t (setf (editor-pending editor) '())))))
 
+(defun call-in-question (what function &rest arguments)
+  "Call FUNCTION with ARGUMENTS for WHAT, a name for messages, while a
+question is asked: an error is said and the question goes on, and \\`C-g'
+ends the question as ever. NIL after an error, else what FUNCTION returns."
+  (flet ((call () (apply function arguments)))
+    (declare (dynamic-extent #'call))
+    (call-with-guard #'call what 'call-in-question :quit :pass)))
+
 (defun after-minibuffer-change (editor before rewrite changed)
   "Call READ-STRING's REWRITE and CHANGED for the text EDITOR's minibuffer
 holds now, BEFORE being the text before the last key or paste: REWRITE when
-the text grew with the cursor at its end, CHANGED when it differs."
+the text grew with the cursor at its end, CHANGED when it differs. An error
+in CHANGED is said and the question goes on (CALL-IN-QUESTION)."
   (let ((text (editor-minibuffer-text editor)))
     (when (and rewrite (> (length text) (length before)) (= (editor-minibuffer-point editor) (length text)))
       (let ((rewritten (funcall rewrite text)))
@@ -209,7 +220,33 @@ the text grew with the cursor at its end, CHANGED when it differs."
           (setf (editor-minibuffer-text editor) rewritten
                 (editor-minibuffer-point editor) (length rewritten))))))
   (when (and changed (string/= before (editor-minibuffer-text editor)))
-    (funcall changed (editor-minibuffer-text editor))))
+    (call-in-question 'changed changed (editor-minibuffer-text editor))))
+
+(defun answer-event (editor event take-in)
+  "Act on EVENT, read while EDITOR's minibuffer asks a question: C-g, the
+window closed or files dropped end it; a tick has TAKE-IN, a function of no
+arguments, take in the candidates come meanwhile; text pasted is typed into
+the answer; a key is handled (HANDLE-MINIBUFFER-KEY). True when EVENT is a key
+to be handled after the choice waiting for all the candidates is made."
+  (let ((completion (editor-completion editor)))
+    (case (tuatara.frontend:event-kind event)
+      (:quit (keyboard-quit-signal))
+      (:tick (when completion (funcall take-in)) nil)
+      ((:close :drop)
+       ;; the window closed or files dropped: the question ends as C-g ends it
+       (setf (editor-deferred editor) (append (editor-deferred editor) (list event)))
+       (keyboard-quit-signal))
+      ;; text pasted: typed into the answer, none of it taken for keys
+      (:paste
+       (minibuffer-take-pasted (tuatara.frontend:event-text event))
+       ;; a secret pasted is left in the answer alone
+       (when *minibuffer-hidden* (wipe-string (tuatara.frontend:event-text event)))
+       nil)
+      (:key
+       (let ((key (tuatara.frontend:event-key event)))
+         (if (and completion (completion-done-pending completion) (not (quit-key-p key)))
+             t
+             (progn (handle-minibuffer-key editor key) nil)))))))
 
 (defun read-string (prompt &rest arguments
                     &key (initial "") complete select-initial changed rewrite update keymap history completion fresh
@@ -334,24 +371,9 @@ should hold, are shown beside it while it is asked (CALL-WITH-QUESTION-DETAILS).
                             ;; what a key said is shown until the next one is typed
                             (when (member (tuatara.frontend:event-kind event) '(:key :paste))
                               (setf (editor-message editor) nil))
-                            (case (tuatara.frontend:event-kind event)
-                              (:quit (keyboard-quit-signal))
-                              (:tick (when completion (take-in)))
-                              ((:close :drop)
-                               ;; the window closed or files dropped: the question ends as C-g ends it
-                               (setf (editor-deferred editor) (append (editor-deferred editor) (list event)))
-                               (keyboard-quit-signal))
-                              ;; text pasted: typed into the answer, none of it taken for keys
-                              (:paste
-                               (minibuffer-take-pasted (tuatara.frontend:event-text event))
-                               ;; a secret pasted is left in the answer alone
-                               (when *minibuffer-hidden* (wipe-string (tuatara.frontend:event-text event))))
-                              (:key
-                               (let ((key (tuatara.frontend:event-key event)))
-                                 (if (and completion (completion-done-pending completion) (not (quit-key-p key)))
-                                     ;; a choice waits for all to come: what is typed meanwhile is for after it
-                                     (setf held (append held (list event)))
-                                     (handle-minibuffer-key editor key)))))
+                            ;; a choice waits for all to come: what is typed meanwhile is for after it
+                            (when (answer-event editor event #'take-in)
+                              (setf held (append held (list event))))
                             (after-minibuffer-change editor before rewrite changed)))))))
            (setf answered t))
       (let ((popup (editor-popup editor)))
@@ -365,7 +387,9 @@ should hold, are shown beside it while it is asked (CALL-WITH-QUESTION-DETAILS).
             (editor-minibuffer-text editor) nil
             (editor-minibuffer-count editor) nil
             (editor-minibuffer-completer editor) nil
-            (editor-completion editor) nil)
+            (editor-completion editor) nil
+            ;; a key sequence begun in the question ends with it
+            (editor-pending editor) '())
       ;; the rows the candidates took go back to the windows before the command goes on
       (fit-windows editor))))
 
@@ -443,9 +467,10 @@ the work going on, the echo area saying \"(\\`C-g' stops waiting)\". Any
 other key is kept to be handled after the command (EDITOR-UNREAD), as typed;
 a window resized is redrawn, and one closed or files dropped on it are dealt
 with after the command. True when the work ended; else NIL and, as a second
-value, :RUNNING when it had not. Work told to stop that does not end in the
-two seconds is left to end on its own, the echo area saying so, and THREAD,
-when given, the debug log. With no editor showing, it simply waits."
+value, :RUNNING when it had not. Work told to stop that does not end within
+TUATARA.RUNTIME:*STOP-WAIT* seconds is left to end on its own, the echo area
+saying so, and THREAD, when given, the debug log. With no editor showing, it
+simply waits."
   (let* ((editor *editor*)
          (frontend (and editor (frame-frontend (editor-frame editor))))
          (shown nil)
@@ -471,7 +496,7 @@ when given, the debug log. With no editor showing, it simply waits."
           (when (and (functionp message) (>= (get-internal-real-time) next)) (show))
           (when (pending-quit-p editor)
             (cond ((null stop) (return-from wait-while-interruptibly (values nil :running)))
-                  ((progn (funcall stop) (running-p 2))
+                  ((progn (funcall stop) (running-p tuatara.runtime:*stop-wait*))
                    (when thread (tuatara.runtime:left-running thread "Work stopped with C-g"))
                    (message "Stopped; what was under way did not end at once and ends on its own")
                    (return-from wait-while-interruptibly (values nil :running)))
@@ -729,14 +754,6 @@ completions of that word beside it."
   (let ((p (editor-minibuffer-point *editor*)))
     (replace-minibuffer-text p p string)))
 
-(define-command universal-argument ()
-  "Begin a numeric prefix argument: \\[universal-argument] alone means 4,
-\\[universal-argument] \\[universal-argument] 16, digits after it give their number,
-a leading minus negates."
-  (setf (editor-collecting-prefix *editor*) t)
-  (set-prefix *editor* :fresh)
-  (echo "\\[universal-argument]-"))
-
 (define-command minibuffer-finish (:interactive nil)
   "Finish minibuffer input: the selected candidate, or the text typed where
 none is chosen, goes to the command that asked."
@@ -886,44 +903,45 @@ nowhere else, not the kill ring."
 
 (defun install-minibuffer-keys (keymap)
   "Bind the editing keys of the minibuffer in KEYMAP."
-  (define-key keymap "RET" 'minibuffer-finish)
-  (define-key keymap "C-g" 'minibuffer-cancel)
-  (define-key keymap "ESC" 'minibuffer-cancel)
-  (define-key keymap "DEL" 'minibuffer-backward-delete-char)
-  (define-key keymap "C-h" 'minibuffer-backward-delete-char)
-  (define-key keymap "<left>" 'minibuffer-backward-char)
-  (define-key keymap "C-b" 'minibuffer-backward-char)
-  (define-key keymap "<right>" 'minibuffer-forward-char)
-  (define-key keymap "C-f" 'minibuffer-forward-char)
-  (define-key keymap "C-a" 'minibuffer-beginning)
-  (define-key keymap "<home>" 'minibuffer-beginning)
-  (define-key keymap "C-e" 'minibuffer-end)
-  (define-key keymap "<end>" 'minibuffer-end)
-  (define-key keymap "C-k" 'minibuffer-kill-line)
-  (define-key keymap "C-y" 'minibuffer-paste)
-  (define-key keymap "C-V" 'minibuffer-paste)
-  (define-key keymap "S-<insert>" 'minibuffer-paste)
-  (define-key keymap "C-u" 'minibuffer-clear)
-  (define-key keymap "C-<backspace>" 'minibuffer-backward-kill-word)
-  (define-key keymap "M-DEL" 'minibuffer-backward-kill-word)
-  (define-key keymap "C-w" 'minibuffer-backward-kill-to-space)
-  (define-key keymap "M-d" 'minibuffer-kill-word)
-  (define-key keymap "M-b" 'minibuffer-backward-word)
-  (define-key keymap "C-<left>" 'minibuffer-backward-word)
-  (define-key keymap "M-f" 'minibuffer-forward-word)
-  (define-key keymap "C-<right>" 'minibuffer-forward-word)
-  (define-key keymap *taller-panel-key* 'minibuffer-toggle-tall)
-  (define-key keymap "C-n" 'minibuffer-next-candidate)
-  (define-key keymap "<down>" 'minibuffer-next-candidate)
-  (define-key keymap "C-p" 'minibuffer-previous-candidate)
-  (define-key keymap "<up>" 'minibuffer-previous-candidate)
-  (define-key keymap "TAB" 'minibuffer-complete)
-  (define-key keymap "C-M-i" 'minibuffer-complete)
-  (define-key keymap "M-TAB" 'minibuffer-complete)
-  (define-key keymap "M-p" 'minibuffer-previous-history)
-  (define-key keymap "M-n" 'minibuffer-next-history)
-  (define-key keymap "C-j" 'minibuffer-submit-input)
-  (define-key keymap "M-RET" 'minibuffer-submit-input))
+  (define-keys keymap
+    `(("RET" minibuffer-finish)
+      ("C-g" minibuffer-cancel)
+      ("ESC" minibuffer-cancel)
+      ("DEL" minibuffer-backward-delete-char)
+      ("C-h" minibuffer-backward-delete-char)
+      ("<left>" minibuffer-backward-char)
+      ("C-b" minibuffer-backward-char)
+      ("<right>" minibuffer-forward-char)
+      ("C-f" minibuffer-forward-char)
+      ("C-a" minibuffer-beginning)
+      ("<home>" minibuffer-beginning)
+      ("C-e" minibuffer-end)
+      ("<end>" minibuffer-end)
+      ("C-k" minibuffer-kill-line)
+      ("C-y" minibuffer-paste)
+      ("C-V" minibuffer-paste)
+      ("S-<insert>" minibuffer-paste)
+      ("C-u" minibuffer-clear)
+      ("C-<backspace>" minibuffer-backward-kill-word)
+      ("M-DEL" minibuffer-backward-kill-word)
+      ("C-w" minibuffer-backward-kill-to-space)
+      ("M-d" minibuffer-kill-word)
+      ("M-b" minibuffer-backward-word)
+      ("C-<left>" minibuffer-backward-word)
+      ("M-f" minibuffer-forward-word)
+      ("C-<right>" minibuffer-forward-word)
+      (,*taller-panel-key* minibuffer-toggle-tall)
+      ("C-n" minibuffer-next-candidate)
+      ("<down>" minibuffer-next-candidate)
+      ("C-p" minibuffer-previous-candidate)
+      ("<up>" minibuffer-previous-candidate)
+      ("TAB" minibuffer-complete)
+      ("C-M-i" minibuffer-complete)
+      ("M-TAB" minibuffer-complete)
+      ("M-p" minibuffer-previous-history)
+      ("M-n" minibuffer-next-history)
+      ("C-j" minibuffer-submit-input)
+      ("M-RET" minibuffer-submit-input))))
 
 (defun read-typed-answer (prompt answers &key details)
   "Ask PROMPT in the minibuffer, an answer typed and ended with \\`RET', for

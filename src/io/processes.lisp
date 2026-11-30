@@ -144,21 +144,28 @@ the SESSIONS, from /proc; BUFFER is read into (PROCESS-GROUP-AND-SESSION)."
   "The numbers of the processes in the session numbered SESSION, from /proc."
   (processes-in '() (list session)))
 
+(defun open-pidfd (pid)
+  "A descriptor of its own holding the process with process id (PID)
+\(pidfd_open), or NIL with errno as a second value."
+  (let ((fd (%pidfd-open 434 pid 0)))  ; pidfd_open
+    (if (>= fd 0) fd (values nil (sb-alien:get-errno)))))
+
 (defun signal-process-if (pid test signal)
   "Send SIGNAL to the process with process id (PID) when TEST, a function of
 no arguments looking at it in /proc, is true, the process held by a
 descriptor of its own (pidfd) meanwhile, so that the signal never reaches
-another given its number after it ended. Where the system has no such
-descriptors, sent by its number once TEST is true. True when it was sent."
+another given its number after it ended. Where no such descriptor can be had
+\(the system has none, or a filter refuses the call), sent by its number once
+TEST is true; never when the process is gone. True when it was sent."
   (flet ((pidfd-signal (fd signal)
            (zerop (%pidfd-send-signal 424 fd signal (null-pointer) 0))))  ; pidfd_send_signal
-    (let ((fd (%pidfd-open 434 pid 0)))  ; pidfd_open
-      (cond ((>= fd 0)
+    (multiple-value-bind (fd errno) (open-pidfd pid)
+      (cond (fd
              (unwind-protect
                   ;; still the one held when it was looked at: no other can have its number
                   (and (funcall test) (pidfd-signal fd 0) (pidfd-signal fd signal))
                (sb-posix:close fd)))
-            ((= (sb-alien:get-errno) sb-posix:enosys)
+            ((/= errno sb-posix:esrch)
              (and (funcall test)
                   (handler-case (progn (sb-posix:kill pid signal) t) (sb-posix:syscall-error () nil))))))))
 

@@ -81,12 +81,12 @@ face has a :height."
 (defun org-headline-signs (buffer start end)
   "The signs headlines from octet START below END show in place of their last
 star (*ORG-BULLETS*), as ORG-DISPLAY-REPLACEMENTS has them."
-  (let ((found '()))
+  (let ((found '())
+        (bullets (setting-in-force '*org-bullets*)))
     (map-org-headlines buffer start end
                        (lambda (begin level)
                          (let ((star (+ begin level -1)))
-                           (push (list star (1+ star) (let ((bullets (setting-in-force '*org-bullets*)))
-                                                        (and bullets (nth (mod (1- level) (length bullets)) bullets)))
+                           (push (list star (1+ star) (and bullets (nth (mod (1- level) (length bullets)) bullets))
                                        (org-level-face level))
                                  found))))
     (nreverse found)))
@@ -99,6 +99,9 @@ only where the text still holds what it stands for."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (size (tuatara.text:rope-octet-length rope))
          (found '())
+         ;; the settings read once for the whole walk
+         (list-bullets (setting-in-force '*org-list-bullets*))
+         (checkbox-signs (setting-in-force '*org-checkbox-signs*))
          view from to)
     (labels ((written-p (at text &key (start 0) (end (length text)))
                ;; whether the text holds TEXT from START below END, ASCII, at octet AT: read in place
@@ -118,7 +121,7 @@ only where the text still holds what it stands for."
                                     unless (member (tuatara.text:rope-octet rope p) '(32 9))
                                       return p))
                           (sign (cdr (find-if (lambda (entry) (string= (car entry) bullet :start2 b-start :end2 b-end))
-                                              (setting-in-force '*org-list-bullets*)))))
+                                              list-bullets))))
                      (when (and at (< at end) (written-p at bullet :start b-start :end b-end))
                        (when sign
                          (push (list at (+ at b-length) sign :org-list-bullet) found))
@@ -129,7 +132,7 @@ only where the text still holds what it stands for."
                               (box-sign (and (< (+ box-at 2) (min size (+ line 200)))
                                              (org-property node :checkbox)
                                              (cdr (find-if (lambda (entry) (written-p box-at (car entry)))
-                                                           (setting-in-force '*org-checkbox-signs*))))))
+                                                           checkbox-signs)))))
                          ;; a space after the sign, so that one drawn wider than its cell is not half under the cursor
                          (when box-sign
                            (push (list box-at (+ box-at 3) (concatenate 'string box-sign " ") :org-checkbox)

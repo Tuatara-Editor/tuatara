@@ -482,6 +482,17 @@ opened again after."
         (false (tuatara.export::latex-synctex-file tex))
         (tuatara.io:delete-tree (tuatara.export::latex-build-place tex))))))
 
+(define-test (pdf-sync build-place-named-by-a-digest)
+  ;; the working directory of a file is named by a digest of its path, a fixed length of hex that
+  ;; is the same in every session
+  (with-test-directory (dir)
+    (let* ((tex (concatenate 'string (namestring dir) "doc.tex"))
+           (place (progn (alexandria:write-string-into-file "x" tex)
+                         (tuatara.export::latex-build-place tex))))
+      (true (cl-ppcre:scan "/doc.tex-[0-9a-f]{32}/$" place) "~a" place)
+      (is string= place (tuatara.export::latex-build-place tex))
+      (isnt string= (tuatara.defaults::text-digest-name "a") (tuatara.defaults::text-digest-name "b")))))
+
 (define-test (pdf-sync org-exports-kept-lean)
   (with-test-directory (dir)
     (let* ((org (namestring (merge-pathnames "notes.org" dir)))
@@ -744,3 +755,13 @@ opened again after."
       (sb-int:unencapsulate 'tuatara.text:rope-string 'counted)
       (sb-int:unencapsulate 'tuatara.buffer:buffer-string 'counted)
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (pdf-sync page-zero-kept-to-no-page)
+  ;; the records of a page numbered 0 are no page's: not kept, never given to the page after them
+  (flet ((text (zero)
+           (format nil "SyncTeX Version:1~%Input:1:/tmp/sample/a.tex~%Content:~%~:[~;{0~%~
+                        (1,5:6578177,1000000:13058048,600000,100000~%)~%}0~%~]{1~%~
+                        (1,10:6578177,1000000:13058048,600000,100000~%)~%}1~%"
+                   zero)))
+    (is = (tuatara.defaults::synctex-count (synctex-of (text nil)))
+        (tuatara.defaults::synctex-count (synctex-of (text t))))))

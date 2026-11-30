@@ -21,33 +21,33 @@ key edits the text typed as in any question there.")
                             (:copier nil))
   "State of an incremental search. STRING is what has been typed so far.
 DIRECTION is true when forward. REGEX is true when the pattern is a regular
-expression rather than literal text. ORIGIN is where point was when it started.
-REGION is the active region then as (START . END), or NIL. PRESET, for a prompt
-opened for replacing (\\[query-replace]), is a plist whose :FLAGS apply as
-though typed. Its :EVERY, true for \\[query-replace], replaces every match
-and reads no prefix, a - or % at the start being part of the pattern. Its
-:EVERY-AFTER-PERCENT, true for \\[replace-regexp], takes the scope from what
-is selected, as f does, flags refused. PRESET is NIL otherwise. MATCH is the current (START . END) or NIL. FAILING is
-true when the last search found nothing. WRAPPED is true after continuing from
-the other end. STOPPED is the offset a search began from when the next key cut
-it short, or NIL. BACKGROUND, while a search goes on on a thread of its own, is
-\(RESULT CANCEL): RESULT is a cons whose car it fills, and CANCEL one whose car
-stops it. EXIT-WHEN-FOUND is true when the search is to end once that thread has
-found its match. SLOW is true when the pattern was found so slow on this text
-that one line held the search up. The search then goes on in the background and
-lights no other matches. REFUSED is true when \\<search>\\[search-exit] was
-refused because the pattern cannot be used, until the string changes. HISTORY is
-the earlier states, newest first, gone back to as what was typed is taken back.
-FILTERING is, for a search that narrows a list (SEARCH-FILTER-REGEX), that list.
-For the matches of a list's filters lit elsewhere (LIGHT-SEARCH-FILTERS), it is
-the buffer they are lit in, its string then all pattern, a slash or a leading %
-in it standing for itself. COUNT is how many matches there are and which the
-current one is, as (KEY TOTAL ANCHOR BEFORE). KEY is what they were counted for,
-and BEFORE how many come before the match starting at ANCHOR. COUNTING, while
-they are counted on a thread of its own, is (KEY RESULT CANCEL). COUNT-WORDS is
-what the prompt last said of the count. TALLY is, for a replacement, its count
-of the matches it replaces (a PATTERN-COUNT). The last slots are caches of the
-parsed string and its compiled pattern."
+expression rather than literal text. ORIGIN is where point was when it
+started. REGION is the active region then as (START . END), or NIL. PRESET,
+for a prompt opened for replacing (\\[query-replace]), is a plist whose :FLAGS
+apply as though typed. Its :EVERY, true for \\[query-replace], replaces every
+match and reads no prefix, a - or % at the start being part of the pattern.
+Its :EVERY-AFTER-PERCENT, true for \\[replace-regexp], takes the scope from
+what is selected, as f does, flags refused. PRESET is NIL otherwise. MATCH is
+the current (START . END) or NIL. FAILING is true when the last search found
+nothing. WRAPPED is true after continuing from the other end. STOPPED is the
+offset a search began from when the next key cut it short, or NIL. BACKGROUND,
+while a search goes on on a thread of its own, is (RESULT CANCEL): RESULT is a
+cons whose car it fills, and CANCEL one whose car stops it. EXIT-WHEN-FOUND is
+true when the search is to end once that thread has found its match. SLOW is
+true when the pattern was found so slow on this text that one line held the
+search up. The search then goes on in the background and lights no other
+matches. HISTORY is the earlier
+states, newest first, gone back to as what was typed is taken back. FILTERING
+is, for a search that narrows a list (SEARCH-FILTER-REGEX), that list. For the
+matches of a list's filters lit elsewhere (LIGHT-SEARCH-FILTERS), it is the
+buffer they are lit in, its string then all pattern, a slash or a leading % in
+it standing for itself. COUNT is how many matches there are and which the
+current one is, as (KEY TOTAL ANCHOR BEFORE). KEY is what they were counted
+for, and BEFORE how many come before the match starting at ANCHOR. COUNTING,
+while they are counted on a thread of its own, is (KEY RESULT CANCEL).
+COUNT-WORDS is what the prompt last said of the count. TALLY is, for a
+replacement, its count of the matches it replaces (a PATTERN-COUNT). The last
+slots are caches of the parsed string and its compiled pattern."
   (string "" :type string :documentation "The search string typed so far.")
   (direction t :documentation "True when searching forward.")
   (regex t :documentation "True when the pattern is a regular expression, NIL for literal text.")
@@ -62,7 +62,6 @@ parsed string and its compiled pattern."
   (exit-when-found nil :documentation "True when the search ends once its search in the background is done.")
   (slow nil
         :documentation "True when the pattern was found too slow on this text to search for on the editor's thread.")
-  (refused nil :documentation "True when the search's question was not ended because its pattern cannot be used.")
   (history '() :documentation "Earlier states, gone back to as what was typed is taken back.")
   (filtering nil :documentation "For a search that narrows a list, that list (or where its filters are lit); else NIL.")
   (count nil :documentation "The matches counted, a SEARCH-COUNT, or NIL.")
@@ -70,7 +69,8 @@ parsed string and its compiled pattern."
   (count-words nil :documentation "What the prompt last said of the count, kept while the matches are counted again.")
   (tally nil :documentation "For a replacement, its count of the matches it replaces (a PATTERN-COUNT), or NIL.")
   (parsed nil :documentation "Cache: (KEY . SEARCH-LINE) for the string last parsed.")
-  (compiled nil :documentation "Cache: (KEY . (KIND MATCHER FOLD)) for the pattern last compiled."))
+  (compiled nil :documentation "Cache: the patterns last compiled, the newest first, at most two, each
+\(KEY . (MATCHER PROBLEM))."))
 
 (setf (documentation 'make-search-state 'function)
       "Return a fresh search state starting at ORIGIN; DIRECTION true means forward, REGEX true a regular
@@ -223,7 +223,10 @@ compiled once, however often it is asked about."
                           (loop for (start . end) in stretches sum (- end start))
                           (lambda (stop)
                             (if first-only
-                                (count-in-stretches (tuatara.buffer:buffer-text buffer) (search-filter-matcher filter)
+                                ;; SEARCH-FILTER is defined in a later file: called, not inlined
+                                (count-in-stretches (tuatara.buffer:buffer-text buffer)
+                                                    (locally (declare (notinline search-filter-matcher))
+                                                      (search-filter-matcher filter))
                                                     stretches :stop stop)
                                 (stretch-count buffer stretches filter :every every :ends ends :stop stop))))))
 
@@ -240,10 +243,6 @@ shorter searches finish without it, so typing does not flicker.")
   "The text a search last put in the echo area, outside its question (going
 on through the matches after it, replacing), so that what comes after clears
 it but keeps a message such as a count of replacements.")
-(defvar *last-search-string* ""
-  "The string of the most recent search, reused by an empty
-\\[regex-search-forward] \\<search>\\[search-repeat-forward].")
-
 (defvar *search-finished* nil
   "The last search ended with \\<search>\\[search-exit] at a match, a SEARCH-STATE:
 right after it, \\[regex-search-forward] and \\[regex-search-backward] go through its
@@ -257,7 +256,7 @@ matches (SEARCH-NEXT-MATCH).")
   "STATE's string as a SEARCH-LINE, cached: all pattern for a search or a
 filter, read as pattern/replacement (PARSE-SEARCH-LINE) for a prompt opened
 for replacing."
-  (let ((key (list (search-state-string state) (search-state-regex state) *last-search-pattern*))
+  (let ((key (list (search-state-string state) (search-state-regex state) *last-search*))
         (cache (search-state-parsed state)))
     (if (and cache (equal (car cache) key))
         (cdr cache)
@@ -268,19 +267,41 @@ for replacing."
                                                       :prefix (not (getf (search-state-preset state) :every)))
                                    (make-search-line :pattern string)))))))))
 
-(defun search-matcher (state)
+(defconstant +search-light-reach+ (* 64 1024)
+  "The most octets past the rows in sight that a look for the matches lit in a
+frame may read (SEARCH-MATCHER with LIGHT): some milliseconds.")
+
+(defun search-matcher (state &key light)
   "How to find STATE's pattern, as SEARCH-LINE-MATCHER returns it (a MATCHER,
-or NIL and why the pattern does not compile), compiled once per pattern."
+or NIL and why the pattern does not compile), compiled once per pattern and
+reach: once a replacement is typed after it, the matches counted are found as
+thoroughly as those replaced. With LIGHT, the matcher for the matches lit in
+a frame and the replacements shown beside them: the thorough one where it
+reads no more than +SEARCH-LIGHT-REACH+ past the rows
+\(TUATARA.SYNTAX:REGEX-REACH), else the quicker one, which differs only for
+a match running more than some 4 KB past the rows' stretch."
   (let* ((line (search-line-of state))
-         (key (list (search-line-pattern line)
-                    (search-state-regex state)
-                    (search-line-fold line (search-state-regex state))))
-         (cache (search-state-compiled state)))
-    (values-list
-     (if (and cache (equal (car cache) key))
-         (cdr cache)
-         (cdr (setf (search-state-compiled state)
-                    (cons key (multiple-value-list (search-line-matcher line (search-state-regex state))))))))))
+         (thorough (or tuatara.syntax:*regex-thorough* (and (search-line-replacement line) t))))
+    (flet ((compiled (thorough)
+             ;; the last two kept: lighting and counting each ask for theirs every frame
+             (let* ((key (list (search-line-pattern line)
+                               (search-state-regex state)
+                               (search-line-fold line (search-state-regex state))
+                               thorough))
+                    (kept (search-state-compiled state))
+                    (found (assoc key kept :test #'equal)))
+               (cdr (or found
+                        (first (setf (search-state-compiled state)
+                                     (list (cons key (multiple-value-list
+                                                      (search-line-matcher line (search-state-regex state) nil
+                                                                           thorough)))
+                                           (first kept)))))))))
+      (let ((made (compiled thorough)))
+        (values-list
+         (if (and light thorough (first made) (eq (matcher-kind (first made)) :regex)
+                  (> (tuatara.syntax:regex-reach (matcher-scanner (first made))) +search-light-reach+))
+             (compiled nil)
+             made))))))
 
 (defun search-problem (state)
   "Why STATE's string cannot be searched for or carried out yet, or NIL."
@@ -319,14 +340,15 @@ the first on each line: for a command that replaces every match (:EVERY,
 (defun search-scope (state)
   "Values: where the text a replacement applies to starts and ends, words for
 it, when it is made of several stretches, those, (START . END) in order, and
-when it is a large rectangle, its BLOCK-SCOPE, the rows then the lines
-between the start and the end.
+when it is a large rectangle, its BLOCK-SCOPE, the rows then the lines between
+the start and the end.
 For \\[replace-regexp] and \\[query-replace-regexp] (:EVERY-AFTER-PERCENT)
 the whole buffer after a leading %, else what was selected as the prompt
 opened, as f takes it (SELECTED-RANGES: the cursors, a block, banked lines,
 the selection), else the line at point, its newline included. For the others
-the region when one was active as the search began, else the whole buffer. Of a narrowed buffer the whole buffer is the
-part shown, and nothing reaches past it."
+the region when one was active as the search began, else the whole buffer. Of
+a narrowed buffer the whole buffer is the part shown, and nothing reaches past
+it."
   (let* ((b (current-buffer))
          (whole (if (tuatara.buffer:buffer-narrowed-p b) "in the part shown" "in the buffer"))
          (region (search-region state))
@@ -356,7 +378,7 @@ part shown, and nothing reaches past it."
   "Two values: where the line of BUFFER holding POSITION starts, and where it
 ends with its line end, the newline included, both within the part shown
 \(SEARCH-PLACE). The scope of a replacement and of
-\<normal>\[split-selection] with nothing selected, so that \\n in a pattern
+\\<normal>\\[split-selection] with nothing selected, so that \\n in a pattern
 reaches the line's end."
   (let ((rope (tuatara.buffer:buffer-text buffer)))
     (values (search-place buffer (tuatara.text:rope-line-start rope position))
@@ -392,10 +414,6 @@ counted, lit or gone to while the pattern is typed."
          (not (eq (search-line-reach (search-line-of state)) :buffer))
          selected)))
 
-(defun in-pieces-p (pieces start end)
-  "True when the text from START to END lies within one of PIECES."
-  (some (lambda (piece) (and (<= (car piece) start) (<= end (cdr piece)))) pieces))
-
 (defun search-keeps-region-p (state)
   "True when the region active as STATE began stays live: a search begun right
 after the mark was set, the region empty, extends it to the match, so that a
@@ -407,9 +425,8 @@ to the region shows it as its scope instead."
 
 (defun search-prompt (state &optional doing)
   "The prompt of STATE's question: what the search does, then, in brackets,
-what it is DOING (searching, replacing), or else any problem with its string
-\(after \\<search>\\[search-exit] was refused for it, how to go on), or that a
-slow pattern is still being searched for; which match is current
+what it is DOING (searching, replacing), or else any problem with its string,
+or that a slow pattern is still being searched for; which match is current
 and how many there are shows before it (SEARCH-COUNT-WORDS)."
   (let* ((replacing (search-replacing-p state))
          (flags (search-flags state))
@@ -427,11 +444,7 @@ and how many there are shows before it (SEARCH-COUNT-WORDS)."
     (format nil "~@(~{~a~^ ~}~)~:[~;, asking at each~]~@[ [~a]~]: "
             words asking
             (or doing
-                (let ((problem (search-problem state)))
-                  (and problem
-                       (if (search-state-refused state)
-                           (refused-pattern-words problem (substitute-command-keys "\\<search>\\[search-abort]"))
-                           problem)))
+                (search-problem state)
                 (and (search-state-background state)
                      (or (search-state-slow state)
                          (search-state-exit-when-found state)
@@ -459,10 +472,9 @@ question while that is open, else in the echo area with its string."
 (defun search-stopper (state &optional (doing "searching") budget (keys t))
   "A function for the search engine's STOP argument: once the work has run
 *SEARCH-NOTICE-DELAY* seconds it shows that it is DOING it, when DOING is
-given; each call answers
-whether a key is waiting (never with KEYS false, so that the work is finished
-before a key typed after it is read), or with BUDGET, seconds, whether they
-have passed, :BUDGET then.
+given; each call answers whether a key is waiting (never with KEYS false, so
+that the work is finished before a key typed after it is read), or with
+BUDGET, seconds, whether they have passed, :BUDGET then.
 While recorded keys play only \\`C-g' stops it, which stops the play too,
 other keys waiting till the play is over (QUIT-WHILE-PLAYING-P)."
   (let ((editor *editor*) (shown nil)
@@ -703,21 +715,23 @@ that a match starts in."
               (t (return (values nil nil))))))))
 
 (defun pieces-search (pieces hidden rope matcher from limit forward bound stop)
-  "SHOWN-MATCH-SEARCH from FROM towards LIMIT, passing over the matches outside
-PIECES, the stretches a replacement is limited to (SEARCH-PIECES), when there
-are some."
-  (loop
-    (multiple-value-bind (start end)
-        (shown-match-search hidden rope matcher from limit :forward forward :bound bound :stop stop)
-      (if (or (null pieces) (not (integerp start)) (in-pieces-p pieces start end))
-          (return (values start end))
-          (let ((next (if forward
-                          (find-if (lambda (piece) (> (cdr piece) start)) pieces)
-                          (find-if (lambda (piece) (< (car piece) end)) pieces :from-end t))))
-            (cond ((null next) (return (values nil nil)))
-                  (forward (setf from (max (1+ start) (car next))))
-                  ;; going back a match starts before FROM: none starts between this one and the last FROM
-                  (t (setf from (min start (cdr next))))))))))
+  "SHOWN-MATCH-SEARCH from FROM towards LIMIT, the pattern seeing no text past
+BOUND; with PIECES, the stretches a replacement is limited to (SEARCH-PIECES),
+each searched on its own as the replacement searches it, the pattern seeing
+no text past the piece's end, so that the matches gone to are those it
+replaces. Two values as MATCHER-SEARCH gives them."
+  (if (null pieces)
+      (shown-match-search hidden rope matcher from limit :forward forward :bound bound :stop stop)
+      (dolist (piece (if forward pieces (reverse pieces)) (values nil nil))
+        (destructuring-bind (start . end) piece
+          (when (if forward (and (<= from end) (< start limit)) (and (> from start) (> end limit)))
+            (multiple-value-bind (s e)
+                (shown-match-search hidden rope matcher
+                                    (if forward (max from start) from)
+                                    (if forward (min limit end) (max limit start))
+                                    :forward forward :bound end :stop stop)
+              (when (or s (keywordp e))
+                (return (values s e)))))))))
 
 (defun search-find (state from)
   "Search for STATE's pattern from byte FROM in its direction, within a
@@ -870,10 +884,10 @@ buffer, or take them away when they are lit, as \\[keyboard-quit] does."
 END) in order, and end by HIGH, as lists (START END TEXT GROUPS), in order,
 TEXT and GROUPS only with TEXTS. For a replacement, only those it replaces
 \(CHANGES-IN-VIEW): within its pieces, each searched as the replacement
-searches it, and the first on each line unless it replaces every one, each stretch
-then looked through from its line's start, not before LOW or its piece's
-start. As a second value :SLOW, the matches NIL, when the pattern is too
-slow on this text to find them in a moment. The one way the matches lit on
+searches it, and the first on each line unless it replaces every one, each
+stretch then looked through from its line's start, not before LOW or its
+piece's start. As a second value :SLOW, the matches NIL, when the pattern is
+too slow on this text to find them in a moment. The one way the matches lit on
 screen and the replacements shown beside them are found."
   ;; a large rectangle's rows are read only as the replacement comes to them
   (when (search-block state) (return-from matches-in-view nil))
@@ -908,8 +922,8 @@ replacement, only the matches it will replace: those in its scope, and
 without - or % in front the first on each line; while its question is open
 \(REPLACE-GOING-P), with :replace-going, what takes their place shown beside
 them once the replacement is typed (SHOW-REPLACE-PREVIEW), the one asked at
-first still :search-current when each is asked at. With SCOPE, when the search or
-replacement is limited to a line or the region, the text outside it is
+first still :search-current when each is asked at. With SCOPE, when the search
+or replacement is limited to a line or the region, the text outside it is
 shown with :search-outside-scope."
   (let* ((rope (tuatara.buffer:buffer-text (tuatara.display:window-buffer window)))
          (line (search-line-of state))
@@ -925,7 +939,7 @@ shown with :search-outside-scope."
         (multiple-value-bind (low high) (search-bounds state buffer)
           ;; only what the rows show: a line of megabytes cut short on screen, the part of it shown
           (multiple-value-bind (found cut)
-              (matches-in-view state rope (search-matcher state)
+              (matches-in-view state rope (search-matcher state :light t)
                                (loop for (shown-start . shown-end) in (tuatara.display:shown-ranges rows :buffer buffer)
                                      for start = (max low shown-start)
                                      for end = (min high shown-end)
@@ -976,7 +990,7 @@ A line break in it shows as ⏎."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (line (search-line-of state))
          (regex (search-state-regex state))
-         (matcher (search-matcher state))
+         (matcher (search-matcher state :light t))
          (replacement-for (replacement-function (search-line-replacement line) regex matcher
                                                (tuatara.buffer:buffer-newline buffer))))
     (multiple-value-bind (low high) (search-bounds state buffer)
@@ -1032,8 +1046,7 @@ began rather than from its match."
 search had before, the search goes back to that state, its match and point;
 added to at its end, the search goes on from its match; changed elsewhere,
 it searches for TEXT from where it began (SEARCH-SET-STRING)."
-  (setf (search-state-refused state) nil
-        *last-typed* (get-internal-real-time))
+  (setf *last-typed* (get-internal-real-time))
   (let ((old (search-state-string state)))
     (cond ((and (< (length text) (length old)) (string= text old :end2 (length text))
                 (find text (search-state-history state) :key #'first :test #'string=))
@@ -1052,15 +1065,19 @@ typed there."
 (defun search-repeat (state forward)
   "Go to the next match in direction FORWARD from beyond the current one, the
 search keeping its own direction for what is typed after; with an empty
-string, reuse the last search string; when failing, wrap around to the other
-end (of a replacement's scope, when there is one)."
+string, search again for the last search (*LAST-SEARCH*), of the kind it was,
+written as STATE's question reads it (PATTERN-AS-ASKED); when failing, wrap
+around to the other end (of a replacement's scope, when there is one)."
   (search-push-history state)
-  (when (zerop (length (search-state-string state)))
-    (setf (search-state-string state) *last-search-string*)
-    ;; shown in its question, to be edited there
-    (when (and (eq state *search*) (editor-minibuffer-active *editor*))
-      (setf (editor-minibuffer-text *editor*) (copy-seq *last-search-string*)
-            (editor-minibuffer-point *editor*) (length *last-search-string*))))
+  (when (and (zerop (length (search-state-string state))) *last-search*)
+    (let* ((regex (pattern-entry-regex *last-search*))
+           (string (apply #'pattern-as-asked *last-search* :regex regex (search-asked-keys state))))
+      (setf (search-state-regex state) regex
+            (search-state-string state) string)
+      ;; shown in its question, to be edited there
+      (when (and (eq state *search*) (editor-minibuffer-active *editor*))
+        (setf (editor-minibuffer-text *editor*) (copy-seq string)
+              (editor-minibuffer-point *editor*) (length string)))))
   (let ((match (search-state-match state))
         (own (search-state-direction state)))
     (setf (search-state-direction state) forward)
@@ -1119,12 +1136,12 @@ again from where it began."
                                         (tuatara.buffer:buffer-forward-char b (cdr match) reach)))))))))
 
 (defun search-remember (state)
-  "Keep STATE's string and pattern for the next search:
-\\[regex-search-forward] \\<search>\\[search-repeat-forward] and //new."
-  (setf *last-search-string* (search-state-string state))
-  (let ((pattern (search-line-pattern (search-line-of state))))
-    (when (plusp (length pattern))
-      (setf *last-search-pattern* (cons pattern (search-state-regex state))))))
+  "Keep what STATE searched for, when it has a pattern, as the last search
+\(*LAST-SEARCH*): \\[regex-search-forward] \\<search>\\[search-repeat-forward]
+and /new."
+  (let ((line (search-line-of state)))
+    (when (plusp (length (search-line-pattern line)))
+      (setf *last-search* (search-line-entry line (search-state-regex state))))))
 
 (defun search-show-match (state)
   "Open the folds that hide any of STATE's match, so that it and point are
@@ -1138,13 +1155,11 @@ seen; the other folds stay as they are."
   "Whether \\<search>\\[search-exit] ends STATE's question now. Opened for
 replacing with only a pattern typed, it types the / before the replacement
 instead. A search, filter, count or replacement whose pattern cannot be used
-goes on, its prompt saying why and how to go on. A search still going on in the
-background ends once it has found its match. One cut short by this key is
-finished first."
+goes on, its prompt saying why. A search still going on in the background
+ends once it has found its match. One cut short by this key is finished
+first."
   (let ((line (search-line-of state)))
-    (cond ((search-problem state)
-           (setf (search-state-refused state) t)
-           nil)
+    (cond ((search-problem state) nil)
           ((search-state-filtering state) t)
           ((and (search-state-preset state) (null (search-line-replacement line)))
            (search-type "/")
@@ -1234,7 +1249,7 @@ goes back to where it began; what was typed is kept in the history either way."
          (filtering (search-state-filtering state))
          (unpreview (and (search-replacing-p state) (show-replace-preview state (current-buffer)))))
     (setf *search* state *search-lit-shown* nil)
-    (push #'search-highlights *highlight-functions*)
+    (add-highlight-function 'search-highlights :matches)
     (unwind-protect
          (handler-case
              (progn
@@ -1264,30 +1279,31 @@ goes back to where it began; what was typed is kept in the history either way."
       (when filtering (drop-typed-filter filtering))
       ;; a prompt left in the echo area goes; a message, such as a count of replacements, stays
       (when (eq (editor-message editor) *search-echo*) (setf (editor-message editor) nil))
-      (setf *search* nil *search-echo* nil
-            *highlight-functions* (remove #'search-highlights *highlight-functions*)))
+      (setf *search* nil *search-echo* nil)
+      (remove-highlight-function 'search-highlights))
     nil))
+
+(defun search-asked-keys (state)
+  "How STATE's prompt reads what is typed, as PATTERN-AS-ASKED takes it: the
+keys PREFIX, PARSED and FLAGS, a prefix, a replacement and flags read when it
+was opened for replacing and reads them."
+  (let ((preset (search-state-preset state)))
+    (list :prefix (and preset (not (getf preset :every)))
+          :parsed (and preset t)
+          :flags (and preset (not (getf preset :every-after-percent))))))
 
 (defun search-patterns-as-asked (state)
   "The patterns typed before as STATE's prompt reads them now
 \(PATTERNS-AS-ASKED): a regular expression or plain text as it stands, with a
 prefix and a replacement when it was opened for replacing and reads them."
-  (let ((preset (search-state-preset state)))
-    (patterns-as-asked :regex (search-state-regex state)
-                       :prefix (and preset (not (getf preset :every)))
-                       :parsed (and preset t)
-                       :flags (and preset (not (getf preset :every-after-percent))))))
+  (apply #'patterns-as-asked :regex (search-state-regex state) (search-asked-keys state)))
 
 (defun keep-searched-pattern (state)
   "Keep what was typed at STATE's prompt among the patterns typed before
 \(KEEP-TYPED-PATTERN), as its line was read: prefix, pattern, replacement and
 flags."
   (when (plusp (length (search-state-string state)))
-    (let ((line (search-line-of state)))
-      (keep-typed-pattern (make-pattern-entry (search-line-pattern line) (search-state-regex state)
-                                              :reach (search-line-reach line)
-                                              :replacement (search-line-replacement line)
-                                              :flags (search-line-flags line))))))
+    (keep-typed-pattern (search-line-entry (search-line-of state) (search-state-regex state)))))
 
 (defun search-go-back (state)
   "\\<search>\\[search-abort]: return to where STATE began, with the region
@@ -1302,10 +1318,11 @@ before it leave."
   "The most octets either side of point the symbol a search suggests is looked
 for over (SYMBOL-SEARCH-TEXT): one running further is not suggested, never cut.")
 
-(defun symbol-search-text (position regex &optional (parsed t))
+(defun symbol-search-text (position regex &key (parsed t) prefix)
   "The symbol at POSITION in the current buffer, written for the search's
 prompt (SEARCH-QUOTE), whole symbols only when REGEX; PARSED true when the
-prompt reads a pattern and a replacement. NIL when there is no symbol there.
+prompt reads a pattern and a replacement, PREFIX when it reads a prefix and
+the symbol goes at its start. NIL when there is no symbol there.
 Looked for no further than *SYMBOL-SEARCH-REACH* octets either way
 \(WORD-BOUNDS-AT): one running further is never cut short, which would search
 for what is not there; NIL then, and said so."
@@ -1321,11 +1338,15 @@ for what is not there; NIL then, and said so."
              (message "The symbol at point runs past ~a either way: not suggested" (octets-words reach))
              nil)
             (t (search-quote (tuatara.buffer:buffer-string buffer :start start :end end) regex
-                             :whole t :parsed parsed))))))
+                             :whole t :parsed parsed :prefix prefix))))))
 
 (defun search-insert-symbol-text (state)
-  "The symbol where STATE began, written for its prompt (SYMBOL-SEARCH-TEXT)."
-  (symbol-search-text (search-state-origin state) (search-state-regex state) (search-replacing-p state)))
+  "The symbol where STATE began, written for its prompt (SYMBOL-SEARCH-TEXT)
+to go after what is typed there."
+  (symbol-search-text (search-state-origin state) (search-state-regex state)
+                      :parsed (search-replacing-p state)
+                      :prefix (and (getf (search-asked-keys state) :prefix)
+                                   (zerop (length (search-state-string state))))))
 
 (defun search-start (forward regex &key preset filtering suggest)
   "Begin an incremental search from point in direction FORWARD, for a regular
@@ -1340,7 +1361,9 @@ that typing takes its place (SYMBOL-SEARCH-TEXT)."
          (region (when (and (not filtering) (tuatara.buffer:buffer-mark-active-p b))
                    (multiple-value-bind (start end) (tuatara.buffer:buffer-region b)
                      (and start (cons start end)))))
-         (offered (and suggest (not region) (symbol-search-text (point) regex (and preset t)))))
+         (offered (and suggest (not region)
+                       (symbol-search-text (point) regex :parsed (and preset t)
+                                                         :prefix (and preset (not (getf preset :every)))))))
     (if (getf preset :every-after-percent)
         ;; what f would act on, kept for the scope: the cursors, a block, banked lines, the selection
         (multiple-value-bind (ranges words) (selected-ranges (prefix-argument))
@@ -1547,21 +1570,8 @@ megabyte whole however many lines it spans, with the cost and the limit of
 regex-search-forward-thorough: a match of more than a megabyte is still cut
 short, or missed when it needs text further on.")
 
-(define-thorough-command query-replace-regexp-thorough query-replace-regexp
-  "Replace a regular expression asking at each match, as query-replace-regexp
-does, finding every match of up to a megabyte whole however many lines it
-spans, with the cost and the limit of regex-search-forward-thorough: a match of
-more than a megabyte is still cut short, or missed when it needs text further
-on. In the background too when large.")
-
-(define-thorough-command replace-regexp-thorough replace-regexp
-  "Replace a regular expression as replace-regexp does (the first match on each
-line, every match on the line after a leading -, every match in the buffer
-after a leading %), finding every match of up to a megabyte
-whole however many lines it spans, with the cost and the limit of
-regex-search-forward-thorough: a match of more than a megabyte is still cut
-short, or missed when it needs text further on. In the background too when
-large.")
+(define-command-alias 'query-replace-regexp-thorough 'query-replace-regexp :obsolete "1.0")
+(define-command-alias 'replace-regexp-thorough 'replace-regexp :obsolete "1.0")
 
 (define-command search-exit ()
   "End the search, leaving point at the match and the mark where the search
@@ -1584,7 +1594,7 @@ of a search just ended (*SEARCH-REPEAT-MAP*)."
                                  ("M-r" search-toggle-regex) ("M-." search-insert-symbol)
                                  ("RET" search-exit) ("C-g" search-abort) ("ESC" search-abort)))
   (setf *search-repeat-map* (define-repeat-keys '(("C-s" search-next-match) ("C-r" search-previous-match))))
-  (pushnew 'lit-search-highlights *highlight-functions*)
+  (add-highlight-function 'lit-search-highlights :matches)
   (pushnew 'unlight-search *keyboard-quit-functions*)
   (pushnew 'forget-lit-search-of tuatara.buffer:*kill-buffer-functions*)
   (pushnew 'search-cursor-colour *cursor-colour-functions*))

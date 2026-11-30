@@ -21,7 +21,7 @@ it took."
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (unless file (tuatara.buffer:make-buffer "*scratch*" :text text))
-    (tuatara.frontend.fake:fake-queue-action
+    (tuatara.frontend.fake:fake-queue-event
      f (lambda ()
          (let ((start (get-internal-real-time)))
            (setf result (handler-case (funcall wait tuatara.command:*editor*)
@@ -41,6 +41,12 @@ it took."
   "End THREAD, work a test left going, and wait for it."
   (ignore-errors (sb-thread:terminate-thread thread))
   (ignore-errors (sb-thread:join-thread thread :default nil)))
+
+;; a wait for a condition never sleeps past its time, however long its interval
+(define-test (waits wait-until-keeps-to-its-time)
+  (let ((start (get-internal-real-time)))
+    (false (tuatara.runtime:wait-until (constantly nil) 1/50 :interval 1))
+    (true (< (tuatara.runtime:seconds-since start) 1/2))))
 
 (define-test (waits waiting-ends-stops-and-keeps-keys)
   (let ((tuatara-user:*modal-editing* nil))
@@ -302,13 +308,14 @@ most the seconds given for it to end."
     (tuatara.buffer:kill-buffer buffer)))
 
 (define-test (waits waiting-for-the-character-names)
-  (let ((kept tuatara.defaults::*character-names*))
+  (let ((kept tuatara.defaults::*character-names*) (names (list :names)))
     (unwind-protect
          (flet ((listing (seconds)
                   (setf tuatara.defaults::*character-names* nil
                         tuatara.defaults::*character-names-thread*
                         (sleeping-thread seconds (lambda ()
-                                                   (setf tuatara.defaults::*character-names* (list :names)
+                                                   (setf tuatara.defaults::*character-names*
+                                                         (sb-ext:make-weak-pointer names)
                                                          tuatara.defaults::*character-names-thread* nil))))))
            ;; the names once listed
            (listing 0.4)
@@ -328,7 +335,7 @@ most the seconds given for it to end."
                (is eq :quit result)
                (true (< seconds 1/2) "~,2f s" seconds))
              (sb-thread:join-thread thread :default nil)
-             (is equal '(:names) tuatara.defaults::*character-names*)))
+             (is equal '(:names) (tuatara.defaults::kept-character-names))))
       (setf tuatara.defaults::*character-names* kept
             tuatara.defaults::*character-names-thread* nil))))
 

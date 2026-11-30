@@ -221,7 +221,7 @@ the package's name and the reader's name in lower case."
     ("tuatara.defaults" . 6) ("tuatara.git" . 6) ("tuatara.lsp" . 6) ("tuatara.compile" . 6)
     ("tuatara.packages" . 6) ("tuatara.export" . 6) ("tuatara.terminal-emulator" . 6)
     ("tuatara.frontend.fake" . 7) ("tuatara.frontend.tui" . 7) ("tuatara.frontend.gtk" . 7)
-    ("tuatara.gtk" . 7) ("tuatara.terminal" . 7))
+    ("tuatara.gtk" . 7) ("tuatara.program" . 7))
   "The layers of Tuatara's packages, low to high: the runtime and the settings,
 the text model, buffers, files and processes, dates (whose time zones are read
 from files) and syntax, the display and

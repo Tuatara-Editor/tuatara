@@ -32,7 +32,7 @@
   ;; a pattern that cannot be searched for says why, and RET waits for it to be mended
   (multiple-value-bind (f editor) (run-keys "C-s ( RET DEL l RET" :text "hello" :width 160)
     (true (tuatara.frontend.fake:fake-frame-showing f
-                                                    "Regex search forward [incomplete; finish it, or C-g gives up]: ("))
+                                                    "Regex search forward [incomplete]: ("))
     (is = 3 (session-point editor)))
   ;; C-g restores point; DEL backs up
   (multiple-value-bind (f editor) (run-keys "l l C-s o C-g" :text "foo boo")
@@ -204,7 +204,7 @@
   ;; a pattern that does not compile yet keeps the last match and says so; RET waits, C-g goes back
   (multiple-value-bind (f editor) (run-keys "C-s b ( RET C-g" :text "abc(" :width 160)
     (true (tuatara.frontend.fake:fake-frame-showing f "Regex search forward [incomplete]: b("))
-    (true (tuatara.frontend.fake:fake-frame-showing f "Regex search forward [incomplete; finish it, or C-g gives up]: b("))
+    (true (tuatara.frontend.fake:fake-frame-showing f "Regex search forward [incomplete]: b("))
     (is = 0 (session-point editor))))
 
 (define-test (incremental-search substitute-parse)
@@ -251,6 +251,70 @@ of matches made in the background."
                     (and (not (tuatara.defaults::update-search-count state))
                          (plusp (length (tuatara.defaults::search-count-words state))))))
         do (sleep 0.01)))
+
+(define-test (incremental-search last-search-kept-with-its-kind)
+  ;; the last search is kept as what it meant: an empty C-s C-s after a replacement searches for its
+  ;; pattern, not for the whole line typed; /new quotes a literal pattern for a regular expression
+  ;; and refuses a regular expression where literal text is read
+  (is = 7 (session-point (nth-value 1 (run-keys (format nil "M-x ~a RET ~a RET M-< C-s C-s RET"
+                                                        (key-string "replace-regexp") (key-string "foo/bar"))
+                                                :text (format nil "foo foo~%")))))
+  (is string= (format nil "X axb~%")
+      (session-text (nth-value 1 (run-keys (format nil "M-x ~a RET ~a RET M-< M-x ~a RET ~a RET"
+                                                   (key-string "literal-search-forward") (key-string "a.b")
+                                                   (key-string "replace-regexp") (key-string "%/X"))
+                                           :text (format nil "a.b axb~%")))))
+  (let ((tuatara.defaults::*last-search* (tuatara.defaults::make-pattern-entry "a.b" t)))
+    (is string= "the last pattern was a regex"
+        (tuatara.defaults::search-line-problem (tuatara.defaults::parse-search-line "/X" nil :prefix nil)))
+    (is string= "a.b" (tuatara.defaults::search-line-pattern (tuatara.defaults::parse-search-line "/X" t))))
+  (let ((tuatara.defaults::*last-search* (tuatara.defaults::make-pattern-entry "a.b" nil)))
+    (is string= "a\\.b" (tuatara.defaults::search-line-pattern (tuatara.defaults::parse-search-line "%/X" t)))
+    (is string= "a.b" (tuatara.defaults::search-line-pattern (tuatara.defaults::parse-search-line "/X" nil)))))
+
+(define-test (incremental-search quoted-as-the-prompt-reads)
+  ;; text quoted for a prompt is read back as that text: a leading - or % escaped only where a prefix is
+  ;; read, a slash where a replacement may follow, literal text quoted for a regular expression one way
+  (dolist (text '("%make-matcher" "-x" "a/b" "a\\b" "a.b" "é x" "(1+ n)" "%"))
+    (dolist (regex '(nil t))
+      (dolist (prefix '(nil t))
+        (let* ((typed (concatenate 'string (tuatara.defaults::search-quote text regex :prefix prefix) "/X"))
+               (line (tuatara.defaults::parse-search-line typed regex :prefix prefix))
+               (pattern (tuatara.defaults::search-line-pattern line)))
+          (false (tuatara.defaults::search-line-reach line) "~s~:[~;, regex~]~:[~;, prefix~]" text regex prefix)
+          (if regex
+              (is equal (list 0 (length (tuatara.text:string-octets text)))
+                  (subseq (multiple-value-list (tuatara.defaults::matcher-search
+                                                (tuatara.text:string->rope text)
+                                                (tuatara.defaults::make-pattern-matcher pattern :regex t)
+                                                0 (length (tuatara.text:string-octets text))))
+                          0 2)
+                  "~s as ~s~:[~;, prefix~]" text pattern prefix)
+              (is string= text pattern "~s~:[~;, prefix~]" text prefix))))))
+  ;; quoted literal text is found as literal text, at f too
+  (let ((matcher (tuatara.defaults::make-pattern-matcher "foo\\.bar" :regex t)))
+    (is eq :literal (tuatara.defaults::matcher-kind matcher))
+    (is string= "foo.bar" (tuatara.defaults::matcher-pattern matcher)))
+  (is eq :literal (tuatara.defaults::matcher-kind
+                   (tuatara.defaults::split-matcher (nth-value 1 (tuatara.defaults::split-input "a.b-c" nil)) nil)))
+  (is eq :regex (tuatara.defaults::matcher-kind (tuatara.defaults::make-pattern-matcher "foo\\d" :regex t)))
+  ;; a literal pattern from the history, at a regular expression's prompt
+  (is string= "é x\\." (tuatara.defaults::pattern-as-asked (tuatara.defaults::make-pattern-entry "é x." nil) :regex t)))
+
+(define-test (incremental-search whole-symbol-digits)
+  ;; a whole symbol is never found inside a longer one, whatever digits the longer one holds
+  (with-test-buffer (b "*symbol-digits*" :text "x")
+    (let* ((text (format nil "x~cfoo foo" (code-char #x663)))
+           (rope (tuatara.text:string->rope text))
+           (size (tuatara.text:rope-octet-length rope))
+           (chars (tuatara.defaults::symbol-chars-pattern b)))
+      (true (tuatara.defaults::symbol-char-p (code-char #x663) b))
+      (is equal (list (- size 3) size)
+          (subseq (multiple-value-list
+                   (tuatara.defaults::matcher-search rope (tuatara.defaults::make-pattern-matcher
+                                                           (format nil "(?<!~a)foo(?!~a)" chars chars) :regex t)
+                                                     0 size))
+                  0 2)))))
 
 (define-modal-test (incremental-search substitute)
   ;; r r with nothing selected: the line at point, its first match; % every match in the buffer
@@ -306,7 +370,7 @@ of matches made in the background."
     (is string= "a&b&c" (session-text editor)))
   ;; flags are refused, RET waits; C-g leaves the text alone
   (multiple-value-bind (f editor) (run-keys "r r o / 0 / c RET C-g" :text "foo" :width 200)
-    (true (tuatara.frontend.fake:fake-frame-showing f "[no flags here; mend it, or C-g gives up]"))
+    (true (tuatara.frontend.fake:fake-frame-showing f "[no flags here]"))
     (is string= "foo" (session-text editor)))
   ;; nothing to replace
   (multiple-value-bind (f editor) (run-keys "r r x / y RET" :text "foo")
@@ -447,6 +511,12 @@ case writes it."
       (is string= wanted (session-text (nth-value 1 (run-keys (format nil "M-% ~a RET X RET !" typed) :text text)))
           "~a" typed))))
 
+(define-modal-test (incremental-search asked-at-the-empty-match-at-the-end)
+  ;; r q asks at the matches r r replaces, the empty match after one that ends the text too
+  (is string= "YaYY" (session-text (nth-value 1 (run-keys "r r % x * RET Y RET" :text "ax"))))
+  (is string= "YaYY" (session-text (nth-value 1 (run-keys "C-z r q % x * RET Y RET y y y" :text "ax"))))
+  (is string= "axY" (session-text (nth-value 1 (run-keys "C-z r q % x * RET Y RET n n y" :text "ax")))))
+
 (define-modal-test (incremental-search replacing-by-prefix)
   ;; r r and r q: no prefix the first match on the line or on each selected line, - every match on the line
   ;; or in what is selected, % every match in the whole buffer, whatever is selected
@@ -553,7 +623,7 @@ case writes it."
 (define-modal-test (incremental-search symbol-at-point)
   ;; M-. puts the symbol at point into the search, whole words only
   (multiple-value-bind (f editor) (run-keys "C-s M-. C-s RET" :text "alpha beta alphabet alpha" :width 80)
-    (true (tuatara.frontend.fake:fake-frame-showing f "Regex search forward: (?<![\\p{L}0-9_-])alpha(?![\\p{L}0-9_-])"))
+    (true (tuatara.frontend.fake:fake-frame-showing f "Regex search forward: (?<![\\p{L}\\p{Nd}_-])alpha(?![\\p{L}\\p{Nd}_-])"))
     (is = 25 (session-point editor)))
   (multiple-value-bind (f editor) (run-keys "r r % M-. / o m e g a RET" :text "alpha beta alphabet alpha")
     (declare (ignore f))
@@ -684,7 +754,7 @@ case writes it."
     (is string= (format nil "foo~%boo~%") (session-text editor)))
   ;; the word at point offered as the pattern, selected: RET takes it, typing replaces it
   (multiple-value-bind (f editor) (run-keys "l l r r RET x RET" :text (format nil "a kea kea~%kea~%") :width 120)
-    (true (tuatara.frontend.fake:fake-frame-showing f "(?<![\\p{L}0-9_-])kea(?![\\p{L}0-9_-])"))
+    (true (tuatara.frontend.fake:fake-frame-showing f "(?<![\\p{L}\\p{Nd}_-])kea(?![\\p{L}\\p{Nd}_-])"))
     (is string= (format nil "a x kea~%kea~%") (session-text editor)))
   (multiple-value-bind (f editor) (run-keys "l l r r % k e a RET x RET" :text (format nil "a kea kea~%kea~%"))
     (declare (ignore f))
@@ -746,6 +816,45 @@ case writes it."
   (multiple-value-bind (f editor) (run-keys "r r % o / 0 C-g" :text "foo" :width 40)
     (is string= "foo" (session-text editor))
     (is string= "foo" (string-right-trim " " (tuatara.frontend.fake:fake-screen-line f 0)))))
+
+(defun painted-face-at (keys text row column)
+  "The face, or faces with the highest priority first, painted at COLUMN of
+ROW of the frame drawn once KEYS are typed on TEXT, before the session ends."
+  (let ((painted nil))
+    (flet ((look ()
+             (let ((f (tuatara.command:editor-frontend tuatara.command:*editor*)))
+               (setf painted (loop for (start end face) in (aref (tuatara.frontend.fake:fake-spans f) row)
+                                   when (and (<= start column) (< column end)) return face)))))
+      (run-keys (list keys :tick #'look) :text text :width 40 :height 8))
+    painted))
+
+(defun face-under-themes (face)
+  "The colours and flags FACE, a face or faces with the highest priority first,
+resolves to (TUATARA.DISPLAY:RESOLVE-FACE-SPEC) in ao-dark, ao-light and plain,
+in turn."
+  (let ((tuatara.display:*user-face-settings* '()))
+    (unwind-protect (loop for theme in '(ao-dark ao-light plain)
+                          collect (progn (tuatara.display:apply-theme theme)
+                                         (multiple-value-list (tuatara.display:resolve-face-spec face))))
+      (tuatara.display:apply-theme nil))))
+
+(define-modal-test (incremental-search moment-lighting-over-banked-lines)
+  ;; the matches r r is to replace, and a search's current match, are painted over banked lines, in their
+  ;; own colours in the Ao themes and still underlined or reversed in the theme without colours
+  (let ((text (format nil "foo~%bar~%foo~%")))
+    (loop for (keys face) in '(("m l j j m l r r o" :replace-going) ; the banked lines are what r r replaces in
+                               ("m l r r % o" :replace-going)       ; banked, and r r goes over the whole buffer
+                               ("m l C-s o" :search-current))
+          do (let ((painted (painted-face-at keys text 0 1))
+                   (alone (face-under-themes face)))
+               (true (listp painted) "~a: ~s" keys painted)
+               (true (member :banked-line painted) "~a: ~s" keys painted)
+               (is eq face (first painted) "~a: ~s" keys painted)
+               (loop for (fg bg flags) in (face-under-themes painted)
+                     for (alone-fg alone-bg alone-flags) in alone
+                     do (is equal alone-fg fg "~a" keys)
+                        (is equal alone-bg bg "~a" keys)
+                        (true (subsetp alone-flags flags) "~a: ~s" keys flags))))))
 
 (tuatara.command:define-command test-exhaust-stack ()
   "Recurse until the control stack runs out: the editor must survive it."
@@ -1018,15 +1127,14 @@ at most 20 seconds."
   ;; RET on a search, filter or replacement whose pattern cannot be used keeps the question open, saying why
   (multiple-value-bind (f editor) (run-keys (format nil "r r ~a RET x C-g" (key-string "%+a/b")) :text "aaa" :width 160)
     (declare (ignore editor))
-    (true (tuatara.frontend.fake:fake-frame-showing f "[invalid: nothing for + to repeat; mend it, or C-g gives up]: %+a/b"))
-    ;; the next key mends: the prompt shows the problem alone again
+    (true (tuatara.frontend.fake:fake-frame-showing f "[invalid: nothing for + to repeat]: %+a/b"))
     (true (tuatara.frontend.fake:fake-frame-showing f "[invalid: nothing for + to repeat]: %+a/bx")))
   (multiple-value-bind (f editor) (run-keys (format nil "r r ~a RET C-g" (key-string "%a(/b")) :text "aaa" :width 160)
-    (true (tuatara.frontend.fake:fake-frame-showing f "[incomplete; finish it, or C-g gives up]: %a(/b"))
+    (true (tuatara.frontend.fake:fake-frame-showing f "[incomplete]: %a(/b"))
     (is string= "aaa" (session-text editor)))
   (multiple-value-bind (f editor) (run-keys "C-s a ( RET C-g" :text "aaa" :width 160)
     (declare (ignore editor))
-    (true (tuatara.frontend.fake:fake-frame-showing f "[incomplete; finish it, or C-g gives up]: a("))))
+    (true (tuatara.frontend.fake:fake-frame-showing f "[incomplete]: a("))))
 
 (defun call-with-watchdog (seconds function)
   "Call FUNCTION, failing with an error when it has not returned within
@@ -1204,10 +1312,12 @@ than holding the run."
          (dolist (regex '(nil t))
            (let ((matcher (tuatara.defaults::make-pattern-matcher "zz" :regex regex))
                  (high (tuatara.buffer:buffer-size buffer)))
-             (is eq :stopped (tuatara.defaults::next-line-match (tuatara.buffer:buffer-text buffer) matcher regex 0 high
-                                                                (constantly t)))
-             (is = (- high 2)
-                 (first (tuatara.defaults::next-line-match (tuatara.buffer:buffer-text buffer) matcher regex 0 high)))))
+             (flet ((next (&rest keys)
+                      (funcall (apply #'tuatara.defaults::pieces-next-match buffer matcher regex (list (cons 0 high))
+                                      nil keys)
+                               0)))
+               (is eq :stopped (next :stop (constantly t)))
+               (is = (- high 2) (first (next))))))
       (tuatara.buffer:kill-buffer buffer))))
 
 (define-test (incremental-search literal-return)

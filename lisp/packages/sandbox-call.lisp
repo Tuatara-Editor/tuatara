@@ -93,18 +93,32 @@ Refused when FUNCTION is neither."
       (refuse "~(~s~) is no function of a package loaded" function))
     place))
 
+(defun packages-built-on (name)
+  "The packages loaded this session the package NAME may be built on: the one
+its load-package names :after (*PACKAGE-AFTER*), the one that one names, and
+so on, each as *LOADED-PACKAGE-DIRECTORIES* has it, (NAME DIRECTORY FILE), the
+first loaded first. A group named :after has no code and adds none."
+  (let ((chain '()))
+    (loop for after = (cdr (assoc name *package-after* :test #'string=))
+            then (cdr (assoc after *package-after* :test #'string=))
+          while (and after (not (member after chain :test #'string=)))
+          do (push after chain))
+    (reverse (remove-if-not (lambda (entry) (member (first entry) chain :test #'string=))
+                            *loaded-package-directories*))))
+
 (defun sandbox-call-request (place function inputs directory arguments)
   "What a Tuatara started by SANDBOX-CALL is given to do, as text read back
-without evaluating anything: load the package PLACE says (NAME DIRECTORY
-FILE), from where this Tuatara keeps it compiled, none for PLACE NIL (a
-function of Tuatara's own), then call FUNCTION on
-INPUTS, DIRECTORY and ARGUMENTS, printed apart to be read once the package
-has loaded."
+without evaluating anything: load the packages the one PLACE says is built
+on (PACKAGES-BUILT-ON), then that one, (NAME DIRECTORY FILE),
+from where this Tuatara keeps them compiled, none for PLACE NIL (a function
+of Tuatara's own), then call FUNCTION on INPUTS, DIRECTORY and ARGUMENTS,
+printed apart to be read once the package has loaded."
   (destructuring-bind (&optional name package-directory file) place
     (with-standard-io-syntax
       (let ((*print-readably* t))
         (prin1-to-string
          (list :name name :directory package-directory :file file
+               :prelude (and name (packages-built-on name))
                :package (package-name (symbol-package function)) :function (symbol-name function)
                :inputs inputs :output directory
                :arguments (let ((*package* (find-package :keyword))) (prin1-to-string arguments))
@@ -163,10 +177,10 @@ function's result, or NIL, and (WHAT . VALUE) of a failure it said, WHAT
 :FAILED or :MEMORY, or NIL. Each report of how far it has got is given to
 PROGRESS as it comes. A line longer than *SANDBOX-CALL-LINE-LIMIT* octets,
 or not JSON after its first word, is let go."
-  (let ((line (make-array 256 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
+  (let ((line (tuatara.text:make-octets 256)) (end 0)
         (long nil) (result nil) (reported nil))
     (labels ((take-line ()
-               (let* ((text (tuatara.text:octets-string (coerce line '(simple-array (unsigned-byte 8) (*)))))
+               (let* ((text (tuatara.text:octets-string line :end end))
                       (space (position #\Space text))
                       (what (subseq text 0 (or space (length text))))
                       (value (and space (handler-case (tuatara.text:json-read text :start (1+ space))
@@ -175,14 +189,24 @@ or not JSON after its first word, is let go."
                        ((string= what "progress") (when progress (funcall progress value)))
                        ((string= what "failed") (setf reported (cons :failed value)))
                        ((string= what "memory") (setf reported (cons :memory value))))))
+             (keep (octets start stop)
+               ;; a run of a line, the line's room doubled as it needs; past the limit the line is let go
+               (let ((wanted (+ end (- stop start))))
+                 (cond ((or long (> wanted *sandbox-call-line-limit*)) (setf long t))
+                       (t (when (> wanted (length line))
+                            (let ((larger (tuatara.text:make-octets (max wanted (* 2 (length line))))))
+                              (replace larger line :end2 end)
+                              (setf line larger)))
+                          (replace line octets :start1 end :start2 start :end2 stop)
+                          (setf end wanted)))))
              (take (octets count)
-               (dotimes (i count)
-                 (let ((octet (aref octets i)))
-                   (cond ((= octet 10)
-                          (unless long (take-line))
-                          (setf (fill-pointer line) 0 long nil))
-                         ((>= (fill-pointer line) *sandbox-call-line-limit*) (setf long t))
-                         (t (vector-push-extend octet line)))))))
+               (declare (type tuatara.text:octets octets) (type fixnum count))
+               (loop with start = 0
+                     for newline = (position 10 octets :start start :end count)
+                     do (keep octets start (or newline count))
+                        (unless newline (return))
+                        (unless long (take-line))
+                        (setf end 0 long nil start (1+ newline)))))
       (values #'take (lambda () (values result reported))))))
 
 (defun drive-watch (directory)
@@ -217,24 +241,25 @@ is called as (apply FUNCTION INPUTS DIRECTORY ARGUMENTS), INPUTS the paths of
 files or directories it may read, DIRECTORY one it writes in. This is how a
 package takes a file from outside apart without parsing it in the editor,
 and Tuatara itself too: FUNCTION may be one of its own (in TUATARA.DEFAULTS),
-run with no package loaded. Each of INPUTS is a path or a descriptor open on a file or directory (as
-CALL-WITH-FILE gives one). A path is opened here, once; a descriptor is the
-file the caller checked and summed through it, whatever is put at its path
-meanwhile. Each is shown read only where it really is, and FUNCTION is given
-that path, a directory's ending in /. Its stamp is taken before FUNCTION
-runs and again once it has ended: an input changed meanwhile spoils what it
-gave (:CHANGED).
-That Tuatara sees its own program, the package's files and what was compiled
-of them, and the directory of fetched packages, read only, INPUTS read only,
-their access times untouched, and DIRECTORY, which it may write in. It sees
-nothing else: no home directory, no network, no other process. It loads the
-package as the editor last compiled it, compiling nothing, and none of your
-settings: ARGUMENTS, numbers, strings, keywords and lists of them, carry what
-it needs. It may take MEMORY octets (NIL: no limit), SECONDS of time and
-processor time, and write files of FILE-LIMIT octets at most (NIL: no limit).
-It is stopped when CANCEL, a cons, turns true (on a job's thread, the job's:
-stopping the job stops it), or when the drive of DIRECTORY has less than 1
-gigabyte (GB) free. Waits for it: call it from a job's thread.
+run with no package loaded. Each of INPUTS is a path or a descriptor open on
+a file or directory (as CALL-WITH-FILE gives one). A path is opened here,
+once; a descriptor is the file the caller checked and summed through it,
+whatever is put at its path meanwhile. Each is shown read only where it
+really is, and FUNCTION is given that path, a directory's ending in /. Its
+stamp is taken before FUNCTION runs and again once it has ended: an input
+changed meanwhile spoils what it gave (:CHANGED).
+That Tuatara sees its own program, the files of the package and of those it is
+built on (PACKAGES-BUILT-ON), and what was compiled of them, and the directory
+of fetched packages, read only, INPUTS read only, their access times
+untouched, and DIRECTORY, which it may write in. It sees nothing else: no home
+directory, no network, no other process. It loads those packages as the editor
+last compiled them, compiling nothing, and none of your settings: ARGUMENTS,
+numbers, strings, keywords and lists of them, carry what it needs. It may take
+MEMORY octets (NIL: no limit), SECONDS of time and processor time, and write
+files of FILE-LIMIT octets at most (NIL: no limit). It is stopped when CANCEL,
+a cons, turns true (on a job's thread, the job's: stopping the job stops it),
+or when the drive of DIRECTORY has less than 1 gigabyte (GB) free. Waits for
+it: call it from a job's thread.
 FUNCTION's value must be one JSON can hold (TUATARA.TEXT:JSON-WRITE): it comes
 back as JSON-READ reads it, the only thing read of what that Tuatara says.
 What FUNCTION gives SANDBOX-CALL-REPORT is passed to PROGRESS, a function of
@@ -294,10 +319,11 @@ them: its four values."
                  :seconds seconds :memory memory :file-limit file-limit :cancel cancel
                  :output-limit (* 64 *sandbox-call-line-limit*) :output-kept nil
                  :directories (append shown
-                                      (and place
-                                           (list (packages-directory)
-                                                 (tuatara.io:slash-ended (second place))
-                                                 (compiled-directory-of (second place))))
+                                      (and place (list (packages-directory)))
+                                      (loop for (nil package-directory)
+                                              in (and place (append (packages-built-on (first place)) (list place)))
+                                            collect (tuatara.io:slash-ended package-directory)
+                                            collect (compiled-directory-of package-directory))
                                       (loop for (fd path) in inputs collect (cons fd path)))
                  :writable (list directory)
                  :files (list (cons *sandbox-call-request*
@@ -358,14 +384,15 @@ those between left out. Anywhere else, nothing."
 (defun sandbox-call-child ()
   "Run a package's function as the editor asked, in a Tuatara it started shut
 in (SANDBOX-CALL): what it is to do read from *SANDBOX-CALL-REQUEST*, nothing
-in it evaluated; the package loaded from what was compiled of it, a file that
-would need compiling refused, or none for a function of Tuatara's own; the function called and its value said as
-JSON. What the package prints goes to the error output, never to the editor.
-Returns the exit code: 0 when the function returned, 1 when it failed, 3 when
-memory ran out, each said to the editor first. The programs the function
-starts shut in (TUATARA.IO:SANDBOX-RUN) run in this same shut-in place
-\(TUATARA.IO:MARK-SHUT-IN), and cannot read this process's memory or open
-its files (SET-DUMPABLE)."
+in it evaluated; the package, after those it may be built on, loaded from what
+was compiled of it, a file that would need compiling refused, or none for a
+function of Tuatara's own; the function called and its value said as JSON.
+What the package prints goes to the error output, never to the editor. Returns
+the exit code: 0 when the function returned, 1 when it failed, 3 when memory
+ran out, each said to the editor first. The programs the function starts shut
+in (TUATARA.IO:SANDBOX-RUN) run in this same shut-in place
+\(TUATARA.IO:MARK-SHUT-IN), and cannot read this process's memory or open its
+files (SET-DUMPABLE)."
   (tuatara.io:mark-shut-in)
   (set-dumpable nil)
   (let ((*sandbox-call-output* *standard-output*))
@@ -377,14 +404,19 @@ its files (SET-DUMPABLE)."
           (setf *tuatara-identity* (getf request :identity)
                 tuatara-user:*cache-directory* (getf request :cache)
                 tuatara-user:*packages-directory* (getf request :packages))
-          ;; the editor loaded it, the version of Tuatara it needs checked there; none for a function of Tuatara's own
+          ;; the editor loaded them, the version of Tuatara each needs checked there, those it is built on first;
+          ;; none for a function of Tuatara's own
           (when (getf request :name)
-            (let* ((*package-compiling* :refused)
-                   (*package-directory* (pathname (getf request :directory)))
-                   (*loading-package-name* (getf request :name))
-                   (*package-check* nil)
-                   (entry (package-entry *package-directory* (getf request :name) (getf request :file))))
-              (tuatara-user:load-package-file (or entry (refuse "The package has no entry to load")))))
+            (loop for (name directory file) in (append (getf request :prelude)
+                                                       (list (list (getf request :name) (getf request :directory)
+                                                                   (getf request :file))))
+                  do (let* ((*package-compiling* :refused)
+                            (*package-directory* (tuatara.io:directory-pathname directory))
+                            (*loading-package-name* name)
+                            (*package-check* nil)
+                            (entry (package-entry *package-directory* name file)))
+                       (tuatara-user:load-package-file
+                        (or entry (refuse "The package ~a has no entry to load" name))))))
           (let* ((home (or (find-package (getf request :package))
                            (refuse "The package made no Lisp package ~a" (getf request :package))))
                  (function (find-symbol (getf request :function) home))

@@ -77,6 +77,11 @@ drawn again; read the directory again or call RIMU-UPDATE for that."
 its full native name."
   (rimu-path directory entry))
 
+(defun rimu-path-mark-key (path)
+  "The key of the mark of the entry at PATH, a full name, in a list's marks:
+the key RIMU-MARK-KEY gives it."
+  (tuatara.io:native path))
+
 (defun rimu-show-mark (buffer line mark)
   "Show MARK (or none, NIL) in the first column of LINE of the rimu list BUFFER."
   (let ((start (tuatara.buffer:buffer-goto-line buffer line)))
@@ -308,7 +313,7 @@ first; with FILES-ONLY only regular files."
 (defun rimu-paths-marked-apart (mark &key files-only (buffer (current-buffer)))
   "The paths with MARK in every rimu list (RIMU-PATHS-MARKED-ANYWHERE), and
 those an operation in the rimu list BUFFER works on in the directory it shows
-(RIMU-CHOSEN-PATHS), less those with MARK, as two values: masters marked
+\(RIMU-CHOSEN-PATHS), less those with MARK, as two values: masters marked
 anywhere, and what is compared with them here. With FILES-ONLY only regular
 files."
   (let ((marked (rimu-paths-marked-anywhere mark :files-only files-only)))
@@ -624,7 +629,7 @@ marks of what went, and read the lists touched again."
             (found (rimu-found-p list))
             (elsewhere nil))
         (dolist (pair done)
-          (let ((key (tuatara.io:native (car pair))))
+          (let ((key (rimu-path-mark-key (car pair))))
             (when (and (rimu-put-mark list key nil) (not (rimu-mark-here-p key directory found)))
               (setf elsewhere t))))
         ;; the line saying how many are marked elsewhere, laid out again (a read of its directory below comes after)
@@ -815,11 +820,11 @@ the words saying what was left alone."
          (replace (and there
                        (ask-on-editor
                         (lambda ()
-                          (ask-list-question (yes-or-no-p*
-                                              :end (format nil " ~:[is~;are~] there already: replace, the old to the ~
-                                                                trash?"
-                                                           (rest there)))
-                            (rimu-question nil (mapcar #'car there))))))))
+                          (ask-list-question (yes-or-no-p*)
+                            (rimu-question "Replace" (mapcar #'car there)
+                                           :details (format nil "~:[It is~;They are~] there already; the old ~
+                                                                 ~:*~:[one goes~;ones go~] to the trash."
+                                                            (rest there)))))))))
     (values (if replace pairs (rimu-without-pairs pairs there))
             replace
             (append (rimu-itself-words itself)
@@ -920,8 +925,10 @@ going to the trash."
                 ((some (lambda (path) (tuatara.io:path-within-p target path)) paths)
                  (message "~a would be inside what it holds: nothing archived" (abbreviated-path target)))
                 (t (let ((replace (and (tuatara.io:path-stamp target :follow nil)
-                                       (yes-or-no-p* (format nil "~a is there already: replace, the old to the trash?"
-                                                             (abbreviated-path target))))))
+                                       (yes-or-no-p* (format nil "Replace ~a?" (tuatara.io:native-file-name target))
+                                                     :details (format nil "~a is there already; the old one goes to ~
+                                                                           the trash."
+                                                                      (abbreviated-path target))))))
                      (cond ((and (tuatara.io:path-stamp target :follow nil) (not replace))
                             (message "Nothing archived: ~a is there already" (abbreviated-path target)))
                            ((not locked)
@@ -1038,7 +1045,7 @@ renames many as text, \\[rimu-move] moves into another directory."
                    ((tuatara.io:path-stamp to :follow nil) (message "~a is there already" new))
                    (t (reporting-errors ("renaming ~a" from)
                         (rename-path-following from to)
-                        (rimu-put-mark buffer (tuatara.io:native from) nil)
+                        (rimu-put-mark buffer (rimu-path-mark-key from) nil)
                         (rimu-update buffer :reread t :point-on (tuatara.text:string-octets new))
                         (message "Renamed to ~a" new)))))))))
 
@@ -1262,8 +1269,8 @@ put back and nothing is renamed: the third value says why."
                (error (e)
                  (let ((stuck (loop for (temp . old) in moved
                                     unless (ignoring-errors-reported ("putting back ~a" old)
-                                                                     (tuatara.io:rename-path temp (tuatara.io:path-join directory old))
-                                                                     t)
+                                             (tuatara.io:rename-path temp (tuatara.io:path-join directory old))
+                                             t)
                                     collect (format nil "~a is left as ~a" old (tuatara.io:native-file-name temp)))))
                    (return-from rimu-rename-in-two-steps
                      (values '() '() (format nil "~a: ~a~@[; ~{~a~^; ~}~]" old e stuck)))))))
@@ -1288,10 +1295,10 @@ put back and nothing is renamed: the third value says why."
 TO), full names."
   (let* ((marks (rimu-marks list))
          (moving (loop for (from . to) in done
-                       for key = (tuatara.io:native from)
+                       for key = (rimu-path-mark-key from)
                        for mark = (gethash key marks)
                        do (rimu-put-mark list key nil)
-                       when mark collect (cons (tuatara.io:native to) mark))))
+                       when mark collect (cons (rimu-path-mark-key to) mark))))
     (loop for (key . mark) in moving do (rimu-put-mark list key mark))))
 
 (define-command rimu-names-finish ()
@@ -1351,8 +1358,9 @@ one on the line. A name with a / or a control character in it is refused."
          (here (rimu-list-directory buffer))
          (chosen (rimu-chosen-paths buffer))
          (name (multiple-value-bind (words details) (and chosen (rimu-question nil chosen))
-                 (read-string (format nil "Touch in ~a~@[ (RET: ~a)~]: " (abbreviated-path here) words)
-                              :details details)))
+                 (read-string "Touch: "
+                              :details (format nil "In ~a.~@[ RET alone touches ~a.~]~@[~%~a~]"
+                                               (abbreviated-path here) words details))))
          (path (tuatara.io:path-join here name)))
     (flet ((touch (paths)
              (reporting-errors ("touching ~a" (first paths))

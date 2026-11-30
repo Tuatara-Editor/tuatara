@@ -693,6 +693,96 @@ the text keeps at least half."
     (vector-push-extend (if (plusp (length bytes)) (aref bytes (1- (length bytes))) byte) bytes)
     (incf (row-columns row))))
 
+(defun row-end-in-ellipsis (row text face limit fallback)
+  "Put TEXT in FACE in the last of the LIMIT columns of ROW, a row cut off at
+the right edge, in place of what its text shows there: as much of TEXT from
+its start as fits, a character it would cut in two shown blank. Each column
+keeps the byte offset of the character it showed, so that point on one of
+those is drawn on TEXT; a column past the row's text stands for FALLBACK, the
+byte offset where the text was cut off, no less than any before. Returns ROW.
+Complexity: O(LIMIT)."
+  (declare (type fixnum limit fallback))
+  (multiple-value-bind (count width) (chars-in-columns text limit)
+    (let* ((keep (- limit width))
+           (string (row-string row)) (faces (row-faces row))
+           (chars (row-char-bytes row)) (bytes (row-bytes row))
+           (columns (length bytes))
+           ;; the byte offset behind the first column TEXT takes, the first column of the character there,
+           ;; and the first character of the row's string given up
+           (covered (if (< keep columns) (aref bytes keep) fallback))
+           (from (cond ((>= keep columns) columns)
+                       ((minusp covered) keep)
+                       (t (or (position covered bytes :end keep) keep))))
+           (index (cond ((>= keep columns) (length string))
+                        ;; columns standing for no character, a prefix, one character each
+                        ((minusp covered) keep)
+                        (t (tuatara.runtime:first-index-at-or-after chars covered)))))
+      (declare (type fixnum keep columns covered from index))
+      (setf (fill-pointer string) index (fill-pointer faces) index (fill-pointer chars) index
+            (fill-pointer bytes) (min columns limit))
+      (loop repeat (- limit (length bytes)) do (vector-push-extend fallback bytes))
+      ;; what is left of a character cut in two, and the columns past the row's text up to TEXT
+      (loop for column from from below keep
+            do (vector-push-extend #\Space string)
+               (vector-push-extend nil faces)
+               (vector-push-extend (aref bytes column) chars))
+      (loop with column = keep
+            for i below count
+            for char = (char text i)
+            do (vector-push-extend char string)
+               (vector-push-extend face faces)
+               (vector-push-extend (aref bytes (min column (1- limit))) chars)
+               (incf column (char-columns char)))
+      (setf (row-columns row) limit)
+      row)))
+
+(defun ellipsis-begins-next-row-p (row entry at limit)
+  "True when the ellipsis of ENTRY of a layout's HIDDEN, a fold (START . END)
+reached at byte offset AT, does not fit what is left of ROW's LIMIT columns
+and ROW holds text before it: where lines wrap, the ellipsis then begins the
+next row. O(1) for an ellipsis of a few characters."
+  (and (> at (row-start row)) (not (consp (cdr entry)))
+       (> (+ (row-columns row) (string-columns *fold-ellipsis*)) limit)))
+
+(defun row-add-hidden (row entry at limit)
+  "Add to ROW, at byte offset AT, what stands for ENTRY of a layout's HIDDEN:
+for a fold (START . END), *FOLD-ELLIPSIS* in :fold-ellipsis; for (START END
+TEXT FACE), TEXT in FACE, kept in its face where nothing is hidden. An
+ellipsis that does not fit ROW's LIMIT columns takes its last columns in
+place of the text there (ROW-END-IN-ELLIPSIS), and true is returned then.
+O(LIMIT)."
+  (multiple-value-bind (text face) (if (consp (cdr entry))
+                                       (values (third entry) (fourth entry))
+                                       (values *fold-ellipsis* :fold-ellipsis))
+    (let ((from (length (row-string row))))
+      (cond ((and (not (consp (cdr entry))) (> (+ (row-columns row) (string-columns text)) limit))
+             (row-end-in-ellipsis row text face limit at)
+             t)
+            (t
+             (row-add row text at (string-columns text) face)
+             (when (= (car entry) (hidden-end entry))
+               (push (cons from (length (row-string row))) (row-set-in row)))
+             nil)))))
+
+(defun cut-line-end (rope byte hidden total)
+  "Where a row of ROPE cut off at the right edge at byte offset BYTE ends,
+lines not wrapped: the newline of its line, or, when a fold of HIDDEN (a
+layout's, in order) beginning in the part cut off runs past it, that of the
+last line the fold reaches; NIL at TOTAL, the end of the text shown. The
+entries of HIDDEN after it are the second value, and the first fold
+beginning on the line itself, whose ellipsis ends the row, the third.
+O(log n) for each line found, however long."
+  (let* ((line-end (tuatara.text:rope-line-end rope byte))
+         (end line-end)
+         (fold nil))
+    (loop while (and hidden (<= (car (first hidden)) end))
+          do (let ((entry (pop hidden)))
+               (when (and (null fold) (not (consp (cdr entry))) (<= (car entry) line-end) (< (car entry) total))
+                 (setf fold entry))
+               (when (> (hidden-end entry) end)
+                 (setf end (tuatara.text:rope-line-end rope (hidden-end entry))))))
+    (values (and (< end total) end) hidden fold)))
+
 (defun layout (rope start width height &key (wrap nil) wrap-column word-wrap (tab-width 8) (hscroll 0) highlights
                                              crlf hidden prefix scale float floating until invisible spares text-end
                                              direction bidi)
@@ -711,7 +801,8 @@ HIGHLIGHTS, if given, is passed to APPLY-HIGHLIGHTS once the rows exist.
 HIDDEN, ranges of octets in order, are not shown. A row reaching one,
 \(START . END) (BUFFER-FOLDS), shows *FOLD-ELLIPSIS* in :fold-ellipsis, or,
 \(START END TEXT FACE), TEXT in FACE, standing for its START, and goes on after
-it.
+it, an ellipsis at the right edge as ROW-ADD-HIDDEN, CUT-LINE-END and
+ELLIPSIS-BEGINS-NEXT-ROW-P say: O(WIDTH) more for each such row.
 PREFIX, when given, is a function of a line's start and whether the row
 continues it. It returns text shown at the row's start and its face (an
 indentation that is no text). These are columns that stand for no character.
@@ -737,7 +828,7 @@ UNTIL, an octet, ends the layout before a row that would begin past it.
 TEXT-END, an octet, is where the text shown ends, ROPE's end unless given. Of
 a narrowed buffer, it is the end of the part shown, nothing of the text after
 it drawn there (no HIDDEN text or fold, PREFIX or SCALE of its).
-With INVISIBLE, a character that draws nothing (`*invisible-characters*') is
+With INVISIBLE, a character that draws nothing (*INVISIBLE-CHARACTERS*) is
 shown as its code, <FEFF>, in :invisible-character, taking those columns, as a
 raw byte is shown as \\xNN in :raw-byte. A grapheme cluster takes the columns
 of its first character (CLUSTER-COLUMNS), and a mark at a line's start is
@@ -827,6 +918,8 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                      (skipped 0)         ; columns consumed before the hscroll offset (truncate mode)
                      (wrapped nil)
                      (finished nil)
+                     ;; whether the row ends in a fold's ellipsis put at the right edge
+                     (edged nil)
                      ;; with WORD-WRAP, where the row could end: after its last blank
                      (break-byte -1) (break-chars 0) (break-columns 0))
                  (declare (type fixnum skipped break-byte break-chars break-columns))
@@ -864,16 +957,12 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                                 ;; a sign or a fold of the text after the part shown is not drawn at its end
                                 (not (and cut (>= (car (first hidden)) total)
                                           (/= (car (first hidden)) (hidden-end (first hidden))))))
+                       (when (and wrap (ellipsis-begins-next-row-p row (first hidden) at limit))
+                         (setf (row-end row) at (row-shown-end row) at wrapped t)
+                         (return))
                        (let ((entry (pop hidden)))
-                         (when (>= skipped hscroll)
-                           (multiple-value-bind (text face) (if (consp (cdr entry))
-                                                                (values (third entry) (fourth entry))
-                                                                (values *fold-ellipsis* :fold-ellipsis))
-                             (let ((from (length (row-string row))))
-                               (row-add row text at (string-columns text) face)
-                               ;; text standing where nothing is hidden keeps its own face
-                               (when (= (car entry) (hidden-end entry))
-                                 (push (cons from (length (row-string row))) (row-set-in row))))))
+                         (when (and (>= skipped hscroll) (row-add-hidden row entry at limit))
+                           (setf edged t))
                          (setf (reader-position reader) (min total (hidden-end entry))))))
                    ;; a long line's row begins where its rows are worked out from
                    (let ((at (reader-position reader)))
@@ -955,9 +1044,10 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                                                   wrapped t)
                                             (return))
                                            (t
-                                            (let ((nl (let ((end (tuatara.text:rope-line-end rope byte)))
-                                                        ;; however long the line, found by its number
-                                                        (and (< end total) end))))
+                                            (multiple-value-bind (nl rest fold) (cut-line-end rope byte hidden total)
+                                              (setf hidden rest)
+                                              (when (and fold (not edged))
+                                                (row-end-in-ellipsis row *fold-ellipsis* :fold-ellipsis limit byte))
                                               (setf (row-shown-end row) byte (row-truncated-p row) t)
                                               (cond (nl (setf (reader-position reader) (1+ nl)
                                                               (row-end row) (1+ nl)))

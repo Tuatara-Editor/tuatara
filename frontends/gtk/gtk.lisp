@@ -16,7 +16,7 @@
 
 (defpackage #:tuatara.frontend.gtk
   (:use #:cl #:tuatara.gtk)
-  (:import-from #:tuatara.frontend #:make-event-queue #:queue-push #:queue-pop #:queue-empty-p)
+  (:import-from #:tuatara.frontend #:frontend-queue #:queue-push #:queue-empty-p)
   (:import-from #:tuatara.runtime #:define-record #:define-setting #:null-pointer #:null-pointer-p #:sap-string)
   (:import-from #:tuatara-user #:*gui-font* #:*gui-renderer* #:*gui-padding* #:*window-colours-from-desktop*)
   (:documentation "The GTK4 frontend: Tuatara in a window of its own, one drawing area painted with Pango and Cairo.")
@@ -73,10 +73,6 @@ environment, GTK's own name for it (gl, vulkan, cairo), goes before it.
 vulkan, cairo), NIL for GTK's own choice, :ENVIRONMENT when GSK_RENDERER was
 set before Tuatara started.")
 
-(defun renderer-name (renderer)
-  "GTK's name (GSK_RENDERER) for RENDERER, a value of *GUI-RENDERER*; NIL for GTK's own choice."
-  (case renderer (:gl "gl") (:vulkan "vulkan") (:cairo "cairo") (t nil)))
-
 (defun window-renderer-name (window)
   "The renderer drawing WINDOW, realised, as GTK names its type (GskGLRenderer,
 GskVulkanRenderer, GskCairoRenderer), or NIL when it has none."
@@ -108,7 +104,7 @@ COLUMN COLUMNS ROWS OFFSET)."))
 
 ;;; The frontend
 
-(defclass gtk-frontend ()
+(defclass gtk-frontend (tuatara.frontend:queued-frontend)
   ((window :initform nil :accessor gtk-window :documentation "The GTK window.")
    (area :initform nil :accessor gtk-area :documentation "The drawing area the window holds.")
    (im :initform nil :accessor gtk-im :documentation "The input method context keys pass through.")
@@ -124,8 +120,6 @@ text's baseline is, in pixels.")
    (changed :initform (sb-thread:make-waitqueue :name "window") :reader gtk-changed
             :documentation "Where the editor waits for the window's size or the clipboard.")
    (sized :initform nil :accessor gtk-sized :documentation "True once the window knows its size.")
-   (queue :initarg :queue :initform (make-event-queue) :reader gtk-queue
-          :documentation "Events for the editor, the queue every window of one editor shares.")
    (owner :initform nil :accessor gtk-owner :documentation "The editor's frame the window shows,
 named in the events it hands on.")
    (handle :initform nil :accessor gtk-handle :documentation "The number GTK's callbacks find the
@@ -145,9 +139,6 @@ asked for and not yet made.")
    (clipboard-in :initform nil :accessor gtk-clipboard-in :documentation "The text of the clipboard or
 primary selection as last read for a paste: :WAITING while the read is under way, :NONE when it held no
 text, NIL when no read is wanted.")
-   (clipboard-kept :initform nil :accessor gtk-clipboard-kept
-                   :documentation "The clipboard's text, read in the background each time it
-changes once a paste has asked for it (TUATARA.FRONTEND:CLIPBOARD-KEPT); NIL until it is watched.")
    (scroll :initform 0d0 :accessor gtk-scroll :documentation "Wheel movement not yet turned into whole turns.")
    (pointer :initform nil :accessor gtk-pointer :documentation "Where the pointer last was over the
 window, (X . Y) in pixels, or NIL.")
@@ -231,6 +222,12 @@ the window's own thread."))
 queue of the editor's other windows, or a queue of its own."
   (if queue (make-instance 'gtk-frontend :queue queue) (make-instance 'gtk-frontend)))
 
+(defvar *clipboard-kept* nil
+  "The desktop's clipboard's text, read in the background each time it changes
+once a paste in any of this program's windows has asked for it
+\(TUATARA.FRONTEND:CLIPBOARD-KEPT), for all of them, as the display has one
+clipboard; NIL until it is watched.")
+
 (defvar *windows* (make-hash-table :synchronized t)
   "The frontends GTK's callbacks reach, by the number each is given (WINDOW-DATA).")
 
@@ -265,7 +262,7 @@ NIL once its window has gone."
   "Hand the editor an event of KIND, with ARGUMENTS as MAKE-EVENT takes them,
 from F's window: naming the frame F shows."
   (declare (dynamic-extent arguments))
-  (queue-push (gtk-queue f) (apply #'tuatara.frontend:make-event kind :frame (gtk-owner f) arguments)))
+  (queue-push (frontend-queue f) (apply #'tuatara.frontend:make-event kind :frame (gtk-owner f) arguments)))
 
 (defun callback-failed (name condition)
   "Report on the error output that the window's callback NAME failed with CONDITION."
@@ -332,7 +329,7 @@ taking the editor down with GTK's thread, never unwinding through GTK."
 (defmethod tuatara.frontend:frontend-another ((f gtk-frontend))
   ;; a window beside F's, sharing its queue, opened as it is started; the way of drawing was
   ;; decided as F's opened
-  (let ((another (make-gtk-frontend :queue (gtk-queue f))))
+  (let ((another (make-gtk-frontend :queue (frontend-queue f))))
     (setf (gtk-renderer-checked another) t
           (gtk-renderer-said another) (gtk-renderer-said f))
     another))
@@ -354,18 +351,6 @@ taking the editor down with GTK's thread, never unwinding through GTK."
 
 (defmethod tuatara.frontend:frontend-size ((f gtk-frontend))
   (sb-thread:with-mutex ((gtk-lock f)) (values (gtk-columns f) (gtk-rows f))))
-
-(defmethod tuatara.frontend:frontend-read-event ((f gtk-frontend))
-  (queue-pop (gtk-queue f) nil))
-
-(defmethod tuatara.frontend:frontend-read-event-timeout ((f gtk-frontend) seconds)
-  (or (queue-pop (gtk-queue f) seconds) (tuatara.frontend:make-event :tick)))
-
-(defmethod tuatara.frontend:frontend-wake ((f gtk-frontend))
-  (queue-push (gtk-queue f) (tuatara.frontend:make-event :tick)))
-
-(defmethod tuatara.frontend:frontend-input-pending-p ((f gtk-frontend))
-  (tuatara.frontend:queue-input-p (gtk-queue f)))
 
 (defmethod tuatara.frontend:frontend-description ((f gtk-frontend))
   (format nil "in a GTK ~d.~d window"
@@ -391,15 +376,19 @@ desktop's light or dark style."
                                 (or (gtk-drawn-by f) "not yet") (eq *window-renderer* :environment)))
         (cons "Clipboard" "the desktop's, through GTK")))
 
-(defmethod tuatara.frontend:frontend-set-clipboard ((f gtk-frontend) text)
-  (sb-thread:with-mutex ((gtk-lock f)) (setf (gtk-clipboard-out f) text))
+(defun hand-out-text (f text &key primary)
+  "Have GTK's thread put TEXT on the clipboard, or with PRIMARY on the primary
+selection, for F's window (ON-SET-CLIPBOARD); true."
+  (sb-thread:with-mutex ((gtk-lock f))
+    (if primary (setf (gtk-primary-out f) text) (setf (gtk-clipboard-out f) text)))
   (g-idle-add (callback on-set-clipboard) (window-data f))
   t)
 
+(defmethod tuatara.frontend:frontend-set-clipboard ((f gtk-frontend) text)
+  (hand-out-text f text))
+
 (defmethod tuatara.frontend:frontend-set-primary-selection ((f gtk-frontend) text)
-  (sb-thread:with-mutex ((gtk-lock f)) (setf (gtk-primary-out f) text))
-  (g-idle-add (callback on-set-clipboard) (window-data f))
-  t)
+  (hand-out-text f text :primary t))
 
 (defmethod tuatara.frontend:frontend-font-steps ((f gtk-frontend))
   (sb-thread:with-mutex ((gtk-lock f)) (gtk-font-steps f)))
@@ -564,7 +553,7 @@ those the desktop's theme names for windows, else GTK's own. On GTK's thread."
         (when (gtk-area f)
           (read-desktop-colours (gtk-area f))
           (redraw f))
-        (queue-push (gtk-queue f) (tuatara.frontend:make-event :tick))))))
+        (queue-push (frontend-queue f) (tuatara.frontend:make-event :tick))))))
 
 (define-callback on-desktop-font-changed :void ((settings :pointer) (key :pointer) (data :pointer))
   (declare (ignore settings key))
@@ -618,7 +607,7 @@ waiting."
 when it is watched (the clipboard, TUATARA.COMMAND:WAIT-FOR-CLIPBOARD-TEXT);
 else read on GTK's thread, a second at most, and the clipboard watched from
 then on; NIL when there is none or \\`C-g' gave up on waiting for it."
-  (let ((kept (and (not primary) (gtk-clipboard-kept f))))
+  (let ((kept (and (not primary) *clipboard-kept*)))
     (when kept
       (multiple-value-bind (text watched) (tuatara.command:wait-for-clipboard-text kept)
         (when watched (return-from read-clipboard-now text)))))
@@ -629,9 +618,9 @@ then on; NIL when there is none or \\`C-g' gave up on waiting for it."
   (let ((answered (wait-for-clipboard f (lambda () (not (eq (gtk-clipboard-in f) :waiting))))))
     (let ((text (sb-thread:with-mutex ((gtk-lock f)) (shiftf (gtk-clipboard-in f) nil))))
       ;; the first paste starts the watch, as the terminal does: what is copied is kept only for an editor that pastes
-      (when (and answered (not primary) (not (gtk-clipboard-kept f)))
-        (setf (gtk-clipboard-kept f) (tuatara.frontend:make-clipboard-kept))
-        (g-idle-add (callback on-watch-clipboard) (window-data f)))
+      (when (and answered (not primary) (not *clipboard-kept*))
+        (setf *clipboard-kept* (tuatara.frontend:make-clipboard-kept))
+        (g-idle-add (callback on-watch-clipboard) (null-pointer)))
       (and answered (stringp text) text))))
 
 (defmethod tuatara.frontend:frontend-begin-frame ((f gtk-frontend))

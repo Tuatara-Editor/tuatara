@@ -12,7 +12,7 @@
   (let ((saved (make-random-state nil)))
     (flet ((first-number ()
              (let ((*random-state* (make-random-state saved)))
-               (tuatara.terminal::fresh-random-state)
+               (tuatara.program::fresh-random-state)
                (random (expt 2 64)))))
       (isnt = (first-number) (first-number)))))
 
@@ -27,7 +27,7 @@
 (define-test (tui window-only-without-a-terminal)
   ;; a window of its own only when neither the input nor the output is a terminal, on a desktop
   (flet ((window (input output desktop)
-           (tuatara.terminal::window-wanted-p :input input :output output :desktop desktop)))
+           (tuatara.program::window-wanted-p :input input :output output :desktop desktop)))
     (true (window nil nil ":0"))
     (false (window nil t ":0"))
     (false (window t nil ":0"))
@@ -42,12 +42,12 @@
     (drain-debug-reports)
     (unwind-protect
          (progn
-           (is string= "max" (tuatara.terminal::file-first-line path))
+           (is string= "max" (tuatara.program::file-first-line path))
            (sb-posix:chmod path 0)
            (tuatara.runtime:set-debug t)
-           (false (tuatara.terminal::file-first-line (format nil "~a.missing" path)))
+           (false (tuatara.program::file-first-line (format nil "~a.missing" path)))
            (true (sb-concurrency:queue-empty-p tuatara.runtime:*debug-reports*))
-           (false (tuatara.terminal::file-first-line path))
+           (false (tuatara.program::file-first-line path))
            (let ((texts (loop for report = (sb-concurrency:dequeue tuatara.runtime:*debug-reports*)
                               while report collect (princ-to-string (fourth report)))))
              (true (find-if (lambda (text) (search (format nil "reading ~a failed" path) text)) texts) "~s" texts)))
@@ -56,7 +56,7 @@
 
 (define-test (tui input-pending-counts-what-is-kept)
   ;; with nothing on the terminal's input, a resize kept to hand over and keys handed
-  ;; back to ncurses are input waiting all the same
+  ;; back are input waiting all the same
   (multiple-value-bind (empty writer) (sb-posix:pipe)
     (let ((saved (sb-posix:dup 0))
           (f (tuatara.frontend.tui:make-tui-frontend)))
@@ -68,7 +68,7 @@
                (push (tuatara.frontend:make-event :resize :width 80 :height 24) (tuatara.frontend.tui::tui-pending f))
                (true (tuatara.frontend:frontend-input-pending-p f))
                (setf (tuatara.frontend.tui::tui-pending f) '()
-                     tuatara.frontend.tui::*keys-given-back* t)
+                     tuatara.frontend.tui::*keys-given-back* (list 97))
                (true (tuatara.frontend:frontend-input-pending-p f))))
         (sb-posix:dup2 saved 0)
         (mapc #'sb-posix:close (list saved empty writer))))))
@@ -93,15 +93,15 @@
                                      (sb-ext:string-to-octets "a.txt") #(0))
                         o))
       (is equal (list "tuatara" "--gui" (format nil "bad~c~cname.txt" (code-char #xDCFF) (code-char #xDCFE)) "a.txt")
-          (tuatara.terminal::command-line-arguments :argv nil :from (uiop:native-namestring cmdline)))
-      (is equal '("tuatara" "x") (tuatara.terminal::command-line-arguments :argv '("tuatara" "x") :from "/nonexistent")))))
+          (tuatara.program::command-line-arguments :argv nil :from (uiop:native-namestring cmdline)))
+      (is equal '("tuatara" "x") (tuatara.program::command-line-arguments :argv '("tuatara" "x") :from "/nonexistent")))))
 
 (define-test (tui heap-restart-with-a-name-not-utf-8)
   ;; such a name is handed on as its octets; with no program there to run, this
   ;; start goes on with its heap
   (let ((sb-ext:*posix-argv* (list "tuatara" (format nil "bad~cname" (code-char #xDCFF))))
         (tuatara.io:*saved-program* "/nonexistent/tuatara"))
-    (unwind-protect (finish (tuatara.terminal::restart-with-heap 100))
+    (unwind-protect (finish (tuatara.program::restart-with-heap 100))
       (sb-posix:unsetenv "TUATARA_HEAP_DECIDED"))))
 
 (define-test (tui terminal-given-back-alike)
@@ -229,7 +229,7 @@
                    (cons (asdf:primary-system-name system)
                          (loop for dependency in (asdf:system-depends-on system)
                                when (stringp dependency) append (needed dependency)))))))
-      (dolist (system '("tuatara/terminal" "tuatara/frontend-tui" "tuatara/frontend-gtk"))
+      (dolist (system '("tuatara/program" "tuatara/frontend-tui" "tuatara/frontend-gtk"))
         (is equal '() (intersection libraries (needed system) :test #'string=) "~a needs ~a" system
             (intersection libraries (needed system) :test #'string=)))))
   (dolist (file (directory (merge-pathnames "frontends/**/*.lisp" (asdf:system-source-directory :tuatara))))
@@ -268,6 +268,25 @@
            (true (car tuatara.frontend.tui::**terminal-resized**)))
       (sb-sys:enable-interrupt sb-unix:sigwinch :default)
       (setf (car tuatara.frontend.tui::**terminal-resized**) nil
+            (tuatara.frontend.tui::tui-wake f) nil)
+      (tuatara.io:close-wake-pipe wake))))
+
+(define-test (tui hang-up-ends-the-editor-as-the-terminal-gone)
+  ;; the terminal hanging up (SIGHUP) does not end the process at once: it wakes the wait for events, which
+  ;; gives :quit, so that the editor stops as when the terminal is gone, keeping what is not saved
+  (let ((f (tuatara.frontend.tui:make-tui-frontend))
+        (wake (tuatara.io:make-wake-pipe)))
+    (setf (tuatara.frontend.tui::tui-wake f) wake)
+    (setf (car tuatara.frontend.tui::**terminal-hung-up**) nil)
+    (unwind-protect
+         (progn
+           (tuatara.frontend.tui:end-on-hang-up f)
+           (sb-posix:kill (sb-posix:getpid) sb-unix:sighup)
+           (true (consp (tuatara.io:wait-for-fds (list (car wake)) 5)) "the wake pipe was written")
+           (true (car tuatara.frontend.tui::**terminal-hung-up**))
+           (is eq :quit (tuatara.frontend:event-kind (tui-next-event-reading "x"))))
+      (sb-sys:enable-interrupt sb-unix:sighup :ignore)
+      (setf (car tuatara.frontend.tui::**terminal-hung-up**) nil
             (tuatara.frontend.tui::tui-wake f) nil)
       (tuatara.io:close-wake-pipe wake))))
 
@@ -495,3 +514,220 @@ terminal sent it, each character at once, then nothing."
       (multiple-value-bind (text seconds) (stop-after-copy "4")
         (false text)
         (true (< seconds 3) "stopping took ~,1f s" seconds)))))
+
+(defun tui-next-event-reading (text &key (kitty nil))
+  "The event the terminal frontend's NEXT-EVENT gives when the terminal sends
+TEXT, each character there at once, and after it says again and again that
+it has input with none to read, as a terminal that hung up does. KITTY is
+whether the kitty keyboard protocol is taken as on."
+  (tuatara.frontend.tui::load-ncurses)
+  (let ((left (coerce text 'list))
+        (f (tuatara.frontend.tui:make-tui-frontend))
+        (me sb-thread:*current-thread*))
+    (setf (tuatara.frontend.tui::tui-window f) (sb-sys:int-sap 0)
+          (tuatara.frontend.tui::tui-wake f) (cons -2 -3)
+          (tuatara.frontend.tui::tui-padding f) (list 0 0 0 0))
+    (sb-int:encapsulate 'tuatara.io:wait-for-fds 'terminal-read
+                        (lambda (function fds seconds)
+                          (if (eq sb-thread:*current-thread* me) (list 0) (funcall function fds seconds))))
+    (unwind-protect
+         (with-functions-replaced ((tuatara.frontend.tui::read-wide-char
+                                    (lambda (window)
+                                      (declare (ignore window))
+                                      (if left (values 0 (char-code (pop left))) (values -1 0))))
+                                   (tuatara.frontend.tui::%nodelay (lambda (window on) (declare (ignore window on)) 0))
+                                   (tuatara.frontend.tui::%keypad (lambda (window on) (declare (ignore window on)) 0))
+                                   (tuatara.frontend.tui::follow-terminal-size (lambda (f) (declare (ignore f))))
+                                   (tuatara.frontend.tui::decide-kitty-keyboard (lambda ())))
+           (let ((tuatara.frontend.tui::*kitty-keyboard-on* kitty))
+             (tuatara.frontend.tui::next-event f nil)))
+      (sb-int:unencapsulate 'tuatara.io:wait-for-fds 'terminal-read))))
+
+(define-test (tui mouse-reports-of-no-use-are-no-hang-up)
+  ;; reports of the right button dragged give no key, but they were read: however many come, the terminal has
+  ;; not hung up, and the key after them is read
+  (let ((event (tui-next-event-reading
+                (format nil "~{~a~}b" (loop for column from 1 to 80
+                                            collect (format nil "~c[<34;~d;10M" #\Escape column))))))
+    (is eq :key (tuatara.frontend:event-kind event))
+    (is equal "b" (tuatara.frontend:key-description
+                   (tuatara.frontend:key-spec (tuatara.frontend:event-key event)))))
+  (is eq :quit (tuatara.frontend:event-kind (tui-next-event-reading ""))))
+
+(define-test (tui lent-terminal-keyboard-asked-on-the-editor-screen)
+  ;; the terminal keeps the kitty keyboard's modes for each screen apart: taken back, the editor's screen is
+  ;; shown again before the protocol is asked for, so that it is on there and not on the shell's screen
+  (with-functions-replaced ((tuatara.frontend.tui::%endwin (lambda () (write-string "<leave>")))
+                            (tuatara.frontend.tui::%clearok (lambda (window on) (declare (ignore window on))))
+                            (tuatara.frontend.tui::%wrefresh (lambda (window)
+                                                               (declare (ignore window))
+                                                               (write-string "<enter>")))
+                            (tuatara.frontend.tui::forget-images (lambda (f all) (declare (ignore f all)))))
+    (let ((f (tuatara.frontend.tui:make-tui-frontend))
+          (tuatara.frontend.tui::*kitty-keyboard-on* t)
+          (tuatara.frontend.tui::*kitty-flags* 5)
+          (tuatara-user:*altgr-as-meta* nil)
+          (tuatara.frontend.tui::*saved-stderr* nil)
+          (tuatara.frontend.tui::*shared-pictures* '()))
+      (setf (tuatara.frontend.tui::tui-window f) :window)
+      (let* ((out (with-output-to-string (*standard-output*)
+                    (tuatara.frontend:frontend-lend-terminal f (lambda () (write-string "<lent>")))))
+             (pop (search (format nil "~c[<u" #\Escape) out))
+             (push (search (format nil "~c[>5u" #\Escape) out)))
+        (true (and pop push) "~s" out)
+        (true (< pop (search "<leave>" out)) "taken off on the editor's screen: ~s" out)
+        (true (< (search "<enter>" out) push) "put on again on the editor's screen: ~s" out)))))
+
+(define-test (tui screen-started-again-follows-the-mouse-and-background)
+  ;; other colours and no mouse asked for together, as an init file does: the screen started again for the colours
+  ;; still tells the terminal to stop reporting the mouse, and paints the theme's background on its new window
+  (flet ((none (&rest arguments) (declare (ignore arguments)) 0))
+    (with-functions-replaced ((tuatara.frontend.tui::%endwin #'none)
+                              (tuatara.frontend.tui::%newterm (lambda (&rest arguments)
+                                                                (declare (ignore arguments))
+                                                                (sb-sys:int-sap 1)))
+                              (tuatara.frontend.tui::%set-term #'none)
+                              (tuatara.frontend.tui::%keypad #'none)
+                              (tuatara.frontend.tui::stdscr (lambda () (sb-sys:int-sap 0)))
+                              (tuatara.frontend.tui::direct-terminal-type (constantly nil))
+                              (tuatara.frontend.tui::define-terminal-keys #'none)
+                              (tuatara.frontend.tui::%has-colors (constantly nil))
+                              (tuatara.frontend.tui::%raw #'none)
+                              (tuatara.frontend.tui::%noecho #'none)
+                              (tuatara.frontend.tui::%nonl #'none)
+                              (tuatara.frontend.tui::%typeahead #'none)
+                              (tuatara.frontend.tui::%set-escdelay #'none)
+                              (tuatara.frontend.tui::%curs-set #'none)
+                              (tuatara.frontend.tui::%clearok #'none)
+                              (tuatara.frontend.tui::queue-resize #'none))
+      (let ((f (tuatara.frontend.tui:make-tui-frontend))
+            (tuatara-user:*tui-colours* 256) (tuatara-user:*tui-mouse* nil) (tuatara-user:*mouse* t)
+            (tuatara.frontend.tui::*colours-wanted* :not-asked)
+            (tuatara.frontend.tui::*kitty-keyboard-on* nil)
+            (tuatara.frontend.tui::*screen* nil)
+            (tuatara.frontend.tui::*colours* nil)
+            (tuatara.frontend.tui::*terminal-colours* 0)
+            (tuatara.frontend.tui::*colours-why* "")
+            (tuatara.frontend.tui::*shown-frame* nil)
+            (tuatara.frontend.tui::*background-generation* 7))
+        (setf (tuatara.frontend.tui::tui-window f) (sb-sys:int-sap 0) (tuatara.frontend.tui::tui-mouse f) t
+              (tuatara.frontend.tui::tui-padding f)
+              (multiple-value-list (tuatara.frontend:padding-sides tuatara-user:*tui-padding*)))
+        (let ((out (with-output-to-string (*standard-output*) (tuatara.frontend:frontend-settings-changed f))))
+          (true (search (format nil "~c[?1002l" #\Escape) out) "the mouse stopped: ~s" out)
+          (false (tuatara.frontend.tui::tui-mouse f))
+          (is = -1 tuatara.frontend.tui::*background-generation*))))))
+
+(define-test (tui key-after-meta-bracket-kept)
+  ;; M-[ and then a key whose own sequence follows at once (the up arrow, ESC [ A): both keys, and nothing of the
+  ;; second typed as text
+  (multiple-value-bind (events left) (tui-read-typed (format nil "[~c[Ax" #\Escape))
+    (is equal '("M-[" "<up>") (mapcar (lambda (event) (tuatara.frontend:key-description
+                                                      (tuatara.frontend:key-spec (tuatara.frontend:event-key event))))
+                                      events))
+    (is equal '(#\x) left)))
+
+(define-test (tui paste-and-sequence-limits-hold-while-they-come)
+  ;; a paste whose characters keep coming ends after *paste-most-seconds*, and a CSI sequence whose parameters
+  ;; keep coming is broken off, so that neither holds the editor; the stand-in terminal stops after 100000
+  (let* ((sent 0)
+         (window (sb-sys:int-sap 0))
+         (f (make-instance 'tuatara.frontend.tui::tui-frontend)))
+    (with-functions-replaced ((tuatara.frontend.tui::read-wide-char
+                               (lambda (window)
+                                 (declare (ignore window))
+                                 (if (< sent 100000) (progn (incf sent) (values 0 (char-code #\1))) (values -1 0))))
+                              (tuatara.frontend.tui::%nodelay (lambda (window on) (declare (ignore window on)) 0))
+                              (tuatara.frontend.tui::%keypad (lambda (window on) (declare (ignore window on)) 0)))
+      (let ((tuatara.frontend.tui::*paste-most-seconds* 0)
+            (tuatara.frontend.tui::*paste-pause-seconds* 0))
+        (true (< (length (tuatara.frontend:event-text (tuatara.frontend.tui::read-paste f window))) 100)))
+      (setf sent 0)
+      (false (nth-value 1 (tuatara.frontend.tui::read-csi window)))
+      (true (< sent 1000) "~d characters read" sent))))
+
+(define-test (tui no-pictures-where-their-cells-have-no-colour)
+  ;; a terminal that draws a picture in place of its cells knows the picture by their colour: with no colours (or
+  ;; fewer than 256) no pictures are offered, as their cells would be blank
+  (with-functions-replaced ((tuatara.frontend.tui::pictures-in-text-p (constantly t))
+                            (tuatara.io:terminal-window-size (lambda (fd)
+                                                               (declare (ignore fd))
+                                                               (values 24 80 640 384))))
+    (let ((f (tuatara.frontend.tui:make-tui-frontend))
+          (tuatara-user:*tui-pictures* t))
+      (setf (tuatara.frontend.tui::tui-window f) :window)
+      (let ((tuatara.frontend.tui::*colours* nil) (tuatara.frontend.tui::*terminal-colours* 0))
+        (false (tuatara.frontend:frontend-images-p f)))
+      (let ((tuatara.frontend.tui::*colours* t) (tuatara.frontend.tui::*terminal-colours* 256))
+        (true (tuatara.frontend:frontend-images-p f))))))
+
+(define-test (tui long-paste-at-start-read-whole)
+  ;; a paste made while the terminal's answer was read at the start is handed back whole, however long, and read as
+  ;; a paste, not as keys
+  (tuatara.frontend.tui::load-ncurses)
+  (let ((f (tuatara.frontend.tui:make-tui-frontend))
+        (me sb-thread:*current-thread*)
+        (pasted (make-string 290 :initial-element #\a))
+        (tuatara.frontend.tui::*keys-given-back* '())
+        (tuatara.frontend.tui::*kitty-keyboard-on* nil))
+    (setf (tuatara.frontend.tui::tui-window f) (sb-sys:int-sap 0)
+          (tuatara.frontend.tui::tui-wake f) (cons -2 -3))
+    (sb-int:encapsulate 'tuatara.io:wait-for-fds 'terminal-read
+                        (lambda (function fds seconds)
+                          (if (eq sb-thread:*current-thread* me) (list 0) (funcall function fds seconds))))
+    (unwind-protect
+         (with-functions-replaced ((tuatara.frontend.tui::%wget-wch (lambda (window place)
+                                                                     (declare (ignore window place))
+                                                                     -1))
+                                   (tuatara.frontend.tui::%nodelay (lambda (window on) (declare (ignore window on)) 0))
+                                   (tuatara.frontend.tui::%keypad (lambda (window on) (declare (ignore window on)) 0))
+                                   (tuatara.frontend.tui::follow-terminal-size (lambda (f) (declare (ignore f))))
+                                   (tuatara.frontend.tui::decide-kitty-keyboard (lambda ())))
+           (tuatara.frontend.tui::give-back-keys (format nil "~c[200~~~a~c[201~~" #\Escape pasted #\Escape))
+           (let ((event (tuatara.frontend.tui::next-event f nil)))
+             (is eq :paste (tuatara.frontend:event-kind event))
+             (is string= pasted (tuatara.frontend:event-text event))))
+      (sb-int:unencapsulate 'tuatara.io:wait-for-fds 'terminal-read))))
+
+(define-test (tui keys-handed-back-past-one-of-no-use)
+  ;; a key handed back that is of no use (the right button dragged) is no event, and the keys handed back after it
+  ;; are read at once, the terminal not waited on for them
+  (tuatara.frontend.tui::load-ncurses)
+  (let ((f (tuatara.frontend.tui:make-tui-frontend))
+        (me sb-thread:*current-thread*)
+        (waits 0)
+        (tuatara.frontend.tui::*keys-given-back* '())
+        (tuatara.frontend.tui::*kitty-keyboard-on* nil))
+    (setf (tuatara.frontend.tui::tui-window f) (sb-sys:int-sap 0)
+          (tuatara.frontend.tui::tui-wake f) (cons -2 -3)
+          (tuatara.frontend.tui::tui-padding f) (list 0 0 0 0))
+    (sb-int:encapsulate 'tuatara.io:wait-for-fds 'terminal-read
+                        (lambda (function fds seconds)
+                          (if (eq sb-thread:*current-thread* me)
+                              (progn (incf waits) (list 0))
+                              (funcall function fds seconds))))
+    (unwind-protect
+         (with-functions-replaced ((tuatara.frontend.tui::%wget-wch (lambda (window place)
+                                                                     (declare (ignore window place))
+                                                                     -1))
+                                   (tuatara.frontend.tui::%nodelay (lambda (window on) (declare (ignore window on)) 0))
+                                   (tuatara.frontend.tui::%keypad (lambda (window on) (declare (ignore window on)) 0))
+                                   (tuatara.frontend.tui::follow-terminal-size (lambda (f) (declare (ignore f))))
+                                   (tuatara.frontend.tui::decide-kitty-keyboard (lambda ())))
+           (tuatara.frontend.tui::give-back-keys (format nil "~c[<34;5;10Mb" #\Escape))
+           (let ((event (tuatara.frontend.tui::next-event f nil)))
+             (is eq :key (tuatara.frontend:event-kind event))
+             (is equal "b" (tuatara.frontend:key-description
+                            (tuatara.frontend:key-spec (tuatara.frontend:event-key event))))
+             (is = 0 waits)))
+      (sb-int:unencapsulate 'tuatara.io:wait-for-fds 'terminal-read))))
+
+(define-test (tui colours-on-a-terminal-of-few)
+  ;; with no colours nothing stands in for a colour (no bold for the basic ones); on a terminal of eight, one of
+  ;; the 256 becomes the nearest of its own (196, red, is red, not blue)
+  (let ((tuatara.frontend.tui::*direct-colour* nil))
+    (let ((tuatara.frontend.tui::*terminal-colours* 0))
+      (is equal '(-1 0) (multiple-value-list (tuatara.frontend.tui::terminal-colour :red)))
+      (is equal '(-1 0) (multiple-value-list (tuatara.frontend.tui::terminal-colour "#ff0000"))))
+    (let ((tuatara.frontend.tui::*terminal-colours* 8))
+      (is equal '(1 0) (multiple-value-list (tuatara.frontend.tui::terminal-colour 196))))))

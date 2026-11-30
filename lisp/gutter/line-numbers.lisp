@@ -34,12 +34,25 @@ only line of an empty buffer: no part of the text, only a place for point."
 (sb-ext:defglobal **number-strings** (make-array 0)
   "The strings NUMBER-STRING has made, by number, NIL for those not asked for yet.")
 
+(defconstant +large-number-strings+ 512
+  "How many strings of numbers past *NUMBER-STRINGS-KEPT* the gutter keeps,
+more than a window has rows (NUMBER-STRING).")
+
+(sb-ext:defglobal **large-number-strings** (make-array +large-number-strings+ :initial-element nil)
+  "The strings of numbers past *NUMBER-STRINGS-KEPT* NUMBER-STRING made last,
+each (NUMBER . STRING) at NUMBER's place modulo +LARGE-NUMBER-STRINGS+.")
+
 (defun number-string (number)
   "NUMBER, a non-negative integer, as a string of decimal digits: the same
 string each time for a number below *NUMBER-STRINGS-KEPT*, so that drawing the
-numbers of a screen makes none."
+numbers of a screen makes none; for a larger one, the same string while the
+numbers drawn stay near it, as the rows of a window do from frame to frame."
   (if (>= number *number-strings-kept*)
-      (princ-to-string number)
+      (let* ((place (mod number +large-number-strings+))
+             (kept (svref **large-number-strings** place)))
+        (if (and kept (= (car kept) number))
+            (cdr kept)
+            (cdr (setf (svref **large-number-strings** place) (cons number (princ-to-string number))))))
       (let ((kept **number-strings**))
         (when (>= number (length kept))
           (let ((bigger (make-array (min *number-strings-kept* (max (1+ number) 256 (* 2 (length kept))))

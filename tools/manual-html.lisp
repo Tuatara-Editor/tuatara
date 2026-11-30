@@ -1,12 +1,16 @@
 ;;;; tools/manual-html.lisp --- The manual as web pages and as LaTeX for a PDF, by Tuatara's own Org export.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
+;;;;
+;;;; Loaded by tools/manual-html.sh and tools/manual-pdf.sh, with tools/manual-tables.lisp beside it.
 
-(defpackage #:manual-html
+(load (merge-pathnames "manual-tables.lisp" *load-truename*))
+
+(defpackage #:tuatara.manual-html
   (:use #:cl)
   (:documentation "The manual's own build: its chapters as web pages and as one LaTeX document.")
   (:export #:run-html #:run-pdf))
 
-(in-package #:manual-html)
+(in-package #:tuatara.manual-html)
 
 (defvar *manual-title* "Tuatara Manual"
   "The title of the manual being made: Tuatara's own, or a package's (palimpsest
@@ -143,10 +147,10 @@ text still finds its heading."
   (alexandria:write-string-into-file text path :if-exists :supersede :external-format :utf-8))
 
 (defun site (contents version main &key whole)
-  "The HTML of a page's layout: the contents column, named CONTENTS, and MAIN beside it, VERSION
-saying which version it is for.
-The column links to the whole manual on one page, or with WHOLE back to the chapters, and holds the
-button that changes between light and dark colours."
+  "The HTML of a page's layout: the contents column, named CONTENTS, and MAIN
+beside it, VERSION saying which version it is for. The column links to the whole
+manual on one page, or with WHOLE back to the chapters, and holds the button
+that changes between light and dark colours."
   (format nil "<div class=\"site\">
 <nav class=\"toc\" id=\"contents\" aria-label=\"Contents\">
 <strong>~a</strong>
@@ -199,28 +203,33 @@ main article td:not(:last-child) kbd, main article td:not(:last-child) code { wh
   section.chapter + section.chapter { break-before: page; border-top: 0; margin-top: 0; }
 }
 "
-  "The manual's own rules after the export's stylesheet: every text in a monospaced font, the headings,
-the contents column and the captions too, the first of these the reader has, as the pages load no
-font from elsewhere. The lines of a paragraph or list item sit as close as a terminal's rows. The
-pages use the window's whole width, the text beside the contents column with no narrower measure of
-its own, but on a wide screen with a tenth of the text's width left empty, a twentieth each side
-(on a narrow one the pages keep a gutter of 16 pixels); tables and examples wider than that scroll
-within themselves. In a table every column but the last keeps each key and name whole, breaking only between
-them, so a long description takes the room it needs from its own column, never from the keys and
-names beside it. Links in the contents are not underlined. The headings of the text are bold, and a
-section's has a rule in the link colour under it, to be found while scrolling. The section being
-read is marked in the column as the current chapter is, and on the whole manual its chapter too. The
-contents column is kept in view on a wide screen, and so is the colour button. On paper the text is
-alone, each chapter of the whole manual from a new page.")
+  "The manual's own rules after the export's stylesheet: every text in a
+monospaced font, the headings, the contents column and the captions too, the
+first of these the reader has, as the pages load no font from elsewhere. The
+lines of a paragraph or list item sit as close as a terminal's rows. The pages
+use the window's whole width, the text beside the contents column with no
+narrower measure of its own, but on a wide screen with a tenth of the text's
+width left empty, a twentieth each side (on a narrow one the pages keep a gutter
+of 16 pixels); tables and examples wider than that scroll within themselves. In
+a table every column but the last keeps each key and name whole, breaking only
+between them, so a long description takes the room it needs from its own column,
+never from the keys and names beside it. Links in the contents are not
+underlined. The headings of the text are bold, and a section's has a rule in the
+link colour under it, to be found while scrolling. The section being read is
+marked in the column as the current chapter is, and on the whole manual its
+chapter too. The contents column is kept in view on a wide screen, and so is the
+colour button. On paper the text is alone, each chapter of the whole manual from
+a new page.")
 
 (defparameter *one-page-ids* (cl-ppcre:create-scanner "\\b(id|href)=\"(#?)([^\"]*)\"")
   "An id or href attribute of a chapter's HTML, with any # its value begins with.")
 
 (defun on-one-page (html &optional stem)
-  "HTML, a chapter's body (STEM its page's name) or the contents (no STEM), with its ids and links
-made fit for the whole manual on one page. Each id and link within the page is given STEM and two
-hyphens in front, as the chapters share names of headings. A link to a chapter's page is made a link
-to that chapter's section, and one to a heading in it, to that heading there."
+  "HTML, a chapter's body (STEM its page's name) or the contents (no STEM), with
+its ids and links made fit for the whole manual on one page. Each id and link
+within the page is given STEM and two hyphens in front, as the chapters share
+names of headings. A link to a chapter's page is made a link to that chapter's
+section, and one to a heading in it, to that heading there."
   (cl-ppcre:regex-replace-all
    *one-page-ids* html
    (lambda (match attribute hash value)
@@ -240,12 +249,13 @@ to that chapter's section, and one to a heading in it, to that heading there."
   (concatenate 'string "This manual is written with modal editing on, first and foremost. "
                "Where a command also has a key that works with modal editing off, it is given as well, "
                "as the non-modal key.")
-  "The sentences that open the manual, on its index page and at the start of its PDF, saying which way of
-editing it is written for.")
+  "The sentences that open the manual, on its index page and at the start of its
+PDF, saying which way of editing it is written for.")
 
 (defun whole-page (entries contents version)
-  "The page of the whole manual, every chapter of ENTRIES in turn, CONTENTS its contents list, for
-VERSION: to print at once or search through with a browser's find."
+  "The page of the whole manual, every chapter of ENTRIES in turn, CONTENTS its
+contents list, for VERSION: to print at once or search through with a browser's
+find."
   (site (on-one-page contents) version
         (format nil "<article>~%<h1>~a</h1>~%<p class=\"lead\">~a, every chapter on ~
                      one page</p>~%<p>~a</p>~%~{~a~}</article>~%"
@@ -256,18 +266,6 @@ VERSION: to print at once or search through with a browser's find."
                                       (on-one-page (getf parts :body) (getf chapter :stem)))))
         :whole t))
 
-(defun package-needs (directory)
-  "The version of Tuatara the package in DIRECTORY needs, as the first lines of
-its main file say it (;;;; Needs: Tuatara 0.90.35), or NIL."
-  (let* ((name (car (last (pathname-directory directory))))
-         (file (merge-pathnames (format nil "~a.lisp" (if (uiop:string-prefix-p "tuatara-" name) (subseq name 8) name))
-                                directory)))
-    (when (probe-file file)
-      (loop with lines = (uiop:read-file-lines file)
-            for line in (subseq lines 0 (min 10 (length lines)))
-            for match = (nth-value 1 (cl-ppcre:scan-to-strings "^;+ *Needs: *Tuatara +([0-9.]+)" line))
-            when match return (aref match 0)))))
-
 (defun run-html (tree &key package)
   "Write the manual under TREE as web pages to build/manual/: a page for each
 chapter, index.html, all.html with every chapter on one page, the stylesheet,
@@ -277,12 +275,14 @@ write that package's manual from its doc/manual/ to its build/manual/, in the
 same look, titled with its name and the Tuatara it needs."
   (tuatara.fence:fence-person-data nil)
   (let* ((base (or package tree))
-         (name (and package (let ((n (car (last (pathname-directory package)))))
-                              (if (uiop:string-prefix-p "tuatara-" n) (subseq n 8) n))))
+         (name (and package (tuatara.manual-tables:package-manual-name package)))
          (*manual-title* (if name (format nil "~a Manual" name) *manual-title*))
          (out (merge-pathnames "build/manual/" base))
          (version (if package
-                      (format nil "for Tuatara ~a and later" (or (package-needs package) "0.90"))
+                      (format nil "for Tuatara ~a and later"
+                              (or (nth-value 1 (tuatara.manual-tables:package-main-file package))
+                                  (error "No Lisp file at the top of ~a names the version of Tuatara the package ~
+                                          ~a needs (;;;; Needs: Tuatara VERSION)" package name)))
                       (format nil "for version ~a" (asdf:component-version (asdf:find-system :tuatara)))))
          (chapters (chapter-texts base))
          (entries (mapcar (lambda (chapter) (cons chapter (parts-of chapter))) chapters))
@@ -315,7 +315,7 @@ same look, titled with its name and the Tuatara it needs."
     (format t "~&~d chapters in ~a~%" (length chapters) (namestring out))))
 
 (defparameter *pdf-front-matter*
-  (format nil "#+title: Tuatara Manual~%#+options: author:nil date:nil toc:2 num:t H:4~%#+template: article~%~
+  (format nil "#+title: ~a~%#+options: author:nil date:nil toc:2 num:t H:4~%#+template: article~%~
                #+latex_header: \\usepackage[most]{tcolorbox}~%~
                #+latex_header: \\newenvironment{try}{\\begin{tcolorbox}~
                [breakable,enhanced,colback=black!4,boxrule=0pt,arc=0pt]}{\\end{tcolorbox}}~%~
@@ -334,7 +334,7 @@ same look, titled with its name and the Tuatara it needs."
                #+latex_header: \\AtEndEnvironment{tabular}{\\tablefontend}~%~
                #+latex_header: \\AtBeginEnvironment{longtable}{\\tablefont}~%~
                #+latex_header: \\AtEndEnvironment{longtable}{\\tablefontend}~%~
-               #+latex_header: \\pretocmd{\\section}{\\clearpage}{}{}~%~%~a~%~%" *modal-editing-note*)
+               #+latex_header: \\pretocmd{\\section}{\\clearpage}{}{}~%~%~a~%~%" *manual-title* *modal-editing-note*)
   "What begins the whole manual as one Org document, for its PDF: the title, a
 page for each chapter, the look of a box to try things in, captions that carry
 no number of their own (the text has it), and tables and boxes set in the font

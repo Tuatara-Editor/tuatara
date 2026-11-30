@@ -61,11 +61,11 @@ says otherwise for it.
 KIND TIME), KIND :BEFORE, :AT or :DAY, TIME the time of day (930), or NIL.")
 
 (sb-ext:defglobal **org-notify-state** (list nil 0)
-  "How the notifications stand, as a list: whether a thread is working them
-out; when the tick looks again; what the agenda files open were the last time
-they were worked out (ORG-NOTIFY-OPEN-KEY); when the next notification not yet
-told is due; and when they were worked out last. The times are universal
-times.")
+  "How the notifications stand, as a list: the thread working them out, or
+NIL, the tick free once it has ended however it ended; when the tick looks
+again; what the agenda files open were the last time they were worked out
+\(ORG-NOTIFY-OPEN-KEY); when the next notification not yet told is due; and
+when they were worked out last. The times are universal times.")
 
 (defparameter *org-notify-disk-check* 600
   "The most seconds between two workings out of the notifications while the
@@ -176,16 +176,28 @@ at the universal time NOW, and each notification due (ORG-NOTIFY-DUE) told
 
 (defun org-notify-play-sound (sound)
   "Play the sound file SOUND by the first player found, apart from the editor;
-when no player or the file is missing, say so once in the session."
+when no player or the file is missing, say so once in the session. In debug
+mode the debug log says which player was started on which file, or why none
+was, and the player's status when it ends with another than 0."
   (let ((program (org-notify-sound-program))
         (file (tuatara.io:native (tuatara.io:expand-path sound))))
     (cond ((and program (eq :regular (tuatara.io:path-kind file)))
            (ignoring-errors-reported ("playing ~a" file)
-             (start-detached program (list file) :label "agenda sound")))
-          ((not (shiftf **org-notify-sound-said** t))
-           (message "~:[None of ~{~a~^, ~} is installed~*~;~*The sound ~a is not there~]: ~
-                    the agenda's alarms play no sound"
-                    program *org-notify-sound-players* file)))))
+             (start-detached program (list file)
+                             :label "agenda sound"
+                             :on-exit (lambda (status)
+                                        (unless (eql status 0)
+                                          (tuatara.runtime:debug-report :alarm "the alarm's player ~a ended with ~
+                                                                                status ~a playing ~a"
+                                                                        program status file))))
+             (tuatara.runtime:debug-report :alarm "the alarm's sound: ~a started on ~a" program file)))
+          (t
+           (tuatara.runtime:debug-report :alarm "the alarm's sound not played: ~:[no player~*~;~a is not there~]"
+                                         program file)
+           (unless (shiftf **org-notify-sound-said** t)
+             (message "~:[None of ~{~a~^, ~} is installed~*~;~*The sound ~a is not there~]: ~
+                      the agenda's alarms play no sound"
+                      program *org-notify-sound-players* file))))))
 
 (defun org-notify-sound-health-words ()
   "How the agenda's alarm sound is played here, as \\[check-health] says it; NIL
@@ -197,7 +209,11 @@ when none is asked for (*ORG-NOTIFY-ALARMS*)."
 
 (defun org-notify-alarm ()
   "Set off the alarms an agenda entry told brings, as *ORG-NOTIFY-ALARMS* asks:
-the mode lines alight, the bell of every screen, a sound."
+the mode lines alight, the bell of every screen, a sound. In debug mode the
+debug log says which alarms went (ORG-NOTIFY-PLAY-SOUND tells of the sound)."
+  (tuatara.runtime:debug-report :alarm "the agenda's alarms went: ~:[none~;~:*~{~a~^, ~}~]"
+                                (loop for alarm in *org-notify-alarms*
+                                      collect (if (stringp alarm) "sound" (string-downcase alarm))))
   (when (member :flash *org-notify-alarms*) (mode-line-alarm-start))
   (when (and (member :bell *org-notify-alarms*) *editor*) (ring-bell *editor*))
   (let ((sound (org-notify-sound-file)))
@@ -221,23 +237,22 @@ looks again; NIL with no tag set."
   (declare (ignore editor))
   (let ((now (get-universal-time)))
     (destructuring-bind (busy look &optional open-key (due 0) (last 0)) **org-notify-state**
-      (when (and *org-notify-tag* (not busy) (>= now look))
+      ;; a thread that ended however it ended, before its work began too, leaves the tick free
+      (when (and *org-notify-tag* (not (and busy (sb-thread:thread-alive-p busy))) (>= now look))
         (let ((key (org-notify-open-key)))
           (if (or (not (equal key open-key)) (>= now due) (>= now (+ last *org-notify-disk-check*)))
               (progn
-                (setf **org-notify-state** (list t (+ now 60) key due now))
-                (org-agenda-in-background "tuatara notifications"
-                                          (lambda (snapshot)
-                                            (let ((next nil))
-                                              (unwind-protect
-                                                   (setf next (org-notify-work snapshot
-                                                                               (or *org-now* (get-universal-time))))
-                                                ;; the next time first: the tick may start again once it is not busy
-                                                (let ((state **org-notify-state**))
-                                                  (setf (fourth state) (or next 0))
-                                                  (sb-thread:barrier (:write))
-                                                  (setf (first state) nil)))))
-                                          :settings *org-notify-carried-settings*))
+                (setf **org-notify-state** (list nil (+ now 60) key due now))
+                (setf (first **org-notify-state**)
+                      (org-agenda-in-background
+                       "tuatara notifications"
+                       (lambda (snapshot)
+                         (let ((next nil))
+                           (unwind-protect
+                                (setf next (org-notify-work snapshot (or *org-now* (get-universal-time))))
+                             ;; the next time set before the thread ends, when the tick may start again
+                             (setf (fourth **org-notify-state**) (or next 0)))))
+                       :settings *org-notify-carried-settings*)))
               (setf (second **org-notify-state**) (+ now 60))))))
     (and *org-notify-tag* (max 1 (- (second **org-notify-state**) now)))))
 
@@ -247,7 +262,7 @@ looks again; NIL with no tag set."
 day and it is told on the desktop when its time comes. A heading with no
 date, in its text or as SCHEDULED:, is asked for one as \\[org-schedule]
 asks it. The agenda shows a reminder with *ORG-AGENDA-REMINDER-KIND-TEXT*,
-and faint once its time has passed."
+and faint from its time."
   (unless *org-reminder-tag*
     (return-from org-make-reminder (message "No reminder tag is set (*org-reminder-tag*)")))
   (with-org-structure (parse buffer tree text position)

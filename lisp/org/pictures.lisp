@@ -89,8 +89,9 @@ unchanged, so that an edit below it reads none of the text again."
            (setf (first kept) version)
            (fourth kept))
           (t
-           (let* ((text (tuatara.buffer:buffer-string buffer :end (min (tuatara.buffer:buffer-size buffer)
-                                                                       *org-formula-header-reach*)))
+           (let* ((text (tuatara.buffer:buffer-string
+                         buffer :end (tuatara.text:rope-char-start
+                                      rope (min (tuatara.buffer:buffer-size buffer) *org-formula-header-reach*))))
                   (head (subseq text 0 (or (cl-ppcre:scan "(?m)^\\*+ " text) (length text))))
                   (end (tuatara.text:string-octet-length head))
                   (lines (let ((found '()))
@@ -276,9 +277,7 @@ width again by themselves.")
 (defun org-keyword-line-p (buffer line-start)
   "True when BUFFER's line beginning at LINE-START is a keyword line, #+NAME:
 #+CAPTION: #+ATTR_ORG: and the like."
-  (cl-ppcre:scan "^[ \\t]*#\\+[A-Za-z_]+(?:\\[.*\\])?:"
-                 (tuatara.buffer:buffer-string buffer :start line-start
-                                                      :end (tuatara.buffer:buffer-line-end buffer line-start))))
+  (cl-ppcre:scan "^[ \\t]*#\\+[A-Za-z_]+(?:\\[.*\\])?:" (tuatara.buffer:buffer-line-head buffer line-start)))
 
 (defun org-picture-near-point (buffer)
   "The picture (an INLINE-PICTURE) on the line point is on in BUFFER, or on the
@@ -303,8 +302,7 @@ none."
         do (setf line (tuatara.buffer:buffer-line-start buffer (1- line)))
            (unless (org-keyword-line-p buffer line) (return nil))
            (let ((end (tuatara.buffer:buffer-line-end buffer line)))
-             (when (cl-ppcre:scan "(?i)^[ \\t]*#\\+attr_org:"
-                                  (tuatara.buffer:buffer-string buffer :start line :end end))
+             (when (cl-ppcre:scan "(?i)^[ \\t]*#\\+attr_org:" (tuatara.buffer:buffer-line-head buffer line))
                (return (values line end))))))
 
 (defun org-picture-width-words (width)
@@ -329,7 +327,7 @@ see ORG-PICTURE-WIDTH-WORDS), or NIL for none, as :width on PICTURE's
 there is none; with NIL, the :width taken out, and the line too when nothing
 is left on it."
   (multiple-value-bind (start end) (org-attr-org-line buffer picture)
-    (let* ((line (and start (tuatara.buffer:buffer-string buffer :start start :end end)))
+    (let* ((line (and start (tuatara.buffer:buffer-line-text buffer start)))
            (head (and line (cl-ppcre:scan-to-strings "(?i)^[ \\t]*#\\+attr_org:" line)))
            (arguments (and line (remove "width" (org-keyword-arguments (subseq line (length head)))
                                         :key #'car :test #'string-equal)))
@@ -357,7 +355,7 @@ written so (50%); the line is made when there is none, and \\`0' takes the
 width out, and the line when nothing else is on it. The picture is shown
 while it is resized, point on its line or not."
   (let* ((buffer (current-buffer))
-         (picture (org-picture-near-point buffer)))
+         (picture (and (typep (buffer-major-mode buffer) 'org-mode) (org-picture-near-point buffer))))
     (cond ((not (typep (buffer-major-mode buffer) 'org-mode))
            (message "Only Org buffers resize their pictures"))
           ((null picture)

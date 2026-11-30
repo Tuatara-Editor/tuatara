@@ -1,14 +1,25 @@
 #!/bin/sh
-# Adds the author's Signed-off-by: line to the message, unless it is there, and
-# warns (never refuses) when the subject or a line of the body is over 72
-# columns; lines that are only a URL, a trailer or a comment are left out.
-# Install: cp tools/git-hooks/commit-msg "$(git rev-parse --git-common-dir)/hooks/"
-name=$(git config user.name) email=$(git config user.email)
-git interpret-trailers --in-place --if-exists addIfDifferent --trailer "Signed-off-by: $name <$email>" "$1"
-awk '
-  /^#/ { next }
-  { line++ }
-  line == 1 && length($0) > 72 { printf "commit-msg: subject is %d columns, 72 is the aim\n", length($0) > "/dev/stderr" }
-  line > 1 && length($0) > 72 && $0 !~ /^[A-Za-z-]+: / && $0 !~ /^[[:space:]]*<?https?:\/\/[^[:space:]]*>?$/ {
-    printf "commit-msg: line %d is %d columns, 72 is the aim\n", line, length($0) > "/dev/stderr" }' "$1"
+# tools/git-hooks/commit-msg --- Sign the commit message off, and say when a line of it is long.
+# Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
+# Adds the committer's Signed-off-by: line to the message, unless it is there,
+# and refuses the commit when no name or address was given to sign with (in
+# user.name and user.email, or in GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL;
+# none is made up from the account). Warns (never refuses) when the subject or
+# a line of the body is over 72 columns, counted by tools/line-check.py as it
+# counts every other line; nothing is said when python3 is not there.
+# Installed for every checkout and worktree with
+# git config core.hooksPath tools/git-hooks (HACKING.org).
+ident=$(git -c user.useConfigOnly=true var GIT_COMMITTER_IDENT 2>/dev/null) || ident=""
+if [ -z "$ident" ]; then
+  echo "commit-msg: a name and an address are needed to sign the commit off: git config user.name and user.email" \
+       "(or GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL)" >&2
+  exit 1
+fi
+# "Name <address> TIME ZONE": the time and zone cut off
+git interpret-trailers --in-place --if-exists addIfDifferent \
+  --trailer "Signed-off-by: $(printf '%s\n' "$ident" | sed 's/ [0-9][0-9]* [-+][0-9][0-9]*$//')" "$1"
+checker="$(dirname "$0")/../line-check.py"
+if [ -f "$checker" ] && command -v python3 >/dev/null 2>&1; then
+  python3 -I "$checker" --message "$1" || true
+fi
 exit 0

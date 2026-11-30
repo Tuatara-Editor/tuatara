@@ -475,7 +475,7 @@ and text"
             for grammar in grammars
             for statuses in results
             for (formatter servers) in tools
-            do (health-cell (string-downcase (language-name language)) (first widths))
+            do (health-cell (language-key language) (first widths))
             (multiple-value-bind (text face) (status-cell (cond ((null grammar) :missing)
                                                                 ((grammar-on-p language) :good)
                                                                 (t :off)))
@@ -509,7 +509,7 @@ and Server: each language's usual programs, or *language-formatters* and
         (let* ((mode (make-instance name))
                (language (mode-language mode)))
           (health-cell (string-downcase name) width)
-          (health-cell (if language (string-downcase (language-name language)) "–")
+          (health-cell (if language (language-key language) "–")
                        (second (first *health-mode-columns*)) (unless language :list-dim))
           (let ((comment (multiple-value-bind (marker insert opener closer) (mode-comment-style mode)
                            (declare (ignore marker))
@@ -552,9 +552,9 @@ DRAWING, a list of (RENDERER . FIGURES) the standard way first
 more of the keys held, or as many, a key's frame a tenth sooner and a
 millisecond at least, and the slowest of twenty no slower; else the
 standard, so that ways alike within what a measure of seconds tells apart
-keep the standard. A way GTK fell back from (DRAWN-INSTEAD) counts as not
-measured."
-  (let* ((measured (remove-if (lambda (way) (or (null (cdr way)) (drawn-instead (car way) (cdr way)))) drawing))
+keep the standard. A way GTK fell back from (:INSTEAD in its figures) counts as
+not measured."
+  (let* ((measured (remove-if (lambda (way) (or (null (cdr way)) (getf (cdr way) :instead))) drawing))
          (standard (first measured)))
     (if (null standard)
         (car (first drawing))
@@ -568,41 +568,29 @@ measured."
                              best)))
                      (rest measured) :initial-value standard)))))
 
-(defun drawn-instead (renderer figures)
-  "The renderer GTK drew with in place of RENDERER, a value of
-*GUI-RENDERER*, as FIGURES report it (:RENDERER, as GTK names its type:
-GskBroadwayRenderer), when it fell back from the one asked for; NIL when it
-drew as asked, or the name is not one of GTK's (Gsk...)."
-  (let ((name (getf figures :renderer))
-        (asked (case renderer (:gl "gl") (:vulkan "vulkan") (:cairo "cairo"))))
-    (and (stringp name) asked (uiop:string-prefix-p "Gsk" name) (not (search asked name :test #'char-equal)) name)))
-
-(defun renderer-words (renderer)
-  "How the report names RENDERER, a value of *GUI-RENDERER*."
-  (case renderer (:gl "GL") (:vulkan "Vulkan") (:cairo "the processor") (t "GTK's choice")))
-
 (defun drawing-words (drawing in-use)
   "What the report says of DRAWING (see DRAWING-CHOICE): each way's figures,
 and which to use, IN-USE being the way the settings ask for."
   (when drawing
     (let ((choice (drawing-choice drawing))
-          (usable (some (lambda (way) (and (cdr way) (not (drawn-instead (car way) (cdr way))))) drawing)))
+          (usable (some (lambda (way) (and (cdr way) (not (getf (cdr way) :instead)))) drawing)))
       (append
        (loop for (renderer . figures) in drawing
-             for instead = (drawn-instead renderer figures)
+             for instead = (getf figures :instead)
              collect (if figures
                          (format nil "~a: ~@[not to be had here, GTK drew with ~a instead: ~]~
 ~,1f ms from a key to its frame (~,1f ms the slowest of twenty), ~
 ~d frames for ~d keys held"
-                                 (renderer-words renderer) instead (getf figures :median) (getf figures :slowest)
+                                 (tuatara.frontend:renderer-words renderer) instead
+                                 (getf figures :median) (getf figures :slowest)
                                  (getf figures :frames) (getf figures :keys))
-                         (format nil "~a: could not be measured" (renderer-words renderer))))
+                         (format nil "~a: could not be measured" (tuatara.frontend:renderer-words renderer))))
        (list (cond ((not usable)
                     "None of these ways could be had here, so none is the faster")
                    ((eq choice in-use)
-                    (format nil "~a is the faster here, and the one in use" (renderer-words choice)))
+                    (format nil "~a is the faster here, and the one in use" (tuatara.frontend:renderer-words choice)))
                    (t (format nil "~a is the faster here: (setf *gui-renderer* ~(~s~)) in the init file"
-                              (renderer-words choice) choice))))))))
+                              (tuatara.frontend:renderer-words choice) choice))))))))
 
 (define-major-mode health-mode help-mode
   "The report of \\[check-health], its tables in columns that wrapping would

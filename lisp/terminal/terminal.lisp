@@ -172,13 +172,10 @@ basic colours are the theme's (THEME-TERMINAL-COLOUR), else the terminal's own."
     ;; made again when a theme put in force since has left it without its colour
     (unless (and (tuatara.display:find-face name) (equal shown (tuatara.display:face-attribute name kind)))
       (setf (gethash name *terminal-colour-faces*) (cons kind colour))
+      ;; a new colour's face moves no generation: every painter's cache and the looks' faces stay
       (if (eq kind :fg)
-          (tuatara.display:set-face-attributes name
-                                               :doc "A colour a program in a terminal chose for its text."
-                                               :fg shown)
-          (tuatara.display:set-face-attributes name
-                                               :doc "A colour a program in a terminal chose for its ground."
-                                               :bg shown)))
+          (tuatara.display:add-face name :doc "A colour a program in a terminal chose for its text." :fg shown)
+          (tuatara.display:add-face name :doc "A colour a program in a terminal chose for its ground." :bg shown)))
     name))
 
 (defvar *terminal-theme-generation* nil
@@ -268,8 +265,9 @@ its history view (TERMINAL-STOP-TYPING)."
 (defun set-terminal-history-view (buffer on)
   "Put BUFFER, a terminal, in its history view (ON true) or back to typing,
 forgetting a search asked for while its history was being read
-\(TERMINAL-SEARCH): the mode line says which; with modal editing on, the history read in SUPPORT
-state and typed into in INSERT state, as a modal layer has them."
+\(TERMINAL-SEARCH): the mode line says which; with modal editing on, the
+history read in SUPPORT state and typed into in INSERT state, as a modal layer
+has them."
   (setf (tuatara.buffer:buffer-local buffer 'terminal-history-view) on
         (buffer-mode-name buffer) (if on "Terminal history" "Terminal"))
   ;; typing again: a search asked for before the history was in is asked no more
@@ -384,14 +382,18 @@ program wrote (OSC 8) first, else a web or file address written there; NIL."
 Tuatara, in another window than the terminal's, after asking, the file it
 leads to named (what a link shows may differ from where it leads), safely
 when it is untrusted (UNTRUSTED-PATH-P); a web or mail address in the
-desktop's program after asking (OPEN-ADDRESS)."
+desktop's program after asking (OPEN-ADDRESS). A path naming a file on
+another machine (/ssh:HOST:PATH) connects there only as a link in a note
+does (REMOTE-LINK-AGREED-P): to a trusted server, one a buffer visits a file
+of already, or after a yes to connecting to HOST."
   (let ((scheme (address-scheme address)))
     (cond ((string= scheme "file")
            (let ((path (uri-path address :hosts (list "localhost" (machine-instance)))))
              (cond ((null path)
                     (message "~a is no file of this computer" (escape-controls address)))
-                   ((not (y-or-n-p* (format nil "Open ~a in Tuatara?" (escape-controls path))))
+                   ((not (y-or-n-p* "Open this file in Tuatara?" :details (escape-controls path)))
                     (message "Not opened"))
+                   ((not (remote-link-agreed-p path)))
                    (t (visit-path path :safe (untrusted-path-p path)
                                   :show (lambda (buffer)
                                           (let ((window (display-buffer buffer :other t)))
@@ -458,11 +460,15 @@ terminal shown there."
 ROW-LOOKS (EMULATOR-FRAME's): a list (KEEP OCTETS SPANS), OCTETS the row in
 UTF-8, the spaces at its end left out but for its first KEEP characters, SPANS
 each (START END FACES) in those octets, its addresses as links and its looks
-as faces."
+as faces. Linear in the row's length, however many looks it has."
   (let* ((last (position #\Space row :from-end t :test-not #'char=))
          (end (min (length row) (max keep (if last (1+ last) 0))))
-         (spans '()))
-    (flet ((octets (to) (tuatara.text:string-octet-length row :end to)))
+         (spans '()) (at 0) (offset 0))
+    (flet ((octets (to)
+             ;; counted on from the place asked for last, as places come in order
+             (when (< to at) (setf at 0 offset 0))
+             (setf offset (+ offset (tuatara.text:string-octet-length row :start at :end to)) at to)
+             offset))
       (loop for (start stop) in (text-urls (subseq row 0 end))
             do (push (list (octets start) (octets stop) '(:link)) spans))
       (loop for (from to look) in row-looks
@@ -471,34 +477,96 @@ as faces."
                  (when (< start stop) (push (list start stop (terminal-faces look)) spans))))
       (list keep (tuatara.text:string-octets row :end end) (nreverse spans)))))
 
+(defun terminal-row-entry (shown rows looks row cursor-row cursor-column)
+  "What ROW of the screen, ROWS and LOOKS as TERMINAL-REFRESH keeps them, shows
+\(TERMINAL-ROW-SHOWN), its spaces kept up to the cursor at CURSOR-COLUMN when
+it is CURSOR-ROW: the one SHOWN, a vector as long as ROWS or NIL, keeps for it
+when there is one with those spaces, else made and kept there. Two values:
+the entry, and true when it was made."
+  (let* ((text (aref rows row))
+         (keep (if (eql row cursor-row) (tuatara.display:chars-in-columns text cursor-column) 0))
+         (entry (and shown (aref shown row))))
+    (if (and entry (= keep (first entry)))
+        (values entry nil)
+        (let ((entry (terminal-row-shown text (aref looks row) keep)))
+          (when shown (setf (aref shown row) entry))
+          (values entry t)))))
+
+(defun terminal-screen-entries (rows looks cursor-row cursor-column shown)
+  "What each row of the screen, ROWS and LOOKS as TERMINAL-REFRESH keeps them,
+shows (TERMINAL-ROW-ENTRY), as a vector."
+  (let ((entries (make-array (length rows))))
+    (dotimes (r (length rows) entries)
+      (setf (aref entries r) (terminal-row-entry shown rows looks r cursor-row cursor-column)))))
+
+(defun terminal-entries-text (entries)
+  "The text of ENTRIES, a vector of what each row of a screen shows
+\(TERMINAL-ROW-SHOWN), a line a row, as UTF-8 octets, and the octet each row
+starts at, as a vector of fixnums."
+  (let ((text (make-array (max 0 (+ (1- (length entries)) (loop for entry across entries sum (length (second entry)))))
+                          :element-type '(unsigned-byte 8)))
+        (starts (make-array (length entries) :element-type 'fixnum))
+        (octets 0))
+    (loop for entry across entries
+          for r from 0
+          do (when (plusp r) (setf (aref text octets) 10) (incf octets))
+             (setf (aref starts r) octets)
+             (replace text (second entry) :start1 octets)
+             (incf octets (length (second entry))))
+    (values text starts)))
+
+(defun placed-row-spans (entry start)
+  "The spans of ENTRY, what a row of a screen shows (TERMINAL-ROW-SHOWN), each
+\(START END FACES), placed at START, the octet the row starts at in the text:
+new lists in the order of their starts."
+  (stable-sort (loop for (from to faces) in (third entry) collect (list (+ start from) (+ start to) faces))
+               #'< :key #'first))
+
 (defun terminal-shown-text (rows looks cursor-row cursor-column &optional shown)
   "The text a terminal buffer shows for ROWS, the screen's rows, as UTF-8
 octets, and the parts of it in faces, as two values: the rows a line each,
 the spaces at their ends left out but those before the cursor (at
 CURSOR-COLUMN of CURSOR-ROW), and each (START END FACES) in octets, from
 LOOKS. SHOWN, when given, a vector as long as ROWS, keeps what each row shows
-\(TERMINAL-ROW-SHOWN), made again only for a row whose place in it is NIL or
-whose spaces kept for the cursor changed."
-  (let ((entries (make-array (length rows))) (spans '()) (octets 0))
-    (loop for row across rows
-          for row-looks across looks
-          for r from 0
-          do (let ((keep (if (eql r cursor-row) (tuatara.display:chars-in-columns row cursor-column) 0))
-                   (entry (and shown (aref shown r))))
-               (unless (and entry (= keep (first entry)))
-                 (setf entry (terminal-row-shown row row-looks keep))
-                 (when shown (setf (aref shown r) entry)))
-               (setf (aref entries r) entry)))
-    (let ((text (make-array (max 0 (+ (1- (length rows)) (loop for entry across entries sum (length (second entry)))))
-                            :element-type '(unsigned-byte 8))))
-      (loop for (nil row-octets row-spans) across entries
-            for r from 0
-            do (when (plusp r) (setf (aref text octets) 10) (incf octets))
-            (replace text row-octets :start1 octets)
-            (loop for (start end faces) in row-spans
-                  do (push (list (+ octets start) (+ octets end) faces) spans))
-            (incf octets (length row-octets)))
-      (values text (nreverse spans)))))
+\(TERMINAL-ROW-ENTRY)."
+  (let ((entries (terminal-screen-entries rows looks cursor-row cursor-column shown)))
+    (multiple-value-bind (text starts) (terminal-entries-text entries)
+      (values text (loop for entry across entries for start across starts
+                         nconc (placed-row-spans entry start))))))
+
+(defun terminal-screen-replaced (buffer rows looks shown cursor-row cursor-column)
+  "Make the whole of BUFFER, a terminal, the screen ROWS and LOOKS show, with
+its colours and links (TERMINAL-SHOWN-TEXT), for TERMINAL-ROWS-REPLACED to
+change a row at a time."
+  (multiple-value-bind (text spans) (terminal-shown-text rows looks cursor-row cursor-column shown)
+    (set-made-text buffer text :spans spans :key nil))
+  (setf (tuatara.buffer:buffer-local buffer 'terminal-cursor-row) cursor-row
+        (tuatara.buffer:buffer-local buffer 'terminal-screen-shown) t))
+
+(defun terminal-rows-replaced (buffer rows looks shown changed cursor-row cursor-column)
+  "Put in BUFFER, a terminal showing its screen (TERMINAL-SCREEN-REPLACED),
+the rows in CHANGED, numbers of rows of ROWS and LOOKS its program changed,
+and those whose spaces kept for the cursor changed with CURSOR-ROW: each row
+made and put in place of its line alone, its colours in place of the line's
+and those after moved where they are (MOVE-MADE-SPANS), nothing else made
+again. O(changed rows' length + spans after them), garbage for the changed
+rows only."
+  (let ((previous (tuatara.buffer:buffer-local buffer 'terminal-cursor-row))
+        (edited nil))
+    (dolist (r (sort (remove-duplicates (remove nil (list* previous cursor-row changed))) #'<))
+      (multiple-value-bind (entry made) (terminal-row-entry shown rows looks r cursor-row cursor-column)
+        (when made
+          (let* ((start (tuatara.buffer:buffer-goto-line buffer r))
+                 (end (tuatara.buffer:buffer-line-end buffer start)))
+            (tuatara.buffer:with-read-only-lifted (buffer :after t)
+              (tuatara.buffer:buffer-replace buffer start end (second entry)))
+            (move-made-spans buffer start end (- (length (second entry)) (- end start))
+                             (placed-row-spans entry start))
+            (setf edited t)))))
+    (setf (tuatara.buffer:buffer-local buffer 'terminal-cursor-row) cursor-row)
+    (when edited
+      (tuatara.buffer:forget-history buffer)
+      (tuatara.buffer:buffer-mark-saved buffer))))
 
 (define-setting tuatara-user:*terminal-title-limit* 40
   "The most columns of a terminal's title (as the shell gives it, user@host:~/dir
@@ -551,6 +619,7 @@ once, nothing shown: to be tried again."
   (let ((rows (tuatara.buffer:buffer-local buffer 'terminal-rows))
         (looks (tuatara.buffer:buffer-local buffer 'terminal-looks))
         (shown (tuatara.buffer:buffer-local buffer 'terminal-shown))
+        (changed '())
         ;; the whole screen still owed by a refresh that could not be made
         (all (or all (tuatara.buffer:buffer-local buffer 'terminal-owed-all))))
     (unless (and rows (= (length rows) (emulator-rows emulator)))
@@ -564,7 +633,8 @@ once, nothing shown: to be tried again."
     (multiple-value-bind (x y visible shape pictures)
         (emulator-frame emulator (lambda (row text row-looks)
                                    (when (< row (length rows))
-                                     (setf (aref rows row) text (aref looks row) row-looks (aref shown row) nil)))
+                                     (setf (aref rows row) text (aref looks row) row-looks (aref shown row) nil)
+                                     (push row changed)))
                         :all all :wait nil)
       (declare (ignore visible shape))
       ;; the reader holds the library a while (a picture being drawn): not waited for, tried again soon
@@ -573,8 +643,12 @@ once, nothing shown: to be tried again."
         (return-from terminal-refresh :busy))
       (setf (tuatara.buffer:buffer-local buffer 'terminal-owed-all) nil)
       (setf (tuatara.buffer:buffer-local buffer :pictures) pictures)
-      (multiple-value-bind (text spans) (terminal-shown-text rows looks y (or x 0) shown)
-        (set-made-text buffer text :spans spans :key nil))
+      ;; more than a quarter of the rows changed (output scrolling): one edit of the whole is cheaper than one for
+      ;; each, by both garbage and time from about a sixth of them
+      (if (or all (not (tuatara.buffer:buffer-local buffer 'terminal-screen-shown))
+              (> (* 4 (length changed)) (length rows)))
+          (terminal-screen-replaced buffer rows looks shown y (or x 0))
+          (terminal-rows-replaced buffer rows looks shown changed y (or x 0)))
       (when y
         (let ((line (tuatara.buffer:buffer-goto-line buffer (min y (1- (length rows))))))
           (setf (tuatara.buffer:buffer-point buffer)
@@ -607,6 +681,7 @@ is on."
       (if (getf history :error)
           (message "The terminal's history could not be read: ~a" (getf history :error))
           (progn
+            (setf (tuatara.buffer:buffer-local buffer 'terminal-screen-shown) nil)
             (set-made-text buffer (getf history :text) :spans (getf history :spans) :key nil)
             (let ((lines (tuatara.buffer:buffer-line-count buffer)))
               (setf (tuatara.buffer:buffer-point buffer)
@@ -741,9 +816,10 @@ says, as \\[terminal] opens one; quitting it brings back what the window showed.
   "Open a terminal in a buffer of its own, where *TERMINAL-PLACE* says or, with
 PLACE, in a new window there (SHOW-TERMINAL). It opens in the current buffer's
 directory. It opens in your home directory instead when that buffer was opened
-safely or its directory is in one of *UNTRUSTED-DIRECTORIES* or *EVIDENCE-DIRECTORIES*,
-so that your shell's prompt and its helpers read nothing a directory of evidence
-holds, such as its .git or .envrc; the echo area says so. It runs your shell
+safely or its directory is in one of *UNTRUSTED-DIRECTORIES* or
+*EVIDENCE-DIRECTORIES*, so that your shell's prompt and its helpers read
+nothing a directory of evidence holds, such as its .git or .envrc, and when
+its directory is on another machine; the echo area says so. It runs your shell
 \(or *TERMINAL-PROGRAM*) on a screen as large as the window, which follows the
 window's size. Everything typed there goes to the program, Escape
 and C-c too, but for the keys *TERMINAL-EDITOR-KEYS* keep: C-x and its
@@ -760,8 +836,10 @@ colours a program picks are the theme's (*TERMINAL-PALETTE-ROLES*)."
          (here (tuatara.io:native (buffer-directory (current-buffer))))
          (careful (cond ((tuatara.io:safe-visit-p (current-buffer))
                          (format nil "~a is opened safely" (tuatara.buffer:buffer-name (current-buffer))))
+                        ((remote-name-p here) (format nil "~a is on another machine" here))
                         ((evidence-path-p here) (evidence-visit-reason here))
-                        ((untrusted-path-p here) (format nil "~a is untrusted (*untrusted-directories*)" here))))
+                        ((let ((why (untrusted-reason here)))
+                           (and why (format nil "~a is untrusted: ~a" here why))))))
          (directory (if careful (tuatara.io:home-directory) here))
          (program (or tuatara-user:*terminal-program*
                       (list (tuatara.io:user-shell))))
@@ -813,10 +891,11 @@ program and screen as they were."
 (define-command terminal-stop-typing ()
   "Stop typing into the terminal: its history view, its whole history (what
 went up off its screen too) standing still as text with its colours, to move
-through, search, select and copy while its program goes on; with modal
-editing on in SUPPORT state (NORMAL's keys that read and select, and the
-leader), else with the keys of any text. \\<terminal-mode>\\[terminal-start-typing] types into it again, the screen
-as it is by then; \\[terminal-copy-and-type] copies what is selected and types into it again."
+through, search, select and copy while its program goes on; with modal editing
+on in SUPPORT state (NORMAL's keys that read and select, and the leader), else
+with the keys of any text. \\<terminal-mode>\\[terminal-start-typing] types
+into it again, the screen as it is by then; \\[terminal-copy-and-type] copies
+what is selected and types into it again."
   (set-terminal-history-view (current-buffer) t)
   (message "Terminal history: ~a types into it again"
            (substitute-command-keys "\\<terminal-mode>\\[terminal-start-typing]")))

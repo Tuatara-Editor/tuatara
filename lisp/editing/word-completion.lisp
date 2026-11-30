@@ -42,10 +42,8 @@ and of a word found.")
 prose and in Lisp or CSS names; NIL where it is an operator or a dash.")
   (:method (mode) "No hyphen in words where the mode does not say." (declare (ignore mode)) nil)
   (:method ((mode fundamental-mode)) "Prose joins words with hyphens (well-known)." t)
-  (:method ((mode prog-mode))
-    "In code a hyphen is an operator (a-b is a minus b), but hyphens join the
-names of Lisp (buffer-name) and its kin (LISP-FAMILY-MODE-P)."
-    (lisp-family-mode-p mode))
+  (:method ((mode prog-mode)) "In code a hyphen is an operator: a-b is a minus b." nil)
+  (:method ((mode lisp-family-mode)) "Hyphens join the names of Lisp and its kin (buffer-name)." t)
   (:method ((mode css-mode)) "CSS names are joined by hyphens (font-size)." t)
   (:method ((mode scss-mode)) "SCSS names are joined by hyphens (font-size)." t))
 
@@ -132,11 +130,7 @@ octets either side of byte POINT, nearest first, until it returns true
          (from (max low (tuatara.text:rope-char-start rope (max 0 (- point reach)))))
          (to (tuatara.text:rope-char-start rope (min high (+ point reach))))
          (text (tuatara.buffer:buffer-string buffer :start from :end to))
-         (index (loop with at = from
-                      for i from 0
-                      while (and (< at point) (< i (length text)))
-                      do (incf at (tuatara.text:char-octet-length (char text i)))
-                      finally (return i))))
+         (index (tuatara.text:string-octet-char-index text (- point from))))
     (map-words-near (lambda (start stop) (funcall function text start stop))
                     text index prefix (word-part-function buffer) skip-point (> from low) (< to high))))
 
@@ -264,10 +258,10 @@ when the words are out the text as typed comes back, and one more press starts
 again. One undo takes all of them back. A word is a name as the major mode
 takes names: letters, digits and _, hyphens in prose, CSS and Lisp, and every
 character of a Lisp name (LISP-NAME-PART-P) in Lisp. *WORD-COMPLETION-REACH*
-octets around point are read here, less in other buffers; files opened safely, evidence and
-decrypted files give words only to buffers of the same kind. \\[complete-word]
-lists the words instead. With *WORD-COMPLETION-KEEP-CASE* the case typed is
-kept."
+octets around point are read here, less in other buffers; files opened safely,
+evidence and decrypted files give words only to buffers of the same kind.
+\\[complete-word] lists the words instead. With *WORD-COMPLETION-KEEP-CASE*
+the case typed is kept."
   (let ((b (current-buffer)))
     (when (tuatara.display:hex-view-p b) (refuse "Nothing to expand in the hex view"))
     (check-writable b)

@@ -22,7 +22,8 @@ they are rather than written as prose.")
   "The parts of TEXT, an Org note, and TREE, its parse, that are laid out
 rather than written (*ORG-LAID-OUT-TYPES*), and the blocks not closed yet
 whose contents are not prose (*ORG-LAID-OUT-BLOCKS*), to the next headline or
-the end: each (START . END) in characters, in order."
+the end: a vector of (START . END) in characters, those that overlap made one,
+in order, for WITHIN-RANGES-P."
   (let ((ranges '()) (open nil) (opened 0))
     (labels ((walk (node)
                (if (member (org-node-type node) *org-laid-out-types*)
@@ -39,21 +40,32 @@ the end: each (START . END) in characters, in order."
                      (name (and (aref group-starts 1)
                                 (string-downcase (subseq text (aref group-starts 1) (aref group-ends 1))))))
                  (cond ((null kind)
-                        (when open (push (cons opened start) ranges))
+                        (when (laid-out-block-p open) (push (cons opened start) ranges))
                         (setf open nil))
                        ((string-equal kind "begin") (unless open (setf open name opened start)))
                        ((equal name open) (setf open nil))))
                (setf from (max end (1+ start)))))
-    (when (and open (member open *org-laid-out-blocks* :test #'string=))
+    (when (laid-out-block-p open)
       (push (cons opened (length text)) ranges))
-    (sort ranges #'< :key #'car)))
+    ;; nested and overlapping parts made one, so that one range at most holds a place
+    (let ((merged '()))
+      (dolist (range (sort ranges #'< :key #'car))
+        (if (and merged (<= (car range) (cdar merged)))
+            (setf (car merged) (cons (caar merged) (max (cdar merged) (cdr range))))
+            (push range merged)))
+      (coerce (nreverse merged) 'simple-vector))))
+
+(defun laid-out-block-p (name)
+  "True when NAME, the name of a block as #+begin_NAME writes it in lower case,
+is of a block whose contents are not prose (*ORG-LAID-OUT-BLOCKS*)."
+  (and name (member name *org-laid-out-blocks* :test #'string=) t))
 
 (defun within-ranges-p (ranges position)
-  "True when POSITION is within one of RANGES, each (START . END), in order of
-their starts."
-  (loop for (start . end) in ranges
-        while (<= start position)
-        thereis (< position end)))
+  "True when POSITION is within one of RANGES, a vector of (START . END) in
+order that do not overlap, as ORG-LAID-OUT-RANGES gives them. Complexity:
+O(log of their number)."
+  (let ((after (tuatara.runtime:bisect (mid 0 (length ranges)) (<= (car (svref ranges mid)) position))))
+    (and (plusp after) (< position (cdr (svref ranges (1- after)))))))
 
 (defun org-section-around (buffer position)
   "The part of BUFFER's Org text read to tell whether POSITION is prose: from

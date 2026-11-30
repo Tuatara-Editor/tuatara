@@ -16,13 +16,14 @@
 (defun node-ancestry (syntax start end)
   "The smallest node of SYNTAX's tree spanning octets START below END, then
 each node around it out to the root, as a list of TREE-NODE; NIL when there
-is no tree."
+is no tree, or when its helper does not answer within +QUICK-ANSWER-WAIT+."
   (let ((tree (syntax-tree syntax))
         (symbols (grammar-symbols (syntax-grammar syntax))))
     (when tree
       (with-call (call (tree-helper tree) +op-ancestry+)
         (call-u32 call (tree-number tree)) (call-u32 call start) (call-u32 call end)
-        (when (eql 0 (call-send call :seconds +quick-answer-wait+))
+        ;; a helper late once, as under load, is not ended for it: this step finds nothing
+        (when (eql 0 (call-send call :seconds +quick-answer-wait+ :late :drop))
           ;; each node around the one before it, all within the text
           (loop with bytes = (tuatara.text:rope-octet-length (syntax-rope syntax))
                 with low = most-positive-fixnum and high = -1
@@ -42,14 +43,14 @@ for a selection of octets START below END, by HOW. :SMALLEST is the smallest
 named node spanning them. :LARGER is the smallest spanning more than them.
 :FIRST-CHILD is the first named child of the smallest. :NEXT or :PREVIOUS is
 the next or previous named sibling of the smallest, or when it has none, that
-of the nearest node around it that has one. NIL when there is no tree or no
-such node."
+of the nearest node around it that has one. NIL when there is no tree, no
+such node, or no answer from the tree's helper within +QUICK-ANSWER-WAIT+."
   (let ((tree (syntax-tree syntax)))
     (when tree
       (with-call (call (tree-helper tree) +op-select+)
         (call-u32 call (tree-number tree)) (call-u32 call start) (call-u32 call end)
         (call-u32 call (ecase how (:smallest 0) (:larger 1) (:first-child 2) (:next 3) (:previous 4)))
-        (when (and (eql 0 (call-send call :seconds +quick-answer-wait+)) (= 1 (reply-u32 call 0)))
+        (when (and (eql 0 (call-send call :seconds +quick-answer-wait+ :late :drop)) (= 1 (reply-u32 call 0)))
           (let ((from (reply-u32 call 1)) (to (reply-u32 call 2)))
             (unless (<= from to (tuatara.text:rope-octet-length (syntax-rope syntax)))
               (reply-overrun call))
@@ -118,141 +119,174 @@ digit."
 
 ;;; Expressions
 
+(defconstant +comments-reach+ (* 16 1024)
+  "How far on from a comment passed over, in octets, the comments that follow
+it are found at once, so that a run of them is passed over in one request.")
+
 (defun expression-end (syntax position)
   "Where the expression after POSITION in SYNTAX's text ends: the octet after
 it; NIL when a closing bracket comes first, POSITION being at the end of the
 expression around it; :UNBALANCED when an opening bracket comes first whose
 partner is not found; :TEXT when POSITION is inside a string or comment, whose
 text has no expressions, only words. Comments and punctuation between
-expressions are passed over."
+expressions are passed over, the comments after one passed over found in one
+request (+COMMENTS-REACH+ octets on)."
   (let* ((rope (syntax-rope syntax))
          (size (tuatara.text:rope-octet-length rope))
-         (p position))
+         (p position)
+         ;; the comments found after P, and how far on they were looked for
+         (comments '())
+         (comments-to -1))
     (loop
       (setf p (tuatara.text:rope-skip-octets rope p *separating-octets*))
       (when (>= p size) (return size))
-      (let* ((chain (node-ancestry syntax p (tuatara.text:rope-next-boundary rope p)))
-             (leaf (first chain))
-             (above (butlast (rest chain)))  ; the root is never an expression
-             (comment (find-if #'comment-node-p chain))
-             (inside-string (find-if (lambda (n) (and (string-node-p n) (< (tree-node-start n) p))) chain))
-             (string (find-if (lambda (n) (and (string-node-p n) (= (tree-node-start n) p))) chain :from-end t)))
-        (cond ((null leaf) (return nil))
-              (comment (if (< (tree-node-start comment) p)
-                           (return :text)
-                           (setf p (max (1+ p) (tree-node-end comment)))))
-              (inside-string (return :text))
-              (string (return (tree-node-end string)))
-              ((closing-bracket-node-p leaf) (return nil))
-              ((opening-bracket-node-p leaf)
-               ;; the partner of a token's first bracket closes the whole of [[
-               (let ((end (scan-closer-after (make-bracket-scan syntax p) p)))
-                 (return (or (and end (max end (tree-node-end leaf))) :unbalanced))))
-              ((punctuation-node-p leaf)
-               ;; punctuation that begins a construct takes it along; other punctuation is passed over
-               (let ((parent (first above)))
-                 (if (and parent (= (tree-node-start parent) p))
-                     (return (tree-node-end parent))
-                     (setf p (max (1+ p) (tree-node-end leaf))))))
-              (t
-               ;; a word, and what is joined to it without a break (pkg:name, a.b)
-               (let ((x leaf))
-                 (loop for parent in above
-                       while (and (= (tree-node-start parent) (tree-node-start x))
-                                  (compact-text-p rope (tree-node-end x) (tree-node-end parent)))
-                       do (setf x parent))
-                 (return (tree-node-end x)))))))))
+      (loop while (and comments (<= (cdr (first comments)) p)) do (pop comments))
+      (if (and comments (= (car (first comments)) p))
+          (setf p (cdr (pop comments)))
+          (let* ((chain (node-ancestry syntax p (tuatara.text:rope-next-boundary rope p)))
+                 (leaf (first chain))
+                 (above (butlast (rest chain)))  ; the root is never an expression
+                 (comment (find-if #'comment-node-p chain))
+                 (inside-string (find-if (lambda (n) (and (string-node-p n) (< (tree-node-start n) p))) chain))
+                 (string (find-if (lambda (n) (and (string-node-p n) (= (tree-node-start n) p))) chain :from-end t)))
+            (cond ((null leaf) (return nil))
+                  (comment (when (< (tree-node-start comment) p)
+                             (return :text))
+                           (setf p (max (1+ p) (tree-node-end comment)))
+                           (when (>= p comments-to)
+                             (setf comments-to (min size (+ p +comments-reach+))
+                                   comments (opaque-spans syntax p comments-to :comments t))))
+                  (inside-string (return :text))
+                  (string (return (tree-node-end string)))
+                  ((closing-bracket-node-p leaf) (return nil))
+                  ((opening-bracket-node-p leaf)
+                   ;; the partner of a token's first bracket closes the whole of [[
+                   (let ((end (scan-closer-after (make-bracket-scan syntax p) p)))
+                     (return (or (and end (max end (tree-node-end leaf))) :unbalanced))))
+                  ((punctuation-node-p leaf)
+                   ;; punctuation that begins a construct takes it along; other punctuation is passed over
+                   (let ((parent (first above)))
+                     (if (and parent (= (tree-node-start parent) p))
+                         (return (tree-node-end parent))
+                         (setf p (max (1+ p) (tree-node-end leaf))))))
+                  (t
+                   ;; a word, and what is joined to it without a break (pkg:name, a.b)
+                   (let ((x leaf))
+                     (loop for parent in above
+                           while (and (= (tree-node-start parent) (tree-node-start x))
+                                      (compact-text-p rope (tree-node-end x) (tree-node-end parent)))
+                           do (setf x parent))
+                     (return (tree-node-end x))))))))))
 
 (defun expression-start (syntax position)
   "Where the expression before POSITION in SYNTAX's text starts: its first
 octet; NIL when an opening bracket comes first, POSITION being at the start
 of the expression around it; :UNBALANCED when a closing bracket comes first
 whose partner is not found; :TEXT when POSITION is inside a string or
-comment. Comments and punctuation between expressions are passed over, and
-marks put before an expression (a quote) go with it."
+comment. Comments and punctuation between expressions are passed over, the
+comments before one passed over found in one request (+COMMENTS-REACH+
+octets back), and marks put before an expression (a quote) go with it."
   (let* ((rope (syntax-rope syntax))
-         (p position))
+         (p position)
+         ;; the comments found before P, the last first, and how far back they were looked for
+         (comments '())
+         (comments-from most-positive-fixnum))
     (loop
       (let ((from p))
         (setf p (tuatara.text:rope-skip-octets rope p *separating-octets* :backward t))
         (when (<= p 0) (return 0))
-        (let* ((before (tuatara.text:rope-previous-boundary rope p))
-               (chain (node-ancestry syntax before p))
-               (leaf (first chain))
-               (above (butlast (rest chain)))
-               (comment (find-if #'comment-node-p chain))
-               (inside-string (find-if (lambda (n)
-                                         (and (string-node-p n) (< (tree-node-start n) from (tree-node-end n)))) chain))
-               (string (find-if (lambda (n) (and (string-node-p n) (<= p (tree-node-end n) from))) chain :from-end t)))
-          (flet ((with-prefixes (x &optional (chain chain))
-                   ;; marks before X that belong to it, as a quote does
-                   (loop for parent in (member x chain)
-                         while (and (= (tree-node-end parent) (tree-node-end x))
-                                    (not (eq parent (car (last chain))))
-                                    (or (= (tree-node-start parent) (tree-node-start x))
-                                        (prefix-text-p rope (tree-node-start parent) (tree-node-start x))))
-                         do (setf x parent))
-                   (tree-node-start x)))
-            (cond ((null leaf) (return nil))
-                  (comment (if (< (tree-node-start comment) from (tree-node-end comment))
-                               (return :text)
-                               (setf p (min (1- p) (tree-node-start comment)))))
-                  (inside-string (return :text))
-                  (string (return (with-prefixes string)))
-                  ((opening-bracket-node-p leaf) (return nil))
-                  ((closing-bracket-node-p leaf)
-                   (let ((open (scan-opener-of (make-bracket-scan syntax before) (1- (tree-node-end leaf)))))
-                     ;; the partner of a token's last bracket opens the whole of ]]
-                     (return
-                       (if open
-                           ;; with the marks before it that belong to it: the node the
-                           ;; brackets end, if one starts at the opening bracket or before
-                           (let* ((around (node-ancestry syntax open (tree-node-end leaf)))
-                                  (node (find-if (lambda (n) (and (<= (tree-node-start n) open)
-                                                                  (= (tree-node-end n) (tree-node-end leaf))))
-                                                 around)))
-                             (if (and node (or (= (tree-node-start node) open)
-                                               (prefix-text-p rope (tree-node-start node) open)))
-                                 (with-prefixes node around)
-                                 open))
-                           :unbalanced))))
-                  ((punctuation-node-p leaf)
-                   (setf p (min (1- p) (tree-node-start leaf))))
-                  (t
-                   (let ((x leaf))
-                     (loop for parent in above
-                           while (and (= (tree-node-end parent) (tree-node-end x))
-                                      (compact-text-p rope (tree-node-start parent) (tree-node-start x)))
-                           do (setf x parent))
-                     (return (tree-node-start x)))))))))))
+        (loop while (and comments (>= (car (first comments)) p)) do (pop comments))
+        (if (and comments (= (cdr (first comments)) p))
+            (setf p (car (pop comments)))
+            (let* ((before (tuatara.text:rope-previous-boundary rope p))
+                   (chain (node-ancestry syntax before p))
+                   (leaf (first chain))
+                   (above (butlast (rest chain)))
+                   (comment (find-if #'comment-node-p chain))
+                   (inside-string (find-if (lambda (n)
+                                             (and (string-node-p n) (< (tree-node-start n) from (tree-node-end n))))
+                                           chain))
+                   (string (find-if (lambda (n) (and (string-node-p n) (<= p (tree-node-end n) from)))
+                                    chain :from-end t)))
+              (flet ((with-prefixes (x &optional (chain chain))
+                       ;; marks before X that belong to it, as a quote does
+                       (loop for parent in (member x chain)
+                             while (and (= (tree-node-end parent) (tree-node-end x))
+                                        (not (eq parent (car (last chain))))
+                                        (or (= (tree-node-start parent) (tree-node-start x))
+                                            (prefix-text-p rope (tree-node-start parent) (tree-node-start x))))
+                             do (setf x parent))
+                       (tree-node-start x)))
+                (cond ((null leaf) (return nil))
+                      (comment (when (< (tree-node-start comment) from (tree-node-end comment))
+                                 (return :text))
+                               (setf p (min (1- p) (tree-node-start comment)))
+                               (when (<= p comments-from)
+                                 (setf comments-from (max 0 (- p +comments-reach+))
+                                       comments (reverse (opaque-spans syntax comments-from p :comments t)))))
+                      (inside-string (return :text))
+                      (string (return (with-prefixes string)))
+                      ((opening-bracket-node-p leaf) (return nil))
+                      ((closing-bracket-node-p leaf)
+                       (let ((open (scan-opener-of (make-bracket-scan syntax before) (1- (tree-node-end leaf)))))
+                         ;; the partner of a token's last bracket opens the whole of ]]
+                         (return
+                           (if open
+                               ;; with the marks before it that belong to it: the node the
+                               ;; brackets end, if one starts at the opening bracket or before
+                               (let* ((around (node-ancestry syntax open (tree-node-end leaf)))
+                                      (node (find-if (lambda (n) (and (<= (tree-node-start n) open)
+                                                                      (= (tree-node-end n) (tree-node-end leaf))))
+                                                     around)))
+                                 (if (and node (or (= (tree-node-start node) open)
+                                                   (prefix-text-p rope (tree-node-start node) open)))
+                                     (with-prefixes node around)
+                                     open))
+                               :unbalanced))))
+                      ((punctuation-node-p leaf)
+                       (setf p (min (1- p) (tree-node-start leaf))))
+                      (t
+                       (let ((x leaf))
+                         (loop for parent in above
+                               while (and (= (tree-node-end parent) (tree-node-end x))
+                                          (compact-text-p rope (tree-node-start parent) (tree-node-start x)))
+                               do (setf x parent))
+                         (return (tree-node-start x))))))))))))
 
 ;;; Strings and comments, and the brackets around a place
 
 (defun spans-query (grammar)
-  "GRAMMAR's query capturing its strings, character literals and comments as
-@span, compiled when first needed; NIL when it has none."
+  "GRAMMAR's query capturing its comments as @comment and its strings and
+character literals as @string, compiled when first needed; NIL when it has
+none."
   (or (grammar-spans-query grammar)
       (setf (grammar-spans-query grammar)
-            (let ((names (remove-duplicates
-                          (loop for name across (grammar-symbols grammar)
-                                for named across (grammar-named grammar)
-                                when (and named (or (comment-type-p name) (string-type-p name)))
-                                  collect name)
-                          :test #'string=)))
-              (and names
-                   (compile-query grammar (format nil "[~{(~a)~^ ~}] @span" names) "string and comment"))))))
+            (flet ((names (kind-p)
+                     (remove-duplicates (loop for name across (grammar-symbols grammar)
+                                              for named across (grammar-named grammar)
+                                              when (and named (funcall kind-p name)) collect name)
+                                        :test #'string=)))
+              (let ((comments (names #'comment-type-p))
+                    (strings (names (lambda (name) (and (string-type-p name) (not (comment-type-p name)))))))
+                (and (or comments strings)
+                     (compile-query grammar (format nil "~@[[~{(~a)~^ ~}] @comment~]~@[ [~{(~a)~^ ~}] @string~]"
+                                                    comments strings)
+                                    "string and comment")))))))
 
-(defun opaque-spans (syntax start end)
+(defun opaque-spans (syntax start end &key comments)
   "The strings, character literals and comments of SYNTAX's text touching
 octets START below END, as (START . END) ranges in order, those inside
-others left out: text whose brackets do not count."
-  (let ((query (spans-query (syntax-grammar syntax)))
-        (spans '()))
-    (when (and query (syntax-tree syntax))
+others left out: text whose brackets do not count. With COMMENTS, the
+comments alone."
+  (let* ((query (spans-query (syntax-grammar syntax)))
+         (comment (and query (position "comment" (query-captures query) :test #'string=)))
+         (spans '()))
+    (when (and query (syntax-tree syntax) (or comment (not comments)))
       (map-query-matches (lambda (pattern captures count)
                            (declare (ignore pattern))
                            (dotimes (i count)
-                             (push (cons (aref captures (+ 1 (* 4 i))) (aref captures (+ 2 (* 4 i)))) spans)))
+                             (when (or (not comments) (= (aref captures (* 4 i)) comment))
+                               (push (cons (aref captures (+ 1 (* 4 i))) (aref captures (+ 2 (* 4 i)))) spans))))
                          query (syntax-tree syntax) (syntax-rope syntax) start end))
     (let ((sorted (sort spans (lambda (a b) (or (< (car a) (car b)) (and (= (car a) (car b)) (> (cdr a) (cdr b)))))))
           (kept '()))
@@ -311,11 +345,13 @@ when it is not found, or is not the partner of the closing one."
                                                                            :spans (bracket-scan-spans scan))
     (and same start)))
 
-(defun scan-opener-before (scan p)
-  "The octet of the nearest opening bracket before P in SCAN's text that is
-not closed before P, or NIL."
-  (tuatara.text:rope-bracket-match (bracket-scan-rope scan) p :backward t :inside t :start (bracket-scan-from scan)
-                                                              :spans (bracket-scan-spans scan)))
+(defun group-start-around (scan position)
+  "The octet of the opening bracket of the group around POSITION in SCAN's
+text: the nearest before it that is not closed before it; NIL when there is
+none within the scan."
+  (tuatara.text:rope-bracket-match (bracket-scan-rope scan) position :backward t :inside t
+                                                                     :start (bracket-scan-from scan)
+                                                                     :spans (bracket-scan-spans scan)))
 
 (defun enclosing-pairs (syntax position &optional (count 1))
   "The COUNT bracketed expressions around POSITION in SYNTAX's text, innermost
@@ -334,14 +370,12 @@ when there are fewer, or when their brackets do not balance."
   "The COUNT bracketed expressions around POSITION in SCAN's text, innermost
 first, as ENCLOSING-PAIRS gives them."
   (let* ((size (tuatara.text:rope-octet-length (bracket-scan-rope scan)))
-         (p (if (and (< position size) (eql (scan-bracket-at scan position)
-                                             (car (assoc (tuatara.text:rope-octet (bracket-scan-rope scan) position)
-                                                         *bracket-pairs*))))
-                (1+ position)
-                position))
+         (bracket (and (< position size) (scan-bracket-at scan position)))
+         ;; at an opening bracket that counts, the pair it opens is the innermost
+         (p (if (and bracket (assoc bracket *bracket-pairs*)) (1+ position) position))
          (pairs '()))
     (loop repeat count
-          do (let* ((open (scan-opener-before scan p))
+          do (let* ((open (group-start-around scan p))
                     (close (and open (scan-closer-after scan open))))
                (unless close (return))
                (push (cons open close) pairs)
@@ -423,12 +457,6 @@ opening bracket comes first, :UNBALANCED, :NONE or :FAR."
           (opening (values nil :start))
           (t (let ((open (scan-opener-of scan p)))
                (if open (values open (1+ p)) (values nil :unbalanced)))))))
-
-(defun group-start-around (scan position)
-  "The octet of the opening bracket of the group around POSITION in SCAN's
-text: the nearest before it that is not closed before it; NIL when there is
-none within the scan."
-  (scan-opener-before scan position))
 
 (defun group-end-around (scan position)
   "The octet after the closing bracket of the group around POSITION in SCAN's

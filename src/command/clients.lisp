@@ -106,7 +106,7 @@ CLIENT's, or no one's, or CLIENT sees all (CLIENT-SEES-ALL-P)."
 
 (defun client-frames (editor client)
   "The frames of EDITOR CLIENT works in, in the order they were opened."
-  (remove client (editor-frames editor) :key #'frame-client :test-not #'eq))
+  (remove-if-not (lambda (frame) (eq (frame-client frame) client)) (editor-frames editor)))
 
 (defun add-client (editor frontend &key directory environment (buffer (constantly nil)) start)
   "Make a client of EDITOR on FRONTEND, a remote frontend, started in

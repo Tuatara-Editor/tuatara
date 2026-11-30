@@ -63,8 +63,8 @@ writes fields, an integer first being the request's number."
   (let ((box (tuatara.frontend:make-outbox)))
     (dolist (packet packets)
       (let ((at (tuatara.frontend:outbox-fill box)))
-        (tuatara.defaults::sftp-put-integer box 0 4)
-        (tuatara.defaults::sftp-put-integer box (second (assoc (first packet) tuatara.defaults::*sftp-types*)) 1)
+        (tuatara.frontend:put-number box 0 4 :big-endian t)
+        (tuatara.frontend:put-number box (second (assoc (first packet) tuatara.defaults::*sftp-types*)) 1 :big-endian t)
         (dolist (field (rest packet))
           (if (and (consp field) (eq (first field) :raw))
               (tuatara.frontend:put-octets box (coerce (second field) 'tuatara.text:octets))
@@ -279,7 +279,10 @@ with a failure and nothing after it, the other writes sent on unanswered.")
   (fail (tuatara.defaults::remote-name-parts "/ssh:-oProxyCommand=x:/etc/hosts") 'tuatara.runtime:refusal)
   (is string= "/ssh:box:" (tuatara.defaults::input-directory "/ssh:box:not"))
   (is string= "/ssh:box:/etc/" (tuatara.defaults::input-directory "/ssh:box:/etc/ho"))
-  (is string= "/ssh:box:hosts" (tuatara.defaults::resolve-file-input "/ssh:box:ho" "hosts")))
+  (is string= "/ssh:box:hosts" (tuatara.defaults::resolve-file-input "/ssh:box:ho" "hosts"))
+  ;; an entry chosen is within the directory typed, whatever it holds
+  (is string= "/ssh:box:/etc/a/b" (tuatara.defaults::resolve-file-input "/ssh:box:/etc/ho" "a/b"))
+  (is string= "/tmp/x//etc/passwd" (tuatara.defaults::resolve-file-input "/tmp/x/p" "/etc/passwd")))
 
 (define-test (remote-files visited-saved-and-read-again)
   ;; C-x C-f reads the file into a private copy, the buffer named after it and standing in its directory there;
@@ -315,6 +318,26 @@ with a failure and nothing after it, the other writes sent on unanswered.")
                    (true (probe-file copy) "the copy kept in the cache")
                    (false (tuatara.defaults::cache-directory-in-use-p (tuatara.io:parent-path copy))
                           "no longer in use")))
+            (kill-remote-buffers))))))
+
+(define-test (remote-files read-again-of-a-directory-says-so)
+  ;; a file there replaced by a directory is said to be a directory when read again, not to be gone
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((file (concatenate 'string (namestring dir) "notes.txt"))
+               (name (concatenate 'string "/ssh:box:" file)))
+          (alexandria:write-string-into-file "first" file)
+          (unwind-protect
+               (progn
+                 (remote-session (visit-keys name) (list :until (lambda () (remote-buffer-of name))))
+                 (delete-file file)
+                 (ensure-directories-exist (concatenate 'string file "/"))
+                 (flet ((said () (tuatara.buffer:buffer-string (tuatara.command::messages-buffer))))
+                   (remote-session (format nil "C-x b ~a RET" (typed-keys "notes.txt"))
+                                   (format nil "M-x ~a RET" (typed-keys "revert-buffer"))
+                                   (list :until (lambda () (search "is a directory on the server now" (said)))))
+                   (true (search "is a directory on the server now" (said)) "~a" (said))))
             (kill-remote-buffers))))))
 
 (define-test (remote-files bookmark-connects-again)
@@ -487,6 +510,95 @@ with a failure and nothing after it, the other writes sent on unanswered.")
            (false (tuatara.defaults::session-entry buffer)))
       (tuatara.buffer:kill-buffer buffer))))
 
+;;; The copy of a file there named as the file there
+
+(defmacro with-copy-of-remote-file ((buffer copy &key (name "notes.txt") repository) &body body)
+  "Run BODY with BUFFER visiting COPY, a file NAME in a test directory (a git
+repository's top with REPOSITORY), made the copy of /srv/NAME on the machine
+box as a visit there makes it."
+  (let ((dir (gensym "DIR")))
+    `(with-test-directory (,dir)
+       (when ,repository (ensure-directories-exist (merge-pathnames ".git/" ,dir)))
+       (let* ((,copy (namestring (merge-pathnames ,name ,dir)))
+              (,buffer (progn (alexandria:write-string-into-file (format nil "first line~%") ,copy)
+                              (tuatara.io:visit-file ,copy))))
+         (setf (tuatara.buffer:buffer-local ,buffer :remote-file)
+               (tuatara.defaults::make-remote-file "box" (concatenate 'string "/srv/" ,name))
+               (tuatara.defaults::buffer-given-directory ,buffer) "/ssh:box:/srv/")
+         ,@body))))
+
+(define-test (remote-files shown-file-is-the-file-there)
+  ;; the file a copy's buffer shows is the file there, as show-file-name says it; the copy only when asked for
+  (with-copy-of-remote-file (buffer copy)
+    (is equal "/ssh:box:/srv/notes.txt" (tuatara.defaults::shown-file buffer))
+    (is equal (tuatara.io:native copy) (tuatara.defaults::shown-file buffer :copy t))))
+
+(define-test (remote-files copy-in-no-git-repository)
+  ;; git looks for no repository around the copy here, nor tells how to stage it, even inside one
+  (with-copy-of-remote-file (buffer copy :repository t)
+    (false (tuatara.git::git-top buffer))
+    (false (search "stage" (tuatara.defaults::conflict-done-words buffer)))))
+
+(define-test (remote-files sum-of-a-copy-named-as-such)
+  ;; M-x sha256-sum in a copy's buffer says it sums the copy here of the file there, never naming the cache
+  (with-copy-of-remote-file (buffer copy)
+    (let ((words (tuatara.defaults::buffer-file-sum-name buffer)))
+      (true (search "/ssh:box:/srv/notes.txt" words))
+      (false (search (tuatara.io:native copy) words)))))
+
+(define-test (remote-files snippet-names-the-file-there)
+  ;; a snippet's $TM_FILEPATH and $TM_DIRECTORY in a copy's buffer are the file and its directory there
+  (with-copy-of-remote-file (buffer copy)
+    (is equal "/ssh:box:/srv/notes.txt" (tuatara.defaults::snippet-value "TM_FILEPATH" buffer nil))
+    (is equal "/ssh:box:/srv/" (tuatara.defaults::snippet-value "TM_DIRECTORY" buffer nil))
+    (is equal "notes.txt" (tuatara.defaults::snippet-value "TM_FILENAME" buffer nil))))
+
+(define-test (remote-files stored-link-leads-there)
+  ;; org-store-link in a copy's buffer keeps a link to the file there, which following opens there
+  (with-copy-of-remote-file (buffer copy)
+    (is equal "file:/ssh:box:/srv/notes.txt::first line" (tuatara.defaults::org-link-to-here buffer))))
+
+(define-test (remote-files stored-link-to-a-note-there)
+  ;; org-store-link in a note on another machine keeps a file link to it there, with its title, never a denote:
+  ;; link, which would look for it among the notes here
+  (with-copy-of-remote-file (buffer copy :name "20261129T120000--kea-count__birds.org")
+    (is equal "file:/ssh:box:/srv/20261129T120000--kea-count__birds.org" (tuatara.defaults::org-link-to-here buffer))))
+
+(define-test (remote-files export-of-a-copy-asks-where)
+  ;; exporting a copy of a file there asks where to: a directory here, or beside the file on its machine; it is
+  ;; made apart in the cache, never beside the copy, and what it makes is copied to the directory chosen
+  (with-copy-of-remote-file (buffer copy :name "plan.org")
+    (with-test-directory (here)
+      (let ((answer "h"))
+        (sb-int:encapsulate 'tuatara.command:read-key-choice 'answered
+                            (lambda (function &rest arguments) (declare (ignore function arguments)) answer))
+        (sb-int:encapsulate 'tuatara.defaults::read-directory-path 'answered
+                            (lambda (function &rest arguments) (declare (ignore function arguments)) (namestring here)))
+        (unwind-protect
+             (progn
+               (multiple-value-bind (source delivery) (tuatara.export::export-place buffer :org)
+                 (is string= "plan.org" (tuatara.io:native-file-name source))
+                 (false (string= (tuatara.io:parent-path source) (tuatara.io:parent-path (tuatara.io:native copy))))
+                 (is string= (tuatara.io:native (namestring here)) delivery)
+                 (let ((job (tuatara.export::make-html-export buffer (tuatara.buffer:buffer-text buffer) source :file))
+                       (made (tuatara.defaults::replaced-type source "html")))
+                   (setf (tuatara.export::export-job-delivery job) delivery)
+                   (alexandria:write-string-into-file "<p>plan</p>" made)
+                   (tuatara.export::deliver-export job (list made))
+                   (is string= "<p>plan</p>" (alexandria:read-file-into-string (merge-pathnames "plan.html" here)))
+                   (true (search "copied to" (tuatara.export::delivered-words job)))))
+               (setf answer "t")
+               (is string= "/ssh:box:/srv/" (nth-value 1 (tuatara.export::export-place buffer :org))))
+          (sb-int:unencapsulate 'tuatara.command:read-key-choice 'answered)
+          (sb-int:unencapsulate 'tuatara.defaults::read-directory-path 'answered))))))
+
+(define-test (remote-files clock-in-a-copy-stops-with-it)
+  ;; a clock held in a copy's buffer keeps no path of the copy to open again on its own once that buffer goes
+  (with-copy-of-remote-file (buffer copy :name "tasks.org")
+    (let ((clock (tuatara.defaults::make-org-clock :started 0 :task "a task")))
+      (tuatara.defaults::org-clock-hold clock buffer 0)
+      (false (tuatara.defaults::org-clock-path clock)))))
+
 ;;; Directories listed with rimu
 
 (defun remote-rimu-buffer ()
@@ -576,6 +688,22 @@ with a failure and nothing after it, the other writes sent on unanswered.")
                     (equal directory (tuatara.defaults::rimu-list-directory buffer))
                     (tuatara.buffer:buffer-local buffer 'tuatara.defaults::rimu-listing)))
              tuatara.buffer:*buffers*)))
+
+(define-test (remote-files rimu-jump-lists-the-directory-there)
+  ;; C-x C-j in the buffer of a file there lists its directory there, never the copy's directory here
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (name (concatenate 'string "/ssh:box:" there "notes.txt")))
+          (alexandria:write-string-into-file "first" (merge-pathnames "notes.txt" dir))
+          (unwind-protect
+               (progn
+                 (remote-session (visit-keys name) (list :until (lambda () (remote-buffer-of name)))
+                                 "C-x C-j" (list :until (remote-list-of (concatenate 'string "/ssh:box:" there))))
+                 (true (funcall (remote-list-of (concatenate 'string "/ssh:box:" there)))))
+            (kill-remote-lists)
+            (kill-remote-buffers))))))
 
 (define-test (remote-files sizes-column-there)
   ;; S in a list of a directory there sums each directory below through the connection: a file of two names counted
@@ -1453,6 +1581,126 @@ with a failure and nothing after it, the other writes sent on unanswered.")
                            (tuatara.defaults::buffer-remote (remote-buffer-of name)))))
               (kill-remote-buffers)))))))
 
+(define-test (remote-files new-file-made-where-none-fits-beside)
+  ;; a new file there that cannot have a file made beside it is made itself, or refused for what it is
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (local (concatenate 'string there "local.txt"))
+               (closed (concatenate 'string there "closed/"))
+               (long (make-string 250 :initial-element #\a)))
+          (alexandria:write-string-into-file "hello" local)
+          (ensure-directories-exist closed)
+          (sb-posix:chmod closed #o555)
+          (unwind-protect
+               (let ((said (remote-failure (lambda () (tuatara.defaults::remote-copy-up
+                                                       local (format nil "/ssh:box:~anew.txt" closed))))))
+                 (true (search "permission denied" said) "~a" said))
+            (sb-posix:chmod closed #o755))
+          (is eq :none (remote-failure (lambda () (tuatara.defaults::remote-copy-up
+                                                   local (format nil "/ssh:box:~a~a" there long)))))
+          (is string= "hello" (file-text (concatenate 'string there long)))))))
+
+(define-test (remote-files connection-kept-after-a-failure-of-its-own)
+  ;; a failure that is no fault of the connection, as reading a directory as a file, leaves it open
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (link (tuatara.defaults::sftp-link "box"))
+               (fd (sb-posix:open (concatenate 'string there "copy") (logior sb-posix:o-creat sb-posix:o-rdwr) #o600)))
+          (ensure-directories-exist (merge-pathnames "d/" dir))
+          (tuatara.defaults::remote-attributes "box" there)
+          (let ((generation (tuatara.defaults::sftp-link-generation link)))
+            (unwind-protect
+                 (true (search "it is not a file"
+                               (remote-failure (lambda () (tuatara.defaults::remote-download
+                                                           "box" (concatenate 'string there "d") fd)))))
+              (sb-posix:close fd))
+            (is = generation (tuatara.defaults::sftp-link-generation link))
+            (true (tuatara.defaults::sftp-link-fd link))
+            (true (tuatara.defaults::remote-attributes "box" there)))))))
+
+(define-test (remote-files stopped-deletion-says-what-it-left)
+  ;; a deletion there stopped says what was deleted stays deleted, not that a file under way was taken away
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let ((job (tuatara.defaults::make-remote-write-job nil nil nil nil)))
+          (alexandria:write-string-into-file "x" (merge-pathnames "gone.txt" dir))
+          (setf (car (tuatara.runtime:job-cancel job)) t)
+          (let ((said (let ((tuatara.runtime:*job* job))
+                        (handler-case (progn (tuatara.defaults::remote-rimu-work
+                                              :delete (format nil "/ssh:box:~agone.txt" (namestring dir)) nil
+                                              (lambda (&rest skipped) skipped))
+                                             "deleted")
+                          (error (condition) (princ-to-string condition))))))
+            (true (search "what was deleted before stays deleted" said) "~a" said))))))
+
+(define-test (remote-files stop-heard-while-taking-the-connection-back)
+  ;; a transfer that gave the connection up for a moment stops when asked, while another holds it, and its
+  ;; handle is closed once the connection is held again
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (big (concatenate 'string there "big.bin"))
+               (job (tuatara.defaults::make-remote-write-job nil nil nil nil))
+               (fd (sb-posix:open (concatenate 'string there "copy") (logior sb-posix:o-creat sb-posix:o-rdwr) #o600))
+               (going (sb-thread:make-semaphore)) (held (sb-thread:make-semaphore)) (ended nil) (outcome nil))
+          (with-open-file (out big :direction :output :element-type '(unsigned-byte 8))
+            (write-sequence (make-array (* 16 1024 1024) :element-type '(unsigned-byte 8) :initial-element 66) out))
+          (unwind-protect
+               (let ((reader (sb-thread:make-thread
+                              (lambda ()
+                                (let ((tuatara.runtime:*job* job))
+                                  ;; slowed a little each lot, so that it is still under way when stopped
+                                  (setf outcome (handler-case
+                                                    ;; read a lot at a time, not in order, giving the
+                                                    ;; connection up between lots
+                                                    (tuatara.defaults::remote-download
+                                                     "box" big fd
+                                                     :arrival (tuatara.defaults::make-arrival (* 16 1024 1024))
+                                                     :on-piece (lambda ()
+                                                                              (sb-thread:signal-semaphore going)
+                                                                              (sleep 0.02)))
+                                                  (serious-condition (condition) condition))))
+                                (setf ended (get-internal-real-time)))))
+                     (holder nil))
+                 (sb-thread:wait-on-semaphore going :timeout 10)
+                 (setf holder (sb-thread:make-thread
+                               (lambda ()
+                                 (tuatara.defaults::call-with-sftp "box" there "hold"
+                                                                   (lambda (link)
+                                                                     (declare (ignore link))
+                                                                     (sb-thread:signal-semaphore held)
+                                                                     (sleep 3))))))
+                 (true (sb-thread:wait-on-semaphore held :timeout 10) "the other took the connection")
+                 (let ((stopped (get-internal-real-time)))
+                   (setf (car (tuatara.runtime:job-cancel job)) t)
+                   (sb-thread:join-thread reader :default nil :timeout 10)
+                   (true (typep outcome 'tuatara.runtime:job-stopped) "~a" outcome)
+                   (true (and ended (< (- ended stopped) internal-time-units-per-second))
+                         "stopped in ~,2f seconds" (and ended (/ (- ended stopped) internal-time-units-per-second))))
+                 (sb-thread:join-thread holder :default nil :timeout 10)
+                 ;; the handle the download left open is closed by the next work on the connection
+                 (is = 1 (calls-of 'tuatara.defaults::sftp-let-go
+                                   (lambda () (tuatara.defaults::remote-attributes "box" there)))))
+            (sb-posix:close fd))))))
+
+(define-test (remote-files candidates-hold-no-slash)
+  ;; a name a server lists holding a / is no candidate: chosen, it would name a place here
+  (sb-int:encapsulate 'tuatara.defaults::remote-listing 'names
+                      (lambda (inner host directory)
+                        (declare (ignore inner host directory))
+                        (list (list "/home/you/.ssh/config") (list "x/~/notes.org") (list "plain.txt"))))
+  (unwind-protect
+       (is equal '("plain.txt")
+           (mapcar #'tuatara.command:candidate-string
+                   (tuatara.defaults::read-remote-candidates "/ssh:box:/srv/")))
+    (sb-int:unencapsulate 'tuatara.defaults::remote-listing 'names)))
+
 (define-test (remote-files kept-candidates-let-go)
   ;; the candidates of directories there are kept only while they may be given again
   (if (null (sftp-server-program))
@@ -1487,6 +1735,71 @@ with a failure and nothing after it, the other writes sent on unanswered.")
                                        (declare (ignore handle))
                                        (signal 'tuatara.runtime:job-stopped)
                                        :went-on)))))))))))))
+
+(define-test (remote-files stopped-save-leaves-nothing-there)
+  ;; a save stopped while its writes are unanswered leaves no new file there and the connection whole
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (local (concatenate 'string there "local.bin"))
+               (sub (concatenate 'string there "sub/"))
+               (size (* 4 1024 1024))
+               (job (tuatara.defaults::make-remote-write-job nil nil nil nil))
+               (writes 0))
+          (ensure-directories-exist sub)
+          (with-open-file (out local :direction :output :element-type '(unsigned-byte 8))
+            (write-sequence (make-array size :element-type '(unsigned-byte 8) :initial-element 65) out))
+          (let ((fd (sb-posix:open local sb-posix:o-rdonly)))
+            (sb-int:encapsulate 'tuatara.defaults::sftp-put-packet 'stop
+                                (lambda (inner link kind fields)
+                                  (when (and (eq kind :write) (= (incf writes) 40))
+                                    (setf (car (tuatara.runtime:job-cancel job)) t))
+                                  (funcall inner link kind fields)))
+            (unwind-protect
+                 (let ((tuatara.runtime:*job* job))
+                   (true (typep (handler-case (tuatara.defaults::remote-upload "box" (concatenate 'string sub "t.bin")
+                                                                               fd size :expected (constantly nil))
+                                  (serious-condition (condition) condition))
+                                'tuatara.runtime:job-stopped)))
+              (sb-int:unencapsulate 'tuatara.defaults::sftp-put-packet 'stop)
+              (sb-posix:close fd)))
+          (is string= "answered" (handler-case (and (tuatara.defaults::remote-attributes "box" there) "answered")
+                                   (error (condition) (princ-to-string condition))))
+          (is equal '() (mapcar #'file-namestring (uiop:directory-files sub)))))))
+
+;; a new file made itself, no file fitting beside it, whose write is stopped while its writes are unanswered:
+;; what is left there is said to be partly written
+(define-test (remote-files stopped-new-file-said-partly-written)
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (local (concatenate 'string there "local.bin"))
+               (target (concatenate 'string there (make-string 250 :initial-element #\b)))
+               (size (* 4 1024 1024))
+               (job (tuatara.defaults::make-remote-write-job nil nil nil nil))
+               (partly (list nil))
+               (writes 0))
+          (with-open-file (out local :direction :output :element-type '(unsigned-byte 8))
+            (write-sequence (make-array size :element-type '(unsigned-byte 8) :initial-element 65) out))
+          (let ((fd (sb-posix:open local sb-posix:o-rdonly)))
+            (sb-int:encapsulate 'tuatara.defaults::sftp-put-packet 'stop
+                                (lambda (inner link kind fields)
+                                  (when (and (eq kind :write) (= (incf writes) 40))
+                                    (setf (car (tuatara.runtime:job-cancel job)) t))
+                                  (funcall inner link kind fields)))
+            (unwind-protect
+                 (let ((tuatara.runtime:*job* job))
+                   (true (typep (handler-case (tuatara.defaults::remote-upload "box" target fd size
+                                                                               :expected (constantly nil)
+                                                                               :partly partly)
+                                  (serious-condition (condition) condition))
+                                'tuatara.runtime:job-stopped)))
+              (sb-int:unencapsulate 'tuatara.defaults::sftp-put-packet 'stop)
+              (sb-posix:close fd)))
+          (true (probe-file target) "a part is left there")
+          (true (car partly) "said to be partly written")))))
 
 ;;; What ssh asks, in the minibuffer
 
@@ -1608,6 +1921,9 @@ through SSH_ASKPASS, writes the answer in said, and goes no further without one.
                           (lambda ()
                             (with-open-file (out (merge-pathnames "question" dir) :direction :output
                                                  :if-exists :append :element-type '(unsigned-byte 8))
+                              ;; the script's process ID first, then the question
+                              (write-sequence (sb-ext:string-to-octets "12") out)
+                              (write-byte 0 out)
                               (loop for (line . more) on lines
                                     do (write-sequence (sb-ext:string-to-octets
                                                         (if more (format nil "~a~%" line) line))
@@ -1622,6 +1938,76 @@ through SSH_ASKPASS, writes the answer in said, and goes no further without one.
              (is equal (list *key-question*) asked)
              (is = 1 (tuatara.defaults::ssh-asking-asked asking)))
         (sb-int:unencapsulate 'tuatara.defaults::ask-ssh-person 'noted)
+        (tuatara.defaults::close-ssh-asking asking)))))
+
+(defun write-questions (dir octets)
+  "Write OCTETS, a list of strings and zero octets (0), into the pipe of questions in DIR in one write."
+  (with-open-file (out (merge-pathnames "question" dir) :direction :output :if-exists :append
+                                                        :element-type '(unsigned-byte 8))
+    (write-sequence (apply #'concatenate '(vector (unsigned-byte 8))
+                           (mapcar (lambda (part) (if (eql part 0) #(0) (sb-ext:string-to-octets part))) octets))
+                    out)))
+
+(define-test (remote-files ssh-questions-read-together-each-answered)
+  ;; two questions read at once are each answered; a question cut off in time is answered to nobody, and its
+  ;; rest is never taken for another
+  (with-test-directory (dir)
+    (let ((asking (tuatara.defaults::open-ssh-asking "/bin/false" (namestring dir) "box" :jump nil))
+          (asked '()) (sent '())
+          (tuatara.defaults::*ssh-question-seconds* 1/5))
+      (sb-int:encapsulate 'tuatara.defaults::ask-ssh-person 'noted
+                          (lambda (function asking text)
+                            (declare (ignore function asking))
+                            (push text asked)
+                            (copy-seq "an answer")))
+      (sb-int:encapsulate 'tuatara.defaults::send-ssh-answer 'noted
+                          (lambda (function asking number reply)
+                            (declare (ignore function asking reply))
+                            (push number sent)))
+      (unwind-protect
+           (progn
+             (write-questions dir (list "12" 0 "First?" 0 "13" 0 "Second?" 0))
+             (tuatara.defaults::answer-ssh-question asking)
+             (is equal '("First?" "Second?") (reverse asked))
+             (is equal '("12" "13") (reverse sent))
+             (setf asked '() sent '())
+             (write-questions dir (list "1"))
+             (tuatara.defaults::answer-ssh-question asking)
+             (is equal '() sent "a cut-off number is answered to nobody")
+             (write-questions dir (list "4" 0 "Cut?" 0 "15" 0 "Third?" 0))
+             (tuatara.defaults::answer-ssh-question asking)
+             (is equal '("Third?") asked)
+             (is equal '("15") sent))
+        (sb-int:unencapsulate 'tuatara.defaults::send-ssh-answer 'noted)
+        (sb-int:unencapsulate 'tuatara.defaults::ask-ssh-person 'noted)
+        (tuatara.defaults::close-ssh-asking asking)))))
+
+(define-test (remote-files ssh-question-script-ends-with-the-editor)
+  ;; a question script waiting for its answer ends by itself once the editor that was to answer is gone
+  (with-test-directory (dir)
+    (let* ((directory (namestring dir))
+           (asking (tuatara.defaults::open-ssh-asking "/bin/false" directory "box" :jump nil))
+           (editor (sb-ext:run-program "/bin/sleep" '("60") :wait nil))
+           (script nil))
+      (unwind-protect
+           (progn
+             (setf script (sb-ext:run-program "/bin/sh" (list (tuatara.defaults::ssh-asking-script-path directory)
+                                                              "Password: ")
+                                              :wait nil :output nil :error nil
+                                              :environment (append (list (format nil "TUATARA_ASKING_PID=~d"
+                                                                                 (sb-ext:process-pid editor)))
+                                                                   (sb-ext:posix-environ))))
+             (true (consp (tuatara.io:wait-for-fds (list (tuatara.defaults::ssh-asking-question asking)) 10))
+                   "the question came")
+             (sb-ext:process-kill editor 9)
+             (sb-ext:process-wait editor)
+             (loop repeat 500 while (sb-ext:process-alive-p script) do (sleep 0.01))
+             (false (sb-ext:process-alive-p script) "the script ended")
+             (false (find-if (lambda (entry) (uiop:string-prefix-p "answer." (first entry)))
+                             (tuatara.io:directory-entries directory))
+                    "its pipe taken away"))
+        (when (sb-ext:process-alive-p editor) (sb-ext:process-kill editor 9))
+        (when (and script (sb-ext:process-alive-p script)) (sb-ext:process-kill script 9))
         (tuatara.defaults::close-ssh-asking asking)))))
 
 (define-test (remote-files ssh-question-cleaned)
@@ -1692,7 +2078,7 @@ through SSH_ASKPASS, writes the answer in said, and goes no further without one.
 
 (define-test (remote-files ssh-too-many-questions-stop-the-job)
   ;; past the most questions ssh may ask, the job it is run for is stopped as any job is, its program ended
-  (let* ((asking (tuatara.defaults::make-ssh-asking "box" nil "/nowhere/" -1 -1))
+  (let* ((asking (tuatara.defaults::make-ssh-asking "box" nil "/nowhere/" -1))
          (job (tuatara.defaults::make-rimu-search nil '(:kind :name)))
          (stopped '()))
     (setf (tuatara.defaults::ssh-asking-asked asking) (1+ tuatara.defaults::+ssh-most-questions+))
@@ -1805,7 +2191,7 @@ Are you sure you want to continue connecting (yes/no/[fingerprint])? "))
 
 (define-test (remote-files ssh-answer-script-passes-no-argument)
   ;; the answer reaches ssh from the pipe, through no printf, argument or shell variable holding it
-  (true (search "exec head -n 1 <&3" tuatara.defaults::*ssh-asking-script*))
+  (true (search "head -n 1 <&3" tuatara.defaults::*ssh-asking-script*))
   (false (search "${line" tuatara.defaults::*ssh-asking-script*)))
 
 (define-test (remote-files ssh-options-pinned-when-asking)
@@ -1826,17 +2212,18 @@ Are you sure you want to continue connecting (yes/no/[fingerprint])? "))
     (false (tuatara.defaults::awaited-answer-answer awaited))))
 
 (define-test (remote-files ssh-pipes-taken-away)
-  ;; closing takes the pipes away, and a pipe that cannot be made leaves nothing open
+  ;; closing takes the pipes away, those of questions waiting too, and a pipe that cannot be made leaves nothing open
   (with-test-directory (dir)
     (let* ((directory (namestring (ensure-directories-exist (merge-pathnames "c/" dir))))
            (asking (tuatara.defaults::open-ssh-asking "/bin/false" directory "box")))
       (true (probe-file (concatenate 'string directory "question")))
+      (sb-posix:mkfifo (concatenate 'string directory "answer.12") #o600)
       (tuatara.defaults::close-ssh-asking asking)
       (false (probe-file (concatenate 'string directory "question")))
-      (false (probe-file (concatenate 'string directory "answer"))))
+      (false (probe-file (concatenate 'string directory "answer.12"))))
     (let* ((directory (namestring (ensure-directories-exist (merge-pathnames "d/" dir))))
            (before (length (uiop:directory-files "/proc/self/fd/"))))
-      (sb-posix:mkfifo (concatenate 'string directory "answer") #o600)
+      (sb-posix:mkfifo (concatenate 'string directory "question") #o600)
       (true (search "make a pipe"
                     (handler-case (progn (tuatara.defaults::open-ssh-asking "/bin/false" directory "box") "")
                       (tuatara.io:file-system-error (condition) (princ-to-string condition)))))
@@ -2878,6 +3265,7 @@ nothing seen by it yet; the views set back after."
                                        t)))
         (is = 0 (length *stand-in-view-seen*) "no view asked")
         (true (search "has not all arrived" said))
+        (false (search "\\[" said) "the key named, not its reference")
         (true (tuatara.io:safe-visit-p (remote-buffer-of name)) "still open safely")))))
 
 (define-test (remote-files evidence-not-told-stays-safe)
@@ -3078,6 +3466,45 @@ the close of its handle, before any piece of it is asked for."
           (true (probe-file (merge-pathnames "victim/keep.txt" dir)) "what the link leads to kept")
           (false (tuatara.io:path-kind (format nil "~atree/sub" there) :follow nil) "the link deleted")))))
 
+(defun open-answer-pipe (dir number)
+  "Make in DIR the named pipe a script of the process ID NUMBER reads its
+answer from, and open it to read without waiting, as the script does: its
+file descriptor."
+  (let ((path (format nil "~aanswer.~d" (namestring dir) number)))
+    (sb-posix:mkfifo path #o600)
+    (sb-posix:open path (logior sb-posix:o-rdonly sb-posix:o-nonblock))))
+
+(defun pipe-text (fd)
+  "What the pipe open as FD holds, read once, as text; the pipe closed after."
+  (let ((buffer (make-array 200 :element-type '(unsigned-byte 8))))
+    (unwind-protect
+         (let ((got (sb-sys:with-pinned-objects (buffer) (sb-unix:unix-read fd (sb-sys:vector-sap buffer) 200))))
+           (and got (sb-ext:octets-to-string (subseq buffer 0 got))))
+      (sb-posix:close fd))))
+
+(define-test (remote-files ssh-answer-reaches-its-question)
+  ;; two scripts asking at once, their questions in one piece: each answer goes to the script that asked it
+  (with-test-directory (dir)
+    (let ((asking (tuatara.defaults::open-ssh-asking "/bin/false" (namestring dir) "box" :jump nil)))
+      (sb-int:encapsulate 'tuatara.defaults::ask-ssh-person 'answered
+                          (lambda (function asking text)
+                            (declare (ignore function asking))
+                            (copy-seq (if (search "passphrase" text) "secret" "code"))))
+      (unwind-protect
+           (let ((first (open-answer-pipe dir 101)) (second (open-answer-pipe dir 202)))
+             (with-open-file (out (merge-pathnames "question" dir) :direction :output
+                                  :if-exists :append :element-type '(unsigned-byte 8))
+               (write-sequence (sb-ext:string-to-octets
+                                (format nil "101~cEnter passphrase for key:~c202~cVerification code:~c"
+                                        (code-char 0) (code-char 0) (code-char 0) (code-char 0)))
+                               out))
+             (loop repeat 2 do (tuatara.defaults::answer-ssh-question asking))
+             (is string= (format nil "y~%secret~%") (pipe-text first))
+             (is string= (format nil "y~%code~%") (pipe-text second))
+             (false (probe-file (merge-pathnames "answer.101" dir)) "its pipe taken away"))
+        (sb-int:unencapsulate 'tuatara.defaults::ask-ssh-person 'answered)
+        (tuatara.defaults::close-ssh-asking asking)))))
+
 (define-test (remote-files long-ssh-question-refused-once)
   ;; a question longer than the bound is read to its end and answered no once, never split into more questions;
   ;; the script cuts a question by octets whatever the language set
@@ -3092,20 +3519,19 @@ the close of its handle, before any piece of it is asked for."
                             (copy-seq "pw")))
       (unwind-protect
            (progn
-             (with-open-file (out (merge-pathnames "question" dir) :direction :output
-                                  :if-exists :append :element-type '(unsigned-byte 8))
-               (write-sequence (make-array 9000 :element-type '(unsigned-byte 8) :initial-element 97) out)
-               (write-byte 0 out))
-             (loop repeat 5
-                   while (consp (tuatara.io:wait-for-fds (list (tuatara.defaults::ssh-asking-question asking)) 1))
-                   do (tuatara.defaults::answer-ssh-question asking))
-             (let* ((buffer (make-array 200 :element-type '(unsigned-byte 8)))
-                    (got (sb-sys:with-pinned-objects (buffer)
-                           (sb-unix:unix-read (tuatara.defaults::ssh-asking-answer asking)
-                                              (sb-sys:vector-sap buffer) 200))))
+             (let ((answer (open-answer-pipe dir 12)))
+               (with-open-file (out (merge-pathnames "question" dir) :direction :output
+                                    :if-exists :append :element-type '(unsigned-byte 8))
+                 (write-sequence (sb-ext:string-to-octets "12") out)
+                 (write-byte 0 out)
+                 (write-sequence (make-array 9000 :element-type '(unsigned-byte 8) :initial-element 97) out)
+                 (write-byte 0 out))
+               (loop repeat 5
+                     while (consp (tuatara.io:wait-for-fds (list (tuatara.defaults::ssh-asking-question asking)) 1))
+                     do (tuatara.defaults::answer-ssh-question asking))
                (is equal '() asked "not put to you")
                (is = 1 (tuatara.defaults::ssh-asking-asked asking))
-               (is string= (format nil "n~%") (and got (sb-ext:octets-to-string (subseq buffer 0 got))))))
+               (is string= (format nil "n~%") (pipe-text answer))))
         (sb-int:unencapsulate 'tuatara.defaults::ask-ssh-person 'noted)
         (tuatara.defaults::close-ssh-asking asking)))))
 

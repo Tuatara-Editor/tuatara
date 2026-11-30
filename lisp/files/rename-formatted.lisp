@@ -21,15 +21,22 @@
         (mtime-universal-time (tuatara.io:stamp-mtime stamp))
         (get-universal-time))))
 
-(defun formatted-rename-target (path title keywords)
+(defun formatted-rename-target (path title keywords &optional taken)
   "The formatted name the file at PATH gets with TITLE and KEYWORDS, as two
 values: the new name, and its identifier. Its identifier and signature are
 kept; a file with none gets the identifier of when it was last changed, the
-next second's when another file in its directory has that one."
+next second's when another file in its directory has that one. TAKEN, a
+table of directories, holds for each the identifiers taken there
+\(IDENTIFIERS-TAKEN), its directory read only when it has none yet."
   (let ((name (tuatara.io:native-file-name path)))
     (multiple-value-bind (identifier signature) (name-parts name)
-      (let* ((identifier (or identifier
-                             (unique-identifier (tuatara.io:parent-path path) (file-identifier-time path))))
+      (let* ((directory (tuatara.io:parent-path path))
+             (identifier (or identifier
+                             (unique-identifier directory (file-identifier-time path)
+                                                (if taken
+                                                    (or (gethash directory taken)
+                                                        (setf (gethash directory taken) (identifiers-taken directory)))
+                                                    (identifiers-taken directory)))))
              (plain (formatted-file-name identifier title keywords (name-extension name))))
         (values (if (and signature (plusp (length signature)))
                     (concatenate 'string identifier "==" signature (subseq plain (length identifier)))
@@ -158,6 +165,8 @@ Returns a sentence when it was not written, else NIL."
     (cond ((null type) nil)
           ((and buffer (tuatara.buffer:buffer-modified-p buffer))
            (format nil "~a has changes not saved: its header was not written" name))
+          ((and buffer (buffer-read-only-p buffer))
+           (format nil "~a is read-only in its buffer: its header was not written" name))
           ((> (if buffer (tuatara.buffer:buffer-size buffer) (tuatara.io:path-size path)) *formatted-header-limit*)
            (format nil "~a is larger than ~a (*formatted-header-limit*): its header was not written"
                    name (octets-words *formatted-header-limit*)))
@@ -191,11 +200,17 @@ its lines end two ways."
 that is not text, so that writing TEXT back changes nothing else."
   (equalp (tuatara.text:string-octets text) octets))
 
-(defun rename-file-formatted (path title keywords)
+(defun rename-file-formatted (path title keywords &optional taken)
   "Give the file at PATH the formatted name TITLE and KEYWORDS make, its header
 written and saved when its kind has one; the buffers visiting it follow.
-Returns the new path, and as a second value a sentence of what was not done."
-  (multiple-value-bind (name identifier) (formatted-rename-target path title keywords)
+Returns the new path, and as a second value a sentence of what was not done.
+TAKEN is as FORMATTED-RENAME-TARGET takes it. A file a buffer visits safely
+is refused, left as it is."
+  (let ((safe (buffer-visiting path)))
+    (when (and safe (tuatara.io:safe-visit-p safe))
+      (refuse "~a is visited safely in ~a: not renamed"
+              (tuatara.io:native-file-name path) (tuatara.buffer:buffer-name safe))))
+  (multiple-value-bind (name identifier) (formatted-rename-target path title keywords taken)
     ;; renamed first: a header that cannot be written then leaves the name given and says so
     (let ((to (tuatara.io:path-join (tuatara.io:parent-path path) name)))
       (unless (string= (tuatara.io:native path) to)
@@ -235,17 +250,19 @@ extension."
   "Give each of PATHS a formatted name (RENAME-FILE-FORMATTED), its title and
 keywords the two values TITLE-AND-KEYWORDS, a function of the path, gives;
 say how many were renamed and what was not done, and have the lists showing
-them read again."
-  (let ((done 0) (notes '()) (last nil))
-    (dolist (path paths)
-      (multiple-value-bind (title keywords) (funcall title-and-keywords path)
-        (handling-errors-reported ("renaming ~a" path)
-            (multiple-value-bind (to note) (rename-file-formatted path title keywords)
-              (incf done) (setf last (tuatara.io:native-file-name to)) (push note notes))
-          (error (e) (push (format nil "~a: ~a" (tuatara.io:native-file-name path) e) notes)))))
-    (message "~:[~d files renamed~*~;Renamed to ~*~a~]~@[; ~{~a~^; ~}~]"
-             (= done 1) done last (reverse (remove nil notes)))
-    (paths-changed (mapcar #'tuatara.io:native paths))))
+them read again, those renamed before it was given up too (\\[keyboard-quit]
+at a question). Each directory is read once for the identifiers taken there."
+  (let ((done 0) (notes '()) (last nil) (taken (make-hash-table :test 'equal)))
+    (unwind-protect
+         (dolist (path paths)
+           (multiple-value-bind (title keywords) (funcall title-and-keywords path)
+             (handling-errors-reported ("renaming ~a" path)
+                 (multiple-value-bind (to note) (rename-file-formatted path title keywords taken)
+                   (incf done) (setf last (tuatara.io:native-file-name to)) (push note notes))
+               (error (e) (push (format nil "~a: ~a" (tuatara.io:native-file-name path) e) notes)))))
+      (message "~:[~d file~:p renamed~*~;Renamed to ~*~a~]~@[; ~{~a~^; ~}~]"
+               (= done 1) done last (reverse (remove nil notes)))
+      (paths-changed (mapcar #'tuatara.io:native paths)))))
 
 (define-command rename-formatted ()
   "Give a file a formatted name: its identifier kept, or made from when it was

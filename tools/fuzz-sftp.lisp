@@ -25,11 +25,11 @@ SFTP-PUT writes fields."
   (let ((box (tuatara.frontend:make-outbox)))
     (dolist (packet packets)
       (let ((at (tuatara.frontend:outbox-fill box)))
-        (tuatara.defaults::sftp-put-integer box 0 4)
-        (tuatara.defaults::sftp-put-integer box (second (assoc (first packet) tuatara.defaults::*sftp-types*)) 1)
+        (tuatara.frontend:put-number box 0 4 :big-endian t)
+        (tuatara.frontend:put-number box (second (assoc (first packet) tuatara.defaults::*sftp-types*)) 1)
         (dolist (field (rest packet)) (tuatara.defaults::sftp-put box field))
-        (tuatara.text:octets-put-integer (tuatara.frontend:outbox-octets box) (- (tuatara.frontend:outbox-fill box) at 4)
-                                       4 :at at :big-endian t)))
+        (tuatara.text:octets-put-integer (tuatara.frontend:outbox-octets box)
+                                         (- (tuatara.frontend:outbox-fill box) at 4) 4 :at at :big-endian t)))
     (subseq (tuatara.frontend:outbox-octets box) 0 (tuatara.frontend:outbox-fill box))))
 
 (defun attributes-fields (size)
@@ -52,32 +52,10 @@ SFTP-PUT writes fields."
          (list :status 9 0 "" "")))
   "What a server answers over a short session, the version first.")
 
-(defun spoilt (octets)
-  "A copy of OCTETS spoilt in one to four ways."
-  (let ((out (copy-seq octets)))
-    (dotimes (k (1+ (random 4 *random*)) out)
-      (let ((n (length out)))
-        (when (plusp n)
-          (setf out
-                (ecase (random 6 *random*)
-                  (0 (let ((at (random n *random*))) (setf (aref out at) (random 256 *random*)) out))
-                  (1 (subseq out 0 (random n *random*)))
-                  (2 (let ((at (random n *random*)))
-                       (concatenate 'tuatara.text:octets (subseq out 0 at)
-                                    (coerce (loop repeat (1+ (random 8 *random*)) collect (random 256 *random*))
-                                            'tuatara.text:octets)
-                                    (subseq out at))))
-                  ;; a length or count made huge or zero
-                  (3 (let ((at (random (max 1 (- n 4)) *random*)))
-                       (tuatara.text:octets-put-integer out (if (zerop (random 2 *random*)) #xFFFFFFFF 0) (min 4 (- n at))
-                                                      :at at :big-endian t)
-                       out))
-                  ;; a piece repeated
-                  (4 (let* ((at (random n *random*)) (end (min n (+ at 1 (random 64 *random*)))))
-                       (concatenate 'tuatara.text:octets (subseq out 0 end) (subseq out at))))
-                  ;; two halves swapped
-                  (5 (let ((at (random n *random*)))
-                       (concatenate 'tuatara.text:octets (subseq out at) (subseq out 0 at)))))))))))
+(defun swapped (octets)
+  "OCTETS with their two halves, cut at a place chosen at random, swapped."
+  (let ((at (pick (length octets))))
+    (concatenate 'tuatara.text:octets (subseq octets at) (subseq octets 0 at))))
 
 (defun read-stream (octets)
   "Read OCTETS as the client reads what a server says, packet by packet, each
@@ -89,25 +67,13 @@ malformed packet."
               while kind
               do (if (eq kind :version)
                      (tuatara.defaults::sftp-take-version inbox)
-                     (progn (tuatara.defaults::sftp-take-integer inbox 4)
+                     (progn (tuatara.frontend:take-number inbox 4 :big-endian t)
                             (tuatara.defaults::sftp-take-answer inbox kind))))
       (tuatara.frontend:malformed-message () nil))))
 
 (handler-case (read-stream *session*)
   (error (e) (failed 0 *session* "the session itself does not read: ~a" e)))
 
-(dotimes (round *rounds*)
-  (let ((octets (spoilt *session*)) (began (get-internal-real-time)))
-    (handler-case (sb-ext:with-timeout *deadline* (read-stream octets))
-      (sb-ext:timeout () (failed round octets "read for more than ~d seconds" *deadline*))
-      (error (e) (failed round octets "~a" e)))
-    (when (> (- (get-internal-real-time) began) (* *deadline* internal-time-units-per-second))
-      (failed round octets "read for more than ~d seconds" *deadline*))
-    (when (zerop (mod (1+ round) 10000))
-      (sb-ext:gc :full t)
-      (when (> (sb-kernel:dynamic-usage) *heap-cap*)
-        (failed round octets "~:d octets of heap in use" (sb-kernel:dynamic-usage))))))
-
-(format t "~&~:d spoilt streams read, seed ~d~%" *rounds* *seed*)
-(finish-output)
-(sb-ext:exit :code 0)
+(run-rounds (lambda (round) (declare (ignore round)) (spoil-octets *session* :own (list #'swapped)))
+            (lambda (octets how round) (declare (ignore how round)) (read-stream octets))
+            :what "streams")

@@ -13,14 +13,31 @@
 (defconstant +lock-no-wait+ 4 "flock's LOCK_NB: fail at once rather than wait for another holder.")
 (defconstant +lock-let-go+ 8 "flock's LOCK_UN: let go of the lock.")
 
+(defvar *no-locks-said* nil
+  "True once the debug log has been told that a file system keeps no locks.")
+
 (defun lock-fd (fd &key shared (wait 0))
   "Take a lock on the file open as file descriptor (FD), shared with others
 that take it SHARED, else held alone: true when it was had, waiting at most
 WAIT seconds for another holder to let it go. The lock goes when FD is
-closed or the process ends."
+closed or the process ends. On a file system that keeps no locks (flock
+fails with ENOLCK, EINVAL or EOPNOTSUPP) the lock is taken as had, the debug
+log told once, and :UNLOCKED returned; any other failure is an error."
   (wait-until (lambda ()
                 ;; with LOCK_NB: never blocked in the call itself
-                (zerop (%flock fd (logior (if shared +lock-shared+ +lock-alone+) +lock-no-wait+))))
+                (loop
+                  (when (zerop (%flock fd (logior (if shared +lock-shared+ +lock-alone+) +lock-no-wait+)))
+                    (return t))
+                  (let ((errno (sb-alien:get-errno)))
+                    (cond ((= errno sb-posix:ewouldblock) (return nil))
+                          ((= errno sb-posix:eintr))
+                          ((member errno (list sb-posix:enolck sb-posix:einval sb-posix:eopnotsupp))
+                           (unless *no-locks-said*
+                             (setf *no-locks-said* t)
+                             (debug-report :file "A file system keeps no locks (~a): files are used unlocked"
+                                           (sb-int:strerror errno)))
+                           (return :unlocked))
+                          (t (error "Cannot lock file descriptor ~d: ~a" fd (sb-int:strerror errno)))))))
               wait :interval 1/200))
 
 (defun unlock-fd (fd)
@@ -45,6 +62,21 @@ tells whether one does."
                               (not (lock-fd fd :shared (not shared))))
            (sb-posix:close fd)))))
 
+(defun call-with-directory-held (native function)
+  "Call FUNCTION with the directory holding the file NATIVE, a path as the
+system spells it, locked alone, so that what other sessions do to the files
+in it under the same lock waits for FUNCTION; waited for at most two seconds,
+then called anyway. Returns what FUNCTION returns."
+  (let* ((slash (position #\/ native :from-end t))
+         (directory (if slash (subseq native 0 (1+ slash)) "./"))
+         (fd (handler-case (sb-posix:open directory (logior sb-posix:o-rdonly sb-posix:o-directory +o-cloexec+))
+               (sb-posix:syscall-error () nil))))
+    (unwind-protect
+         (progn (unless (and fd (lock-fd fd :wait 2))
+                  (debug-report :file "Using the files in ~a without holding it" directory))
+                (funcall function))
+      (when fd (sb-posix:close fd)))))
+
 (defun open-rotated-log (native &key rotate (keep 3))
   "A descriptor open for writing at the end of the log at NATIVE, made
 readable and writable by you alone from the start, holding a shared lock on
@@ -55,21 +87,30 @@ log no other puts it aside: one beginning meanwhile writes after its lines.
 The debug log and the log of standard error are kept so. A symbolic link at
 NATIVE is not followed, nor anything but a plain file written to (a named pipe
 there is put aside when rotating, else refused), and programs started are not
-given the descriptor. An error when it cannot be opened."
-  (when (and rotate (not (lock-held-p native :shared t)))
-    (flet ((name (n) (if (zerop n) native (format nil "~a.~d" native n))))
-      (loop for n from (1- keep) downto 0
-            do (handler-case (sb-posix:rename (name n) (name (1+ n)))
-                 (sb-posix:syscall-error () nil)))))
-  (let ((fd (sb-posix:open native (logior sb-posix:o-wronly sb-posix:o-creat sb-posix:o-append sb-posix:o-nofollow
-                                         sb-posix:o-nonblock +o-cloexec+)
-                           #o600)))
-    (with-fd-closed-on-error (fd)
-      (unless (sb-posix:s-isreg (sb-posix:stat-mode (sb-posix:fstat fd)))
-        (error "~a is not a plain file" native))
-      (handler-case (sb-posix:fchmod fd #o600)
-        (sb-posix:syscall-error () nil))
-      ;; the shared lock is kept from it only for the moment another session looks whether it is in use
-      (unless (lock-fd fd :shared t :wait 1/10)
-        (debug-report :file "Writing to ~a without its lock: another session may put it aside" native))
-      fd)))
+given the descriptor. Two sessions beginning at once rotate one after the
+other, the directory held alone from the look to the lock taken
+\(CALL-WITH-DIRECTORY-HELD). An error when it cannot be opened."
+  (flet ((open-log ()
+           (let ((fd (sb-posix:open native (logior sb-posix:o-wronly sb-posix:o-creat sb-posix:o-append
+                                                   sb-posix:o-nofollow sb-posix:o-nonblock +o-cloexec+)
+                                    #o600)))
+             (with-fd-closed-on-error (fd)
+               (unless (sb-posix:s-isreg (sb-posix:stat-mode (sb-posix:fstat fd)))
+                 (error "~a is not a plain file" native))
+               (handler-case (sb-posix:fchmod fd #o600)
+                 (sb-posix:syscall-error () nil))
+               ;; the shared lock is kept from it only for the moment another session looks whether it is in use
+               (unless (lock-fd fd :shared t :wait 1/10)
+                 (debug-report :file "Writing to ~a without its lock: another session may put it aside" native))
+               fd))))
+    (if rotate
+        (call-with-directory-held
+         native
+         (lambda ()
+           (unless (lock-held-p native :shared t)
+             (flet ((name (n) (if (zerop n) native (format nil "~a.~d" native n))))
+               (loop for n from (1- keep) downto 0
+                     do (handler-case (sb-posix:rename (name n) (name (1+ n)))
+                          (sb-posix:syscall-error () nil)))))
+           (open-log)))
+        (open-log))))

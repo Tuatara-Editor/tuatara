@@ -113,20 +113,23 @@ result is NIL when there is none."
 to COMMAND (a command symbol, a keymap, NIL to unbind, or :UNDEFINED to take
 the key away from the keymaps consulted after KEYMAP too, as a major mode takes
 the modal keys away in its buffers) in KEYMAP. Prefix keymaps are created as
-needed."
+needed to bind; unbinding makes none, and changes nothing where KEYMAP has no
+prefix keymap of its own on the way to the last key."
   (let ((specs (if (stringp keys) (tuatara.frontend:parse-key-sequence keys) keys)))
     (when (null specs) (refuse "Empty key sequence."))
     (with-keymaps-held
       (incf *keymaps-generation*)
       (loop for (spec . rest) on specs
-            do (if (null rest)
-                   (if command
-                       (setf (gethash spec (keymap-table keymap)) command)
-                       (progn (remhash spec (keymap-table keymap))
-                              ;; an unbound key keeps no label
-                              (let ((labels (gethash keymap *key-labels*)))
-                                (when labels (remhash spec labels)))))
-                   (setf keymap (prefix-keymap keymap spec :replace t)))))
+            do (cond ((and (null rest) command)
+                      (setf (gethash spec (keymap-table keymap)) command))
+                     ((null rest)
+                      (remhash spec (keymap-table keymap))
+                      ;; an unbound key keeps no label
+                      (let ((labels (gethash keymap *key-labels*)))
+                        (when labels (remhash spec labels))))
+                     (command (setf keymap (prefix-keymap keymap spec :replace t)))
+                     (t (let ((prefix (gethash spec (keymap-table keymap))))
+                          (if (keymap-p prefix) (setf keymap prefix) (return)))))))
     command))
 
 (defun define-keys (keymap bindings)

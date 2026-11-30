@@ -490,7 +490,11 @@ bound to the fake frontend and the editor; the file and its buffer go afterwards
     ;; a buffer with no comments says so and changes nothing
     (with-file-session ((f editor) "C" "plain" "txt")
       (is string= "plain" (session-text editor))
-      (true (tuatara.frontend.fake:fake-frame-showing f "No comment syntax is defined")))))
+      (true (tuatara.frontend.fake:fake-frame-showing f "No comment syntax is defined")))
+    ;; lines without text are said to be so, not to have no comment syntax
+    (with-file-session ((f editor) "C" (format nil "~%") "lisp")
+      (is string= (format nil "~%") (session-text editor))
+      (true (tuatara.frontend.fake:fake-frame-showing f "No line with text to comment")))))
 
 (define-modal-test (syntax indenting-leaves-text-alone)
   ;; indenting lines leaves the blanks of lines inside a comment or a string

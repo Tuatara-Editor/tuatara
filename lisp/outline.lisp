@@ -18,10 +18,13 @@
 
 (defgeneric mode-outline (mode buffer)
   (:documentation "How the headings of BUFFER are found in MODE: a function of
-the text (a rope), its syntax tree (NIL when it has none) and HALT, a function
-answering true when the search should stop, returning the headings in the
-order of the text, each (START LEVEL): the octet it begins at and its depth,
-1 for the outermost. That function runs in a thread of its own."))
+the text (a rope), its syntax tree (NIL when it has none), HALT, a function
+answering true when the search should stop, and LOW, HIGH and MOST, the part
+of the text whose headings are wanted and how many of them are listed at most,
+returning the headings in the order of the text, each (START LEVEL): the octet
+it begins at and its depth, 1 for the outermost. It may give headings outside
+the part, and need give no more than one past MOST of those inside it. That
+function runs in a thread of its own."))
 
 (defparameter *outline-regex* "^[*\\f]+"
   "Where a heading begins in a mode with no headings of its own: a line
@@ -36,19 +39,34 @@ an opening bracket at the start of a line, deeper than any comment.")
   "The depth of a Lisp top-level form among the headings of its file: under
 every comment heading.")
 
+(defparameter *outline-most-headings* 100000
+  "The most headings \\[buffer-outline] lists, the first so many of the text:
+more than a person chooses from, and each takes memory as it is listed.")
+
+(defparameter *outline-heading-octets* 1024
+  "About the octets of memory one heading takes as \\[buffer-outline] lists it,
+its line and colours with it.")
+
+(defun outline-most-headings ()
+  "How many headings \\[buffer-outline] lists at most now: *OUTLINE-MOST-HEADINGS*,
+fewer when the memory free would not hold them (HEAP-BUDGET)."
+  (max 1 (min *outline-most-headings* (floor (heap-budget) *outline-heading-octets*))))
+
 (defun regex-outline (regex level-of)
   "A finder of headings (see MODE-OUTLINE) where REGEX matches at the start of
-a line, each as deep as LEVEL-OF, a function of the text matched, says."
+a line, each as deep as LEVEL-OF, a function of the text matched, says. It
+reads the part asked for alone and stops one past as many as are listed."
   (let ((scanner (tuatara.syntax:compile-regex regex :case-fold nil)))
-    (lambda (rope tree halt)
+    (lambda (rope tree halt low high most)
       (declare (ignore tree))
-      (let ((headings '()))
+      (let ((headings '()) (left (1+ most)))
         (tuatara.syntax:map-regex-matches
          (lambda (start end text groups)
            (declare (ignore end groups))
-           (push (list start (funcall level-of text)) headings)
-           nil)
-         rope scanner 0 (tuatara.text:rope-octet-length rope) :halt halt)
+           (when (>= start low)
+             (push (list start (funcall level-of text)) headings)
+             (zerop (decf left))))
+         rope scanner (tuatara.text:rope-line-start rope low) high :halt halt)
         (nreverse headings)))))
 
 (defun definition-captures (query)
@@ -102,17 +120,17 @@ from its syntax tree, else its lines that look like headings (*OUTLINE-REGEX*)."
          (lines (regex-outline *outline-regex* #'length)))
     (if query
         (let ((wanted (definition-captures query)))
-          (lambda (rope tree halt)
+          (lambda (rope tree halt low high most)
             (if tree
                 (tree-headings query tree rope halt wanted)
-                (funcall lines rope tree halt))))
+                (funcall lines rope tree halt low high most))))
         lines)))
 
 (defmethod mode-outline ((mode csv-mode) buffer)
   "No headings in a table of fields and records: a file of gigabytes is not read for them."
   (declare (ignore buffer))
-  (lambda (rope tree halt)
-    (declare (ignore rope tree halt))
+  (lambda (rope tree halt low high most)
+    (declare (ignore rope tree halt low high most))
     '()))
 
 (defmethod mode-outline ((mode org-mode) buffer)
@@ -130,11 +148,11 @@ semicolons or more, and its top-level forms."
                        +form-level+
                        (- (or (position #\; text :test-not #'char=) (length text)) 2)))))
 
-(defmethod mode-outline ((mode prog-mode) buffer)
-  "The headings of Lisp and its kin (LISP-FAMILY-MODE-P): comments of three
-semicolons or more, and top-level forms (LISP-OUTLINE); of other code, as of
-any text."
-  (if (lisp-family-mode-p mode) (lisp-outline) (call-next-method)))
+(defmethod mode-outline ((mode lisp-family-mode) buffer)
+  "The headings of Lisp and its kin: comments of three semicolons or more, and
+top-level forms (LISP-OUTLINE)."
+  (declare (ignore buffer))
+  (lisp-outline))
 
 ;;; The lines of the headings
 
@@ -154,9 +172,9 @@ short, *OUTLINE-LINE-LIMIT* octets on, at the start of a character."
 (defun outline-line-text (rope start end tab-width ranges)
   "The text of ROPE from octet START below END as \\[buffer-outline] shows it:
 each character as the buffer shows it (TUATARA.DISPLAY:CHAR-DISPLAY), a tab
-up to the next of every TAB-WIDTH columns, no blanks at the end; and RANGES,
-\(START END FACE) ranges of octets painted in order, as (START END FACE) spans
-over that text, as two values."
+up to the next of every TAB-WIDTH columns, no blanks at the end. The second
+value is RANGES, (START END FACE) ranges of octets painted in order, as spans
+of characters over that text."
   (let* ((string (let ((s (tuatara.text:rope-string rope :start start :end end)))
                    (if (and (plusp (length s)) (char= (char s (1- (length s))) #\Return))
                        (subseq s 0 (1- (length s)))
@@ -191,28 +209,32 @@ over that text, as two values."
                          (when face (push (list from i face) spans))))
               (nreverse spans)))))
 
-(defun outline-entries (headings rope tab-width colour halt)
-  "HEADINGS, as MODE-OUTLINE gives them, each with its line: as (START LEVEL
-NUMBER TEXT SPANS), NUMBER the line's, counted from 1, TEXT the line as
-OUTLINE-LINE-TEXT shows it and SPANS its colours, from COLOUR, a function of
-the octets a line begins and ends at returning (START END FACE) ranges of
-octets to paint in order, or NIL for none. Gives what it has so far when HALT
-answers true."
-  (let ((indexed (tuatara.text:rope-indexed-p rope)) (number 1) (counted 0) (entries '()))
+(defun outline-entries (headings rope tab-width colour halt low high most)
+  "HEADINGS, as MODE-OUTLINE gives them, those from LOW below HIGH each with
+its line: as (START LEVEL NUMBER TEXT SPANS), NUMBER the line's, counted from
+1, TEXT the line as OUTLINE-LINE-TEXT shows it and SPANS its colours, from
+COLOUR, a function of the octets a line begins and ends at returning (START
+END FACE) ranges of octets to paint in order, or NIL for none. Gives what it
+has so far when HALT answers true. No more than MOST are given, the first;
+true as a second value when there were more."
+  (let ((indexed (tuatara.text:rope-indexed-p rope)) (number 1) (counted 0) (entries '()) (given 0) (more nil))
     (loop for (start level) in headings
           for i from 0
           until (and (zerop (logand i 255)) (funcall halt))
-          do (let* ((line-start (tuatara.text:rope-line-start rope start))
-                    (line-end (outline-line-end rope line-start)))
-               (if indexed
-                   (setf number (1+ (tuatara.text:byte->line rope line-start)))
-                   (progn (incf number (tuatara.text:rope-count-newlines rope counted line-start))
-                          (setf counted line-start)))
-               (multiple-value-bind (text spans)
-                   (outline-line-text rope line-start line-end tab-width
-                                      (and colour (funcall colour line-start line-end)))
-                 (push (list start level number text spans) entries))))
-    (nreverse entries)))
+          when (and (<= low start) (< start high))
+            do (when (= given most) (setf more t) (loop-finish))
+               (incf given)
+               (let* ((line-start (tuatara.text:rope-line-start rope start))
+                      (line-end (outline-line-end rope line-start)))
+                 (if indexed
+                     (setf number (1+ (tuatara.text:byte->line rope line-start)))
+                     (progn (incf number (tuatara.text:rope-count-newlines rope counted line-start))
+                            (setf counted line-start)))
+                 (multiple-value-bind (text spans)
+                     (outline-line-text rope line-start line-end tab-width
+                                        (and colour (funcall colour line-start line-end)))
+                   (push (list start level number text spans) entries))))
+    (values (nreverse entries) more)))
 
 (defun outline-tree (syntax)
   "The syntax tree of SYNTAX's text, after waiting for the parse under way when
@@ -226,14 +248,16 @@ not parsed."
           (keyboard-quit-signal))
         (tuatara.syntax:syntax-ready-tree syntax))))
 
-(defun outline-collect (finder rope tree colours faces tab-width &optional buffer)
-  "The entries of the headings FINDER, from MODE-OUTLINE, finds in ROPE, whose
-syntax tree is TREE or NIL, as OUTLINE-ENTRIES gives them, their lines coloured
+(defun outline-collect (finder rope tree colours faces tab-width low high &optional buffer)
+  "The entries of the headings FINDER, from MODE-OUTLINE, finds in ROPE from
+LOW below HIGH, whose syntax tree is TREE or NIL, as OUTLINE-ENTRIES gives
+them, no more than OUTLINE-MOST-HEADINGS (true as a second value when only the
+first were listed), their lines coloured
 by the query COLOURS with FACES when it is given. They are found in a thread of
 the background while the editor waits, \\`C-g' giving up the command. When the
 search does not end at once then, BUFFER's file stays mapped for it
 \(BUFFER-LENT-P) while it ends on its own."
-  (let* ((halted nil) (result nil) (failure nil)
+  (let* ((halted nil) (result nil) (cut nil) (failure nil) (most (outline-most-headings))
          (copy (and tree (tuatara.syntax:copy-tree-pointer tree)))
          (thread (ignoring-errors-reported ("starting the search for headings")
                    (tuatara.runtime:make-guarded-thread
@@ -241,13 +265,13 @@ search does not end at once then, BUFFER's file stays mapped for it
                       (let ((halt (lambda () halted)))
                         (unwind-protect
                              (tuatara.runtime:handling-errors-reported ("finding the headings")
-                                 (setf result
+                                 (setf (values result cut)
                                        (outline-entries
-                                        (funcall finder rope copy halt) rope tab-width
+                                        (funcall finder rope copy halt low high most) rope tab-width
                                         (and colours copy
                                              (lambda (start end)
                                                (tuatara.syntax:rich-highlights colours copy rope start end faces)))
-                                        halt))
+                                        halt low high most))
                                (error (e) (setf failure e)))
                           (when copy (tuatara.syntax:free-tree copy)))))
                     :name "tuatara outline"))))
@@ -262,7 +286,7 @@ search does not end at once then, BUFFER's file stays mapped for it
              (not done))
            (keyboard-quit-signal))
           (failure (refuse "The headings could not be found: ~a" (tuatara.runtime:failure-words failure :said t)))
-          (t result))))
+          (t (values result cut)))))
 
 ;;; Choosing one
 
@@ -332,10 +356,11 @@ first."
           do (setf index i))
     index))
 
-(defun outline-choose (buffer window entries)
+(defun outline-choose (buffer window entries &optional cut)
   "Have a heading of BUFFER chosen from ENTRIES, from OUTLINE-ENTRIES, each
 shown in WINDOW as it is selected, and go there, the mark left where point
-was; or, when the choosing is given up, go back as things were."
+was; or, when the choosing is given up, go back as things were. CUT true says
+in the question that only the first headings are listed."
   (let* ((origin (tuatara.buffer:buffer-point buffer))
          (start (tuatara.display:window-start window))
          (mark (tuatara.buffer:buffer-mark buffer))
@@ -353,7 +378,10 @@ was; or, when the choosing is given up, go back as things were."
     (unwind-protect
          (let ((*outline-shown* nil))
            (setf chosen
-                 (completing-read "Go to heading: " (outline-table candidates lowest)
+                 (completing-read (if cut
+                                      (format nil "Go to heading (the first ~:d): " (length entries))
+                                      "Go to heading: ")
+                                  (outline-table candidates lowest)
                                   :require-match t :filter nil :separator (code-char 0)
                                   :initial (if (and (integerp depth) (<= 1 depth 9)) (format nil "~d " depth) "")
                                   :select (lambda (shown input)
@@ -395,13 +423,16 @@ In a narrowed buffer, the headings of the part shown."
          (colours (and tree language (not (eq (language-colouring language mode) :none))
                        (rules-at-hand language) (language-compiled-query language :colouring)))
          (faces (and colours (multiple-value-call #'query-faces colours (language-colouring language mode))))
+         (cut nil)
          (entries (multiple-value-bind (low high) (tuatara.buffer:buffer-bounds buffer)
                     ;; of a narrowed buffer, the headings of the part shown
-                    (remove-if-not (lambda (entry) (and (<= low (first entry)) (< (first entry) high)))
-                                   (outline-collect finder rope tree colours faces
-                                                    (tuatara.display:tab-width-of buffer) buffer)))))
+                    (multiple-value-bind (entries more)
+                        (outline-collect finder rope tree colours faces (tuatara.display:tab-width-of buffer) low high
+                                         buffer)
+                      (setf cut more)
+                      entries))))
     (if entries
-        (outline-choose buffer (current-window) entries)
+        (outline-choose buffer (current-window) entries cut)
         (message "No headings~:[~; in the part shown~]" (tuatara.buffer:buffer-narrowed-p buffer)))))
 
 (defun install-outline ()

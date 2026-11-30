@@ -303,6 +303,26 @@ the entry's last use 1000 seconds before now. Its copy on disk gone after."
         (is = (length (tuatara.defaults::directory-index-pieces index))
             (length (tuatara.defaults::directory-index-pieces next)))))))
 
+(define-test (cache evidence-index-kept-in-memory)
+  ;; a directory kept read that is evidence is never copied into the cache, whatever the setting says
+  (with-test-directory (dir)
+    (let* ((root (tuatara.defaults::directory-name dir))
+           (index (tuatara.defaults::make-directory-index root))
+           (old tuatara-user:*evidence-directories*)
+           (given :unread))
+      (sb-int:encapsulate 'tuatara.defaults::read-directory-index 'seen
+                          (lambda (function index changed limit piece &optional kept-on-disk most)
+                            (setf given kept-on-disk)
+                            (funcall function index changed limit piece kept-on-disk most)))
+      (unwind-protect
+           (let ((tuatara-user:*indexes-kept-on-disk* t))
+             (setf tuatara-user:*evidence-directories* (list root))
+             (tuatara.defaults::start-reading-index index)
+             (true (wait-until (lambda () (tuatara.defaults::directory-index-result index)) 10))
+             (false given "kept in memory only"))
+        (setf tuatara-user:*evidence-directories* old)
+        (sb-int:unencapsulate 'tuatara.defaults::read-directory-index 'seen)))))
+
 (define-test (cache index-held-at-little-cost)
   ;; holding an index for a search looks nothing up again that only changes with the settings: the cache
   ;; directory is not worked out anew, nor the list of the cache written, at each search
@@ -333,6 +353,24 @@ the entry's last use 1000 seconds before now. Its copy on disk gone after."
       (unwind-protect (with-fresh-state (tuatara.defaults::clear-old-cache))
         (sb-int:unencapsulate 'tuatara.io:cache-directory 'counted))
       (true (plusp looked) "looked for as the cache is looked through"))))
+
+(define-test (cache entries-kept-while-the-drive-is-away)
+  ;; the cache directory's drive away for one look of the cache: the entries kept between sessions are left as
+  ;; they are, found again by their keys and still pinned once it is back
+  (with-test-directory (dir)
+    (let* ((drive (namestring (merge-pathnames "drive" dir)))
+           (away (namestring (merge-pathnames "drive-away" dir)))
+           (tuatara-user:*cache-directory* (concatenate 'string drive "/cache/")))
+      (ensure-directories-exist (concatenate 'string drive "/cache/"))
+      (with-cache-kind ("test" "cache-test/")
+        (let ((directory (tuatara.defaults::make-cache-entry "test" "away" "Made on the drive")))
+          (tuatara.defaults::pin-cache-directory directory t)
+          (sb-posix:rename drive away)
+          (unwind-protect (tuatara.defaults::clear-old-cache)
+            (sb-posix:rename away drive))
+          (ignore-errors (tuatara.io:cache-directory))
+          (is equal directory (tuatara.defaults::find-cache-entry "test" "away"))
+          (true (tuatara.defaults::cache-entry-pinned (tuatara.defaults::cache-entry-at directory))))))))
 
 (define-test (cache use-read-with-table-free)
   ;; taking up an entry reads the disk and the list of the cache with the table of uses free: another thread,

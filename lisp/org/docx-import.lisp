@@ -228,26 +228,29 @@ made the same label with {{{label}}} for its value."
         (let* ((text (format nil "~{~a~}" (mapcar #'third items)))
                (style (xml-value head "w:pStyle"))
                (first-props (fourth (find :text items :key #'first))))
-          (flet ((whole (key label kind)
-                   ;; the paragraph's words all the place, in its first run's look
-                   (template-field key kind :example (string-trim " " text) :label label)
-                   (with-output-to-string (out)
-                     (write-string head out)
-                     (let ((written nil))
-                       (dolist (item items)
-                         (cond ((eq (first item) :other) (write-string (second item) out))
-                               ((not written)
-                                (write-string (docx-import-place-run key first-props) out)
-                                (setf written t)))))
-                     (write-string tail out))))
+          (labels ((rebuilt (run)
+                     ;; the paragraph with RUN in place of its text, what is not text kept
+                     (with-output-to-string (out)
+                       (write-string head out)
+                       (let ((written nil))
+                         (dolist (item items)
+                           (cond ((eq (first item) :other) (write-string (second item) out))
+                                 ((not written)
+                                  (write-string run out)
+                                  (setf written t)))))
+                       (write-string tail out)))
+                   (whole (key label kind)
+                     ;; the paragraph's words all the place, in its first run's look
+                     (template-field key kind :example (string-trim " " text) :label label)
+                     (rebuilt (docx-import-place-run key first-props))))
             (cond
               ((zerop (length (string-trim " " text))) paragraph)
               ;; places made already, in its text or its content controls
               ((or (search "{{{" text) (some (lambda (item) (search "{{{" (second item))) items))
                (template-places-in text)
                paragraph)
-              ((and front (member style '("Title") :test #'equal)) (whole "title" "Title" :text))
-              ((and front (member style '("Subtitle") :test #'equal)) (whole "subtitle" "Subtitle" :text))
+              ((and front (equal style "Title")) (whole "title" "Title" :text))
+              ((and front (equal style "Subtitle")) (whole "subtitle" "Subtitle" :text))
               ((cl-ppcre:scan *template-placeholder* text)
                (let ((replaced (cl-ppcre:regex-replace-all
                                 *template-placeholder* text
@@ -257,15 +260,7 @@ made the same label with {{{label}}} for its value."
                                     (format nil "{{{~a}}}" key)))
                                 :simple-calls t)))
                  ;; the paragraph's text in its first run's look, the places in it
-                 (with-output-to-string (out)
-                   (write-string head out)
-                   (let ((written nil))
-                     (dolist (item items)
-                       (cond ((eq (first item) :other) (write-string (second item) out))
-                             ((not written)
-                              (write-string (docx-with-properties (docx-run replaced) first-props) out)
-                              (setf written t)))))
-                   (write-string tail out))))
+                 (rebuilt (docx-with-properties (docx-run replaced) first-props))))
               ((and front (cl-ppcre:scan "^\\s*[A-Za-z][A-Za-z /'-]{0,30}:\\s+\\S.{0,80}$" text))
                (let* ((colon (position #\: text))
                       (label (string-trim " " (subseq text 0 colon)))
@@ -804,9 +799,13 @@ and endnotes, whose notes are not kept, so that Word finds nothing missing."
 (defun docx-import-note-fetched (entries)
   "Note, of the document being imported whose parts are ENTRIES, each picture,
 frame or document it shows from elsewhere (a web address, another computer's
-share) and each INCLUDEPICTURE or INCLUDETEXT field: Word fetches them when a
-report written from the template opens, and whoever keeps them can see it
-was. Links clicked on are not noted; at most *OFFICE-MOST-LISTED* named."
+share) and each field that fetches from elsewhere or runs something
+\(INCLUDEPICTURE, INCLUDETEXT, LINK, DDEAUTO and the others DOCX-FIELD-REACH
+names), its instruction read as the note read from a document reads it
+\(DOCX-FIELD-INSTRUCTIONS), however many runs it is written in: Word acts on
+them when a report written from the template opens, and whoever keeps what
+they reach can see it was. Links clicked on are not noted; at most
+*OFFICE-MOST-LISTED* named."
   (let ((targets (make-hash-table :test 'equal)))
     (dolist (entry entries)
       (cond ((string-equal entry "word/_rels/settings.xml.rels"))  ; its attached template, left out
@@ -818,14 +817,15 @@ was. Links clicked on are not noted; at most *OFFICE-MOST-LISTED* named."
                             (not (cl-ppcre:scan "(?i)/hyperlink$" (or (xml-attribute relation "Type") ""))))
                    (setf (gethash (or (xml-attribute relation "Target") "") targets) t)))))
             ((cl-ppcre:scan "(?i)^word/.*\\.xml$" entry)
-             (cl-ppcre:do-register-groups (field)
-               ("(?i)(INCLUDE(?:PICTURE|TEXT)\\s+(?:\\\\[a-z]\\s+)*\"?[^\"<\\s]*)" (docx-reading-text entry))
-               (setf (gethash field targets) t)))))
+             (dolist (instruction (docx-field-instructions (docx-reading-part entry)))
+               (multiple-value-bind (reach what) (docx-field-reach instruction)
+                 (when (eq reach :reaches)
+                   (setf (gethash what targets) t)))))))
     (when (plusp (hash-table-count targets))
       (template-import-note
        (format nil "it fetches from elsewhere when a report opens, which whoever keeps it can see: ~{~a~^, ~} ~
 (take them out in Word if they should not be)"
-               (mapcar #'org-safe-line (office-listed targets)))))))
+               (mapcar #'org-safe-line (office-listed (alexandria:hash-table-keys targets))))))))
 
 (defun docx-import-without-elements (xml name attribute regex)
   "XML without each element called NAME whose ATTRIBUTE's value REGEX

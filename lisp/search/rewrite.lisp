@@ -15,11 +15,11 @@
 
 (define-record (match-rewrite (:include rewrite) (:constructor %make-match-rewrite) (:copier nil))
   "A REWRITE whose MAPPER only finds matches, keeping no count of its own: a
-replacement or a count. The matches still to change are shaded rather than
-the whole stretch
-\(JOB-MATCH-SHADING). HIDDEN-LEFT, when not NIL, is a cons whose car counts the
-matches left alone because a fold hides them (HIDDEN-LEFT-WORDS). SHADED is
-what JOB-MATCH-SHADING told last, kept while the text shown stays the same."
+replacement or a count. The matches still to change are shaded rather than the
+whole stretch (JOB-MATCH-SHADING). HIDDEN-LEFT, when not NIL, is a cons whose
+car counts the matches left alone because a fold hides them
+\(HIDDEN-LEFT-WORDS). SHADED is what JOB-MATCH-SHADING told last, kept while
+the text shown stays the same."
   (hidden-left nil
                :documentation "A cons whose car counts the matches JOB left alone because a fold hides them, NIL when
 none.")
@@ -191,9 +191,11 @@ Complexity: O(log of the matches replaced) for each match."
 shown, as (START END) ranges in order. They are the matches FINDER finds, a
 function of (FUNCTION FROM TO) calling FUNCTION with each match's start, end,
 text matched and groups from FROM below TO. Without ALL, only the first on
-each line is shown, looked for from the line's start, not before LOW, where
-the replacement begins: a position, or a function of a stretch's start giving
-one. A match of no length is shown on the character after it. With KEEP, a
+each line is shown, looked for from a line start up to 4 KB above the stretch,
+so that a match of the lines above running into it hides the one it would
+hide when replacing, though not before LOW, where the replacement begins: a
+position, or a function of a stretch's start giving one. A match of no length
+is shown on the character after it. With KEEP, a
 function of a match's start, end, text and groups, what it gives for each
 match in place of its range, the match not cut at the stretch's end. As a
 second value :SLOW, the ranges NIL, when the pattern is too slow on this text
@@ -207,7 +209,8 @@ split's, runs or waits."
                 do (let* ((from (if all
                                     start
                                     (max (if (functionp low) (funcall low start) low)
-                                         (tuatara.text:rope-line-start rope start))))
+                                         (tuatara.text:rope-line-start
+                                          rope (max 0 (- start tuatara.syntax:+regex-overlap+))))))
                           (gate (first-on-line-gate rope from all)))
                      (funcall finder
                               (lambda (a z m g)
@@ -256,23 +259,23 @@ nothing for a count."
                              :low low :block block)))))))
 
 (defun start-rewrite (buffer line regex low high words flags all &key slow mapper joins report block)
-  "Start replacing, or with the n flag counting, LINE's matches between LOW and
-HIGH of BUFFER, every one with ALL and else the first on each line, in the
+  "Start replacing, or with the n flag counting, LINE's matches between LOW
+and HIGH of BUFFER, every one with ALL and else the first on each line, in the
 background (see this file's header), and say so, that the pattern is slow on
-this text first when SLOW is true; the matches a fold
-hides are replaced too, the folds kept. MAPPER, when given, a function of
-what the replacement needs of each match (REWRITE-EXPANDER), gives the job's
-mapper in place of one over all the matches (REWRITE-MAPPER-FOR): those
-replaced in sight already are left as they are (MAPPER-AFTER-SIGHT). With
-JOINS true the job's change joins the newest change of BUFFER where the job
-was given, one change for undo with it, and REPORT says how it ended (as
-REWRITE takes it). With BLOCK, a large rectangle's scope (BLOCK-SCOPE)
-whose rows are the lines from LOW below HIGH, the matches are those in its
-columns (BLOCK-MAPPER). Returns the job, or :QUEUED when another job runs or
-waits in BUFFER: it then waits its turn (QUEUE-IF-BUSY), LOW and HIGH followed
-meanwhile. A replacement in a text whose lines are still being counted, a
-large file just opened or the result of a replacement before it, waits its
-turn the same way until they are, the editor answering keys meanwhile."
+this text first when SLOW is true; the matches a fold hides are replaced too,
+the folds kept. MAPPER, when given, a function of what the replacement needs
+of each match (REWRITE-EXPANDER), gives the job's mapper in place of one over
+all the matches (REWRITE-MAPPER-FOR): those replaced in sight already are left
+as they are (MAPPER-AFTER-SIGHT). With JOINS true the job's change joins the
+newest change of BUFFER where the job was given, one change for undo with it,
+and REPORT says how it ended (as REWRITE takes it). With BLOCK, a large
+rectangle's scope (BLOCK-SCOPE) whose rows are the lines from LOW below HIGH,
+the matches are those in its columns (BLOCK-MAPPER). Returns the job, or
+:QUEUED when another job runs or waits in BUFFER: it then waits its turn
+\(QUEUE-IF-BUSY), LOW and HIGH followed meanwhile. A replacement in a text
+whose lines are still being counted, a large file just opened or the result of
+a replacement before it, waits its turn the same way until they are, the
+editor answering keys meanwhile."
   (when (queue-if-busy buffer (rewrite-description line words flags)
                        (list (cons low :before) (cons high :after))
                        (lambda (low high)

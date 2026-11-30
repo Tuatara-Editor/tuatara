@@ -381,6 +381,19 @@ D always appear. Set any of the four settings to =nil= to hide that sign, or to
 another piece of text, such as ="indexing"= or an icon from a font that has one,
 to show that instead.
 
+*** The signs L and T
+
+Two more letters may follow D. They show a state, not work, so they are not
+lit and faint as the others are: each is there only while what it stands for
+serves the buffer. When it fails, the letter stays, in the error colour, so
+that a failure never looks like nothing being there. Work a language server
+does for the buffer shows in P.
+
+| Sign | Setting                       | What it says                                                                                                                            |
+|------+-------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------|
+| L    | =*language-server-indicator*= | Language server. One is running for the buffer's language and project, and ready. In the error colour once it died.                     |
+| T    | =*syntax-tree-indicator*=     | Tree. The buffer's tree-sitter grammar parses its text, for its colours and moves by structure. In the error colour once it went wrong. |
+
 *** Saved or not
 
 Next comes the marker for the buffer's state.
@@ -484,17 +497,19 @@ Clicking a window's mode line with the mouse selects that window.
 
 *** Settings
 
-| Setting                  | Default | What it changes                                                                                   |
-|--------------------------+---------+---------------------------------------------------------------------------------------------------|
-| =*mode-line-tuatara*=    | =t=     | Writes TUATARA before the modal state.                                                            |
-| =*modal-editing*=        | =t=     | Modal editing on. With =nil= the mode line has no state and every key types.                      |
-| =*mode-line-name-limit*= | =nil=   | The most columns the buffer's name may take, or =nil= for as many as fit.                         |
-| =*processing-indicator*= | ="P"=   | The sign for jobs. =nil= hides it.                                                                |
-| =*indexing-indicator*=   | ="U"=   | The sign for directories being read.                                                              |
-| =*searching-indicator*=  | ="S"=   | The sign for searches over those directories.                                                     |
-| =*daemon-indicator*=     | ="D"=   | The sign for a daemon.                                                                            |
-| =*no-file-directory*=    | ="~/"=  | The directory of a buffer with no file. =nil= is the directory Tuatara started in.                |
-| =*terminal-title-limit*= | =40=    | The most columns of the title a program in a terminal buffer gave itself, shown in the mode line. |
+| Setting                       | Default | What it changes                                                                                   |
+|-------------------------------+---------+---------------------------------------------------------------------------------------------------|
+| =*mode-line-tuatara*=         | =t=     | Writes TUATARA before the modal state.                                                            |
+| =*modal-editing*=             | =t=     | Modal editing on. With =nil= the mode line has no state and every key types.                      |
+| =*mode-line-name-limit*=      | =nil=   | The most columns the buffer's name may take, or =nil= for as many as fit.                         |
+| =*processing-indicator*=      | ="P"=   | The sign for jobs. =nil= hides it.                                                                |
+| =*indexing-indicator*=        | ="U"=   | The sign for directories being read.                                                              |
+| =*searching-indicator*=       | ="S"=   | The sign for searches over those directories.                                                     |
+| =*daemon-indicator*=          | ="D"=   | The sign for a daemon.                                                                            |
+| =*language-server-indicator*= | ="L"=   | The sign for a language server serving the buffer.                                                |
+| =*syntax-tree-indicator*=     | ="T"=   | The sign for a syntax tree of the buffer's text.                                                  |
+| =*no-file-directory*=         | ="~/"=  | The directory of a buffer with no file. =nil= is the directory Tuatara started in.                |
+| =*terminal-title-limit*=      | =40=    | The most columns of the title a program in a terminal buffer gave itself, shown in the mode line. |
 
 *** Faces
 
@@ -502,19 +517,21 @@ A face is a name for a way of drawing text: a colour, bold, and so on. The
 theme in force, ao-dark as standard, gives each face its look. Change one in
 your init file, for example =(set-face :mode-line-sign :fg "#e0a33a")=.
 
-| Face                   | Default | What it paints                                                                           |
-|------------------------+---------+------------------------------------------------------------------------------------------|
-| =:mode-line=           | theme   | The mode line of the selected window.                                                    |
-| =:mode-line-inactive=  | theme   | The mode lines of the other windows.                                                     |
-| =:mode-line-directory= | theme   | The directory at the right end.                                                          |
-| =:mode-line-sign=      | theme   | A sign while its work goes on.                                                           |
-| =:mode-line-sign-idle= | theme   | A sign while nothing happens. Worked out from the mode line's colours unless you set it. |
-| =:mode-line-narrowed=  | theme   | The word Narrow.                                                                         |
-| =:mode-line-evidence=  | theme   | The word Evidence.                                                                       |
-| =:mode-line-look-only= | theme   | The words Look only.                                                                     |
-| =:mode-line-rewind=    | theme   | Rewind and the commit's short name.                                                      |
-| =:mode-line-recording= | theme   | Rec and Played.                                                                          |
-| =:org-mode-line-clock= | theme   | The running Org clock.                                                                   |
+| Face                      | Default | What it paints                                                                           |
+|---------------------------+---------+------------------------------------------------------------------------------------------|
+| =:mode-line=              | theme   | The mode line of the selected window.                                                    |
+| =:mode-line-inactive=     | theme   | The mode lines of the other windows.                                                     |
+| =:mode-line-directory=    | theme   | The directory at the right end.                                                          |
+| =:mode-line-sign=         | theme   | A sign while its work goes on.                                                           |
+| =:mode-line-sign-idle=    | theme   | A sign while nothing happens. Worked out from the mode line's colours unless you set it. |
+| =:mode-line-state=        | theme   | L and T while a language server or a syntax tree serves the buffer.                      |
+| =:mode-line-state-failed= | theme   | L or T once the server died or the grammar went wrong.                                   |
+| =:mode-line-narrowed=     | theme   | The word Narrow.                                                                         |
+| =:mode-line-evidence=     | theme   | The word Evidence.                                                                       |
+| =:mode-line-look-only=    | theme   | The words Look only.                                                                     |
+| =:mode-line-rewind=       | theme   | Rewind and the commit's short name.                                                      |
+| =:mode-line-recording=    | theme   | Rec and Played.                                                                          |
+| =:org-mode-line-clock=    | theme   | The running Org clock.                                                                   |
 
 ** The echo area and the messages log
 

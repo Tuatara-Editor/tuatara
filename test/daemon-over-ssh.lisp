@@ -30,8 +30,8 @@ configuration it reads is ssh_config in DIR, when the test writes one."
                                           exec python3 -I '~a' ~a '~a' \"$@\"~%"
                                      (namestring ,dir) ,version (stand-in-ssh-script) mode ,log))))
          (let ((tuatara.defaults::*ssh-program* (stand-in "ssh" (format nil "'~a'" ,bin)))
-               (tuatara.terminal::*ssh-agent-program* (stand-in "ssh-agent" "--agent"))
-               (tuatara.terminal::*ssh-add-program* (stand-in "ssh-add" "--add")))
+               (tuatara.program::*ssh-agent-program* (stand-in "ssh-agent" "--agent"))
+               (tuatara.program::*ssh-add-program* (stand-in "ssh-add" "--add")))
            ,@body)))))
 
 (defun put-server-tuatara (bin &key report (code 0) error)
@@ -49,7 +49,7 @@ directory, as WRITE-DAEMON-REPORT writes it, gpg's agent socket GPG-SOCKET,
 GPG-AUTOSTART, UNLINK and AGENT as it takes them; with VERSION, as another build
 of that version line would."
   (let ((text (with-output-to-string (out)
-                (tuatara.terminal::write-daemon-report out :home (namestring home) :runs runs
+                (tuatara.program::write-daemon-report out :home (namestring home) :runs runs
                                                            :socket (tuatara.defaults::daemon-path name "socket")
                                                            :gpg-socket gpg-socket :gpg-autostart gpg-autostart
                                                            :unlink unlink :agent agent))))
@@ -69,10 +69,10 @@ CELL-PIXELS (a cell's size) is given, ANOTHER opening the windows the
 daemon asks for; three values as ATTACH-TEST-CLIENT gives them."
   (let ((local (make-instance 'queued-fake-frontend :width 70 :height 14 :font-steps (and window 0)
                                                     :cell-pixels cell-pixels))
-        (fd (tuatara.io:connect-to (tuatara.terminal::ssh-link-socket link))))
+        (fd (tuatara.io:connect-to (tuatara.program::ssh-link-socket link))))
     (tuatara.frontend:frontend-start local)
     (let ((client (tuatara.frontend:make-remote-client
-                   fd local :request (tuatara.terminal::client-request options "/dev/pts/7" :link link)
+                   fd local :request (tuatara.program::client-request options "/dev/pts/7" :link link)
                             :another another)))
       (values local
               (sb-thread:make-thread (lambda () (multiple-value-list (tuatara.frontend:run-remote-client client)))
@@ -81,7 +81,7 @@ daemon asks for; three values as ATTACH-TEST-CLIENT gives them."
 
 (defun far-options (&rest arguments)
   "The options of a client's command line, ARGUMENTS, read as READ-OPTIONS reads them."
-  (tuatara.terminal::read-options arguments :directory "/nonexistent/"))
+  (tuatara.program::read-options arguments :directory "/nonexistent/"))
 
 (defun said-on-error-output (function)
   "Call FUNCTION; two values: what it returned and what it wrote on the error output."
@@ -99,7 +99,7 @@ daemon asks for; three values as ATTACH-TEST-CLIENT gives them."
       (with-test-daemon (name thread)
         (put-server-tuatara bin :report (test-report dir name))
         (let ((before (ssh-directories))
-              (link (tuatara.terminal::open-ssh-link "build.example" name)))
+              (link (tuatara.program::open-ssh-link "build.example" name)))
           (true link)
           (when link
             (unwind-protect
@@ -122,8 +122,8 @@ daemon asks for; three values as ATTACH-TEST-CLIENT gives them."
                    (type-keys local "C-x C-c")
                    (is equal '(0 nil) (client-ends runner))
                    (true (sb-thread:thread-alive-p thread) "the daemon goes on"))
-              (tuatara.terminal::close-ssh-link link))
-            (false (tuatara.io:path-kind (tuatara.terminal::ssh-link-directory link)) "the directory is deleted")
+              (tuatara.program::close-ssh-link link))
+            (false (tuatara.io:path-kind (tuatara.program::ssh-link-directory link)) "the directory is deleted")
             (is = before (ssh-directories))
             (let ((said (uiop:read-file-string log)))
               (dolist (option '("StrictHostKeyChecking=yes" "ForwardAgent=no" "ForwardX11=no" "ClearAllForwardings=yes"
@@ -195,7 +195,7 @@ processes."
       (with-test-daemon (name thread)
         (put-server-tuatara bin :report (test-report dir name))
         (with-peers-namespace-kept-private (t)
-          (let ((link (tuatara.terminal::open-ssh-link "build.example" name)))
+          (let ((link (tuatara.program::open-ssh-link "build.example" name)))
             (true link)
             (when link
               (unwind-protect
@@ -204,7 +204,7 @@ processes."
                      (true (shows local "far text"))
                      (type-keys local "C-x C-c")
                      (is equal '(0 nil) (client-ends runner)))
-                (tuatara.terminal::close-ssh-link link))))
+                (tuatara.program::close-ssh-link link))))
           (multiple-value-bind (local runner) (attach-test-client name :directory dir)
             (declare (ignore local))
             (let ((ended (client-ends runner)))
@@ -245,7 +245,7 @@ processes."
       (alexandria:write-byte-vector-into-file *tiny-png* (merge-pathnames "photo.png" dir))
       (with-test-daemon (name)
         (put-server-tuatara bin :report (test-report dir name))
-        (let ((link (tuatara.terminal::open-ssh-link "build.example" name)))
+        (let ((link (tuatara.program::open-ssh-link "build.example" name)))
           (true link)
           (when link
             (unwind-protect
@@ -258,7 +258,7 @@ processes."
                      (true (plusp (length (tuatara.frontend:image-pixels image))) "with its pixels"))
                    (type-keys local "C-x C-c")
                    (is equal '(0 nil) (client-ends runner)))
-              (tuatara.terminal::close-ssh-link link))
+              (tuatara.program::close-ssh-link link))
             (true (search "ControlMaster=yes" (uiop:read-file-string log)) "through ssh")))))))
 
 (define-test (daemon window-client-on-another-machine-opens-another-window)
@@ -269,7 +269,7 @@ processes."
       (put-file (merge-pathnames "kaka.txt" dir) "kaka text")
       (with-test-daemon (name)
         (put-server-tuatara bin :report (test-report dir name))
-        (let ((link (tuatara.terminal::open-ssh-link "build.example" name))
+        (let ((link (tuatara.program::open-ssh-link "build.example" name))
               (opened (list '())))
           (true link)
           (when link
@@ -283,7 +283,7 @@ processes."
                                    (declare (ignore client))
                                    (let* ((window (make-instance 'queued-fake-frontend :width 70 :height 14
                                                                                        :font-steps 0))
-                                          (fd (tuatara.io:connect-to (tuatara.terminal::ssh-link-socket link))))
+                                          (fd (tuatara.io:connect-to (tuatara.program::ssh-link-socket link))))
                                      (tuatara.frontend:frontend-start window)
                                      (let ((other (tuatara.frontend:make-remote-client
                                                    fd window :request (tuatara.frontend:make-request
@@ -303,7 +303,7 @@ processes."
                          (is equal '(0 nil) (client-ends second-runner))))
                      (type-keys local "C-x C-c")
                      (is equal '(0 nil) (client-ends runner))))
-              (tuatara.terminal::close-ssh-link link))))))))
+              (tuatara.program::close-ssh-link link))))))))
 
 (define-test (daemon another-machine-said-plainly)
   ;; no ssh connection, no Tuatara there, an older one, another build, no daemon: each said, nothing left open
@@ -318,9 +318,9 @@ processes."
               (before (ssh-directories)))
           (flet ((refused (host &key start)
                    (multiple-value-bind (link said)
-                       (said-on-error-output (lambda () (tuatara.terminal::open-ssh-link host name :start start)))
+                       (said-on-error-output (lambda () (tuatara.program::open-ssh-link host name :start start)))
                      (false link)
-                     (when link (tuatara.terminal::close-ssh-link link))
+                     (when link (tuatara.program::close-ssh-link link))
                      said)))
             (let ((said (refused "nowhere.invalid")))
               (true (search "could not reach nowhere.invalid" said))
@@ -353,7 +353,7 @@ processes."
       (put-server-tuatara bin :report (format nil "work  pid 7, started 2026-11-26 09:14, 1 client~c[2J~%" #\Esc))
       (let* ((code nil)
              (said (with-output-to-string (*standard-output*)
-                     (setf code (tuatara.terminal::list-daemons-there "build.example")))))
+                     (setf code (tuatara.program::list-daemons-there "build.example")))))
         (is = 0 code)
         (true (search "work  pid 7, started 2026-11-26 09:14, 1 client" said) "~a" said)
         (false (find #\Esc said))
@@ -363,7 +363,7 @@ processes."
       ;; no Tuatara there
       (tuatara.io:remove-file (namestring (merge-pathnames "tuatara" bin)))
       (multiple-value-bind (code said)
-          (said-on-error-output (lambda () (tuatara.terminal::list-daemons-there "build.example")))
+          (said-on-error-output (lambda () (tuatara.program::list-daemons-there "build.example")))
         (is = 1 code)
         (true (search "has no tuatara on the PATH" said) "~a" said)))))
 
@@ -377,8 +377,8 @@ processes."
                                   && exit 0~%echo 'not an option of tuatara' >&2~%exit 2~%"))
         (let ((said (nth-value 1 (said-on-error-output
                                   (lambda ()
-                                    (let ((link (tuatara.terminal::open-ssh-link "build.example" name)))
-                                      (when link (tuatara.terminal::close-ssh-link link))))))))
+                                    (let ((link (tuatara.program::open-ssh-link "build.example" name)))
+                                      (when link (tuatara.program::close-ssh-link link))))))))
           (true (search (format nil "tuatara on build.example is 0.90.14; this is ~a" (tuatara:version)) said)))))))
 
 (define-test (daemon another-machine-same-version-keeps-refusal)
@@ -392,24 +392,24 @@ processes."
                              (tuatara:version)))
         (let ((said (nth-value 1 (said-on-error-output
                                   (lambda ()
-                                    (let ((link (tuatara.terminal::open-ssh-link "build.example" name)))
-                                      (when link (tuatara.terminal::close-ssh-link link))))))))
+                                    (let ((link (tuatara.program::open-ssh-link "build.example" name)))
+                                      (when link (tuatara.program::close-ssh-link link))))))))
           (false (search "this is" said))
           (true (search "too old to be shown" said)))))))
 
 (define-test (daemon another-machine-program-named)
   ;; the trust names the tuatara run there; the question to ssh for a new host is asked only when it can be answered
-  (let ((link (tuatara.terminal::make-ssh-link "box" "ssh" "/nowhere/" nil (list :program "/opt/t/tuatara"))))
-    (is string= "/opt/t/tuatara" (tuatara.terminal::link-tuatara link))
-    (is string= "tuatara" (tuatara.terminal::link-tuatara (tuatara.terminal::make-ssh-link "b" "ssh" "/n/" nil nil)))
+  (let ((link (tuatara.program::make-ssh-link "box" "ssh" "/nowhere/" nil (list :program "/opt/t/tuatara"))))
+    (is string= "/opt/t/tuatara" (tuatara.program::link-tuatara link))
+    (is string= "tuatara" (tuatara.program::link-tuatara (tuatara.program::make-ssh-link "b" "ssh" "/n/" nil nil)))
     (is equal "StrictHostKeyChecking=ask"
-        (third (member "ControlPersist=no" (tuatara.terminal::ssh-arguments link :master t :ask-host t)
+        (third (member "ControlPersist=no" (tuatara.program::ssh-arguments link :master t :ask-host t)
                        :test #'string=))
         "ask comes before the shared options, as ssh takes the first of an option")
-    (false (member "StrictHostKeyChecking=ask" (tuatara.terminal::ssh-arguments link :master t) :test #'string=)))
-  (is eq :terminal (tuatara.terminal::master-asker :terminal t :window "/bin/ask"))
-  (is equal "/bin/ask" (tuatara.terminal::master-asker :terminal nil :window "/bin/ask"))
-  (false (tuatara.terminal::master-asker :terminal nil :window nil)))
+    (false (member "StrictHostKeyChecking=ask" (tuatara.program::ssh-arguments link :master t) :test #'string=)))
+  (is eq :terminal (tuatara.program::master-asker :terminal t :window "/bin/ask"))
+  (is equal "/bin/ask" (tuatara.program::master-asker :terminal nil :window "/bin/ask"))
+  (false (tuatara.program::master-asker :terminal nil :window nil)))
 
 (define-test (daemon another-machine-options-read)
   ;; HOST[:NAME] names a daemon on another machine; a plain name one here; a host ssh could read as an option,
@@ -442,20 +442,20 @@ processes."
   ;; what tuatara --daemon-socket says is read back; anything else, or a socket ssh could not forward, is not
   (with-test-daemon (name)
     (let* ((said (with-output-to-string (*standard-output*)
-                   (is = 0 (tuatara.terminal::report-daemon-socket name nil))))
-           (report (tuatara.terminal::read-daemon-report said)))
+                   (is = 0 (tuatara.program::report-daemon-socket name nil))))
+           (report (tuatara.program::read-daemon-report said)))
       (true report)
       (true (getf report :runs))
       (is string= (tuatara.defaults::daemon-path name "socket") (getf report :socket))
       (is string= (tuatara:version-line) (getf report :version))
       ;; what a shell's start files print first is passed over
-      (true (tuatara.terminal::read-daemon-report (format nil "Welcome to build~%~a" said)))
-      (false (tuatara.terminal::read-daemon-report (subseq said 0 (search "runs" said))))
-      (false (tuatara.terminal::read-daemon-report (cl-ppcre:regex-replace "\\.socket" said ":x.socket")))
-      (false (tuatara.terminal::read-daemon-report "tuatara: --daemon-socket is not an option"))))
+      (true (tuatara.program::read-daemon-report (format nil "Welcome to build~%~a" said)))
+      (false (tuatara.program::read-daemon-report (subseq said 0 (search "runs" said))))
+      (false (tuatara.program::read-daemon-report (cl-ppcre:regex-replace "\\.socket" said ":x.socket")))
+      (false (tuatara.program::read-daemon-report "tuatara: --daemon-socket is not an option"))))
   (let ((said (with-output-to-string (*standard-output*)
-                (tuatara.terminal::report-daemon-socket "test-none-runs" nil))))
-    (false (getf (tuatara.terminal::read-daemon-report said) :runs))))
+                (tuatara.program::report-daemon-socket "test-none-runs" nil))))
+    (false (getf (tuatara.program::read-daemon-report said) :runs))))
 
 (define-test (daemon far-client-gives-the-desk-nothing)
   ;; a client of a daemon on another machine gives it no clipboard and takes none, lends no terminal and names
@@ -564,9 +564,9 @@ processes."
       (with-test-daemon (name)
         (put-server-tuatara bin :report (test-report dir name))
         (let ((link (with-environment-variable ("TUATARA_TEST_DESK_SECRET" "kept here")
-                      (tuatara.terminal::open-ssh-link "build.example" name))))
+                      (tuatara.program::open-ssh-link "build.example" name))))
           (true link)
-          (when link (tuatara.terminal::close-ssh-link link))
+          (when link (tuatara.program::close-ssh-link link))
           (let ((forwards (uiop:read-file-lines (concatenate 'string log ".forwards")))
                 (said (uiop:read-file-string log)))
             (is = 1 (length forwards) "only the daemon's socket is forwarded: ~s" forwards)
@@ -587,7 +587,7 @@ processes."
                    (format nil "#!/bin/sh~%printf '\\033]52;c;cGxhbnRlZA==\\007Password: ' >&2~%exit 1~%"))
       (with-test-daemon (name)
         (multiple-value-bind (link said)
-            (said-on-error-output (lambda () (tuatara.terminal::open-ssh-link "build.example" name)))
+            (said-on-error-output (lambda () (tuatara.program::open-ssh-link "build.example" name)))
           (false link)
           (false (find (code-char 27) said) "no escape reaches the terminal")
           (false (find (code-char 7) said))
@@ -603,8 +603,8 @@ processes."
         (let ((before (ssh-directories)) (started (get-internal-real-time))
               (threads (length (sb-thread:list-all-threads))))
           (multiple-value-bind (link said)
-              (said-on-error-output (lambda () (let ((tuatara.terminal::*ssh-answer-seconds* 2))
-                                                 (tuatara.terminal::open-ssh-link "build.example" name))))
+              (said-on-error-output (lambda () (let ((tuatara.program::*ssh-answer-seconds* 2))
+                                                 (tuatara.program::open-ssh-link "build.example" name))))
             (false link)
             (true (search "did not say where its daemon listens within 2 seconds" said))
             (true (< (- (get-internal-real-time) started) (* 10 internal-time-units-per-second)))
@@ -622,9 +622,9 @@ processes."
            (format nil "tuatara-daemon ~d~%version ~a~%home ~a~%socket ~a~%runs yes~%gpg-socket -~%gpg-autostart no~%~
                         unlink no~%agent -~%"
                    tuatara.frontend::+protocol+ (tuatara:version-line) home socket)))
-    (true (tuatara.terminal::read-daemon-report (report "/home/me/" "/run/user/1/d.socket")))
-    (false (tuatara.terminal::read-daemon-report (report "/home/me/" "/run/user/%u/d.socket")))
-    (false (tuatara.terminal::read-daemon-report (report "/home/%d/" "/run/user/1/d.socket")))))
+    (true (tuatara.program::read-daemon-report (report "/home/me/" "/run/user/1/d.socket")))
+    (false (tuatara.program::read-daemon-report (report "/home/me/" "/run/user/%u/d.socket")))
+    (false (tuatara.program::read-daemon-report (report "/home/%d/" "/run/user/1/d.socket")))))
 
 (define-test (daemon password-sent-to-another-machine)
   ;; a password asked in the frame of a client on another machine says it is typed into that machine
@@ -641,19 +641,28 @@ processes."
         (client-ends runner)))))
 
 (define-test (daemon unreached-host-key-hint)
-  (true (search "check its key" (tuatara.terminal::unreached-words
-                                 "far.example" "Host key verification failed.")))
-  (false (search "check its key" (tuatara.terminal::unreached-words
-                                  "far.example" "ssh: Could not resolve hostname far.example"))))
+  (true (search "did not accept its host key" (tuatara.program::unreached-words
+                                               "far.example" "Host key verification failed.")))
+  (false (search "host key" (tuatara.program::unreached-words
+                             "far.example" "ssh: Could not resolve hostname far.example"))))
 
 (define-test (daemon failure-window-lines)
   (is equal '("one two" "three" "" "abcdefghij" "k")
-      (tuatara.terminal::window-lines (list "one two three" "" "abcdefghijk") 10)))
+      (tuatara.program::window-lines (list "one two three" "" "abcdefghijk") 10)))
 
 (define-test (daemon ssh-line-ends-not-shown)
   (let ((said (with-output-to-string (*error-output*)
-                (tuatara.terminal::say-what-ssh-said
+                (tuatara.program::say-what-ssh-said
                  "far.example" (format nil "ssh: Could not resolve hostname far.example~c~%" #\Return)))))
     (true (search "far.example: ssh: Could not resolve" said))
     (false (search "^M" said))))
 
+
+(define-test (daemon trusted-program-checked-where-used)
+  ;; the tuatara a machine's trust names goes into a command line there as it is: one that is no plain path is refused
+  ;; there too, not only when the trust is read
+  (fail (tuatara.program::link-tuatara
+         (tuatara.program::make-ssh-link "box" "ssh" "/nowhere/" nil (list :program "tuatara;rm -rf x")))
+      'tuatara.runtime:refusal)
+  (is string= "bin/tuatara" (tuatara.program::link-tuatara
+                             (tuatara.program::make-ssh-link "box" "ssh" "/nowhere/" nil (list :program "bin/tuatara")))))

@@ -28,20 +28,11 @@ with no SCANNER."
 path QUERY matches as denote:query-filenames: links match (DENOTE-FILES-SCANNER)."
   (files-matching (denote-files-scanner query) files))
 
-(defun formatted-files-scanner (regex &key untrusted)
-  "A scanner for REGEX, a regular expression, ignoring case unless it has a
-capital letter (smart case); NIL when it is no regular expression, or with
-UNTRUSTED, for REGEX from a note, when it could take for ever, the reason as
-a second value."
-  (handler-case (tuatara.syntax:compile-pattern regex :untrusted untrusted)
-    ((or tuatara.syntax:pattern-refused cl-ppcre:ppcre-syntax-error) (condition)
-      (values nil condition))))
-
 (defun formatted-files-matching (regex files)
   "Those of FILES, your files with formatted names (FILES-MATCHING), whose
 path REGEX, a regular expression, matches, ignoring case unless it has a
 capital letter; NIL when REGEX is no regular expression."
-  (files-matching (formatted-files-scanner regex) files))
+  (files-matching (tuatara.syntax:compile-pattern-or-why regex) files))
 
 (defun read-formatted-files-query (words matching)
   "Ask for a regular expression the names of your files with formatted names are
@@ -54,17 +45,16 @@ found in the background meanwhile \(CALL-WITH-FORMATTED-FILES);
 selected, be it a regular expression or literal text with its special characters
 escaped; a regular expression that cannot be used says why in the prompt,
 waiting for it to be mended."
-  (let ((typed "") (regex t) (refused nil))
+  (let ((typed "") (regex t))
     (call-with-formatted-files
      (lambda (listed source)
        (let ((*toggle-pattern-kind* (lambda () (setf regex (not regex))))
              (*pattern-finish* (lambda ()
-                               (if (pattern-problem (editor-minibuffer-text *editor*) regex)
-                                   (setf refused (editor-minibuffer-text *editor*))
-                                   (finish-minibuffer)))))
+                               (unless (pattern-problem (editor-minibuffer-text *editor*) regex)
+                                 (finish-minibuffer)))))
          (completing-read (lambda ()
                             (let ((text (editor-minibuffer-text *editor*)))
-                              (refusable-pattern-prompt regex words (pattern-problem text regex) (equal refused text))))
+                              (pattern-prompt regex words (pattern-problem text regex))))
                           (lambda (input)
                             (setf typed input)
                             (mapcar #'third (funcall matching (pattern-regex input regex) (funcall listed))))
@@ -93,7 +83,7 @@ PATTERN, to choose one to visit."
 (defun follow-formatted-files-link (regex)
   "List your files with formatted names whose names REGEX matches, to choose
 one to visit, as a link match-formatted-files-link makes is followed."
-  (multiple-value-bind (scanner why) (formatted-files-scanner regex :untrusted t)
+  (multiple-value-bind (scanner why) (tuatara.syntax:compile-pattern-or-why regex :untrusted t)
     (cond (scanner (show-files-matching scanner regex))
           ((typep why 'tuatara.syntax:pattern-refused) (message "~a: ~a" regex why))
           (t (message "~a is no regular expression" regex)))))
@@ -119,7 +109,8 @@ denote: links follow too."
          (region (selected-region buffer))
          (regex (read-formatted-files-query "match file names" #'formatted-files-matching)))
     (cond ((string= (string-trim " " regex) "") (message "No link inserted: nothing to match"))
-          ((null (formatted-files-scanner regex)) (message "No link inserted: ~a is no regular expression" regex))
+          ((null (tuatara.syntax:compile-pattern-or-why regex))
+           (message "No link inserted: ~a is no regular expression" regex))
           (t (insert-labelled-link buffer region (if (find #\] regex) "matching files" regex)
                                    (lambda (label)
                                      (org-link-text (format nil "~a:~a" *formatted-files-link-type* regex) label)))))))

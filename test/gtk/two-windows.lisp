@@ -105,5 +105,5 @@
 
 (run-steps #'steps (third (uiop:command-line-arguments)))
 
-(tuatara.terminal:main (list "--gui" "--frames" "2" (first (uiop:command-line-arguments))
+(tuatara.program:main (list "--gui" "--frames" "2" (first (uiop:command-line-arguments))
                              (second (uiop:command-line-arguments))))

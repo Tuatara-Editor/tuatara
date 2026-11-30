@@ -159,8 +159,8 @@ being the job's."
                                            for n from 1
                                            for name = (copy-file-name kind n path)
                                            for copy = (concatenate 'string *copies-place* name)
-                                           do (unless (tuatara.io:copy-regular-file path (concatenate 'string directory name)
-                                                                                    :cancel cancel)
+                                           do (unless (tuatara.io:copy-regular-file
+                                                       path (concatenate 'string directory name) :cancel cancel)
                                                 (tuatara.runtime:job-check-stop)
                                                 (refuse "~a could not be copied for ~a" (abbreviated-path path)
                                                        (tuatara.io:native-file-name program)))
@@ -188,7 +188,9 @@ the run went, SECONDS-SETTING the setting's symbol holding its seconds."
     ((:unavailable :timeout :cancelled :too-much)
      (sandbox-outcome-words outcome said :label label :seconds-setting seconds-setting))
     (t (copies-original-names (string-trim '(#\Space #\Newline)
-                                           (if (plusp (length said)) said (format nil "~a ended without a report" label)))
+                                           (if (plusp (length said))
+                                               said
+                                               (format nil "~a ended without a report" label)))
                               names))))
 
 (defun run-on-copies-for-report

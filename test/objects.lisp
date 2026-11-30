@@ -535,10 +535,7 @@ abc")
   (is equal '("LATIN SMALL LETTER E WITH ACUTE" "SPACE" "NO-BREAK SPACE" "" "" "" "")
       (mapcar (lambda (code) (tuatara.defaults::unicode-name (code-char code)))
               '(#xE9 #x20 #xA0 #x7F #x9 #xE000 #x378)))
-  (false (find "UE000"
-               (tuatara.defaults::list-character-names)
-               :key #'tuatara.command::candidate-string
-               :test #'string=)))
+  (false (find "UE000" (tuatara.defaults::list-character-names) :key #'cdr :test #'string=)))
 
 (define-modal-test (objects input-methods-at-many-places)
   ;; a letter made of several keys (postfix, prefix, digraph) reaches every split place and every cursor
@@ -554,6 +551,12 @@ abc")
     (is string= "féoo x féoo" (typed "rfc1345" "% f - o o RET i & e ' C-g" "foo x foo"))
     (is string= "åfoo|åfoo|" (typed "swedish-postfix" "t i a a C-g" (format nil "foo~%foo~%")))
     (is string= "ąfoo|ąfoo|" (typed "polish-slash" "t i / a C-g" (format nil "foo~%foo~%")))))
+
+(define-test (objects input-method-descriptions-whole)
+  ;; each input method is described by a whole sentence, its brackets closed, quoted as plain text is
+  (loop for (name nil description) in tuatara.defaults::*input-method-table*
+        do (is = (count #\( description) (count #\) description) "~a: ~a" name description)
+           (false (find #\` description) "~a: ~a" name description)))
 
 (define-modal-test (objects input-methods)
   (let ((tuatara-user:*modal-editing* nil)
@@ -592,7 +595,7 @@ abc")
   (true (tuatara.frontend.fake:fake-frame-showing
          (run-keys "M-x d e s c r i b e - i n p u t - m e t h o d RET s w e d i s h - p o s t f i x RET"
                    :text ""
-                   :height 30)
+                   :height 40)
          "AA          Å"))
   ;; the step the rules take, as Quail takes them
   (let ((m (tuatara.defaults::find-input-method "swedish-postfix")))
@@ -600,6 +603,24 @@ abc")
     (is equal '("" "aa") (multiple-value-list (tuatara.defaults::input-method-step m "aa")))
     (is equal '("aa" "") (multiple-value-list (tuatara.defaults::input-method-step m "aaa")))
     (is equal '("åx" "") (multiple-value-list (tuatara.defaults::input-method-step m "aax")))))
+
+(define-test (objects character-names-let-go)
+  ;; the candidates of C-x 8 RET are held only until garbage is collected, a second use while they are
+  ;; still held taking them at once; the names found are kept
+  (let ((tuatara-user:*modal-editing* nil) (made '()))
+    (setf tuatara.defaults::*character-names* nil)
+    (sb-int:encapsulate 'tuatara.defaults::character-candidates 'held (lambda (function &rest arguments)
+                                                                        (car (push (apply function arguments) made))))
+    (unwind-protect
+         (dotimes (i 2)
+           (is string= "é" (session-text (nth-value 1 (run-keys "C-x 8 RET # x e 9 RET" :text "" :width 100
+                                                                                         :height 12)))))
+      (sb-int:unencapsulate 'tuatara.defaults::character-candidates 'held))
+    (is = 1 (length made))
+    (true (sb-ext:weak-pointer-p tuatara.defaults::*character-names*))
+    (true (< 40000 (length tuatara.defaults::*character-name-table*)))
+    (is string= "LATIN SMALL LETTER E WITH ACUTE"
+        (cdr (find #xE9 tuatara.defaults::*character-name-table* :key #'car)))))
 
 (define-test (objects insert-char)
   (let ((tuatara-user:*modal-editing* nil))
@@ -812,10 +833,12 @@ abcd")))))
         (true (search "The paragraph is larger than 0 KB, *fill-paragraph-limit*"
                       (tuatara.frontend.fake:fake-screen-line f 7)))
         (is string= text (session-text editor)))
-      ;; and in a selection, filled with g q: the same limit, said the same way
-      (multiple-value-bind (f editor) (run-keys "% g q RET" :text text)
-        (true (search "The paragraph is larger than 0 KB" (tuatara.frontend.fake:fake-screen-line f 7)))
-        (is string= text (session-text editor))))))
+      ;; and in a selection, filled with g q: the same limit, said the same way, the whole text being within
+      ;; what a region filled at once may be
+      (let ((tuatara.defaults::*fill-region-limit* (* 4 (length text))))
+        (multiple-value-bind (f editor) (run-keys "% g q RET" :text text)
+          (true (search "The paragraph is larger than 0 KB" (tuatara.frontend.fake:fake-screen-line f 7)))
+          (is string= text (session-text editor)))))))
 
 (defun width-for (path &optional (more 120))
   "A frame width with room for PATH, as a name, and MORE columns beside it:
@@ -841,7 +864,7 @@ first; point starts at POINT, and with MARK the mark is there and active."
     (loop for (keys . more) on turns
           do (tuatara.frontend.fake:fake-queue-keys f keys)
              (when more
-               (tuatara.frontend.fake:fake-queue-action
+               (tuatara.frontend.fake:fake-queue-event
                 f (lambda ()
                     (loop while (find-if #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*)
                           do (sleep 0.01))))))
@@ -1160,13 +1183,13 @@ first."
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (let ((b (tuatara.buffer:make-buffer "*scratch*" :text text)))
       (dolist (fold folds) (tuatara.display:fold-region b (car fold) (cdr fold))))
-    (tuatara.frontend.fake:fake-queue-action
+    (tuatara.frontend.fake:fake-queue-event
      f (lambda ()
          (let* ((b (tuatara.buffer:find-buffer "*scratch*"))
                 (bottom (tuatara.buffer:buffer-line-start b (1- (tuatara.buffer:buffer-size b)))))
            (tuatara.defaults::start-rows-job b (apply #'tuatara.defaults::rows-job-spec b kind 0 bottom left right keys)
                                              (tuatara.defaults::rows-between b 0 bottom) :announce :none))))
-    (tuatara.frontend.fake:fake-queue-action
+    (tuatara.frontend.fake:fake-queue-event
      f (lambda ()
          (loop while (find-if #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*) do (sleep 0.01))))
     (with-background ()
@@ -1342,7 +1365,7 @@ first."
          (b (tuatara.buffer:make-buffer "long-symbol.txt" :text (format nil "x ~a y" token))))
     (unwind-protect
          (let ((tuatara.command::*current-buffer* b))
-           (is string= token (tuatara.defaults::symbol-search-text 500 nil nil)))
+           (is string= token (tuatara.defaults::symbol-search-text 500 nil :parsed nil)))
       (tuatara.buffer:kill-buffer b)))
   (let ((b (tuatara.buffer:make-buffer "longer-symbol.txt" :text (make-string 1000000 :initial-element #\a))))
     (unwind-protect

@@ -24,19 +24,19 @@ editor."
                (some #'tuatara.defaults::image-draw-job-p tuatara.runtime:*jobs*))
              (wait (then)
                (if (and (busy) (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
-                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-action f (lambda () (wait then))))
+                   (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f (lambda () (wait then))))
                    (funcall then)))
              (check ()
                (wait (lambda ()
                        (when keys (tuatara.frontend.fake:fake-queue-keys f keys))
                        (when settle
-                         (tuatara.frontend.fake:fake-queue-action
+                         (tuatara.frontend.fake:fake-queue-event
                           f (lambda ()
                               (funcall settle (tuatara.display:window-buffer
                                                (tuatara.command:editor-window tuatara.command:*editor*)))
                               (setf start (get-internal-real-time))
                               (wait (constantly nil)))))))))
-      (tuatara.frontend.fake:fake-queue-action f #'check))
+      (tuatara.frontend.fake:fake-queue-event f #'check))
     (values f (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
                                             :buffer (tuatara.buffer:find-buffer "*scratch*")))))
 
@@ -72,11 +72,18 @@ editor."
           (true (tuatara.io:safe-visit-p buffer))
           (true (tuatara.frontend.fake:fake-frame-showing f "00000000  89 50 4e 47"))
           (tuatara.buffer:kill-buffer buffer)))
-      ;; where pictures are not shown: its octets, and why
+      ;; where pictures are not shown: its octets, and why, at once, the picture never drawn
       (image-forget)
-      (multiple-value-bind (f editor) (image-session file nil)
-        (true (tuatara.frontend.fake:fake-frame-showing f "Pictures are not shown here"))
-        (true (tuatara.display:hex-view-p (tuatara.display:window-buffer (tuatara.command:editor-window editor)))))
+      (let ((made nil))
+        (sb-int:encapsulate 'tuatara.defaults::image-view-make 'made (lambda (function &rest arguments)
+                                                                         (setf made t)
+                                                                         (apply function arguments)))
+        (unwind-protect
+             (multiple-value-bind (f editor) (image-session file nil)
+               (true (tuatara.frontend.fake:fake-frame-showing f "Pictures are not shown here"))
+               (true (tuatara.display:hex-view-p (tuatara.display:window-buffer (tuatara.command:editor-window editor)))))
+          (sb-int:unencapsulate 'tuatara.defaults::image-view-make 'made))
+        (false made))
       ;; a safe visit: its octets
       (image-forget)
       (multiple-value-bind (f editor)
@@ -108,6 +115,8 @@ editor."
   (dolist (channels '(1 2 5))
     (fail (tuatara.frontend:make-image 2 1 channels (make-array 10 :element-type '(unsigned-byte 8)))
         'tuatara.runtime:refusal))
+  ;; pixels that are no vector of octets are refused too: a frontend hands them to C as octets
+  (fail (tuatara.frontend:make-image 2 1 3 (make-array 6 :initial-element 0)) 'tuatara.runtime:refusal)
   (flet ((jpeg (height width)
            (coerce (list #xFF #xD8 #xFF #xC0 0 11 8 (ash height -8) (logand height 255) (ash width -8)
                          (logand width 255) 1 1 #x11 0 #xFF #xD9)
@@ -1035,6 +1044,63 @@ data taken: the first frame is the file's picture data, or with HIDDEN,
     (dotimes (i count)
       (replace octets chunk :start1 (+ 8 (length header) (* i (length chunk)))))
     (replace octets end :start1 (- (length octets) (length end)))
-    (let ((made (tuatara.defaults::apng-frame-octets octets :picture)))
+    (let ((made (tuatara.defaults::apng-frame-png
+                 (tuatara.defaults::apng-frame-parts (nth-value 2 (tuatara.defaults::apng-frames octets)) :picture)
+                 (lambda (start end) (subseq octets start end)))))
       (is = (length octets) (length made))
       (is equalp octets made))))
+
+(define-test (image-view apng-frame-data-kept-to-its-frame)
+  ;; the data of a frame past those read is no frame's, never joined to the frame kept before it; a frame
+  ;; drawn reads only its own parts of the file, not the whole file again
+  (flet ((chunk (type &rest data) (tuatara.defaults::png-chunk-octets type (apply #'octets-of data)))
+         (fctl (n)
+           (tuatara.defaults::png-chunk-octets "fcTL" (octets-of (be-octets n 4) (be-octets 4 4) (be-octets 4 4)
+                                                                 (be-octets 0 4) (be-octets 0 4) 0 1 0 100 0 0))))
+    (let ((png (octets-of 137 80 78 71 13 10 26 10 (chunk "IHDR" (be-octets 4 4) (be-octets 4 4) 8 2 0 0 0)
+                          (chunk "acTL" (be-octets 3 4) (be-octets 0 4))
+                          (fctl 0) (chunk "IDAT" 1 2 3) (fctl 1) (chunk "fdAT" (be-octets 2 4) 4 5 6)
+                          (fctl 3) (chunk "fdAT" (be-octets 4 4) 7 8 9)
+                          (make-array 100000 :element-type '(unsigned-byte 8) :initial-element 0)
+                          (chunk "IEND"))))
+      (let ((tuatara.defaults::*inner-pictures-most* 2))
+        (is = 1 (length (getf (second (tuatara.defaults::apng-frames png)) :data))))
+      (with-test-directory (dir)
+        (let ((file (write-test-octets-file (merge-pathnames "frames.png" dir) png)) (read 0))
+          (sb-int:encapsulate 'tuatara.io:read-fd-exactly 'counted
+                              (lambda (function fd length &rest more)
+                                (incf read length)
+                                (apply function fd length more)))
+          (sb-int:encapsulate 'tuatara.defaults::decode-picture 'drawn (lambda (&rest arguments)
+                                                                          (declare (ignore arguments))
+                                                                          nil))
+          (unwind-protect
+               (tuatara.io:call-with-file
+                file (lambda (fd native size)
+                       (let ((pictures (tuatara.defaults::inner-pictures
+                                        fd (tuatara.io:read-fd-start fd native size 4096) :png :size size)))
+                         (setf read 0)
+                         (tuatara.defaults::inner-picture-image fd :png (second pictures) 4 4)
+                         (true (< 0 read 1000) "~:d octets read" read))))
+            (sb-int:unencapsulate 'tuatara.io:read-fd-exactly 'counted)
+            (sb-int:unencapsulate 'tuatara.defaults::decode-picture 'drawn)))))))
+
+(define-test (image-view safe-visit-ended-where-pictures-are-not-shown)
+  ;; a picture opened safely in a frame that shows no pictures, then opened as usual: its octets stay in
+  ;; their buffer, now opened as usual, the buffer never killed
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "photo.png" dir)))
+      (alexandria:write-byte-vector-into-file *tiny-png* file)
+      (image-forget)
+      (unwind-protect
+           (multiple-value-bind (f editor)
+               (run-keys (list (format nil "C-u C-x C-f C-a C-k ~a RET" (rimu-typed (namestring file)))
+                               "M-x e n d - s a f e - v i s i t RET")
+                         :width 120 :height 20)
+             (let ((buffer (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
+               (true (tuatara.buffer:live-buffer-p buffer))
+               (is string= "photo.png" (tuatara.buffer:buffer-name buffer))
+               (false (tuatara.io:safe-visit-p buffer))
+               (true (tuatara.frontend.fake:fake-frame-showing f "pictures are not shown here"))
+               (tuatara.buffer:kill-buffer buffer)))
+        (image-forget)))))

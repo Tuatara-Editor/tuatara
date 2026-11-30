@@ -17,13 +17,26 @@
 (rimu's preview, the package manager's README). LIST-WINDOW is the window
 showing the list. LIST-WIDTH is the columns the list needs to show whole.
 WINDOW is the one beside it, showing BUFFER. OWN is true when BUFFER was made
-for the preview and goes with it. SHOWN is what is shown or being made ready."
+for the preview and goes with it. SHOWN is what is shown or being made ready.
+REFUSED is the size of LIST-WINDOW when a window for the preview was last
+refused for want of room (SIDE-PREVIEW-ROOM-P)."
   (list-window nil :documentation "The window showing the list of SIDE-PREVIEW.")
   (list-width 40 :documentation "The columns the list of SIDE-PREVIEW needs to show whole.")
   (window nil :documentation "The window beside the list, showing the BUFFER of SIDE-PREVIEW.")
   (buffer nil :documentation "The buffer the preview of SIDE-PREVIEW shows.")
   (own nil :documentation "True when the BUFFER of SIDE-PREVIEW was made for the preview and goes with it.")
-  (shown nil :documentation "What SIDE-PREVIEW shows, or is being made ready to show."))
+  (shown nil :documentation "What SIDE-PREVIEW shows, or is being made ready to show.")
+  (refused nil :documentation "The width and height of LIST-WINDOW, (WIDTH . HEIGHT), when a window for the
+preview was last refused for want of room; else NIL."))
+
+(defun side-preview-room-p (state)
+  "True unless the window last asked for the preview STATE (a SIDE-PREVIEW)
+was refused for want of room and its list's window is still the size it was:
+so that a preview is not made again, to be thrown away, after every command."
+  (let ((refused (side-preview-refused state)) (list (side-preview-list-window state)))
+    (or (null refused)
+        (/= (car refused) (tuatara.display:window-width list))
+        (/= (cdr refused) (tuatara.display:window-height list)))))
 
 (defun side-preview-follow (editor place &key list-p make close held follow inside)
   "After each command, have the preview held in the variable PLACE (a
@@ -84,7 +97,11 @@ With no room for a window, nothing is shown. True when BUFFER is shown."
       (tuatara.display:set-window-buffer window buffer :remember nil))
     (setf (side-preview-window state) window
           (side-preview-buffer state) (and window buffer)
-          (side-preview-own state) (and window own))
+          (side-preview-own state) (and window own)
+          (side-preview-refused state) (and (null window)
+                                            (let ((list (side-preview-list-window state)))
+                                              (cons (tuatara.display:window-width list)
+                                                    (tuatara.display:window-height list)))))
     (when (and old (not (eq old buffer)) (live-buffer-p old))
       (let ((name (tuatara.buffer:buffer-name old)))
         (tuatara.buffer:kill-buffer old)
@@ -201,6 +218,8 @@ is none; the cursor gone into it leaves it as it is; anywhere else, it goes
                     (entry (if (typep mode 'sectioned-list-mode) (entry-member entry) entry)))
                (cond ((null entry) (close-entry-preview))
                      ((equal entry (side-preview-shown preview)))
+                     ;; no room for it beside the list as it is: nothing made to be thrown away
+                     ((not (side-preview-room-p preview)))
                      (t (multiple-value-bind (buffer own) (preview-entry mode list entry)
                           (if buffer
                               (setf (side-preview-shown preview) (and (side-preview-show preview buffer own) entry))
