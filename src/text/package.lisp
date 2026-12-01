@@ -19,8 +19,9 @@ batches, versions and anchors.")
    #:command-words #:shell-quoted #:software-version-numbers #:software-version-at-least-p #:search-count #:spaces
    #:octets-words
    #:utf-16-text #:octets-text #:make-octet-counter #:fold-content-line #:content-text-escaped #:content-parameter-text
-   #:parse-decimal #:whole-number #:split-words #:number-formatter #:merge-ranges #:ranges-meet-p
-   #:*blank-characters* #:blank-char-p #:lowercase-hex-p #:+fnv-offset+ #:+fnv-prime+ #:octets-hash #:rope-hash
+   #:parse-decimal #:ascii-digit-p #:whole-number #:split-words #:number-formatter #:merge-ranges #:ranges-meet-p
+   #:*blank-characters* #:blank-char-p #:apostrophe-p #:string-at-p #:unescape-with #:lowercase-hex-p #:+fnv-offset+
+   #:+fnv-prime+ #:octets-hash #:rope-hash
    #:string-hash #:nul-fields
    ;; JSON
    #:json-read #:json-path-bounds #:json-write #:json-object #:json-get #:json-integer #:json-text #:json-items
@@ -83,5 +84,5 @@ batches, versions and anchors.")
    #:*openers* #:*closers* #:*opening-octets* #:*closing-octets* #:*bracket-octets* #:rope-invalid
    ;; octets and lines of plain strings
    #:octets-latin-1 #:word-char-p #:letter-or-mark-p #:name-char-p #:charset-text #:octets-hex #:*hex-pairs*
-   #:string-line-start #:ends-with-newline-p #:ensure-final-newline #:text-lines
+   #:escaped-codes-decoded #:string-line-start #:ends-with-newline-p #:ensure-final-newline #:text-lines
    #:string-line-end #:one-line #:natural-string-lessp))

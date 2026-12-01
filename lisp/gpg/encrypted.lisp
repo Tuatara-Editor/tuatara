@@ -849,9 +849,15 @@ saying why, when gpg gives nothing."
         (unwind-protect (gpg-run (gpg-encrypt-arguments encryption) :input plain :passphrase passphrase)
           (fill plain 0)
           (wipe-string passphrase))
-      (unless (and ok output (plusp (length output)))
+      (unless (gpg-encrypted-p output statuses ok)
         (refuse "gpg could not encrypt ~a: ~a" name (gpg-failure-words statuses said)))
       output)))
+
+(defun gpg-encrypted-p (output statuses ok)
+  "True when gpg, having ended well (OK), gave encrypted OUTPUT: some octets,
+and the status line that says it finished encrypting (END_ENCRYPTION) among
+STATUSES."
+  (and ok output (plusp (length output)) (gpg-status-p statuses "END_ENCRYPTION")))
 
 ;;; Choosing keys
 
@@ -864,11 +870,7 @@ locked keyring or an agent that does not answer.")
   "FIELD, a user ID as gpg's --with-colons listing writes it, with the \\xNN
 escapes it writes in it (\\x3a for a colon, \\x5c for a backslash, others for
 control characters) made the characters they stand for."
-  (cl-ppcre:regex-replace-all "\\\\x([0-9A-Fa-f]{2})" field
-                              (lambda (match code)
-                                (declare (ignore match))
-                                (string (code-char (parse-integer code :radix 16))))
-                              :simple-calls t))
+  (tuatara.text:escaped-codes-decoded field "\\\\x([0-9A-Fa-f]{2})" 16))
 
 (defun gpg-keys (&key all cancel)
   "The keys gpg has that can encrypt, each a plist of :ID, :NAME (its control

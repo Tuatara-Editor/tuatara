@@ -85,7 +85,7 @@ not one SCOPE-NAME makes."
                (< (length *scope-prefix*) end))
       (let ((parts (uiop:split-string (subseq name (length *scope-prefix*) end) :separator "-")))
         (when (and (= 4 (length parts))
-                   (every (lambda (part) (and (plusp (length part)) (every #'digit-char-p part))) parts))
+                   (every (lambda (part) (tuatara.text:whole-number part :digits-only t :most-digits 20)) parts))
           (values-list (butlast parts)))))))
 
 (defun scope-left-p (name)
@@ -119,7 +119,7 @@ in them, without waiting for it; true when it took the request."
                                             (format nil "~a*" *scope-prefix*))
                                       :seconds 10 :environment (scope-environment))))
          (left (loop for line in (and listed (uiop:split-string listed :separator '(#\Newline)))
-                     for words = (remove "" (uiop:split-string line :separator " ") :test #'string=)
+                     for words = (tuatara.text:split-words line '(#\Space))
                      ;; the name first, after a mark when the unit is in trouble
                      for name = (find-if #'scope-name-owner words :end (min 2 (length words)))
                      when (and name (scope-left-p name)) collect name)))

@@ -620,7 +620,8 @@ already has: its =SCHEDULED:= or =DEADLINE:=, and for a reminder with no
 =SCHEDULED:= the date in its text. The calendar opens on that day, ~RET~ with
 nothing typed keeps it, and a day typed with no time keeps the time: =fri=
 turns =<2026-11-25 Wed 18:00>= into =<2026-11-27 Fri 18:00>=. ~C-c .~ on a
-date starts from that date.
+date starts from that date, and what you answer takes that date's place: one
+date, several days marked in the calendar, or a date by rule.
 
 A reminder has one time, so scheduling it moves the date in its text into
 =SCHEDULED:=. With =* Ring the plumber :reminder:notify:= and =<2026-11-25 Wed
@@ -749,7 +750,8 @@ ten minutes before and again at the time. An entry with a date and no time is
 announced at eight in the morning. =*org-notify-before*= and
 =*org-notify-day-time*= change both. =*org-notify-before*= is the number of
 minutes, 10 as standard; =0= or =nil= tells only when the time comes, and a
-=NOTIFY_BEFORE= property on one entry says otherwise for it.
+=NOTIFY_BEFORE= property on one entry says otherwise for it, in minutes
+(=15=) or as a time with its unit (=15m=, =1h=, =1h30m=).
 =*org-notify-day-time*= is the time of day as text, ="08:00"= as standard, as
 in =(setf *org-notify-day-time* "07:30")=; =nil= means an entry with a date
 and no time is never announced. The tag itself is
@@ -1408,6 +1410,9 @@ every link of the buffer as it is written, and the same key hides them again.
 | =[[file:chores.org]]=             | Another file                          |
 | =[[file:chores.org::*Mow the lawn]]= | A heading in another file          |
 | =[[https://orgmode.org][Org]]=    | A web page                            |
+
+On the web page an export makes, a heading's =CUSTOM_ID= is its id as
+written, so a link from elsewhere to =page.html#beds= reaches it.
 
 *** Making and following links
 

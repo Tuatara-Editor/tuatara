@@ -138,7 +138,7 @@ in the background, so that putting them in never holds the start up
   (tuatara.runtime:start-job-thread (make-saved-patterns-job (current-buffer)) #'define-saved-patterns-work
                                     :name "tuatara saved patterns"))
 
-(define-command save-named-pattern ()
+(define-command save-named-pattern (:cursors :once)
   "Save a pattern under a name, so that [[:NAME:]] stands for it in every
 regular expression searched for after, in this session and the next: the
 pattern is asked for as a filter's is, \\<pattern>\\[search-toggle-regex]
@@ -173,7 +173,7 @@ a pattern that would name itself through those saved.
                                           (message "[[:~a:]] now stands for ~:[literal ~;~]~a" name regex pattern))
                        (error (e) (message "~a: nothing saved" e))))))))))
 
-(define-command forget-named-pattern ()
+(define-command forget-named-pattern (:cursors :once)
   "Take away a pattern saved under a name (\\[save-named-pattern]), chosen from
 those saved: [[:NAME:]] stands for nothing after, in this session and the
 next. One your init file names as well keeps the init file's pattern."

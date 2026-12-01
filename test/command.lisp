@@ -254,7 +254,7 @@ defaults do."
 (define-test-answer tuatara.runtime:host-wake)
 (define-test-answer tuatara.runtime:host-say-problem text)
 (define-test-answer tuatara.runtime:host-secret-buffer-p buffer)
-(define-test-answer tuatara.io:host-writing-refusal path &key dirfd fd)
+(define-test-answer tuatara.io:host-writing-refusal path &key dirfd fd follow)
 (define-test-answer tuatara.io:host-tree-writing-refusal directory)
 (define-test-answer tuatara.io:host-say-writing words)
 (define-test-answer tuatara.io:host-save-transform buffer path)
@@ -353,7 +353,7 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
 (define-test (command text-objects-follow-normal-keys)
   ;; the text objects . makes again are the SELECT- commands NORMAL state binds under m, as its keymap
   ;; stands: a key added there counts, and stops counting when it goes
-  (flet ((counted-p (command) (member command (tuatara.defaults::selection-object-commands))))
+  (flet ((counted-p (command) (member command (tuatara.defaults::text-object-commands))))
     (true (counted-p 'tuatara.defaults::select-word))
     (false (counted-p 'tuatara.defaults::select-next-sibling))
     (unwind-protect

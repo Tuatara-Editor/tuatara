@@ -34,6 +34,23 @@ reports not yet shown."
     (false evaluated)
     (true (sb-concurrency:queue-empty-p tuatara.runtime:*debug-reports*))))
 
+(define-test (debug-reports kept-to-a-bound-while-unshown)
+  ;; with nothing showing them, the reports kept for *Debug* stop growing; the newest are kept, and a note says
+  ;; how many went
+  (let ((tuatara.runtime:*debug-reports* (sb-concurrency:make-queue))
+        (tuatara.runtime::*debug-log-stream* nil)
+        (most tuatara.runtime::+debug-reports-most+))
+    (dotimes (i (* 3 most))
+      (tuatara.runtime:queue-debug-report :test (princ-to-string i)))
+    (let ((held (sb-concurrency:list-queue-contents tuatara.runtime:*debug-reports*)))
+      (true (<= (length held) (1+ most)) "~:d held" (length held))
+      (is string= (princ-to-string (1- (* 3 most))) (fourth (car (last held))))
+      (true (find-if (lambda (report) (search "earlier reports left out" (fourth report))) held)))
+    ;; once shown, counting begins again
+    (loop while (sb-concurrency:dequeue tuatara.runtime:*debug-reports*))
+    (dotimes (i 10) (tuatara.runtime:queue-debug-report :test (princ-to-string i)))
+    (is = 10 (sb-concurrency:queue-count tuatara.runtime:*debug-reports*))))
+
 (define-test (debug-reports stops-go-past-ignored-errors)
   ;; a job's stop is no error that work giving up quietly swallows; a step of a cleanup goes past it
   (fail (tuatara.runtime:ignoring-errors-reported ("a step") (error 'tuatara.runtime:job-stopped))

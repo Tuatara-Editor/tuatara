@@ -72,7 +72,7 @@ point's line of a status first), then call THEN with its path."
                                   (mapcar (lambda (m) (make-candidate (first m) :annotation (second m))) modules))
                     :default (lambda (modules) (or at (first (first modules)))))))
 
-(define-command git-submodule-add ()
+(define-command git-submodule-add (:cursors :once)
   "Add a repository, its address asked for, as a submodule at a path asked
 for (named after the address when nothing is typed), cloned there."
   (with-git-repository (top)
@@ -88,7 +88,7 @@ for (named after the address when nothing is typed), cloned there."
                                 (format nil "Added the submodule ~a" (escape-controls path)))
               (message "Not a path within the repository: ~a" (escape-controls path))))))))
 
-(define-command git-submodule-update ()
+(define-command git-submodule-update (:cursors :once)
   "Check every submodule out at the commit this repository records (cloning
 those not checked out yet), and theirs in turn; with -r in the submodule menu
 at the newest commit of the branch each follows instead."
@@ -96,12 +96,12 @@ at the newest commit of the branch each follows instead."
     (git-over-network "Updating the submodules" top (append (list "submodule" "update" "--init" "--recursive") switches)
                       "Updated the submodules")))
 
-(define-command git-submodule-sync ()
+(define-command git-submodule-sync (:cursors :once)
   "Take each submodule's address again from .gitmodules, after it changed there."
   (with-git-repository (top)
     (git-run "Syncing the submodules" top (list "submodule" "sync" "--recursive") "Synced the submodules' addresses")))
 
-(define-command git-submodule-remove ()
+(define-command git-submodule-remove (:cursors :once)
   "Remove a submodule, asked for, after asking: its directory and its entry in
 .gitmodules go, the removal staged."
   (with-git-repository (top)
@@ -119,7 +119,7 @@ at the newest commit of the branch each follows instead."
                                             (message "Removed the submodule ~a" (escape-controls path)))
                                           :after (lambda () (git-refresh-repository top))))))))
 
-(define-command git-submodule-status ()
+(define-command git-submodule-status (:cursors :once)
   "Show the status of a submodule, asked for (the one on point's line first), as \\[git] shows a repository's."
   (with-git-repository (top)
     (git-ask-submodule "Status of submodule: " top
@@ -220,16 +220,16 @@ committed."
                                      pattern top))
             (t (git-add-ignore-pattern (concatenate 'string (or directory top) ".gitignore") pattern top))))))
 
-(define-command git-ignore-shared ()
+(define-command git-ignore-shared (:cursors :once)
   "Have git ignore a pattern asked for (the file on point's line, or the
 current one, offered), in the repository's .gitignore, committed with it."
   (git-ignore-in :shared))
 
-(define-command git-ignore-directory ()
+(define-command git-ignore-directory (:cursors :once)
   "Have git ignore a pattern asked for in the .gitignore of the current file's directory."
   (git-ignore-in :directory))
 
-(define-command git-ignore-private ()
+(define-command git-ignore-private (:cursors :once)
   "Have git ignore a pattern asked for here alone, in git's own exclude
 file, which is never committed."
   (git-ignore-in :private))
@@ -245,7 +245,7 @@ lists every action."
 
 ;;; Notes
 
-(define-command git-notes-edit ()
+(define-command git-notes-edit (:cursors :once)
   "Write a note on a commit asked for (the one on point's line first, else
 HEAD), its note so far shown to begin with: a note says more of a commit
 without changing it."
@@ -264,7 +264,7 @@ without changing it."
                                          (git-run "Writing a note" top (list "notes" "add" "-f" "-m" new revision)
                                                   (format nil "Wrote a note on ~a" revision))))))))))
 
-(define-command git-notes-remove ()
+(define-command git-notes-remove (:cursors :once)
   "Take away the note on a commit asked for."
   (with-git-repository (top)
     (git-ask-revision "Take the note away from: " top
@@ -272,7 +272,7 @@ without changing it."
                         (git-run "Taking a note away" top (list "notes" "remove" revision)
                                  (format nil "Took the note away from ~a" revision))))))
 
-(define-command git-notes-prune ()
+(define-command git-notes-prune (:cursors :once)
   "Take away the notes on commits the repository no longer has."
   (with-git-repository (top)
     (git-run "Pruning the notes" top (list "notes" "prune") "Pruned the notes")))
@@ -314,20 +314,20 @@ format given the directory, once done."
                                                     switches (list repository ref))
                                   (format nil done prefix))))))))))
 
-(define-command git-subtree-add ()
+(define-command git-subtree-add (:cursors :once)
   "Bring another repository's branch into a new directory of this one as a
 subtree, its history joined in (one commit with -s in the subtree menu)."
   (git-subtree "add" "Adding a subtree" "Added the subtree ~a"))
 
-(define-command git-subtree-pull ()
+(define-command git-subtree-pull (:cursors :once)
   "Bring the newer commits of another repository's branch into the subtree directory."
   (git-subtree "pull" "Pulling into a subtree" "Pulled into the subtree ~a"))
 
-(define-command git-subtree-push ()
+(define-command git-subtree-push (:cursors :once)
   "Send the commits that changed the subtree directory to another repository's branch."
   (git-subtree "push" "Pushing a subtree" "Pushed the subtree ~a"))
 
-(define-command git-subtree-split ()
+(define-command git-subtree-split (:cursors :once)
   "Make a history of the commits that changed a directory asked for, as if it
 were a repository of its own, and say the commit it ends at (a branch of it
 with =b in the subtree menu)."
@@ -356,9 +356,13 @@ newer commits, push the directory's, or split the directory's history off.
 ;;; Sparse checkouts
 
 (defun git-read-directories (prompt)
-  "Ask with PROMPT for directories of the repository, apart by spaces; NIL, said
-so, when one is not within it (GIT-INSIDE-PATH-P) or none is given."
-  (let ((directories (tuatara.text:split-words (read-string prompt) '(#\Space))))
+  "Ask with PROMPT for directories of the repository, apart by spaces, one
+with a space in its name in quotes as a shell takes it (\"My files\"); NIL,
+said so, when one is not within it (GIT-INSIDE-PATH-P) or none is given."
+  (multiple-value-bind (directories ok why) (tuatara.text:command-words (read-string prompt))
+    (unless ok
+      (message "~a" why)
+      (return-from git-read-directories nil))
     (cond ((null directories) (message "No directory given") nil)
           ((find-if-not #'git-inside-path-p directories)
            (message "Not a directory within the repository: ~a"
@@ -366,7 +370,7 @@ so, when one is not within it (GIT-INSIDE-PATH-P) or none is given."
            nil)
           (t directories))))
 
-(define-command git-sparse-set ()
+(define-command git-sparse-set (:cursors :once)
   "Check out only directories asked for (and the files at the top), the rest of
 the repository kept out of the files."
   (with-git-repository (top)
@@ -375,7 +379,7 @@ the repository kept out of the files."
         (git-run "Narrowing the checkout" top (list* "sparse-checkout" "set" "--cone" "--" directories)
                  (format nil "Checked out only ~{~a~^, ~}" directories))))))
 
-(define-command git-sparse-add ()
+(define-command git-sparse-add (:cursors :once)
   "Check out directories asked for too, in a sparse checkout."
   (with-git-repository (top)
     (let ((directories (git-read-directories "Check out the directories too: ")))
@@ -383,12 +387,12 @@ the repository kept out of the files."
         (git-run "Widening the checkout" top (list* "sparse-checkout" "add" "--" directories)
                  (format nil "Checked out ~{~a~^, ~} too" directories))))))
 
-(define-command git-sparse-disable ()
+(define-command git-sparse-disable (:cursors :once)
   "Check the whole repository out again."
   (with-git-repository (top)
     (git-run "Checking everything out" top (list "sparse-checkout" "disable") "The whole repository is checked out")))
 
-(define-command git-sparse-reapply ()
+(define-command git-sparse-reapply (:cursors :once)
   "Keep out of the files again what the sparse checkout leaves out, after a merge or a rebase brought some in."
   (with-git-repository (top)
     (git-run "Narrowing the checkout again" top (list "sparse-checkout" "reapply")

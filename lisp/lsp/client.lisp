@@ -929,7 +929,7 @@ again; \\[quit-window] closes."
                                    (mapcar (lambda (line) (format nil "  ~a~%" line)) (reverse (lsp-said server)))))
                            (list (string #\Newline)))))))
 
-(define-command lsp-events ()
+(define-command lsp-events (:cursors :once)
   "List the last messages to and from the language servers the current buffer
 is open in (all those running when it is in none), the newest last, and what
 each said on its error output: to see what a server was asked and answered

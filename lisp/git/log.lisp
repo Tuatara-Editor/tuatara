@@ -80,14 +80,14 @@ commits (*GIT-LOG-LENGTH* when not given)."
       switches
       (cons (format nil "--max-count=~d" *git-log-length*) switches)))
 
-(define-command git-log ()
+(define-command git-log (:cursors :once)
   "List the commits of the branch checked out, the latest first, a line
 each (*GIT-LOG-LENGTH* of them); RET shows one. The log menu's switches and
 options shape it."
   (with-git-repository (top switches)
     (git-show-log top "Log of HEAD" (git-log-menu-arguments switches))))
 
-(define-command git-log-other ()
+(define-command git-log-other (:cursors :once)
   "List the commits of a branch or revision asked for."
   (with-git-repository (top switches)
     (git-ask-branch "Log of: " top
@@ -98,25 +98,25 @@ options shape it."
                                     (append (git-log-menu-arguments switches) (list name "--"))))
                     :remote t :default :current)))
 
-(define-command git-log-branches ()
+(define-command git-log-branches (:cursors :once)
   "List the commits of every branch, the repository's own and its remotes'."
   (with-git-repository (top switches)
     (git-show-log top "Log of every branch"
                   (append (git-log-menu-arguments switches) (list "--branches" "--remotes")))))
 
-(define-command git-log-all ()
+(define-command git-log-all (:cursors :once)
   "List the commits of every reference: branches, remotes' branches, tags, stashes."
   (with-git-repository (top switches)
     (git-show-log top "Log of every reference" (append (git-log-menu-arguments switches) (list "--all")))))
 
-(define-command git-log-file ()
+(define-command git-log-file (:cursors :once)
   "List the commits that changed the file on point's line of a status, or
 the current file, following it across renames."
   (with-git-file (top path :switches switches :missing "No file here to list the log of")
     (git-show-log top (format nil "Log of ~a" (escape-controls path))
                   (append (git-log-menu-arguments switches) (list "--follow" "--" path)))))
 
-(define-command git-reflog ()
+(define-command git-reflog (:cursors :once)
   "List where HEAD has been, the latest first: each commit it was at and what
 moved it there (a commit, a checkout, a reset), as git's reflog keeps it."
   (with-git-repository (top)
@@ -179,23 +179,23 @@ goes before the --. EMPTY is said when it gives nothing."
                          words)
                      name :empty empty)))
 
-(define-command git-diff ()
+(define-command git-diff (:cursors :once)
   "Show every change of the repository not yet committed, staged or not, in a
 buffer of its own; the diff menu's switches shape it."
   (with-git-repository (top switches)
     (git-show-diff top "*git diff*" (append switches (list "--")) :head t)))
 
-(define-command git-diff-staged ()
+(define-command git-diff-staged (:cursors :once)
   "Show what is staged: the changes the next commit makes."
   (with-git-repository (top switches)
     (git-show-diff top "*git diff staged*" (append switches (list "--cached" "--")) :empty "Nothing staged")))
 
-(define-command git-diff-unstaged ()
+(define-command git-diff-unstaged (:cursors :once)
   "Show the changes not staged: those in the files beyond what is staged."
   (with-git-repository (top switches)
     (git-show-diff top "*git diff unstaged*" (append switches (list "--")) :empty "No changes not staged")))
 
-(define-command git-diff-revision ()
+(define-command git-diff-revision (:cursors :once)
   "Show how the files differ from a revision asked for (a branch, a tag, a commit)."
   (with-git-repository (top switches)
     (git-ask-branch "Compare the files with: " top
@@ -204,7 +204,7 @@ buffer of its own; the diff menu's switches shape it."
                       (git-show-diff top (format nil "*git diff ~a*" name) (append switches (list name "--"))))
                     :remote t)))
 
-(define-command git-diff-range ()
+(define-command git-diff-range (:cursors :once)
   "Show what changed between two revisions asked for: from the first to the second."
   (with-git-repository (top switches)
     (git-ask "Reading the branches" top #'git-branches-and-head
@@ -216,7 +216,7 @@ buffer of its own; the diff menu's switches shape it."
                        (git-show-diff top (format nil "*git diff ~a..~a*" from to)
                                       (append switches (list from to "--")))))))))))
 
-(define-command git-diff-commit ()
+(define-command git-diff-commit (:cursors :once)
   "Show a commit asked for (the one on the line first): what it says and its changes."
   (with-git-repository (top)
     (git-ask-revision "Show commit: " top (lambda (hash) (git-show-commit top hash)) :commits-only t)))

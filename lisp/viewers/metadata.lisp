@@ -293,7 +293,7 @@ when it has none. PAGES as EXIF-READ takes it."
           (let* ((latitude (exif-degrees (tag :gps 2) (tag :gps 1)))
                  (longitude (exif-degrees (tag :gps 4) (tag :gps 3)))
                  (altitude (let ((a (first (tag :gps 6))))
-                             (and (consp a) a (cdr a) (plusp (cdr a)) (/ (car a) (cdr a)))))
+                             (and (consp a) (cdr a) (plusp (cdr a)) (/ (car a) (cdr a)))))
                  (below (let ((r (tag :gps 5))) (and (vectorp r) (plusp (length r)) (= 1 (aref r 0)))))
                  (thumbnail (first (tag :thumbnail #x0202))))
             (metadata-section
@@ -315,7 +315,7 @@ when it has none. PAGES as EXIF-READ takes it."
                       collect (cons (format nil "~a~@[ (~a)~]"
                                             (or (cdr (assoc number (if (eq part :gps) *exif-gps-tags* *exif-tags*)))
                                                 (format nil "Tag 0x~4,'0x" number))
-                                            (case part (:gps nil) (:exif nil) (:thumbnail "thumbnail") (t nil)))
+                                            (and (eq part :thumbnail) "thumbnail"))
                                     (exif-value-words number value))))))))))
 
 ;;; Pictures: where each kind keeps its EXIF and text
@@ -789,6 +789,16 @@ and where the next begins, past its null (NUL) (two octets wide in UTF-16)."
       (let ((nul (position 0 octets :start start :end end)))
         (if nul (values nul (1+ nul)) (values end end)))))
 
+(defun id3-values (octets start end encoding)
+  "The values of the ID3 text frame of ENCODING in OCTETS from START below
+END, joined by /: a frame of version 2.4 keeps several (two artists) apart
+by a null (NUL), and one after the last ends it."
+  (format nil "~{~a~^/~}"
+          (loop with at = start
+                while (< at end)
+                collect (multiple-value-bind (stop next) (id3-split octets at end encoding)
+                          (prog1 (id3-text octets at stop encoding) (setf at next))))))
+
 (defun id3-synchsafe (octets at)
   "The number ID3 writes synchsafe in the four octets of OCTETS from AT, seven
 bits in each."
@@ -840,9 +850,7 @@ when OCTETS is only its start."
                                                   (if (char= (char id 0) #\W)
                                                       (octets-text tag next cut)
                                                       (id3-text tag next cut encoding)))))
-                                       ((char= (char id 0) #\T) (substitute #\/
-                                                                            (code-char 0)
-                                                                            (id3-text tag (1+ data) cut encoding)))
+                                       ((char= (char id 0) #\T) (id3-values tag (1+ data) cut encoding))
                                        ((char= (char id 0) #\W) (octets-text tag data cut))
                                        ((member id '("COMM" "USLT" "COM" "ULT") :test #'string=)
                                         ;; a frame too short for its language is read as empty
@@ -1012,12 +1020,11 @@ from, the SELinux label, ACLs)."
    "Extended attributes"
    (loop for name in (tuatara.io:fd-xattr-names fd)
          for value = (tuatara.io:fd-xattr-value fd name)
+         for text = (and value (every (lambda (o) (or (>= o 32) (member o '(0 9 10 13)))) value)
+                         (handler-case (sb-ext:octets-to-string value :external-format :utf-8)
+                           (sb-int:character-decoding-error () nil)))
          collect (cons name (cond ((null value) "(cannot be read)")
-                                  ((and (every (lambda (o) (or (>= o 32) (member o '(0 9 10 13)))) value)
-                                        (handler-case (sb-ext:octets-to-string value :external-format :utf-8)
-                                          (sb-int:character-decoding-error () nil)))
-                                   (string-right-trim (string (code-char 0))
-                                                      (sb-ext:octets-to-string value :external-format :utf-8)))
+                                  (text (string-right-trim (string (code-char 0)) text))
                                   (t (format nil
                                              "~a (~:d octets)"
                                              (tuatara.text:octets-hex value :end (min 64 (length value)) :upper-case t)
@@ -1371,7 +1378,7 @@ it says :ask, only of a file encrypted to keys it names."
                                                   "in your keyring by gpg --list-keys.")))))
     (t t)))
 
-(define-command show-file-metadata ()
+(define-command show-file-metadata (:cursors :once)
   "Show what the file shown is and what it says of itself, in a buffer of its
 own, which \\`q' closes: the file the buffer visits, the entry on the line in
 a list of a directory, the PDF or picture in its view; with

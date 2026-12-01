@@ -63,10 +63,10 @@ stopped; NIL for a look started again or stopped since."
 
 (defun surroundings-refusal (buffer)
   "Why the file BUFFER shows may not be looked at with what is around it (its
-directory, its repository), a phrase, or NIL when it may: BUFFER has no file,
-or opened it safely, whose surroundings may not be read, or shows text no
-program may see (decrypted: :PLAINTEXT), or the copy of a file on another
-machine, whose surroundings here are not its own."
+directory, its repository), a phrase, or NIL when it may. It may not when
+BUFFER has no file, or opened it safely, whose surroundings may not be read, or
+shows text no program may see (decrypted: :PLAINTEXT), or the copy of a file on
+another machine, whose surroundings here are not its own."
   (cond ((null (tuatara.buffer:buffer-file buffer)) "it has no file")
         ((tuatara.io:safe-visit-p buffer) "it is opened safely")
         ((buffer-remote buffer) "it is the copy of a file on another machine")

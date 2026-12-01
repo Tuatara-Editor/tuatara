@@ -294,7 +294,7 @@ others are where Steel Bank Common Lisp (SBCL)'s source records say."
           (source-location-pieces symbol :function)
           (list (format nil "~%~a~%" (documentation-text symbol 'function)))))
 
-(define-command describe-command ()
+(define-command describe-command (:cursors :once)
   "Show what a command does, which keys run it and where it is defined, the
 file a link that shows the definition. Every command is offered, those made
 for another kind of buffer too."
@@ -397,7 +397,7 @@ describe-command gives it, with its keys."
                 (source-location-pieces symbol :function)
                 (list (string #\Newline))))))
 
-(define-command describe-function ()
+(define-command describe-function (:cursors :once)
   "Show what a function, macro or command does: its parameters, its
 documentation, the keys that run it when it is a command, and where it is
 defined, the file a link that shows the definition. The one named at point in a
@@ -413,7 +413,7 @@ alone describes it."
     (when (and (symbolp chosen) chosen)
       (show-help-pieces (describe-function-pieces chosen)))))
 
-(define-command describe-key ()
+(define-command describe-key (:cursors :once)
   "Read a key sequence and show the command it runs and that command's
 documentation, the question taken away once the keys are read."
   (let ((specs '()))
@@ -528,14 +528,14 @@ and its source file."
             source
             (and source (list (string #\Newline))))))
 
-(define-command describe-variable ()
+(define-command describe-variable (:cursors :once)
   "Show a variable's value and documentation, and where it is defined, the
 file a link that shows the definition."
   (let ((chosen (completing-read "Describe variable: " (variable-candidates) :require-match t)))
     (when (symbolp chosen)
       (show-help-pieces (lambda () (describe-variable-pieces chosen))))))
 
-(define-command apropos-command ()
+(define-command apropos-command (:cursors :once)
   "List the commands and variables whose names or documentation match the
 words typed, in *Apropos*. Each name is a link to its description:
 \\<help-mode>\\[push-button] on it, or a click, shows that in *Help*;
@@ -583,7 +583,7 @@ INDENT on, at least a space after the keys."
   (format out "~a~a~a~a~%" indent (if marked (mark-key keys) keys)
           (column-text "" (max 1 (- 22 (text-columns keys)))) what))
 
-(define-command describe-bindings ()
+(define-command describe-bindings (:cursors :once)
   "List every key binding in effect, keymap by keymap, each followed by the
 keymaps it falls through to. A key that does nothing here, as one a mode
 takes away, is listed as (none here), in the mode's keymap and in those
@@ -656,13 +656,13 @@ is in it already."
       (message "~a" line))
   line)
 
-(define-command tuatara-version ()
+(define-command tuatara-version (:cursors :once)
   "Say which Tuatara this is: its version, the commit it was built from and
 when, the Steel Bank Common Lisp (SBCL) it runs on, and where it shows (a
 window, the terminal). With \\[universal-argument], put that at point instead."
   (say-or-insert (tuatara:version-line (tuatara.frontend:frontend-description (editor-frontend *editor*)))))
 
-(define-command view-echo-area-messages ()
+(define-command view-echo-area-messages (:cursors :once)
   "Show the *Messages* buffer: the messages shown in the echo area so far,
 repeats counted, the latest at the end. It goes where place-buffers puts it: as
 standard, in a window across the bottom, 30% of the height, which is selected

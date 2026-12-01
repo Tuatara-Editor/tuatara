@@ -24,30 +24,39 @@
 
 (in-package #:tuatara.defaults)
 
+(defparameter *path-escapes* '((#\\ . #\\) (#\n . #\Newline) (#\r . #\Return) (#\t . #\Tab))
+  "The escapes of a path in a list kept between sessions, an alist of the letter
+after a backslash to the character it stands for (ESCAPE-PATH, UNESCAPE-PATH).")
+
 (defun escape-path (path)
   "PATH as a line of a list kept between sessions writes it: a backslash, a
 newline, a carriage return and a tab in it written \\\\, \\n, \\r and \\t,
 so that a list may part its fields by tabs."
   (with-output-to-string (out)
     (loop for c across path
-          do (case c
-               (#\\ (write-string "\\\\" out))
-               (#\Newline (write-string "\\n" out))
-               (#\Return (write-string "\\r" out))
-               (#\Tab (write-string "\\t" out))
-               (t (write-char c out))))))
+          do (let ((escape (rassoc c *path-escapes*)))
+               (cond (escape (write-char #\\ out) (write-char (car escape) out))
+                     (t (write-char c out)))))))
 
 (defun unescape-path (text)
   "The path a line of a list kept between sessions writes as TEXT
 \(ESCAPE-PATH): \\\\, \\n, \\r and \\t back to a backslash, a newline, a carriage
 return and a tab, any other backslash kept as it is (UNESCAPE-WITH)."
-  (unescape-with text '((#\\ . #\\) (#\n . #\Newline) (#\r . #\Return) (#\t . #\Tab))))
+  (unescape-with text *path-escapes*))
 
 (defun state-line-fields (line)
   "The fields of LINE, a line of a list kept between sessions, a tab ending
 each: a list of strings. A later release may add fields at the end, which a
 list reading the first ones passes over."
   (uiop:split-string line :separator '(#\Tab)))
+
+(defun state-fields-line (fields)
+  "The line of a list kept between sessions holding FIELDS, strings written as
+they are, parted by tabs, as STATE-LINE-FIELDS reads them back."
+  (with-output-to-string (out)
+    (loop for (field . more) on fields
+          do (write-string field out)
+             (when more (write-char #\Tab out)))))
 
 (defun state-line-path (line &optional (start 0))
   "The path LINE, a line of a list kept between sessions, writes from START to
@@ -56,8 +65,9 @@ release may add fields; an empty string when there is none."
   (unescape-path (subseq line start (position #\Tab line :start start))))
 
 (defun digits-word-p (word)
-  "True when WORD is one or more figures 0 to 9."
-  (and (plusp (length word)) (every #'digit-char-p word)))
+  "True when WORD is one to twenty figures 0 to 9, as many as a place, size or
+time in nanoseconds a list writes may take."
+  (and (whole-number word :digits-only t :most-digits 20) t))
 
 (defun field-line-key (fields index &optional (first-ok (constantly t)))
   "A LINE-KEY for a list whose lines part their fields by tabs: what field
@@ -304,9 +314,8 @@ says (STATE-VERSION-LINE), under its name or the one it had before
              (and (string= name line :start2 10 :end2 (min (length line) (+ 10 (length name))))
                   (< start (length line) (+ start 7))
                   (char= #\Space (char line (1- start)))
-                  (every #'digit-char-p (subseq line start))
-                  (let ((version (parse-integer line :start start)))
-                    (and (plusp version) version))))))
+                  (let ((version (whole-number line :start start :digits-only t)))
+                    (and version (plusp version) version))))))
     (and (uiop:string-prefix-p "# tuatara " line)
          (or (version-under (state-list-name list))
              (and (state-list-formerly list) (version-under (state-list-formerly list)))))))

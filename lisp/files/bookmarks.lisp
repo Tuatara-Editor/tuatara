@@ -25,8 +25,7 @@ the place; then, when there are any, the categories with a comma between
 them, and the word safe for a file opened safely. Fields after those are
 passed over (STATE-LINE-FIELDS)."
   (let ((fields (state-line-fields line)))
-    (when (and (<= 4 (length fields)) (plusp (length (first fields))) (every #'digit-char-p (first fields))
-               (< (length (first fields)) 19))
+    (when (and (<= 4 (length fields)) (digits-word-p (first fields)))
       (destructuring-bind (offset name path context &optional (categories "") (safe "") &rest later) fields
         (declare (ignore later))
         (let ((name (unescape-path name)) (path (unescape-path path)))
@@ -70,10 +69,9 @@ of names (BOOKMARK-RECORD)."
   "The line of the bookmarks file for BOOKMARK (MAKE-BOOKMARK): the categories
 and safe last, when it has them."
   (destructuring-bind (name path offset context &optional categories safe) bookmark
-    (format nil "~d~c~a~c~a~c~a~:[~2*~;~c~a~]~:[~;~csafe~]"
-            offset #\Tab (escape-path name) #\Tab (escape-path path) #\Tab (escape-path context)
-            (or categories safe) #\Tab (escape-path (format nil "~{~a~^,~}" categories))
-            safe #\Tab)))
+    (state-fields-line (list* (princ-to-string offset) (escape-path name) (escape-path path) (escape-path context)
+                              (and (or categories safe)
+                                   (cons (escape-path (format nil "~{~a~^,~}" categories)) (and safe '("safe"))))))))
 
 (define-state-list *bookmarks* "bookmarks" 'parse-bookmark-line 'bookmark-line '*bookmarks-kept*
   :header (format nil "# Bookmarks, the latest set or gone to first, one a line. A tab ends each~%~
@@ -114,7 +112,7 @@ offered and new ones typed (READ-SEVERAL), CURRENT, a list, written in first."
                                                        :initial (format nil "~{~a, ~}" current)
                                                        :none "no category" :more "no more categories"))))
 
-(define-command bookmark-set ()
+(define-command bookmark-set (:cursors :once)
   "Keep where point is in the current file (or the directory a directory list shows
 and the entry the cursor is on) under a name you give, the file's name offered,
 then in the categories you choose, those used already offered, new ones typed
@@ -160,13 +158,13 @@ It becomes the latest."
                                        :require-match t)))
           (if (stringp chosen) (find-bookmark chosen) chosen)))))
 
-(define-command bookmark-jump ()
+(define-command bookmark-jump (:cursors :once)
   "Go to a bookmark, chosen by its name (each listed with its file): its file
 visited, point where it was set, found again when the text above it changed."
   (let ((bookmark (read-bookmark "Jump to bookmark: ")))
     (when bookmark (go-to-bookmark bookmark))))
 
-(define-command bookmark-delete ()
+(define-command bookmark-delete (:cursors :once)
   "Forget a bookmark, chosen by its name."
   (let ((bookmark (read-bookmark "Delete bookmark: ")))
     (when bookmark
@@ -318,7 +316,7 @@ another key means the list is out of date (KEEP-SHOWN-CURRENT)."
 
 (keep-shown-current 'bookmarks-mode 'bookmarks-key)
 
-(define-command bookmark-manager ()
+(define-command bookmark-manager (:cursors :once)
   "Manage the bookmarks in a list, as the buffer list (\\[buffer-manager]) manages
 buffers, in sections: one for each category (\\[bookmark-set] asks for them),
 its heading saying how many it holds, then one for the bookmarks in none; a
@@ -376,7 +374,7 @@ one in no other is deleted (BOOKMARKS-DELETE)."
   (declare (ignore mark))
   (bookmarks-delete list places))
 
-(define-command bookmark-set-categories ()
+(define-command bookmark-set-categories (:cursors :once)
   "Say which categories the bookmark on the current line is in, or the marked
 ones (>) are, the sections holding them unfolded first: those used already
 offered, new ones typed, several apart by commas; the bookmark's own written
@@ -401,7 +399,7 @@ in first, to change. Each is then listed under each of its categories."
           (unmark-list list)
           (message "~:[In no category~;~:*In ~{~a~^, ~}~]" categories)))))
 
-(define-command bookmark-rename ()
+(define-command bookmark-rename (:cursors :once)
   "Give the bookmark on the current line another name, in every section it is
 in; a name another bookmark has already is taken from it after asking."
   (let ((bookmark (list-member-at (current-buffer))))
@@ -411,7 +409,8 @@ in; a name another bookmark has already is taken from it after asking."
                                                       :initial (bookmark-name bookmark) :select-initial t))))
           (when (and (plusp (length name)) (string/= name (bookmark-name bookmark))
                      (or (null (find-bookmark name))
-                         (yes-or-no-p* (format nil "~a is the name of another bookmark: replace that one?" name))))
+                         (yes-or-no-p* (format nil "Replace bookmark ~a?" name)
+                                       :details "Another bookmark has that name; it goes.")))
             (state-list-drop *bookmarks* (list (bookmark-name bookmark)))
             (state-list-put *bookmarks* (list (make-bookmark name (bookmark-place bookmark)
                                                              (bookmark-categories bookmark))))

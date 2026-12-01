@@ -98,6 +98,18 @@ in *Macro expansion*; with C-u the expansion goes in after the call.")
       (let ((symbol (find-symbol "MACROEXPAND-TEST-SETTING" :tuatara-user)))
         (when symbol (fmakunbound symbol) (unintern symbol :tuatara-user))))))
 
+(define-test (macroexpansion size-and-depth-bounded)
+  ;; a very deep or long call, or #* asking for a huge vector, is refused without reading it
+  (let ((package (find-package :tuatara-user)))
+    (flet ((refusal (text)
+             (nth-value 1 (tuatara.defaults::read-expansion-call text package))))
+      (is string= "it is nested too deeply to read"
+          (refusal (concatenate 'string (make-string 20000 :initial-element #\() "a")))
+      (is string= "it is too long to read"
+          (refusal (format nil "(list ~a)" (make-string 70000 :initial-element #\1))))
+      (is string= "#* in it would make a vector too long" (refusal "(list #10000000000000*1)"))
+      (false (refusal "(list #3*101)")))))
+
 (define-modal-test (macroexpansion only-the-call-is-read)
   ;; the call is read once, #. refused, and anything after it is refused rather than evaluated
   (let ((marker (format nil "~amacroexpand-~d" (namestring *test-state-directory*) (random 1000000)))

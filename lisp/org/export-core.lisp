@@ -60,6 +60,9 @@ picture.")
   (trusted '()
            :documentation "The texts of the setup files ORG-EXPORT read from trusted directories
 \(EXPORT-TRUSTED-PATH-P).")
+  (untrusted-files '()
+                   :documentation "The paths of the setup files ORG-EXPORT read from directories not trusted
+\(EXPORT-TRUSTED-PATH-P), latest first.")
   (refused '()
            :documentation "The names of the pictures the template of ORG-EXPORT asks for that the note names from
 where they may not come, left out.")
@@ -265,8 +268,10 @@ being exported: NIL when it cannot be read, or when it is larger than
                         (ignoring-errors-reported ("reading the setup file ~a" path)
                                                   (tuatara.io:file-text path :limit *org-file-read-limit*
                                                                         :too-large #'too-large)))))
-            (when (and text *org-export* (export-trusted-path-p path))
-              (push text (org-export-trusted *org-export*)))
+            (when (and text *org-export*)
+              (if (export-trusted-path-p path)
+                  (push text (org-export-trusted *org-export*))
+                  (pushnew path (org-export-untrusted-files *org-export*) :test #'string=)))
             (when setups (setf (gethash path setups) text))
             text)))))
 
@@ -351,7 +356,7 @@ another is given, when not given."
         default
         (cond ((string-equal value "t") t)
               ((string-equal value "nil") nil)
-              ((and (every #'digit-char-p value) (whole-number value :most-digits 9)))
+              ((whole-number value :digits-only t :most-digits 9))
               (t value)))))
 
 (defun org-export-headline-levels ()
@@ -463,8 +468,7 @@ its arguments in."
              (let* ((name (or (first args) ""))
                     (counters (org-export-macro-counters *org-export*)))
                (cond ((equal (second args) "-") (princ-to-string (gethash name counters 0)))
-                     ((and (second args) (every #'digit-char-p (second args))
-                           (whole-number (second args) :most-digits 9))
+                     ((whole-number (second args) :digits-only t :most-digits 9)
                       (princ-to-string (setf (gethash name counters) (whole-number (second args)))))
                      (t (princ-to-string (incf (gethash name counters 0)))))))
             (t
@@ -595,7 +599,7 @@ length read."
   (let* ((start (length "redacted:"))
          (n (whole-number value :start start :most-digits 9)))
     (cond (n (max 1 (min *org-export-most-redacted* n)))
-          ((and (< start (length value)) (not (find-if-not #'digit-char-p value :start start)))
+          ((and (< start (length value)) (not (find-if-not #'ascii-digit-p value :start start)))
            *org-export-most-redacted*)
           (t 1))))
 
@@ -1003,7 +1007,7 @@ number below 100, or NIL for all."
     (values (cdr (assoc (first words) '(("headlines" . :headlines) ("tables" . :tables) ("figures" . :figures))
                         :test #'string-equal))
             (let ((depth (second words)))
-              (and depth (<= 1 (length depth) 2) (every #'digit-char-p depth) (parse-integer depth))))))
+              (whole-number depth :digits-only t :most-digits 2)))))
 
 (defun org-export-picture-alone-p (paragraph &optional (picture-p #'org-latex-image-link-p))
   "True when PARAGRAPH holds a picture alone, a link to one with nothing else

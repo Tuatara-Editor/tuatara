@@ -553,7 +553,7 @@ only when they are digits."
               (cond ((string= name "table style") (setf (getf design :table-style) value))
                     ((string= name "table position") (setf (getf design :table-position) value))
                     ;; an abstract numbering's id, which goes into the document as it is
-                    ((not (every #'digit-char-p value)))
+                    ((not (whole-number value :digits-only t :most-digits 9)))
                     ((string= name "bullets") (setf (getf design :bullets) value))
                     ((string= name "numbers") (setf (getf design :numbers) value))))))))))
 

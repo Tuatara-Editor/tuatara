@@ -427,21 +427,18 @@ ROOT. NIL when none is set, or they cannot be read."
     (when group
       (loop for path = (string-right-trim "/" group) then (subseq path 0 (or (position #\/ path :from-end t) 0))
             for max = (file-first-line (concatenate 'string root path "/memory.max"))
-            do (when (and max (plusp (length max)) (every #'digit-char-p max))
-                 (let ((kb (floor (parse-integer max) 1024)))
-                   (setf lowest (if lowest (min lowest kb) kb))))
+            do (let ((octets (tuatara.text:whole-number max :digits-only t :most-digits 30)))
+                 (when octets
+                   (let ((kb (floor octets 1024)))
+                     (setf lowest (if lowest (min lowest kb) kb)))))
             while (plusp (length path))))
     lowest))
 
 (defun memory-kb ()
-  "The memory Tuatara may use, in kilobytes: the machine's, as /proc/meminfo
-says, or less under a memory limit (MEMORY-LIMIT-KB). NIL when unknown."
-  (let ((total (tuatara.runtime:ignoring-errors-reported ("reading /proc/meminfo")
-                 (with-open-file (in "/proc/meminfo")
-                   (loop for line = (read-line in nil)
-                         while line
-                         when (uiop:string-prefix-p "MemTotal:" line)
-                           return (parse-integer line :start 9 :junk-allowed t)))))
+  "The memory Tuatara may use, in kilobytes: the machine's
+\(TUATARA.RUNTIME:PHYSICAL-MEMORY), or less under a memory limit
+\(MEMORY-LIMIT-KB). NIL when unknown."
+  (let ((total (let ((octets (tuatara.runtime:physical-memory))) (and (plusp octets) (floor octets 1024))))
         (limit (memory-limit-kb)))
     (if (and total limit) (min total limit) (or total limit))))
 
@@ -772,7 +769,7 @@ one value given twice with two values is refused."
   "True when ARGUMENT looks like a place asked for, a + and then only digits
 and colons, as +120, +120:8, +5: or +:3."
   (and (> (length argument) 1) (char= (char argument 0) #\+)
-       (every (lambda (c) (or (digit-char-p c) (char= c #\:))) (subseq argument 1))))
+       (every (lambda (c) (or (tuatara.text:ascii-digit-p c) (char= c #\:))) (subseq argument 1))))
 
 (defun place-argument (argument)
   "The line and the column (NIL when none) a command-line argument such as
@@ -782,9 +779,10 @@ numbers of up to nine digits."
     (let* ((colon (position #\: argument))
            (line (subseq argument 1 colon))
            (column (and colon (subseq argument (1+ colon)))))
-      (flet ((number-p (text) (and (plusp (length text)) (< (length text) 10) (every #'digit-char-p text))))
-        (when (and (number-p line) (or (null column) (number-p column)))
-          (values (parse-integer line) (and column (parse-integer column))))))))
+      (flet ((number (text) (tuatara.text:whole-number text :digits-only t :most-digits 9)))
+        (let ((line-number (number line)) (column-number (and column (number column))))
+          (when (and line-number (or (null column) column-number))
+            (values line-number column-number)))))))
 
 (defun read-places (arguments directory)
   "ARGUMENTS, the files named on the command line, each with the line and

@@ -921,8 +921,9 @@ buffer =*lisp-scratch*= (~M-x lisp-scratch~) and your init file.
   value, and runs only what you typed.
 - ~C-c C-m~ (=lisp-macroexpand=) shows a macro call expanded once,
   laid out in a window of its own, and ~C-c M-m~ expanded all the way down.
-  Expanding only looks: a call holding =#.=, =#S=, =#A= or =#P=, a
-  =macrolet=, or an operator the expander would run (=compiler-let= and
+  Expanding only looks: a call holding =#.=, =#S=, =#A=, =#P= or =#*= with a
+  count above 1024, a call longer than 64 KB or with more than 200 brackets
+  open at once, a =macrolet=, or an operator the expander would run (=compiler-let= and
   SBCL's own special operators), anywhere in it and inside a backquote's
   commas too, is not expanded, and the echo area says why. Reading the call
   adds no names to any package: a name written with its package

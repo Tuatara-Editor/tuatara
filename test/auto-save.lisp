@@ -444,3 +444,21 @@ since its last step but one began."
     (let ((*session-messages-start* (tuatara.buffer:buffer-size (tuatara.command::messages-buffer))))
       (tuatara.command:log-message "said after")
       (is string= (format nil "said after~%") (messages-since-step)))))
+
+(define-test (auto-save copy-of-a-buffer-killed-meanwhile-deleted)
+  ;; a copy whose writing ends after its buffer, with nothing to save, was killed is deleted, not left newer than
+  ;; the file
+  (with-test-directory (dir)
+    (let* ((file (namestring (merge-pathnames "notes.txt" dir)))
+           (copies (namestring (merge-pathnames "copies/" dir)))
+           (tuatara-user:*auto-save-directory* copies)
+           (copy (tuatara.defaults::auto-save-path file copies))
+           (buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "notes.txt"))))
+      (alexandria:write-string-into-file "the file" file)
+      (tuatara.io:ensure-private-directory copies)
+      (alexandria:write-string-into-file "older words" copy)
+      (let ((job (tuatara.defaults::make-auto-save-job buffer 1 copy)))
+        (setf (tuatara.runtime:job-status job) :done)
+        (tuatara.buffer:kill-buffer buffer)
+        (tuatara.runtime:job-take-in job))
+      (false (probe-file copy)))))

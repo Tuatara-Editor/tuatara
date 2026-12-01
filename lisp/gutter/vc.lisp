@@ -296,7 +296,7 @@ be looked at (SURROUNDINGS-REFUSAL), as one opened safely."
   (when (and *vc-gutter-enabled* (not (surroundings-refusal buffer)))
     (vc-start-refresh buffer)))
 
-(define-command vc-gutter-refresh ()
+(define-command vc-gutter-refresh (:cursors :once)
   "Recompute the version-control marks of the current buffer from git; none
 for a buffer with no file, or one whose file's repository may not be read, as
 one opened safely."
@@ -306,7 +306,7 @@ one opened safely."
         (progn (vc-attach (current-buffer))
                (message "Version-control marks being worked out again")))))
 
-(define-command vc-gutter-mode ()
+(define-command vc-gutter-mode (:cursors :once)
   "Switch the version-control gutter on or off for all buffers; with a count,
 on when it is positive, off when it is zero or less. Switched on, each buffer
 with a file has its marks worked out again once a window shows it."

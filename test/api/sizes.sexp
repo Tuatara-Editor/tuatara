@@ -17,7 +17,6 @@
 (:FUNCTION "lisp/search/files.lisp" "search-files-as-read" 195)
 (:FUNCTION "lisp/search/record-filters.lisp" "lines-found" 92)
 (:FUNCTION "lisp/search/substitute.lisp" "run-substitution" 89)
-(:FUNCTION "lisp/viewers/inner-pictures.lisp" "heif-structure" 118)
 (:FUNCTION "lisp/viewers/inner-pictures.lisp" "jpeg-inner-pictures" 82)
 (:FUNCTION "lisp/viewers/inner-pictures.lisp" "photoshop-layers" 81)
 (:FUNCTION "lisp/viewers/inner-pictures.lisp" "tiff-inner-pictures" 82)

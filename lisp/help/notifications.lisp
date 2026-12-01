@@ -80,7 +80,7 @@ same. Title and words are kept on one line, cut where they are long
                     *notify-program* (outside-program-install-words :notify))
            nil))))
 
-(define-command view-notifications ()
+(define-command view-notifications (:cursors :once)
   "Show *Notifications*, what was told so far this session, the agenda's
 entries tagged :notify: as their time came and what packages told, a line
 each with the date and time it was told and who told it, the latest at the

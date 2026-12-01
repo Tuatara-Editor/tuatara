@@ -16,14 +16,22 @@
 
 (defun zip-octets (entries)
   "A zip archive holding ENTRIES, each (NAME . OCTETS) or (NAME . STRING), a
-string as UTF-8, in the order given, stored uncompressed, as octets."
+string as UTF-8, in the order given, stored uncompressed, as octets. A
+ZIP-ERROR, before anything is made, when the archive would pass what a zip
+archive without zip64 holds: 4 GB in all, 65,534 entries (65,535 would
+mark a zip64 archive), or a name of 65,535 octets."
   (let* ((entries (mapcar (lambda (entry)
                             (let ((data (cdr entry)))
                               (cons (tuatara.text:string-octets (car entry))
                                     (if (stringp data) (tuatara.text:string-octets data) data))))
                           entries))
-         (out (make-array (+ 22 (loop for (name . data) in entries sum (+ 30 46 (* 2 (length name)) (length data))))
-                          :element-type '(unsigned-byte 8)))
+         (size (+ 22 (loop for (name . data) in entries sum (+ 30 46 (* 2 (length name)) (length data)))))
+         (out (progn
+                (when (or (>= size #xFFFFFFFF) (>= (length entries) #xFFFF)
+                          (some (lambda (entry) (> (length (car entry)) #xFFFF)) entries))
+                  (zip-fail "~:d entries of ~:d octets in all are too many for a zip archive without zip64"
+                            (length entries) size))
+                (make-array size :element-type '(unsigned-byte 8))))
          (fill 0)
          (central '()))
     (labels ((put16 (n) (octets-put-integer out n 2 :at fill) (incf fill 2))

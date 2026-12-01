@@ -259,7 +259,7 @@ shown, or with CENTRE. The day point leaves is kept for \\<*tuatara-calendar-key
       (dolist (window (buffer-windows buffer))
         (setf (tuatara.display:window-point window) (1- (third place)))))))
 
-(define-command calendar ()
+(define-command calendar (:cursors :once)
   "Show the calendar: the month of today and the months either side, below the
 window you are in, point on today. Its keys are calendar mode's
 \(\\[describe-bindings] there lists them): \\<calendar-mode>\\[calendar-forward-day] and
@@ -267,7 +267,7 @@ window you are in, point on today. Its keys are calendar mode's
 \\[calendar-goto-today] today, \\[quit-window] leaves."
   (calendar-open (org-today)))
 
-(define-command calendar-here ()
+(define-command calendar-here (:cursors :once)
   "Show the calendar in the window you are in, in place of its buffer, point
 on today; \\<calendar-mode>\\[quit-window] brings that buffer back. \\[calendar] shows it below instead."
   (let* ((buffer (calendar-buffer))
@@ -305,39 +305,39 @@ negative): the same day of the month, or the month's last when it has fewer."
 the month, or the month's last when it has fewer."
   (calendar-show-day (current-buffer) (day-months-on (calendar-cursor-date) months)))
 
-(define-command calendar-forward-day ()
+(define-command calendar-forward-day (:cursors :once)
   "Move point a day on in the calendar; with a count, that many."
   (calendar-move (prefix)))
 
-(define-command calendar-backward-day ()
+(define-command calendar-backward-day (:cursors :once)
   "Move point a day back in the calendar; with a count, that many."
   (calendar-move (- (prefix))))
 
-(define-command calendar-forward-week ()
+(define-command calendar-forward-week (:cursors :once)
   "Move point a week on in the calendar; with a count, that many."
   (calendar-move (* 7 (prefix))))
 
-(define-command calendar-backward-week ()
+(define-command calendar-backward-week (:cursors :once)
   "Move point a week back in the calendar; with a count, that many."
   (calendar-move (* -7 (prefix))))
 
-(define-command calendar-forward-month ()
+(define-command calendar-forward-month (:cursors :once)
   "Move point a month on in the calendar, to the same day of the month (or its last); with a count, that many."
   (calendar-move-months (prefix)))
 
-(define-command calendar-backward-month ()
+(define-command calendar-backward-month (:cursors :once)
   "Move point a month back in the calendar, to the same day of the month (or its last); with a count, that many."
   (calendar-move-months (- (prefix))))
 
-(define-command calendar-forward-year ()
+(define-command calendar-forward-year (:cursors :once)
   "Move point a year on in the calendar; with a count, that many."
   (calendar-move-months (* 12 (prefix))))
 
-(define-command calendar-backward-year ()
+(define-command calendar-backward-year (:cursors :once)
   "Move point a year back in the calendar; with a count, that many."
   (calendar-move-months (* -12 (prefix))))
 
-(define-command calendar-beginning-of-week ()
+(define-command calendar-beginning-of-week (:cursors :once)
   "Move point to the start of the week it is in (*CALENDAR-WEEK-START-DAY*); on it, a week back.
 With a count N, to the Nth start of a week before point; with a negative
 count, to that many starts after it."
@@ -347,7 +347,7 @@ count, to that many starts after it."
                              ((minusp n) (- (week-start day *calendar-week-start-day*) (* 7 n)))
                              (t day)))))
 
-(define-command calendar-end-of-week ()
+(define-command calendar-end-of-week (:cursors :once)
   "Move point to the end of the week it is in; on it, a week on.
 With a count N, to the Nth end of a week after point; with a negative count,
 to that many ends before it."
@@ -357,21 +357,21 @@ to that many ends before it."
                              ((minusp n) (+ (week-start day *calendar-week-start-day*) 6 (* 7 n)))
                              (t day)))))
 
-(define-command calendar-beginning-of-month ()
+(define-command calendar-beginning-of-month (:cursors :once)
   "Move point to the first day of its month."
   (multiple-value-bind (year month) (day-date (calendar-cursor-date))
     (calendar-show-day (current-buffer) (day-number year month 1))))
 
-(define-command calendar-end-of-month ()
+(define-command calendar-end-of-month (:cursors :once)
   "Move point to the last day of its month."
   (multiple-value-bind (year month) (day-date (calendar-cursor-date))
     (calendar-show-day (current-buffer) (day-number year month (month-length year month)))))
 
-(define-command calendar-beginning-of-year ()
+(define-command calendar-beginning-of-year (:cursors :once)
   "Move point to the first day of its year."
   (calendar-show-day (current-buffer) (day-number (day-date (calendar-cursor-date)) 1 1)))
 
-(define-command calendar-end-of-year ()
+(define-command calendar-end-of-year (:cursors :once)
   "Move point to the last day of its year."
   (calendar-show-day (current-buffer) (day-number (day-date (calendar-cursor-date)) 12 31)))
 
@@ -389,25 +389,25 @@ goes to today when today is, else to the first day of the middle month."
                                         ((calendar-visible-p buffer today) today)
                                         (t (day-number y m 1))))))))
 
-(define-command calendar-scroll-left ()
+(define-command calendar-scroll-left (:cursors :once)
   "Show the next month, the months moving left; with a count, that many."
   (calendar-scroll (prefix)))
 
-(define-command calendar-scroll-right ()
+(define-command calendar-scroll-right (:cursors :once)
   "Show the month before, the months moving right; with a count, that many."
   (calendar-scroll (- (prefix))))
 
-(define-command calendar-next-months ()
+(define-command calendar-next-months (:cursors :once)
   "Show the months after those shown, as many as are shown (*CALENDAR-MONTHS*,
 three as standard); with a count, that many times as many."
   (calendar-scroll (* (tuatara.buffer:buffer-local (current-buffer) 'calendar-count 3) (prefix))))
 
-(define-command calendar-previous-months ()
+(define-command calendar-previous-months (:cursors :once)
   "Show the months before those shown, as many as are shown (*CALENDAR-MONTHS*,
 three as standard); with a count, that many times as many."
   (calendar-scroll (* (- (tuatara.buffer:buffer-local (current-buffer) 'calendar-count 3)) (prefix))))
 
-(define-command calendar-jump-back ()
+(define-command calendar-jump-back (:cursors :once)
   "Go back to the day point was on before it last moved; again, and back to
 the day after once more."
   (let ((day (tuatara.buffer:buffer-local (current-buffer) 'calendar-last-day)))
@@ -415,7 +415,7 @@ the day after once more."
         (calendar-show-day (current-buffer) day)
         (message "Point has not moved in the calendar yet"))))
 
-(define-command calendar-goto-today ()
+(define-command calendar-goto-today (:cursors :once)
   "Move point to today, the months around it shown."
   (calendar-show-day (current-buffer) (org-today) :centre t))
 
@@ -430,7 +430,7 @@ a date asked for reads (READ-DATE-TEXT: fri, +3d, oct 3); NIL for none."
             (month (and (<= 1 month 12) (day-number (fixed-digits text 0 4 end) month 1)))
             (t (values (ignoring-errors-reported ("reading the date ~a" text) (read-date-text text (org-today)))))))))
 
-(define-command calendar-goto-date ()
+(define-command calendar-goto-date (:cursors :once)
   "Move point to a date asked for: 2026-12-24, 2026-12, or as any date asked
 for is read (tomorrow, fri, +3d, dec 24)."
   (let ((day (calendar-read-day (read-string "Go to date: "))))
@@ -452,7 +452,7 @@ digits, with or without ', for the year of this century nearest to this one,
 four as it is). Jan alone for this year's; 2027-03. Or a date as
 CALENDAR-READ-DAY reads it, its month. NIL for none."
   (let ((text (string-downcase (string-trim " " text))))
-    (or (cl-ppcre:register-groups-bind (name short long) ("^([a-z]+)\\.?(?:\\s+(?:'?(\\d{1,2})|(\\d{3,4})))?$" text)
+    (or (cl-ppcre:register-groups-bind (name short long) ("^([a-z]+)\\.?(?:\\s+(?:'?(\\d{2})|(\\d{4})))?$" text)
           (let ((m (month-of-word name)))
             (and m (day-number (cond (long (parse-integer long))
                                      (short (calendar-two-digit-year short))
@@ -462,7 +462,7 @@ CALENDAR-READ-DAY reads it, its month. NIL for none."
           (and day (multiple-value-bind (year month) (day-date day)
                      (day-number year month 1)))))))
 
-(define-command calendar-other-month ()
+(define-command calendar-other-month (:cursors :once)
   "Show the months around a month asked for, point on its first day: jan '27
 \(or jan 27, january 2027) for January 2027, jan for this year's, 2027-03,
 or a date (2027-03-14, fri, +3m) for its month."
@@ -471,7 +471,7 @@ or a date (2027-03-14, fri, +3m) for its month."
         (calendar-show-day (current-buffer) day :centre t)
         (message "That is no month: jan '27, january 2027 or 2027-03"))))
 
-(define-command calendar-print-day-of-year ()
+(define-command calendar-print-day-of-year (:cursors :once)
   "Say which day of its year the day at point is."
   (let* ((day (calendar-cursor-date))
          (year (day-date day))
@@ -479,7 +479,7 @@ or a date (2027-03-14, fri, +3m) for its month."
          (left (- (day-number year 12 31) day)))
     (message "Day ~d of ~d; ~d day~:p remaining in the year" of year left)))
 
-(define-command calendar-iso-print-date ()
+(define-command calendar-iso-print-date (:cursors :once)
   "Say the ISO date of the day at point: its day of the week, its week and its
 year."
   (multiple-value-bind (year week weekday) (iso-week (calendar-cursor-date))
@@ -606,13 +606,13 @@ others are worked out for it since, or marks were taken off meanwhile."
                            (if (consp mark) (values (car mark) (cdr mark)) (values mark :calendar-marked))
                          (pushnew face (gethash day table)))))))))))
 
-(define-command calendar-mark-days ()
+(define-command calendar-mark-days (:cursors :once)
   "Mark the days with agenda entries in the calendar (as standard, with *CALENDAR-MARK-DAYS*)."
   (setf (tuatara.buffer:buffer-local (current-buffer) 'calendar-marking) t)
   (calendar-start-marks (current-buffer))
   (message "Marking the days with entries"))
 
-(define-command calendar-open-day ()
+(define-command calendar-open-day (:cursors :once)
   "Open what the day at point is marked for: its agenda, its journal entry,
 whichever it has (*CALENDAR-DAY-OPENERS*); with more than one, asked which, each
 by the key that opens it alone."
@@ -632,7 +632,7 @@ by the key that opens it alone."
                                                 collect (cons k what)))))
                (funcall (second (nth (position key keys :test #'equal) openers))))))))
 
-(define-command calendar-unmark ()
+(define-command calendar-unmark (:cursors :once)
   "Take the marks off the calendar's days, until \\<calendar-mode>\\[calendar-mark-days] puts them back."
   (setf (tuatara.buffer:buffer-local (current-buffer) 'calendar-marking) nil
         (tuatara.buffer:buffer-local (current-buffer) 'calendar-marked) nil)

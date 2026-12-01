@@ -148,6 +148,12 @@ nor a directory, or has no name any more."
                                                            "it has no name any more")))
         (values fd (if (eq kind :directory) (tuatara.io:slash-ended path) path) own)))))
 
+(defun sandbox-call-memory-p (outcome said reported)
+  "True when a function run by SANDBOX-CALL ran out of memory: its Tuatara said
+so last (REPORTED, as in SANDBOX-CALL-WORDS), its run ended as OUTCOME :MEMORY,
+or what it SAID on its error output tells that the heap was exhausted."
+  (or (eq (car reported) :memory) (eq outcome :memory) (and (search "exhausted" said) t)))
+
 (defun sandbox-call-words (label outcome said reported seconds memory directory)
   "Why a function run by SANDBOX-CALL gave nothing, as a sentence beginning
 with LABEL: from how its run went, OUTCOME, what it SAID on its error output,
@@ -155,9 +161,7 @@ and REPORTED, (WHAT . WORDS) of the line its Tuatara said last, the result
 not among them. SECONDS and MEMORY are what it was given; DIRECTORY, where it
 wrote."
   (let ((reported-words (and (stringp (cdr reported)) (escape-controls (tuatara.text:one-line (cdr reported))))))
-    (cond ((eq (car reported) :memory)
-           (format nil "~a ran out of memory~@[ (~a)~]" label (and memory (tuatara.text:octets-words memory))))
-          ((or (eq outcome :memory) (search "exhausted" said))
+    (cond ((sandbox-call-memory-p outcome said reported)
            (format nil "~a ran out of memory~@[ (~a)~]" label (and memory (tuatara.text:octets-words memory))))
           ((eq outcome :timeout) (format nil "~a was stopped after ~:d seconds" label (ceiling seconds)))
           ((eq outcome :full)
@@ -353,7 +357,7 @@ them: its four values."
                        (values nil (sandbox-call-words label (if whole outcome :cancelled) said reported seconds
                                                        memory directory)
                                (cond ((not whole) :cancelled)
-                                     ((or (eq (car reported) :memory) (search "exhausted" said)) :memory)
+                                     ((sandbox-call-memory-p outcome said reported) :memory)
                                      ((member outcome '(:done :failed)) :failed)
                                      (t outcome))
                                removed)))))))))))

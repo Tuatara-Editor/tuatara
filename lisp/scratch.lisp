@@ -28,6 +28,11 @@ header comment saying what the buffer is for and that its text is not kept,
 the keys it names written in when the buffer is made
 \(SUBSTITUTE-COMMAND-KEYS).")
 
+(defun scratch-buffer-name-p (name)
+  "True when NAME is that of a scratch buffer: one of *SCRATCH-BUFFERS*, or
+*scratch*, made when no other buffer is left."
+  (or (string= name "*scratch*") (and (assoc name *scratch-buffers* :test #'string=) t)))
+
 (define-setting tuatara-user:*scratch-text-kept* nil
   "Whether the text of the scratch buffers (*lisp-scratch*, *org-scratch*) is
 kept between sessions, in the state directory. It is written with the
@@ -235,14 +240,14 @@ kind (CLIENT-SCRATCH), the others' left where they are."
     (show-buffer buffer)
     (when made (message "Made a new ~a" (tuatara.buffer:buffer-name buffer)))))
 
-(define-command lisp-scratch ()
+(define-command lisp-scratch (:cursors :once)
   "Show *lisp-scratch*, the Lisp buffer that is not saved, where
 \\<lisp-interaction-mode>\\[eval-last-expression] evaluates in the running editor
 and \\[eval-print-last-expression] puts what the expression before point printed
 and its value on the lines after it; when it was killed, a new one."
   (show-scratch "*lisp-scratch*"))
 
-(define-command org-scratch ()
+(define-command org-scratch (:cursors :once)
   "Show *org-scratch*, the Org buffer for notes that are not saved; when it was
 killed, a new one."
   (show-scratch "*org-scratch*"))

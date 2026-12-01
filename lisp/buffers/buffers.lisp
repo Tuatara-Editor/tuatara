@@ -302,7 +302,7 @@ without making anything."
 
 (keep-shown-current 'buffers-mode 'buffers-key)
 
-(define-command buffer-manager ()
+(define-command buffer-manager (:cursors :once)
   "List every live buffer in *Buffers*, those used most recently first, in a
 section for each project (a directory holding .git or .project,
 *PROJECT-ROOT-MARKERS*), the project of the buffer used last first, then one
@@ -399,7 +399,7 @@ when one of them is modified, else after asking."
   (declare (ignore list))
   (kill-listed-buffers targets :modified-only (eq mark :deletion)))
 
-(define-command buffers-keep-client ()
+(define-command buffers-keep-client (:cursors :once)
   "Make the client whose group the cursor is in, in the buffer list, the one
 that stays when its last buffer is closed, in place of the one
 *CLIENT-KEPT-WITHOUT-BUFFERS* names, until it ends. Its heading says
@@ -415,7 +415,7 @@ nothing to choose."
              (buffers-render list)
              (message "Client ~d stays when its last buffer is closed" (client-number section))))))
 
-(define-command buffers-save ()
+(define-command buffers-save (:cursors :once)
   "Save the marked buffers (>) that have a file, or with none marked the
 buffer on the current line."
   (act-on-list (current-buffer)
@@ -490,7 +490,7 @@ section within its group, after asking."
         (kill-project-buffers-asked (second entry) list)
         (call-next-method))))
 
-(define-command kill-project-buffers ()
+(define-command kill-project-buffers (:cursors :once)
   "Kill every buffer of the project the current buffer is in (a directory above
 it holding one of *PROJECT-ROOT-MARKERS*, .git or .project), its files, its
 directories listed (\\[rimu]), and the buffers standing in them; after asking,

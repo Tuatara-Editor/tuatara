@@ -863,7 +863,8 @@ read, and return true; else NIL, nothing kept."
 PLACEHOLDER, the buffer that said it was being read, in every window, and its
 name; a buffer visiting the file already is shown instead. The functions
 REMOTE-WHEN-READ kept for PLACEHOLDER are then called with that buffer. A
-directory is listed with rimu in its place. A copy whose rest is still to come
+directory is listed with rimu in its place, and those functions are not called,
+for they put point at a place in a file. A copy whose rest is still to come
 is read into by a job of the buffer's own, started once the buffer has its name
 \(REMOTE-REST-BEGIN); one that waits for all of it (REMOTE-WAITS-P) leaves
 PLACEHOLDER saying how much has come (REMOTE-WAIT-FOR-ARRIVAL)."

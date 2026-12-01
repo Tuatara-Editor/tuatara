@@ -1,5 +1,4 @@
-;;;; src/syntax/named-patterns.lisp --- The named patterns of the search patterns: addresses, card numbers, hashes,
-;;;; encoded blocks, dates.
+;;;; src/syntax/named-patterns.lisp --- Named search patterns: addresses, card numbers, hashes, blocks, dates.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; [[:ipv4:]], [[:creditcard:]], [[:base64:]] and the others, each what a
@@ -285,7 +284,7 @@ is called with the text being matched, the position, the end of the text
 and ARGUMENTS, and gives the position after the match, or NIL when none
 stands there."
   (lambda (position)
-    (apply function cl-ppcre::*string* position cl-ppcre::*end-pos* arguments)))
+    (apply function (scan-text) position (scan-end) arguments)))
 
 (defun card-filter (&optional network)
   "A cl-ppcre filter that matches a card number of NETWORK (a name of

@@ -2,11 +2,11 @@
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; S in a rimu list shows before each name how much it takes: a file its
-;;;; size, a directory the size of everything in it and under it, as Emacs's
-;;;; dired-du shows it. A file's size shows at once. The directories are walked
-;;;; one after another on one thread in the background, every entry counted,
-;;;; hidden ones too (unlike the walks that look for files to read, which leave
-;;;; them out), a file with several names once, links never followed; each
+;;;; size, a directory the size of everything in it and under it. A file's
+;;;; size shows at once. The directories are walked one after another on one
+;;;; thread in the background, every entry counted, hidden ones too (unlike
+;;;; the walks that look for files to read, which leave them out), a file
+;;;; with several names once, links never followed; each
 ;;;; directory not counted yet shows a faint … until its walk ends, and then
 ;;;; its size, a few times a second at most. In a list of a directory on
 ;;;; another machine the walk reads each directory below through the list's
@@ -221,8 +221,8 @@ directory below (RIMU-WALKED-SIZE), as either walk says with its second value.
 The walk ends once no list shows those entries with the column, nor is about
 to; what it found is then forgotten by the lists, to be worked out when the
 column shows again. On another machine it ends too when the connection is
-lost or does not answer in time, the sizes not yet found left empty. Returns
-in time in proportion to the number of ENTRIES; each give copies the texts, in
+lost or does not answer in time, the sizes not yet found left empty. Takes
+time in proportion to the number of ENTRIES; each give copies the texts, in
 that time too."
   (declare (ignore buffer))
   (let ((shown (map 'simple-vector (lambda (entry) (rimu-size-cell directory entry)) entries)))
@@ -270,7 +270,7 @@ that time too."
                              (tell))))))))))
          :shown shown))))
 
-(define-command rimu-toggle-sizes ()
+(define-command rimu-toggle-sizes (:cursors :once)
   "Show or hide, before each name in this list, how much it takes: a file
 its size, a directory the size of everything in it and under it, hidden
 files too, directories of another drive mounted in it left out, worked out in

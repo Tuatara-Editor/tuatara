@@ -88,11 +88,10 @@ passed over. NIL for what cannot be read."
                                        ;; a keyword no writer uses stays a word, as text
                                        (or (org-known-keyword (subseq word 1)) word))
                                       ;; a number of a size numbers come in; longer, a word, read in no time
-                                      ((and (<= (length word) 18) (every #'digit-char-p word)) (parse-integer word))
-                                      ((and (< 1 (length word) 19)
-                                            (char= (char word 0) #\-)
-                                            (every #'digit-char-p (subseq word 1)))
-                                       (parse-integer word))
+                                      ((whole-number word :digits-only t :most-digits 18))
+                                      ((let ((n (and (> (length word) 1) (char= (char word 0) #\-)
+                                                     (whole-number word :start 1 :digits-only t :most-digits 18))))
+                                         (and n (- n))))
                                       ((and (= (length word) 2) (char= (char word 0) #\?)) (char word 1))
                                       (t word)))))))))
       (ignoring-errors-reported ("reading the parameters of a dynamic block")
@@ -334,8 +333,10 @@ are put in."
                                            (tuatara.text:make-anchor version (org-parse-octet parse end) :bias :after)
                                            (subseq text begin content)
                                            writer
-                                           (append (dblock-read-params params)
-                                                   (list :name name :content (subseq text content end)))
+                                           ;; the block's own name and text first: a parameter of
+                                           ;; the same name on its line never hides them
+                                           (list* :name name :content (subseq text content end)
+                                                  (dblock-read-params params))
                                            begin)))
              (job (and pieces (make-dblock-job buffer pieces words (and count (length pieces))))))
         (when job
@@ -460,7 +461,7 @@ dynamic block of the buffer."
               (progn (check-writable buffer) (dblock-update parse block))
               (message "Not in a dynamic block (#+BEGIN: ... #+END:)"))))))
 
-(define-command org-update-all-dblocks ()
+(define-command org-update-all-dblocks (:cursors :once)
   "Make every dynamic block of the current Org buffer again: each written from
 the text as it is now, in the background, the editor free meanwhile, and put in
 together, in one step to undo."
@@ -619,9 +620,8 @@ block it does not know."
                  (let ((size (length base)))
                    (and (uiop:string-prefix-p base word)
                         (cond ((= (length word) size) 0)
-                              ((and (> (length word) (1+ size)) (char= (char word size) #\-)
-                                    (every #'digit-char-p (subseq word (1+ size))))
-                               (whole-number word :start (1+ size) :most-digits 9)))))))
+                              ((and (> (length word) (1+ size)) (char= (char word size) #\-))
+                               (whole-number word :start (1+ size) :digits-only t :most-digits 9)))))))
         (let ((first (week-start today wstart)) (n nil))
           (cond ((setf n (shift "today")) (day-range (- today n)))
                 ((string= word "yesterday") (day-range (1- today)))

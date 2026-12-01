@@ -1962,7 +1962,17 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
     (let ((f (ops-session dir "g f a . t x t RET C-x C-q i C-a C-k s u b / a . t x t C-g C-c C-c" :width 160)))
       (true (tuatara.frontend.fake:fake-frame-showing f "Nothing renamed: sub/a.txt is no name in this directory")))
     ;; a mark goes with its file renamed: a.txt (beta) marked for deletion, a and b swapped, x trashes it
-    (ops-session dir "g f a . t x t RET d g f a . t x t RET C-x C-q i C-a C-k b . t x t C-g j i C-a C-k a . t x t C-g C-c C-c x y RET")
+    (ops-session dir (list (concatenate 'string "g f a . t x t RET d g f a . t x t RET "
+                                        "C-x C-q i C-a C-k b . t x t C-g j i C-a C-k a . t x t C-g C-c C-c")
+                           ;; the renames, a job, over before x looks at the marks
+                           (lambda ()
+                             (tuatara.runtime:wait-until
+                              (lambda () (notany (lambda (job) (and (tuatara.defaults::rimu-names-job-p job)
+                                                                    (tuatara.runtime:job-running-p job)))
+                                                 tuatara.runtime:*jobs*))
+                              10))
+                           :tick
+                           "x y RET"))
     (is string= "alpha" (alexandria:read-file-into-string (here dir "a.txt")))
     (false (probe-file (here dir "b.txt")))
     ;; the edits refused are left open; they go, so as not to stand in later tests' way
@@ -2633,3 +2643,16 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
         (work :copy (here dir "sub") (here dir "plain/sub"))
         (false (untrusted (here dir "plain/sub/c.txt")))
         (true (trusted-project (here dir "plain/sub/")))))))
+
+(define-modal-test (rimu-operations names-as-text-renamed-in-the-background)
+  ;; the files renamed as their names were edited are renamed off the editor's thread
+  (with-operations-tree (dir)
+    (let* ((editor-thread nil)
+           (thread (thread-of-call 'tuatara.defaults::rimu-rename-in-two-steps
+                                   (lambda ()
+                                     (setf editor-thread sb-thread:*current-thread*)
+                                     (ops-session dir "g f a . t x t RET C-x C-q i C-a C-k a 3 . t x t C-g C-c C-c")))))
+      (true thread)
+      (true (and thread (not (eq thread editor-thread))))
+      (true (probe-file (here dir "a3.txt")))
+      (rename-file (here dir "a3.txt") (here dir "a.txt")))))

@@ -19,8 +19,6 @@ followed it (CONTEXT), and SAFE when the file was opened safely."
   (context nil :documentation "The text that followed FILE-PLACE when it was taken.")
   (safe nil :documentation "True when the file of FILE-PLACE was opened safely."))
 
-(setf (documentation 'make-file-place 'function) "Return a FILE-PLACE.")
-
 (defun file-place-target (buffer)
   "What a place of BUFFER is in: its file, /ssh:HOST:/path for one on another
 machine, or the directory a directory list shows; NIL for a buffer of neither."

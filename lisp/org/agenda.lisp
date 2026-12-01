@@ -160,7 +160,8 @@ after it (:future), or the nearer."
         (multiple-value-bind (n1 n2)
             (ecase unit
               (#\h (let ((missing (mod (- (* 24 (- current start)) (or (org-ts-hour ts) 0)) value)))
-                     (values (if (zerop missing) current (- current (1+ (floor missing 24))))
+                     ;; the repeat MISSING hours before the day's start is on the day CEILING of their days before
+                     (values (- current (ceiling missing 24))
                              (+ current (floor (- value missing) 24)))))
               ((#\d #\w) (let* ((step (if (char= unit #\w) (* 7 value) value))
                                 (n1 (+ start (* step (floor (- current start) step)))))

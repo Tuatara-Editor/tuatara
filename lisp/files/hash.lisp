@@ -152,7 +152,7 @@ open. Signals, with what the program said, when it prints no sum."
                               do (write-line line s))))
               (said (string-trim '(#\Newline #\Space) output)))
          (if (and (eql (sb-ext:process-exit-code process) 0) (>= (length said) digits)
-                  (every (lambda (c) (digit-char-p c 16)) (subseq said 0 digits)))
+                  (every (lambda (c) (ascii-digit-p c 16)) (subseq said 0 digits)))
              (string-downcase (subseq said 0 digits))
              (refuse "~a failed~@[: ~a~]" program (and (plusp (length said)) said))))))
    :job job :input :stream :output :stream :error :output :external-format :default))

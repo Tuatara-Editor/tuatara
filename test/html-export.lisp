@@ -436,7 +436,10 @@ Text.
 (define-test (html-export a-docstring-naming-a-backslash-command)
   (unless (find-package "TUATARA.MANUAL-TABLES")
     (load (asdf:system-relative-pathname :tuatara "tools/manual-tables.lisp")))
-  (is string= "a =\\p{Lu}= b and =\\d=" (funcall (find-symbol "PLAIN-BACKSLASHES" "TUATARA.MANUAL-TABLES") "a \\p{Lu} b and \\d")))
+  (is string= "a =\\p{Lu}= b and =\\d=" (funcall (find-symbol "PLAIN-BACKSLASHES" "TUATARA.MANUAL-TABLES") "a \\p{Lu} b and \\d"))
+  ;; a POSIX class is set as code too, or Org reads [[ as a link
+  (is string= "naming a case (=[[:upper:]]=, =\\p{Lu}=) heeds"
+      (funcall (find-symbol "PLAIN-BACKSLASHES" "TUATARA.MANUAL-TABLES") "naming a case ([[:upper:]], \\p{Lu}) heeds")))
 
 (define-test (html-export package-manual-named-by-its-main-file)
   ;; a package's repository checked out under another directory name (a branch's) is still the package: its name
@@ -817,3 +820,18 @@ space, colon or bracket, without its #+ or its colons."
       (is string= "mine" (file-text elsewhere))
       (is eq :regular (tuatara.io:path-kind page :follow nil))
       (true (search "Words." (file-text page))))))
+
+(define-test (html-export custom-ids-kept-as-written)
+  ;; a heading's CUSTOM_ID is its id as written, so that a link from elsewhere to page.html#sec:intro reaches it;
+  ;; one HTML would have to write otherwise is made an id as a title is, and one given before is numbered
+  (let ((body (html-body-of (format nil "* Intro~%:PROPERTIES:~%:CUSTOM_ID: sec:intro~%:END:~%~
+                                         * Two~%:PROPERTIES:~%:CUSTOM_ID: Sec_2~%:END:~%~
+                                         * Odd~%:PROPERTIES:~%:CUSTOM_ID: a<b~%:END:~%~
+                                         * Again~%:PROPERTIES:~%:CUSTOM_ID: sec:intro~%:END:~%~
+                                         [[#sec:intro][there]] [[#Sec_2][two]]~%"))))
+    (true (search "id=\"sec:intro\"" body) "~a" body)
+    (true (search "id=\"Sec_2\"" body) "~a" body)
+    (true (search "id=\"sec:intro-2\"" body) "~a" body)
+    (false (search "a<b" body) "~a" body)
+    (true (search "<a href=\"#sec:intro\">there</a>" body) "~a" body)
+    (true (search "<a href=\"#Sec_2\">two</a>" body) "~a" body)))

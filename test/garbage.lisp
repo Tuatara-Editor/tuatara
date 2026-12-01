@@ -94,6 +94,16 @@ that collection."
       (true (realp idle) "~a" idle)
       (is = 0 collecting))))
 
+(define-test (garbage no-collection-again-at-once-for-room)
+  ;; room that a collection did not make is not asked for by another collection a moment later
+  (let ((collections 0) (tuatara.defaults::*room-collection-failed-at* nil))
+    (sb-int:encapsulate 'sb-ext:gc 'counting (lambda (f &rest args) (incf collections) (apply f args)))
+    (unwind-protect
+         (progn (false (tuatara.defaults::heap-room-p (* 2 (sb-ext:dynamic-space-size))))
+                (false (tuatara.defaults::heap-room-p (* 2 (sb-ext:dynamic-space-size))))
+                (is = 1 collections))
+      (sb-int:unencapsulate 'sb-ext:gc 'counting))))
+
 (define-test (garbage room-in-the-heap)
   ;; room asked for: there, or after collecting; never more than the heap
   (true (tuatara.defaults::heap-room-p 1024))

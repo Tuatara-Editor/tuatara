@@ -23,14 +23,21 @@ Says so when there is no such server."
                  "find the file's blocks"
                  (lambda (ranges)
                    ;; lines of the text as sent, their ends moved to where the text typed since has them
-                   (let ((lines (tuatara.text:rope-lines (lsp-doc-shown-rope doc))))
-                     (flet ((line-end (line) (doc-line-byte doc server line most-positive-fixnum)))
-                       (funcall then
-                                (loop for r across (tuatara.text:json-items ranges)
-                                      for first = (tuatara.text:json-integer r "startLine")
-                                      for last = (tuatara.text:json-integer r "endLine")
-                                      when (and first last (<= 0 first) (< first last) (< last (max 1 lines)))
-                                        collect (list (line-end first) (line-end last))))))))))
+                   (funcall then (folding-ranges-lines ranges (tuatara.text:rope-lines (lsp-doc-shown-rope doc))
+                                                       (lambda (line)
+                                                         (doc-line-byte doc server line most-positive-fixnum))))))))
+
+(defun folding-ranges-lines (ranges lines line-end)
+  "The blocks RANGES, a server's folding ranges, of a text whose last line is
+LINES (0-based, as TUATARA.TEXT:ROPE-LINES counts line ends), each (START
+END), the ends of its first and last lines as LINE-END, a function of a
+line, gives them; those that name no lines of the text, or a single one,
+left out."
+  (loop for r across (tuatara.text:json-items ranges)
+        for first = (tuatara.text:json-integer r "startLine")
+        for last = (tuatara.text:json-integer r "endLine")
+        when (and first last (<= 0 first) (< first last) (<= last lines))
+          collect (list (funcall line-end first) (funcall line-end last))))
 
 (define-command lsp-fold ()
   "Hide the lines of the block the cursor is in (a function's body, a struct,
@@ -65,7 +72,7 @@ twice, in order of their start: each looked at once, after a sort."
           collect range
           do (setf reach (max reach (second range))))))
 
-(define-command lsp-fold-all ()
+(define-command lsp-fold-all (:cursors :once)
   "Hide every outermost block of the file, as its language server knows them,
 under its first line; with any hidden, show all again."
   (let ((buffer (current-buffer)))

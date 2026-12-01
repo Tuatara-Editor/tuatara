@@ -951,7 +951,7 @@ shown."
   "The views \\[org-agenda] offers, each (KEY WORDS COMMAND): the key that
 asks for it, the words the question shows for it and the command showing it.")
 
-(define-command org-agenda ()
+(define-command org-agenda (:cursors :once)
   "Show the agenda, asking which view: \\`a' the agenda of the week (or
 *ORG-AGENDA-SPAN*), \\`t' the TODO list, \\`m' the headlines a match selects
 (work+urgent-home, TODO=\"NEXT\"), or a view of your own
@@ -979,17 +979,17 @@ entries whose dates look wrong (\\[org-agenda-check-dates]), read from
                                               :point :first))
                       (:todo (org-agenda-show (list :kind :todo :keyword match) :point :first))))))))
 
-(define-command org-agenda-list ()
+(define-command org-agenda-list (:cursors :once)
   "Show the agenda of this week (or *ORG-AGENDA-SPAN*): each day with its
 scheduled tasks, deadlines and timestamps."
   (org-agenda-week))
 
-(define-command org-todo-list ()
+(define-command org-todo-list (:cursors :once)
   "Show the TODO list: every task not done in *ORG-AGENDA-FILES*.
 \\<org-agenda-mode>\\[universal-argument] N \\[revert-buffer] there shows the tasks with the Nth keyword."
   (org-agenda-show (list :kind :todo) :point :first))
 
-(define-command org-agenda-check-dates ()
+(define-command org-agenda-check-dates (:cursors :once)
   "Show the entries of *ORG-AGENDA-FILES* whose dates look wrong, each with
 what is wrong (ORG-ENTRY-DATE-PROBLEM). \"Both\" is a date in its text and a
 SCHEDULED: or DEADLINE: too; \"No repeat\" is a task with times done, moved or
@@ -998,7 +998,7 @@ with a date in its text alone. Nothing is changed: \\<org-agenda-mode>\\[org-age
 and the agenda's keys act on it as on any line."
   (org-agenda-show (list :kind :check) :point :first))
 
-(define-command org-tags-view ()
+(define-command org-tags-view (:cursors :once)
   "Show the headlines of *ORG-AGENDA-FILES* an Org match selects, read in the
 minibuffer: work, +work-home, work|proj, TODO=\"NEXT\", LEVEL>1, -{.*} for those
 with no tag."
@@ -1047,19 +1047,19 @@ agenda, or today's span elsewhere."
          (day (or (and buffer (org-agenda-day-at-point buffer)) (org-today))))
     (org-agenda-week :span span :day day)))
 
-(define-command org-agenda-day-view ()
+(define-command org-agenda-day-view (:cursors :once)
   "Show the agenda of one day: the day at point in the agenda, else today."
   (org-agenda-change-span :day))
 
-(define-command org-agenda-week-view ()
+(define-command org-agenda-week-view (:cursors :once)
   "Show the agenda of a week: the week of the day at point in the agenda, else this week."
   (org-agenda-change-span :week))
 
-(define-command org-agenda-month-view ()
+(define-command org-agenda-month-view (:cursors :once)
   "Show the agenda of a month: the month of the day at point in the agenda, else this month."
   (org-agenda-change-span :month))
 
-(define-command org-agenda-year-view ()
+(define-command org-agenda-year-view (:cursors :once)
   "Show the agenda of a year: the year of the day at point in the agenda, else this year."
   (org-agenda-change-span :year))
 
@@ -1080,15 +1080,15 @@ agenda, or today's span elsewhere."
           (org-agenda-set-view buffer view)
           (org-agenda-redraw buffer :point :today)))))
 
-(define-command org-agenda-later ()
+(define-command org-agenda-later (:cursors :once)
   "Show the agenda's next span: the next week in a week's agenda, the next day in a day's."
   (org-agenda-shift 1))
 
-(define-command org-agenda-earlier ()
+(define-command org-agenda-earlier (:cursors :once)
   "Show the agenda's previous span: the previous week in a week's agenda, the previous day in a day's."
   (org-agenda-shift -1))
 
-(define-command org-agenda-goto-today ()
+(define-command org-agenda-goto-today (:cursors :once)
   "Show the agenda's span holding today, point on today's date."
   (multiple-value-bind (buffer view) (org-agenda-days-view)
     (if buffer
@@ -1097,7 +1097,7 @@ agenda, or today's span elsewhere."
                (org-agenda-redraw buffer :point :today))
         (org-agenda-week))))
 
-(define-command org-agenda-log-mode ()
+(define-command org-agenda-log-mode (:cursors :once)
   "List what was closed and clocked on each day too, or no longer;
 *ORG-AGENDA-LOG-MODE* says how the agenda starts."
   (multiple-value-bind (buffer view) (org-agenda-days-view)
@@ -1126,7 +1126,7 @@ shown whole."
            (org-tags-view))
           (t (org-agenda-redraw buffer)))))
 
-(define-command org-agenda-previous-view ()
+(define-command org-agenda-previous-view (:cursors :once)
   "Go back to the view or span the agenda showed before this one, point on
 the line it was on, as cd - goes back to the directory before: pressed
 again, return. Moving to another span (\\<org-agenda-mode>\\[org-agenda-later], \\[org-agenda-earlier],
@@ -1192,12 +1192,12 @@ selected window, or in another with OTHER."
         what
         (progn (message "No entry on this line") nil))))
 
-(define-command org-agenda-switch-to ()
+(define-command org-agenda-switch-to (:cursors :once)
   "Open the entry on the agenda's line in this window, point on its headline."
   (let ((item (org-agenda-item-at-point)))
     (when item (org-agenda-visit-entry item))))
 
-(define-command org-agenda-goto ()
+(define-command org-agenda-goto (:cursors :once)
   "Show the entry on the agenda's line in the other window and go there."
   (let ((item (org-agenda-item-at-point)))
     (when item (org-agenda-visit-entry item :other t))))
@@ -1311,7 +1311,7 @@ there as usual; in any other buffer it is said where it works."
          (funcall command))
         (t (message "~(~a~) works on an entry of the agenda~:[~; or an Org file~]" command elsewhere))))
 
-(define-command org-agenda-undo ()
+(define-command org-agenda-undo (:cursors :once)
   "Undo the last change made from this agenda, in the file it was made in,
 and draw the agenda again; when the file was changed there since, nothing is
 undone and you are told to undo in the file first."
@@ -1331,7 +1331,7 @@ undone and you are told to undo in the file first."
                      (org-agenda-redraw agenda)
                      (message "Undone in ~a" (tuatara.buffer:buffer-name buffer)))))))))
 
-(define-command org-agenda-todo ()
+(define-command org-agenda-todo (:cursors :once)
   "Change the TODO keyword of the entry on the agenda's line to its next, as
 \\<org-mode>\\[org-todo] does in its file: a task done is noted with CLOSED:, one that
 repeats moves on to its next date."
@@ -1346,7 +1346,7 @@ In 3 d.:), which stands for the time open now."
            (and (org-item-type-in item "deadline") (eql 0 (org-item-deadline-days item))))
        (cons (org-item-day item) (org-item-time item))))
 
-(define-command org-agenda-cancel-task ()
+(define-command org-agenda-cancel-task (:cursors :once)
   "Cancel the task on the agenda's line, as \\<org-mode>\\[org-cancel-task] does in its
 file: its keyword made CANCELLED and noted with CLOSED:. One whose date
 repeats asks: \\`t' cancels the time of the line alone, on whatever day it
@@ -1357,7 +1357,7 @@ is, the rest going on; \\`s' ends the series."
         (let ((*org-agenda-occurrence* (and item (org-agenda-item-occurrence item))))
           (org-agenda-act 'org-cancel-task)))))
 
-(define-command org-agenda-schedule ()
+(define-command org-agenda-schedule (:cursors :once)
   "Schedule the entry on the agenda's line, the date asked for as
 \\<org-mode>\\[org-schedule] asks it; with \\[universal-argument], take its scheduling away.
 One whose date repeats asks: \\`t' moves the time of the line alone to the
@@ -1371,18 +1371,18 @@ day asked for, \\`s' schedules the series."
         (let ((*org-agenda-occurrence* (and item (org-agenda-item-occurrence item))))
           (org-agenda-act 'org-schedule)))))
 
-(define-command org-agenda-deadline ()
+(define-command org-agenda-deadline (:cursors :once)
   "Give the entry on the agenda's line a deadline, the date asked for as
 \\<org-mode>\\[org-deadline] asks it; with \\[universal-argument], take it away. In an Org file, the
 headline point is under."
   (org-agenda-act 'org-deadline :elsewhere t))
 
-(define-command org-agenda-set-tags ()
+(define-command org-agenda-set-tags (:cursors :once)
   "Set the tags of the entry on the agenda's line, asked for as
 \\<org-mode>\\[org-set-tags-command] asks them. In an Org file, the headline point is under."
   (org-agenda-act 'org-set-tags-command :elsewhere t))
 
-(define-command org-agenda-add-note ()
+(define-command org-agenda-add-note (:cursors :once)
   "Add a note to the entry on the agenda's line, as \\<org-mode>\\[org-add-note] adds one.
 In an Org file, to the entry point is under."
   (org-agenda-act 'org-add-note :elsewhere t))
@@ -1395,17 +1395,17 @@ is one of *ORG-AGENDA-AUTOSAVE-FILES* and the agenda is the buffer it was run in
     (funcall command)
     (when agenda (org-agenda-autosave buffer))))
 
-(define-command org-agenda-clock-out ()
+(define-command org-agenda-clock-out (:cursors :once)
   "Clock out, as \\<org-mode>\\[org-clock-out] does, from the agenda: the clock's file saved
 at once when it is one of *ORG-AGENDA-AUTOSAVE-FILES*."
   (org-agenda-clock-act 'org-clock-out))
 
-(define-command org-agenda-clock-cancel ()
+(define-command org-agenda-clock-cancel (:cursors :once)
   "Cancel the clock, as \\<org-mode>\\[org-clock-cancel] does, from the agenda: the clock's
 file saved at once when it is one of *ORG-AGENDA-AUTOSAVE-FILES*."
   (org-agenda-clock-act 'org-clock-cancel))
 
-(define-command org-agenda-clock-in ()
+(define-command org-agenda-clock-in (:cursors :once)
   "Clock in on the entry on the agenda's line, as \\<org-mode>\\[org-clock-in]
 does: a clock running is clocked out first."
   ;; the clock running elsewhere is clocked out first: that file saved too, as the entry's is
@@ -1413,7 +1413,7 @@ does: a clock running is clocked out first."
     (org-agenda-act 'org-clock-in)
     (when (and clocked (org-agenda-here)) (org-agenda-autosave clocked))))
 
-(define-command org-agenda-save-all-buffers ()
+(define-command org-agenda-save-all-buffers (:cursors :once)
   "Save the buffers of the agenda files (*ORG-AGENDA-FILES*, and those added to
 them) with changes not saved, those the agenda changed among them; other Org
 buffers are left as they are (\\[org-save-all-org-buffers] saves them all)."
@@ -1441,7 +1441,7 @@ LAST the agenda lists entries on. NIL with no agenda files."
                   unless (eql day last-day)
                     collect (setf last-day day)))))))
 
-(define-command org-calendar-goto-agenda ()
+(define-command org-calendar-goto-agenda (:cursors :once)
   "Show the agenda of the week holding the calendar's day at point, point on
 that day."
   (let* ((day (calendar-cursor-date))
@@ -1450,7 +1450,7 @@ that day."
     (when line
       (goto-shown buffer (tuatara.buffer:buffer-goto-line buffer line)))))
 
-(define-command org-agenda-goto-calendar ()
+(define-command org-agenda-goto-calendar (:cursors :once)
   "Show the calendar on the day of the agenda line at point."
   (let ((buffer (org-agenda-here)))
     (calendar-open (or (and buffer (org-agenda-day-at-point buffer)) (org-today)))))

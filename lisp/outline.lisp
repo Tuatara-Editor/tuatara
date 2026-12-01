@@ -401,7 +401,7 @@ in the question that only the first headings are listed."
       (unless (= position origin)
         (push-mark :position origin :quiet t :buffer buffer)))))
 
-(define-command buffer-outline ()
+(define-command buffer-outline (:cursors :once)
   "Go to a heading of the current buffer, chosen from a list of them: Org's
 headings, Lisp's comments of three semicolons and top-level forms, and in a
 language parsed with tree-sitter its definitions and headings (a function, a

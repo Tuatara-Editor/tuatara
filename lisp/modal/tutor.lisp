@@ -63,7 +63,7 @@ lines to edit, and the names of the modal states.")
           (to (tuatara.display:row-end (aref rows (1- (length rows))))))
       (list (tutor-pattern-highlights buffer from to) (tutor-key-highlights buffer from to)))))
 
-(define-command tuatara-tutor ()
+(define-command tuatara-tutor (:cursors :once)
   "Open the tutor, a buffer of lessons on the modal keys that you learn by
 editing it as it says. The keys it names are the ones you have. Coming back to
 it finds it as you left it; kill the buffer and open it again for a fresh copy."

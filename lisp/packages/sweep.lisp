@@ -129,7 +129,7 @@ compiled into, takes with the files of it compiled (DIRECTORY-OCTETS)."
       (or (tuatara.io:tree-size directory) 0)
       0))
 
-(define-command package-remove-unused ()
+(define-command package-remove-unused (:cursors :once)
   "Delete the package sources Tuatara keeps that nothing in this session
 names any more: a source no package-source names and no load-package
 fetches from, or a package of a source no load-package names; one left out

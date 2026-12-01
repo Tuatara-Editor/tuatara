@@ -223,14 +223,15 @@ split's, runs or waits."
           (nreverse out)))
     (if (eq cut :slow) (values nil :slow) (values ranges nil))))
 
-(defun matcher-shading (rope matcher stretches all &key (low 0) block)
+(defun matcher-shading (rope matcher stretches all &key (low 0) high block)
   "What a job at the matches of MATCHER in ROPE changes within STRETCHES, (START
 . END) of the text shown, as (START END) ranges in order (CHANGES-IN-VIEW),
 the first on each line only without ALL, looked for from no further back
-than LOW; the whole stretches when the pattern is too slow on this text to
-light the matches. With BLOCK, a large rectangle's scope (BLOCK-SCOPE), the
-matches are those within its columns (BLOCK-MAPPER). Looks at the text shown
-only, so that it may be asked for each frame."
+than LOW, the pattern seeing the text up to HIGH, where the job ends (each
+stretch's end unless given); the whole stretches when the pattern is too slow
+on this text to light the matches. With BLOCK, a large rectangle's scope
+\(BLOCK-SCOPE), the matches are those within its columns (BLOCK-MAPPER). Looks
+at the text shown only, so that it may be asked for each frame."
   (multiple-value-bind (ranges slow)
       (changes-in-view rope
                        (if block
@@ -239,7 +240,7 @@ only, so that it may be asked for each frame."
                                (funcall mapper (lambda (a z m g) (funcall function a z m g) nil) from to nil)))
                            (lambda (function from to)
                              (stretch-matches (lambda (a z m g) (funcall function a z m g) nil)
-                                              rope matcher from to nil nil nil)))
+                                              rope matcher from to (and high (= to high)) nil nil (or high to))))
                        stretches all :low low)
     (if slow (loop for (start . end) in stretches collect (list start end)) ranges)))
 
@@ -256,7 +257,7 @@ nothing for a count."
         (let ((start (max low from)) (end (min high to)))
           (when (and (< start end) (not (counting-flags-p flags)))
             (matcher-shading (tuatara.buffer:buffer-text buffer) matcher (list (cons start end)) all
-                             :low low :block block)))))))
+                             :low low :high high :block block)))))))
 
 (defun start-rewrite (buffer line regex low high words flags all &key slow mapper joins report block)
   "Start replacing, or with the n flag counting, LINE's matches between LOW

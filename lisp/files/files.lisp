@@ -165,7 +165,8 @@ message; NIL when nothing refuses it. See SAVE-BUFFER-WITH-CARE."
         (name (tuatara.buffer:buffer-name buffer))
         (called (save-called buffer file))
         (running (tuatara.io:save-of buffer))
-        (refused (some (lambda (function) (funcall function buffer)) *save-refusals*)))
+        (refused (some (lambda (function) (funcall function buffer)) *save-refusals*))
+        (evidence nil))
     (cond
       (running (list "~a is already being saved (~d%)" name (tuatara.io:save-progress running)))
       (refused (list "~a" refused))
@@ -176,9 +177,9 @@ message; NIL when nothing refuses it. See SAVE-BUFFER-WITH-CARE."
        (list "~a is the file ~a is opened safely from, under another name: not written over" called name))
       ((remote-name-p path)
        (list "~a is on another machine: not saved; open it there (\\[find-file]) and save that buffer" path))
-      ((and as (or (evidence-refusal "save" file)
-                   (and (not (equal target file)) (evidence-refusal "save" target))))
-       (list "~a" (or (evidence-refusal "save" file) (evidence-refusal "save" target))))
+      ((and as (setf evidence (or (evidence-refusal "save" file)
+                                  (and (not (equal target file)) (evidence-refusal "save" target)))))
+       (list "~a" evidence))
       ((eq (tuatara.io:file-disk-state buffer) :stale)
        (list "~a cannot be saved: its file was rewritten on disk while shown from it; \\[revert-buffer] reads it again"
              name))
@@ -205,7 +206,8 @@ when one is answered no."
        (message "Not saved")
        nil)
       ((and (save-as-p buffer file) existing (not other)
-            (not (save-question quiet #'yes-or-no-p* (format nil "~a exists; overwrite it?" called) nil)))
+            (not (save-question quiet #'yes-or-no-p* (format nil "Overwrite ~a?" (tuatara.io:native-file-name file))
+                                (format nil "~a is there already; saving as it writes over it." called))))
        (message "Not saved")
        nil)
       ((and existing (not (tuatara.io:writable-p target))
@@ -575,7 +577,7 @@ background."
                                             :seconds (and deadline (tuatara.runtime:seconds-left deadline))))
       (tuatara.io:finish-saves))))
 
-(define-command revert-buffer ()
+(define-command revert-buffer (:cursors :once)
   "Read the current buffer's file again, replacing its text: one step that undo
 takes back, unless the text could no longer be trusted (then the history goes
 too). The file is read in the background and the text taken in once read; an
@@ -619,7 +621,7 @@ wrong on its text before is tried on it again, the text parsed afresh."
                           (parse-afresh buffer)
                           (message "Read ~a again~@[; ~a~]" (tuatara.buffer:buffer-name buffer) said)))))))))
 
-(define-command follow-file ()
+(define-command follow-file (:cursors :once)
   "Keep the current buffer up with its file on disk, or stop. What another
 program appends to the file is added at once, even with changes of your own in
 the buffer, and with point at the end it stays at the end, as tail -f has it.
@@ -778,7 +780,7 @@ file holds."
                   (and copy (tuatara.buffer:buffer-file buffer)))))
     (if file (tuatara.io:native file) (buffer-visited-name buffer))))
 
-(define-command show-file-name ()
+(define-command show-file-name (:cursors :once)
   "Say the full name of the file the current buffer shows, its directory and
 name, in the echo area, where *Messages* keeps it too: in a rimu list, that of
 the entry on the current line; for a file on another machine, its name there,

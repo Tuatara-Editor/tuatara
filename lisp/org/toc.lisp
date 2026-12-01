@@ -119,7 +119,7 @@ TOC-HEADLINE-LINES gives them."
       (cl-ppcre:register-groups-bind (line) ("(?i)^#\\+options:(.*)" (cdr keyword))
         (loop for (key . value) in (org-options-pairs line)
               when (string= key "toc")
-                do (setf depth (let ((n (and (every #'digit-char-p value) (whole-number value :most-digits 9))))
+                do (setf depth (let ((n (whole-number value :digits-only t :most-digits 9)))
                                  (and n (plusp n) n))))))))
 
 (defun toc-states-scanner (keywords)
@@ -387,7 +387,7 @@ Markdown."
            (unless quiet (message "Table of contents made: ~:d headline~:p" count))
            t)))))
 
-(define-command org-update-toc ()
+(define-command org-update-toc (:cursors :once)
   "Make the table of contents of the current Org file again, under its first
 headline tagged :TOC: (as saving does, with *org-toc-on-save*), a list of links
 to its headlines, two levels deep unless the tag says how deep (:TOC_3:), to

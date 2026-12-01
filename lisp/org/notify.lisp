@@ -78,11 +78,26 @@ program changed on disk is seen.")
             *org-notify-alarms*))
   "The settings the notifications are worked out with, carried to their thread.")
 
+(defun org-notify-property-minutes (text)
+  "The whole minutes TEXT, an entry's NOTIFY_BEFORE property, gives, read as
+*ORG-NOTIFY-BEFORE* takes words: minutes alone (15), or a time with its unit
+\(15m, 1h, 1h30m); NIL for anything else, a time of no whole number of
+minutes or one of more than a year."
+  (multiple-value-bind (amount unit) (tuatara.runtime:seconds-in-words text)
+    (let ((minutes (and amount (if unit (/ amount 60) amount))))
+      (and (integerp minutes) (<= 0 minutes (* 366 24 60)) minutes))))
+
 (defun org-notify-minutes-before (entry)
   "How many minutes before its time ENTRY is told: its NOTIFY_BEFORE
-property, a whole number, else *ORG-NOTIFY-BEFORE*; 0 for none."
-  (let ((own (agenda-entry-property-value entry "NOTIFY_BEFORE")))
-    (or (and own (cl-ppcre:scan "^\\s*\\d{1,4}\\s*$" own) (parse-integer own))
+property (ORG-NOTIFY-PROPERTY-MINUTES), else *ORG-NOTIFY-BEFORE*; 0 for
+none. A property that is no such time is passed over, and said in the debug
+log."
+  (let* ((own (agenda-entry-property-value entry "NOTIFY_BEFORE"))
+         (minutes (and own (org-notify-property-minutes own))))
+    (when (and own (not minutes))
+      (tuatara.runtime:debug-report :alarm "NOTIFY_BEFORE ~s is no time in minutes: ~a used" own
+                                    *org-notify-before*))
+    (or minutes
         (and (integerp *org-notify-before*) (max 0 *org-notify-before*))
         0)))
 
@@ -256,7 +271,7 @@ looks again; NIL with no tag set."
               (setf (second **org-notify-state**) (+ now 60))))))
     (and *org-notify-tag* (max 1 (- (second **org-notify-state**) now)))))
 
-(define-command org-make-reminder ()
+(define-command org-make-reminder (:cursors :once)
   "Make the heading point is under a reminder: it takes the tags
 *ORG-REMINDER-TAG* and *ORG-NOTIFY-TAG*, so that the agenda lists it on its
 day and it is told on the desktop when its time comes. A heading with no

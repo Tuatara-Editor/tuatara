@@ -275,6 +275,11 @@
   (is equal (list "2024-03-01 00:00:00 UTC" (encode-universal-time 0 0 0 1 3 2024 0) 0)
       (multiple-value-list (tuatara.dates:pdf-date-words "D:20240301Z")))
   (is equal (list "1899-12-31 00:00:00" -86400 nil) (multiple-value-list (tuatara.dates:pdf-date-words "D:18991231")))
+  ;; a zone no clock has is shown as written, naming no time
+  (is equal (list "9999-12-31 23:59:59 +99'99'" nil nil)
+      (multiple-value-list (tuatara.dates:pdf-date-words "D:99991231235959+99'99'")))
+  (is equal (list "2024-03-01 12:00:00 -24" nil nil)
+      (multiple-value-list (tuatara.dates:pdf-date-words "D:20240301120000-24")))
   (is equal (list "2024-02-30 00:00:00" nil nil) (multiple-value-list (tuatara.dates:pdf-date-words "D:20240230")))
   (is string= "not one" (tuatara.dates:pdf-date-words "not one"))
   ;; a template's date, the calendar's date question and a clock table's span read them alike
@@ -468,3 +473,11 @@
     (is string= "<2026-01-01 Thu +99999999999999999999999999d>"
         (tuatara.defaults::org-repeat-timestamps "<2026-01-01 Thu +99999999999999999999999999d>" now))
     (is string= "<2026-01-08 Thu +1w>" (tuatara.defaults::org-repeat-timestamps "<2026-01-01 Thu +1w>" now))))
+
+(define-test (dates calendar-month-years-two-digits-or-four)
+  ;; a month's year is two digits or four: one digit is a day of the month, three are no year
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 12 3 10 2026)))
+    (is = (tuatara.dates:day-number 2027 3 1) (tuatara.defaults::calendar-read-month "mar 3"))
+    (is = (tuatara.dates:day-number 2027 3 1) (tuatara.defaults::calendar-read-month "mar '27"))
+    (is = (tuatara.dates:day-number 2027 3 1) (tuatara.defaults::calendar-read-month "mar 2027"))
+    (isnt eql (tuatara.dates:day-number 202 1 1) (tuatara.defaults::calendar-read-month "jan 202"))))

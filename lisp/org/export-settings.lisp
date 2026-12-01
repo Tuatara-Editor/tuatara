@@ -39,7 +39,7 @@
      "single, 1.5, double or a number (1.15): the space between the lines, as a word processor counts it")
     ("columns"
      (:heading :paragraph :list :block :table)
-     "a number: the text set in that many columns")
+     "a number up to 10: the text set in that many columns")
     ("page"
      (:heading :paragraph :list :block :table :picture)
      #.(concatenate 'string "landscape: on pages turned sideways, from a page of their own (side by side, they "
@@ -105,6 +105,10 @@ for it, and the part of the text's size it makes, as LaTeX's are of 11 points.")
   "The words each setting of *ORG-EXPORT-SETTINGS* that takes words is given,
 in any case; align one for each column of a table.")
 
+(defparameter *export-most-columns* 10
+  "The most columns a columns setting sets text in, as many as LaTeX's
+multicols takes.")
+
 (defun export-setting-fault (name value)
   "What is wrong with VALUE for the setting NAME, as words to say after the
 export; NIL when the setting takes it. Lengths and a table's widths and
@@ -121,8 +125,8 @@ lines are looked at where they are read."
            (unless (or (assoc value *org-font-sizes* :test #'string-equal) (char= (char value 0) #\\))
              (format nil "font: ~a is none of ~{~a~^, ~}; left out" value (mapcar #'car *org-font-sizes*))))
           ((string= name "columns")
-           (unless (let ((n (whole-number value))) (and n (plusp n)))
-             (format nil "columns: ~a is no number of columns; left out" value))))))
+           (unless (let ((n (whole-number value :most-digits 9))) (and n (<= 1 n *export-most-columns*)))
+             (format nil "columns: ~a is no number of columns from 1 to ~d; left out" value *export-most-columns*))))))
 
 (defun org-export-drawer-p (node)
   "True when NODE is an :EXPORT: drawer."
@@ -272,11 +276,12 @@ between lines (1 single, 1.5, 2 double); NIL for none, or what is no number."
     (and (member side '(:left :right)) side)))
 
 (defun export-columns (node)
-  "How many columns NODE's columns setting sets its text in, two or more;
-NIL for one."
+  "How many columns NODE's columns setting sets its text in, two up to
+*EXPORT-MOST-COLUMNS*; NIL for one, and for a setting of more, which is left
+out."
   (let* ((value (org-export-setting node "columns"))
-         (n (and value (whole-number value))))
-    (and n (> n 1) n)))
+         (n (and value (whole-number value :most-digits 9))))
+    (and n (< 1 n (1+ *export-most-columns*)) n)))
 
 (defun export-setting-no-p (node name)
   "True when NODE's setting NAME says no."
@@ -571,7 +576,7 @@ and what it does, for \\[describe-export-settings].")
     "#+attr_latex:" "LaTeX's own layout of a table or picture (an :EXPORT: drawer works in both)")
   "What only the PDF takes, each what is written and what it does, for \\[describe-export-settings].")
 
-(define-command describe-export-settings ()
+(define-command describe-export-settings (:cursors :once)
   "Show the settings an :EXPORT: drawer may hold in an Org note, what each sets
 and what it takes: how the enhanced export sets a heading, a table, a list, a
 block or a picture, in words rather than LaTeX. Then tips on what writes the
@@ -702,9 +707,16 @@ already; a sentence saying what was done, or NIL."
            (org-replace-chars parse first-end first-end (format nil " ~a" *org-export-hidden-drawers-option*))
            "#+options: gained d:(not \"EXPORT\" \"LOGBOOK\") for other programs' exports")
           (t
-           ;; after the keyword lines at the top, a block's first line not among them, else at the very top
-           (let ((after (or (nth-value 1 (cl-ppcre:scan "^(?:[ \\t]*#\\+(?![Bb][Ee][Gg][Ii][Nn]_)[^\\n]*\\n)+" text))
-                            0)))
+           ;; after a first line saying the file's mode (-*- mode: org -*-), which stays first, and the keyword
+           ;; lines at the top, a block's first line not among them; the last of them perhaps the text's end
+           (let* ((mode-end (and (cl-ppcre:scan "^[^\\n]*-\\*-" text)
+                                 (let ((newline (position #\Newline text))) (if newline (1+ newline) (length text)))))
+                  (after (or (nth-value 1 (cl-ppcre:scan "^(?:[ \\t]*#\\+(?![Bb][Ee][Gg][Ii][Nn]_)[^\\n]*(?:\\n|$))+"
+                                                         text :start (or mode-end 0)))
+                             mode-end
+                             0)))
              (org-replace-chars parse after after
-                                (format nil "#+options: ~a~%" *org-export-hidden-drawers-option*))
+                                (format nil "~:[~;~%~]#+options: ~a~%"
+                                        (and (plusp after) (char/= (char text (1- after)) #\Newline))
+                                        *org-export-hidden-drawers-option*))
              "a #+options: line keeps them out of other programs' exports")))))

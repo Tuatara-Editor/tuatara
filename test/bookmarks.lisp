@@ -386,3 +386,14 @@
         (sb-int:unencapsulate 'tuatara.defaults::file-place-kind 'held)
         (wait-for-bookmark-kinds)
         (tuatara.defaults::state-list-drop tuatara.defaults::*bookmarks* (list "far" "near"))))))
+
+(define-test (bookmarks lines-written-as-before)
+  ;; the lines of the lists kept between sessions are joined by one function and read as they were written
+  (flet ((tabs (&rest fields) (format nil (format nil "~~{~~a~~^~c~~}" #\Tab) fields)))
+    (is string= (tabs "5" "n" "/p" "ctx") (tuatara.defaults::bookmark-line (list "n" "/p" 5 "ctx")))
+    (is string= (tabs "5" "n" "/p" "ctx" "a,b" "safe")
+        (tuatara.defaults::bookmark-line (list "n" "/p" 5 "ctx" '("a" "b") t)))
+    (is string= (tabs "5" "n" "/p" "ctx" "" "safe") (tuatara.defaults::bookmark-line (list "n" "/p" 5 "ctx" nil t)))
+    (is string= (tabs "json" "on") (tuatara.defaults::print-grammar-answer (cons "json" t)))
+    (is string= (tabs "json" "off") (tuatara.defaults::print-grammar-answer (cons "json" nil)))
+    (is equal '("a" "b" "") (tuatara.defaults::state-line-fields (tuatara.defaults::state-fields-line '("a" "b" ""))))))

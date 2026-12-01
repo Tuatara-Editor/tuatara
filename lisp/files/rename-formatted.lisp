@@ -264,7 +264,7 @@ at a question). Each directory is read once for the identifiers taken there."
                (= done 1) done last (reverse (remove nil notes)))
       (paths-changed (mapcar #'tuatara.io:native paths)))))
 
-(define-command rename-formatted ()
+(define-command rename-formatted (:cursors :once)
   "Give a file a formatted name: its identifier kept, or made from when it was
 last changed; a title and keywords asked for, the file's own offered; its
 extension kept. An Org, text or Markdown file gets the header of its kind, or
@@ -289,7 +289,7 @@ buffers visiting a file follow it."
                     (values title (or keywords kept)))))
             (when (second listing) (stop-gathering (second listing))))))))
 
-(define-command rename-formatted-keywords ()
+(define-command rename-formatted-keywords (:cursors :once)
   "Give files formatted names with other keywords, their titles kept, asked
 for once for them all: the current buffer's file, or in a list of a
 directory the marked files or the one on the line. Headers are written and

@@ -115,7 +115,7 @@ no file."
                            (format nil "file:~a" (abbreviated-path path)))
                        nil))))))))
 
-(define-command org-store-link ()
+(define-command org-store-link (:cursors :once)
   "Keep a link to where point is, for insert-link (\\[insert-link]) to offer.
 Under an Org headline it leads to the headline (by its CUSTOM_ID, else its
 title); in one of your notes, to the note (denote:ID); in another file, to the
@@ -389,7 +389,7 @@ directories offered and the picture selected shown meanwhile; its native
 name, taken from BUFFER's directory, or NIL when none was named. One that is
 not there, or whose name does not say it is a picture, is refused."
   (let ((typed (read-file-path "Picture: " :preview t
-                                           :keep (lambda (name) (or (directory-input-p name)
+                                           :keep (lambda (name) (or (tuatara.io:slash-ended-p name)
                                                                     (inline-picture-path-p name))))))
     (when typed
       (let ((path (tuatara.io:native (tuatara.io:expand-path typed :directory (buffer-directory buffer)))))

@@ -76,7 +76,7 @@ is refused before anything is asked, nothing of it read."
               :name "tuatara template import")
              (message "Making ~a the template ~a..." (tuatara.io:native-file-name path) name)))))
 
-(define-command export-template-from-docx ()
+(define-command export-template-from-docx (:cursors :once)
   "Make a Word document given to you a template to write reports in. Asked for
 the document (the one shown, if any) and the template's name, it makes the
 template's Word half (the document up to its first heading, its headers,
@@ -102,7 +102,7 @@ In the background."
     (start-template-import (or shown (read-native-path "Word document to make a template of: " :kind :file))
                            #'docx-import)))
 
-(define-command export-template-from-latex ()
+(define-command export-template-from-latex (:cursors :once)
   "Make a LaTeX document given to you a template to write reports in. Asked for
 the document (the one visited, if any) and the template's name, it makes the
 LaTeX template NAME in ~/.config/tuatara/latex-templates/ (the document up to

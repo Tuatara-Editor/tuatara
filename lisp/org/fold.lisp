@@ -434,7 +434,7 @@ to the next field. After a snippet's key (<s for a source block), the snippet
     (let ((section (org-section-range headline (org-parse-text parse))))
       (when section (org-fold-chars parse (car section) (cdr section))))))
 
-(define-command org-global-cycle ()
+(define-command org-global-cycle (:cursors :once)
   "Cycle the whole buffer: its overview (the headlines of the first level),
 then its contents (every headline), then everything, and the overview again.
 In a table, go back a field, aligned."

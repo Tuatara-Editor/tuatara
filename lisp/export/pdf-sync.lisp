@@ -294,7 +294,7 @@ that makes the PDF again, named when there is no PDF or no SyncTeX file."
                                       (message "~a: page ~d~:[ (the page alone: pictures are not shown here)~;~]"
                                                asked page marked))))))))))))))
 
-(define-command show-line-in-pdf ()
+(define-command show-line-in-pdf (:cursors :once)
   "Show the line point is on in the PDF made of this LaTeX file: the PDF's
 view shown beside when it is not, turned to the page the line is on, the
 place scrolled into sight and marked for a moment. The PDF is made by

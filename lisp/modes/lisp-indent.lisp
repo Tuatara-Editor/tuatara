@@ -359,11 +359,11 @@ character cut at either end shows as its octets."
          (end (max start (min end size))))
     (tuatara.text:octets-string (tuatara.text:rope-octets rope :start start :end end))))
 
-(defun same-line-p (line a b)
+(defun lisp-indent-same-line-p (line a b)
   "True when positions A and B of LINE's text are on one line."
   (not (tuatara.text:rope-find-octet (lisp-line-rope line) 10 :start (min a b) :end (max a b))))
 
-(defun expression-proper (line position)
+(defun lisp-indent-expression-proper (line position)
   "Where the expression whose marks begin at POSITION of LINE's text starts:
 past those marks (' ` , @ and #, not the # of #\\x) and blanks between them."
   (let ((p position))
@@ -373,7 +373,7 @@ past those marks (' ` , @ and #, not the # of #\\x) and blanks between them."
           do (incf p))
     p))
 
-(defun before-marks (line position)
+(defun lisp-indent-before-marks (line position)
   "POSITION of LINE's text moved back over the marks right before it: ' ` , @ #."
   (let ((p position))
     (loop while (and (> p 0) (lisp-prefix-octet-p (lisp-octet line (1- p))))
@@ -410,7 +410,7 @@ then back over the marks right before it; never past POSITION."
                (cond ((and (= b 35) (= (lisp-octet line (1+ p)) 124)) (setf p (block-comment-end line p)))
                      ((member b '(32 9 12 13 41 39 96 44 64 35)) (incf p))
                      (t (return)))))
-    (before-marks line (min p position))))
+    (lisp-indent-before-marks line (min p position))))
 
 (defun lisp-normal-indent (line frame)
   "The column the line lines up at by default inside FRAME, and the start of
@@ -424,12 +424,13 @@ bracket; else under the first expression on the line of the last one."
     (if (zerop count)
         (values (1+ (lisp-column line open)) nil)
         (let* ((last (element-start frame (1- count)))
-               (proper (expression-proper line (element-start frame 0)))
+               (proper (lisp-indent-expression-proper line (element-start frame 0)))
                (at (cond ((= (lisp-octet line proper) 40) proper)          ; a list first: under its bracket
-                         ((same-line-p line proper last)                   ; the first line inside
+                         ((lisp-indent-same-line-p line proper last)           ; the first line inside
                           (if (or (= count 1) (member (lisp-octet line (1+ open)) '(32 9 12)))
-                              (before-marks line proper)                    ; under the first expression
-                              (before-marks line (expression-proper line (element-start frame 1)))))
+                              (lisp-indent-before-marks line proper)            ; under the first expression
+                              (lisp-indent-before-marks
+                               line (lisp-indent-expression-proper line (element-start frame 1)))))
                          (t (line-first-expression line last)))))         ; under the first on the last one's line
           (values (lisp-column line at) last)))))
 
@@ -590,7 +591,7 @@ the name after its package prefix; NIL when none."
   "The name of the form FRAME is, in lower case, or NIL when its first
 expression is no symbol."
   (when (plusp (lisp-frame-count frame))
-    (let* ((start (expression-proper line (element-start frame 0)))
+    (let* ((start (lisp-indent-expression-proper line (element-start frame 0)))
            (b (lisp-octet line start))
            (size (tuatara.text:rope-octet-length (lisp-line-rope line))))
       (when (and (lisp-symbol-octet-p b) (not (member b '(35 92 124))))
@@ -658,13 +659,11 @@ with with-, without- or do-."
                    (cond ((uiop:string-prefix-p "def" short) (setf tentative-defun t))
                          ((some (lambda (prefix) (uiop:string-prefix-p prefix short)) '("with-" "without-" "do-"))
                           (setf method '(&lambda &body)))))
+                 ;; ,( and ,@(: its own method still counts, but nothing further out
+                 (when (or (= before 44) (and (= before 64) (= before2 44)))
+                   (setf tentative normal-indent depth 3))
                  (cond ((and (= before 39) (not (= before2 35)))          ; '(
                         (setf calculated (1+ sexp-column)))
-                       ((progn
-                          ;; ,( and ,@(: its own method still counts, but nothing further out
-                          (when (or (= before 44) (and (= before 64) (= before2 44)))
-                            (setf tentative normal-indent depth 3))
-                          nil))
                        ((= before 35)                                      ; #(
                         (setf calculated (1+ sexp-column)))
                        ((null method)
@@ -705,9 +704,9 @@ one or the one before it on that line, when it is a keyword."
             do (decf k))
       (let ((start (element-start frame k))
             (before (and (plusp k) (element-start frame (1- k)))))
-        (when (> start (expression-proper line (element-start frame 0)))
+        (when (> start (lisp-indent-expression-proper line (element-start frame 0)))
           (cond ((= (lisp-octet line start) 58) (lisp-column line start))
-                ((and before (same-line-p line before start) (= (lisp-octet line before) 58))
+                ((and before (lisp-indent-same-line-p line before start) (= (lisp-octet line before) 58))
                  (lisp-column line before))))))))
 
 (defun lisp-calculate-indent (line)

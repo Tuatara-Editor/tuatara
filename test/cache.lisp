@@ -486,3 +486,36 @@ the entry's last use 1000 seconds before now. Its copy on disk gone after."
                       (false (tuatara.defaults::private-directory-heir inside in) "the buffer given aside"))
                  (tuatara.buffer:kill-buffer inside))))
         (tuatara.buffer:kill-buffer near)))))
+
+(define-test (cache first-sweep-left-to-itself)
+  ;; while the first sweep of a directory goes on, the look through the cache leaves that directory to it
+  (with-cache-kind ("test" "cache-test/")
+    (let* ((directory (tuatara.defaults::private-cache-directory (format nil "cache-sweep-~36r/" (random (expt 36 6)))))
+           (old (concatenate 'string directory "old/"))
+           (hour-ago (- (sb-posix:time) 3600)))
+      (unwind-protect
+           (let ((tuatara-user:*cache-keep* 60))
+             (ensure-directories-exist old)
+             (sb-posix:utimes (string-right-trim "/" old) hour-ago hour-ago)
+             (setf (gethash directory tuatara.defaults::*old-copies-swept*) :sweeping)
+             (tuatara.defaults::clear-old-cache)
+             (true (tuatara.io:path-kind old :follow nil) "left to the sweep under way")
+             (setf (gethash directory tuatara.defaults::*old-copies-swept*) (get-universal-time))
+             (tuatara.defaults::clear-old-cache)
+             (false (tuatara.io:path-kind old :follow nil) "swept once that sweep is over"))
+        (remhash directory tuatara.defaults::*old-copies-swept*)
+        (ignore-errors (tuatara.io:delete-tree directory))))))
+
+(define-test (cache nested-index-asked-when-the-outer-leaves-a-directory-out)
+  ;; of two kept directories one inside the other, a directory the outer one left out is listed as the inner
+  ;; one has it
+  (let ((outer (tuatara.defaults::make-directory-index "/kiwi/"))
+        (inner (tuatara.defaults::make-directory-index "/kiwi/kea/"))
+        (listed (list "notes.txt")))
+    (dolist (index (list outer inner))
+      (setf (tuatara.defaults::directory-index-tree index) (make-hash-table :test 'equal)
+            (tuatara.defaults::directory-index-ready index) t))
+    (setf (gethash "/kiwi/kea/" (tuatara.defaults::directory-index-tree inner)) listed)
+    (let ((tuatara.defaults::*directory-indexes* (list outer inner)))
+      (is eq listed (tuatara.defaults::indexed-directory-listing "/kiwi/kea/"))
+      (false (tuatara.defaults::indexed-directory-listing "/kiwi/weka/")))))

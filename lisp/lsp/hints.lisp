@@ -166,7 +166,7 @@ it, WORDS naming what it is."
           (funcall forget buffer)))
     (message "~a ~:[off~;on~]" words on)))
 
-(define-command lsp-inlay-hints-mode ()
+(define-command lsp-inlay-hints-mode (:cursors :once)
   "Show the language servers' inlay hints within the code, or no longer:
 the types of bindings, the names of the parameters arguments go to."
   (toggle-server-showing '*lsp-inlay-hints* #'lsp-ask-hints #'forget-hints "Inlay hints"))
@@ -198,11 +198,6 @@ BUFFER, those of a line joined, those with no title yet left out."
   "The 0-based line of DOC's buffer LENS, SERVER's code lens, is of, or NIL when it says none."
   (let ((at (doc-byte doc server (tuatara.text:json-get lens "range" "start"))))
     (and at (tuatara.text:byte->line (tuatara.buffer:buffer-text (lsp-doc-buffer doc)) at))))
-
-(defun lenses-resolved-p (server)
-  "True when SERVER gives what its code lenses say only when asked (codeLens/resolve)."
-  (tuatara.text:json-true-p
-   (tuatara.text:json-get (lsp-server-capabilities server) "codeLensProvider" "resolveProvider")))
 
 (defvar *lsp-lens-resolve-tries* 3
   "How many times what a code lens says is asked for (codeLens/resolve) when
@@ -250,7 +245,7 @@ already."
   (let ((lenses (tuatara.buffer:buffer-local buffer 'lsp-lenses))
         (asked (tuatara.buffer:buffer-local buffer 'lsp-lens-lines))
         (doc (find-if-not #'lsp-doc-shadow (buffer-docs buffer))))
-    (when (and shown doc lenses (lenses-resolved-p (car lenses))
+    (when (and shown doc lenses (server-resolves-p (car lenses) "codeLensProvider")
                (not (and asked (<= (car asked) (car shown)) (<= (cdr shown) (cdr asked)))))
       (let ((lines (cons (max 0 (- (car shown) *lsp-hint-margin*)) (+ (cdr shown) *lsp-hint-margin*))))
         (setf (tuatara.buffer:buffer-local buffer 'lsp-lens-lines) lines)
@@ -288,7 +283,7 @@ without their title on the lines the windows show, what they say asked for
         (tuatara.buffer:buffer-local buffer 'lsp-lens-lines) nil
         (tuatara.buffer:buffer-local buffer 'lsp-lenses-asked) nil))
 
-(define-command lsp-code-lenses-mode ()
+(define-command lsp-code-lenses-mode (:cursors :once)
   "Show what language servers say of lines (3 references, Run test) faint at
 each line's end, or no longer; \\[lsp-code-lens] runs one."
   (toggle-server-showing '*lsp-code-lenses* #'lsp-ask-lenses #'forget-lenses "Code lenses"))

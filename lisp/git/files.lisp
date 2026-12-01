@@ -26,7 +26,7 @@ the commit on the line, \\[list-visit-other] with the blame kept selected;
 (defun git-zone-seconds (zone)
   "ZONE, an offset from UTC as git writes one (+0200, -0530), in seconds; 0
 when it is not one."
-  (if (and (= (length zone) 5) (find (char zone 0) "+-") (every #'digit-char-p (subseq zone 1)))
+  (if (and (= (length zone) 5) (find (char zone 0) "+-") (tuatara.text:whole-number zone :start 1 :digits-only t))
       (* (if (char= (char zone 0) #\-) -1 1)
          (+ (* 3600 (parse-integer zone :start 1 :end 3)) (* 60 (parse-integer zone :start 3))))
       0))
@@ -66,7 +66,7 @@ it, worked out once for each commit."
 (defparameter *git-blame-columns* '(("Commit" :width 8 :elide nil) ("Author" :width 16) ("Date" :width 10) ("Line"))
   "The columns of a file's blame, as TABLE-HEADING-PIECES takes them.")
 
-(define-command git-blame ()
+(define-command git-blame (:cursors :once)
   "List the current file (as saved), or the one on point's line of a status,
 a line each with the commit that last changed it, its author and date; RET
 on a line shows its commit."
@@ -100,17 +100,17 @@ for its repository, DOING said meanwhile and DONE, a format given the path, once
   (with-git-file (top path)
     (git-run doing top (append arguments (list "--" path)) (format nil done (escape-controls path)))))
 
-(define-command git-stage-file ()
+(define-command git-stage-file (:cursors :once)
   "Stage the file you are in (as saved), or the one on point's line of a status."
   (git-act-on-file "Staging" (list "add") "Staged ~a"))
 
-(define-command git-unstage-file ()
+(define-command git-unstage-file (:cursors :once)
   "Unstage the file you are in, or the one on point's line of a status, in a
 repository with no commit yet too."
   (with-git-file (top path)
     (git-unstage-paths top (list path) (format nil "Unstaged ~a" (escape-controls path)))))
 
-(define-command git-diff-file ()
+(define-command git-diff-file (:cursors :once)
   "Show the changes of the file you are in not yet committed, staged or not."
   (with-git-file (top path :switches switches)
     (git-show-diff top
@@ -118,7 +118,7 @@ repository with no commit yet too."
                    (append switches (list "--" path))
                    :head t)))
 
-(define-command git-delete-file ()
+(define-command git-delete-file (:cursors :once)
   "Delete the file you are in, or the one on point's line of a status, from
 the files and from git, after asking; the deletion is staged."
   (with-git-file (top path)
@@ -129,7 +129,7 @@ the files and from git, after asking; the deletion is staged."
                        (declare (ignore text))
                        (paths-changed (list (concatenate 'string top path))))))))
 
-(define-command git-rename-file ()
+(define-command git-rename-file (:cursors :once)
   "Rename the file you are in, or the one on point's line of a status, to a
 path asked for within the repository (into a directory there, when it names
 one); the rename is staged, and the buffers visiting the file follow it."

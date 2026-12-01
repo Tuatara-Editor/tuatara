@@ -220,6 +220,11 @@ character in whatever the settings say."
                (goal (+ (next-tab-stop column width) (* width (1- count)))))
           (goto (tuatara.buffer:buffer-insert b p (indentation-text b goal :from column)))))))
 
+(defun plain-key-character (key)
+  "The character KEY types when it is pressed without Control or Meta, else NIL."
+  (let ((base (tuatara.frontend:key-base key)))
+    (and (characterp base) (not (tuatara.frontend:key-ctrl key)) (not (tuatara.frontend:key-meta key)) base)))
+
 (defun key-character (key &key (enter (code-char 13)))
   "The character KEY stands for when typed after \\[quoted-insert]: a key's own
 character, a control character for \\`C-a' to \\`C-z' and \\`C-@' to \\`C-_'
@@ -319,7 +324,7 @@ character's code."
               (hex-overwrite (tuatara.text:string-octets text))
               (goto (tuatara.buffer:buffer-insert (current-buffer) (point) text)))))))
 
-(define-command indent-with-tabs-mode ()
+(define-command indent-with-tabs-mode (:cursors :once)
   "Switch the current buffer between tab characters and spaces where
 \\[indent-for-tab-command] and indentation go on to a tab stop; with a count,
 tabs when it is positive, spaces when it is zero or less. Other buffers keep

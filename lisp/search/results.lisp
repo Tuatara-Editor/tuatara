@@ -249,17 +249,25 @@ files, REFUSED the reasons the others were not, and LEFT what else is to say of 
   (tuatara.runtime:running-percent (- (write-back-job-total job) (length (write-back-job-files job)))
                                    (write-back-job-total job)))
 
+(defvar *evidence-look-wait-seconds* 60
+  "How long writing lines found back waits for a project to be looked through for evidence directories
+before it leaves the project's files unwritten.")
+
 (defun look-only-reason-of (job root)
   "Why the project at ROOT is only looked at (PROJECT-LOOK-ONLY-REASON), asked once for JOB, waiting while
-the directories under it are looked through for evidence directories; NIL when it is not."
+the directories under it are looked through for evidence directories, *EVIDENCE-LOOK-WAIT-SECONDS* at most,
+and then refusing; NIL when it is not."
   (multiple-value-bind (kept found) (gethash root (write-back-job-roots job))
     (if found
         (and (stringp kept) kept)
-        (let ((reason (loop repeat 1200
-                            for (reason pending) = (multiple-value-list (project-look-only-reason root))
-                            while (eq pending :pending)
-                            do (tuatara.runtime:job-check-stop) (sleep 0.05)
-                            finally (return reason))))
+        (let ((reason (loop with deadline = (+ (get-internal-real-time)
+                                               (* *evidence-look-wait-seconds* internal-time-units-per-second))
+                            do (multiple-value-bind (reason pending) (project-look-only-reason root)
+                                 (unless (eq pending :pending) (return reason)))
+                               (when (> (get-internal-real-time) deadline)
+                                 (return "it was still being looked through for evidence directories"))
+                               (tuatara.runtime:job-check-stop)
+                               (sleep 0.05))))
           (setf (gethash root (write-back-job-roots job)) (or reason :none))
           reason))))
 

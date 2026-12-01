@@ -71,16 +71,16 @@ stopping the WHAT (a git command, a string) git is in the middle of, NOUN
 saying what it is in their documentation."
   (flet ((name (step) (intern (format nil "GIT-~:@(~a~)-~a" what step) :tuatara.git)))
     `(progn
-       (define-command ,(name "CONTINUE") ()
+       (define-command ,(name "CONTINUE") (:cursors :once)
          ,(format nil "Go on with the ~a stopped half way, once the files git could not join are put right ~
                        and staged."
                   noun)
          (with-git-repository (top) (git-sequence-step ,what ,noun :continue top)))
        ,@(when skip
-           `((define-command ,(name "SKIP") ()
+           `((define-command ,(name "SKIP") (:cursors :once)
                ,(format nil "Skip the commit the ~a stopped at and go on with the next." noun)
                (with-git-repository (top) (git-sequence-step ,what ,noun :skip top)))))
-       (define-command ,(name "ABORT") ()
+       (define-command ,(name "ABORT") (:cursors :once)
          ,(format nil "Stop the ~a, after asking: the branch and the files go back to where they were before ~
                        it began."
                   noun)
@@ -103,18 +103,18 @@ format given the branch, once done."
                                (format nil done branch) :environment *git-keep-messages*))
                     :remote t)))
 
-(define-command git-merge ()
+(define-command git-merge (:cursors :once)
   "Merge a branch, asked for, into the one checked out, committing it with
 git's own message; files changed on both sides stop it half way, said so in
 the status (c c commits once they are put right, m a stops it)."
   (git-merge-with "Merging" "Merged ~a" (list "--no-edit")))
 
-(define-command git-merge-no-commit ()
+(define-command git-merge-no-commit (:cursors :once)
   "Merge a branch, asked for, without committing: the merge is left staged,
 to look at and commit (c c) or stop (m a)."
   (git-merge-with "Merging" "Merged ~a, not committed: c c commits it" (list "--no-commit" "--no-ff")))
 
-(define-command git-merge-squash ()
+(define-command git-merge-squash (:cursors :once)
   "Bring the changes of a branch, asked for, into the files and stage them as
 one change, not a merge: c c commits them."
   (git-merge-with "Squashing" "~a's changes staged as one: c c commits them" (list "--squash")))
@@ -137,13 +137,13 @@ into one, or stop a merge stopped half way. \\`C-h' there lists every action."
 
 ;;; Rebasing
 
-(define-command git-rebase-upstream ()
+(define-command git-rebase-upstream (:cursors :once)
   "Rebase the branch checked out on its upstream: its own commits made again
 after the upstream's."
   (with-git-repository (top switches)
     (git-run "Rebasing" top (list* "rebase" switches) "Rebased on the upstream" :environment *git-keep-messages*)))
 
-(define-command git-rebase-onto ()
+(define-command git-rebase-onto (:cursors :once)
   "Rebase the branch checked out on a revision asked for: its commits since
 they parted made again after it."
   (with-git-repository (top switches)
@@ -215,7 +215,7 @@ would read as an option (beginning with -)."
              (subject (if (equal (last subject 2) '("#" "empty")) (butlast subject 2) subject)))
         (values (second words) (format nil "~{~a~^ ~}" subject))))))
 
-(define-command git-rebase-interactive ()
+(define-command git-rebase-interactive (:cursors :once)
   "Rebase the commits after a revision asked for (the commit on point's line
 first) as a list says. Git's own list of them is shown to change, a line a
 commit, pick keeping one, reword giving it a new subject, edit stopping at
@@ -283,7 +283,7 @@ keys do begins with COMMENT, git's comment (GIT-COMMENT-STRING)."
                    'git-rebase (list base switches directory)
                    'private-directory directory))
 
-(define-command git-rebase-todo-finish ()
+(define-command git-rebase-todo-finish (:cursors :once)
   "Rebase as this list says: each reword line asks the commit's new subject
 first (the rest of its message kept), then git rebases in the background.
 The new messages go with the list into git's own directory of the rebase,
@@ -353,7 +353,7 @@ too; the list's directory is deleted once git is done."
                                     (delete-private-directory directory)
                                     (git-refresh-repository top))))))))
 
-(define-command git-rebase-todo-cancel ()
+(define-command git-rebase-todo-cancel (:cursors :once)
   "Give up this rebase's list: nothing is rebased."
   (git-give-up 'git-rebase "Not rebased" "Not a rebase's list"))
 
@@ -370,13 +370,13 @@ a format given the commit, once done."
                         (git-run doing top (append (list what) arguments switches (list revision))
                                  (format nil done revision) :environment *git-keep-messages*)))))
 
-(define-command git-cherry-pick ()
+(define-command git-cherry-pick (:cursors :once)
   "Make a commit, asked for (the one on point's line of a status or a log
 first, or another branch's newest by the branch's name), again on the branch
 checked out, with its message."
   (git-apply-commit "cherry-pick" "Cherry-picking" "Cherry-picked ~a" '()))
 
-(define-command git-cherry-pick-no-commit ()
+(define-command git-cherry-pick-no-commit (:cursors :once)
   "Bring the changes of a commit, asked for, into the files and stage them, not committed."
   (git-apply-commit "cherry-pick" "Cherry-picking" "~a's changes staged: c c commits them" (list "--no-commit")))
 
@@ -398,12 +398,12 @@ changes in uncommitted; go on with, skip or stop one stopped half way.
    ("- s" "Sign off" :switch "--signoff")
    ("- f" "Simply move on when it can" :switch "--ff")))
 
-(define-command git-revert ()
+(define-command git-revert (:cursors :once)
   "Make a commit undoing a commit asked for (the one on point's line of a
 status or a log first), with git's message saying so."
   (git-apply-commit "revert" "Reverting" "Reverted ~a" (list "--no-edit")))
 
-(define-command git-revert-no-commit ()
+(define-command git-revert-no-commit (:cursors :once)
   "Undo the changes of a commit, asked for, in the files and stage that, not committed."
   (git-apply-commit "revert" "Reverting" "~a undone, staged: c c commits it" (list "--no-commit")))
 
@@ -435,7 +435,7 @@ commit, or the one saying how many are left to try, else its first line."
          (first lines)
          "Done"))))
 
-(define-command git-bisect-start ()
+(define-command git-bisect-start (:cursors :once)
   "Begin looking for the commit that brought a fault in: a revision that has
 it (HEAD when nothing is typed) and one that has not are asked for, and git
 checks out one between to try; B g, B b and B s then say it is good, bad, or
@@ -450,7 +450,7 @@ not to be tried."
 
 (defmacro define-git-bisect-step (name word doc)
   "Define the command NAME, documented by DOC, saying git bisect WORD of the commit checked out."
-  `(define-command ,name ()
+  `(define-command ,name (:cursors :once)
      ,doc
      (with-git-repository (top)
        (git-run "Bisecting" top (list "bisect" ,word) #'git-bisect-words :environment *git-english*))))
@@ -459,12 +459,12 @@ not to be tried."
 (define-git-bisect-step git-bisect-bad "bad" "Say the commit checked out has the fault: git tries one before it.")
 (define-git-bisect-step git-bisect-skip "skip" "Say the commit checked out cannot be tried: git tries one beside it.")
 
-(define-command git-bisect-reset ()
+(define-command git-bisect-reset (:cursors :once)
   "Stop looking: HEAD goes back to where it was when the bisection began."
   (with-git-repository (top)
     (git-run "Stopping the bisection" top (list "bisect" "reset") "Stopped bisecting: back where it began")))
 
-(define-command git-bisect-run ()
+(define-command git-bisect-run (:cursors :once)
   "Let a command asked for, run by the shell in the repository, say of each
 commit tried whether it has the fault (it fails) or not (it succeeds, 125 for
 one not to be tried), until the first bad commit is found."
@@ -504,29 +504,29 @@ with DETAILS shown beside it."
                         (when (or (null ask) (yes-or-no-p* (format nil ask revision) :details details))
                           (git-run "Resetting" top (list "reset" how revision "--") (format nil done revision)))))))
 
-(define-command git-reset-mixed ()
+(define-command git-reset-mixed (:cursors :once)
   "Move the branch checked out to a revision asked for, what is staged put
 back to it too, the files as they are (their changes shown as not staged)."
   (git-reset-to "--mixed" "Reset to: " "Reset to ~a, the files as they were"))
 
-(define-command git-reset-soft ()
+(define-command git-reset-soft (:cursors :once)
   "Move the branch checked out to a revision asked for, what is staged and
 the files as they are (the commits' changes shown as staged)."
   (git-reset-to "--soft" "Reset to (soft): " "Reset to ~a, what is staged as it was"))
 
-(define-command git-reset-keep ()
+(define-command git-reset-keep (:cursors :once)
   "Move the branch checked out to a revision asked for, the files with it,
 keeping changes not committed; git refuses when they would be lost."
   (git-reset-to "--keep" "Reset to (keep): " "Reset to ~a, changes not committed kept"))
 
-(define-command git-reset-hard ()
+(define-command git-reset-hard (:cursors :once)
   "Move the branch checked out to a revision asked for, what is staged and
 the files with it, after asking: changes not committed are lost."
   (git-reset-to "--hard" "Reset to (hard): " "Reset to ~a, files and all"
                 :ask "Reset everything to ~a?"
                 :details "Changes not committed are lost and cannot be got back."))
 
-(define-command git-reset-file ()
+(define-command git-reset-file (:cursors :once)
   "Put a file, the one on point's line of a status or the current one, back
 to how a revision asked for has it, staged, after asking: its changes not
 committed are lost."

@@ -164,7 +164,7 @@ allows."
             (case end
               (#\= (uiop:string-prefix-p option word))
               (#\# (and (> (length word) (length stem)) (uiop:string-prefix-p stem word)
-                        (every #'digit-char-p (subseq word (length stem)))))
+                        (not (find-if-not #'tuatara.text:ascii-digit-p word :start (length stem)))))
               (#\* (and (> (length word) (length stem)) (uiop:string-prefix-p stem word)))
               (t (string= option word)))))
         options))
@@ -342,11 +342,6 @@ is none git could read: no HEAD file there, no objects directory."
       (unless (eq (tuatara.io:path-kind (tuatara.io:path-join common "objects")) :directory)
         (git-refuse-reading top "~a holds no objects" (abbreviated-path common)))
       (values directory common))))
-
-(defun git-real-directory (top)
-  "Git's own directory for the repository or worktree at TOP (GIT-REAL-DIRECTORIES),
-or NIL when it has none git could read."
-  (values (git-real-directories-or-nil top)))
 
 (defun git-real-directories-or-nil (top)
   "GIT-REAL-DIRECTORIES of TOP, both values, or NIL when it has none git could
@@ -874,7 +869,7 @@ retired and none uses it now."
 (defun git-shadow-elsewhere-of (top)
   "The directories of objects outside the repository at TOP its shadow reads, as
 its alternates name them, when it has a shadow; NIL else."
-  (let* ((directory (git-real-directory top))
+  (let* ((directory (git-real-directories-or-nil top))
          (place (and directory (gethash directory *git-shadows*)))
          (shadow (and place (git-shadow-place-current place))))
     (and shadow (git-shadow-elsewhere shadow))))
@@ -1020,7 +1015,7 @@ so, once: it is not run there again this session until \\[git] asks."
 made again (a reference written over in place seen too), and git tried
 again if it ran too long there before."
   (remhash top *git-timed-out*)
-  (let* ((directory (git-real-directory top))
+  (let* ((directory (git-real-directories-or-nil top))
          (place (and directory (gethash directory *git-shadows*))))
     (when place
       (sb-thread:with-mutex ((git-shadow-place-lock place))

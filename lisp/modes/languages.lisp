@@ -761,7 +761,7 @@ level chosen for it."
                                                   injections locals))))
           (call-next-method)))))
 
-(define-command rotate-colouring ()
+(define-command rotate-colouring (:cursors :once)
   "Colour the current buffer's language in the next style: rich, then sparse,
 then none, then rich again. Every buffer of the language changes with it, in
 a CSV or TSV buffer every CSV and TSV buffer, and in an Org buffer every Org

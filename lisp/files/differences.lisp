@@ -118,7 +118,7 @@ either is said to be left out: the files are compared as they are on disk."
                (when changed
                  (message "~a has changes not saved: compared as it is on disk" (abbreviated-path changed))))))))
 
-(define-command diff-files ()
+(define-command diff-files (:cursors :once)
   "Compare the file shown with another asked for, navigating to it as
 \\[find-file] does, and show the differences in a buffer of their own, which
 \\`q' closes: the entry on the line in a list of a directory (there

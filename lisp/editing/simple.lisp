@@ -59,8 +59,8 @@ a count as there); pressed again, none; a third time, the spaces as they were."
 
 (defun lisp-prefix-char-p (buffer char)
   "True when CHAR goes before an expression in BUFFER's language as a quote
-mark does in Lisp (' ` , #), so that no space follows it when lines are joined."
-  (let ((lisp (find-class 'lisp-mode nil)))
+mark does in Lisp or a language of its family (' ` , #), so that no space follows it when lines are joined."
+  (let ((lisp (find-class 'lisp-family-mode nil)))
     (and lisp (typep (buffer-major-mode buffer) lisp) (find char "'`,#"))))
 
 ;;; Joining lines

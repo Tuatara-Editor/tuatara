@@ -164,6 +164,24 @@ the reading, what was read kept."
               (refuse "Stopped looking for verbatim text")))))
       spans)))
 
+(defun latex-spans-before (spans position)
+  "How many of SPANS (LATEX-SKIPPED-SPANS) begin before POSITION."
+  (let ((low 0) (high (fill-pointer spans)))
+    (loop while (< low high)
+          do (let ((middle (floor (+ low high) 2)))
+               (if (< (first (aref spans middle)) position)
+                   (setf low (1+ middle))
+                   (setf high middle))))
+    low))
+
+(defun latex-span-at (spans position)
+  "The span of SPANS (LATEX-SKIPPED-SPANS) that has POSITION inside it, begun
+before POSITION and not ended by it, or NIL."
+  (let ((count (latex-spans-before spans position)))
+    (and (plusp count)
+         (let ((span (aref spans (1- count))))
+           (and (or (null (second span)) (> (second span) position)) span)))))
+
 (defun latex-open-environment (buffer position)
   "The environment still open at POSITION of BUFFER: the name and the octet
 where the \\begin of the nearest \\begin not yet closed before POSITION starts,
@@ -172,17 +190,8 @@ as two values; NIL when each one is closed. Refused when none is found within
 *LATEX-SKIPPED-ENVIRONMENTS* counts for nothing, however far back it begins
 \(LATEX-SKIPPED-SPANS), and POSITION inside one has that one open."
   (let* ((spans (latex-skipped-spans buffer position))
-         ;; the spans beginning before POSITION
-         (count (let ((low 0) (high (fill-pointer spans)))
-                  (loop while (< low high)
-                        do (let ((middle (floor (+ low high) 2)))
-                             (if (< (first (aref spans middle)) position)
-                                 (setf low (1+ middle))
-                                 (setf high middle))))
-                  low))
-         (inside (and (plusp count)
-                      (let ((span (aref spans (1- count))))
-                        (and (or (null (second span)) (> (second span) position)) span)))))
+         (count (latex-spans-before spans position))
+         (inside (latex-span-at spans position)))
     (when inside
       (return-from latex-open-environment (values (third inside) (first inside))))
     (let ((end position)
@@ -224,32 +233,6 @@ as two values; NIL when each one is closed. Refused when none is found within
           when (and beginning (plusp (length name)))
             do (incf (cdr (or (assoc name counts :test #'string=) (car (push (cons name 0) counts))))))
     (mapcar #'car (stable-sort (nreverse counts) #'> :key #'cdr))))
-
-(defun insert-lines-alone (buffer lines)
-  "Put LINES, strings, in BUFFER at point each on a line of its own and return
-the octet where the first starts and the octet after the last. On a line
-holding only blanks they replace the blanks; elsewhere the line is split at
-point, so that no text of it shares a line with them. Point is left after them."
-  (flet ((text-between-p (start end)
-           (not (tuatara.text:blank-text-p (tuatara.buffer:buffer-string buffer :start start :end end)))))
-    (let* ((point (tuatara.buffer:buffer-point buffer))
-           (line-start (tuatara.buffer:buffer-line-start buffer point))
-           (line-end (tuatara.buffer:buffer-line-end buffer point))
-           (blank (not (text-between-p line-start line-end)))
-           (newline (tuatara.buffer:buffer-newline buffer))
-           (before (and (not blank) (text-between-p line-start point)))
-           (after (and (not blank) (text-between-p point line-end)))
-           (text (format nil "~{~a~}" (loop for (line . more) on lines collect line when more collect newline)))
-           (from (if blank line-start point))
-           (first (+ from (if before (length newline) 0)))
-           (end (+ first (length (tuatara.text:string-octets text)))))
-      (tuatara.buffer:buffer-edit
-       buffer (vector (tuatara.text:make-edit
-                       from (if blank line-end point)
-                       (tuatara.text:string-octets
-                        (concatenate 'string (if before newline "") text (if after newline ""))))))
-      (setf (tuatara.buffer:buffer-point buffer) end)
-      (values first end))))
 
 (defun latex-environment-name (buffer)
   "Ask for the name of an environment, the one used last offered first, then
@@ -373,11 +356,6 @@ body reads it no more."
                                (and body (string-trim '(#\Newline) (subseq text (min after-class body) body))))))))
     (values (second kept) (third kept))))
 
-(defun text-at-p (text position prefix &optional (limit (length text)))
-  "True when TEXT holds the string PREFIX at POSITION, ending by LIMIT."
-  (let ((end (+ position (length prefix))))
-    (and (<= end limit) (string= prefix text :start2 position :end2 end))))
-
 (defun latex-formula-end (text from close limit)
   "Where the formula of TEXT that begins at FROM ends, after its CLOSE (a
 delimiter, or \\end{NAME}), its escaped characters and comments stepped
@@ -388,12 +366,12 @@ over; NIL when it does not end by LIMIT."
              (cond ((and (char= c #\\) (< (1+ i) limit) (find (char text (1+ i)) "\\%$"))
                     (if (and (string= close "$") (char= (char text (1+ i)) #\$))
                         (incf i 2)
-                        (if (text-at-p text i close limit)
+                        (if (string-at-p close text i limit)
                             (return (+ i (length close)))
                             (incf i 2))))
                    ((char= c #\%)
                     (setf i (or (position #\Newline text :start i :end limit) limit)))
-                   ((text-at-p text i close limit)
+                   ((string-at-p close text i limit)
                     (return (+ i (length close))))
                    (t (incf i))))))
 
@@ -423,6 +401,17 @@ NIL for no formula, and the place to go on from as a third value."
                       (t (values nil nil (+ start 2)))))
            (t (values nil nil end)))))))
 
+(defun latex-paragraph-start (buffer from body)
+  "The octet where the paragraph that has octet FROM of BUFFER, a LaTeX file,
+begins: after the last blank line before FROM within *LATEX-PARAGRAPH-REACH*
+octets, else that far back, not before octet BODY."
+  (let* ((head-start (tuatara.buffer:buffer-line-start buffer (max body (- from *latex-paragraph-reach*))))
+         (head (tuatara.buffer:buffer-string buffer :start head-start :end from))
+         (blank (cl-ppcre:all-matches "\\n[ \\t]*\\n" head)))
+    (if blank
+        (- from (tuatara.text:string-octet-length head :start (second (last blank 2))))
+        head-start)))
+
 (defun latex-formulas (buffer start end)
   "The formulas BUFFER, a LaTeX file, shows as pictures among its lines (an
 INLINE-PICTURE's source a FORMULA) that begin from octet START below END, in
@@ -432,25 +421,27 @@ LATEX-PREAMBLE), outside comments and the environments of
 *LATEX-MATH-ENVIRONMENTS*; one alone on its lines centred on rows of its own,
 any other in the columns it stands in. Drawn with the file's preamble, or
 *FORMULA-PREAMBLE* when it has none. The text is read from the paragraph
-START is in to the end of that of END, a formula never going past a blank
-line."
+START is in (from the end of a verbatim text START is in) to the end of that of
+END, a formula never going past a blank line."
   (multiple-value-bind (body preamble) (latex-preamble buffer)
     (let* ((size (tuatara.buffer:buffer-size buffer))
            (from (max body (tuatara.buffer:buffer-line-start buffer (min start size))))
            (preamble (or preamble *formula-preamble*))
            (found '()))
       (when (< from (min end size))
-        (let* ((head-start (tuatara.buffer:buffer-line-start buffer (max body (- from *latex-paragraph-reach*))))
-               (head (tuatara.buffer:buffer-string buffer :start head-start :end from))
-               (blank (cl-ppcre:all-matches "\\n[ \\t]*\\n" head))
-               (top (if blank
-                        (- from (tuatara.text:string-octet-length head :start (second (last blank 2))))
-                        head-start))
-               ;; read to the end of END's line, then on to the end of its paragraph
+        (let* (;; read to the end of END's line, then on to the end of its paragraph
                (middle (tuatara.buffer:buffer-line-end buffer (min end size)))
-               (part (tuatara.buffer:buffer-string buffer :start top :end middle))
                (tail-end (tuatara.buffer:buffer-line-end buffer (min size (+ middle *latex-paragraph-reach*))))
-               (text (concatenate 'string part (tuatara.buffer:buffer-string buffer :start middle :end tail-end)))
+               (paragraph (latex-paragraph-start buffer from body))
+               ;; a paragraph begun inside a verbatim text is read from the end of that text, or not at all
+               (inside (latex-span-at (latex-skipped-spans buffer tail-end) paragraph))
+               (top (cond ((null inside) paragraph)
+                          ((second inside) (second inside))
+                          (t tail-end)))
+               (middle (max top middle))
+               (part (tuatara.buffer:buffer-string buffer :start top :end middle))
+               (text (concatenate 'string part
+                                  (tuatara.buffer:buffer-string buffer :start middle :end (max top tail-end))))
                (stop (or (cl-ppcre:scan "\\n[ \\t]*\\n" text :start (length part)) (length text)))
                (byte-at (tuatara.text:make-octet-counter text top)))
           ;; a formula ends before the paragraph it begins in does (LIMIT, worked out once a paragraph), and a

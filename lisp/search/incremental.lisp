@@ -31,23 +31,21 @@ what is selected, as f does, flags refused. PRESET is NIL otherwise. MATCH is
 the current (START . END) or NIL. FAILING is true when the last search found
 nothing. WRAPPED is true after continuing from the other end. STOPPED is the
 offset a search began from when the next key cut it short, or NIL. BACKGROUND,
-while a search goes on on a thread of its own, is (RESULT CANCEL): RESULT is a
-cons whose car it fills, and CANCEL one whose car stops it. EXIT-WHEN-FOUND is
-true when the search is to end once that thread has found its match. SLOW is
-true when the pattern was found so slow on this text that one line held the
-search up. The search then goes on in the background and lights no other
-matches. HISTORY is the earlier
+while a search goes on on a thread of its own, is that work
+\(TUATARA.RUNTIME:BACKGROUND-WORK). EXIT-WHEN-FOUND is true when the search is to
+end once that thread has found its match. SLOW is true when the pattern was
+found so slow on this text that one line held the search up. The search then
+goes on in the background and lights no other matches. HISTORY is the earlier
 states, newest first, gone back to as what was typed is taken back. FILTERING
 is, for a search that narrows a list (SEARCH-FILTER-REGEX), that list. For the
 matches of a list's filters lit elsewhere (LIGHT-SEARCH-FILTERS), it is the
 buffer they are lit in, its string then all pattern, a slash or a leading % in
 it standing for itself. COUNT is how many matches there are and which the
-current one is, as (KEY TOTAL ANCHOR BEFORE). KEY is what they were counted
-for, and BEFORE how many come before the match starting at ANCHOR. COUNTING,
-while they are counted on a thread of its own, is (KEY RESULT CANCEL).
-COUNT-WORDS is what the prompt last said of the count. TALLY is, for a
-replacement, its count of the matches it replaces (a PATTERN-COUNT). The last
-slots are caches of the parsed string and its compiled pattern."
+current one is, a SEARCH-COUNT. COUNTING, while they are counted on a thread of
+its own, is that work (TUATARA.RUNTIME:BACKGROUND-WORK). COUNT-WORDS is what the
+prompt last said of the count. TALLY is, for a replacement, its count of the
+matches it replaces (a PATTERN-COUNT). The last slots are caches of the parsed
+string and its compiled pattern."
   (string "" :type string :documentation "The search string typed so far.")
   (direction t :documentation "True when searching forward.")
   (regex t :documentation "True when the pattern is a regular expression, NIL for literal text.")
@@ -866,7 +864,7 @@ its text is let go."
   "Let the matches of the last search go unlit, \\[search-toggle-highlight] lighting them again."
   (setf *search-lit-shown* nil))
 
-(define-command search-toggle-highlight ()
+(define-command search-toggle-highlight (:cursors :once)
   "Light the matches of the last search that ended at a match again, in its
 buffer, or take them away when they are lit, as \\[keyboard-quit] does."
   (cond ((null *search-lit*) (message "No search to light the matches of"))
@@ -1035,10 +1033,10 @@ or the flags other than i and I changed; AFRESH, from where the search
 began rather than from its match."
   (search-push-history state)
   (let ((before (search-key state)))
-    (when afresh
-      (search-afresh state))
     (setf (search-state-string state) string)
     (unless (and (equal before (search-key state)) (not (search-state-stopped state)))
+      (when afresh
+        (search-afresh state))
       (search-again state))))
 
 (defun search-text-changed (state text)
@@ -1476,7 +1474,7 @@ its prompt: \\[search-repeat-backward] right after the search does, again and ag
 first match followed by the last. Any other key ends that."
   (search-jump nil))
 
-(define-command search-toggle-regex ()
+(define-command search-toggle-regex (:cursors :once)
   "During a search, or a search of files (\\[search-in-files]): switch between a
 regular expression and literal text."
   (cond (*search* (search-toggle *search*))
@@ -1490,7 +1488,7 @@ a longer one."
     (let ((text (search-insert-symbol-text *search*)))
       (if text (search-type text) (message "No symbol at point")))))
 
-(define-command query-replace ()
+(define-command query-replace (:cursors :once)
   "Replace literal text, asking at each match: \\`y' replaces, \\`n' skips, \\`!'
 replaces all the rest, \\`.' replaces and stops, \\`q' stops. Opens the search
 prompt set up for replacing, at every match in the region when one is active,
@@ -1502,7 +1500,7 @@ text is asked at too: its fold is opened first, so that it is seen, and the
 other folds stay as they are."
   (search-start t nil :preset '(:flags "c" :every t)))
 
-(define-command query-replace-regexp ()
+(define-command query-replace-regexp (:cursors :once)
   "Replace a regular expression as \\[replace-regexp] does, asking at each
 match: \\`y' replaces, \\`n' leaves it and goes to the next, \\`!' replaces all
 the rest, \\`.' replaces and stops, \\`q' stops. What is asked at follows the
@@ -1520,7 +1518,7 @@ across, as \\[regex-search-forward-thorough] finds them: a search may miss a
 long match, a replacement does not."
   (search-start t t :preset '(:flags "c" :every-after-percent t) :suggest t))
 
-(define-command replace-regexp ()
+(define-command replace-regexp (:cursors :once)
   "Replace a regular expression, as one edit: pattern/replacement, typed on
 one line or in two parts, as \\<search>\\[search-exit] after the pattern types the /
 before the replacement. What is replaced follows the first character of the

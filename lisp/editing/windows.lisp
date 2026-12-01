@@ -14,7 +14,7 @@ negative, half when there is none."
           ((plusp n) (- total n))
           (t (- n)))))
 
-(define-command split-window-below ()
+(define-command split-window-below (:cursors :once)
   "Split the selected window into two, one above the other, both showing its
 buffer from the same line; the upper one stays selected. With a prefix
 argument N, the upper window keeps N rows (the lower one gets -N when N is
@@ -23,7 +23,7 @@ negative)."
   (let ((window (current-window)))
     (split-window window :below :size (split-size (tuatara.display:area-height window)))))
 
-(define-command split-window-right ()
+(define-command split-window-right (:cursors :once)
   "Split the selected window into two side by side, both showing its buffer
 from the same line; the left one stays selected. With a prefix argument N,
 the left window keeps N columns (the right one gets -N when N is negative)."
@@ -31,16 +31,16 @@ the left window keeps N columns (the right one gets -N when N is negative)."
   (let ((window (current-window)))
     (split-window window :right :size (split-size (tuatara.display:area-width window)))))
 
-(define-command delete-window ()
+(define-command delete-window (:cursors :once)
   "Close the selected window: its room goes to the window beside it, and the
 window used before it is selected. Its buffer stays."
   (remove-window (current-window)))
 
-(define-command delete-other-windows ()
+(define-command delete-other-windows (:cursors :once)
   "Make the selected window fill the screen, closing the others. Their buffers stay."
   (only-window (current-window)))
 
-(define-command quit-window ()
+(define-command quit-window (:cursors :once)
   "Put the selected window back as it was before its buffer was shown: close
 it when it was made to show the buffer (a help window, *Messages*), else show
 the buffer it showed before. It is \\`q' in every buffer a command makes (lists,
@@ -49,7 +49,7 @@ its own (a rimu list's preview and quick edit)."
   (mode-before-quit (buffer-major-mode (current-buffer)) (current-buffer))
   (leave-window (current-window)))
 
-(define-command kill-buffer-and-window ()
+(define-command kill-buffer-and-window (:cursors :once)
   "Kill the selected window's buffer, asking first when it has changes not
 saved, and close the window when there are others."
   (let ((window (current-window)))
@@ -65,7 +65,7 @@ first again after the last; back when COUNT is negative."
          (here (position (current-window) windows)))
     (nth (mod (+ here count) (length windows)) windows)))
 
-(define-command other-window ()
+(define-command other-window (:cursors :once)
   "Select the next window, from the top left, the first again after the last.
 With a prefix argument N, the Nth window on, or back when N is negative."
   (select-window (window-on (prefix))))
@@ -91,19 +91,19 @@ there is no other window."
 none, calling that side NAME."
   (call-with-window-towards direction name #'select-window))
 
-(define-command select-window-left ()
+(define-command select-window-left (:cursors :once)
   "Select the window to the left of the selected one: the one beside point's line."
   (select-window-towards :left "to the left"))
 
-(define-command select-window-right ()
+(define-command select-window-right (:cursors :once)
   "Select the window to the right of the selected one: the one beside point's line."
   (select-window-towards :right "to the right"))
 
-(define-command select-window-above ()
+(define-command select-window-above (:cursors :once)
   "Select the window above the selected one: the one over point's column."
   (select-window-towards :above "above"))
 
-(define-command select-window-below ()
+(define-command select-window-below (:cursors :once)
   "Select the window below the selected one: the one under point's column."
   (select-window-towards :below "below"))
 
@@ -114,27 +114,27 @@ none, calling that side NAME."
 DIRECTION, or say there is none, calling that side NAME."
   (call-with-window-towards direction name (lambda (window) (swap-windows (current-window) window))))
 
-(define-command swap-window-left ()
+(define-command swap-window-left (:cursors :once)
   "Swap the selected window's buffer with the window to the left; you go with
 your buffer, so it moves left."
   (swap-window-towards :left "to the left"))
 
-(define-command swap-window-right ()
+(define-command swap-window-right (:cursors :once)
   "Swap the selected window's buffer with the window to the right; you go
 with your buffer, so it moves right."
   (swap-window-towards :right "to the right"))
 
-(define-command swap-window-above ()
+(define-command swap-window-above (:cursors :once)
   "Swap the selected window's buffer with the window above; you go with your
 buffer, so it moves up."
   (swap-window-towards :above "above"))
 
-(define-command swap-window-below ()
+(define-command swap-window-below (:cursors :once)
   "Swap the selected window's buffer with the window below; you go with your
 buffer, so it moves down."
   (swap-window-towards :below "below"))
 
-(define-command window-swap-states ()
+(define-command window-swap-states (:cursors :once)
   "Swap what the selected window shows with the next window (as
 \\[other-window] would select it); you go with your buffer."
   (call-with-other-window (lambda (window) (swap-windows (current-window) window))))
@@ -146,12 +146,12 @@ and the last one's to the first, or say there is no other window."
       (message "There is no other window")
       (rotate-window-states windows)))
 
-(define-command rotate-windows ()
+(define-command rotate-windows (:cursors :once)
   "Move each window's buffer to the next window, from the top left, and the
 last window's to the first; you go with your buffer."
   (rotate-windows-in (editor-windows)))
 
-(define-command rotate-windows-back ()
+(define-command rotate-windows-back (:cursors :once)
   "Move each window's buffer to the window before it, from the top left, and
 the first window's to the last; you go with your buffer."
   (rotate-windows-in (reverse (editor-windows))))
@@ -161,29 +161,29 @@ the first window's to the last; you go with your buffer."
   (tuatara.display:turn-layout (tuatara.display:area-root (current-window)) how)
   (fit-windows *editor*))
 
-(define-command rotate-window-layout-clockwise ()
+(define-command rotate-window-layout-clockwise (:cursors :once)
   "Turn the layout of windows a quarter turn clockwise: windows one above the
 other come to stand side by side, the top one on the right, and windows side
 by side come to stand one above the other, the left one on top."
   (turn-windows :clockwise))
 
-(define-command rotate-window-layout-anticlockwise ()
+(define-command rotate-window-layout-anticlockwise (:cursors :once)
   "Turn the layout of windows a quarter turn anticlockwise: windows one above
 the other come to stand side by side, the top one on the left, and windows
 side by side come to stand one above the other, the right one on top."
   (turn-windows :anticlockwise))
 
-(define-command transpose-window-layout ()
+(define-command transpose-window-layout (:cursors :once)
   "Make windows one above the other stand side by side, and windows side by
 side one above the other, each keeping its place in the order; again turns
 them back."
   (turn-windows :transpose))
 
-(define-command flip-window-layout-horizontally ()
+(define-command flip-window-layout-horizontally (:cursors :once)
   "Mirror the layout of windows left to right."
   (turn-windows :flip-horizontally))
 
-(define-command flip-window-layout-vertically ()
+(define-command flip-window-layout-vertically (:cursors :once)
   "Mirror the layout of windows top to bottom."
   (turn-windows :flip-vertically))
 
@@ -203,35 +203,35 @@ room each window of that split has, in per cent, or that there is no room."
               (tuatara.display:split-percentages (current-window) arrangement)
               (repeat-hint 'enlarge-window)))))
 
-(define-command enlarge-window ()
+(define-command enlarge-window (:cursors :once)
   "Make the selected window a row taller, or the prefix argument's rows; they
 come from the windows below it, then above. Each window's share is said in per
 cent."
   (resize-selected-window (prefix) :stacked))
 
-(define-command shrink-window ()
+(define-command shrink-window (:cursors :once)
   "Make the selected window a row shorter, or the prefix argument's rows; they
 go to the window below it, or above. Each window's share is said in per cent."
   (resize-selected-window (- (prefix)) :stacked))
 
-(define-command enlarge-window-horizontally ()
+(define-command enlarge-window-horizontally (:cursors :once)
   "Make the selected window a column wider, or the prefix argument's columns;
 they come from the windows to its right, then its left. Each window's share
 is said in per cent."
   (resize-selected-window (prefix) :side-by-side))
 
-(define-command shrink-window-horizontally ()
+(define-command shrink-window-horizontally (:cursors :once)
   "Make the selected window a column narrower, or the prefix argument's
 columns; they go to the window to its right, or its left. Each window's
 share is said in per cent."
   (resize-selected-window (- (prefix)) :side-by-side))
 
-(define-command balance-windows ()
+(define-command balance-windows (:cursors :once)
   "Make the windows the same size: each split shares its room equally."
   (tuatara.display:balance-area (tuatara.display:area-root (current-window)))
   (fit-windows *editor*))
 
-(define-command shrink-window-if-larger-than-buffer ()
+(define-command shrink-window-if-larger-than-buffer (:cursors :once)
   "Make the selected window as short as its buffer's lines need, when it is taller."
   (fit-windows *editor*)
   (let* ((window (current-window))
@@ -249,14 +249,14 @@ share is said in per cent."
 
 ;;; Buffers in other windows
 
-(define-command switch-to-buffer-other-window ()
+(define-command switch-to-buffer-other-window (:cursors :once)
   "Show a buffer in another window and select it, completing on the live
 buffers as \\[switch-to-buffer] does, the ones used lately first; a new name
 makes one. With *preview-buffers*, the buffer selected is shown meanwhile."
   (switch-to-buffer-reading "Switch to buffer in other window: "
                             (lambda (buffer) (pop-to-buffer buffer :other t))))
 
-(define-command find-file-other-window ()
+(define-command find-file-other-window (:cursors :once)
   "Visit a file in another window and select it, completing its name as
 find-file does."
   (find-file-reading nil :prompt "Find file in other window: "
@@ -267,12 +267,12 @@ find-file does."
 leaving the selected one as it is, or say there is none."
   (call-with-other-window (lambda (window) (scroll-by-count window direction))))
 
-(define-command scroll-other-window ()
+(define-command scroll-other-window (:cursors :once)
   "Scroll the next window forward by nearly a screenful, leaving the selected
 one as it is. With a count, that many rows; back when it is negative."
   (scroll-next-window 1))
 
-(define-command scroll-other-window-down ()
+(define-command scroll-other-window-down (:cursors :once)
   "Scroll the next window backward by nearly a screenful, leaving the
 selected one as it is. With a count, that many rows; forward when it is negative."
   (scroll-next-window -1))
@@ -288,7 +288,7 @@ selected one as it is. With a count, that many rows; forward when it is negative
                           (t (format nil "'~(~a~)" item))))
                   which)))
 
-(define-command describe-buffer-places ()
+(define-command describe-buffer-places (:cursors :once)
   "Show where buffers are shown, the rules place-buffers makes, the one made
 last first: which buffers, the place, the size, and whether the window is
 kept for them and selected."

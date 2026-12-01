@@ -15,12 +15,33 @@ def package_roots():
     return sorted(p for p in beside.glob("tuatara-*") if (p / ".git").is_dir())
 
 
+def text_lines(text):
+    """The lines of TEXT as the editor counts them: cut at the line feed only, not at the form feed, the
+    separators and other characters str.splitlines cuts at; an ending line feed starts no further line."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def tracked_files(root, everything_without_git=False):
+    """The files ROOT's repository keeps, as relative path strings in order. When git cannot list them (ROOT is no
+    repository, git says its owner is another, git is missing) every file under ROOT if EVERYTHING_WITHOUT_GIT, else
+    OSError saying what git said, so that a report over nothing is not taken for a clean one."""
+    done = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True)
+    if done.returncode == 0:
+        return sorted(name for name in done.stdout.decode().split("\0") if name)
+    if everything_without_git:
+        root = Path(root)
+        return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts)
+    raise OSError(f"git ls-files failed in {root}: {done.stderr.decode(errors='replace').strip()}")
+
+
 def lisp_files(root):
     """The Lisp files ROOT's repository keeps, as relative paths, without its tests (test/ and a package's
-    test.lisp)."""
-    done = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "*.lisp"], capture_output=True)
-    names = done.stdout.decode().split("\0") if done.returncode == 0 else []
-    return sorted(n for n in names if n and not n.startswith("test/") and n != "test.lisp")
+    test.lisp); OSError when git cannot list them (TRACKED_FILES)."""
+    return [n for n in tracked_files(root)
+            if n.endswith(".lisp") and not n.startswith("test/") and n != "test.lisp"]
 
 
 def report_roots(argv):
@@ -32,7 +53,8 @@ def report_roots(argv):
 
 def report(argv, files, find, total):
     """Print a report over the repositories the command line ARGV names (REPORT_ROOTS) and return its exit status,
-    2 when one is not a directory, else 0. For each repository FILES gives the relative paths of its files to read,
+    2 when one is not a directory or its files cannot be listed, else 0. For each repository FILES gives the
+    relative paths of its files to read,
     and FIND, given a file's path (the repository's joined to it) and its text, the rows found in it, each a
     string. Each row is printed as REPOSITORY/PATH:ROW, or with --summary each file's count, then the count of all
     of them followed by TOTAL, the words that say what was counted."""
@@ -42,7 +64,12 @@ def report(argv, files, find, total):
             print(f"{Path(sys.argv[0]).name}: {root} is not a directory", file=sys.stderr)
             return 2
         label = root.resolve().name
-        for name in files(root):
+        try:
+            names = files(root)
+        except OSError as error:
+            print(f"{Path(sys.argv[0]).name}: {error}", file=sys.stderr)
+            return 2
+        for name in names:
             try:
                 text = (root / name).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):

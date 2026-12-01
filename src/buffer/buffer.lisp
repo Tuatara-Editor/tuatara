@@ -666,7 +666,7 @@ undo step, the buffer not marked modified, and no positions returned."
   (when (hex-view-p buffer)
     (check-hex-view-size buffer (reduce #'+ edits :key (lambda (e) (- (tuatara.text:edit-insert-length e)
                                                                       (tuatara.text:edit-delete-length e))))))
-  (when (and (buffer-narrowing buffer) (plusp (length edits)))
+  (when (buffer-narrowing buffer)
     (check-within-narrowing buffer
                             (tuatara.text:edit-start (elt edits 0))
                             (tuatara.text:edit-end (elt edits (1- (length edits))))))

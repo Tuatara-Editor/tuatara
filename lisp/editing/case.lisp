@@ -3,10 +3,6 @@
 
 (in-package #:tuatara.defaults)
 
-(defun apostrophe-p (c)
-  "True for an apostrophe, which a word may hold between its letters (don't, it’s)."
-  (or (char= c #\') (char= c #\RIGHT_SINGLE_QUOTATION_MARK)))
-
 (defun capitalised (text)
   "TEXT with each word's first letter in upper case and the rest in lower: an
 apostrophe between two letters is part of the word (don't, it’s, o'clock)."

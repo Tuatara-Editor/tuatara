@@ -136,10 +136,6 @@ most significant first with BIG-ENDIAN, a negative one as two's complement."
 more: a place on the screen or in a row, which the reading end holds to MOST."
   (put-number box (max 0 (min most value)) 4))
 
-(defun patch-length (box at)
-  "Write over the 4 octets of BOX at AT how many octets BOX holds after them."
-  (tuatara.text:octets-put-integer (outbox-octets box) (- (outbox-fill box) at 4) 4 :at at))
-
 (defun put-text (box string &optional most)
   "Put STRING in BOX as UTF-8 after its length in octets, in 4 octets; with
 MOST, only as much of it as takes at most MOST octets, cut at a character, as
@@ -152,7 +148,7 @@ the reading end takes no more."
                                         unless (tuatara.text:continuation-byte-p (aref octets cut)) return cut
                                         finally (return (+ at 4)))
                                   end))
-      (patch-length box at))))
+      (end-message box at))))
 
 (defun begin-message (box kind)
   "Begin a message of KIND (*MESSAGE-KINDS*) at the end of BOX; where it
@@ -163,8 +159,10 @@ begins, for END-MESSAGE."
     at))
 
 (defun end-message (box at)
-  "End the message of BOX begun at AT (BEGIN-MESSAGE), its length written."
-  (patch-length box at))
+  "End the message of BOX begun at AT (BEGIN-MESSAGE), or a text put at AT
+\(PUT-TEXT): write over the 4 octets of BOX at AT how many octets BOX holds
+after them."
+  (tuatara.text:octets-put-integer (outbox-octets box) (- (outbox-fill box) at 4) 4 :at at))
 
 (defun outbox-cut (box start end)
   "Take the octets of BOX from START below END out of it, those after moved
@@ -651,8 +649,6 @@ ASCII letters and digits."
   (and (stringp word) (<= 1 (length word) +most-word+)
        (every (lambda (c) (and (< (char-code c) 128) (alphanumericp c))) word)))
 
-(defconstant +unix-epoch+ 2208988800 "The universal time of 1970-01-01 00:00 UTC.")
-
 (defun put-status-asked (box)
   "Add to BOX the message that asks the editor how it stands (PUT-STATUS), in
 place of attaching."
@@ -665,7 +661,7 @@ many clients show it and :UNSAVED how many of its buffers hold changes not
 saved."
   (let ((at (begin-message box :status)))
     (put-number box (getf status :pid) 4)
-    (put-number box (max 0 (- (getf status :started) +unix-epoch+)) 4)
+    (put-number box (max 0 (- (getf status :started) tuatara.dates:+unix-epoch+)) 4)
     (put-number box (getf status :clients) 4)
     (put-number box (getf status :unsaved) 4)
     (end-message box at)))
@@ -673,7 +669,7 @@ saved."
 (defun take-status (inbox)
   "Read the editor's status from INBOX, whose message has begun, as PUT-STATUS
 put it: the same plist."
-  (prog1 (list :pid (take-number inbox 4) :started (+ (take-number inbox 4) +unix-epoch+)
+  (prog1 (list :pid (take-number inbox 4) :started (+ (take-number inbox 4) tuatara.dates:+unix-epoch+)
                :clients (take-number inbox 4) :unsaved (take-number inbox 4))
     (message-read inbox)))
 
@@ -852,23 +848,19 @@ can be drawn (RENDERERS-TEXT), and how it draws one of them, measured
 
 ;;; How a client's window draws, said in words
 
-(defparameter *renderers* '(:gl :vulkan :cairo)
-  "The ways a window can be drawn that a client and its editor name to each
-other, as *GUI-RENDERER* names them.")
-
 (defconstant +most-renderer-word+ 16 "The most octets of a way of drawing named in a message.")
 
 (defconstant +most-figures-text+ 256 "The most octets of the figures of a window measured.")
 
 (defun renderer-word (renderer)
-  "RENDERER, one of *RENDERERS* or NIL, as a message names it: \"gl\", or
-\"\" for NIL."
-  (if renderer (string-downcase (symbol-name renderer)) ""))
+  "RENDERER, one of *RENDERERS* or NIL, as a message names it (RENDERER-NAME):
+\"gl\", or \"\" for NIL."
+  (or (renderer-name renderer) ""))
 
 (defun word-renderer (word)
   "The way of drawing (*RENDERERS*) WORD names, as RENDERER-WORD wrote it, or
 NIL for any other word: none is made from what a message says."
-  (find word *renderers* :key #'renderer-word :test #'string=))
+  (first (find word *renderers* :key #'second :test #'string=)))
 
 (defun renderers-text (renderers in-use)
   "RENDERERS, ways of drawing (*RENDERERS*), and IN-USE, the one asked for or
@@ -897,15 +889,15 @@ times in microseconds; NIL for none."
   "The figures (FRONTEND-MEASURE-DRAWING) TEXT says, as FIGURES-TEXT wrote
 them, or NIL when it says something else: every number read as digits alone,
 the name as letters and digits alone."
-  (let ((words (tuatara.text:split-words text)))
+  (let* ((words (tuatara.text:split-words text))
+         (numbers (mapcar (lambda (word) (tuatara.text:whole-number word :digits-only t :most-digits 9)) (rest words))))
     (when (and (= 5 (length words))
                (<= 1 (length (first words)) 64)
                (or (string= (first words) "-") (every #'alphanumericp (first words)))
-               (every (lambda (word) (and (<= 1 (length word) 9) (every #'digit-char-p word))) (rest words)))
-      (destructuring-bind (name keys frames median slowest) words
-        (list :renderer (if (string= name "-") nil name)
-              :keys (parse-integer keys) :frames (parse-integer frames)
-              :median (/ (parse-integer median) 1000.0) :slowest (/ (parse-integer slowest) 1000.0))))))
+               (every #'identity numbers))
+      (destructuring-bind (keys frames median slowest) numbers
+        (list :renderer (if (string= (first words) "-") nil (first words))
+              :keys keys :frames frames :median (/ median 1000.0) :slowest (/ slowest 1000.0))))))
 
 (defun put-answer (box request answer &key more)
   "Put the answer to request number REQUEST in BOX: ANSWER, NIL, a text (a

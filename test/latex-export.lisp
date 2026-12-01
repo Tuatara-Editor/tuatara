@@ -135,6 +135,19 @@ item text
         for at = (search part text :start2 start)
         while at count t do (setf start (1+ at))))
 
+(defmacro without-landlock (&body body)
+  "Run BODY with Landlock taken not to hold a TeX program here (CALL-WITH-LANDLOCK-AS)."
+  `(call-with-landlock-as nil (lambda () ,@body)))
+
+(defun call-with-landlock-as (answer function)
+  "Call FUNCTION with Landlock taken to hold a TeX program here when ANSWER is
+true and not when it is NIL (TUATARA.EXPORT::LATEX-LANDLOCK-P), whatever this
+machine can do."
+  (sb-int:encapsulate 'tuatara.export::latex-landlock-p 'landlock-as
+                      (lambda (old &rest arguments) (declare (ignore old arguments)) answer))
+  (unwind-protect (funcall function)
+    (sb-int:unencapsulate 'tuatara.export::latex-landlock-p 'landlock-as)))
+
 (defun stand-in-latex (directory name &key fail also)
   "A program NAME in DIRECTORY that does as a LaTeX program does for an export:
 writes the file's PDF and log into its -output-directory, or with FAIL a log
@@ -1809,41 +1822,88 @@ body's w:sectPr, the page Word then takes its own."
 
 (define-test (latex-export unconfined-asked-first)
   ;; with no sandbox, the export asks before LaTeX runs with your rights: n runs nothing, y runs it and says so
-  (with-test-directory (dir)
-    (let* ((file (merge-pathnames "notes.org" dir))
-           (tuatara-user:*latex-engines* (list (stand-in-latex dir "xelatex")))
-           (tuatara-user:*sandbox* nil))
-      (alexandria:write-string-into-file (format nil "#+title: Notes~%* One~%Text~%") file)
-      (pdf-forget)
-      (let ((f (export-session file (list (export-command "org-export-latex-pdf") "n RET") :width 200)))
-        (true (tuatara.frontend.fake:fake-frame-showing f "LaTeX would run without the sandbox"))
-        (true (tuatara.frontend.fake:fake-frame-showing f "Not exported: LaTeX runs only shut in the sandbox unless you say yes")))
-      (false (probe-file (merge-pathnames "notes.pdf" dir)))
-      (false (probe-file (merge-pathnames "notes.tex" dir)))
-      (let ((f (export-session file (list (export-command "org-export-latex-pdf") "y RET") :width 200)))
-        (true (tuatara.frontend.fake:fake-frame-showing f "LaTeX ran without the sandbox")))
-      (true (probe-file (merge-pathnames "notes.pdf" dir)))
-      ;; writing the LaTeX alone runs no LaTeX program, so nothing is asked
-      (let ((f (export-session file (export-command "org-export-latex") :width 200)))
-        (false (tuatara.frontend.fake:fake-frame-showing f "would run without the sandbox"))))))
+  (without-landlock
+    (with-test-directory (dir)
+      (let* ((file (merge-pathnames "notes.org" dir))
+             (tuatara-user:*latex-engines* (list (stand-in-latex dir "xelatex")))
+             (tuatara-user:*sandbox* nil))
+        (alexandria:write-string-into-file (format nil "#+title: Notes~%* One~%Text~%") file)
+        (pdf-forget)
+        (let ((f (export-session file (list (export-command "org-export-latex-pdf") "n RET") :width 200)))
+          (true (tuatara.frontend.fake:fake-frame-showing f "LaTeX would run without the sandbox"))
+          (true (tuatara.frontend.fake:fake-frame-showing f "Not exported: LaTeX runs only shut in the sandbox unless you say yes")))
+        (false (probe-file (merge-pathnames "notes.pdf" dir)))
+        (false (probe-file (merge-pathnames "notes.tex" dir)))
+        (let ((f (export-session file (list (export-command "org-export-latex-pdf") "y RET") :width 200)))
+          (true (tuatara.frontend.fake:fake-frame-showing f "LaTeX ran without the sandbox")))
+        (true (probe-file (merge-pathnames "notes.pdf" dir)))
+        ;; writing the LaTeX alone runs no LaTeX program, so nothing is asked
+        (let ((f (export-session file (export-command "org-export-latex") :width 200)))
+          (false (tuatara.frontend.fake:fake-frame-showing f "would run without the sandbox")))))))
 
 (define-test (latex-export unconfined-refused-for-outside-notes)
   ;; with no sandbox, a note from outside is not exported, and nothing is asked: LaTeX never runs with your
   ;; rights for it
+  (without-landlock
+    (with-test-directory (dir)
+      (let* ((file (merge-pathnames "notes.org" dir))
+             (tuatara-user:*latex-engines* (list (stand-in-latex dir "xelatex")))
+             (tuatara-user:*sandbox* nil)
+             (tuatara-user:*untrusted-directories* (list (namestring dir))))
+        (alexandria:write-string-into-file (format nil "#+title: Notes~%* One~%Text~%") file)
+        (pdf-forget)
+        ;; opened safely, as a file from outside is, then opened as usual: exported only shut in all the same
+        (let ((f (export-session file (list "M-x e n d - s a f e - v i s i t RET" (export-command "org-export-latex-pdf"))
+                                 :width 200)))
+          (true (tuatara.frontend.fake:fake-frame-showing f "notes.org came from outside: it is exported only shut in"))
+          (false (tuatara.frontend.fake:fake-frame-showing f "Run LaTeX without the sandbox?")))
+        (false (probe-file (merge-pathnames "notes.pdf" dir)))
+        (false (probe-file (merge-pathnames "notes.tex" dir)))))))
+
+(define-test (latex-export unconfined-refused-for-outside-setup-file)
+  ;; with no sandbox, a note of your own taking in a setup file from outside is not run with your rights, though
+  ;; you said yes: what that file says would reach LaTeX unconfined
+  (without-landlock
+    (with-test-directory (dir)
+      (let* ((outside (merge-pathnames "outside/" dir))
+             (file (merge-pathnames "notes.org" dir))
+             (tuatara-user:*latex-engines* (list (stand-in-latex dir "xelatex")))
+             (tuatara-user:*sandbox* nil)
+             (tuatara-user:*untrusted-directories* (list (namestring outside))))
+        (ensure-directories-exist outside)
+        (alexandria:write-string-into-file (format nil "#+latex_header: \\usepackage{xcolor}~%")
+                                           (merge-pathnames "setup.org" outside))
+        (alexandria:write-string-into-file (format nil "#+title: Notes~%#+setupfile: ~asetup.org~%* One~%Text~%"
+                                                   (namestring outside))
+                                           file)
+        (pdf-forget)
+        (let ((f (export-session file (list (export-command "org-export-latex-pdf") "y RET") :width 200)))
+          (true (tuatara.frontend.fake:fake-frame-showing f "setup.org came from outside: it is exported only shut in")))
+        (false (probe-file (merge-pathnames "notes.pdf" dir)))))))
+
+(define-test (latex-export held-by-landlock-without-sandbox)
+  ;; with no sandbox but Landlock to be had, LaTeX is held by it to the places it would be shown, nothing asked
   (with-test-directory (dir)
     (let* ((file (merge-pathnames "notes.org" dir))
            (tuatara-user:*latex-engines* (list (stand-in-latex dir "xelatex")))
            (tuatara-user:*sandbox* nil)
-           (tuatara-user:*untrusted-directories* (list (namestring dir))))
+           (held '()))
       (alexandria:write-string-into-file (format nil "#+title: Notes~%* One~%Text~%") file)
       (pdf-forget)
-      ;; opened safely, as a file from outside is, then opened as usual: exported only shut in all the same
-      (let ((f (export-session file (list "M-x e n d - s a f e - v i s i t RET" (export-command "org-export-latex-pdf"))
-                               :width 200)))
-        (true (tuatara.frontend.fake:fake-frame-showing f "notes.org came from outside: it is exported only shut in"))
-        (false (tuatara.frontend.fake:fake-frame-showing f "Run LaTeX without the sandbox?")))
-      (false (probe-file (merge-pathnames "notes.pdf" dir)))
-      (false (probe-file (merge-pathnames "notes.tex" dir))))))
+      (sb-int:encapsulate 'tuatara.io:sandbox-run 'held
+                          (lambda (old program arguments &rest keys &key landlock &allow-other-keys)
+                            (if (search "xelatex" program)
+                                (progn (push landlock held)
+                                       (values (make-array 0 :element-type '(unsigned-byte 8)) :failed "stand-in"))
+                                (apply old program arguments keys))))
+      (unwind-protect
+           (call-with-landlock-as
+            t (lambda ()
+                (let ((f (export-session file (export-command "org-export-latex-pdf") :width 200)))
+                  (false (tuatara.frontend.fake:fake-frame-showing f "Run LaTeX without the sandbox?")))))
+        (sb-int:unencapsulate 'tuatara.io:sandbox-run 'held))
+      (true held)
+      (true (every #'identity held)))))
 
 (define-test (latex-export unconfined-question-is-short)
   ;; the question asked before LaTeX runs with your rights is short; why, and what each answer does, is in its details
@@ -1855,12 +1915,12 @@ body's w:sectPr, the page Word then takes its own."
                           nil))
     (unwind-protect
          (let ((tuatara-user:*sandbox* nil))
-           (tuatara.export::latex-unconfined-allowed-p))
+           (call-with-landlock-as nil #'tuatara.export::latex-unconfined-allowed-p))
       (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'record))
     (true (< (length (first asked)) 60) "~a" (first asked))
     (true (search "Run LaTeX without the sandbox" (first asked)))
     (let ((details (getf (rest asked) :details)))
-      (true (search "so what the document says could read and write any of your files" details) "~a" details)
+      (true (search "could read any of your files (it writes only in its working directory)" details) "~a" details)
       (true (search "n: nothing is exported" details)))))
 
 (define-test (latex-export engine-shut-in)
@@ -1908,13 +1968,14 @@ Shut in.
             ;; no sandbox here: asked first; refused, nothing is run; said yes to, made, said, and the
             ;; file outside read, as LaTeX alone allows
             (delete-file (merge-pathnames "probe.pdf" directory))
-            (let ((tuatara-user:*sandbox* nil))
-              (let ((f (export-session tex (list (export-command "latex-export-pdf") "n RET") :width 200)))
-                (true (tuatara.frontend.fake:fake-frame-showing f "LaTeX would run without the sandbox (turned off"))
-                (true (tuatara.frontend.fake:fake-frame-showing f "Not exported: LaTeX runs only shut in the sandbox unless you say yes")))
-              (false (probe-file (merge-pathnames "probe.pdf" directory)))
-              (let ((f (export-session tex (list (export-command "latex-export-pdf") "y RET") :width 200)))
-                (true (tuatara.frontend.fake:fake-frame-showing f "LaTeX ran without the sandbox (turned off"))))
+            (without-landlock
+              (let ((tuatara-user:*sandbox* nil))
+                (let ((f (export-session tex (list (export-command "latex-export-pdf") "n RET") :width 200)))
+                  (true (tuatara.frontend.fake:fake-frame-showing f "LaTeX would run without the sandbox (turned off"))
+                  (true (tuatara.frontend.fake:fake-frame-showing f "Not exported: LaTeX runs only shut in the sandbox unless you say yes")))
+                (false (probe-file (merge-pathnames "probe.pdf" directory)))
+                (let ((f (export-session tex (list (export-command "latex-export-pdf") "y RET") :width 200)))
+                  (true (tuatara.frontend.fake:fake-frame-showing f "LaTeX ran without the sandbox (turned off")))))
             (true (probe-file (merge-pathnames "probe.pdf" directory)))
             (false (probe-file (merge-pathnames "written.txt" directory)))
             (true (search "PROBE-TEXT:private words" (said)))
@@ -3197,7 +3258,11 @@ and it runs (biber and bibtex asked their version: a biber built for other libra
              (sb-int:encapsulate name 'stand-in (lambda (old &rest arguments)
                                                   (declare (ignore old))
                                                   (apply function arguments)))))
-      (stand-in 'tuatara.export::run-shut-in (lambda (&rest arguments) (declare (ignore arguments)) t))
+      (stand-in 'tuatara.export::run-shut-in
+                (lambda (job tex path arguments directory &rest more)
+                  (declare (ignore job tex path arguments more))
+                  (tuatara.io:replace-file (tuatara.io:path-join directory "formulas.pdf") "%PDF-")
+                  t))
       (stand-in 'tuatara.io:file-octets (lambda (&rest arguments) (declare (ignore arguments))
                                           (coerce #(1 2 3) '(simple-array (unsigned-byte 8) (*)))))
       (stand-in 'tuatara.defaults::pdf-page-boxes
@@ -3217,6 +3282,33 @@ and it runs (biber and bibtex asked their version: a biber built for other libra
           (sb-int:unencapsulate name 'stand-in))))
     (is = 1 copies)
     (is equal '(3 2 1) pages)))
+
+(define-test (latex-export formulas-pdf-not-read-through-link)
+  ;; a formulas.pdf the program shut in left as a symbolic link is not read: it could lead to any file
+  (with-test-directory (dir)
+    (let ((target (write-test-octets-file (merge-pathnames "elsewhere.pdf" dir) (octets-of "%PDF-1.4")))
+          (read nil))
+      (flet ((stand-in (name function)
+               (sb-int:encapsulate name 'stand-in (lambda (old &rest arguments)
+                                                    (declare (ignore old))
+                                                    (apply function arguments)))))
+        (stand-in 'tuatara.export::run-shut-in
+                  (lambda (job tex path arguments directory &rest more)
+                    (declare (ignore job tex path arguments more))
+                    (sb-posix:symlink (namestring target) (tuatara.io:path-join directory "formulas.pdf"))
+                    t))
+        (stand-in 'tuatara.defaults::pdf-page-boxes (lambda (&rest arguments) (declare (ignore arguments))
+                                                      (setf read t)
+                                                      (vector (list nil '(0 0 10 10)))))
+        (stand-in 'tuatara.defaults::decode-pdf-page (lambda (&rest arguments) (declare (ignore arguments)) :image))
+        (unwind-protect
+             (let ((tuatara.runtime:*job* nil))
+               (false (tuatara.export::formula-pages (tuatara.export::make-pdf-export nil nil :org nil nil "" nil)
+                                                     "/bin/true" "stand-in" "" (list "a") 20)))
+          (dolist (name '(tuatara.export::run-shut-in tuatara.defaults::pdf-page-boxes
+                          tuatara.defaults::decode-pdf-page))
+            (sb-int:unencapsulate name 'stand-in))))
+      (false read))))
 
 (define-test (latex-export redaction-commands-said-as-written)
   ;; a LaTeX command named in help shows one backslash, as it is written in a file
@@ -3347,3 +3439,59 @@ and it runs (biber and bibtex asked their version: a biber built for other libra
         (is equal png (tuatara.defaults::latex-picture drawing))
         (false (probe-file gone))
         (is eq :regular (tuatara.io:path-kind png :follow nil))))))
+
+(define-test (latex-export longtable-without-caption-keeps-its-rows)
+  ;; a table set as a longtable with no caption keeps its rows, and its type stays within it
+  (let ((latex (org-latex-of (format nil "#+attr_latex: :environment longtable :font \\small~%| a | b |~%~%After.~%"))))
+    (true (search "a & b" latex) "~a" latex)
+    (true (search (format nil "{\\small~%\\begin{longtable}") latex) "~a" latex)
+    (true (search (format nil "\\end{longtable}~%}") latex) "~a" latex))
+  (let ((latex (org-latex-of (format nil "#+caption: Pairs~%#+attr_latex: :environment longtable~%| a | b |~%"))))
+    (true (search "\\caption{Pairs}" latex) "~a" latex)
+    (true (search "a & b" latex) "~a" latex)))
+
+(define-test (latex-export nested-list-levels-counted-by-kind)
+  ;; a numbered list in a bulleted one is LaTeX's first numbered level, and a bulleted one in a numbered list its
+  ;; first bulleted level: counters and labels are set at those
+  (let ((latex (org-latex-of (format nil "- outer~%  1. [@5] inner~%"))))
+    (is equal '(4) (latex-counter "enumi" latex))
+    (false (search "enumii" latex)))
+  (let ((latex (org-latex-of (format nil "1. outer~%   a) inner~%") :enhanced t)))
+    (true (search "\\renewcommand{\\labelenumii}{\\alph{enumii})}" latex) "~a" latex))
+  (let ((latex (org-latex-of (format nil "1. outer~%   - inner~%   - [@3] more~%") :enhanced t)))
+    (false (search "labelenumii" latex) "~a" latex)))
+
+(define-test (latex-export captioned-block-floats-where-the-export-can)
+  ;; a captioned code block is held where it stands in the enhanced export, which loads float; in the plain export,
+  ;; which does not, it floats as a figure does
+  (let ((note (format nil "#+caption: Code~%#+begin_example~%x~%#+end_example~%")))
+    (true (search "\\begin{figure}[htbp]" (org-latex-of note)))
+    (false (search "\\begin{figure}[H]" (org-latex-of note)))
+    (true (search "\\begin{figure}[H]" (org-latex-of note :enhanced t)))))
+
+(define-test (latex-export code-tabs-stop-across-colours)
+  ;; a tab after a change of colour in code reaches the next stop of the line, not a whole tab from the change
+  (let* ((latex (org-latex-of (format nil "#+begin_src sh~%echo hi~c# comment~%#+end_src~%" #\Tab) :enhanced t))
+         (body (subseq latex (search "\\begin{Verbatim}" latex) (search "\\end{Verbatim}" latex)))
+         (words (cl-ppcre:regex-replace-all "\\\\[a-zA-Z]+(?:\\[[^]]*\\])?(?:\\{[^}]*\\})?" body "")))
+    (true (search "\\color[HTML]" body) "coloured: ~a" body)
+    (true (search "echo hi # comment" words) "~a" words)))
+
+(define-modal-test (latex-export options-line-after-a-mode-line)
+  ;; the #+options: line an :EXPORT: drawer brings goes after a first line saying the file's mode, which stays first
+  (multiple-value-bind (f editor)
+      (run-keys "M-x o r g - m o d e RET j j M-x o r g - i n s e r t - e x p o r t - d r a w e r RET"
+                :text (format nil "# -*- mode: org -*-~%#+title: T~%* Head~%Text~%") :width 160 :height 10)
+    (declare (ignore f))
+    (let ((text (session-text editor)))
+      (true (uiop:string-prefix-p
+             (format nil "# -*- mode: org -*-~%#+title: T~%#+options: d:(not \"EXPORT\" \"LOGBOOK\")~%") text)
+            "~a" text)))
+  (multiple-value-bind (f editor)
+      (run-keys "M-x o r g - m o d e RET j M-x o r g - i n s e r t - e x p o r t - d r a w e r RET"
+                :text (format nil "# -*- mode: org -*-~%* Head~%Text~%") :width 160 :height 10)
+    (declare (ignore f))
+    (let ((text (session-text editor)))
+      (true (uiop:string-prefix-p (format nil "# -*- mode: org -*-~%#+options: d:(not \"EXPORT\" \"LOGBOOK\")~%* Head")
+                                  text)
+            "~a" text))))

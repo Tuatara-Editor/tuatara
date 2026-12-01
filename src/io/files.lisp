@@ -612,12 +612,14 @@ modification time changed too."
 (defun buffer-for-file (path &key except safe)
   "The buffer visiting the file at PATH, other than EXCEPT, found by the file
 itself and not by the name: x, ./x and a/../x are one file and have one
-buffer. NIL when there is none. A file with two names (a link) shares a
-buffer between them only as far as that is safe. A buffer opened safely
-\(evidence, a safe directory, or asked) is the one for both names. A buffer that
-is not is never given to a name asked SAFE, nor to one that
-HOST-VISIT-SAFELY-REASON says is to be visited safely, which gets a buffer of
-its own. One stat of PATH, none of the buffers (their STAMP is kept)."
+buffer. NIL when there is none. A buffer visiting PATH under that very name
+is the one, whatever SAFE says: kill it to open the file safely. A file with
+two names (a link) shares a buffer between them only as far as that is safe.
+A buffer opened safely (evidence, a safe directory, or asked) is the one for
+both names. One that is not is never given to the other name when it is
+asked SAFE, or when HOST-VISIT-SAFELY-REASON says it is to be visited safely;
+that name gets a buffer of its own. One stat of PATH, none of the buffers
+\(their STAMP is kept)."
   (let ((path (visited-path path)))
     (or (find-if (lambda (buffer) (and (not (eq buffer except)) (equal (tuatara.buffer:buffer-file buffer) path)))
                  tuatara.buffer:*buffers*)

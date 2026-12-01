@@ -418,6 +418,14 @@ shown at the end of a row after a space."
     (is eq 'tuatara.defaults::rimu-goto-path
         (tuatara.command:lookup-key tuatara.defaults::*rimu-keymap* (tuatara.frontend:parse-key-sequence "C-c p")))))
 
+(define-test (rimu goto-path-root)
+  ;; g p / lists the root, never the list's own directory
+  (with-rimu-tree (dir)
+    (multiple-value-bind (f editor) (rimu-session dir (format nil "g p C-a C-k ~a RET" (rimu-typed "/"))
+                                                  :width (width-for dir))
+      (declare (ignore f))
+      (is string= "/" (current-name editor)))))
+
 (define-test (rimu stands-in-its-directory)
   (with-rimu-tree (dir)
     (multiple-value-bind (f editor) (rimu-session dir "C-x C-f" :width (width-for dir))
@@ -856,6 +864,13 @@ a Make tag naming it, its text after the directory."
     (is equal '("script, run by /bin/sh" :script) (kind "#!/bin/sh" (list 10) "echo hi"))
     (is equal '("desktop launcher (a program to start)" :desktop) (kind "[Desktop Entry]" (list 10)))
     (is equal '("PEM openssh private key" :pem) (kind "-----BEGIN OPENSSH PRIVATE KEY-----"))
+    ;; a kind not closed on its first line is no kind; a gzip name stops at its line end and at 255 octets
+    (is eq nil (first (kind "-----BEGIN OPENSSH" (list 10) "PRIVATE KEY-----")))
+    (is equal
+        '("gzip compressed data, was notes.txt" :gzip)
+        (kind (list #x1F #x8B 8 8 0 0 0 0 0 3) "notes.txt" (list 10) "and more" (list 0)))
+    (is = (+ (length "gzip compressed data, was ") 255)
+        (length (first (kind (list #x1F #x8B 8 8 0 0 0 0 0 3) (make-string 400 :initial-element #\a) (list 0)))))
     (is equal '("UTF-16 text, little-endian" :utf-16) (kind (list #xFF #xFE 104 0 105 0)))
     ;; plain text, and what is not told, are nothing
     (is eq nil (first (kind "hello, world")))
@@ -2670,3 +2685,68 @@ holds it, a (STRING . FACE), or NIL."
           (setf tuatara.defaults::*rimu-columns* columns
                 tuatara.defaults::*rimu-columns-failed* (remove :test-broken
                                                                 tuatara.defaults::*rimu-columns-failed*)))))))
+
+(define-test (rimu reason-line-escaped)
+  ;; why a directory could not be read, a name from elsewhere in it, is one line with no control left raw
+  (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "reason")))
+         (layout (tuatara.defaults::rimu-lay-out
+                  (tuatara.defaults::make-rimu-listing "/x/" #() nil (format nil "Could not read /x/a~%b~c[31m" #\Esc))
+                  (tuatara.defaults::rimu-view-of buffer))))
+    (unwind-protect
+         (let ((text (tuatara.defaults::rimu-layout-text layout)))
+           (false (find #\Esc text))
+           (is = (count #\Newline text) (length (tuatara.defaults::rimu-layout-lines layout))))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (rimu same-shown-names-each-reached)
+  ;; two names shown alike once escaped are offered each with its own line
+  (with-test-directory (dir)
+    (put-file (merge-pathnames (format nil "a~cb" #\Newline) dir) "1")
+    (put-file (merge-pathnames "a^Jb" dir) "2")
+    (let ((offered nil))
+      (sb-int:encapsulate 'tuatara.defaults::completing-read 'chosen
+                          (lambda (function prompt candidates &rest keys)
+                            (if (and (listp candidates) (search "Go to file" prompt))
+                                (progn (setf offered candidates)
+                                       (let ((c (second candidates)))
+                                         (if (stringp c) c (tuatara.command:candidate-result c))))
+                                (apply function prompt candidates keys))))
+      (unwind-protect (rimu-session dir "g f")
+        (sb-int:unencapsulate 'tuatara.defaults::completing-read 'chosen))
+      (let ((results (mapcar (lambda (c) (if (stringp c) c (tuatara.command:candidate-result c))) offered)))
+        (true (<= 2 (length results)))
+        (is = (length results) (length (remove-duplicates results :test #'equal)))))))
+
+(define-test (rimu read-failure-shown)
+  ;; a list still being read whose reading failed shows why, not "Reading..." for good
+  (with-test-directory (dir)
+    (let* ((buffer (tuatara.defaults::rimu-make-list (namestring dir)))
+           (job (tuatara.defaults::make-rimu-job (tuatara.buffer:buffer-local buffer 'tuatara.defaults::rimu-generation)
+                                                 nil t)))
+      (unwind-protect
+           (progn
+             (setf (tuatara.defaults::rimu-job-reason job) "the disk went away")
+             (tuatara.defaults::rimu-take-in buffer job)
+             (true (search "the disk went away" (tuatara.buffer:buffer-string buffer))))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rimu marked-paths-in-time-with-their-number)
+  ;; the paths marked in many lists are each taken once, the order kept, in time growing with their number
+  (flet ((seconds (count)
+           (let ((paths (loop for i below count collect (format nil "/m/~d" i))))
+             (sb-int:encapsulate 'tuatara.defaults::rimu-chosen-paths 'given
+                                 (lambda (function buffer &rest keys)
+                                   (declare (ignore function buffer keys))
+                                   paths))
+             (sb-int:encapsulate 'tuatara.defaults::rimu-list-p 'every (lambda (function buffer)
+                                                                         (declare (ignore function buffer))
+                                                                         t))
+             (unwind-protect
+                  (let ((start (get-internal-real-time)))
+                    (multiple-value-bind (marked here) (tuatara.defaults::rimu-paths-marked-apart #\M)
+                      (is = count (length marked))
+                      (false here))
+                    (/ (- (get-internal-real-time) start) internal-time-units-per-second))
+               (sb-int:unencapsulate 'tuatara.defaults::rimu-list-p 'every)
+               (sb-int:unencapsulate 'tuatara.defaults::rimu-chosen-paths 'given)))))
+    (true (< (seconds 20000) (* 1/2 (machine-slowdown))))))

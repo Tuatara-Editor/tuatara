@@ -90,7 +90,7 @@ numbered levels."
                        (let ((v (xml-attribute text name)))
                          (and v (not (member v '("none" "normal") :test #'string=)) v))))
                 (let ((weight (on "fo:font-weight")))
-                  (when (and weight (or (string= weight "bold") (>= (or (whole-number weight) 0) 600)))
+                  (when (and weight (or (string= weight "bold") (>= (or (foreign-whole-number weight) 0) 600)))
                     (push :bold look)))
                 (when (on "fo:font-style") (push :italic look))
                 (when (on "style:text-underline-style") (push :underline look))
@@ -113,7 +113,7 @@ numbered levels."
                                       (xml-children style))
                         :list (loop for level in (xml-children style)
                                     when (equal (xml-name level) "text:list-level-style-number")
-                                    collect (whole-number (xml-attribute level "text:level")))))))))
+                                    collect (foreign-whole-number (xml-attribute level "text:level")))))))))
     styles))
 
 (defun odf-style (name key &optional (depth 0))
@@ -169,10 +169,11 @@ comment and when, and what is not text left out."
                                          (let ((t2 (first (xml-find-all frame "svg:title"))))
                                            (and t2 (xml-all-text t2)))
                                          (xml-attribute frame "draw:name")))))
-               (and words (org-safe-line words)))))
+               (and words (org-safe-line (office-value words))))))
     (cond (box (format nil "[text box: ~a]" (org-safe-line (office-value (string-trim " " (odf-plain-text box))))))
           (image (format nil "[picture~@[ ~a~]~@[: ~a~]]" (let ((href (xml-attribute image "xlink:href")))
-                                                            (and href (org-safe-line href))) alt))
+                                                            (and href (org-safe-line (office-value href))))
+                         alt))
           ((or (xml-find-all frame "draw:object") (xml-find-all frame "draw:object-ole"))
            (format nil "[an embedded object~@[: ~a~]]"
                    (let* ((object (or (first (xml-find-all frame "draw:object-ole"))
@@ -237,8 +238,10 @@ heading, or what it holds) to OUT as Org text."
             ((string= name "office:annotation")
              (let ((label (format nil "c~d" (incf (getf *odf-note-numbers* :comment 0)))))
                (destructuring-bind (author date words) (odf-comment child)
-                 (push (cons label (format nil "Comment by ~a~@[, ~a~]: ~a" (org-safe-line (or author "someone"))
-                                           (and date (org-safe-line date)) (org-safe-line (office-value words))))
+                 (push (cons label (format nil "Comment by ~a~@[, ~a~]: ~a"
+                                           (org-safe-line (office-value (or author "someone")))
+                                           (and date (org-safe-line (office-value date)))
+                                           (org-safe-line (office-value words))))
                        *odf-notes*))
                (format out "[fn:~a]" label)))
             ((string= name "text:change-start")
@@ -453,8 +456,9 @@ file's page styles, when they have any."
             (let ((text (org-safe-line (office-value (string-trim " " (odf-plain-text part))))))
               (when (plusp (length text))
                 (push (format nil "- ~a (page style ~a) :: ~a~%" kind
-                              (org-safe-line (or (xml-attribute page "style:display-name")
-                                                 (xml-attribute page "style:name") "")) text)
+                              (org-safe-term (office-value (or (xml-attribute page "style:display-name")
+                                                               (xml-attribute page "style:name") "")))
+                              text)
                       lines)))))))
     (when lines (format out "* Headers and footers~%~{~a~}~%" (nreverse lines)))))
 
@@ -811,9 +815,11 @@ no formula is worked out here~%"))))
                 (lambda (s)
                   (loop for sheet in sheets
                         for n from 1
-                        do (format s "* ~a~%"
+                        for name = (office-value (or (xml-attribute sheet "table:name") ""))
+                        do (office-spend 80)
+                           (format s "* ~a~%"
                                    (org-heading-words (format nil "Sheet ~d: ~a~:[~; (hidden)~]" n
-                                                              (org-safe-line (or (xml-attribute sheet "table:name") ""))
+                                                              (org-safe-line name)
                                                               (odf-style (xml-attribute sheet "table:style-name")
                                                                          :hidden))))
                         (if (<= left 0)

@@ -107,14 +107,19 @@ with SPANS, each (START END FACE), over it."
 
 (defun add-replacements (buffer key function)
   "Have BUFFER's windows show what FUNCTION gives in place of parts of its
-text, beside what other sources show, until REMOVE-REPLACEMENTS
-with KEY, compared by EQL (a keyword naming the source: :mode for its major
-mode's own, :hints for a language server's; a fresh cons for a source each
-question has of its own, as a replacement's preview): FUNCTION, called with BUFFER, a START and an END
-octet, returns a list of (START END TEXT FACE), sorted by START, each shown as
-TEXT in FACE instead of the octets from START to END (links shown by their
-descriptions; START and END alike for text shown between two characters). A
-source added again under its KEY takes the place of the one before."
+text, beside what other sources show, until REMOVE-REPLACEMENTS is called
+with KEY.
+
+KEY names the source and is compared by EQL: a keyword such as :mode for the
+major mode's own or :hints for a language server's, or a fresh cons for a
+source each question has of its own, as a replacement's preview.
+
+FUNCTION is called with BUFFER and a START and an END octet. It returns a
+list of (START END TEXT FACE), sorted by START, each shown as TEXT in FACE
+instead of the octets from START to END. Links are shown so, by their
+descriptions; START and END alike show text between two characters.
+
+A source added again under its KEY takes the place of the one before."
   (let ((sources (remove key (tuatara.buffer:buffer-local buffer :display-replacements) :key #'car)))
     (setf (tuatara.buffer:buffer-local buffer :display-replacements)
           (append sources (list (cons key function))))))

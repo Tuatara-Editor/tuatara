@@ -1,9 +1,9 @@
 ;;;; src/command/keys.lisp --- Keys named in text: \[command] and the rest.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; As Emacs's substitute-command-keys: documentation, help and messages name
-;;;; a command's keys as \[COMMAND], and are shown with the keys that run it
-;;;; at the time, so that a key bound anew is the one they name. The keys
+;;;; Documentation, help and messages name a command's keys as \[COMMAND],
+;;;; and are shown with the keys that run it at the time, so that a key bound
+;;;; anew is the one they name. The keys
 ;;;; written in are marked, so that wherever the text goes afterwards (put
 ;;;; together with more by FORMAT, cut to a sentence, wrapped) the places
 ;;;; that show it can take the marks out and colour the keys.

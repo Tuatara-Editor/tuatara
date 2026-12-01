@@ -118,6 +118,45 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
              (true (tuatara.defaults::buffer-read-only-p buffer)))
         (tuatara.buffer:kill-buffer buffer)))))
 
+(define-test (evidence tick-sees-new-rules)
+  ;; rules read again with the setting as it was (a drive mounted, a link learnt): a buffer of a file that is
+  ;; evidence now is made read-only as for a new setting
+  (with-case-directory (root evidence work)
+    (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "a.txt"))))
+      (setf (tuatara.buffer:buffer-file buffer) (tuatara.io:expand-path (concatenate 'string evidence "a.txt")))
+      (unwind-protect
+           (with-evidence-directories ((list (concatenate 'string work "elsewhere/")))
+             (tuatara.defaults::evidence-tick nil)
+             (false (tuatara.defaults::buffer-read-only-p buffer))
+             (sb-int:encapsulate 'tuatara.defaults::evidence-path-p 'now-evidence
+                                 (lambda (function path &rest keys)
+                                   (declare (ignore function path keys))
+                                   evidence))
+             (unwind-protect
+                  (progn (tuatara.defaults::next-evidence-generation)
+                         (tuatara.defaults::evidence-tick nil))
+               (sb-int:unencapsulate 'tuatara.defaults::evidence-path-p 'now-evidence))
+             (true (tuatara.defaults::buffer-read-only-p buffer)))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (evidence answer-kept-under-the-generation-it-began-in)
+  ;; rules coming in while a buffer's answer is worked out have it worked out again, not kept as of the new ones
+  (with-case-directory (root evidence work)
+    (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "a.txt"))))
+      (setf (tuatara.buffer:buffer-file buffer) (tuatara.io:expand-path (concatenate 'string evidence "a.txt")))
+      (unwind-protect
+           (with-evidence-directories ((list evidence))
+             (wait-for-evidence-links)
+             (sb-int:encapsulate 'tuatara.defaults::evidence-path-p 'rules-came-in
+                                 (lambda (function path &rest keys)
+                                   (declare (ignore function path keys))
+                                   (tuatara.defaults::next-evidence-generation)
+                                   nil))
+             (unwind-protect (false (tuatara.defaults::buffer-evidence buffer))
+               (sb-int:unencapsulate 'tuatara.defaults::evidence-path-p 'rules-came-in))
+             (is string= evidence (tuatara.defaults::buffer-evidence buffer)))
+        (tuatara.buffer:kill-buffer buffer)))))
+
 (define-test (evidence preview-mode-plain-when-safe)
   ;; rimu's preview of an Org note in an evidence directory is plain text; one elsewhere is in Org mode
   (with-case-directory (root evidence work)
@@ -180,9 +219,10 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
         ;; through a link to the directory, and through .. on the way
         (is string= evidence (evidence-directory-of (concatenate 'string link "/a.txt")))
         (is string= evidence (evidence-directory-of (concatenate 'string work "../evidence/a.txt")))
-        ;; a link elsewhere leading to a file of evidence is the link's own place: taking it away is no write there
+        ;; a link elsewhere leading to a file of evidence is the link's own place: taking it away is no write there;
+        ;; asked whether it may be written, by path alone, it is judged by where it leads as well
         (false (evidence-directory-of file-link))
-        (false (tuatara.io:writing-refusal file-link))
+        (false (tuatara.io:writing-refusal file-link :follow nil))
         ;; writing through it is: the save goes to where it leads
         (fail (tuatara.io:write-text-file (tuatara.text:string->rope "changed") file-link) 'tuatara.io:writing-refused)
         (is string= "kept as found" (file-text (concatenate 'string evidence "a.txt")))
@@ -572,7 +612,8 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
            (kept (namestring (put-file (merge-pathnames "kept.txt" dir) "kept")))
            (tuatara.runtime:*host*
              (make-answering-host 'tuatara.io:host-writing-refusal
-                                  (lambda (path &key dirfd fd)
+                                  (lambda (path &key dirfd fd follow)
+                                    (declare (ignore follow))
                                     (cond ((null path) t)
                                           ((or dirfd fd) "refused by the directory held open"))))))
       (true (handler-case (progn (tuatara.io:write-new-file (concatenate 'string root "n.txt") "x") nil)
@@ -1276,6 +1317,27 @@ moves it only now and then (relatime)."
               (true (tuatara.defaults::evidence-writing-refusal (concatenate 'string directory-link "/new.txt")))
               (is = 946684800 (link-access-time inner))
               (is = 946684800 (link-access-time directory-link))))))))
+
+(define-test (evidence link-into-evidence-judged-by-its-target)
+  ;; asked by path alone, a link outside evidence that leads into it is refused, as what writes through it would
+  ;; be; taking the link away or renaming it writes nothing in evidence and goes ahead
+  (with-case-directory (root evidence work)
+    (let ((file-link (concatenate 'string work "to-a.txt"))
+          (directory-link (concatenate 'string work "to-evidence"))
+          (renamed (concatenate 'string work "renamed")))
+      (sb-posix:symlink (concatenate 'string evidence "a.txt") file-link)
+      (sb-posix:symlink (string-right-trim "/" evidence) directory-link)
+      (with-evidence-directories ((list (concatenate 'string root "cases/*/evidence/")))
+        (wait-for-evidence-links)
+        (true (tuatara.io:writing-refusal file-link))
+        (true (tuatara.io:writing-refusal directory-link))
+        (false (tuatara.io:writable-p file-link))
+        (false (tuatara.io:writing-refusal file-link :follow nil))
+        (tuatara.io:rename-path file-link renamed)
+        (is eq :symlink (tuatara.io:path-kind renamed :follow nil))
+        (tuatara.io:delete-tree renamed)
+        (false (tuatara.io:path-kind renamed :follow nil))
+        (is string= "kept as found" (uiop:read-file-string (concatenate 'string evidence "a.txt")))))))
 
 (define-test (evidence keeper-asleep-at-rest)
   ;; with nothing changing, the thread keeping the rules sleeps rather than waking to look; it is woken when the

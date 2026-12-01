@@ -72,18 +72,6 @@ set of the pattern such as [,/] or quoted text \\Q.../...\\E."
     (push (subseq string (min start n)) parts)
     (nreverse parts)))
 
-(defun unescape-with (text table)
-  "TEXT with each backslash before a character TABLE names, an alist of that
-character to what the pair stands for (a character or a string), written as
-what it stands for; any other backslash is itself."
-  (with-output-to-string (out)
-    (let ((i 0) (n (length text)))
-      (loop while (< i n)
-            do (let ((meant (and (char= (char text i) #\\) (< (1+ i) n) (assoc (char text (1+ i)) table))))
-                 (cond ((null meant) (write-char (char text i) out) (incf i))
-                       (t (if (characterp (cdr meant)) (write-char (cdr meant) out) (write-string (cdr meant) out))
-                          (incf i 2))))))))
-
 (defun unescape-literal (text)
   "TEXT typed as literal text: \\/ stands for a slash and \\\\ for one
 backslash; any other backslash is itself (UNESCAPE-WITH)."

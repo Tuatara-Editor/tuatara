@@ -7,7 +7,7 @@
 
 (in-package #:tuatara.defaults)
 
-(define-command make-frame ()
+(define-command make-frame (:cursors :once)
   "Open another frame showing the current buffer and work in it: a window of
 its own on the desktop, or in a terminal a whole screen of its own shown in
 place of the one before, the frames taking turns on the terminal, the mode
@@ -20,7 +20,7 @@ moment later, once the client has opened it, and the echo area says
 \"Opening a window\" meanwhile; nothing waits for it."
   (open-frame *editor*))
 
-(define-command delete-frame ()
+(define-command delete-frame (:cursors :once)
   "Close the frame worked in, with its windows; its buffers stay, shown in the
 other frames as before. In a terminal the first of the frames left is shown
 in its place. The last frame stays: \\[save-buffers-kill-editor] quits, or
@@ -32,7 +32,7 @@ frame's close button does the same."
               (substitute-command-keys "\\[save-buffers-kill-editor]") (client-remote (current-client editor))))
     (remove-frame editor (editor-frame editor))))
 
-(define-command delete-other-frames ()
+(define-command delete-other-frames (:cursors :once)
   "Close every frame but the one worked in; in a client of an editor running
 in the background, every other frame of that client. Their buffers stay."
   (let ((editor *editor*))
@@ -40,7 +40,7 @@ in the background, every other frame of that client. Their buffers stay."
       (unless (eq frame (editor-frame editor))
         (remove-frame editor frame)))))
 
-(define-command other-frame ()
+(define-command other-frame (:cursors :once)
   "Go to the next frame and bring its window before the others, or in a
 terminal show it in place of the frame shown; with a count N, the Nth frame
 on, back when N is negative. The frames are taken in the order they were
@@ -54,14 +54,14 @@ the background, that client's frames."
           (select-frame editor next)
           (tuatara.frontend:frontend-raise (editor-frontend editor))))))
 
-(define-command find-file-other-frame ()
+(define-command find-file-other-frame (:cursors :once)
   "Visit a file in another frame and work in it, asking for its name as
 \\[find-file] does; a directory is listed there. Opened as \\[find-file] opens
 it, safely where it opens safely."
   (find-file-reading nil :prompt "Find file in other frame: "
                          :show (lambda (buffer) (open-frame *editor* :buffer buffer))))
 
-(define-command switch-to-buffer-other-frame ()
+(define-command switch-to-buffer-other-frame (:cursors :once)
   "Show a buffer in another frame and work in it, completing on the live
 buffers as \\[switch-to-buffer] does, the ones used lately first; a new name
 makes one."

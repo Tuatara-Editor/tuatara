@@ -775,12 +775,11 @@ read as another format than it is, or the list is longer than
                                        :cancel cancel :copy copy :output-limit *archive-listing-limit*)))
        (format nil "~{~a~%~}"
                (mapcar #'escape-controls
-                       (remove "" (uiop:split-string (case program
-                                                       (:7zz (seven-zip-listing text))
-                                                       (:bsdtar (bsdtar-format-checked kind text))
-                                                       (t text))
-                                                     :separator '(#\Newline))
-                               :test #'string=)))))))
+                       (tuatara.text:split-words (case program
+                                                   (:7zz (seven-zip-listing text))
+                                                   (:bsdtar (bsdtar-format-checked kind text))
+                                                   (t text))
+                                                 '(#\Newline))))))))
 
 ;;; Shown in a buffer
 
@@ -805,7 +804,7 @@ read as another format than it is, or the list is longer than
   (show-reading-result job (archive-listing-job-path job) (archive-listing-job-text job)
                        (lambda (why) (format nil "~a~%" why))))
 
-(define-command rimu-archive-list ()
+(define-command rimu-archive-list (:cursors :once)
   "Show what the archive shown holds, in a buffer of its own, which \\`q'
 closes: the entry on the line in a list of a directory (\\<rimu-mode>\\[rimu-archive-list] there);
 with \\[universal-argument], or where there is none, asked for. A tar archive,

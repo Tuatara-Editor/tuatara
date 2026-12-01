@@ -797,7 +797,7 @@ NIL for a line that makes no sense."
   (let* ((first (position #\Space line))
          (second (and first (position #\Space line :start (1+ first))))
          (third (and second (position #\Space line :start (1+ second)))))
-    (when (and third (< (1+ third) (length line)) (< 0 first 19) (every #'digit-char-p (subseq line 0 first))
+    (when (and third (< (1+ third) (length line)) (whole-number line :end first :digits-only t :most-digits 18)
                (member (subseq line (1+ first) second) '("page" "width") :test #'string=))
       (let ((n (parse-decimal (subseq line (1+ second) third))))
         (list (state-line-path line (1+ third))
@@ -1145,7 +1145,7 @@ text, or as they are again; for every PDF while the editor runs
   (pdf-view-show buffer)
   (message "Pages ~:[as they are~;dark~]" *pdf-view-dark-pages*))
 
-(define-command pdf-view-toggle-text ()
+(define-command pdf-view-toggle-text (:cursors :once)
   "Switch the PDF's view between its pages and its text, to read, search and
 copy; the text opens at the page shown, and the pages at the page point is on.
 A Word document, an Excel workbook or a PowerPoint presentation shown as its

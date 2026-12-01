@@ -23,6 +23,10 @@ extension and #! line, the mode name in the mode line, CSV colours and the colum
   (is eq 'tuatara.defaults::csv-mode (tuatara.modes:mode-for-file #p"/data/big.csv"))
   (is eq 'tuatara.modes:fundamental-mode (tuatara.modes:mode-for-file #p"/tmp/unknown.zzz"))
   (is string= "python3" (tuatara.modes:shebang-interpreter "#!/usr/bin/env python3"))
+  ;; env's settings and the values of its options are no interpreter
+  (dolist (line '("#!/usr/bin/env FOO=1 python3" "#!/usr/bin/env -u NAME python3" "#!/usr/bin/env -S python3 -u"
+                  "#!/usr/bin/env --chdir /tmp LANG=C python3" "#!/usr/bin/env --unset=NAME python3"))
+    (is string= "python3" (tuatara.modes:shebang-interpreter line) "~a" line))
   (false (tuatara.modes:shebang-interpreter "plain text"))
   ;; keymaps inherit down the tree
   (tuatara.command:define-key (tuatara.modes:mode-keymap 'test-parent-mode) "C-c z" 'tuatara.defaults::end-of-buffer)

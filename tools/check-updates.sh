@@ -135,12 +135,39 @@ zig_newest="$(https_git ls-remote --tags https://codeberg.org/ziglang/zig 2>/dev
 # whether commit or tag $2 of GitHub repository $1 holds commit or tag $3:
 # true when it does, 1 when it does not, 2 when GitHub did not say
 github_holds() {
-  case "$(github_api "repos/$1/compare/$3...$2" |
-    jq -r 'if type == "object" then .status else empty end' 2>/dev/null)" in
+  case "$(github_api "repos/$1/compare/$3...$2" | python3 -I -c 'import json,sys
+try:
+    v = json.load(sys.stdin)
+    print(v["status"] if isinstance(v, dict) else "", end="")
+except Exception:
+    pass')" in
     ahead | identical) return 0 ;;
     behind | diverged) return 1 ;;
     *) return 2 ;;
   esac
+}
+# the JSON arrays on the standard input, one or several one after another, as
+# one array; nothing written, and a failure, when there are none or one of
+# them is no array
+json_arrays() {
+  python3 -I -c 'import json,sys
+text, found, count, decoder, at = sys.stdin.read(), [], 0, json.JSONDecoder(), 0
+try:
+    while True:
+        while at < len(text) and text[at].isspace():
+            at += 1
+        if at == len(text):
+            break
+        value, at = decoder.raw_decode(text, at)
+        if not isinstance(value, list):
+            raise ValueError
+        found += value
+        count += 1
+    if not count:
+        raise ValueError
+except Exception:
+    sys.exit(1)
+print(json.dumps(found))'
 }
 # every advisory of GitHub repository $1 as one JSON array: by gh's own
 # paging, else page after page as each answer's Link names the next;
@@ -148,7 +175,7 @@ github_holds() {
 github_advisories() {
   local path="repos/$1/security-advisories?per_page=100" got all='[]' next
   if command -v gh >/dev/null && got="$(timeout 300 gh api --paginate "$path" 2>/dev/null)" &&
-     all="$(jq -se 'if all(.[]; type == "array") then add else empty end' <<<"$got" 2>/dev/null)"; then
+     all="$(json_arrays <<<"$got")"; then
     echo "$all"
     return 0
   fi
@@ -157,8 +184,7 @@ github_advisories() {
   while [ -n "$next" ]; do
     got="$(https_curl --max-time 60 -D "$work/headers" -H 'Accept: application/vnd.github+json' "$next" 2>/dev/null)" ||
       return 1
-    jq -e 'type == "array"' >/dev/null 2>&1 <<<"$got" || return 1
-    all="$(jq -s 'add' <<<"$all $got")"
+    all="$(json_arrays <<<"$all $got")" || return 1
     next="$(tr -d '\r' < "$work/headers" | sed -n 's/^[Ll]ink:.*<\([^>]*\)>; rel="next".*/\1/p')"
   done
   echo "$all"
@@ -170,21 +196,27 @@ github_advisories() {
 # advisory names as patched: a commit, or a version by its tag
 ghostty_slug="$(field repository | sed -n 's|^https://github.com/\([^/]*/[^/]*\)$|\1|p' | sed 's|\.git$||')"
 none_read() { printf '%s\t\t\t%s\n' "(none read)" "$1" > "$work/advisories"; }
-if ! command -v jq >/dev/null; then
-  none_read "jq is not installed"
-elif [ -z "$ghostty_slug" ]; then
+if [ -z "$ghostty_slug" ]; then
   none_read "the repository is not on GitHub"
-elif ! pin_date="$(github_api "repos/$ghostty_slug/commits/$(field commit)" |
-                   jq -er 'if type == "object" then .commit.committer.date else empty end' 2>/dev/null)" ||
+elif ! pin_date="$(github_api "repos/$ghostty_slug/commits/$(field commit)" | python3 -I -c 'import json,sys
+try:
+    print(json.load(sys.stdin)["commit"]["committer"]["date"], end="")
+except Exception:
+    sys.exit(1)')" ||
      ! advisories="$(github_advisories "$ghostty_slug")"; then
   none_read "GitHub did not answer: not reachable, or its hourly limit for asking without a token reached"
 else
   # fields apart by the unit separator, which read does not run together as it does tabs
-  jq -r --arg since "$pin_date" '.[] | select((.published_at // "") > $since)
-    | [.ghsa_id // "", .severity // "",
-       ([.vulnerabilities[]?.package.name // empty] | unique | join(", ")) + ": " + (.summary // ""),
-       ([.vulnerabilities[]?.patched_versions // empty] | join(" "))]
-    | map(gsub("[\t\n\r\u001f]"; " ") | gsub("\\|"; "\\vert{}")) | join("\u001f")' <<<"$advisories" |
+  python3 -I -c 'import json,re,sys
+for advisory in json.load(sys.stdin):
+    if (advisory.get("published_at") or "") > sys.argv[1]:
+        vulnerabilities = advisory.get("vulnerabilities") or []
+        names = sorted({(v.get("package") or {}).get("name") for v in vulnerabilities} - {None, ""})
+        patched = [v["patched_versions"] for v in vulnerabilities if v.get("patched_versions")]
+        fields = [advisory.get("ghsa_id") or "", advisory.get("severity") or "",
+                  ", ".join(names) + ": " + (advisory.get("summary") or ""), " ".join(patched)]
+        print("\x1f".join(re.sub("[\t\n\r\x1f]", " ", field).replace("|", "\\vert{}") for field in fields))' \
+    "$pin_date" <<<"$advisories" |
     while IFS=$'\x1f' read -r id severity what patched; do
       fixed="not fixed"
       for fix in $(grep -oE '\bv?[0-9]+\.[0-9]+\.[0-9]+\b|\b[0-9a-f]{7,40}\b' <<<"$patched"); do

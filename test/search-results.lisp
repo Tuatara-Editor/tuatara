@@ -529,6 +529,30 @@ shown, by an ordinary change of the buffer."
            (is = 3 asked))
       (sb-int:unencapsulate 'tuatara.defaults::directory-holds-evidence-p 'looking))))
 
+(define-test (search-results look-only-waits-while-pending-with-nothing-found)
+  ;; a project still being looked through, no evidence directory found in it yet, is waited for too; one
+  ;; still being looked through when the wait ends is not written into
+  (let ((asked 0)
+        (job (tuatara.defaults::make-write-back-job nil '())))
+    (sb-int:encapsulate 'tuatara.defaults::directory-holds-evidence-p 'looking
+                        (lambda (f directory)
+                          (declare (ignore f directory))
+                          (if (< (incf asked) 3) (values nil :looking) nil)))
+    (unwind-protect
+         (progn
+           (is eq :pending (nth-value 1 (tuatara.defaults::project-look-only-reason "/nonexistent/project/")))
+           (false (tuatara.defaults::look-only-reason-of job "/nonexistent/project/"))
+           (is = 3 asked))
+      (sb-int:unencapsulate 'tuatara.defaults::directory-holds-evidence-p 'looking))
+    (sb-int:encapsulate 'tuatara.defaults::directory-holds-evidence-p 'looking
+                        (lambda (f directory)
+                          (declare (ignore f directory))
+                          (values nil :looking)))
+    (unwind-protect
+         (let ((tuatara.defaults::*evidence-look-wait-seconds* 0.2))
+           (true (tuatara.defaults::look-only-reason-of job "/nonexistent/other/")))
+      (sb-int:unencapsulate 'tuatara.defaults::directory-holds-evidence-p 'looking))))
+
 (define-test (search-results line-unreadable-is-one-line-not-written)
   ;; a line that cannot be read as it was found is said not to hold the text found, not an error that ends
   ;; the writing back of the file's other lines
@@ -599,3 +623,65 @@ shown, by an ordinary change of the buffer."
                          :width 200 :height 12)))
         (false (tuatara.frontend.fake:fake-frame-showing f "lines only"))
         (true (tuatara.frontend.fake:fake-frame-showing f "Line 2 of 3 found"))))))
+
+(define-test (search-results lines-listed-under-the-pattern-they-match)
+  ;; the lines of the pattern before, still shown while the pattern typed since is searched, are listed
+  ;; under the pattern they were found for
+  (with-test-directory (dir)
+    (let ((a (put-file (merge-pathnames "a.txt" dir) (format nil "alpha kiwi~%other~%")))
+          (release (list nil)))
+      ;; the search for kiwix is held up until the list is made
+      (sb-int:encapsulate 'tuatara.defaults::corpus-lines 'held
+                          (lambda (function corpus input &rest arguments)
+                            (when (search "kiwix" input)
+                              (let ((stop (getf arguments :stop)))
+                                (loop repeat 6000
+                                      until (or (car release) (and stop (funcall stop)))
+                                      do (sleep 0.01))))
+                            (apply function corpus input arguments)))
+      (unwind-protect
+           (multiple-value-bind (f editor)
+               (run-keys `(,(format nil "C-x C-f ~a RET M-s g" (key-string (tuatara.io:native a)))
+                           :wait "k i w i" :wait "x C-c C-l")
+                         :width 200 :height 12)
+             (declare (ignore f))
+             (let ((buffer (session-buffer editor)))
+               (is string= "*Found: kiwi*" (tuatara.buffer:buffer-name buffer))
+               (true (search "a.txt:1: alpha kiwi" (session-text editor)))))
+        (setf (car release) t)
+        (sb-int:unencapsulate 'tuatara.defaults::corpus-lines 'held)))))
+
+(define-test (search-results search-keeps-the-kind-it-began-with)
+  ;; a search of files going on when the pattern is switched between a regular expression and literal
+  ;; text reads the rest of the files as it began, not the other way
+  (with-test-directory (dir)
+    (let ((a (put-file (merge-pathnames "a.txt" dir) (format nil "alpha kiwi~%")))
+          (most tuatara-user:*indexed-files-most*)
+          (held (list nil)) (release (list nil)) (on-disk (list :none)))
+      (put-file (merge-pathnames "b.txt" dir) (format nil "beta kiwi~%"))
+      (setf tuatara-user:*indexed-files-most* 1)
+      ;; the first piece of the search is held up until the pattern is switched; then the files past
+      ;; the most, searched from disk by that search, say the kind they were given
+      (sb-int:encapsulate 'tuatara.defaults::corpus-lines 'held
+                          (lambda (function &rest arguments)
+                            (setf (car held) t)
+                            (loop repeat 6000 until (car release) do (sleep 0.01))
+                            (apply function arguments)))
+      (sb-int:encapsulate 'tuatara.defaults::lines-on-disk-many 'kind
+                          (lambda (function &rest arguments)
+                            (when (and (car release) (eq (car on-disk) :none))
+                              (setf (car on-disk) (getf (nthcdr 3 arguments) :regex)))
+                            (apply function arguments)))
+      (unwind-protect
+           (run-keys `(,(format nil "C-x C-f ~a RET M-s g" (key-string (tuatara.io:native a)))
+                       :wait "k i w i"
+                       ,(lambda ()
+                          (loop repeat 6000 until (car held) do (sleep 0.01))
+                          (funcall tuatara.defaults::*toggle-pattern-kind*)
+                          (setf (car release) t)
+                          (loop repeat 6000 while (eq (car on-disk) :none) do (sleep 0.01))))
+                     :width 200 :height 12)
+        (setf (car release) t tuatara-user:*indexed-files-most* most)
+        (sb-int:unencapsulate 'tuatara.defaults::corpus-lines 'held)
+        (sb-int:unencapsulate 'tuatara.defaults::lines-on-disk-many 'kind))
+      (is eq t (car on-disk)))))

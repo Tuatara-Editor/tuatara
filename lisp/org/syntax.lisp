@@ -518,8 +518,9 @@ CLOSED:, DEADLINE: or SCHEDULED: first on it."
   "When TEXT from START below END (by default its line) is a clock line
 \(*ORG-CLOCK-RE*), three values: the timestamp it started at
 \([2026-10-01 Thu 09:00]) or NIL, the one it stopped at or NIL while it runs,
-and how long it ran (1:30), written after => and a space, or NIL; NIL when it
-is no clock line."
+each with the blanks before its ] left out, how long it ran (1:30), written
+after => and a space, or NIL, and where in TEXT the timestamp it stopped at
+ends, past its ], or NIL; NIL when it is no clock line."
   (multiple-value-bind (match match-end starts ends) (cl-ppcre:scan (org-re *org-clock-re*) text :start start :end end)
     (declare (ignore match-end))
     (when match
@@ -529,7 +530,8 @@ is no clock line."
                (arrow (and at (search "=>" text :start2 start :end2 at :from-end t))))
           (values (and (group 0) (format nil "[~a]" (string-right-trim " " (group 0))))
                   (and (group 1) (format nil "[~a]" (string-right-trim " " (group 1))))
-                  (and arrow (char= (char text (+ arrow 2)) #\Space) (or (group 2) (group 3)))))))))
+                  (and arrow (char= (char text (+ arrow 2)) #\Space) (or (group 2) (group 3)))
+                  (and (aref ends 1) (1+ (aref ends 1)))))))))
 
 (defparameter *org-latex-begin-re* "[ \\t]*\\\\begin\\{([A-Za-z0-9*]+)\\}"
   "A LaTeX environment's first line.")

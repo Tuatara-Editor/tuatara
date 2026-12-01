@@ -54,7 +54,7 @@ directory and the sockets from the root. The sockets must be ones ssh can forwar
 \(FORWARDABLE-PATH-P), and the home directory a plain path (PLAIN-PATH-P). None is
 named to ssh here as the other machine wrote it otherwise. What comes before
 its first line, as a shell's start files may print there, is passed over."
-  (let* ((lines (remove "" (uiop:split-string text :separator '(#\Newline)) :test #'string=))
+  (let* ((lines (tuatara.text:split-words text '(#\Newline)))
          (start (position-if (lambda (line) (uiop:string-prefix-p "tuatara-daemon " line)) lines :from-end t))
          (lines (and start (nthcdr start lines))))
     (when (= (length lines) (length *report-keys*))
@@ -98,7 +98,7 @@ gpgconf (TUATARA.DEFAULTS:GPGCONF-PATH) or it names none."
 line no-autostart in gpg.conf in GnuPG's directory."
   (let* ((home (gpgconf-directory "homedir"))
          (text (and home (tuatara.runtime:ignoring-errors-reported ("reading gpg.conf")
-                           (uiop:read-file-string (tuatara.io:path-join home "gpg.conf"))))))
+                           (tuatara.io:file-text (tuatara.io:path-join home "gpg.conf") :missing "")))))
     (notany (lambda (line) (string= (string-trim '(#\Space #\Tab #\Return) line) "no-autostart"))
             (and text (uiop:split-string text :separator '(#\Newline))))))
 
@@ -117,7 +117,7 @@ as for one readable by root alone."
         (unread nil))
     (dolist (file files (if unread "unknown" "no"))
       (when (tuatara.io:path-kind file)
-        (let ((text (handler-case (uiop:read-file-string file) (error () nil))))
+        (let ((text (handler-case (tuatara.io:file-text file) (error () nil))))
           (if (null text)
               (setf unread t)
               (dolist (line (uiop:split-string text :separator '(#\Newline)))

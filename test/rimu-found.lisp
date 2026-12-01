@@ -280,3 +280,27 @@ Returns the frontend and the editor."
         (let ((listing (tuatara.defaults::rimu-search-found
                         (tuatara.defaults::make-rimu-search nil (list :kind :text :directory directory :text "kiwi")))))
           (is equal '("a.txt") (map 'list #'tuatara.io:listed-name (tuatara.defaults::rimu-listing-entries listing))))))))
+
+(define-test (rimu-found count-said-again)
+  ;; a list of files found, looked at again after one went, says how many it lists now
+  (with-test-directory (dir)
+    (let* ((directory (namestring dir))
+           (spec (list :kind :name :pattern "*.txt" :directory directory)))
+      (put-file (merge-pathnames "a.txt" dir) "a")
+      (put-file (merge-pathnames "b.txt" dir) "b")
+      (let ((listing (tuatara.defaults::make-rimu-listing
+                      directory
+                      (vector (tuatara.defaults::rimu-found-entry directory "a.txt")
+                              (tuatara.defaults::rimu-found-entry directory "b.txt"))
+                      nil nil (tuatara.defaults::rimu-found-words 2 spec t))))
+        (delete-file (merge-pathnames "b.txt" dir))
+        (is string= (tuatara.defaults::rimu-found-words 1 spec t)
+            (tuatara.defaults::rimu-listing-found (tuatara.defaults::rimu-found-again listing spec)))))))
+
+(define-test (rimu-found nothing-found-on-another-machine)
+  ;; a directory on another machine typed for a search is refused, not searched here and said empty
+  (sb-int:encapsulate 'tuatara.defaults::read-native-path 'typed (lambda (function prompt &rest keys)
+                                                                    (declare (ignore function prompt keys))
+                                                                    "/ssh:host:/x/"))
+  (unwind-protect (fail (tuatara.defaults::rimu-search-directory "Find in: "))
+    (sb-int:unencapsulate 'tuatara.defaults::read-native-path 'typed)))

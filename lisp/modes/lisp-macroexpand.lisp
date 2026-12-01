@@ -60,6 +60,12 @@ text holds what must not be read: EXPANSION-REFUSED-WORDS says why."))
 
 (defparameter *expansion-readtable*
   (let ((table (copy-readtable nil)))
+    (set-dispatch-macro-character #\# #\*
+                                  (lambda (stream character argument)
+                                    (if (and argument (> argument 1024))
+                                        (error 'expansion-refused :words "#* in it would make a vector too long")
+                                        (funcall (get-dispatch-macro-character #\# #\* nil) stream character argument)))
+                                  table)
     (loop for (character words) in '((#\. "#. in it would run code as it is read")
                                      (#\S "#S in it would make a structure as it is read")
                                      (#\A "#A in it would make an array as it is read")
@@ -73,6 +79,7 @@ text holds what must not be read: EXPANSION-REFUSED-WORDS says why."))
     table)
   "The readtable a macro call is read with to be expanded: the standard one,
 but #., #S, #A and #P, which would run code or make objects as they are read,
+and #* with a count above 1024, which would make a huge vector,
 refuse the text instead.")
 
 (defun refused-name-words (symbol)
@@ -107,6 +114,25 @@ found as *PACKAGE* finds them."
                    text)
   nil)
 
+(defparameter *expansion-longest* 65536
+  "The most octets of text a macro call may have to be expanded.")
+
+(defparameter *expansion-deepest* 200
+  "The most brackets a macro call may have open at once to be expanded.")
+
+(defun too-large-words (text)
+  "Why the macro call TEXT is not read to be expanded because of its size, or
+NIL: it is longer than *EXPANSION-LONGEST* or nests brackets deeper than
+*EXPANSION-DEEPEST*, which the reader and the walk over it would pay for on
+the editor's thread."
+  (cond ((> (length text) *expansion-longest*) "it is too long to read")
+        ((let ((depth 0))
+           (loop for char across text
+                 do (case char
+                      (#\( (when (> (incf depth) *expansion-deepest*) (return t)))
+                      (#\) (decf depth)))))
+         "it is nested too deeply to read")))
+
 (defun read-expansion-call (text package)
   "The macro call TEXT read in PACKAGE, and as a second value why it is not
 expanded, or NIL when it may be: expanding only looks, so nothing in the text
@@ -117,13 +143,14 @@ only lists, names, numbers, characters, strings, vectors and commas. A name
 written without a package is PACKAGE's when PACKAGE has it, else it is made in
 no package at all, and one written with its package must be there already
 (ABSENT-NAME-WORDS), so reading leaves every package but KEYWORD as it was; the
-names made in no package are the third value."
+names made in no package are the third value. A text too large (TOO-LARGE-WORDS)
+is not read."
   (let ((throw-away (make-package (string (gensym "TUATARA-EXPANSION-")) :use '())))
     (unwind-protect
          (handling-errors-reported ("reading a macro call to expand")
              (with-standard-io-syntax
                (let ((*package* throw-away) (*readtable* *expansion-readtable*) (*read-eval* nil))
-                 (let ((absent (absent-name-words text)))
+                 (let ((absent (or (too-large-words text) (absent-name-words text))))
                    (if absent
                        (values nil absent)
                        (multiple-value-bind (form end) (read-from-string text)
@@ -168,6 +195,7 @@ names made in no package are the third value."
                                  (refusal (values nil refusal))
                                  (t (values form nil names)))))))))
            (expansion-refused (e) (values nil (expansion-refused-words e)))
+           (storage-condition () (values nil "it is too large to read"))
            (error (e) (values nil (format nil "it cannot be read: ~a" (tuatara.runtime:failure-words e :said t)))))
       ;; the names PACKAGE lacks stay, in no package
       (delete-package throw-away))))
@@ -205,7 +233,7 @@ prefix argument put it in after the call."
                 (when result
                   (say-settings-put-back result)))))))))
 
-(define-command lisp-macroexpand ()
+(define-command lisp-macroexpand (:cursors :once)
   "Show what the macro call at point expands to, once (MACROEXPAND-1),
 pretty-printed in *Macro expansion*: the call beginning at point when an
 opening bracket is there, else the one before point. With a prefix argument
@@ -213,7 +241,7 @@ opening bracket is there, else the one before point. With a prefix argument
 \\<lisp-mode>\\[lisp-macroexpand] in Lisp buffers."
   (macroexpand-at-point nil))
 
-(define-command lisp-macroexpand-all ()
+(define-command lisp-macroexpand-all (:cursors :once)
   "Show what the macro call at point expands to, every macro in it expanded
 too (SB-CLTL2:MACROEXPAND-ALL), pretty-printed in *Macro expansion*;
 with a prefix argument (\\[universal-argument]), put it in after the call

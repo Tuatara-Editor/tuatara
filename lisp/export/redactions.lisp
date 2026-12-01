@@ -141,9 +141,8 @@ for where it is (REDACTION-WHOLE): WHOLE, and when INSIDE has several words,
 each word of *REDACTION-SHORTEST-PART* characters or more, without its
 punctuation, even when it is the only one so long (Otago of Dr Otago)."
   (let* ((whole (string-trim *redaction-trimmed* whole))
-         (all (remove "" (uiop:split-string (string-trim *redaction-trimmed* inside)
-                                            :separator (remove-if #'token-char-p (remove-duplicates inside)))
-                      :test #'string=))
+         (all (tuatara.text:split-words (string-trim *redaction-trimmed* inside)
+                                        (remove-if #'token-char-p (remove-duplicates inside))))
          (words (remove-if (lambda (w) (< (length w) *redaction-shortest-part*)) all)))
     (remove-duplicates (remove "" (cons whole (and (rest all) words)) :test #'string=) :test #'string-equal
                        :from-end t)))
@@ -396,7 +395,7 @@ Org nor in LaTeX."
           (take-in-soon job *redactions-wait* "Looking for hidden text in the background")
           job))))
 
-(define-command export-check-redactions ()
+(define-command export-check-redactions (:cursors :once)
   "Look for the texts this Org or LaTeX file hides shown plainly elsewhere in
 it, and list each place in *Redactions*, where
 \\<redactions-mode>\\[list-visit] shows it. Hidden are in an Org note what

@@ -166,7 +166,7 @@ for the buffer a command of its own makes, as the list of jobs is."
                           :extensions ',extensions :file-names ',file-names
                           :interpreters ',interpreters :patterns ',patterns :largest-file ',largest-file)
      ,@(when interactive
-         `((tuatara.command:define-command ,name ()
+         `((tuatara.command:define-command ,name (:cursors :once)
              ,(format nil "Switch the current buffer to ~(~a~). ~a" name (tuatara.command:first-sentence doc))
              (set-major-mode (tuatara.command:current-buffer) ',name))))
      ',name))
@@ -384,14 +384,19 @@ when given, MADE (a function of the buffer) called on it to set it up."
         buffer)))
 
 (defun shebang-interpreter (line)
-  "The interpreter named by LINE if it is a #! line (#!/usr/bin/env python3 gives \"python3\"), else NIL."
+  "The interpreter named by LINE if it is a #! line (#!/usr/bin/env python3 gives \"python3\"), else NIL.
+After env, its options, the value of -u and -C, and settings NAME=VALUE are
+passed over (#!/usr/bin/env -u HOME LANG=C python3 gives \"python3\")."
   (when (and (> (length line) 2) (string= "#!" line :end2 2))
     (let* ((words (tuatara.text:split-words (subseq line 2) '(#\Space #\Tab)))
            (program (first words)))
       (when program
         (let ((base (tuatara.io:native-file-name program)))
           (if (and (string= base "env") (second words))
-              (let ((next (find-if-not (lambda (w) (char= (char w 0) #\-)) (rest words))))
+              (let ((next (loop for word in (rest words)
+                                and skip = nil then (member word '("-u" "-C" "--unset" "--chdir") :test #'string=)
+                                unless (or skip (char= (char word 0) #\-) (find #\= word))
+                                  return word)))
                 (and next (tuatara.io:native-file-name next)))
               base))))))
 

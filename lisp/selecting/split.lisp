@@ -580,13 +580,26 @@ octet while the lines of a large text are still being counted."
   "Commands that change nothing a split holds, which keep it:
 \\<normal>\\[tuatara-normal-inert], a count, \\[recenter], the mouse wheel.")
 
+(defun split-own-command-p (command)
+  "True when COMMAND is one the cursors answer as it is, for itself: one of
+their own keys' (*SPLIT-COMMANDS*), one that changes nothing they hold, or
+the one that splits the selection."
+  (or (member command *split-commands*) (member command *split-inert-commands*) (eq command 'split-selection)))
+
 (defun split-keep-p (command)
   "True while the split stays after COMMAND: one of its own, one that changes
 nothing, or \\<normal>\\[split-selection], which leaves the cursors where nothing
-matches. Never once the split is gone: its keys then go after the command."
+matches; and for cursors in sight, any command but one that took you to
+another buffer, came from the mouse (CURSORS-TAKING-COMMANDS) or narrowed the
+buffer so that some cursors are no longer shown; for cursors past their limit,
+a command named at the minibuffer that they answer as its keys
+\(PAST-LIMIT-NAMED-P). Never once the split is gone: its keys then go after
+the command."
   (and *split*
-       (or (member command *split-commands*) (member command *split-inert-commands*)
-           (eq command 'split-selection))))
+       (or (split-own-command-p command)
+           (and (cursors-taking-commands :select) (not (places-hidden-p *split*)))
+           (and (past-limit-named-p (editor-this-command *editor*))
+                (cursors-taking-commands :select :past-limit t)))))
 
 (defun arm-split (split map)
   "Put MAP before every other keymap for SPLIT, the split ending when a key it
@@ -715,22 +728,26 @@ match."
 on the editor's thread (WITHIN-SEARCH-BUDGET) and was cut short."
   (format nil "Stopped looking for ~a on this line: it took too long" regexp))
 
+(defun nth-match-on-line (buffer matcher from count halt)
+  "The COUNTth match of MATCHER after FROM on its line in BUFFER, each looked
+for after the one before (NEXT-MATCH-ON-LINE), as (START . END), or NIL when
+there are not so many; as a second value why the looking stopped short, as
+NEXT-MATCH-ON-LINE says it, HALT asked as it takes it."
+  (let ((at from) (found nil) (why nil))
+    (loop repeat (max count 1)
+          do (multiple-value-setq (found why) (next-match-on-line buffer matcher at halt))
+          while found
+          do (setf at (car found)))
+    (values found why)))
+
 (defun jump-to-match (buffer regexp count)
-  "Move point to the COUNTth match of REGEXP after it on its line in BUFFER,
-each looked for after the one before (NEXT-MATCH-ON-LINE), holding nothing.
-Without so many, point stays, and so it does when the looking takes longer
-than a search may on the editor's thread (WITHIN-SEARCH-BUDGET). Returns what
-to say: NIL when it moved."
+  "Move point to the COUNTth match of REGEXP after it on its line in BUFFER
+\(NTH-MATCH-ON-LINE), holding nothing. Without so many, point stays, and so it
+does when the looking takes longer than a search may on the editor's thread
+\(WITHIN-SEARCH-BUDGET). Returns what to say: NIL when it moved."
   (let ((matcher (split-matcher regexp nil)))
     (multiple-value-bind (found why)
-        (within-search-budget
-         (lambda (halt)
-           (let ((at (point)) (found nil) (why nil))
-             (loop repeat (max count 1)
-                   do (multiple-value-setq (found why) (next-match-on-line buffer matcher at halt))
-                   while found
-                   do (setf at (car found)))
-             (values found why))))
+        (within-search-budget (lambda (halt) (nth-match-on-line buffer matcher (point) count halt)))
       (cond (found (goto (car found)) nil)
             (why (note-command-failed) (search-cut-short-words regexp))
             (t (note-command-failed)
@@ -752,10 +769,10 @@ from just after it to its line's end; none for a cursor at its line's end."
                        collect (cons (tuatara.buffer:buffer-forward-char b p 1) end))
           #'< :key #'car)))
 
-(defun move-cursors-to-matches (split regexp)
+(defun move-cursors-to-matches (split regexp count)
   "Move each cursor of SPLIT, a split of cursors none of which selects
-anything, to the next match of REGEXP after it on its own line
-\(NEXT-MATCH-ON-LINE); a cursor whose line has none stays as it is. The
+anything, to the COUNTth match of REGEXP after it on its own line
+\(NTH-MATCH-ON-LINE); a cursor whose line has not so many stays as it is. The
 cursors stay. None moves when the looking takes longer than a search may on
 the editor's thread (WITHIN-SEARCH-BUDGET). Returns what to say."
   (let ((b (split-buffer split)) (matcher (split-matcher regexp nil)) (places (split-places split)))
@@ -765,7 +782,7 @@ the editor's thread (WITHIN-SEARCH-BUDGET). Returns what to say."
            (let ((found (make-array (length places) :initial-element nil)))
              (loop for i below (length places)
                    do (multiple-value-bind (match why)
-                          (next-match-on-line b matcher (cursor-position b (aref places i)) halt)
+                          (nth-match-on-line b matcher (cursor-position b (aref places i)) count halt)
                         (when why (return (values nil why)))
                         (setf (aref found i) match))
                    finally (return found)))))
@@ -911,7 +928,7 @@ up to a megabyte."
          (let ((said (jump-to-match b regexp (or (prefix-count) 1))))
            (when said (message "~a" said))))
         ((and (null reach) (split-here-p b) (not (cursors-selecting-p *split*)))
-         (message "~a" (move-cursors-to-matches *split* regexp)))
+         (message "~a" (move-cursors-to-matches *split* regexp (or (prefix-count) 1))))
         ((and (null reach) (split-here-p b))
          (hold-matches b regexp nil :scope (cursor-match-ranges *split*) :words "the cursors' selections"))
         (t (hold-matches b regexp reach))))))
@@ -1117,13 +1134,20 @@ all of it, nothing is deleted: the fold is shown instead."
   "Refuse, saying so, when a place of SPLIT lies outside the part of its buffer
 shown, as when the buffer was narrowed after the places were made: nothing is
 done at a place that cannot be seen."
+  (when (places-hidden-p split)
+    (refuse "Some cursors are outside the part of ~a shown: widen shows them again"
+            (tuatara.buffer:buffer-name (split-buffer split)))))
+
+(defun places-hidden-p (split)
+  "True when a place of SPLIT lies outside the part of its buffer shown, the
+buffer narrowed after the places were made. O(places) in a narrowed buffer,
+else O(1)."
   (let ((b (split-buffer split)))
-    (when (tuatara.buffer:buffer-narrowed-p b)
-      (multiple-value-bind (low high) (tuatara.buffer:buffer-bounds b)
-        (when (find-if (lambda (place) (multiple-value-bind (s e) (place-bounds b place) (or (< s low) (> e high))))
-                       (split-places split))
-          (refuse "Some cursors are outside the part of ~a shown: widen shows them again"
-                  (tuatara.buffer:buffer-name b)))))))
+    (and (tuatara.buffer:buffer-narrowed-p b)
+         (multiple-value-bind (low high) (tuatara.buffer:buffer-bounds b)
+           (find-if (lambda (place) (multiple-value-bind (s e) (place-bounds b place) (or (< s low) (> e high))))
+                    (split-places split)))
+         t)))
 
 (defun ready-for-verb (split)
   "Before a verb changes anything at the places of SPLIT: refuse, saying so,

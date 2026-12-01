@@ -309,7 +309,7 @@ while it is on.
 | none  | ~M-x insert-tab~    | =insert-tab=              | Puts in a tab character, whatever the tab settings say. |
 | none  | ~C-x 8 RET~         | =insert-char=             | Asks for a Unicode name, such as =em dash=, or a code in hex such as =e9=, =U+00E9= or =#xe9=. The names that fit are listed as you type. A number first puts the character in that many times. |
 | none  | ~C-x 8 &~           | =insert-digraph=          | Asks for the two keys of a digraph, =e'= for é, =->= for an arrow, =<<= for a guillemet. With a selection, the character wraps it in a pair, such as « ». It works from NORMAL state too. |
-| none  | ~M-x list-digraphs~ | =list-digraphs=           | Lists every digraph, the common ones first. |
+| none  | ~M-x list-digraphs~ | =list-digraphs=           | Lists every digraph, the common ones first, then all by script, signs under Symbols and control characters last. |
 | none  | ~C-x 8 .~           | =digraph-input-mode=      | Turns digraphs on as you type: ~&~ and the digraph's keys give the character, so =&e'= types é. Pressed again, it turns them off. |
 | none  | ~C-x 8 -~           | =deactivate-input-method= | Turns off whichever input method is on in this buffer. |
 | none  | ~C-\~               | =toggle-input-method=     | Turns this buffer's input method off, or on again. The first time it uses =*default-input-method*=, or asks. |

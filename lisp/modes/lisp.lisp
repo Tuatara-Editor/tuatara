@@ -629,7 +629,7 @@ that the form around point starts further back than is read
 \(*LISP-INDENT-REACH*)."
   (message "~a" (if far "No expression within reach" words)))
 
-(define-command eval-print-last-expression ()
+(define-command eval-print-last-expression (:cursors :once)
   "Evaluate the expression before point in the running editor and put what it
 printed and its value on the lines after it. \\`C-g' stops an evaluation that
 runs on."
@@ -639,7 +639,7 @@ runs on."
           (say-no-expression stop "No expression before point")
           (evaluate-and-report b (tuatara.buffer:buffer-string b :start start :end stop) :print-at end)))))
 
-(define-command eval-last-expression ()
+(define-command eval-last-expression (:cursors :once)
   "Evaluate the expression before point in the running editor and show its
 value in the echo area; with a prefix argument (\\[universal-argument]), insert
 the value after point. \\`C-g' stops an evaluation that runs on; what it prints
@@ -651,18 +651,31 @@ goes to *Messages*."
           (evaluate-and-report b (tuatara.buffer:buffer-string b :start start :end stop)
                                :insert-at (and (prefix-argument) end))))))
 
+(defparameter *form-shape-readtable*
+  (let ((table (copy-readtable nil)))
+    (set-dispatch-macro-character #\# #\. (lambda (stream character argument)
+                                             (declare (ignore character argument))
+                                             (read stream t nil t)
+                                             nil)
+                                  table)
+    table)
+  "The readtable a form is read with to see what kind of form it is, nothing of
+it run: the standard one, but #. reads the form after it and gives NIL.")
+
 (defun defvar-again (buffer text)
   "TEXT, a form of BUFFER, as \\[eval-top-level-form] evaluates it: a DEFVAR
-with a value as a DEFPARAMETER, so that the variable takes the value again
-when it has one already, as a list of that form; else TEXT itself."
+with a value written as a DEFPARAMETER, so that the variable takes the value
+again when it has one already; else TEXT itself. The form is read only to see
+what it is (*FORM-SHAPE-READTABLE*), so a value written with #. is evaluated
+once, with the rest, as TEXT is."
   (let ((form (ignoring-errors-reported ("reading a form of ~a" (tuatara.buffer:buffer-name buffer))
-                (let ((*package* (lisp-package buffer)) (*read-eval* nil))
+                (let ((*package* (lisp-package buffer)) (*readtable* *form-shape-readtable*) (*read-eval* nil))
                   (read-from-string text)))))
     (if (and (consp form) (eq (first form) 'defvar) (consp (cdr form)) (consp (cddr form)))
-        (list (list* 'defparameter (rest form)))
+        (cl-ppcre:regex-replace "(?i)^(\\s*\\(\\s*)(?:cl:|common-lisp:)?defvar" text "\\1cl:defparameter")
         text)))
 
-(define-command eval-top-level-form ()
+(define-command eval-top-level-form (:cursors :once)
   "Evaluate the top-level form around point (the one starting with an open
 bracket at the start of a line) in the running editor and show its value. A
 DEFVAR there sets its variable to its value even when it has one already, so
@@ -675,7 +688,7 @@ it is."
                                  (tuatara.buffer:buffer-string (current-buffer) :start start :end end)))
         (say-no-expression end "No top-level form around point"))))
 
-(define-command eval-region ()
+(define-command eval-region (:cursors :once)
   "Evaluate the Lisp forms in the selection one after another, as a file's are
 (IN-PACKAGE carries on to the next), and show the last one's value. Without a
 selection nothing is evaluated, nor with one of more than 32 MB."
@@ -691,7 +704,7 @@ selection nothing is evaluated, nor with one of more than 32 MB."
     (and file (equal (tuatara.io:real-path-or-parent file)
                      (tuatara.io:real-path-or-parent (tuatara.io:native (config-file)))))))
 
-(define-command eval-buffer ()
+(define-command eval-buffer (:cursors :once)
   "Evaluate every Lisp form in the current buffer one after another, as a
 file's are, and show the last one's value; not a buffer of more than 32 MB.
 In the init file, the packages it loads are loaded as at the start, each
@@ -703,7 +716,7 @@ before the forms after it are evaluated (CALL-WITH-START-PACKAGES)."
             (tuatara.packages:call-with-start-packages #'evaluate)
             (evaluate))))))
 
-(define-command eval-expression ()
+(define-command eval-expression (:cursors :once)
   "Read a Lisp expression in the minibuffer and evaluate it in the running
 editor, in the current buffer's package; show its value, or with a prefix
 argument (\\[universal-argument]) insert it at point.

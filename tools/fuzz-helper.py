@@ -159,6 +159,20 @@ def interfere(rnd):
 stopping = threading.Event()
 
 
+def write_last():
+    """Write the last requests sent, each its op and body in hexadecimal, to LOG.last."""
+    with open(log + '.last', 'w') as last:
+        for op, body in sent:
+            last.write('%d %s\n' % (op, body.hex()))
+
+
+def silent():
+    """What a failure says when the helper, still running, gave no answer in time: a hang, with the requests
+    sent kept in LOG.last."""
+    write_last()
+    return 'no answer from the helper in 120 seconds; the requests sent are in %s.last' % log
+
+
 def interfering():
     """The second connection's thread, all the while: a connection the helper closes is replaced at
     once and counted; a reply that does not answer its request fails the run."""
@@ -170,7 +184,12 @@ def interfering():
         except Mismatch as why:
             failures.append(str(why))
             stopping.set()
-        except (Ended, ConnectionError, socket.timeout, OSError):
+        except socket.timeout:
+            if proc.poll() is not None:
+                return
+            failures.append(silent())
+            stopping.set()
+        except (Ended, ConnectionError, OSError):
             if proc.poll() is not None:
                 return
             stats['closed'] += 1
@@ -318,7 +337,13 @@ for _ in range(rounds):
             with held:
                 gone = trees.pop(0)
             request(OP_TREE_DELETE, u(gone))
-    except (Ended, ConnectionError, socket.timeout):
+    except socket.timeout:
+        if proc.poll() is None:
+            print(silent())
+            proc.kill()
+            sys.exit(1)
+        break
+    except (Ended, ConnectionError):
         if proc.poll() is not None:
             break
         stats['closed'] += 1
@@ -334,9 +359,7 @@ if failures:
     sys.exit(1)
 alive = proc.poll() is None
 if not alive:
-    with open(log + '.last', 'w') as last:
-        for op, body in sent:
-            last.write('%d %s\n' % (op, body.hex()))
+    write_last()
 print('rounds %d, seed %d: %d answered, %d refused, %d connections closed by the helper, %d requests of the '
       'second connection; helper %s'
       % (rounds, seed, stats['answered'], stats['refused'], stats['closed'], stats['interfering'],

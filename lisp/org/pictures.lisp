@@ -417,7 +417,7 @@ how pictures are turned on, the keys and the settings."
                               "*formula-preamble*" "the LaTeX put before each formula's own")
                       :width 30))
 
-(define-command describe-inline-picture-settings ()
+(define-command describe-inline-picture-settings (:cursors :once)
   "Show what a note writes to have its pictures and formulas shown among its
 lines: how the #+ATTR_ORG: line above a picture sizes and places it, which
 links and formulas are shown as pictures in Org, Markdown and LaTeX files, the

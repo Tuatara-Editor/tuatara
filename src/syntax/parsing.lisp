@@ -100,7 +100,7 @@ to half of what it may still take, too (*SYNTAX-HELPER-MEMORY*), a parse
 stopped by that then tried again once memory is back."
   (when *syntax-memory-limit*
     (let ((wanted (+ *syntax-memory-limit* (* *syntax-memory-per-octet* bytes)))
-          (machine (physical-memory)))
+          (machine (tuatara.runtime:physical-memory)))
       (if (plusp machine) (min wanted (floor machine 4)) wanted))))
 
 (define-record (parse-job (:constructor make-parse-job (rope old cancel host)) (:copier nil))
@@ -373,7 +373,8 @@ is back."
                      (incf (syntax-generation syntax))
                      (log-edit syntax batch)))
                (setf (syntax-rope syntax) (tuatara.buffer:buffer-text buffer))
-               (when (and (eq (syntax-broken syntax) :short) (nth-value 1 (helper-memory (syntax-helper syntax))))
+               (when (and (eq (syntax-broken syntax) :short)
+                          (nth-value 1 (helper-memory (syntax-helper syntax) :quick t)))
                  (setf (syntax-broken syntax) nil))
                ;; a slow grammar's parse waits until typing pauses (REFRESH-SYNTAX starts it)
                (unless (and (null copy) (syntax-tree syntax) (parse-paused-p syntax))

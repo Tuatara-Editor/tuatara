@@ -9,14 +9,30 @@
 
 (in-package #:tuatara.defaults)
 
-(defun user-program-path (name)
+(defun user-program-path (name &key setting)
   "The full path of the program NAME, a setting's value, or NIL when it is
-not there: a path (one with a /, ~ for your home directory) taken as it is, else
-a name looked for where the sandbox finds programs (SANDBOX-FIND-PROGRAM)."
-  (if (find #\/ name)
-      (let ((path (tuatara.io:native (tuatara.io:expand-path name))))
-        (and (eq :regular (tuatara.io:path-kind path)) path))
-      (tuatara.io:sandbox-find-program name)))
+not there. A path from the root, or from your home directory written with ~,
+is taken as it is when it names a file that can be run. A path from anywhere
+else (./tool, bin/tool) is never taken, for it would mean a file in whatever
+directory the editor happens to be in. A name alone is looked for on your PATH
+\(FIND-PROGRAM).
+With SETTING, the symbol of the setting NAME is the value of, a path that is
+not taken is refused rather than NIL, the words saying what is the matter and
+naming SETTING: a relative path, no such file, a directory, or a file that
+cannot be run. A name not on the PATH is still NIL, for the caller to say how
+the program is installed (PROGRAM-MISSING)."
+  (flet ((fault (control &rest arguments)
+           (when setting (apply #'refuse control arguments))
+           (return-from user-program-path nil)))
+    (cond ((not (find #\/ name)) (tuatara.io:find-program name))
+          ((not (or (uiop:string-prefix-p "/" name) (uiop:string-prefix-p "~" name)))
+           (fault "~(~a~) is ~a, a relative path: set it to the program's full path" setting name))
+          (t (let ((path (tuatara.io:native (tuatara.io:expand-path name))))
+               (case (tuatara.io:path-kind path)
+                 (:directory (fault "~a is a directory, not a program: set ~(~a~) to the program itself" path setting))
+                 ((nil) (fault "Cannot find ~a: set ~(~a~)" path setting))
+                 (t (or (tuatara.io:find-program path)
+                        (fault "~a cannot be run: chmod +x it, or set ~(~a~) to one that can" path setting)))))))))
 
 (defun appimage-p (path)
   "True when the file at PATH is an AppImage: an executable and linkable
@@ -166,8 +182,7 @@ being the job's."
                                                        (tuatara.io:native-file-name program)))
                                               (setf (gethash copy names) path)
                                            collect copy)))
-                 (tuatara-user:*sandbox-total-memory* (and tuatara-user:*sandbox-total-memory* memory
-                                                           (max tuatara-user:*sandbox-total-memory* memory))))
+                 (tuatara-user:*sandbox-total-memory* (tuatara.io:total-memory-for memory)))
              (multiple-value-bind (output outcome said)
                  (apply #'tuatara.io:sandbox-run run (apply arguments seen)
                         :directories

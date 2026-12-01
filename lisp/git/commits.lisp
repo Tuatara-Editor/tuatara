@@ -28,12 +28,13 @@
   (multiple-value-bind (text ok) (git-job-try job top (list "log" "-1" "--format=%B"))
     (and ok (string-right-trim '(#\Newline) text))))
 
-(defun git-merge-message (job top)
+(defun git-merge-message (job top &optional (directory (git-directory job top)))
   "On JOB's thread: the message git has made ready for a merge, or a
 cherry-pick or revert, stopped half way at TOP, its comments, the lines
 beginning with git's comment character (GIT-COMMENT-STRING), left out; NIL
-when there is none, or it is no plain file of a message's size."
-  (let ((file (concatenate 'string (git-directory job top) "MERGE_MSG")))
+when there is none, or it is no plain file of a message's size. DIRECTORY
+is git's own directory of TOP, asked of git when not given (GIT-DIRECTORY)."
+  (let ((file (concatenate 'string directory "MERGE_MSG")))
     ;; a file of its own, never a link, a pipe or a device, and of a message's size
     (when (eq (tuatara.io:path-kind file :follow nil) :regular)
       (let ((text (tuatara.io:file-text file :limit (* 1024 1024) :too-large (constantly nil) :missing nil)))
@@ -83,8 +84,10 @@ one concluding a merge, a cherry-pick or a revert stopped half way, which
 git makes all the same."
   (git-ask "Reading what is staged" top
            (lambda (job top)
-             (values (git-staged-files job top) (if amend (git-last-message job top) (git-merge-message job top))
-                     (git-operation (git-directory job top))))
+             (let ((directory (git-directory job top)))
+               (values (git-staged-files job top)
+                       (if amend (git-last-message job top) (git-merge-message job top directory))
+                       (git-operation directory))))
            (lambda (staged last doing-now)
              (cond ((and amend (null last)) (message "No commit yet to amend"))
                    ((and (not amend) (null staged)
@@ -93,7 +96,7 @@ git makes all the same."
                     (message "Nothing staged: s stages a file, -a in the commit menu commits every change"))
                    (t (git-write-commit top (or last "") staged doing arguments))))))
 
-(define-command git-commit ()
+(define-command git-commit (:cursors :once)
   "Write a commit of what is staged: its message in a buffer of its own, what
 is staged listed under it as comments; \\<git-commit-mode>\\[git-commit-finish]
 commits it, \\[git-commit-cancel] gives it up. The commit menu's switches go
@@ -101,7 +104,7 @@ with it."
   (with-git-repository (top switches)
     (git-begin-commit top "commit what is staged" switches)))
 
-(define-command git-commit-amend ()
+(define-command git-commit-amend (:cursors :once)
   "Amend the last commit: what is staged goes into it, and its message,
 written in a buffer to begin with, is written again; \\<git-commit-mode>\\[git-commit-finish] amends it."
   (with-git-repository (top switches)
@@ -110,7 +113,7 @@ written in a buffer to begin with, is written again; \\<git-commit-mode>\\[git-c
                       (cons "--amend" switches)
                       :amend t)))
 
-(define-command git-commit-reword ()
+(define-command git-commit-reword (:cursors :once)
   "Reword the last commit: its message, written in a buffer to begin with, is
 written again, nothing staged going into it; \\<git-commit-mode>\\[git-commit-finish] rewords it."
   (with-git-repository (top switches)
@@ -119,13 +122,13 @@ written again, nothing staged going into it; \\<git-commit-mode>\\[git-commit-fi
                       (list* "--amend" "--only" switches)
                       :amend t)))
 
-(define-command git-commit-extend ()
+(define-command git-commit-extend (:cursors :once)
   "Extend the last commit with what is staged, its message as it is."
   (with-git-repository (top switches)
     (git-run "Extending the last commit" top (list* "commit" "--amend" "--no-edit" switches)
              "Extended the last commit")))
 
-(define-command git-commit-fixup ()
+(define-command git-commit-fixup (:cursors :once)
   "Make a commit of what is staged fixing up one asked for: a rebase with
 autosquash folds it into that one, its message left as it was."
   (with-git-repository (top switches)
@@ -135,7 +138,7 @@ autosquash folds it into that one, its message left as it was."
                                  (format nil "Committed a fixup of ~a" hash)))
                       :commits-only t)))
 
-(define-command git-commit-squash ()
+(define-command git-commit-squash (:cursors :once)
   "Make a commit of what is staged to be squashed into one asked for: a
 rebase with autosquash folds it in, its message added to that one's."
   (with-git-repository (top switches)
@@ -170,7 +173,7 @@ refused), nothing more is done: git would take the message as it was."
         (done buffer)
         (save-buffer-with-care buffer :then #'done))))
 
-(define-command git-commit-finish ()
+(define-command git-commit-finish (:cursors :once)
   "Commit with the message of this buffer (what it says of the commit below
 the message left out, a line beginning with # in the message kept),
 as git commit does with your settings (a signature among them) and the
@@ -194,7 +197,7 @@ its editor), save it and end the editor git started, so that git goes on."
                               (declare (ignore text))
                               (when (live-buffer-p buffer) (tuatara.buffer:kill-buffer buffer))))))))
 
-(define-command git-commit-cancel ()
+(define-command git-commit-cancel (:cursors :once)
   "Give up this commit's message: nothing is committed. In a message git
 asked the editor for, end the editor git started with an error, so that git
 makes nothing (Aborting commit)."

@@ -38,6 +38,14 @@ markup, and its line breaks become a space as its line ends do."
       (cl-ppcre:regex-replace-all "(?:(?:\\\\\\\\)?[\\r\\n])+" text " ")
       (org-escaped-words (cl-ppcre:regex-replace-all "[\\r\\n]+" text " "))))
 
+(defun org-safe-term (text &key escaped)
+  "TEXT, words a document holds, as the term of a description list's item
+\(- TERM :: words): on one line and kept from markup as ORG-SAFE-LINE keeps
+it, with ESCAPED as it takes it, and each run of two colons or more written
+as one, so that the item's own :: always ends the term, for Org and for a
+program reading the note."
+  (cl-ppcre:regex-replace-all "::+" (org-safe-line text :escaped escaped) ":"))
+
 (defun org-safe-line-words (text)
   "The words TEXT, a line ORG-SAFE-LINE made, said before they were kept from
 markup: the zero-width space after each backslash, between @@, [[ and {{{ and
@@ -45,6 +53,14 @@ after the [ of [fn: taken out, and each \\dollar{} a $ again."
   (cl-ppcre:regex-replace-all (format nil "\\\\dollar\\{\\}|(?<=[\\\\@\\[{])~a" *org-zero-width-space*) text
                               (lambda (match) (if (string= match "\\dollar{}") "$" ""))
                               :simple-calls t))
+
+(defun foreign-whole-number (text)
+  "TEXT, a whole number a file given to you writes (an attribute's value, a
+size, a count), as an integer, as WHOLE-NUMBER reads it; NIL for none, and for
+one of more than nine digits, which no size or count in a document needs. A
+number of a million digits then costs no more to read than a short one, and
+every number read stays within the range of a float it is worked into."
+  (whole-number text :most-digits 9))
 
 (defun org-guarded-lines (text)
   "TEXT with a zero-width space set before what begins each of its lines when

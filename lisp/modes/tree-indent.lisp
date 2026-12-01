@@ -100,7 +100,7 @@ return)."
                                                                   rope (tuatara.syntax:tree-node-start node)))))
                              (return (ldiff rest stop))))))))))))
 
-(defun leaf-node-p (syntax node)
+(defun tree-indent-leaf-node-p (syntax node)
   "True when NODE of SYNTAX's tree has no parts at all, not even a bracket: a
 comment, a string's text."
   (let ((start (tuatara.syntax:tree-node-start node)))
@@ -126,9 +126,9 @@ the same pass."
     ;; of its own, begun on a line before) keeps them: they are its text; so
     ;; does a line a string's text runs up to (its closing quotes begin it)
     (when (or (and holder (< (tuatara.syntax:tree-node-start holder) line-start)
-                   (leaf-node-p syntax holder))
+                   (tree-indent-leaf-node-p syntax holder))
               (and before (= (tuatara.syntax:tree-node-end before) line-start)
-                   (leaf-node-p syntax before)
+                   (tree-indent-leaf-node-p syntax before)
                    (< (tuatara.syntax:tree-node-start before) (tuatara.text:rope-line-start rope (1- line-start)))
                    (not (search "comment" (tuatara.syntax:tree-node-name before)))))
       (return-from tree-line-column nil))

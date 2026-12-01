@@ -411,12 +411,12 @@ help left out."
   (true (tuatara.defaults::org-repeating-timestamp-in-p "SCHEDULED: <2026-10-05 Mon +1w>" 0 31))
   (false (tuatara.defaults::org-repeating-timestamp-in-p "SCHEDULED: <2026-10-05 Mon +0d>" 0 31))
   (false (tuatara.defaults::org-repeating-timestamp-in-p "[2026-10-05 Mon +1w]" 0 20))
-  ;; a clock line: running, stopped without how long yet, and stopped with it
-  (is equal '("[2026-10-01 Thu 17:30]" nil nil)
+  ;; a clock line: running, stopped without how long yet, and stopped with it, and where its stop time ends
+  (is equal '("[2026-10-01 Thu 17:30]" nil nil nil)
       (multiple-value-list (tuatara.defaults::org-read-clock-line "CLOCK: [2026-10-01 Thu 17:30]")))
-  (is equal '("[2026-10-01 Thu 17:30]" "[2026-10-03 Sat 09:05]" nil)
+  (is equal '("[2026-10-01 Thu 17:30]" "[2026-10-03 Sat 09:05]" nil 53)
       (multiple-value-list (tuatara.defaults::org-read-clock-line "CLOCK: [2026-10-01 Thu 17:30]--[2026-10-03 Sat 09:05]")))
-  (is equal '("[2026-10-01 Thu 17:30]" "[2026-10-03 Sat 09:05]" "39:35")
+  (is equal '("[2026-10-01 Thu 17:30]" "[2026-10-03 Sat 09:05]" "39:35" 53)
       (multiple-value-list (tuatara.defaults::org-read-clock-line "CLOCK: [2026-10-01 Thu 17:30]--[2026-10-03 Sat 09:05] =>  39:35")))
   ;; the agenda's notes: when an entry became DONE, and a CLOSED: line
   (is string= "[2026-10-05 Mon 09:00]"
@@ -3510,3 +3510,37 @@ buffer of FILE killed first."
                                                       :paths (list other))))
       (is equal (list agenda)
           (funcall (tuatara.defaults::org-agenda-work (lambda () (tuatara.defaults::org-agenda-file-paths))))))))
+
+(define-test (org hourly-repeat-on-a-whole-day-gap)
+  ;; every 48 hours from 1 November: on 2 November the repeat before is 1 November itself, the next 3 November
+  (let* ((ts (tuatara.defaults::org-read-ts "<2026-11-01 Sun +48h>"))
+         (repeater (list ts 48 #\h (tuatara.defaults::org-ts-day-number ts)))
+         (current (tuatara.dates:day-number 2026 11 2)))
+    (is = (tuatara.dates:day-number 2026 11 1) (tuatara.defaults::org-repeat-day repeater current :past))
+    (is = (tuatara.dates:day-number 2026 11 3) (tuatara.defaults::org-repeat-day repeater current :future))
+    (is = (tuatara.dates:day-number 2026 11 3)
+        (tuatara.defaults::org-repeat-day repeater (tuatara.dates:day-number 2026 11 3) :past))))
+
+(define-test (org timestamp-by-rule-replaces-the-one-at-point)
+  ;; C-c . on a timestamp answered with a date by rule puts it in that timestamp's place, never inside it
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 12 23 10 2026)))
+    (is string= (format nil "* A <%%(diary-float t 1 1)>~%")
+        (org-text-after (format nil "C-e C-b C-b C-c . ~a RET" (typed-keys "first monday every month"))
+                        (format nil "* A <2026-10-05 Mon>~%")))))
+
+(define-test (org notify-before-property-in-words)
+  ;; an entry's NOTIFY_BEFORE is read as the setting reads a time: minutes alone or with a unit; anything else is
+  ;; passed over for the setting's minutes
+  (let ((tuatara.defaults::*org-notify-before* 10))
+    (flet ((before (value)
+             (with-functions-replaced ((tuatara.defaults::agenda-entry-property-value
+                                        (lambda (entry name) (declare (ignore entry name)) value)))
+               (tuatara.defaults::org-notify-minutes-before nil))))
+      (is = 30 (before "30"))
+      (is = 15 (before "15m"))
+      (is = 60 (before "1h"))
+      (is = 90 (before "1h30m"))
+      (is = 10 (before "90s"))
+      (is = 10 (before "-5"))
+      (is = 10 (before "soon"))
+      (is = 10 (before nil)))))

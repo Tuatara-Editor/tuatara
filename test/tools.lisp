@@ -923,6 +923,30 @@ grammar_checked g \"$PWD/g\" \"$PWD/recorded\" y || echo refused-hash"
       (true (search "refused-added" out))
       (true (search "refused-hash" out)))))
 
+(define-test (tools grammar-fetch-tried-again)
+  ;; a fetch that fails once, as a host answering 504 for a moment, is tried again
+  (with-test-directory (directory)
+    (let* ((repo (merge-pathnames "repo/" directory))
+           (out (grammar-build-output
+                 (format nil "set -e
+export GIT_ALLOW_PROTOCOL=file FETCH_PAUSES=0
+git init -q '~a'; cd '~:*~a'
+git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
+commit=$(git rev-parse HEAD)
+cd '~a'
+marker=$PWD/failed-once
+https_git() {
+  if [ \"$3\" = fetch ] && [ ! -f \"$marker\" ]; then touch \"$marker\"; return 128; fi
+  GIT_TERMINAL_PROMPT=0 git \"$@\"
+}
+fetch_commit \"$PWD/g\" 'file://~a' \"$commit\" && echo fetched
+[ -f failed-once ] && echo failed-first"
+                         (uiop:native-namestring repo) (uiop:native-namestring directory)
+                         (uiop:native-namestring repo))
+                 directory)))
+      (true (search "failed-first" out) "~a" out)
+      (true (search "fetched" out) "~a" out))))
+
 (define-test (tools grammar-source-check-stops-on-a-pin-off-branches)
   ;; the check before a bump stops on a pin on no branch or tag of its
   ;; repository, and passes one on a branch

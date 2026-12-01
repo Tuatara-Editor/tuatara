@@ -141,7 +141,8 @@ every one leaves it, in any order; NIL when each looks only at what those
 before it left, as grep | grep does. TYPING is the filter being typed at the
 search prompt, or NIL. SOURCE is the
 whole list (a LIST-SOURCE) while filters narrow it. SHOWN is the bits of the
-entries shown, or NIL for all. JOB is the filters being worked out in the
+entries shown, or NIL for all. SHOWN-FROM is where in the whole list each entry
+the narrowed list shows is, in order. JOB is the filters being worked out in the
 background. The rest is what the list says of itself (SET-SEARCH-FILTERING):
 TEXT, NOUNS, HEADING, EMPTY-HEADINGS, DECORATION, SEARCHES, PARTS and
 LIGHT-PART. For a file of records, LINES is how many header lines it has, always
@@ -159,6 +160,7 @@ before it left.")
   (source nil :documentation "The whole list, a LIST-SOURCE, while filters narrow it.")
   (shown nil :documentation "The bits of the entries shown, or NIL for all of them.")
   (shown-count 0 :documentation "How many entries are shown, headings aside.")
+  (shown-from nil :documentation "The index in the whole list of each entry the narrowed list shows, a vector.")
   (job nil :documentation "The job working the filters out, or NIL.")
   (text nil :documentation "A function of an entry and a part's name giving more text to match, or NIL.")
   (nouns "entries" :documentation "What the list calls its entries, in the plural.")
@@ -249,8 +251,7 @@ a JSON Lines file and the others *LINE-RECORD-MODES* names
   "Say that COMMAND, a command's name, was not run because the buffer is no
 file of records (RECORDS-FILE-P), as SAY-NOT-RUN says it, and INSTEAD, words
 naming what may serve, when given; NIL."
-  (message "Not a file of records (a CSV, a log): ~(~a~) was not run~@[; ~a~]" command instead)
-  nil)
+  (say-not-run command "Not a file of records (a CSV, a log)" instead))
 
 (defun filter-question (words what)
   "The question asking for a filter's pattern, WORDS (keep lines) heading it,

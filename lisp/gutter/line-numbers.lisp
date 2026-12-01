@@ -115,14 +115,14 @@ FRAME is what LINE-NUMBERS-PREPARE worked out for the frame."
           ((and current relative) (values (number-string (abs (- line current))) :line-number))
           (t (values (number-string (1+ line)) :line-number)))))
 
-(define-command display-relative-line-numbers-mode ()
+(define-command display-relative-line-numbers-mode (:cursors :once)
   "Show relative line numbers in the gutter of the current buffer, or none:
 the current line shows its number, the others how many lines away they are,
 which is what counted motion like \\[universal-argument] 7 \\<normal>\\[next-line]
 expects; with a count, on when it is positive, off when it is zero or less."
   (switch-display 'line-numbers :value :relative))
 
-(define-command toggle-line-numbers ()
+(define-command toggle-line-numbers (:cursors :once)
   "Cycle the gutter of the current buffer through no line numbers, absolute, relative."
   (set-display 'line-numbers (case (line-numbers-mode) ((nil) :absolute) (:absolute :relative) (t nil))))
 

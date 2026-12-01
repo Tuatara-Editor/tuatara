@@ -422,6 +422,7 @@ each cursor. The table lists the keys that need a word of explanation.
 | ~y~, ~p~            | none      | Copy every selection as one kill, a line to a cursor. Paste: a kill of as many parts as there are cursors gives each its own. |
 | ~>~, ~C~            | none      | Indent each line, or comment or uncomment it.         |
 | ~M-u~, ~M-l~, ~M-c~ | none      | Put each selection in capitals, small letters, or capitalised. |
+| other keys, ~M-x~   | none      | Run the command at each cursor, as one change.        |
 | ~u~, ~U~            | none      | Undo or redo, the cursors kept.                       |
 | ~.~                 | none      | Run the last command again at every cursor.           |
 | ~=~                 | none      | Bring every cursor to the column of the first.        |
@@ -438,16 +439,33 @@ once for each cursor on it. A key that reaches to the right (~D~, ~d~ or ~c~
 with a number, a case change with a number) stops at the next cursor on the
 line, so that no cursor changes another's text.
 
-A key the cursors do not know ends them and then does its own work. ~j~ and
-~k~ end them so too. Ended cursors are kept: their places become one entry of
-the list of places ~S~ goes back through (chapter 2), and the places follow the
-edits you make after. ~S~ on that entry brings every cursor back, each with its
-selection, in NORMAL state, and the echo area says =3 cursors back=.
+Any other key, and any command run by name with ~M-x~, runs at every cursor
+in turn, as one change to undo: ~C-x C-u~ puts each selection in capitals, ~j~
+moves every cursor down a line, ~C-d~ deletes a character at each.
+~M-x undo~ is the cursors' own ~u~. What the command asks for, a key or an
+answer typed in the minibuffer, is asked once and used at every cursor:
+~C-x 8 RET~ and =e9= put an é at each. What the cursors kill is one kill with
+a part from each cursor, so ~p~ gives each cursor its own part back, and a
+selected line grows by whole lines as ~V~ grows it.
 
-While you type at the cursors, a key that deletes beside your cursor deletes as
-many characters at every other cursor as it took at yours. ~C-k~ there takes
-the length of your line's tail from every line, not each line's own tail. To
-kill each line's own tail, press ~C-g~ and then ~D~.
+Commands that act on the buffer, a window or the editor rather than at a
+place run once, and the cursors stay: saving, scrolling, help, switching
+windows, modes and toggles, recording keys, compiling, git, exports and
+evaluation, and the replacements ~r r~ and ~r q~, which work over the
+cursors' lines themselves. A command that takes you
+to another buffer, such as ~C-x b~, ends the cursors, as does a mouse click.
+
+Ended cursors are kept: their places become one entry of the list of places
+~S~ goes back through (chapter 2), and the places follow the edits you make
+after. ~S~ on that entry brings every cursor back, each with its selection, in
+NORMAL state, and the echo area says =3 cursors back=.
+
+While you type at the cursors, what you type goes in at every cursor, and
+~DEL~ and ~C-d~ delete as many characters at every other cursor as they took
+at yours. Any other command runs at every cursor, each as far into what was
+typed there as yours is: ~C-k~ kills each line's own tail, ~M-u~ puts the
+word after each cursor in capitals, ~C-e~ takes every cursor to its line's
+end. You go on typing at them all after it.
 
 The copy and paste rule is worth a moment. Say you select four lines, one at
 each of four cursors, and press ~y~. The four lines are one kill. ~p~ at the
@@ -474,7 +492,8 @@ sight are written to in the background as each thing is done, and those
 cursors move only together: ~h~, ~l~, ~g h~ and ~g l~ (non-modal: ~C-b~, ~C-f~,
 ~C-a~, ~C-e~) move them all alike, and ~i~, ~a~, ~I~, ~A~, ~c~ and ~d~ edit at
 them. Any other key, ~w~ among them, says what works and leaves them as they
-were. If cursors out of sight stand at the ends of their lines, ~I~ types at
+were, and so does such a command named with ~M-x~ (~M-x upcase-word~ as
+~M-u~). If cursors out of sight stand at the ends of their lines, ~I~ types at
 the lines' starts. If you undo straight after such an edit, while the lines out
 of sight are still being written, that writing is stopped: the undo takes back
 the lines in sight and the others stay as they were. A redo after that brings

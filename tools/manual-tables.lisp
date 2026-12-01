@@ -30,14 +30,16 @@ major mode's."
               collect (tuatara.modes:mode-keymap mode))))
 
 (defun plain-backslashes (string)
-  "STRING with each word naming a backslash command (\\p{Lu}, [\\s\\S]*?) set as
-code, its last punctuation left outside, so that a docstring saying one is
-read as those characters and not as LaTeX; a word holding = stays as it is."
-  (cl-ppcre:regex-replace-all "(\\S*\\\\[A-Za-z]\\S*?)([.,;:!?)]*(?:\\s|$))" string
-                              (lambda (match word end)
+  "STRING with each word naming a backslash command (\\p{Lu}, [\\s\\S]*?) or a
+character class ([[:upper:]]) set as code, an opening bracket before it and
+its last punctuation left outside, so that a docstring saying one is read as
+those characters and not as LaTeX or an Org link; a word holding = stays as
+it is."
+  (cl-ppcre:regex-replace-all "(\\(?)(\\S*?(?:\\\\[A-Za-z]|\\[\\[)\\S*?)([.,;:!?)]*(?:\\s|$))" string
+                              (lambda (match open word end)
                                 (if (find #\= word)
                                     match
-                                    (format nil "=~a=~a" word end)))
+                                    (format nil "~a=~a=~a" open word end)))
                               :simple-calls t))
 
 (defun cell (string)

@@ -141,7 +141,9 @@ has it listed (INDEX-DIRECTORY), or NIL when none keeps it."
   (dolist (index *directory-indexes*)
     (let ((tree (directory-index-tree index)))
       (when (and tree (directory-index-ready index) (uiop:string-prefix-p (directory-index-root index) path))
-        (return (gethash path tree))))))
+        (let ((listed (gethash path tree)))
+          ;; an index inside this one may have what this one left out
+          (when listed (return listed)))))))
 
 (pushnew 'indexed-directory-listing *directory-listing-functions*)
 

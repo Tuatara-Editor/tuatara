@@ -21,7 +21,7 @@ revision asked for, up to the branch checked out; then call THEN with the
 range (abc123..HEAD)."
   (git-ask-revision "Commits after: " top (lambda (base) (funcall then (format nil "~a..HEAD" base)))))
 
-(define-command git-format-patch ()
+(define-command git-format-patch (:cursors :once)
   "Write the commits after a revision asked for as patch files, a commit a
 file, in a directory asked for; the patch menu's switches number them, add a
 cover letter, or sign them off (those for applying are left out)."
@@ -47,7 +47,7 @@ cover letter, or sign them off (those for applying are left out)."
           ((eq (tuatara.io:path-kind path) :regular) (funcall then path))
           (t (message "~a is not a file" (abbreviated-path path))))))
 
-(define-command git-apply-patch ()
+(define-command git-apply-patch (:cursors :once)
   "Apply a patch file asked for to the files, as git apply does; the patch
 menu's switches stage it too (--index), only stage it (--cached), or join it
 three ways where it does not fit (those for writing patches are left out)."
@@ -60,7 +60,7 @@ three ways where it does not fit (those for writing patches are left out)."
                                            (list "--" path))
                                    (format nil "Applied ~a" (abbreviated-path path)))))))
 
-(define-command git-save-patch ()
+(define-command git-save-patch (:cursors :once)
   "Save every change not committed, staged or not, as a new patch file asked
 for, its octets as git writes them."
   (with-git-repository (top)
@@ -77,7 +77,7 @@ for, its octets as git writes them."
                              (message "Saved the changes as ~a" (abbreviated-path path))
                              (message "No changes to save"))))))))
 
-(define-command git-bundle-create ()
+(define-command git-bundle-create (:cursors :once)
   "Write the whole repository, every branch and tag, as a single bundle file
 asked for: one file to carry it, from which it can be cloned."
   (with-git-repository (top)
@@ -86,7 +86,7 @@ asked for: one file to carry it, from which it can be cloned."
         (git-run "Writing a bundle" top (list "bundle" "create" path "--all")
                  (format nil "Wrote the bundle ~a" (abbreviated-path path)))))))
 
-(define-command git-bundle-verify ()
+(define-command git-bundle-verify (:cursors :once)
   "Check a bundle file asked for: whether this repository has what it needs to take it in."
   (with-git-repository (top)
     (git-ask-patch-file "Check bundle: "
@@ -117,7 +117,7 @@ save the changes not committed as one, or write or check a bundle.
 
 ;;; Patches by mail
 
-(define-command git-am ()
+(define-command git-am (:cursors :once)
   "Take in patch files asked for, as sent by mail (git format-patch writes
 them), each made a commit with its author and message; one that does not
 fit stops it half way (w c goes on, w s skips it, w a stops it)."

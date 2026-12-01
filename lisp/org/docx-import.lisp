@@ -102,57 +102,81 @@ many controls XML is within."
 
 (defun docx-field-character (xml run)
   "What field character the run of XML at RUN holds: :BEGIN, :SEPARATE or
-:END, or NIL for none. RUN is a cons of where the run begins and ends."
-  (let ((at (search "w:fldCharType=\"" xml :start2 (car run) :end2 (cdr run))))
-    (and at
-         (let ((kind (subseq xml (+ at 15) (min (cdr run) (+ at 24)))))
-           (cond ((uiop:string-prefix-p "begin\"" kind) :begin)
-                 ((uiop:string-prefix-p "separate\"" kind) :separate)
-                 ((uiop:string-prefix-p "end\"" kind) :end))))))
+:END, or NIL for none, its attribute in either kind of quotes. RUN is a cons
+of where the run begins and ends."
+  (multiple-value-bind (match groups)
+      (cl-ppcre:scan-to-strings "w:fldCharType\\s*=\\s*([\"'])(begin|separate|end)\\1" xml
+                                :start (car run) :end (cdr run))
+    (and match (cdr (assoc (aref groups 1) '(("begin" . :begin) ("separate" . :separate) ("end" . :end))
+                           :test #'string=)))))
 
 (defun docx-import-replace-fields (xml function)
   "XML with each complex field (its begin, instruction, separate, result and
 end each in runs of their own) replaced by what FUNCTION returns of its
-instruction, its XML and the XML of the runs of its result: a string, or NIL to
-keep the field as it is. A field holding another is kept, those within it
-looked at. Each run is looked at once."
+instruction, its XML and the XML of the runs of its result: a string; :RESULT
+to keep its result alone, the fields within the result looked at in turn; or
+NIL to keep the field as it is, the fields within it looked at. The
+instruction of a field holding another is its own words, those of the fields
+within it left out. Each run is looked at once."
   (let* ((runs (coerce (xml-elements xml "w:r") 'simple-vector))
          (n (length runs))
          (kinds (map 'simple-vector (lambda (run) (docx-field-character xml run)) runs))
          (ends (make-array n :initial-element nil))
          (separates (make-array n :initial-element nil))
-         (nesting (make-array n :initial-element nil))
+         ;; the ends of the fields kept as their result, whose runs are left out where they stand
+         (dropped (make-array n :initial-element nil))
          (open '()))
-    ;; each begin's separate and end, and whether another field is within it
+    ;; each begin's separate and end
     (dotimes (i n)
       (case (svref kinds i)
-        (:begin (when open (setf (svref nesting (first open)) t)) (push i open))
+        (:begin (push i open))
         (:separate (when (and open (null (svref separates (first open)))) (setf (svref separates (first open)) i)))
         (:end (when open (setf (svref ends (pop open)) i)))))
-    (let ((out (make-string-output-stream)) (p 0) (i 0))
-      (loop while (< i n)
-            do (let ((end (svref ends i)))
-                 (if (or (null end) (svref nesting i))
-                     (incf i)
-                     (let* ((start (car (svref runs i)))
-                            (stop (cdr (svref runs end)))
-                            (separate (svref separates i))
-                            (instruction
-                             (with-output-to-string (words)
-                               (loop for j from i below (or separate end)
-                                     do (dolist (e (xml-elements xml "w:instrText"
-                                                                 :start (car (svref runs j)) :end (cdr (svref runs j))))
-                                          (write-string (xml-text-value (xml-element-inside xml e)) words)))))
-                            (result (if separate (subseq xml (cdr (svref runs separate)) (car (svref runs end))) ""))
-                            (replacement (progn (tuatara.runtime:job-check-stop)
-                                                (funcall function instruction (subseq xml start stop) result))))
-                       (cond (replacement
-                              (write-string xml out :start p :end start)
-                              (write-string replacement out)
-                              (setf p stop i (1+ end)))
-                             (t (incf i)))))))
-      (write-string xml out :start p)
-      (get-output-stream-string out))))
+    (flet ((instruction (i stop)
+             ;; the words of the instruction runs from I below STOP, those of the fields begun within left out
+             (with-output-to-string (words)
+               (let ((j i))
+                 (loop while (< j stop)
+                       do (if (and (> j i) (eq (svref kinds j) :begin) (svref ends j))
+                              (setf j (1+ (svref ends j)))
+                              (progn
+                                (dolist (e (xml-elements xml "w:instrText"
+                                                         :start (car (svref runs j)) :end (cdr (svref runs j))))
+                                  (write-string (xml-text-value (xml-element-inside xml e)) words))
+                                (incf j))))))))
+      (let ((out (make-string-output-stream)) (p 0) (i 0))
+        (loop while (< i n)
+              do (let ((end (svref ends i)))
+                   (cond
+                     ((svref dropped i)
+                      (write-string xml out :start p :end (car (svref runs i)))
+                      (setf p (cdr (svref runs i)))
+                      (incf i))
+                     ((null end) (incf i))
+                     (t
+                      (let* ((start (car (svref runs i)))
+                             (stop (cdr (svref runs end)))
+                             (separate (svref separates i))
+                             (result (if separate (subseq xml (cdr (svref runs separate)) (car (svref runs end))) ""))
+                             (replacement (progn (tuatara.runtime:job-check-stop)
+                                                 (funcall function (instruction i (or separate end))
+                                                          (subseq xml start stop) result))))
+                        (cond ((stringp replacement)
+                               (write-string xml out :start p :end start)
+                               (write-string replacement out)
+                               (setf p stop i (1+ end)))
+                              ((and (eq replacement :result) separate)
+                               ;; the begin, the instruction and the separate left out; the end once reached
+                               (write-string xml out :start p :end start)
+                               (setf p (cdr (svref runs separate))
+                                     (svref dropped end) t
+                                     i (1+ separate)))
+                              ((eq replacement :result)
+                               (write-string xml out :start p :end start)
+                               (setf p stop i (1+ end)))
+                              (t (incf i))))))))
+        (write-string xml out :start p)
+        (get-output-stream-string out)))))
 
 (defun docx-import-replace-simple-fields (xml function)
   "XML with each simple field (w:fldSimple) replaced by what FUNCTION returns
@@ -192,28 +216,28 @@ the look of its result, the field itself taken away."
                          :example (and (plusp (length example)) example))
          (docx-import-place-run key (docx-import-first-properties result-runs)))))))
 
-(defparameter *docx-import-active-fields* '("DDEAUTO" "DDE" "LINK" "IMPORT" "MACROBUTTON" "DATABASE")
-  "The fields of a Word document that run something or fetch what they show
-when a report written from a template made of it opens: an import keeps only
-their last result, as text.")
-
 (defun docx-import-without-active (xml)
   "XML, a part of a template made from a Word document, without what would run
-or fetch when a report written from it opens: each field of
-*DOCX-IMPORT-ACTIVE-FIELDS* made its last result, and each embedded object and
-control taken away; each kind noted (TEMPLATE-IMPORT-NOTE)."
-  (flet ((result (instruction field result)
-           (declare (ignore field))
-           (let ((kind (find-if (lambda (k) (cl-ppcre:scan (format nil "^\\s*~a(?:\\s|$)" k) instruction))
-                                *docx-import-active-fields*)))
-             (when kind
-               (template-import-note (format nil "its ~a fields kept as their text, never run" kind))
-               result)))
-         (gone (element)
-           (declare (ignore element))
-           (template-import-note "its embedded objects and controls left out")
-           nil))
-    (let* ((xml (docx-import-replace-fields (docx-import-replace-simple-fields xml #'result) #'result))
+or fetch when a report written from it opens: each field
+*DOCX-REACHING-FIELDS* keeps :AS-TEXT made its last result, a field within
+another too, and each embedded object and control taken away; each kind
+noted (TEMPLATE-IMPORT-NOTE)."
+  (labels ((active-p (instruction)
+             (when (eq (docx-field-imported instruction) :as-text)
+               (template-import-note (format nil "its ~a fields kept as their text, never run"
+                                             (docx-field-name instruction)))
+               t))
+           (gone (element)
+             (declare (ignore element))
+             (template-import-note "its embedded objects and controls left out")
+             nil))
+    (let* ((xml (docx-import-replace-fields
+                 (docx-import-replace-simple-fields xml (lambda (instruction field result)
+                                                          (declare (ignore field))
+                                                          (and (active-p instruction) result)))
+                 (lambda (instruction field result)
+                   (declare (ignore field result))
+                   (and (active-p instruction) :result))))
            (xml (xml-replace-elements xml "w:object" #'gone)))
       (xml-replace-elements xml "w:control" #'gone))))
 
@@ -354,7 +378,7 @@ heading, by its style's outline level or name; NIL for a paragraph that is
 no heading (the contents' heading neither)."
   (let ((style (xml-value paragraph-xml "w:pStyle"))
         (own (xml-value paragraph-xml "w:outlineLvl")))
-    (docx-read-heading-level style (and own (whole-number own)))))
+    (docx-read-heading-level style (and own (foreign-whole-number own)))))
 
 (defun docx-import-split (document)
   "The document's XML DOCUMENT split: as values its front (the XML before
@@ -437,7 +461,7 @@ the lines of tuatara.txt, its tables' style and its lists' numberings."
                                   (cond ((equal jc "center") "centre")
                                         ((member jc '("right" "end") :test #'equal) "right")
                                         (t "left"))))))
-         (numbering (docx-reading-part "word/numbering.xml"))
+         (numbering (docx-reading-part (docx-related-part "/numbering" "word/numbering.xml")))
          (nums (and numbering (xml-find-all numbering "w:num")))
          (seen (make-hash-table :test 'equal))
          (bullets nil) (numbers nil))
@@ -648,17 +672,23 @@ sides in twentieths of a point, :MARGINS (TOP RIGHT BOTTOM LEFT)."
          (height (docx-page-number section "w:pgSz" "w:h"))
          (columns (or (docx-page-number section "w:cols" "w:num") 1)))
     (list :landscape (or (and (search "w:orient=\"landscape\"" section) t) (and width height (> width height)))
-          :columns (max 1 columns)
+          :columns (max 1 (min *export-most-columns* columns))
           :size (and width height (list (min width height) (max width height)))
           :margins (mapcar (lambda (side) (docx-page-number section "w:pgMar" side))
                            '("w:top" "w:right" "w:bottom" "w:left")))))
 
+(defvar *docx-import-page-key* ""
+  "While a Word document is imported, the word no one can guess
+\(TUATARA:RANDOM-NAME) that its page settings' markers hold
+\(DOCX-IMPORT-MARKER), so that no paragraph of the document's own, which reads
+as it is written, is ever taken for one.")
+
 (defun docx-import-marker (landscape columns scope)
   "A paragraph standing for a page setting in the text read: LANDSCAPE, the
-number of COLUMNS, SCOPE :heading or :element; DOCX-IMPORT-PAGE-DRAWERS
-makes it an :EXPORT: drawer."
-  (format nil "<w:p><w:r><w:t>@@TUATARA-PAGE ~:[upright~;landscape~] ~d ~(~a~)@@</w:t></w:r></w:p>" landscape columns
-          scope))
+number of COLUMNS, SCOPE :heading or :element, and *DOCX-IMPORT-PAGE-KEY*;
+DOCX-IMPORT-PAGE-DRAWERS makes it an :EXPORT: drawer."
+  (format nil "<w:p><w:r><w:t>@@TUATARA-PAGE ~a ~:[upright~;landscape~] ~d ~(~a~)@@</w:t></w:r></w:p>"
+          *docx-import-page-key* landscape columns scope))
 
 (defun docx-import-section-marks (text-xml governing main)
   "TEXT-XML, the text's top elements, with a marker (DOCX-IMPORT-MARKER)
@@ -739,20 +769,23 @@ page settings (:EXPORT: page, columns)"
   "TEXT, the note's text read, with each page setting's marker made an
 :EXPORT: drawer: after the heading that follows it (all under that heading),
 else before the element that follows it. The marker is found as the text
-read writes it, its @@ kept from being markup (ORG-ESCAPED-WORDS)."
+read writes it, its @@ kept from being markup (ORG-ESCAPED-WORDS), with
+*DOCX-IMPORT-PAGE-KEY* in it."
   (flet ((drawer (landscape columns)
            (format nil ":EXPORT:~%~:[~;page: landscape~%~]~@[columns: ~d~%~]:END:~%"
                    (string= landscape "landscape") (let ((c (parse-integer columns))) (and (> c 1) c)))))
-    (let* ((at (org-escaped-words "@@"))
-           (heading-mark (format nil "(?m)^~aTUATARA-PAGE (\\w+) (\\d+) heading~a\\n+(\\*+ [^\\n]*\\n)" at at))
+    (let* ((mark (concatenate 'string (org-escaped-words "@@") "TUATARA-PAGE "
+                            (cl-ppcre:quote-meta-chars *docx-import-page-key*)))
+           (heading-mark (format nil "(?m)^~a (\\w+) (\\d{1,2}) heading~a\\n+(\\*+ [^\\n]*\\n)" mark
+                                 (org-escaped-words "@@")))
            (text (cl-ppcre:regex-replace-all heading-mark
                                              text
                                              (lambda (match landscape columns heading)
                                                (declare (ignore match))
                                                (concatenate 'string heading (drawer landscape columns)))
                                              :simple-calls t))
-           (text (cl-ppcre:regex-replace-all (format nil "(?m)^~aTUATARA-PAGE (\\w+) (\\d+) (?:heading|element)~a\\n+"
-                                                     at at)
+           (text (cl-ppcre:regex-replace-all (format nil "(?m)^~a (\\w+) (\\d{1,2}) (?:heading|element)~a\\n+"
+                                                     mark (org-escaped-words "@@"))
                                              text
                                              (lambda (match landscape columns)
                                                (declare (ignore match))
@@ -910,7 +943,30 @@ each left out noted (TEMPLATE-IMPORT-NOTE)."
                  parts))
           ((string-equal entry "[Content_Types].xml")
            (push (cons entry (docx-import-content-types (docx-reading-text entry))) parts))
+          ;; any other part of Word's text (a glossary, a text box's): its active fields made text too
+          ((cl-ppcre:scan "^word/.*\\.xml$" name)
+           (let* ((xml (docx-reading-text entry))
+                  (inert (docx-import-without-active xml)))
+             (push (cons name (if (string= xml inert) (docx-reading-octets-of entry) inert)) parts)))
           (t (push (cons name (docx-reading-octets-of entry)) parts)))))))
+
+(defun docx-import-refuse-active (path parts)
+  "Refuse the Word document at PATH, being imported, when one of PARTS, the
+parts of the template made of it (each a cons of a name and its contents, a
+string or octets), still holds a field *DOCX-REACHING-FIELDS* keeps
+:AS-TEXT, an embedded object or a control: each part of Word's text read
+again as Word reads it, whatever prefixes it binds and however its fields are
+written, so that nothing that runs when a report opens is ever kept."
+  (loop for (name . contents) in parts
+        when (cl-ppcre:scan "(?i)^word/.*\\.xml$" name)
+          do (tuatara.runtime:job-check-stop)
+             (let* ((text (if (stringp contents) contents (tuatara.text:lenient-string contents)))
+                    (tree (xml-standard-names (xml-parse text) (docx-reading-namespaces *docx-reading*)))
+                    (field (find :as-text (docx-field-instructions tree) :key #'docx-field-imported)))
+               (when (or field (xml-find-all tree "w:object") (xml-find-all tree "w:control"))
+                 (refuse "~a holds ~:[an embedded object or a control~*~;a ~a field~] in ~a that would still run ~
+when a report opens: nothing made"
+                         (tuatara.io:native-file-name path) field (and field (docx-field-name field)) name)))))
 
 (defun docx-import-refuse-case-twins (path)
   "Refuse the Word document at PATH, being imported, when two of its parts
@@ -936,6 +992,7 @@ path, and as a second value what to say of it, a list of sentences. Signals
 an error when it cannot be read; writes over nothing that exists."
   (let* ((*docx-reading* (docx-reading-of path))
          (*template-import* (make-template-import))
+         (*docx-import-page-key* (tuatara.io:random-name))
          (note (or note (concatenate 'string (note-templates-directory) name ".org")))
          (media (template-import-media note name)))
     (docx-reading-setup)
@@ -983,6 +1040,7 @@ an error when it cannot be read; writes over nothing that exists."
               (setf marked-xml marked)
               (dolist (w words) (template-import-note w)))
             (setf parts (docx-import-parts entries new-document))
+            (docx-import-refuse-active path parts)
             (docx-import-note-fetched entries)
             (push (cons *docx-template-design-file* (docx-import-design text-xml)) parts)
             ;; the headers and footers of the text's section, for the LaTeX half

@@ -1341,3 +1341,14 @@ than holding the run."
           (true (search "…" question) "~s" question)
           (false (search long question) "~s" question)))))
   (is string= "f0o" (session-text (nth-value 1 (run-keys "M-% o RET 0 RET SPC q" :text "foo")))))
+
+(define-test (incremental-search replacement-edited-keeps-the-match)
+  ;; a change within the replacement, which leaves the pattern, scope and case as they were, keeps the
+  ;; match the question is at
+  (with-test-buffer (b "*replacement edited*" :text "aaa")
+    (tuatara.command:with-buffer-current (b)
+      (let ((state (tuatara.defaults::make-search-state 0 t t nil (list :flags ""))))
+        (setf (tuatara.defaults::search-state-string state) "a/b"
+              (tuatara.defaults::search-state-match state) (cons 0 1))
+        (tuatara.defaults::search-set-string state "a/xb" :afresh t)
+        (is equal '(0 . 1) (tuatara.defaults::search-state-match state))))))

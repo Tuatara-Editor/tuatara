@@ -156,7 +156,7 @@ finds no pipe and ends with no answer too."
   "The named pipe the script asking with the process ID NUMBER, text, reads
 its answer from, in ASKING's directory; NIL when NUMBER is no such ID or no
 named pipe is there."
-  (and (<= 1 (length number) 10) (every #'digit-char-p number)
+  (and (whole-number number :digits-only t :most-digits 10)
        (let ((path (tuatara.io:path-join (ssh-asking-directory asking) (format nil "answer.~a" number))))
          (and (eq :fifo (tuatara.io:path-kind path :follow nil)) path))))
 

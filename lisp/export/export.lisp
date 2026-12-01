@@ -80,7 +80,9 @@ release first, for a program of *LATEX-ENGINES* the PATH does not have.")
     (let ((root (ignoring-errors-reported ("expanding ~a" root) (tuatara.io:native (tuatara.io:expand-path root)))))
       (when root
         (dolist (release (sort (loop for (entry kind) in (tuatara.io:directory-entries root)
-                                     when (and (eq kind :directory) (every #'digit-char-p entry)) collect entry)
+                                     when (and (eq kind :directory)
+                                               (tuatara.text:whole-number entry :digits-only t :most-digits 9))
+                                       collect entry)
                                #'string>))
           (let ((bin (tuatara.io:path-join (tuatara.io:path-join root release) "bin/")))
             (dolist (platform (tuatara.io:directory-entries bin))
@@ -104,9 +106,11 @@ the programs found, and whether they run shut in by the sandbox."
   (let ((engines (latex-engines-found)))
     (if engines
         (multiple-value-bind (status detail) (tuatara.io:sandbox-status)
-          (format nil "PDFs of Org and LaTeX by ~{~a~^, then ~}, ~:[unconfined (~a): a document could read any of ~
-your files~;shut in by the sandbox~*~]"
-                  (mapcar #'cdr engines) (eq status :ready) detail))
+          (format nil "PDFs of Org and LaTeX by ~{~a~^, then ~}, ~a"
+                  (mapcar #'cdr engines)
+                  (cond ((eq status :ready) "shut in by the sandbox")
+                        ((latex-landlock-p) (format nil "held by Landlock (~a): less than the sandbox" detail))
+                        (t (format nil "unconfined (~a): a document could read any of your files" detail)))))
         (format nil "PDFs of Org and LaTeX by none of ~{~a~^, ~}, on the PATH or in TeX Live's directories: ~a, or ~
 give their paths in *latex-engines*"
                 (latex-engine-names) (outside-program-install-words :latex)))))
@@ -277,7 +281,10 @@ desktop's program) or :LATEX-ONLY.")
   (engines '()
            :documentation "The LaTeX programs found when PDF-EXPORT was asked for, as LATEX-ENGINES-FOUND gives
 them.")
-  (unconfined nil :documentation "True when you said the LaTeX programs of PDF-EXPORT may run without the sandbox."))
+  (unconfined nil :documentation "True when you said the LaTeX programs of PDF-EXPORT may run without the sandbox.")
+  (untrusted-files '()
+                   :documentation "The setup files and template the note of PDF-EXPORT took in from directories not
+trusted (ORG-LATEX-PARTS), by path."))
 
 (defun export-name (job)
   "The name of the file JOB makes a PDF of."
@@ -563,7 +570,7 @@ own; TEX-SEARCH-ENVIRONMENT. And *LATEX-PASSED-ENVIRONMENT* as the editor has it
                             (some (lambda (passed) (uiop:string-prefix-p passed name)) *latex-passed-environment*))
                   collect (list name (subseq setting (1+ at)))))))
 
-(defun run-shut-in (job tex path arguments directory &key (ended-well '(0)) scratch places)
+(defun run-shut-in (job tex path arguments directory &key (ended-well '(0)) scratch places landlock)
   "Run the TeX program at PATH (a LaTeX program, or one making its bibliography
 or index) with ARGUMENTS for JOB, making a PDF of TEX in DIRECTORY, shut in
 \(TUATARA.IO:SANDBOX-RUN): it sees what PLACES shows it (a plist as
@@ -574,12 +581,15 @@ what it prints is let go. Returns two values: true when it ended well, with an
 exit code among ENDED-WELL, and else how it ended, as a sentence naming it
 \(SANDBOX-OUTCOME-WORDS). JOB stopping ends it. SCRATCH, a directory of the
 editor's own, it may write in too and finds again on its next run, its
-temporary directory (SCRATCH-ENVIRONMENT)."
+temporary directory (SCRATCH-ENVIRONMENT). With LANDLOCK, it is held by
+Landlock to those places in place of bwrap (TUATARA.IO:SANDBOX-RUN-STATUS),
+which is less than the sandbox."
   (tuatara.runtime:job-check-stop)
   (multiple-value-bind (output outcome said)
       (apply #'tuatara.io:sandbox-run path arguments
              :seconds *latex-sandbox-seconds* :memory *latex-sandbox-memory* :file-limit *latex-sandbox-file-limit*
              :output-limit nil :cancel (tuatara.runtime:job-cancel job) :directory directory :ended-well ended-well
+             :landlock landlock
              :environment (append (scratch-environment scratch) (latex-sandbox-environment path tex))
              (let ((places (or places (latex-sandbox-places job tex path directory))))
                (list :directories (getf places :directories) :overlays (getf places :overlays)
@@ -617,15 +627,17 @@ it needs, unpacks itself once rather than on every run). NIL without SCRATCH."
 
 (defun run-tex-program (job tex path arguments directory shut-in &key (ended-well '(0)) scratch)
   "Run the TeX program at PATH with ARGUMENTS for JOB, making a PDF of TEX in
-DIRECTORY: with SHUT-IN shut in by the sandbox (RUN-SHUT-IN), else with your
-rights (RUN-UNCONFINED), its own directory first on the PATH, for the programs it
-runs in turn (xdvipdfmx), and TEX-SEARCH-ENVIRONMENT. Returns two values: true
+DIRECTORY: with SHUT-IN shut in by the sandbox (RUN-SHUT-IN), held by
+Landlock when SHUT-IN is :LANDLOCK, else with your rights (RUN-UNCONFINED),
+its own directory first on the PATH, for the programs it runs in turn
+\(xdvipdfmx), and TEX-SEARCH-ENVIRONMENT. Returns two values: true
 when it ended well, with an exit code among ENDED-WELL, and else how it ended,
 as a sentence naming it. JOB stopping ends it. SCRATCH, a directory of the
 editor's own, it may also write in and find again on its next run
 \(SCRATCH-ENVIRONMENT)."
   (if shut-in
-      (run-shut-in job tex path arguments directory :ended-well ended-well :scratch scratch)
+      (run-shut-in job tex path arguments directory :ended-well ended-well :scratch scratch
+                                                   :landlock (eq shut-in :landlock))
       (run-unconfined job path arguments directory
                       (cons (format nil "PATH=~a:~a" (string-right-trim "/" (tuatara.io:parent-path path))
                                     (tuatara.io:program-search-path))
@@ -634,20 +646,31 @@ editor's own, it may also write in and find again on its next run
                                   collect (format nil "~a=~a" name value)))
                       :ended-well ended-well)))
 
+(defun latex-landlock-p (&key now)
+  "True when a TeX program can be held by Landlock here, where the sandbox
+cannot shut it in (TUATARA.IO:SANDBOX-RUN-STATUS); with NOW, without waiting,
+for the editor's own thread, :UNKNOWN while that is not tried yet."
+  (if now
+      (tuatara.io:landlock-status-now)
+      (eq (tuatara.io:sandbox-run-status t) :ready)))
+
 (defun latex-unconfined-allowed-p (&optional source)
   "Whether a LaTeX program, and the programs making the document's
 bibliography and index, may run for an export of the file SOURCE now, as far
 as the editor knows without waiting (TUATARA.IO:SANDBOX-STATUS-NOW): :SHUT-IN
-when they run shut in by the sandbox, or the sandbox is not tried yet (the
-export's thread then refuses to run them unconfined); where there is none
-\(bwrap missing, or turned off by *sandbox*), :UNCONFINED when you say yes to
-running them with your rights, as what the document says could then read and
-write any of your files; else NIL, and a second value saying why. A SOURCE
+when they run shut in by the sandbox, or held by Landlock where there is none
+\(LATEX-LANDLOCK-P), or either is not tried yet (the export's thread then
+refuses to run them unconfined); where neither can hold them (bwrap missing,
+or turned off by *sandbox*, and no Landlock), :UNCONFINED when you say yes to
+running them with your rights, as what the document says could then read any
+of your files; else NIL, and a second value saying why. A SOURCE
 from outside or evidence (UNTRUSTED-PATH-P) is refused without asking."
   (case (tuatara.io:sandbox-status-now)
     ((:ready :unknown) :shut-in)
-    (t (let ((words (latex-unconfined-words (nth-value 1 (tuatara.io:sandbox-status)) :would t)))
-         (cond ((and source (untrusted-path-p source))
+    (t (let ((words (and (not (latex-landlock-p :now t))
+                         (latex-unconfined-words (nth-value 1 (tuatara.io:sandbox-status)) :would t))))
+         (cond ((null words) :shut-in)
+               ((and source (untrusted-path-p source))
                 (values nil (latex-untrusted-refusal words source)))
                ((yes-or-no-p* "Run LaTeX without the sandbox?"
                               :details (format nil "~a.~%~%~
@@ -663,11 +686,18 @@ from outside, WORDS saying it would run so."
   (format nil "~a, and ~a came from outside: it is exported only shut in the sandbox"
           words (tuatara.io:native-file-name path)))
 
+(defun latex-landlock-words (detail)
+  "What an export says when its LaTeX program was held by Landlock where the
+sandbox could not shut it in, DETAIL saying why."
+  (format nil "LaTeX was held by Landlock, not shut in by the sandbox (~a): it read only the directories it was ~
+               shown and wrote only in its working directory, with no network"
+          detail))
+
 (defun latex-unconfined-words (detail &key would)
   "What an export says when its LaTeX program ran without the sandbox, DETAIL
 saying why; with WOULD, what it asks before it runs so."
-  (format nil "LaTeX ~:[ran~;would run~] without the sandbox (~a), so what the document says could read and write ~
-               any of your files"
+  (format nil "LaTeX ~:[ran~;would run~] without the sandbox (~a), so what the document says could read any of ~
+               your files (it writes only in its working directory)"
           would detail))
 
 (defun check-export-directory (path)
@@ -696,6 +726,7 @@ file's full name."
             (pdf-export-missing job) (getf parts :missing)
             (pdf-export-notes job) (append (getf parts :notes) (and note (list note)))
             (pdf-export-trusted job) (getf parts :trusted)
+            (pdf-export-untrusted-files job) (getf parts :untrusted-files)
             (pdf-export-pictures job) (getf parts :pictures)
             (pdf-export-bibliographies job) (getf parts :bibliographies))
       (check-export-directory tex)
@@ -864,7 +895,7 @@ asked: no kpsewhich, no sandbox, or it failed."
   (let ((kpsewhich (tex-program-beside engine "kpsewhich")))
     (multiple-value-bind (output outcome)
         (if (and kpsewhich names)
-            (tuatara.io:sandbox-run kpsewhich (cons (format nil "-format=~a" format) names)
+            (tuatara.io:sandbox-run kpsewhich (list* (format nil "-format=~a" format) "--" names)
                                     :seconds 10 :ended-well '(0 1) :directory directory
                                     :cancel (tuatara.runtime:current-job-cancel)
                                     :directories (cons (tuatara.io:parent-path tex) (bibliography-directories engine))
@@ -1098,6 +1129,36 @@ directory is not there."
                                              (tuatara.io:real-path (tuatara.io:parent-path path)))))
     (if directory (tuatara.io:path-join directory (tuatara.io:native-file-name path)) path)))
 
+(defun latex-run-mode (job tex)
+  "How the TeX programs making a PDF of TEX for JOB run: T shut in by the
+sandbox (RUN-SHUT-IN), where what a document says, in LaTeX or in Lua, can
+read only the directories it is shown and write only in its working
+directory, with no network. Where there is no sandbox (bwrap missing, or
+turned off by *sandbox*), :LANDLOCK, held by Landlock to the same places, when
+that can be had (LATEX-LANDLOCK-P). Where neither, NIL, not shut in, only when
+you have said yes (LATEX-UNCONFINED-ALLOWED-P), never for a note or a LaTeX
+file from outside (UNTRUSTED-PATH-P), nor for a note taking in a setup file or
+template from outside (PDF-EXPORT-UNTRUSTED-FILES): it then has your rights,
+but for TeX's own limits (no programs run, nothing written outside that
+directory). Else an error saying why nothing was run is signalled. What is
+not shut in is said in JOB's notes (LATEX-LANDLOCK-WORDS,
+LATEX-UNCONFINED-WORDS)."
+  (multiple-value-bind (status detail) (tuatara.io:sandbox-status)
+    (cond ((eq status :ready) t)
+          ((latex-landlock-p)
+           (pushnew (latex-landlock-words detail) (pdf-export-notes job) :test #'string=)
+           :landlock)
+          ((not (pdf-export-unconfined job))
+           (refuse "~a: nothing was run; make it again to be asked" (latex-unconfined-words detail :would t)))
+          ((or (export-job-untrusted-p job) (untrusted-path-p tex) (pdf-export-untrusted-files job))
+           (refuse "~a; nothing was run"
+                   (latex-untrusted-refusal (latex-unconfined-words detail :would t)
+                                            (cond ((export-job-untrusted-p job) (pdf-export-source job))
+                                                  ((untrusted-path-p tex) tex)
+                                                  (t (first (pdf-export-untrusted-files job)))))))
+          (t (pushnew (latex-unconfined-words detail) (pdf-export-notes job) :test #'string=)
+             nil))))
+
 (defun run-latex (job tex engine path)
   "Make a PDF of the LaTeX file TEX with the program ENGINE at PATH (by where
 its directory really is, LATEX-PROGRAM-PLACE), for JOB, running it until its
@@ -1111,32 +1172,14 @@ it. Tried once more without them when it fails with some there, since those of
 an earlier version can trip it. Returns the PDF made, in that directory, or NIL
 and what went wrong, as LATEX-ERRORS gives it; as a third value, with the PDF,
 what the programs making its bibliography and index said went wrong in the try
-that made it, each (PROGRAM . PROBLEMS). The program is shut in (RUN-SHUT-IN):
-what a document says, in LaTeX or in Lua, can read only the directories it is
-shown and write only in that directory, with no network. Where there is no
-sandbox (bwrap missing, or turned off by *sandbox*), it is run not shut in only
-when you have said yes (LATEX-UNCONFINED-ALLOWED-P), never for a note or a
-LaTeX file from outside (UNTRUSTED-PATH-P), and the export says so
-when it is done (LATEX-UNCONFINED-WORDS): it then has your rights, but for
-TeX's own limits (no programs run, nothing written outside that directory)."
+that made it, each (PROGRAM . PROBLEMS). The program runs shut in, held by
+Landlock or, after a yes, with your rights, as LATEX-RUN-MODE decides."
   (let* ((path (latex-program-place path))
          (directory (latex-build-directory tex engine))
          (stem (tuatara.io:native-file-stem tex))
          (log (tuatara.io:path-join directory (concatenate 'string stem ".log")))
          (pdf (tuatara.io:path-join directory (concatenate 'string stem ".pdf")))
-         (shut-in (multiple-value-bind (status detail) (tuatara.io:sandbox-status)
-                    (cond ((eq status :ready) t)
-                          ((not (pdf-export-unconfined job))
-                           (refuse "~a: nothing was run; make it again to be asked"
-                                   (latex-unconfined-words detail :would t)))
-                          ((or (export-job-untrusted-p job) (untrusted-path-p tex))
-                           (refuse "~a; nothing was run"
-                                   (latex-untrusted-refusal (latex-unconfined-words detail :would t)
-                                                            (if (export-job-untrusted-p job)
-                                                                (pdf-export-source job)
-                                                                tex))))
-                          (t (pushnew (latex-unconfined-words detail) (pdf-export-notes job) :test #'string=)
-                             nil))))
+         (shut-in (latex-run-mode job tex))
          ;; -synctex=-1: where each line went on the pages, unpacked, for the PDF's view (LATEX-SYNCTEX-FILE)
          (arguments (list "-interaction=nonstopmode" "-halt-on-error" "-file-line-error" "-no-shell-escape"
                           "-synctex=-1"
@@ -1797,7 +1840,7 @@ AFTER, when given, with the job once the PDF is made; or say why not."
         (let ((job (latex-export-job buffer kind then enhanced after (first found) (second found))))
           (when job (launch-pdf-export job)))))))
 
-(define-command org-export-latex-pdf ()
+(define-command org-export-latex-pdf (:cursors :once)
   "Make the Org file of the current buffer into a PDF beside it, in the
 background: the plain export, the note set as standard LaTeX sets it, with
 no template or layout of Tuatara's own. The buffer is written as
@@ -1819,7 +1862,7 @@ title (or its EXPORT_TITLE property), its EXPORT_FILE_NAME property, when it
 has one, naming the file."
   (start-latex-export :file))
 
-(define-command org-export-latex-pdf-buffer ()
+(define-command org-export-latex-pdf-buffer (:cursors :once)
   "Make the Org file of the current buffer into a PDF beside it, as
 \\[org-export-latex-pdf] does, and show the PDF: down the right side of the
 screen when it is wide enough (*split-width-threshold* columns), else alone
@@ -1828,7 +1871,7 @@ again, at the same page. Where it shows is the rule for :exported buffers:
 \(place-buffers :exported :right-or-alone) as standard."
   (start-latex-export :view))
 
-(define-command org-export-latex-pdf-externally ()
+(define-command org-export-latex-pdf-externally (:cursors :once)
   "Make the Org file of the current buffer into a PDF beside it, as
 \\[org-export-latex-pdf] does, and open the PDF in the desktop's program for
 PDFs (xdg-open), or the one *open-externally-programs* gives
@@ -1836,7 +1879,7 @@ PDFs (xdg-open), or the one *open-externally-programs* gives
 it is trusted, else after asking (*untrusted-directories*)."
   (start-latex-export :outside))
 
-(define-command org-export-latex ()
+(define-command org-export-latex (:cursors :once)
   "Write the Org file of the current buffer as LaTeX beside it (or where its
 #+export_file_name says), the plain export with no template or layout of
 Tuatara's own, in the background, without making a PDF: the LaTeX file
@@ -1844,32 +1887,32 @@ Tuatara's own, in the background, without making a PDF: the LaTeX file
 it."
   (start-latex-export :latex-only))
 
-(define-command org-export-latex-enhanced ()
+(define-command org-export-latex-enhanced (:cursors :once)
   "Write the Org file of the current buffer as LaTeX as
 \\[org-export-latex] does, with Tuatara's own improvements (its
 #+template, tables that fit, redaction): the LaTeX file
 \\[org-export-latex-pdf-enhanced] makes its PDF from."
   (start-latex-export :latex-only :enhanced t))
 
-(define-command org-export-latex-pdf-enhanced ()
+(define-command org-export-latex-pdf-enhanced (:cursors :once)
   "Make the Org file of the current buffer into a PDF beside it, as
 \\[org-export-latex-pdf] does, with Tuatara's own improvements: its
 #+template, tables that fit and redaction (\\[org-export-latex-enhanced])."
   (start-latex-export :file :enhanced t))
 
-(define-command org-export-latex-pdf-enhanced-buffer ()
+(define-command org-export-latex-pdf-enhanced-buffer (:cursors :once)
   "Make the Org file of the current buffer into a PDF as
 \\[org-export-latex-pdf-enhanced] does, and show it as
 \\[org-export-latex-pdf-buffer] shows its PDF."
   (start-latex-export :view :enhanced t))
 
-(define-command org-export-latex-pdf-enhanced-externally ()
+(define-command org-export-latex-pdf-enhanced-externally (:cursors :once)
   "Make the Org file of the current buffer into a PDF as
 \\[org-export-latex-pdf-enhanced] does, and open it in the desktop's program
 as \\[org-export-latex-pdf-externally] opens its PDF."
   (start-latex-export :outside :enhanced t))
 
-(define-command latex-export-pdf ()
+(define-command latex-export-pdf (:cursors :once)
   "Make the LaTeX file of the current buffer into a PDF beside it, in the
 background, saving it first when it has changes, by xelatex, or by lualatex
 when xelatex fails (*latex-engines*), or first by the one its first lines name
@@ -1882,19 +1925,19 @@ is not shown otherwise: \\[latex-export-pdf-buffer] shows it,
 \\[latex-export-pdf-externally] opens it in the desktop's program."
   (start-latex-export :file))
 
-(define-command latex-export-pdf-buffer ()
+(define-command latex-export-pdf-buffer (:cursors :once)
   "Make the LaTeX file of the current buffer into a PDF beside it, as
 \\[latex-export-pdf] does, and show the PDF where and as
 \\[org-export-latex-pdf-buffer] shows an Org file's."
   (start-latex-export :view))
 
-(define-command latex-export-pdf-externally ()
+(define-command latex-export-pdf-externally (:cursors :once)
   "Make the LaTeX file of the current buffer into a PDF beside it, as
 \\[latex-export-pdf] does, and open the PDF in the desktop's program
 as \\[org-export-latex-pdf-externally] opens an Org file's."
   (start-latex-export :outside))
 
-(define-command export-template-copy-latex ()
+(define-command export-template-copy-latex (:cursors :once)
   "Copy a built-in template of the enhanced export, asked for with completion
 \(article, its own look, or org, the plain export's document), into your
 own templates, ~/.config/tuatara/latex-templates/NAME.tex, and visit it there
@@ -2007,14 +2050,14 @@ it is looked for first, in the job (EXPORT-LOOKED-THROUGH-P)."
   (start-note-export then 'docx-export "docx" "a Word document" #'make-docx-export
                      (lambda (text file) (org-docx-document text :file file))))
 
-(define-command org-export-docx ()
+(define-command org-export-docx (:cursors :once)
   "Write the Org note of this buffer as a Word document (.docx) beside it, or
 where #+EXPORT_FILE_NAME says (its .docx): read as the enhanced PDF export
 reads it, its :EXPORT: drawers' settings and all, what redact and protect hide
 a black bar, never its text, in the file; in the background."
   (start-docx-export :file))
 
-(define-command org-export-docx-externally ()
+(define-command org-export-docx-externally (:cursors :once)
   "Write the Org note of this buffer as a Word document, as \\[org-export-docx]
 does, and open it in the desktop's program for Word documents."
   (start-docx-export :outside))
@@ -2025,7 +2068,7 @@ where #+EXPORT_FILE_NAME says), then do THEN with it; or say why not."
   (start-note-export then 'html-export "html" "a web page" #'make-html-export
                      (lambda (text file) (org-html-document text :file file))))
 
-(define-command org-export-html ()
+(define-command org-export-html (:cursors :once)
   "Write the Org note of this buffer as a web page (.html) beside it, or where
 #+EXPORT_FILE_NAME says (its .html), one file with its stylesheet inside, in the
 Ao theme's colours, light or dark as the reader's system prefers: read as the
@@ -2034,7 +2077,7 @@ its text. Every character of the note escaped and raw HTML left out, so a note
 from anywhere cannot make the page do anything. In the background."
   (start-html-export :file))
 
-(define-command org-export-html-externally ()
+(define-command org-export-html-externally (:cursors :once)
   "Write the Org note of this buffer as a web page, as \\[org-export-html]
 does, and open it in the desktop's program for web pages, after asking when the
 file is not trusted (*untrusted-directories*)."

@@ -436,7 +436,7 @@ directory too once nothing is left in it."
         (t (tuatara.runtime:start-job-thread (make-server-program-job (current-buffer) host program path) work
                                              :name "tuatara language server to server"))))
 
-(define-command server-bring-language-server ()
+(define-command server-bring-language-server (:cursors :once)
   "Copy a language server installed on this machine to the server on the
 line of the list of trusted servers, or those marked, chosen in the
 minibuffer among those the editor knows that are here: nothing is fetched
@@ -463,7 +463,7 @@ daemon shows what was brought."
                              (start-server-program-job host name (cdr found) #'bring-language-server)))))))
                "server"))
 
-(define-command server-remove-language-server ()
+(define-command server-remove-language-server (:cursors :once)
   "Take away a language server \\[server-bring-language-server] brought to the
 server on the line of the list of trusted servers, or those marked, chosen
 in the minibuffer among those it lists there. Only what is listed there, and

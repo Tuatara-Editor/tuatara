@@ -222,6 +222,23 @@ program writing in place does, and wait for it. Returns the seconds it took."
       (is eq corpus (tuatara.defaults::file-pieces-wait pieces 0 (list nil)))
       (sb-thread:join-thread reader))))
 
+(define-test (visiting-and-saving descriptor-on-a-name-through-a-link)
+  ;; the session's log is known under the cache home's name though a link leads there, as /home to /var/home
+  (with-test-directory (dir)
+    (let* ((real (ensure-directories-exist (merge-pathnames "real/" dir)))
+           (link (concatenate 'string (namestring dir) "link"))
+           (file (namestring (put-file (merge-pathnames "stderr.log" real) "log"))))
+      (sb-posix:symlink (namestring real) link)
+      (let ((fd (sb-posix:open file sb-posix:o-rdonly)))
+        (unwind-protect
+             (progn
+               (true (string/= (sb-posix:readlink (format nil "/proc/self/fd/~d" fd))
+                               (concatenate 'string link "/stderr.log")))
+               (true (tuatara.io::fd-on-path-p fd (concatenate 'string link "/stderr.log")))
+               (false (tuatara.io::fd-on-path-p fd (namestring (put-file (merge-pathnames "other" real) "x"))))
+               (false (tuatara.io::fd-on-path-p fd (concatenate 'string link "/none"))))
+          (sb-posix:close fd))))))
+
 (define-test (visiting-and-saving isolation)
   (with-test-directory (dir)
     (let ((path (put-file (merge-pathnames "big.txt" dir) *lines-text*))
@@ -1590,6 +1607,27 @@ one starts afresh."
       (sb-posix:chmod locked 0)
       (true (tuatara.io:delete-tree top))
       (false (probe-file top)))))
+
+(define-test (visiting-and-saving delete-tree-stops-at-another-drive)
+  ;; a drive mounted inside a tree being deleted is not gone into: what is on it stays
+  (with-test-directory (dir)
+    (let ((top (namestring (merge-pathnames "tree/" dir)))
+          (kept (namestring (merge-pathnames "tree/mnt/kept" dir))))
+      (ensure-directories-exist kept)
+      (put-file kept "on the other drive")
+      (sb-int:encapsulate 'tuatara.io::entry-stamp 'other-drive
+                          (lambda (original dirfd name path)
+                            (let ((stamp (funcall original dirfd name path)))
+                              (if (uiop:string-suffix-p (string-right-trim "/" path) "/mnt")
+                                  (tuatara.io::make-stamp (1+ (tuatara.io:stamp-dev stamp)) (tuatara.io:stamp-ino stamp)
+                                                          (tuatara.io:stamp-size stamp) (tuatara.io:stamp-mtime stamp)
+                                                          (tuatara.io:stamp-nlink stamp) (tuatara.io:stamp-mode stamp)
+                                                          (tuatara.io:stamp-uid stamp) (tuatara.io:stamp-gid stamp))
+                                  stamp))))
+      (unwind-protect
+           (fail (tuatara.io:delete-tree top) 'tuatara.io:file-system-error)
+        (sb-int:unencapsulate 'tuatara.io::entry-stamp 'other-drive))
+      (true (probe-file kept)))))
 
 (define-test (visiting-and-saving read-whole-within-limit)
   (with-test-directory (dir)

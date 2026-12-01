@@ -98,7 +98,7 @@ first time they are asked for (LOCALE-LANGUAGES), or NIL before.")
 
 (defun locale-languages ()
   "The languages words are checked in by the system's locale: its language
-\(LOCALE-LANGUAGE), else en_US, as a list made once: the editor's own
+\(LOCALE-LANGUAGE), else en_US, as a list made once, since the editor's own
 environment does not change while it runs."
   (or *locale-languages*
       (setf *locale-languages* (list (or (locale-language) "en_US")))))
@@ -560,7 +560,7 @@ no word elsewhere (a name, a case number) stays out of the language's list."
           (message "No word at point")
           (say-local-word-added (add-local-word buffer (third word)) (third word))))))
 
-(define-command spellcheck-languages ()
+(define-command spellcheck-languages (:cursors :once)
   "Set the languages the current buffer's words are checked in, by their
 names as enchant knows them, apart by spaces (en_NZ sv_SE): a word is right
 when one of them takes it. The answer begins with the languages it is checked

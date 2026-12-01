@@ -8,6 +8,32 @@
 
 (in-package #:tuatara.syntax)
 
+;;; What a filter reads of the matcher running
+;;;
+;;; cl-ppcre keeps the text, its end and the registers of the match under way
+;;; in variables it does not export; the filters read them here alone, and
+;;; the build stops when a release of cl-ppcre no longer has one.
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (dolist (name '("*STRING*" "*END-POS*" "*REG-STARTS*" "*REG-ENDS*" "*EXTENDED-MODE-P*"))
+    (let ((symbol (find-symbol name :cl-ppcre)))
+      (unless (and symbol (boundp symbol))
+        (error "cl-ppcre has no variable ~a any more: the search's filters read it (regex-syntax.lisp)" name)))))
+
+(declaim (inline scan-text scan-end scan-register))
+(defun scan-text ()
+  "The text the matcher running now matches in, for a filter it calls."
+  cl-ppcre::*string*)
+
+(defun scan-end ()
+  "Where the text the matcher running now matches in ends, for a filter it calls."
+  (the fixnum cl-ppcre::*end-pos*))
+
+(defun scan-register (register)
+  "Where the group REGISTER (from 1) of the match under way begins and ends,
+as two values, for a filter the matcher calls; NIL when it took no part."
+  (values (svref cl-ppcre::*reg-starts* (1- register)) (svref cl-ppcre::*reg-ends* (1- register))))
+
 ;;; The pattern language
 ;;;
 ;;; Patterns are read as PCRE reads them, by cl-ppcre, with what it lacks put

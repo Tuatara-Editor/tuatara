@@ -4,7 +4,8 @@
 ;;;; A lock on a file is taken on its descriptor (flock), shared or held
 ;;;; alone, and goes when the descriptor is closed. A log several sessions
 ;;;; write to is held with a shared lock, so that a session beginning a new
-;;;; one puts the old aside only when no other is writing to it.
+;;;; one puts the old aside only when no other is writing to it; the debug
+;;;; log is one (OPEN-DEBUG-LOG).
 
 (in-package #:tuatara.runtime)
 
@@ -114,3 +115,20 @@ other, the directory held alone from the look to the lock taken
                           (sb-posix:syscall-error () nil)))))
            (open-log)))
         (open-log))))
+
+(defun open-debug-log ()
+  "Open the debug log for writing at its end (OPEN-ROTATED-LOG), for you
+alone; the first time in a session, when no other session is writing to it,
+beginning a new one, the logs of the sessions before kept as debug.log.1, the
+one just before, to debug.log.3. NIL when there is no debug log to open."
+  (when *debug-log-path*
+    (handler-case
+        (let* ((path (pathname *debug-log-path*))
+               (native (sb-ext:native-namestring path)))
+          (ensure-directories-exist path)
+          (let ((fd (open-rotated-log native :rotate (not *debug-log-begun*))))
+            (setf *debug-log-begun* t)
+            (with-fd-closed-on-error (fd)
+              (sb-sys:make-fd-stream fd :output t :external-format :utf-8 :buffering :full
+                                        :auto-close t :file native))))
+      ((or file-error sb-posix:syscall-error) () nil))))

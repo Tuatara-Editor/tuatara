@@ -187,7 +187,7 @@ each kind ending with what holds when none of that kind is given."
                                        (format nil "~a. Not set: ~a." words
                                                (funcall (cdr (assoc kind *org-startup-defaults*))))))))))
 
-(define-command describe-org-keyword-settings ()
+(define-command describe-org-keyword-settings (:cursors :once)
   "Show every #+KEYWORD line an Org note may hold that Tuatara reads, and the
 words of #+OPTIONS: and #+STARTUP: lines: what each does, what holds when
 a note does not give it, and which are Tuatara's own, which other programs

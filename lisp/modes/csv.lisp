@@ -586,12 +586,22 @@ Makes nothing."
       (values (1+ start) (1- end) t)
       (values start end nil)))
 
+(defun csv-unquoted-value (text start end)
+  "The text of TEXT from START below END, the inside of a quoted value, as a new
+string with each doubled quote made one."
+  (let ((value (make-string (- end start))) (n 0) (i start))
+    (loop while (< i end)
+          do (setf (char value n) (char text i))
+             (incf n)
+             (incf i (if (and (char= (char text i) #\") (< (1+ i) end) (char= (char text (1+ i)) #\")) 2 1)))
+    (subseq value 0 n)))
+
 (defun csv-field-value (text start end)
   "The value of the field of TEXT from START below END (CSV-VALUE-BOUNDS), as a
 new string, a doubled quote inside a quoted value read as one."
   (multiple-value-bind (start end quoted) (csv-value-bounds text start end)
-    (if quoted
-        (cl-ppcre:regex-replace-all "\"\"" (subseq text start end) "\"")
+    (if (and quoted (search "\"\"" text :start2 start :end2 end))
+        (csv-unquoted-value text start end)
         (subseq text start end))))
 
 (defun csv-header-names (buffer)
@@ -651,7 +661,7 @@ one."
              (when field-start
                (multiple-value-bind (start end quoted) (csv-value-bounds text field-start field-end)
                  (if (and quoted (search "\"\"" text :start2 start :end2 end))
-                     (let ((value (csv-field-value text field-start field-end)))
+                     (let ((value (csv-unquoted-value text start end)))
                        (funcall fn value 0 (length value)))
                      (funcall fn text start end))))))))
 
@@ -685,7 +695,7 @@ record too long to read at every key."
                                                    (plusp (length header))
                                                    (tuatara.display:shorten-string header 24))))))))
 
-(define-command csv-define-separator ()
+(define-command csv-define-separator (:cursors :once)
   "Ask for the character that separates the fields of this buffer and show
 them separated by it. Give comma, semicolon, tab, pipe, colon or space by
 name, or any other character of ASCII typed as itself

@@ -868,7 +868,7 @@ of columns (a section of its own)."
 (defun docx-page-number (page element attribute)
   "The number ATTRIBUTE of the ELEMENT in PAGE, a section's page XML, or NIL."
   (let ((value (xml-value page element attribute)))
-    (and value (every #'digit-char-p value) (plusp (length value)) (parse-integer value))))
+    (whole-number value :digits-only t :most-digits 9)))
 
 (defun docx-page-xml (&optional (landscape *docx-landscape*))
   "The page of the document's sections as XML, its size and margins: as the

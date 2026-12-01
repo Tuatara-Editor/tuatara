@@ -1078,7 +1078,7 @@ by default one space after its text. With
                 ((zerop (org-align-tags-in parse (list headline) position)) (message "Tags in place already"))
                 (t (message "Tags put in place")))))))
 
-(define-command org-align-all-tags ()
+(define-command org-align-all-tags (:cursors :once)
   "Put the tags of every headline of the buffer where *ORG-TAGS-COLUMN* says:
 by default one space after each one's text, in
 one step to undo."
@@ -1241,7 +1241,7 @@ saved (SAVE-BUFFERS-WHERE); how many are saved or being saved."
   (save-buffers-where (lambda (buffer) (and (typep (buffer-major-mode buffer) 'org-mode) (funcall test buffer)))
                       words))
 
-(define-command org-save-all-org-buffers ()
+(define-command org-save-all-org-buffers (:cursors :once)
   "Save every Org buffer with changes not saved:
 those the agenda changed among them, and any other. \\<org-agenda-mode>\\[org-agenda-save-all-buffers]
 saves only the agenda files."

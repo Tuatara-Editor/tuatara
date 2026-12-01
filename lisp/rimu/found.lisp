@@ -63,11 +63,17 @@ entries and the groups (two vectors), makes of them."
         (groups (map 'simple-vector #'cdr pairs)))
     (make-rimu-listing directory entries nil nil (if (functionp words) (funcall words entries groups) words) groups)))
 
-(defun rimu-found-again (listing)
+(defun rimu-found-words (count spec stopped)
+  "The line under a list of COUNT files found by name or text as SPEC says,
+STOPPED true when the search was stopped before its end."
+  (format nil "~:d found: ~a~@[ (stopped)~]" count (rimu-search-what spec) stopped))
+
+(defun rimu-found-again (listing &optional spec)
   "LISTING, a list of files found, with each file looked at again: those gone
 left out, and of duplicates the groups left with one file; a group numbered
 below 0, of a list in an order of its own (RIMU-SHOW-PATHS), kept whatever
-its size, the list keeping the words it was given."
+its size, the list keeping the words it was given. A list found by name or
+text as SPEC says counts its files again in the line under it."
   (let* ((directory (rimu-listing-directory listing))
          (groups (rimu-listing-groups listing))
          (kept (loop for entry across (rimu-listing-entries listing)
@@ -81,7 +87,12 @@ its size, the list keeping the words it was given."
           (rimu-grouped-listing directory left (if (every #'minusp groups)
                                                    (rimu-listing-found listing)
                                                    #'rimu-duplicates-words)))
-        (make-rimu-listing directory (map 'simple-vector #'car kept) nil nil (rimu-listing-found listing)))))
+        (make-rimu-listing directory (map 'simple-vector #'car kept) nil nil
+                           (let ((words (rimu-listing-found listing)))
+                             (if (member (getf spec :kind) '(:name :text))
+                                 (rimu-found-words (length kept) spec
+                                                   (and words (uiop:string-suffix-p words " (stopped)")))
+                                 words))))))
 
 ;;; Finding, as a job of the list
 
@@ -247,8 +258,7 @@ or text it looks for (RIMU-SEARCH-NAME), as a RIMU-LISTING."
                                           (when entry (push entry found)))))
                       :directories (if (eq (getf spec :kind) :name) :also nil))
     (make-rimu-listing directory (coerce (nreverse found) 'simple-vector) nil nil
-                       (format nil "~:d found: ~a~@[ (stopped)~]"
-                               (length found) (rimu-search-what spec) (car (rimu-search-cancel job))))))
+                       (rimu-found-words (length found) spec (car (rimu-search-cancel job))))))
 
 (defun rimu-search-found (job)
   "Find the files JOB searches for, on its thread: a RIMU-LISTING, or NIL when
@@ -334,9 +344,11 @@ Returns the list."
   "A directory asked for with PROMPT, from where a question for a path starts
 \(PATH-QUESTION-START), as a native name ending in /; NIL when none."
   (let ((chosen (read-native-path prompt)))
+    (when (and chosen (remote-name-p chosen))
+      (refuse "~a is on another machine: finding works on this computer's files" (escape-controls chosen)))
     (and chosen (directory-name chosen :clean t))))
 
-(define-command rimu-find ()
+(define-command rimu-find (:cursors :once)
   "List in a rimu list the files and directories under a directory asked for
 whose names match a pattern: * stands for any characters, ? for one
 \(*.pdf, report-202?.*); upper and lower case alike unless the pattern has an
@@ -352,7 +364,7 @@ searches again."
       (rimu-show-found (list :kind :name :directory directory :pattern pattern :hidden hidden)
                        (format nil "*Found ~a in ~a*" pattern (abbreviated-path directory))))))
 
-(define-command rimu-find-text ()
+(define-command rimu-find-text (:cursors :once)
   "List in a rimu list the files under a directory asked for whose text
 matches what you type, as \\[search-in-files] matches a line: each word a
 regular expression or its own characters, all on one line. Files that are not
@@ -366,7 +378,7 @@ background (\\[stop-job] stops it); \\<rimu-mode>\\[revert-buffer] searches agai
       (rimu-show-found (list :kind :text :directory directory :text text :hidden hidden)
                        (format nil "*Found ~a in ~a*" text (abbreviated-path directory))))))
 
-(define-command rimu-duplicates ()
+(define-command rimu-duplicates (:cursors :once)
   "List in a rimu list the files that are the same as another, in groups: in
 the directories marked in this rimu list, or else under a directory asked
 for. Files of the same size are compared by their SHA-256 sums, in the

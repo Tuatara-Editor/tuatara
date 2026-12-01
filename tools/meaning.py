@@ -86,6 +86,7 @@ INSIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "inside.sh")
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 TASK = "Given a description of what a piece of code does, find the existing function that does it"
 BATCH = 64
+STALE_RUNS = 20
 
 
 @functools.cache
@@ -213,15 +214,23 @@ def cache_path():
 
 def corpus_vectors(embedder, np, lines):
     """A matrix with one unit vector per line of LINES, read from the cache where the line is known and embedded
-    (and then cached) where it is not. Progress goes to standard error."""
+    (and then cached) where it is not. Vectors of lines no run asked for in the last STALE_RUNS runs that wrote the
+    cache are dropped from it. Progress goes to standard error."""
     os.makedirs(CACHE, exist_ok=True)
     path = cache_path()
-    known = {}
+    known, used, run = {}, {}, 1
     if os.path.exists(path):
         saved = np.load(path)
         known = dict(zip(saved["keys"].tolist(), saved["vectors"]))
+        # a cache written before the runs were counted counts all its vectors as asked for in run 0
+        used = dict(zip(saved["keys"].tolist(), saved["used"].tolist())) if "used" in saved.files else {}
+        run = int(saved["run"]) + 1 if "run" in saved.files else 1
     keys = [hashlib.sha256(l.encode()).hexdigest()[:24] for l in lines]
     missing = [i for i, k in enumerate(keys) if k not in known]
+    wanted = set(keys)
+    stale = [k for k in known if k not in wanted and run - used.get(k, 0) > STALE_RUNS]
+    for k in keys:
+        used[k] = run
     for start in range(0, len(missing), BATCH):
         part = missing[start:start + BATCH]
         for i, v in zip(part, embedder.vectors([lines[i] for i in part])):
@@ -229,18 +238,24 @@ def corpus_vectors(embedder, np, lines):
         print(f"\rembedded {min(start + BATCH, len(missing))}/{len(missing)} new definitions", end="",
               file=sys.stderr, flush=True)
         if (start // BATCH) % 50 == 49:
-            save(np, path, known)
+            save(np, path, known, used, run)
     if missing:
         print(file=sys.stderr)
-        save(np, path, known)
+    for k in stale:
+        del known[k]
+        del used[k]
+    if missing or stale:
+        save(np, path, known, used, run)
     return np.array([known[k] for k in keys])
 
 
-def save(np, path, known):
-    """Write the vectors KNOWN, a dict of key to vector, to the cache file PATH, whole or not at all."""
+def save(np, path, known, used, run):
+    """Write the vectors KNOWN, a dict of key to vector, to the cache file PATH, whole or not at all, with the run
+    (the number RUN) each was last asked for in USED, a dict of key to run."""
     temporary = path + ".part"
     with open(temporary, "wb") as f:
-        np.savez(f, keys=np.array(list(known)), vectors=np.array(list(known.values())))
+        np.savez(f, keys=np.array(list(known)), vectors=np.array(list(known.values())),
+                 used=np.array([used.get(k, 0) for k in known]), run=np.array(run))
     os.replace(temporary, path)
 
 

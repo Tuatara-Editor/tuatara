@@ -47,10 +47,11 @@ command ran last, or one in a list of COMPANION-LISTS, and the mark is set."
   "Commands that change nothing, after which a selection still grows: a key
 refused in a mark run, \\<normal>\\[tuatara-normal-inert] in NORMAL state.")
 
-(defun selection-continuing-p ()
-  "True when an object key continues the selection the family made, which is
-then squared up: point at its start, the mark at its far end. After a mark
-run's adjusting key, only while the selection shows."
+(defun continue-selection ()
+  "When an object key continues the selection the family made, square that
+selection up, point at its start and the mark at its far end, and return
+true; else NIL, changing nothing. After a mark run's adjusting key, only
+while the selection shows."
   (when (if (mark-run-adjuster-p (editor-last-command *editor*))
             (and (tuatara.buffer:buffer-mark (current-buffer)) (tuatara.buffer:buffer-mark-active-p (current-buffer)))
             (selection-extending-p *selection-object-commands* *mark-run-inert*))
@@ -169,7 +170,7 @@ in; refused past *TEXT-SCAN-LIMIT*."
 another of the \\`m' keys that select objects, grow the selection by one more
 word. With a count, that many words; a negative count, words before."
   (let ((b (current-buffer)) (n (object-count)))
-    (if (selection-continuing-p)
+    (if (continue-selection)
         (activate-mark-at (words-forward b (tuatara.buffer:buffer-mark b) (max 1 n)))
         (let ((on (reach-word b (point))))
           (unless on (refuse "No word at or before point"))
@@ -186,7 +187,7 @@ word. With a count, that many words; a negative count, words before."
 with MOTION (a function of the buffer, a position and a count), or, fresh,
 select as FORWARD does from the gap's other side, then walk back the rest."
   (let ((b (current-buffer)) (n (max 1 (object-count))))
-    (if (selection-continuing-p)
+    (if (continue-selection)
         (progn (goto (funcall motion b (point) n))
                (setf (tuatara.buffer:buffer-mark-active-p b) t))
         (progn
@@ -261,7 +262,7 @@ between two, the one ahead, brackets and quotes crossed. Pressed again at
 once, or after another object key, grow the selection by one more balanced
 expression. With a count, that many."
   (let ((b (current-buffer)) (n (object-count)))
-    (if (selection-continuing-p)
+    (if (continue-selection)
         (activate-mark-at (symbols-forward b (tuatara.buffer:buffer-mark b) (max 1 n)))
         (let* ((test (lambda (c) (symbol-char-p c b)))
                (on (reach-symbol b (point) test)))
@@ -303,7 +304,7 @@ one after, for the first paragraph), so that deleting it leaves one blank line
 between its neighbours: from a blank line between two, the one below. Pressed
 again at once, or after another object key, grow by one more paragraph."
   (let ((b (current-buffer)) (n (object-count)) (origin (point)))
-    (if (selection-continuing-p)
+    (if (continue-selection)
         (let ((start (point)))
           (activate-mark-at (absorb-paragraph-blank b start
                                                     (paragraphs-forward b (tuatara.buffer:buffer-mark b) (max 1 n)))))
@@ -327,7 +328,7 @@ from a blank line between two, the one above."
 between two, the one ahead. Pressed again at once, or after another object
 key, grow by one more sentence. With a count, that many sentences."
   (let ((b (current-buffer)) (n (max 1 (object-count))) (origin (point)))
-    (if (selection-continuing-p)
+    (if (continue-selection)
         (activate-mark-at (sentences-forward b (tuatara.buffer:buffer-mark b) n))
         (let ((start (sentences-backward b (sentences-forward b origin 1) 1)))
           (when (and (eq *selection-reach* :behind) (> start origin) (text-before-p b origin))
@@ -354,9 +355,9 @@ when point is on a delimiter, else the one whose half is typed."
          (on-opener (and here (assoc here (pair-delimiters)) t))
          (open (or (and here (pair-open-for here))
                    (let* ((key (read-key "Delimiter (see *pair-delimiters*): "))
-                          (char (tuatara.frontend:key-base key)))
+                          (char (plain-key-character key)))
                      (when (quit-key-p key) (keyboard-quit-signal))
-                     (or (and (characterp char) (pair-open-for char))
+                     (or (and char (pair-open-for char))
                          (refuse "Unsupported delimiter '~a'; see *pair-delimiters*"
                                  (tuatara.frontend:key-description (tuatara.frontend:key-spec key))))))))
     (list open (cdr (assoc open (pair-delimiters))) (and on-opener (eql here open)))))
@@ -464,12 +465,12 @@ closes alike, each level one more of it on either side."
                          (end (char-end-after buffer (cdr span) close)))
                      (unless (and start end) (none-beyond))
                      (setf span (cons start end))))
+          ;; the opener balancing the one before, a pair just before it counted as nested
           (loop repeat (1- levels)
-                do (when (zerop (car span)) (none-beyond))
-                (setf span (handler-case (pair-around buffer
-                                                      (tuatara.buffer:buffer-forward-char buffer (car span) -1)
-                                                      open close nil)
-                             (refusal () (none-beyond)))))))
+                do (let* ((start (scan-pair-backward buffer (car span) open close))
+                          (end (and start (pair-end-after buffer start open close))))
+                     (unless end (none-beyond))
+                     (setf span (cons start end))))))
     span))
 
 (defun select-pair-around (inner)

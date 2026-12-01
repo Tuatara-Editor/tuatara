@@ -74,8 +74,8 @@ closed."
                                     ;; \(?3: a group of a number given; a group
                                     (let ((colon (position #\: regex :start i)))
                                       (unless (and colon
-                                                   (> colon (1+ i))
-                                                   (every #'digit-char-p (subseq regex (1+ i) colon)))
+                                                   (whole-number regex :start (1+ i) :end colon
+                                                                       :digits-only t :most-digits 9))
                                         (fail))
                                       (emit "(") (setf i (1+ colon))))
                                    (t (emit "(")))

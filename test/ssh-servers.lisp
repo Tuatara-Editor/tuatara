@@ -389,6 +389,12 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
           (tuatara.program::gpgconf-directory "agent-socket"))
       (true (tuatara.program::gpg-autostart-p))
       (put-file (merge-pathnames "gpg.conf" dir) (format nil "# options~%  no-autostart  ~%"))
+      (false (tuatara.program::gpg-autostart-p))
+      ;; a comment in Latin-1 does not hide the line
+      (alexandria:write-byte-vector-into-file
+       (concatenate 'tuatara.text:octets (tuatara.text:string-octets "# caf") #(#xE9 10)
+                    (tuatara.text:string-octets (format nil "no-autostart~%")))
+       (merge-pathnames "gpg.conf" dir) :if-exists :supersede)
       (false (tuatara.program::gpg-autostart-p)))
     (let ((directory (ensure-directories-exist (merge-pathnames "sshd_config.d/" dir)))
           (main (merge-pathnames "sshd_config" dir)))
@@ -400,6 +406,12 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
         (is string= "no" (unlinks (format nil "Port 22~%")))
         (is string= "yes" (unlinks (format nil "StreamLocalBindUnlink yes~%")))
         (is string= "yes" (unlinks (format nil "streamlocalbindunlink=yes~%")))
+        (alexandria:write-byte-vector-into-file
+         (concatenate 'tuatara.text:octets (tuatara.text:string-octets "# caf") #(#xE9 10)
+                      (tuatara.text:string-octets (format nil "StreamLocalBindUnlink yes~%")))
+         main :if-exists :supersede)
+        (let ((tuatara.program::*sshd-config-files* (list (namestring main))))
+          (is string= "yes" (tuatara.program::sshd-unlinks)))
         (is string= "no" (unlinks (format nil "Match User kiwi~%  StreamLocalBindUnlink yes~%")))
         (is string= "no" (unlinks (format nil "StreamLocalBindUnlink yes~%") (format nil "StreamLocalBindUnlink no~%")))
         (delete-file (merge-pathnames "10-mine.conf" directory))

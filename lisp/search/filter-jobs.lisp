@@ -19,16 +19,17 @@ BUFFER. CHAIN is the filters it works out, FILTERING's at the start, for SOURCE,
 its whole list or the version of its text. DONE of TOTAL entries are looked at
 so far, or for records the octets looked at in PROGRESS's car of those in its
 cdr, on filter PASS of PASSES. RESULTS is what each filter worked out leaves,
-each (FILTER KEPT COUNT LOOKED), kept in the filters when the job is taken in
-while they are still the list's. WHOLE is true when the first of them looked at
-every record, so that its LOOKED is how many there are."
+latest first, each (FILTER KEPT COUNT LOOKED CUT ALONE OWN) as KEEP-WORKED-OUT
+keeps them, LOOKED the records looked at (NIL for a list), kept in the filters
+when the job is taken in while they are still the list's. WHOLE is true when
+the first of them looked at every record, so that its LOOKED is how many there
+are."
   (filtering nil :documentation "The filtering whose filters JOB works out, as it was at the start.")
   (source nil :documentation "The whole list or the version of the text that JOB works the filters out for.")
   (chain nil :documentation "The filters JOB works out.")
   (done 0 :documentation "How many entries JOB has looked at so far.")
   (total 1 :documentation "How many entries JOB has to look at.")
-  (results '()
-           :documentation "What each filter JOB has worked out leaves, latest first, each (FILTER KEPT COUNT LOOKED CUT ALONE OWN).")
+  (results '() :documentation "What each filter JOB has worked out leaves, latest first.")
   (progress (cons 0 1)
             :documentation "A cons whose car is the octets JOB has looked at of the octets in its cdr, for a file of
 records.")
@@ -168,10 +169,10 @@ then waiting for typing to pause.")
 
 (defun work-out-in-background (buffer filtering left previous &optional from)
   "Start the job working out the filters LEFT of FILTERING, BUFFER's, from
-what PREVIOUS leaves, or carrying them over as FROM says (START-FILTER-JOB), on all but two cores, while a filter is typed once
-typing pauses (*FILTER-AS-TYPED*, *TYPING-PAUSE*); meanwhile what the whole
-chain matches from the top of the window is shown (LIST-ON-SCREEN,
-LINES-ON-SCREEN)."
+what PREVIOUS leaves, or carrying them over as FROM says (START-FILTER-JOB),
+on all but two cores, while a filter is typed once typing pauses
+\(*FILTER-AS-TYPED*, *TYPING-PAUSE*); meanwhile what the whole chain matches
+from the top of the window is shown (LIST-ON-SCREEN, LINES-ON-SCREEN)."
   (let* ((source (list-filtering-source filtering))
          (chain (search-filter-chain filtering))
          (lines (list-filtering-lines filtering)))
@@ -250,14 +251,33 @@ drawn again (FILTERS-HELD-FOR): carried over to the list now
                        (setf bits kept)))))
            :name "tuatara list filter")))))
 
+(defparameter *filters-carried-at-once* 20000
+  "The most entries a list drawn again may have for what its filters left of
+it before to be carried over on the editor's thread (CARRY-FILTERS-NOW); a
+longer list has them carried over in the background.")
+
+(defun carry-filters-now (filtering from source)
+  "Carry what the filters of FILTERING left of a list before, FROM as
+FILTERS-HELD-FOR gives it, over to SOURCE, the list drawn again, at once,
+nothing matched again (CARRIED-FILTERS), when SOURCE has no more entries than
+*FILTERS-CARRIED-AT-ONCE*. True when they were carried over, each filter then
+worked out for SOURCE; NIL when SOURCE is too long or has an entry the list
+before had not. O(entries), within that bound."
+  (let ((carried (and (<= (length (list-source-entries source)) *filters-carried-at-once*)
+                      (carried-filters filtering (car from) source (cdr from)))))
+    (loop for (filter kept count alone own) in carried
+          do (keep-worked-out filter source kept count alone own))
+    (and carried t)))
+
 (defun work-out-filters (buffer filtering &optional from)
   "Work out the filters of FILTERING, BUFFER's, not yet worked out for its
 whole list or its text: at once when that is quick (FILTER-QUICKLY-P), else
 in the background, what the filters match from the window's top shown
-meanwhile, and the whole shown narrowed again once they are done, carried
-over from what they left of the list before when FROM holds that
-\(FILTERS-HELD-FOR, START-FILTER-JOB); what is
-shown is then what the last filter leaves. True when they are all worked
+meanwhile, and the whole shown narrowed again once they are done. When FROM
+holds what they left of the list before (FILTERS-HELD-FOR), that is carried
+over, at once for a list short enough (CARRY-FILTERS-NOW), else in the
+background (START-FILTER-JOB). What is shown is then what the last filter
+leaves. True when they are all worked
 out now. Work on the editor's thread held up by one line longer than
 TUATARA.RUNTIME:*SLOW-CALL-SECONDS*, a slow pattern, goes on in the
 background (SLOW in FILTERING then)."
@@ -267,6 +287,7 @@ background (SLOW in FILTERING then)."
     (let ((source (list-filtering-source filtering)))
       (let ((quick (filter-quickly-p filtering previous)))
         (cond ((null left))
+              ((and from (carry-filters-now filtering from source)))
               ((and quick
                     (tuatara.runtime:stoppable-work ((list nil) :slow tuatara.runtime:*slow-call-seconds*)
                       (dolist (filter left t)

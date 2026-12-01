@@ -459,7 +459,7 @@ machine is refused otherwise, saying so: the command works on files here."
       (refuse "~a is on another machine: this works on files here" (escape-controls path)))
     (tuatara.io:native (tuatara.io:expand-path path))))
 
-(define-command open-externally ()
+(define-command open-externally (:cursors :once)
   "Open the file shown, in the desktop's own program for its kind (xdg-open),
 or the one *OPEN-EXTERNALLY-PROGRAMS* gives its Multipurpose Internet Mail
 Extensions (MIME) type, for what Tuatara does not do: printing, forms,

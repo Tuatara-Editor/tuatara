@@ -368,7 +368,8 @@ its notes, (TEXT . FACE)."
 as five values: the text of its first *PDF-TEXT-PAGES* pages, up to LIMIT
 octets (1 MB unless given; NIL when there is none); notes about it for a
 line over it, each (TEXT . FACE): how many pages, JavaScript and encryption
-in :warning, or why there is no text in :comment; and with PIXELS, a list
+in :warning (or, in :warning too, that they are not known when the :INFO
+program gave nothing), or why there is no text in :comment; and with PIXELS, a list
 of the most width and height in pixels, its first page drawn as large as
 fits there (a TUATARA.FRONTEND:IMAGE), or NIL; what its :INFO program said of
 it (pages, their size), as text; and where in the text each page after the
@@ -382,7 +383,8 @@ first page drawn."
         (notes '())
         (info "")
         (text nil)
-        (marks #()))
+        (marks #())
+        (unknown nil))
     (flet ((note (text &optional face) (push (cons text face) notes))
            (stopped () (return-from decode-pdf (values nil nil nil)))
            (run (spec values output-limit)
@@ -397,9 +399,14 @@ first page drawn."
       ;; how many pages, their size, JavaScript and encryption
       (let ((pages nil) (spec (getf decoder :info)))
         (when (and spec (tuatara.io:sandbox-find-program (first spec)))
-          (destructuring-bind (output outcome &rest ignore) (run spec '() 65536)
+          (destructuring-bind (output outcome &optional said &rest ignore) (run spec '() 65536)
             (declare (ignore ignore))
             (when (eq outcome :cancelled) (stopped))
+            ;; the PDF's own title and author come first in what pdfinfo prints: one too long hides the rest;
+            ;; said after the text's own note, which matters more
+            (unless (eq outcome :done)
+              (setf unknown (format nil ", JavaScript and encryption not known: ~a"
+                                    (sandbox-outcome-words outcome said :label (first spec)))))
             (when (eq outcome :done)
               (setf info (tuatara.text:lenient-string output)
                     pages (whole-number (info-field info "Pages")))
@@ -423,7 +430,8 @@ first page drawn."
                           (note ", the text of its start" :comment))
                         (setf (values text marks) (pdf-pages-text all))))))
               (t (note (format nil ", not decoded: ~a" (sandbox-outcome-words outcome said :label program))
-                       :comment))))))
+                       :comment)))))
+        (when unknown (note unknown :warning)))
       ;; the first page drawn
       (values text (reverse notes)
               (and pixels (decode-pdf-page fd 1 (first pixels) (second pixels) :info info :cancel cancel
@@ -961,8 +969,7 @@ gives in place, and LAYER, MAGICK-SANDBOX), one picture needing more memory than
 TUATARA.IO:SANDBOX-RUN gives them."
   (let ((tuatara-user:*sandbox-memory* memory)
         ;; all of one run's programs together given no less than it
-        (tuatara-user:*sandbox-total-memory* (and tuatara-user:*sandbox-total-memory*
-                                                  (max tuatara-user:*sandbox-total-memory* (or memory 0))))
+        (tuatara-user:*sandbox-total-memory* (tuatara.io:total-memory-for memory))
         (large (and memory tuatara-user:*sandbox-memory* (> memory tuatara-user:*sandbox-memory*))))
     (call-in-picture-turn
      large cancel

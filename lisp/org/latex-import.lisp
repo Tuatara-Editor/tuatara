@@ -75,17 +75,46 @@ ones are kept as the document writes them.")
 
 ;;; Reading LaTeX
 
+(defparameter *latex-verbatim-environments* '("verbatim" "verbatim*" "Verbatim" "lstlisting" "minted" "alltt")
+  "The LaTeX environments whose text is taken as it is written, a % in it no
+comment.")
+
 (defun latex-blank-comments (text)
   "TEXT with each comment (from an unescaped % to its line's end) made
-spaces, its length and every other character as they were."
-  (let ((out (copy-seq text)) (i 0) (n (length text)))
-    (loop while (< i n)
-          do (let ((c (char out i)))
-               (cond ((char= c #\\) (incf i 2))
-                     ((char= c #\%)
-                      (loop while (and (< i n) (char/= (char out i) #\Newline))
-                            do (setf (char out i) #\Space) (incf i)))
-                     (t (incf i)))))
+spaces, its length and every other character as they were. A % is taken as
+it is where LaTeX takes it so: in the address of \\url{...} and \\href{...},
+in \\verb's text and in the environments of *LATEX-VERBATIM-ENVIRONMENTS*."
+  (let ((out (copy-seq text)) (i 0) (n (length text))
+        ;; the end of the line at I, and the characters known to be nowhere on it from where they were looked for
+        (line-end -1) (absent '()))
+    (flet ((at-p (word) (let ((end (+ i (length word)))) (and (<= end n) (string= word text :start2 i :end2 end))))
+           (past (word from) (let ((at (search word text :start2 from))) (if at (+ at (length word)) n)))
+           (past-on-line (char from)
+             ;; past the next CHAR from FROM on its line, or NIL when the line has none; each line looked
+             ;; through for a character once at most when it is not there
+             (when (> i line-end)
+               (setf line-end (or (position #\Newline text :start i) n) absent '()))
+             (unless (member char absent)
+               (let ((at (position char text :start (min from n) :end line-end)))
+                 (if at (1+ at) (progn (push char absent) nil))))))
+      (loop while (< i n)
+            do (let ((c (char out i)))
+                 (cond ((and (char= c #\\) (or (at-p "\\url{") (at-p "\\href{")) (past-on-line #\} i))
+                        (setf i (past-on-line #\} i)))
+                       ((and (char= c #\\) (at-p "\\verb") (< (+ i 5) n) (not (alpha-char-p (char text (+ i 5)))))
+                        ;; its text runs from the character after \verb (or \verb*) to the next of that character
+                        (let ((delimiter (+ i (if (char= (char text (+ i 5)) #\*) 6 5))))
+                          (setf i (or (and (< delimiter n) (past-on-line (char text delimiter) (1+ delimiter)))
+                                      (+ i 5)))))
+                       ((char= c #\\)
+                        (let ((verbatim (and (at-p "\\begin{")
+                                             (find-if (lambda (name) (at-p (format nil "\\begin{~a}" name)))
+                                                      *latex-verbatim-environments*))))
+                          (setf i (if verbatim (past (format nil "\\end{~a}" verbatim) i) (+ i 2)))))
+                       ((char= c #\%)
+                        (loop while (and (< i n) (char/= (char out i) #\Newline))
+                              do (setf (char out i) #\Space) (incf i)))
+                       (t (incf i))))))
     out))
 
 (defvar *latex-group-ends* nil

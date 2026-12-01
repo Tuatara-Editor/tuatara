@@ -400,7 +400,7 @@ line set in, as an example is, is kept as it is where it fits, else filled."
                        (:as-is (let ((line (second part)))
                                  (if (<= (panel-columns line) width)
                                      (list line)
-                                     (filled (remove "" (uiop:split-string line :separator '(#\Space)) :test #'string=)
+                                     (filled (tuatara.text:split-words line '(#\Space))
                                              "" 0))))
                        (:filled (destructuring-bind (head indent words lines) (rest part)
                                   (declare (ignore lines))

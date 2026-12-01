@@ -626,6 +626,20 @@ in place of ncurses' own handler, so that the wait needs no timeout."
                              (let ((wake (tui-wake f)))
                                (when wake (tuatara.io:wake wake))))))
 
+(defun newterm-without-hard-tabs (type)
+  "A new ncurses screen on standard output and input for the terminal TYPE
+\(NEWTERM), told never to move the cursor with a tab character: a terminal
+keeps such a tab in the cells it passes over, where a copy of the screen
+takes it for text. ncurses reads that from NCURSES_NO_HARD_TABS as it starts,
+which is set only meanwhile, so that programs started later do not inherit it."
+  (let ((before (tuatara.runtime:own-variable "NCURSES_NO_HARD_TABS")))
+    (sb-posix:setenv "NCURSES_NO_HARD_TABS" "1" 1)
+    (unwind-protect (%newterm type (c-variable "stdout" sb-sys:system-area-pointer)
+                              (c-variable "stdin" sb-sys:system-area-pointer))
+      (if before
+          (sb-posix:setenv "NCURSES_NO_HARD_TABS" before 1)
+          (sb-posix:unsetenv "NCURSES_NO_HARD_TABS")))))
+
 (defun start-screen (f)
   "Start ncurses on the terminal for the colours asked for (WANTED-COLOURS):
 the first time, or again in place of the screen before, which has ended."
@@ -637,8 +651,7 @@ the first time, or again in place of the screen before, which has ended."
          (term (tuatara.runtime:own-variable "TERM"))
          (keys (and direct (terminal-key-strings term)))
          (before *screen*)
-         (screen (%newterm (or direct term) (c-variable "stdout" sb-sys:system-area-pointer)
-                           (c-variable "stdin" sb-sys:system-area-pointer))))
+         (screen (newterm-without-hard-tabs (or direct term))))
     (when (null-pointer-p screen)
       (error "The terminal ~a is not known (TERM)" (or term "not set")))
     (%set-term screen)

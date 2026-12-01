@@ -747,7 +747,7 @@ RULE takes no day near."
   '((#\h "hours") (#\d "days") (#\w "weeks") (#\m "months") (#\y "years"))
   "The units a repeater, a warning or a delay counts in, each its letter and its name.")
 
-(define-command describe-timestamp-settings ()
+(define-command describe-timestamp-settings (:cursors :once)
   "Show what a timestamp in an Org note may hold that Tuatara reads: the
 brackets that make it active or inactive, its times and ranges, repeaters,
 warnings and delays, the planning lines SCHEDULED, DEADLINE and CLOSED, and

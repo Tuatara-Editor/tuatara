@@ -1,4 +1,3 @@
-#!/usr/bin/env bash
 # tools/grammars-inside.sh --- Fetch, check and compile the grammars, inside the toolbox.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Run by tools/grammars.sh, inside the toolbox when there is one, as

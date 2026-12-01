@@ -4,7 +4,7 @@
 # For .github/workflows/release.yml, on GitHub's machines; on your own, see
 # HACKING.org instead. Installs, each pinned and checked by its SHA-256 before
 # it is used:
-#   - SBCL, its release from sbcl.org, in /usr/local;
+#   - SBCL's release binary, as sbcl.org links it (SourceForge), in /usr/local;
 #   - Zig, which builds the terminal library, in /opt/zig (on $GITHUB_PATH);
 # The release makes its own Quicklisp (tools/release.sh).
 # Everything comes over HTTPS. Then bubblewrap (bwrap), which the grammars'

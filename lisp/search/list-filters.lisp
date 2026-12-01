@@ -7,6 +7,21 @@
 
 (in-package #:tuatara.defaults)
 
+(defun shown-entry-index (buffer filtering entries position)
+  "The index in ENTRIES, the whole list FILTERING narrows, of the entry on the
+line of BUFFER holding POSITION, or NIL on a line that shows none: found
+where the narrowed list keeps it (LIST-FILTERING-SHOWN-FROM), else, when that
+does not hold it, looked for. O(1), else O(entries)."
+  (let ((entry (list-entry-at buffer position)))
+    (when entry
+      (let* ((line (- (tuatara.buffer:buffer-line-number buffer position)
+                      (tuatara.buffer:buffer-local buffer 'list-first-line 0)))
+             (from (list-filtering-shown-from filtering))
+             (guess (if from (and (< -1 line (length from)) (svref from line)) line)))
+        (if (and guess (< -1 guess (length entries)) (eq (svref entries guess) entry))
+            guess
+            (position entry entries))))))
+
 (defun list-on-screen (buffer filtering source chain)
   "The entries of SOURCE, the whole list FILTERING narrows, from the one at
 the top of BUFFER's window on, that every filter of CHAIN matches by its
@@ -21,8 +36,7 @@ looking at a part of them."
          (total (length entries))
          (bits (make-array total :element-type 'bit :initial-element 0))
          (window (and *editor* (buffer-window buffer)))
-         (top (or (and window (let ((entry (list-entry-at buffer (tuatara.display:window-start window))))
-                                (and entry (position entry entries))))
+         (top (or (and window (shown-entry-index buffer filtering entries (tuatara.display:window-start window)))
                   0))
          (rows (window-rows-of buffer))
          (deadline (screen-deadline))
@@ -201,7 +215,8 @@ list does, so that its last line is an entry's as the whole list's is.
 O(size of the text); while the filters are still worked out, only what is
 known, the entries from the top of the window, is gone through, up to the
 last of them shown (O(size of that part)): the whole text is made once they
-are worked out."
+are worked out. Keeps where in the whole list each entry shown is
+\(LIST-FILTERING-SHOWN-FROM)."
   (let* ((source (list-filtering-source filtering))
          (text (list-source-text source))
          (shows (list-shown-lines filtering source folded))
@@ -214,7 +229,8 @@ are worked out."
          (entries (list-source-entries source))
          (first (list-source-first-line source))
          (out (make-string-output-stream))
-         (segments '()) (kept '()) (octet 0) (at summary-octets) (start 0) (line 0) (line-break nil))
+         (segments '()) (kept '()) (kept-from '()) (octet 0) (at summary-octets) (start 0) (line 0)
+         (line-break nil))
     (write-string summary out)
     ;; each line's break written before the next line shown, so that none ends the text the whole list does not end in
     (loop while (and (< start (length text)) (or (null last) (<= line last)))
@@ -230,12 +246,13 @@ are worked out."
                  (incf at (- octets (- end body)))
                  (setf line-break (< body end))
                  (let ((i (- line first)))
-                   (when (< -1 i (length entries)) (push (svref entries i) kept))))
+                   (when (< -1 i (length entries)) (push (svref entries i) kept) (push i kept-from))))
                (incf octet octets)
                (setf start end)
                (incf line)))
     (when (and line-break (char= (char text (1- (length text))) #\Newline))
       (write-char #\Newline out))
+    (setf (list-filtering-shown-from filtering) (coerce (nreverse kept-from) 'simple-vector))
     (let ((segments (nreverse segments)))
       (values (get-output-stream-string out)
               (cons (list 0 (max 0 (1- summary-octets)) :list-filters)

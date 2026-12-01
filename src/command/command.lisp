@@ -13,9 +13,7 @@
   "True when the command NAME is made for a key to run, not to be named: it
 is not offered by \\[execute-extended-command] and is outside the stable surface.
 An alias of such a command (DEFINE-COMMAND-ALIAS) is key-only too."
-  (or (gethash name *key-only-commands*)
-      (let ((target (get name 'alias-of)))
-        (and target (not (eq target name)) (key-only-command-p (or (command-symbol target) target))))))
+  (and (or (gethash name *key-only-commands*) (gethash (alias-target name) *key-only-commands*)) t))
 
 (defun (setf key-only-command-p) (value name)
   "Make the command NAME one for keys alone when VALUE is true, so that
@@ -26,15 +24,47 @@ Returns VALUE."
       (remhash name *key-only-commands*))
   value)
 
-(defmacro define-command (name (&key (interactive t)) doc &body body)
+(defvar *once-at-cursors-commands* (make-hash-table :test 'eq)
+  "The commands made with :CURSORS :ONCE, keyed by symbol.")
+
+(defun alias-target (name)
+  "The command the command NAME is another name for (DEFINE-COMMAND-ALIAS),
+followed through aliases of aliases, as its registered symbol; NAME itself
+when it is no alias."
+  (loop for target = (get name 'alias-of)
+        while (and target (not (eq target name)))
+        do (setf name (or (command-symbol target) target)))
+  name)
+
+(defun once-at-cursors-p (name)
+  "True when the command NAME runs once while there are cursors, at the real
+cursor alone, rather than at every cursor: made with :CURSORS :ONCE
+\(DEFINE-COMMAND), or so marked by (SETF ONCE-AT-CURSORS-P). An alias is as
+its command is."
+  (and (gethash (alias-target name) *once-at-cursors-commands*) t))
+
+(defun (setf once-at-cursors-p) (value name)
+  "Make the command NAME run once while there are cursors when VALUE is true,
+else at every cursor again. Returns VALUE."
+  (if value
+      (setf (gethash name *once-at-cursors-commands*) t)
+      (remhash name *once-at-cursors-commands*))
+  value)
+
+(defmacro define-command (name (&key (interactive t) cursors) doc &body body)
   "Define NAME as an interactive command with docstring DOC (required) whose
 BODY runs with the editor context bound: (current-buffer), (current-window),
 *editor*. Commands take no arguments; they read what they need from the context
 and the prefix argument. Registered for key bindings,
 \\[execute-extended-command] and help. With :INTERACTIVE NIL the command is for
-keys alone: \\[execute-extended-command] does not offer it. NAME is no
-longer marked as made while the editor runs (INSTALL-COMMAND)."
+keys alone: \\[execute-extended-command] does not offer it. While there are
+cursors a command runs at every one of them; with :CURSORS :ONCE it runs
+once, at the real cursor, for a command that acts on the buffer as a whole, a
+window, the editor or the world outside rather than at a place (saving,
+help, a toggle, compiling). NAME is no longer marked as made while the editor
+runs (INSTALL-COMMAND)."
   (check-type doc string "a docstring; every command documents itself")
+  (check-type cursors (member nil :once))
   `(progn
      (defun ,name () ,doc ,@body)
      (setf (gethash ',name *commands*) #',name)
@@ -42,6 +72,7 @@ longer marked as made while the editor runs (INSTALL-COMMAND)."
      ,(if interactive
           `(remhash ',name *key-only-commands*)
           `(setf (gethash ',name *key-only-commands*) t))
+     (setf (once-at-cursors-p ',name) ,(eq cursors :once))
      ',name))
 
 (defun install-command (name function &optional documentation)

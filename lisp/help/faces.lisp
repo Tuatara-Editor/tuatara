@@ -128,7 +128,7 @@ drawn now, with the face it comes from when another gives it."
                                         (put (string #\Newline)))))
                            (unless any (put (format nil "  nothing set: drawn as the text around it~%"))))))))
 
-(define-command describe-face ()
+(define-command describe-face (:cursors :once)
   "Show all that is known of a face: a sample drawn in it, what it colours,
 its definition, what the theme in force and your init file set for it, the
 face it inherits from and each of its attributes as it is drawn now."
@@ -195,7 +195,7 @@ value: (:SECTION TITLE) for a title, the face's name for its line."
     (render-pieces list pieces :point point :entries entries :keys t
                    :refill (lambda (list) (face-list-render list :keep)))))
 
-(define-command list-faces ()
+(define-command list-faces (:cursors :once)
   "List every face a theme can colour in *Faces*, in sections by the first word
 of their names: each face's name, a sample drawn in it as the theme in force
 draws it, and the first sentence of what it colours.

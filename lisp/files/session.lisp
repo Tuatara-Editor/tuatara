@@ -31,7 +31,9 @@ and opened again as it was when it starts without files.
   "Seconds between the writings of the session while the editor runs, when it has
 changed (*KEEP-SESSION*).
 It is what a crash can lose. Lower it to lose less; raise it where writing is
-slow, as on a drive that sleeps.
+slow, as on a drive that sleeps. At 0 the session is gathered from every
+buffer and written after each key that moves point, which costs time on
+each key with many buffers open.
 - a time: seconds, or words such as \"90s\" or \"2m\"; 30 as standard."
   :values (seconds 0 *))
 
@@ -63,7 +65,7 @@ machine)."
     (cond ((or (tuatara.io:buffer-plaintext-p buffer) (buffer-remote buffer)) nil)
           (directory (list (if (tuatara.io:safe-visit-p buffer) :safe-directory :directory) 0 directory))
           (file (list (if (tuatara.io:safe-visit-p buffer) :safe :file) point (tuatara.io:native file)))
-          ((member (tuatara.buffer:buffer-name buffer) '("*lisp-scratch*" "*org-scratch*" "*scratch*") :test #'string=)
+          ((scratch-buffer-name-p (tuatara.buffer:buffer-name buffer))
            (list :scratch point (tuatara.buffer:buffer-name buffer))))))
 
 (defun session-entry-words (entry)

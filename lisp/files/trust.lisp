@@ -488,7 +488,8 @@ only (PROJECT-LOOK-ONLY-P). :PENDING as a second value while it is still
 being looked through for evidence directories: the answer is to be asked again."
   (multiple-value-bind (words pending) (project-evidence-words root)
     (cond (words (values words pending))
-          ((project-look-only-p root) "it is not trusted"))))
+          ((project-look-only-p root) "it is not trusted")
+          (t (values nil pending)))))
 
 (defun trust-question (real)
   "The question asked of the project at REAL, the same words whatever asks, as
@@ -553,7 +554,7 @@ evidence."
       (message "~a is not trusted: ~a" (abbreviated-path root) evidence))
     (eq answer :trusted)))
 
-(define-command trust-project ()
+(define-command trust-project (:cursors :once)
   "Ask again whether you trust the project of the current buffer (the git
 repository its file or directory is in, else its project, or the repository a
 git buffer shows), whatever was answered before. The key y trusts it to run

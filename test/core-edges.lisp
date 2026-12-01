@@ -90,6 +90,15 @@ ended)."
            (true (search "CORE_EDGES=yes" text) "~s" text))
       (tuatara.io:done-with-program process))))
 
+(define-test (core-edges xml-declarations-passed-over-whole)
+  ;; a ] in a quoted value, a quote in a comment of the DTD or in an instruction, ends nothing early
+  (dolist (head (list "<!DOCTYPE x [ <!ENTITY a \"]>x<fake>y\"> <!ELEMENT b ANY> ]>"
+                      "<!DOCTYPE x [ <!-- don't --> <!ENTITY a ']>'> ]>"
+                      "<?pi don't?><!DOCTYPE x SYSTEM \"a>b\">"))
+    (let ((tree (tuatara.text:xml-parse (format nil "~a<r>t</r>" head))))
+      (is equal '("r") (mapcar #'first (tuatara.text:xml-children tree)) "~a" head)
+      (is string= "t" (tuatara.text:xml-all-text tree) "~a" head))))
+
 (define-test (core-edges damaged-packed-data-refused)
   ;; a stored block whose length and its check differ is damaged
   (fail (tuatara.io:inflate (octets-given 1 3 0 0 0 97 98 99)) tuatara.io:zip-error)
@@ -97,6 +106,26 @@ ended)."
   ;; a size of 0 said beforehand still grows to what the data holds, within the limit
   (is equalp (octets-given 97 98 99) (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99) :size 0 :limit 100))
   (fail (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99) :size 0 :limit 2) tuatara.io:zip-error))
+
+(define-test (core-edges inflate-reads-codes-quickly)
+  ;; packed text is unpacked at more than 27 MB a second, short codes looked up and long ones read bit by bit
+  (let* ((n (* 4 1024 1024))
+         (state (sb-ext:seed-random-state 20261130))
+         (text (let ((v (tuatara.text:make-octets n)))
+                 (dotimes (i n v) (setf (aref v i) (+ 97 (random 20 state))))))
+         (packed (tuatara.io:deflate text))
+         ;; a few octets very often, the rest seldom: codes longer than the table's
+         (skewed (let ((v (tuatara.text:make-octets 200000)))
+                   (dotimes (i (length v) v)
+                     (setf (aref v i) (min 255 (loop for k from 0 while (zerop (random 2 state)) finally (return k))))))))
+    (is equalp skewed (tuatara.io:inflate (tuatara.io:deflate skewed)))
+    (is equalp text (tuatara.io:inflate packed :size n))
+    (let ((fastest (loop repeat 3
+                         minimize (let ((start (get-internal-real-time)))
+                                    (tuatara.io:inflate packed :size n)
+                                    (- (get-internal-real-time) start)))))
+      (true (< (/ fastest internal-time-units-per-second) 0.15) "~,3f s for 4 MB"
+            (/ fastest internal-time-units-per-second)))))
 
 (define-test (core-edges old-bmp-header-read)
   ;; a BMP with the 12-octet header holds its width and height in two octets each
@@ -746,8 +775,8 @@ three runs of CALLS calls."
            (opened 0)
            (holding nil)
            (tuatara.runtime:*host*
-             (make-answering-host 'tuatara.io:host-writing-refusal (lambda (path &key dirfd fd)
-                                                                      (declare (ignore dirfd fd))
+             (make-answering-host 'tuatara.io:host-writing-refusal (lambda (path &key dirfd fd follow)
+                                                                      (declare (ignore dirfd fd follow))
                                                                       (null path))
                                   'tuatara.io:host-tree-writing-refusal (lambda (directory)
                                                                            (declare (ignore directory))

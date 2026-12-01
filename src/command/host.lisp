@@ -5,7 +5,8 @@
 ;;;; the command loop answers as EDITOR-HOST, made the host as soon as it is
 ;;;; loaded. Its answers are methods beside what they come from: the wake in
 ;;;; editor.lisp, a hook's failure said in editor.lisp, a job tied to its
-;;;; frame in frames.lisp.
+;;;; frame in frames.lisp. The words commands show for how a program run shut
+;;;; in went (SANDBOX-OUTCOME-WORDS) are here too.
 
 (in-package #:tuatara.command)
 
@@ -23,10 +24,12 @@
                                                    (seconds-setting 'tuatara-user:*sandbox-seconds*))
   "Why a program run shut in (SANDBOX-RUN) gave nothing, as a sentence
 beginning with LABEL, from how it went, OUTCOME, and what it SAID, as
-SANDBOX-RUN gives them. The reason is one of these. There is no sandbox here,
-and why. It was stopped after the seconds SECONDS-SETTING (a setting's symbol)
-holds, or by you. It printed more than it may. Or it failed, with the first
-line of what it said. The result is NIL when OUTCOME is :DONE."
+SANDBOX-RUN gives them. For :UNAVAILABLE, there is no sandbox here, and SAID
+says why. For :TIMEOUT, it was stopped after the seconds SECONDS-SETTING (a
+setting's symbol) holds; for :CANCELLED, you stopped it. For :TOO-MUCH, it
+printed more than it may; for :FILE-LIMIT, it wrote a file larger than it
+may. For any other OUTCOME it failed, and the first line of SAID is given.
+NIL for :DONE."
   (case outcome
     (:done nil)
     (:unavailable (format nil "~a runs only shut in the sandbox, and there is none here: ~a" label said))
@@ -34,6 +37,7 @@ line of what it said. The result is NIL when OUTCOME is :DONE."
                       label (symbol-value seconds-setting) seconds-setting))
     (:cancelled (format nil "~a was stopped" label))
     (:too-much (format nil "~a printed more than it may" label))
+    (:file-limit (format nil "~a was stopped: it wrote a file larger than it may" label))
     (t (let ((line (string-trim " " (or (first (uiop:split-string (or said "") :separator '(#\Newline))) ""))))
          (format nil "~a failed~@[: ~a~]" label
                  (and (plusp (length line))

@@ -417,3 +417,33 @@ a line that counts them."
     (loop for (file line definition operator function) in found
           do (format stream "  ~a:~a  ~a: ~a of ~a~%" file line definition operator function))))
 
+(define-test (kept-results source-block-colours-kept-as-other-colours)
+  ;; the colours of an Org note's source blocks are kept as every other colouring keeps its own: given again for
+  ;; the same range, the last eight kept, none kept while the program parsing the code was not running
+  (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*kept-src*") :text "abcdefghijkl"))
+        (made 0)
+        (whole nil))
+    (unwind-protect
+         (with-functions-replaced ((tuatara.defaults::org-src-highlights
+                                    (lambda (buffer rope blocks first last)
+                                      (declare (ignore buffer rope blocks last))
+                                      (incf made)
+                                      (values (list (list first)) whole))))
+           (flet ((colours (first)
+                    (let ((tuatara.defaults::*org-src-blocks* '()))
+                      (tuatara.defaults::org-src-cached-highlights buffer (tuatara.buffer:buffer-text buffer)
+                                                                   first 12))))
+             (is equal '((0)) (colours 0))
+             (false (tuatara.buffer:buffer-local buffer 'tuatara.defaults::org-src-colours))
+             (setf whole t)
+             (let ((first (colours 0)))
+               (is equal '((0)) first)
+               (is eq first (colours 0))
+               (is = 2 made))
+             (loop for at from 1 to 8 do (colours at))
+             (is = 8 (length (tuatara.buffer:buffer-local buffer 'tuatara.defaults::org-src-colours)))
+             (colours 0)
+             (is = 11 made)))
+      (tuatara.buffer:kill-buffer buffer))))
+
+;;; Every mode's colouring, twice, over samples

@@ -335,3 +335,107 @@ relationships'><sheets>~{~a~}</sheets></workbook>"
         (true (search "DDEAUTO" notes) "~a" notes)
         (true (search "LINK Excel.Sheet.8" notes) "~a" notes)
         (false (search "clicked.example" notes) "~a" notes)))))
+
+(defun docx-report-with-front (front)
+  "The parts of DOCX-REPORT-PARTS with FRONT, paragraphs of Word's XML, at the start of its text."
+  (mapcar (lambda (part)
+            (if (string= (car part) "word/document.xml")
+                (cons (car part) (cl-ppcre:regex-replace "<w:body>" (cdr part) (format nil "<w:body>~a" front)))
+                part))
+          (docx-report-parts)))
+
+(define-test (template-import docx-active-fields-made-text-however-written)
+  ;; a DDEAUTO field within another field's instruction, in small letters, or with its field characters in single
+  ;; quotes is made its last result as a plain one is; the fields within it go with it
+  (with-test-directory (dir)
+    (let* ((front (concatenate
+                   'string
+                   "<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText>DDEAUTO </w:instrText></w:r>"
+                   "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText>QUOTE 99 109 100</w:instrText></w:r>"
+                   "<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>cmd</w:t></w:r>"
+                   "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r><w:r><w:instrText> \"/c calc\"</w:instrText></w:r>"
+                   "<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>Shown one</w:t></w:r>"
+                   "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>"
+                   "<w:p><w:fldSimple w:instr=\" ddeauto c:\\\\b.exe y \"><w:r><w:t>Shown two</w:t></w:r></w:fldSimple></w:p>"
+                   "<w:p><w:r><w:fldChar w:fldCharType='begin'/></w:r><w:r><w:instrText>DDEAUTO c:\\\\c.exe z</w:instrText></w:r>"
+                   "<w:r><w:fldChar w:fldCharType='separate'/></w:r><w:r><w:t>Shown three</w:t></w:r>"
+                   "<w:r><w:fldChar w:fldCharType='end'/></w:r></w:p>"))
+           (source (write-docx-parts (merge-pathnames "dde.docx" dir) (docx-report-with-front front))))
+      (multiple-value-bind (made words) (import-docx-into dir source "dde")
+        (declare (ignore made))
+        (true (member "its DDEAUTO fields kept as their text, never run" words :test #'string=) "~s" words))
+      (let ((document (alexandria:read-file-into-string (merge-pathnames "t/dde/word/document.xml" dir))))
+        (false (search "ddeauto" (string-downcase document)) "~a" document)
+        (false (search "QUOTE" document))
+        (true (search "Shown one" document))
+        (true (search "Shown two" document))
+        (true (search "Shown three" document))))))
+
+(define-test (template-import docx-active-field-under-another-prefix-refused)
+  ;; a DDEAUTO field written under another prefix bound to Word's namespace, which no step reading the text as
+  ;; written finds, stops the import: nothing made
+  (with-test-directory (dir)
+    (let* ((front (concatenate
+                   'string
+                   "<x:p xmlns:x=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+                   "<x:fldSimple x:instr=\"DDEAUTO c:\\\\d.exe q\"><x:r><x:t>Shown</x:t></x:r></x:fldSimple></x:p>"))
+           (source (write-docx-parts (merge-pathnames "prefix.docx" dir) (docx-report-with-front front))))
+      (true (search "nothing made"
+                    (handler-case (progn (import-docx-into dir source "prefix") "")
+                      (error (e) (princ-to-string e)))))
+      (false (probe-file (merge-pathnames "t/prefix/word/document.xml" dir))))))
+
+(define-test (template-import docx-page-marker-in-text-stays-text)
+  ;; a paragraph of the document reading as the import's mark for pages turned sideways in columns is the document's
+  ;; words, never page settings of the note template
+  (with-test-directory (dir)
+    (let* ((parts (mapcar (lambda (part)
+                            (if (string= (car part) "word/document.xml")
+                                (cons (car part)
+                                      (cl-ppcre:regex-replace
+                                       "<w:p><w:r><w:t xml:space=\"preserve\">Birds counted" (cdr part)
+                                       (format nil "<w:p><w:r><w:t>@@TUATARA-PAGE landscape 99 element@@</w:t></w:r></w:p>~
+                                                    <w:p><w:r><w:t xml:space=\"preserve\">Birds counted")))
+                                part))
+                          (docx-report-parts)))
+           (source (write-docx-parts (merge-pathnames "forged.docx" dir) parts)))
+      (import-docx-into dir source "forged")
+      (let ((note (alexandria:read-file-into-string (merge-pathnames "forged.org" dir))))
+        (false (search ":EXPORT:" note) "~a" note)
+        (false (search "columns: 99" note) "~a" note)
+        (true (search "TUATARA-PAGE landscape 99" note) "~a" note)))))
+
+(define-test (latex-export columns-past-ten-left-out)
+  ;; a columns setting past the most LaTeX sets is left out, and said
+  (multiple-value-bind (latex output notes)
+      (org-latex-of (format nil "* Wide~%:EXPORT:~%columns: 999999~%:END:~%Text.~%") :enhanced t)
+    (declare (ignore output))
+    (false (search "999999" latex) "~a" latex)
+    (true (find-if (lambda (n) (search "columns: 999999 is no number of columns from 1 to 10" n)) notes) "~s" notes))
+  (true (search "\\begin{multicols}{3}"
+                (org-latex-of (format nil "* Wide~%:EXPORT:~%columns: 3~%:END:~%Text.~%") :enhanced t))))
+
+(define-test (template-import latex-percent-in-addresses-and-verbatim-kept)
+  ;; a % in a \url or \href address, in \verb's text and in a verbatim environment is no comment: the link and the
+  ;; words after it on the line are read, a real comment is still left out
+  (flet ((note-of (source)
+           (let ((tuatara.defaults::*latex-org-source* source)
+                 (tuatara.defaults::*latex-org-text* (tuatara.defaults::latex-blank-comments source))
+                 (tuatara.defaults::*latex-group-ends* nil))
+             (tuatara.defaults::latex-org-note-text 0 (length source)))))
+    (let ((note (note-of (format nil "See \\url{https://example.com/a%20b} for more. % a comment~%"))))
+      (true (search "https://example.com/a%20b" note) "~a" note)
+      (true (search "for more." note) "~a" note)
+      (false (search "a comment" note) "~a" note))
+    (let ((note (note-of (format nil "Go \\href{https://example.com/%7E}{home} now.~%"))))
+      (true (search "home" note) "~a" note)
+      (true (search "now." note) "~a" note)))
+  (is string= (format nil "\\verb|50%| off~%\\begin{verbatim}~%100% sure~%\\end{verbatim}~%x   ~%")
+      (tuatara.defaults::latex-blank-comments
+       (format nil "\\verb|50%| off~%\\begin{verbatim}~%100% sure~%\\end{verbatim}~%x %c~%")))
+  ;; many openings with no ending on one long line cost its length, not its square
+  (check-grows-linearly "openings"
+                        (lambda (count)
+                          (tuatara.defaults::latex-blank-comments
+                           (format nil "~{~a~}" (make-list count :initial-element "\\url{\\verb|"))))
+                        2000 16000))

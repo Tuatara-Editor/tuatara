@@ -1223,3 +1223,9 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
                        do (sleep 1/50))))
       (sb-int:unencapsulate 'tuatara.defaults::org-worker-parse 'ended)
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-modal-test (org-internals clock-line-blank-before-bracket-rewritten)
+  ;; C-c C-c on a clock line whose stop time has a blank before its ] writes how long, the time as written
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 18 1 10 2026)))
+    (is string= (format nil "* T~%CLOCK: [2026-10-01 Thu 09:00]--[2026-10-01 Thu 10:00 ] =>  1:00~%")
+        (org-text-after "j C-c C-c" (format nil "* T~%CLOCK: [2026-10-01 Thu 09:00]--[2026-10-01 Thu 10:00 ]~%")))))

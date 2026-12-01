@@ -400,7 +400,7 @@ of already, or after a yes to connecting to HOST."
                                             (when window (select-window window)))))))))
           (t (open-address address)))))
 
-(define-command terminal-open-link ()
+(define-command terminal-open-link (:cursors :once)
   "Open the link under the mouse (C-click) or at point in a terminal: a link a
 program wrote (ls --hyperlink, OSC 8) or a web or file address written
 there. A file of this computer opens in Tuatara, a web or mail address in
@@ -782,32 +782,32 @@ typing there. Returns the window."
     (set-terminal-history-view buffer nil)
     window))
 
-(define-command terminal ()
+(define-command terminal (:cursors :once)
   "Open a terminal in a buffer of its own, where *TERMINAL-PLACE* says, as
 OPEN-TERMINAL does."
   (open-terminal))
 
-(define-command terminal-left ()
+(define-command terminal-left (:cursors :once)
   "Open a new terminal in a window down the whole left side, whatever
 *TERMINAL-PLACE* says, *TERMINAL-WIDTH* wide, as \\[terminal] opens one."
   (open-terminal :left))
 
-(define-command terminal-right ()
+(define-command terminal-right (:cursors :once)
   "Open a new terminal in a window down the whole right side, whatever
 *TERMINAL-PLACE* says, *TERMINAL-WIDTH* wide, as \\[terminal] opens one."
   (open-terminal :right))
 
-(define-command terminal-top ()
+(define-command terminal-top (:cursors :once)
   "Open a new terminal in a window across the whole top, whatever
 *TERMINAL-PLACE* says, *TERMINAL-SIZE* high, as \\[terminal] opens one."
   (open-terminal :top))
 
-(define-command terminal-bottom ()
+(define-command terminal-bottom (:cursors :once)
   "Open a new terminal in a window across the whole bottom, whatever
 *TERMINAL-PLACE* says, *TERMINAL-SIZE* high, as \\[terminal] opens one."
   (open-terminal :bottom))
 
-(define-command terminal-full ()
+(define-command terminal-full (:cursors :once)
   "Open a new terminal in the selected window, whatever *TERMINAL-PLACE*
 says, as \\[terminal] opens one; quitting it brings back what the window showed."
   (open-terminal :full))
@@ -874,7 +874,7 @@ colours a program picks are the theme's (*TERMINAL-PALETTE-ROLES*)."
     (when careful (message "The terminal starts in your home directory: ~a" careful))
     (terminal-refresh buffer (tuatara.buffer:buffer-local buffer :emulator) :all t)))
 
-(define-command terminal-toggle ()
+(define-command terminal-toggle (:cursors :once)
   "Show the terminal and type into it, or hide it again: the terminal opened
 last, where *TERMINAL-PLACE* says (a new one when there is none); selected
 when it shows already; hidden when you are in it, its window closed (or, at
@@ -998,7 +998,7 @@ own. To give it one that stays the editor's while you type, in your init file:
   (bind-key \"C-;\" 'terminal-send-escape :mode 'terminal)"
   (emulator-key (live-emulator (current-buffer)) (tuatara.frontend:make-key :escape)))
 
-(define-command terminal-version ()
+(define-command terminal-version (:cursors :once)
   "Say which version of the terminal library (libghostty-vt, from Ghostty)
 \\[terminal] runs on. With \\[universal-argument], put that at point instead."
   (let ((version (terminal-library-version)))

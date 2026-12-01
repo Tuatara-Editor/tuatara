@@ -1782,8 +1782,8 @@ when it is done (MEASURE-FOR-EDITOR)."
                        (:font (frontend-set-font frontend argument))
                        (:font-steps (setf (frontend-font-steps frontend) argument))
                        (:renderers (multiple-value-bind (renderers in-use) (frontend-renderers frontend)
-                                     (renderers-text (remove-if-not (lambda (r) (member r *renderers*)) renderers)
-                                                     (and (member in-use *renderers*) in-use))))
+                                     (renderers-text (remove-if-not (lambda (r) (assoc r *renderers*)) renderers)
+                                                     (and (assoc in-use *renderers*) in-use))))
                        (:lend nil))))))
 
 (defun frame-overtaken-p (later)

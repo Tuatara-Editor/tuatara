@@ -622,3 +622,66 @@ drawings of one chart, whose string cache holds WORDS different words."
   (dolist (name '("Link" "Tags" "Priorities" "Columns" "HTML head" "Startup" "Constants"))
     (true (uiop:string-suffix-p (tuatara.defaults::template-field-key name) "_field")
           "~a: ~a" name (tuatara.defaults::template-field-key name))))
+
+(define-test (docx-view long-numbers-read-as-none)
+  ;; a page size, a font size and a list level of sixty digits are no numbers: the note is read all the same, and
+  ;; an attribute of hundreds of thousands of digits costs no more to read than a short one
+  (let ((nines (make-string 60 :initial-element #\9)))
+    (note-holds (docx-test-note
+                 (docx-test-body
+                  (format nil "~a<w:p><w:pPr><w:numPr><w:ilvl w:val='~a'/><w:numId w:val='1'/></w:numPr></w:pPr>~
+                               <w:r><w:rPr><w:sz w:val='~a'/></w:rPr><w:t>Sized</w:t></w:r></w:p>~
+                               <w:sectPr><w:pgSz w:w='~a' w:h='~a'/><w:pgMar w:top='~a'/></w:sectPr>"
+                          (docx-test-paragraph "Long numbers") nines nines nines nines nines)))
+                "Long numbers" "Sized"))
+  (let* ((digits (make-string 400000 :initial-element #\7))
+         (start (get-internal-real-time)))
+    (docx-test-note (docx-test-body (format nil "<w:p><w:r><w:rPr><w:sz w:val='~a'/></w:rPr><w:t>x</w:t></w:r></w:p>~
+                                                 <w:sectPr><w:pgSz w:w='~a' w:h='16838'/></w:sectPr>"
+                                            digits digits)))
+    (true (< (- (get-internal-real-time) start) internal-time-units-per-second))))
+
+(define-test (docx-view parts-found-by-their-relations)
+  ;; comments, footnotes and styles kept under other names than Word's usual ones are read by the main part's
+  ;; relations to them, as Word finds them
+  (let ((w *ooxml-test-w*))
+    (note-holds (docx-test-note
+                 (docx-test-body (format nil "~a<w:p><w:r><w:t>Text</w:t></w:r><w:r><w:commentReference w:id='1'/></w:r>~
+                                              <w:r><w:footnoteReference w:id='2'/></w:r></w:p>"
+                                         (docx-test-paragraph "Findings" "<w:pStyle w:val='Big'/>")))
+                 (cons "word/_rels/document.xml.rels"
+                       (format nil "<Relationships ~a>~
+                                    <Relationship Id='rC' Type='~a/comments' Target='notes/c.xml'/>~
+                                    <Relationship Id='rF' Type='~a/footnotes' Target='notes/f.xml'/>~
+                                    <Relationship Id='rS' Type='~a/styles' Target='look/s.xml'/></Relationships>"
+                               *ooxml-test-relations* *ooxml-test-types* *ooxml-test-types* *ooxml-test-types*))
+                 (cons "word/notes/c.xml"
+                       (format nil "<w:comments ~a><w:comment w:id='1' w:author='Mallory'><w:p><w:r><w:t>hidden remark~
+                                    </w:t></w:r></w:p></w:comment></w:comments>" w))
+                 (cons "word/notes/f.xml"
+                       (format nil "<w:footnotes ~a><w:footnote w:id='2'><w:p><w:r><w:t>moved note</w:t></w:r></w:p>~
+                                    </w:footnote></w:footnotes>" w))
+                 (cons "word/look/s.xml"
+                       (format nil "<w:styles ~a><w:style w:styleId='Big'><w:name w:val='heading 1'/></w:style>~
+                                    </w:styles>" w)))
+                "- Comments :: 1" "Comment by Mallory: hidden remark" "moved note" "** Findings")))
+
+(define-test (docx-view terms-from-the-file-end-at-their-own-colons)
+  ;; a name the file gives, written in a list item's term, never ends the term itself with a :: of its own
+  (let ((note (docx-test-note
+               (docx-test-body "<w:p><w:ins w:author='Alice :: Deleted by Bob' w:date='2026-01-02'><w:r><w:t>new</w:t>~
+                                </w:r></w:ins></w:p>"))))
+    (note-holds note "- Inserted by Alice : Deleted by Bob, 2026-01-02 :: new")
+    (false (search "Alice :: Deleted" note) "~a" note)))
+
+(define-test (docx-view comment-author-takes-room-in-the-note)
+  ;; a comment's author and date are shortened as every value the file gives is
+  (let* ((tuatara-user:*office-value-length-limit* 40)
+         (note (docx-test-note
+                (docx-test-body "<w:p><w:r><w:t>Text</w:t></w:r><w:r><w:commentReference w:id='1'/></w:r></w:p>")
+                (cons "word/comments.xml"
+                      (format nil "<w:comments ~a><w:comment w:id='1' w:author='~a'><w:p><w:r><w:t>remark</w:t>~
+                                   </w:r></w:p></w:comment></w:comments>"
+                              *ooxml-test-w* (make-string 5000 :initial-element #\a))))))
+    (note-holds note "Comment by aaaa")
+    (false (search (make-string 41 :initial-element #\a) note) "~a" (subseq note 0 (min 3000 (length note))))))

@@ -27,7 +27,7 @@ THEN as a third argument."
                (when name
                  (if next (funcall then name current next-names) (funcall then name current)))))))
 
-(define-command git-checkout ()
+(define-command git-checkout (:cursors :once)
   "Check out a branch or a revision, asked for: a branch by its name, else a
 revision (a commit, a tag, origin/main), which leaves HEAD detached. Git
 refuses when changes not committed would be lost, and says so."
@@ -49,7 +49,7 @@ prompts beginning with VERB, then call THEN with both."
                  (let ((start (git-read-name (format nil "Start ~a at: " name) names :default current)))
                    (when start (funcall then name start))))))))
 
-(define-command git-branch-and-checkout ()
+(define-command git-branch-and-checkout (:cursors :once)
   "Make a new branch, asked for, starting at a revision asked for (the branch
 checked out when nothing is typed), and check it out."
   (with-git-repository (top)
@@ -58,7 +58,7 @@ checked out when nothing is typed), and check it out."
                           (git-run "Making a branch" top (list "checkout" "-b" name start "--")
                                    (format nil "On the new branch ~a, from ~a" name start))))))
 
-(define-command git-branch-create ()
+(define-command git-branch-create (:cursors :once)
   "Make a new branch, asked for, starting at a revision asked for, without
 checking it out."
   (with-git-repository (top)
@@ -67,7 +67,7 @@ checking it out."
                           (git-run "Making a branch" top (list "branch" name start)
                                    (format nil "Made the branch ~a, from ~a" name start))))))
 
-(define-command git-branch-spin-off ()
+(define-command git-branch-spin-off (:cursors :once)
   "Make a new branch, asked for, of the work on the branch checked out and
 check it out: the commits the branch has that its upstream has not go with
 the new branch, and the branch goes back to where it and its upstream
@@ -102,7 +102,7 @@ stays as it is."
                                                  name current base))
                                       :after (lambda () (git-refresh-repository top))))))))))
 
-(define-command git-branch-rename ()
+(define-command git-branch-rename (:cursors :once)
   "Rename a branch, asked for (the one checked out when nothing is typed), to a name asked for."
   (with-git-repository (top)
     (git-ask-branch "Rename branch: " top
@@ -114,7 +114,7 @@ stays as it is."
                                    (format nil "Renamed ~a to ~a" old new)))))
                     :default :current)))
 
-(define-command git-branch-reset ()
+(define-command git-branch-reset (:cursors :once)
   "Move a branch, asked for, to a revision asked for, after asking: the
 branch checked out keeps the changes not committed (git refuses when they
 would be lost); its commits after the revision stay in git's reflog."
@@ -149,7 +149,7 @@ The status is read again."
                          (t (message "~a" failed))))
                  :after (lambda () (git-refresh-repository top))))
 
-(define-command git-branch-delete ()
+(define-command git-branch-delete (:cursors :once)
   "Delete a branch, asked for, not the one checked out: one with commits no
 other branch has is deleted only after asking again, as they would be found
 only in git's reflog then."
@@ -165,7 +165,7 @@ only in git's reflog then."
                                                       (format nil "Deleted ~a" branch)
                                                       (format nil "~a kept" branch))))))))
 
-(define-command git-branch-set-upstream ()
+(define-command git-branch-set-upstream (:cursors :once)
   "Set the upstream of a branch, asked for (the one checked out when nothing
 is typed), to a branch of a remote asked for: the one pull brings from and
 push sends to, and the status counts ahead and behind of."
@@ -250,7 +250,7 @@ as GIT-READ-NEW-DIRECTORY asks."
   (git-read-new-directory (format nil "Worktree for ~a at: " branch)
                           :initial (abbreviated-path (git-worktree-default-path top branch))))
 
-(define-command git-worktree-checkout ()
+(define-command git-worktree-checkout (:cursors :once)
   "Make a worktree for a branch asked for, in a directory asked for: the
 branch checked out there, to work on beside this one."
   (with-git-repository (top)
@@ -262,7 +262,7 @@ branch checked out there, to work on beside this one."
                           (git-run "Making a worktree" top (list "worktree" "add" path branch)
                                    (format nil "~a checked out in ~a" branch (abbreviated-path path)))))))))
 
-(define-command git-worktree-branch ()
+(define-command git-worktree-branch (:cursors :once)
   "Make a new branch, asked for, starting at a revision asked for, and a
 worktree for it in a directory asked for."
   (with-git-repository (top)
@@ -274,7 +274,7 @@ worktree for it in a directory asked for."
                                        (format nil "The new branch ~a checked out in ~a"
                                                name (abbreviated-path path)))))))))
 
-(define-command git-worktree-move ()
+(define-command git-worktree-move (:cursors :once)
   "Move a worktree, asked for, not the main one, to a directory asked for."
   (with-git-repository (top)
     (git-ask-worktree "Move worktree: " top
@@ -285,7 +285,7 @@ worktree for it in a directory asked for."
                                      (format nil "Moved the worktree to ~a" (abbreviated-path to))))))
                       :others t)))
 
-(define-command git-worktree-delete ()
+(define-command git-worktree-delete (:cursors :once)
   "Delete a worktree, asked for, not the main one, after asking: its directory
 goes, its branch stays. One with changes not committed is deleted only after
 asking again, as they would be lost."
@@ -302,7 +302,7 @@ asking again, as they would be lost."
                                                      (format nil "Deleted the worktree ~a" shown) "Worktree kept"))))
                       :others t)))
 
-(define-command git-worktree-status ()
+(define-command git-worktree-status (:cursors :once)
   "Show the status of a worktree, asked for, as \\[git] shows a repository's."
   (with-git-repository (top)
     (git-ask-worktree "Status of worktree: " top

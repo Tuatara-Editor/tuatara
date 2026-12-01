@@ -622,7 +622,7 @@ background, the editor free meanwhile."
                    'conflict-next 'conflict-previous 'conflict-keep-first-side 'conflict-keep-second-side
                    'conflict-keep-both-sides 'conflict-keep-base 'conflict-show-sides-diff)
 
-(define-command conflict-markers-mode ()
+(define-command conflict-markers-mode (:cursors :once)
   "Show the conflicts a merge left in the current buffer, and give it the
 keys that put them right, or stop. A conflict is the lines git writes where
 two changes to the same lines meet: <<<<<<< and the first side's name, the

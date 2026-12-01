@@ -249,11 +249,11 @@ so old. Asked again while they are read, nothing more is done."
                      :after (lambda () (setf (tuatara.buffer:buffer-local buffer 'git-rewind-reading-more) nil))
                      :quiet t :buffer buffer))))
 
-(define-command git-rewind-older ()
+(define-command git-rewind-older (:cursors :once)
   "Show the file or directory of this history as the commit before left it."
   (git-rewind-move 1))
 
-(define-command git-rewind-newer ()
+(define-command git-rewind-newer (:cursors :once)
   "Show the file or directory of this history as the commit after left it."
   (git-rewind-move -1))
 
@@ -269,7 +269,7 @@ reading it."
                                         (escape-controls (git-commit-subject revision)))
                                 :value i)))
 
-(define-command git-rewind-to ()
+(define-command git-rewind-to (:cursors :once)
   "Show the file or directory of this history as a commit chosen from its log
 left it, the latest first, by its hash, date, author or subject: of a
 directory's, from the commits read so far (\\[git-rewind-older] past the oldest
@@ -282,14 +282,14 @@ reads more)."
                   :require-match t :keep-order t)))
       (when (integerp index) (git-rewind-show (current-buffer) index)))))
 
-(define-command git-rewind-show-commit ()
+(define-command git-rewind-show-commit (:cursors :once)
   "Show the commit that left the file or directory of this history as it is
 shown: what it says and its changes."
   (let ((revision (git-rewind-commit-shown (current-buffer))))
     (when revision
       (git-show-commit (git-here) (git-commit-hash revision)))))
 
-(define-command git-rewind-copy-hash ()
+(define-command git-rewind-copy-hash (:cursors :once)
   "Copy the short hash of the commit that left the file or directory of this
 history as it is shown."
   (let ((revision (git-rewind-commit-shown (current-buffer))))
@@ -330,7 +330,7 @@ there, said so."
 
 ;;; The command
 
-(define-command git-rewind ()
+(define-command git-rewind (:cursors :once)
   "Go back through git's history a commit at a time, and come back. In a file,
 or on a file's line of a status, the file is shown as its latest commit left
 it, in a buffer of its own in its mode, read only, on the line you were on. In

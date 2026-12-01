@@ -177,16 +177,17 @@ characters selected reaches.")
 (defun click-run (buffer position)
   "The run of characters of one CLICK-CLASS around POSITION in BUFFER, as two
 values, its start and end, within *CLICK-RUN-REACH* octets either side; on a
-bracket, the bracketed group, or the bracket alone when it has no partner. NIL
+bracket, the bracketed group, or the bracket alone when it has no partner
+within that reach. NIL
 at a line's end with nothing before it."
   (let* ((char (tuatara.buffer:buffer-char-at buffer position))
          (before (buffer-char-before buffer position))
          (class (click-class char)))
     (cond ((and char (find char tuatara.text:*openers*))
-           (values position (sexp-end-after buffer position)))
+           (values position (sexp-end-after buffer position :limit *click-run-reach*)))
           ((and char (find char tuatara.text:*closers*))
            (let ((after (tuatara.buffer:buffer-forward-char buffer position)))
-             (multiple-value-bind (start balanced) (sexp-start-before buffer after)
+             (multiple-value-bind (start balanced) (sexp-start-before buffer after :limit *click-run-reach*)
                (values (if balanced start position) after))))
           ((or class (click-class before))
            (let ((class (or class (click-class before))))
@@ -239,7 +240,7 @@ refused (TUATARA.FRONTEND:DROPPED-NAME-P)."
             buffer))
     (error (e) (values nil (princ-to-string e)))))
 
-(define-command open-dropped-files ()
+(define-command open-dropped-files (:cursors :once)
   "Visit the files dropped on the window, in the window they were dropped on,
 as \\[find-file] does, the last one shown; safely, as
 \\[universal-argument] \\[find-file] does, when *OPEN-DROPPED-FILES-SAFELY* is

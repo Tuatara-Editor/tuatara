@@ -129,7 +129,7 @@ buffer."
                                                 22 :elide nil)
                                    words)))))
 
-(define-command about-tuatara ()
+(define-command about-tuatara (:cursors :once)
   "Show *About Tuatara*, the page that introduces Tuatara.
 It gives the version, the copyright and licence, where its ideas come from,
 where its sources are and faults are reported, and the ways in for a newcomer
@@ -167,13 +167,13 @@ https://www.gnu.org/licenses/gpl-3.0.html")
           (render-pieces buffer (lambda () (list (subseq text from to))) :point :start)
           (show-buffer buffer)))))
 
-(define-command describe-copying ()
+(define-command describe-copying (:cursors :once)
   "Show the licence Tuatara comes under.
 It is the GNU General Public License, version 3 (or, as you choose, any later
 version)."
   (show-license "*GNU General Public License*" nil nil))
 
-(define-command describe-no-warranty ()
+(define-command describe-no-warranty (:cursors :once)
   "Show the part of the licence that says Tuatara comes with no warranty."
   (show-license "*No Warranty*" "15. Disclaimer of Warranty." "END OF TERMS AND CONDITIONS"))
 
@@ -266,7 +266,7 @@ version)."
   "Where Tuatara's ideas come from, as \\[describe-credits] shows them: each a name and
 the lines saying what came from it.")
 
-(define-command describe-credits ()
+(define-command describe-credits (:cursors :once)
   "Show where Tuatara's ideas come from: the projects it owes, and what it took
 from each."
   (let ((buffer (buffer-in-mode "*Credits*" 'about-mode)))

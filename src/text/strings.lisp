@@ -164,9 +164,34 @@ the order of the octets and is left out."
                                                :external-format (list encoding :replacement (code-char #xFFFD)))))
         (octets-string octets :start start :end end))))
 
+(declaim (inline word-char-p name-char-p))
 (defun word-char-p (char)
-  "True for characters that make up words: letters and digits."
-  (and char (or (alpha-char-p char) (digit-char-p char))))
+  "True for characters that make up words: letters and digits, of any
+script; NIL for NIL."
+  (and char (alphanumericp char)))
+
+(defun apostrophe-p (c)
+  "True for an apostrophe, which a word may hold between its letters (don't, it’s)."
+  (or (char= c #\') (char= c #\RIGHT_SINGLE_QUOTATION_MARK)))
+
+(declaim (inline string-at-p))
+(defun string-at-p (prefix text position &optional (end (length text)))
+  "True when the string PREFIX stands in TEXT at POSITION and ends by END, which
+is the length of TEXT unless given."
+  (let ((stop (+ position (length prefix))))
+    (and (<= stop end) (string= prefix text :start2 position :end2 stop))))
+
+(defun unescape-with (text table)
+  "TEXT with each backslash before a character TABLE names, an alist of that
+character to what the pair stands for (a character or a string), written as
+what it stands for; any other backslash is itself."
+  (with-output-to-string (out)
+    (let ((i 0) (n (length text)))
+      (loop while (< i n)
+            do (let ((meant (and (char= (char text i) #\\) (< (1+ i) n) (assoc (char text (1+ i)) table))))
+                 (cond ((null meant) (write-char (char text i) out) (incf i))
+                       (t (if (characterp (cdr meant)) (write-char (cdr meant) out) (write-string (cdr meant) out))
+                          (incf i 2))))))))
 
 (defun letter-or-mark-p (char)
   "True for a character words of a language are made of: a letter, or a mark
@@ -176,8 +201,19 @@ never a digit, as WORD-CHAR-P takes."
 
 (defun name-char-p (char)
   "True for characters that make up a name, a word with _ in it as well:
-letters, digits and _."
+letters, digits and _, the characters \\w and \\b of a search pattern take
+for a word's; NIL for NIL."
   (or (word-char-p char) (eql char #\_)))
+
+(defun escaped-codes-decoded (text pattern radix)
+  "TEXT with each match of PATTERN, a regular expression whose one group is
+the digits of a character's code in RADIX (\\\\([0-7]{3}) for \\NNN in
+octal), made the character of that code."
+  (cl-ppcre:regex-replace-all pattern text
+                              (lambda (match code)
+                                (declare (ignore match))
+                                (string (code-char (parse-integer code :radix radix))))
+                              :simple-calls t))
 
 (defparameter *blank-characters* '(#\Space #\Tab #\Newline #\Return #\Page)
   "The characters that are blanks between words in text: space, tab, newline,
@@ -354,12 +390,21 @@ number of fields."
           collect (octets-string octets :start from :end at)
         while (< at end)))
 
-(defun whole-number (text &key (start 0) end (radix 10) most-digits)
+(declaim (inline ascii-digit-p))
+(defun ascii-digit-p (char &optional (radix 10))
+  "The weight of CHAR as a digit in RADIX (2 to 36) when it is an ASCII digit
+or letter, as 7 for 7 and 11 for b in radix 16; NIL for any other character,
+the digits of other scripts (Arabic-Indic, full-width) among them, which no
+file format or command line writes numbers with."
+  (and (< (char-code char) 128) (digit-char-p char radix)))
+
+(defun whole-number (text &key (start 0) end (radix 10) most-digits digits-only)
   "TEXT, a string, or its part from START to END, read as a whole number in
-RADIX: digits, a + or - right before them, and spaces, tabs or line breaks
-around, as CL:PARSE-INTEGER reads them (\" -42\" is -42, \"ff\" in radix 16
-is 255). NIL when TEXT is not a string, when START or END are not within it,
-and when the part is anything else: empty, blanks alone, a sign alone, a
+RADIX: ASCII digits (ASCII-DIGIT-P), a + or - right before them, and spaces,
+tabs or line breaks around, as CL:PARSE-INTEGER reads them (\" -42\" is -42,
+\"ff\" in radix 16 is 255). With DIGITS-ONLY, the digits alone, no sign and
+no blanks. NIL when TEXT is not a string, when START or END are not within
+it, and when the part is anything else: empty, blanks alone, a sign alone, a
 stray character anywhere. With MOST-DIGITS, also NIL for more digits than
 that, which are then not read, so that a number of a million digits in a
 file costs no more than a short one."
@@ -367,12 +412,14 @@ file costs no more than a short one."
     (let ((end (or end (length text))))
       (when (and (integerp start) (integerp end) (<= 0 start end (length text)))
         (let ((at start))
-          (loop while (and (< at end) (blank-char-p (char text at))) do (incf at))
-          (when (and (< at end) (member (char text at) '(#\+ #\-))) (incf at))
+          (unless digits-only
+            (loop while (and (< at end) (blank-char-p (char text at))) do (incf at))
+            (when (and (< at end) (member (char text at) '(#\+ #\-))) (incf at)))
           (let ((digits at))
-            (loop while (and (< at end) (digit-char-p (char text at) radix)) do (incf at))
+            (loop while (and (< at end) (ascii-digit-p (char text at) radix)) do (incf at))
             (when (and (> at digits) (or (null most-digits) (<= (- at digits) most-digits)))
-              (loop while (and (< at end) (blank-char-p (char text at))) do (incf at))
+              (unless digits-only
+                (loop while (and (< at end) (blank-char-p (char text at))) do (incf at)))
               (when (= at end)
                 (parse-integer text :start start :end end :radix radix)))))))))
 
@@ -383,7 +430,7 @@ digits. Only the digits and the point are read, never anything else."
   (let ((point (position #\. text)))
     (and (plusp (length text))
          (<= (- (length text) (if point 1 0)) most-digits)
-         (every (lambda (c) (or (digit-char-p c) (char= c #\.))) text)
+         (every (lambda (c) (or (ascii-digit-p c) (char= c #\.))) text)
          (= (count #\. text) (if point 1 0))
          (let ((whole (subseq text 0 (or point (length text))))
                (part (if point (subseq text (1+ point)) "")))
@@ -493,7 +540,7 @@ over *NUMBER-WIDTH-MOST*."
                      (loop while (and (< j n) (find (char control j) "-0"))
                            do (if (char= (char control j) #\-) (setf left t) (setf zeros t))
                               (incf j))
-                     (let ((width-end (or (position-if-not #'digit-char-p control :start j) n)))
+                     (let ((width-end (or (position-if-not #'ascii-digit-p control :start j) n)))
                        (cond ((and (= j (1+ i)) (< j n) (char= (char control j) #\%))
                               (push "%" parts) (setf i (1+ j)))
                              ((and (< width-end n) (find (char control width-end) "ds") (> width-end j)

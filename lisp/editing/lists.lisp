@@ -217,15 +217,20 @@ nearest it, in a language whose rules name them.")
 
 (defun definition-ranges (query syntax from to)
   "The definitions QUERY names in SYNTAX's tree that touch octets FROM below
-TO, each (START . END): its captures called definition."
+TO, each (START . END) once, in order of START and then END: its captures called
+definition."
   (let ((ranges '()) (names (tuatara.syntax:query-captures query)))
     (tuatara.syntax:map-query-matches
      (lambda (pattern captures count)
        (declare (ignore pattern))
        (dotimes (i count)
          (when (string= "definition" (svref names (aref captures (* 4 i))))
-           (pushnew (cons (aref captures (+ 1 (* 4 i))) (aref captures (+ 2 (* 4 i)))) ranges :test #'equal))))
+           (pushnew (cons (aref captures (+ 1 (* 4 i))) (aref captures (+ 2 (* 4 i)))) ranges))))
      query (tuatara.syntax:syntax-tree syntax) (tuatara.syntax:syntax-rope syntax) from to)
+    (setf ranges (sort ranges (lambda (a b) (or (< (car a) (car b)) (and (= (car a) (car b)) (< (cdr a) (cdr b)))))))
+    (loop for tail on ranges
+          while (cdr tail)
+          do (loop while (and (cdr tail) (equal (car tail) (cadr tail))) do (setf (cdr tail) (cddr tail))))
     ranges))
 
 (defun definitions-around (query syntax position)

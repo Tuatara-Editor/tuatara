@@ -659,3 +659,12 @@
   (let* ((text (format nil "* Code~%#+begin_src sh~%echo~%#+end_src~%* Settings~%#+PROPERTY: header-args :tangle out.sh~%"))
          (tree (tuatara.defaults::org-parse text)))
     (is string= ":tangle out.sh" (tuatara.defaults::org-file-properties-read tree "header-args"))))
+
+(define-modal-test (org dblock-own-content-not-hidden)
+  ;; a block whose line says :content or :name of its own is made all the same, from its own text
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 40 15 2 10 2026))
+        (text (format nil "* A~%:LOGBOOK:~%CLOCK: [2026-10-02 Fri 08:00]--[2026-10-02 Fri 09:00] =>  1:00~%:END:~%~
+                           #+BEGIN: clocktable :content \"x\" :name other~%old~%#+END:~%")))
+    (let ((after (org-text-after "C-u 4 j C-c C-c" text)))
+      (true (search "*Total time*" after) "~a" after)
+      (false (search "old" after) "~a" after))))

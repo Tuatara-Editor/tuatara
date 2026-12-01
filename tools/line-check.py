@@ -31,13 +31,12 @@ so is everything below the scissors line git commit -v writes. The commit-msg
 hook of tools/git-hooks runs it.
 """
 import re
-import subprocess
 import sys
 import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from repositories import report
+from repositories import report, text_lines, tracked_files
 
 CODE_COLUMN = 120
 DOCUMENT_COLUMN = 80
@@ -55,14 +54,6 @@ ONLY_LINK = re.compile(r"^\s*([-+*]\s+)?(\[\[[^\]]*\](\[[^\]]*\])?\]|<?https?://
 SCISSORS = re.compile(r"^# -+ >8 -+$")
 TRAILER = re.compile(r"^[A-Za-z-]+: ")
 ONLY_URL = re.compile(r"^\s*<?https?://\S*>?$")
-
-
-def tracked_files(root):
-    """The files of ROOT's repository that are kept in it, as relative path strings; every file when ROOT has none."""
-    done = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True)
-    if done.returncode == 0:
-        return sorted(name for name in done.stdout.decode().split("\0") if name)
-    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts)
 
 
 def columns(line):
@@ -84,9 +75,9 @@ def script_p(path):
 def long_lines(path, text):
     """The (line number, length) of each line of TEXT, a file at PATH, past the column for that kind of file."""
     if path.suffix in CODE or not path.suffix:
-        return [(n, columns(line)) for n, line in enumerate(text.splitlines(), 1) if columns(line) > CODE_COLUMN]
+        return [(n, columns(line)) for n, line in enumerate(text_lines(text), 1) if columns(line) > CODE_COLUMN]
     found, inside = [], False
-    for n, line in enumerate(text.splitlines(), 1):
+    for n, line in enumerate(text_lines(text), 1):
         if inside:
             inside = not BLOCK_END.match(line)
         elif BLOCK_START.match(line):
@@ -100,7 +91,7 @@ def long_lines(path, text):
 def checked_files(root):
     """The files of ROOT's repository whose lines are held to a column, as relative path strings: code, scripts
     with no ending, and documents."""
-    return [name for name in tracked_files(root)
+    return [name for name in tracked_files(root, everything_without_git=True)
             if not name.startswith(SKIPPED) and name not in UNBROKEN
             and (Path(name).suffix in CODE | DOCUMENTS
                  or (not Path(name).suffix and script_p(Path(root) / name)))]
@@ -111,7 +102,7 @@ def message_warnings(text):
     columns, a sentence naming the line. A comment line, a trailer, a line that is only a URL and all that follows
     the scissors line are not looked at."""
     said, number = [], 0
-    for line in text.splitlines():
+    for line in text_lines(text):
         if SCISSORS.match(line):
             break
         if line.startswith("#"):

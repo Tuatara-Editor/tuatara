@@ -1460,7 +1460,6 @@ has, ended after."
   (false (tuatara.syntax::string-type-p "identifier"))
   (is = 0 (least-consed (lambda () (tuatara.syntax::string-type-p "call_expression")))))
 
-
 (define-test (syntax moving-by-the-tree-waits-briefly)
   ;; moving by the tree asks the program parsing with a short wait, so one that
   ;; hangs holds the editor a quarter of a second, not the usual wait
@@ -1477,13 +1476,30 @@ has, ended after."
                 (progn (tuatara.syntax:node-ancestry syntax 12 13)
                        (tuatara.syntax:select-node syntax 12 13 :larger))
              (sb-int:unencapsulate 'tuatara.syntax::call-send 'seconds))
-           (is equal '(1/4 1/4) waits))
+           (is equal '(1/4 1/4) waits)
+           ;; an edit while a parse was given up for want of memory asks whether memory is back, briefly too
+           (let ((asked '()))
+             (sb-int:encapsulate 'tuatara.syntax:helper-memory 'asked
+                                 (lambda (function helper &rest keys)
+                                   (push keys asked)
+                                   (apply function helper keys)))
+             (unwind-protect
+                  (progn (setf (tuatara.syntax::syntax-broken syntax) :short)
+                         (tuatara.buffer:buffer-insert buffer 0 " "))
+               (sb-int:unencapsulate 'tuatara.syntax:helper-memory 'asked))
+             (is equal '((:quick t)) asked)))
       (tuatara.syntax:detach-syntax buffer)
       (tuatara.buffer:kill-buffer buffer))))
 
 (define-test (syntax machine-memory-asked-once)
   ;; the machine's memory, asked for each parse's limit, is asked of the system once
-  (let ((memory (tuatara.syntax::physical-memory)))
+  (let ((memory (tuatara.runtime:physical-memory)))
     (true (plusp memory))
-    (is eql memory tuatara.syntax::**physical-memory**)
-    (is eql memory (tuatara.syntax::physical-memory))))
+    (is eql memory tuatara.runtime::**physical-memory**)
+    (is eql memory (tuatara.runtime:physical-memory))
+    ;; one figure for the heap's size and the parses' limits
+    (sb-int:encapsulate 'tuatara.program::memory-limit-kb 'none (lambda (f &rest arguments)
+                                                                  (declare (ignore f arguments))
+                                                                  nil))
+    (unwind-protect (is eql (floor memory 1024) (tuatara.program::memory-kb))
+      (sb-int:unencapsulate 'tuatara.program::memory-limit-kb 'none))))

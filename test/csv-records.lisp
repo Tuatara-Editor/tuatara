@@ -33,6 +33,15 @@ newline outside double quotes, or the end."
                (#\Newline (unless quoted (return-from string-record-end i)))))
     (length text)))
 
+(define-test (csv-records field-values-unquoted)
+  ;; a quoted value without its quotes, a doubled quote inside read as one, blanks about it dropped
+  (flet ((value (text) (tuatara.defaults::csv-field-value text 0 (length text))))
+    (is string= "plain" (value "plain"))
+    (is string= "a b" (value " \"a b\" "))
+    (is string= "say \"hi\"" (value "\"say \"\"hi\"\"\""))
+    (is string= "\"" (value "\"\"\"\""))
+    (is string= "" (value "\"\""))))
+
 (define-test (csv-records ends-and-starts-agree)
   ;; every record's end and start, read where the text is kept, as a scan of the string has them
   (let* ((text (csv-test-text 400))

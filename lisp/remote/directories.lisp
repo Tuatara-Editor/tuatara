@@ -276,30 +276,32 @@ file system here has no room for it (REMOTE-DOWNLOAD's ROOM)."
           (unless done
             (ignoring-errors-reported ("taking away ~a" temporary) (tuatara.io:remove-file temporary))))))))
 
-(defun remote-copy-up (from to)
-  "Copy the file FROM, here, to TO, a new name on another machine, with
-FROM's permissions, never over a file there (REMOTE-UPLOAD)."
+(defun remote-upload-from (from to expected &key keep-permissions)
+  "Send the file FROM, here, as TO on another machine (REMOTE-UPLOAD), with
+FROM's permissions when KEEP-PERMISSIONS is true. EXPECTED is given the
+attributes of what is at TO, NIL for nothing, and gives the reason to refuse,
+or NIL to go on."
   (multiple-value-bind (host path) (remote-name-parts to)
     (let ((fd (tuatara.io:open-for-reading from nil :accept '(:regular))))
       (unwind-protect
            (let ((stamp (tuatara.io:fd-stamp fd from)))
-             (remote-upload host path fd (tuatara.io:stamp-size stamp)
-                            :permissions (logand (tuatara.io:stamp-mode stamp) #o777)
-                            :expected (lambda (attributes) (and attributes "a file of that name is there"))))
+             (apply #'remote-upload host path fd (tuatara.io:stamp-size stamp) :expected expected
+                    (and keep-permissions (list :permissions (logand (tuatara.io:stamp-mode stamp) #o777)))))
         (sb-posix:close fd)))))
+
+(defun remote-copy-up (from to)
+  "Copy the file FROM, here, to TO, a new name on another machine, with
+FROM's permissions, never over a file there (REMOTE-UPLOAD)."
+  (remote-upload-from from to (lambda (attributes) (and attributes "a file of that name is there"))
+                      :keep-permissions t))
 
 (defun remote-send-file (from to)
   "Write the file FROM, here, as TO on another machine, over a file of that
 name there, never over a directory or anything else (REMOTE-UPLOAD): what an
 export made from a file there is sent back beside it as."
-  (multiple-value-bind (host path) (remote-name-parts to)
-    (let ((fd (tuatara.io:open-for-reading from nil :accept '(:regular))))
-      (unwind-protect
-           (remote-upload host path fd (tuatara.io:stamp-size (tuatara.io:fd-stamp fd from))
-                          :expected (lambda (attributes)
-                                      (and attributes (not (eq (remote-kind attributes) :file))
-                                           "something that is no file is there")))
-        (sb-posix:close fd)))))
+  (remote-upload-from from to (lambda (attributes)
+                                (and attributes (not (eq (remote-kind attributes) :file))
+                                     "something that is no file is there"))))
 
 (defun remote-copy-file (from to)
   "Copy the file FROM to TO, a new name, either or both on another machine;

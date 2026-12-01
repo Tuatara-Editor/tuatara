@@ -68,10 +68,10 @@ git or it says none."
 LEAST, a list of numbers (2 41), or newer (GIT-VERSION)."
   (let ((version (git-version git)))
     (and version
+         ;; a number missing counts as 0, so (2) is older than (2 0 5)
          (loop for want in least
-               for have = (pop version)
-               do (cond ((null have) (return (zerop want)))
-                        ((> have want) (return t))
+               for have = (or (pop version) 0)
+               do (cond ((> have want) (return t))
                         ((< have want) (return nil)))
                finally (return t)))))
 
@@ -310,7 +310,7 @@ short as 7 digits too. What a commit says of itself (its subject, its
 author) is never taken for one."
   (and (stringp text)
        (if short (<= 7 (length text) 64) (member (length text) '(40 64)))
-       (every (lambda (c) (digit-char-p c 16)) text)))
+       (every (lambda (c) (tuatara.text:ascii-digit-p c 16)) text)))
 
 (defparameter *git-look-seconds* 30
   "How long git may take to tell the change gutter and rimu's lists what it
@@ -450,7 +450,17 @@ ready or may not be shown the repository (your home directory or one holding
 it), held by Landlock; where neither can hold it, GIT-REFUSED is signalled
 saying why. The git run, and asked for its version, is then the system's own
 \(TUATARA.IO:SANDBOX-FIND-PROGRAM). TIMED-OUT, a cons, has its car made true
-when git is ended for running past SECONDS."
+when git is ended for running past SECONDS. An argument holding an octet that
+is not UTF-8 (a raw byte's character, as a file's name read from git may
+hold) is refused, GIT-REFUSED signalled naming it: a program's arguments are
+given as UTF-8, and git would be asked for another name. Such a name goes to
+git on its standard input (INPUT) instead, where its octets are kept."
+  (let ((raw (find-if (lambda (argument)
+                        (find-if (lambda (c) (tuatara.text:raw-byte-code-p (char-code c))) argument))
+                      arguments)))
+    (when raw
+      (error 'git-refused :operation (or (first (git-command-words arguments)) "") :path directory
+                          :reason (format nil "~a is not UTF-8, and git can be given it only as UTF-8" raw))))
   (when reading
     (setf git (or (tuatara.io:sandbox-find-program "git")
                   (error 'git-refused :operation (or (first (git-command-words arguments)) "") :path directory
@@ -561,26 +571,37 @@ comes, and git is ended once it returns true."
                                     for equals = (position #\= setting)
                                     when (and equals (uiop:string-prefix-p "GIT_" setting))
                                       collect (list (subseq setting 0 equals) (subseq setting (1+ equals))))))
-         (stopped nil) (too-large nil) (piece (make-array 0 :element-type '(unsigned-byte 8) :adjustable t
-                                                             :fill-pointer 0)))
-    (labels ((take-lines (octets count)
+         (stopped nil) (too-large nil)
+         ;; the line not yet ended: its octets, PIECE-LENGTH of them, at the start of PIECE
+         (piece (make-array 256 :element-type '(unsigned-byte 8))) (piece-length 0))
+    (declare (type (simple-array (unsigned-byte 8) (*)) piece) (type fixnum piece-length))
+    (labels ((add-to-piece (octets start end)
+               ;; PIECE grown by doubling when the octets do not fit
+               (let ((needed (+ piece-length (- end start))))
+                 (when (> needed (length piece))
+                   (let ((grown (make-array (max needed (* 2 (length piece))) :element-type '(unsigned-byte 8))))
+                     (replace grown piece :end2 piece-length)
+                     (setf piece grown)))
+                 (replace piece octets :start1 piece-length :start2 start :end2 end)
+                 (setf piece-length needed)))
+             (take-lines (octets count)
                ;; each whole line given to LINE as text, what follows the last kept for the next piece
                (loop with start = 0
                      for end = (position 10 octets :start start :end count)
                      until (or stopped too-large)
                      do (cond ((null end)
-                               (loop for i from start below count do (vector-push-extend (aref octets i) piece))
-                               (when (> (length piece) limit) (setf too-large t))
+                               (add-to-piece octets start count)
+                               (when (> piece-length limit) (setf too-large t))
                                (return))
                               (t
-                               (loop for i from start below end do (vector-push-extend (aref octets i) piece))
-                               (if (> (length piece) limit)
+                               (add-to-piece octets start end)
+                               (if (> piece-length limit)
                                    (setf too-large t)
                                    (let ((text (piece-text)))
-                                     (setf (fill-pointer piece) 0 start (1+ end))
+                                     (setf piece-length 0 start (1+ end))
                                      (when (funcall line text) (setf stopped t))))))))
              (piece-text ()
-               (tuatara.text:lenient-string (coerce piece '(simple-array (unsigned-byte 8) (*)))))
+               (tuatara.text:lenient-string piece :end piece-length))
              (run (fd)
                (tuatara.io:sandbox-run (first command) (rest command)
                                        :input fd :seconds seconds
@@ -598,7 +619,7 @@ comes, and git is ended once it returns true."
                               :reason (format nil "neither bwrap (~a) nor Landlock (~a) can shut git in here"
                                               (or held "it is not ready") said)))
         ;; a last line with no newline after it
-        (when (and line (eq outcome :done) (plusp (length piece)) (not stopped))
+        (when (and line (eq outcome :done) (plusp piece-length) (not stopped))
           (when (funcall line (piece-text)) (setf stopped t)))
         (when (and (eq outcome :timeout) timed-out) (setf (car timed-out) t))
         (let ((too-large (or too-large (eq outcome :too-much))))

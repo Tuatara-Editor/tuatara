@@ -253,7 +253,7 @@ otherwise, and go on with what was waiting for it."
                                                     :edits edits)))))
       (when (format-job-then job) (funcall (format-job-then job) buffer formatted)))))
 
-(define-command format-buffer ()
+(define-command format-buffer (:cursors :once)
   "Lay out the code of the current buffer as its language's formatter does
 \(*LANGUAGE-FORMATTERS*, else the language's usual one: rustfmt, ruff,
 clang-format, shfmt...), in the background, shut in the sandbox; the
@@ -290,16 +290,23 @@ and has changed since it last was."
 (defun format-before-save (buffer)
   "Before BUFFER is saved, when it is to be formatted first (FORMAT-WANTED-P):
 start formatting it and return :LATER, the save made once that is over,
-laid out or, when the formatter failed, as it is."
-  (when (and (format-wanted-p buffer) (not (formatting-p buffer)))
-    (let ((path *save-path*) (then *save-then*))
-      (start-formatting buffer :then (lambda (b formatted)
-                                       (declare (ignore formatted))
-                                       ;; formatted or not, not tried again for this save
-                                       (setf (tuatara.buffer:buffer-local b 'formatted-at)
-                                             (tuatara.buffer:buffer-content-number b))
-                                       (save-buffer-with-care b :path path :then then)))
-      :later)))
+laid out or, when the formatter failed, as it is. A save asked for while a
+save's formatting goes on returns :LATER too, saying so: the save under way
+writes the text laid out."
+  (cond ((and (tuatara.buffer:buffer-local buffer 'formatting-to-save) (formatting-p buffer))
+         (message "~a is being formatted: it is saved once that is over" (tuatara.buffer:buffer-name buffer))
+         :later)
+        ((and (format-wanted-p buffer) (not (formatting-p buffer)))
+         (let ((path *save-path*) (then *save-then*))
+           (setf (tuatara.buffer:buffer-local buffer 'formatting-to-save) t)
+           (start-formatting buffer :then (lambda (b formatted)
+                                            (declare (ignore formatted))
+                                            ;; formatted or not, not tried again for this save
+                                            (setf (tuatara.buffer:buffer-local b 'formatted-at)
+                                                  (tuatara.buffer:buffer-content-number b)
+                                                  (tuatara.buffer:buffer-local b 'formatting-to-save) nil)
+                                            (save-buffer-with-care b :path path :then then)))
+           :later))))
 
 (defun install-format ()
   "Have buffers of the languages in *FORMAT-ON-SAVE* formatted before they are saved."

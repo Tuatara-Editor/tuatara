@@ -173,15 +173,16 @@ is refused for names this Tuatara lacks only as it loads in the editor
                                                                        *package-child-line-limit*)
                               while line
                               do (incf read (length line))
-                              (cond ((> read *package-child-said-limit*))
-                                    ((string= line *package-compiling-line*)
+                              (cond ((string= line *package-compiling-line*)
                                      ;; PACKAGE-FETCH is defined in a later file: called, not inlined
                                      (locally (declare (notinline package-fetch-compiled (setf package-fetch-compiled)))
                                        (unless (package-fetch-compiled job)
                                          (setf (package-fetch-compiled job) t)
                                          (message "Compiling the package ~a in the background..." name))))
+                                    ((> read *package-child-said-limit*))
                                     (t (push line said)
-                                       (when (> (incf kept) *package-child-said-lines*)
+                                       ;; cut back to the last lines only when twice as many are held
+                                       (when (> (incf kept) (* 2 *package-child-said-lines*))
                                          (setf said (subseq said 0 *package-child-said-lines*) kept
                                                *package-child-said-lines*)))))
                         (sb-ext:process-wait process)
@@ -190,12 +191,14 @@ is refused for names this Tuatara lacks only as it loads in the editor
                       :environment (package-child-environment request token))))
            (tuatara.runtime:job-check-stop)
            (cond ((eql code 0) (values t (read-structures-file (structures-file request))))
-                 (t (let ((words (format nil
+                 (t (let* ((limit *package-child-said-lines*)
+                           (words (format nil
                                          "The package ~a could not be compiled apart from the editor, ~
                                           and is compiled as it loads~@[: ~{~a~^ ~}~]"
                                          name
                                          (reverse (mapcar (lambda (l) (string-trim " ;" l))
-                                                          (remove "" said :test #'string=))))))
+                                                          (remove "" (subseq said 0 (min kept limit))
+                                                                  :test #'string=))))))
                       ;; *Messages* is the editor's
                       (defer-action (lambda () (log-message words))))
                     nil)))

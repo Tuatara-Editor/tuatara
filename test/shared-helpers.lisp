@@ -21,6 +21,15 @@ to every part that asks.")
     (true (tuatara.io:entry-name-p name) "~s" name)
     (false (tuatara.io:entry-name-p name :controls t) "~s" name)))
 
+(define-test (shared-helpers string-at-one-way)
+  ;; a prefix standing in a text at a position, by an end given or the text's own
+  (true (tuatara.text:string-at-p "ab" "xabc" 1))
+  (false (tuatara.text:string-at-p "ab" "xabc" 0))
+  (false (tuatara.text:string-at-p "abc" "xabc" 1 3))
+  (true (tuatara.text:string-at-p "abc" "xabc" 1 4))
+  (false (tuatara.text:string-at-p "ab" "xa" 1))
+  (true (tuatara.text:string-at-p "" "x" 1)))
+
 (define-test (shared-helpers c-called-one-way)
   ;; C is called through functions made with DEFINE-C-FUNCTION, which the runtime holds so that every
   ;; layer can use it: the runtime's own calls, the syntax helper's and the terminal's go through it
@@ -69,6 +78,12 @@ to every part that asks.")
   (is string= "0.5 seconds" (tuatara.dates:duration-words 1/2))
   (is string= "0.25 seconds" (tuatara.dates:duration-words 0.25))
   (is string= "0.012 seconds" (tuatara.dates:duration-words 0.012))
+  ;; rounded up to the next digit, never "1." nor "0.100"; less than none is no error
+  (is string= "1 second" (tuatara.dates:duration-words 0.996))
+  (is string= "1 second" (tuatara.dates:duration-words 0.999))
+  (is string= "0.95 seconds" (tuatara.dates:duration-words 0.95))
+  (is string= "0.1 seconds" (tuatara.dates:duration-words 0.0996))
+  (is string= "0 seconds" (tuatara.dates:duration-words -0.5))
   (is string= "2.4 seconds" (tuatara.dates:duration-words 2.43))
   (is string= "1 minute 0 seconds" (tuatara.dates:duration-words 59.96))
   (is string= "3 minutes 12 seconds" (tuatara.dates:duration-words 192.4))

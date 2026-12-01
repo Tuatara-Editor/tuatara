@@ -593,3 +593,18 @@ begun in, as work in the background does, for the test of ORG-CAPTURE-WITH."
               :text "x" :width 120 :height 16)
     (let ((text (file-text agenda)))
       (true (cl-ppcre:scan (format nil "\\*\\* Post form +:reminder:notify:~%<2026-03-23 Mon 10:00>~%") text) "~a" text))))
+
+(define-modal-test (capture journal-listed-away-from-the-editor)
+  ;; filing a capture into the journal walks the journal's directory on a thread of its own, once
+  (with-capture (dir agenda)
+    (setf tuatara.defaults::*journal-entries-kept* nil)
+    (let ((threads '()))
+      (sb-int:encapsulate 'tuatara.defaults::files-under 'capture-thread
+                          (lambda (function &rest arguments)
+                            (push sb-thread:*current-thread* threads)
+                            (apply function arguments)))
+      (unwind-protect (run-keys "SPC a c j W r o t e SPC i t C-c C-c" :text "x" :width 100 :height 16)
+        (sb-int:unencapsulate 'tuatara.defaults::files-under 'capture-thread))
+      (true threads "listed")
+      (false (member sb-thread:*current-thread* threads) "not on the editor's thread")
+      (is = 1 (length (journal-files dir))))))

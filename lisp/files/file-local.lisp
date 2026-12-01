@@ -47,7 +47,7 @@ are taken, as it is opened (FILE-DECLARES).")
 number, T or NIL, or else the text itself (a name)."
   (let ((text (string-trim '(#\Space #\Tab) text)))
     ;; nine digits at most: no setting takes more, and a longer number is kept as text
-    (cond ((and (<= 1 (length text) 9) (every #'digit-char-p text)) (parse-integer text))
+    (cond ((whole-number text :digits-only t :most-digits 9))
           ((string-equal text "t") t)
           ((string-equal text "nil") nil)
           (t text))))
@@ -229,7 +229,7 @@ mode first, and say which of them are left alone; then call
         (append (remove 'take-file-local-settings tuatara.buffer:*find-file-functions*)
                 (list 'take-file-local-settings))))
 
-(define-command describe-file-local-settings ()
+(define-command describe-file-local-settings (:cursors :once)
   "Show how a file names settings for itself, on its first line between -*- and
 -*- or in a Local Variables: block near its end: where each may stand, the
 settings that are taken and the values they take, and what is left alone and

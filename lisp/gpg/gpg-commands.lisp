@@ -242,7 +242,7 @@ loopback, is asked for when not given, and wiped once gpg has it."
     (gpg-file-to path target "encrypt" (gpg-encrypt-arguments encryption)
                  (format nil "Encrypted as ~a~@[ to ~{~a~^, ~}~]~:[~; with a passphrase~]" (abbreviated-path target)
                          (or (getf encryption :key-words) (getf encryption :keys)) (getf encryption :symmetric))
-                 :then then :after after
+                 :status "END_ENCRYPTION" :then then :after after
                  :passphrase (if passphrase-p
                                  passphrase
                                  (gpg-passphrase-for (tuatara.io:native-file-name path) :encrypting encryption)))))
@@ -268,7 +268,7 @@ an error saying why when there is none to VERB. Elsewhere, or with
         (let ((path (shown-file-argument prompt)))
           (values (list path) (tuatara.io:native-file-name path))))))
 
-(define-command gpg-encrypt-file ()
+(define-command gpg-encrypt-file (:cursors :once)
   "Encrypt the file shown (in a list of a directory, the files marked, or the
 one on the line; with \\[universal-argument], or where there is none, one asked
 for) each into FILE.gpg, to the keys or with a passphrase chosen in the
@@ -318,7 +318,7 @@ NIL when there is none."
     (or (and gpg (tuatara.io:find-program (tuatara.io:path-join (tuatara.io:parent-path gpg) "gpgconf")))
         (tuatara.io:sandbox-find-program "gpgconf"))))
 
-(define-command gpg-lock ()
+(define-command gpg-lock (:cursors :once)
   "Make gpg-agent forget every passphrase it keeps for a while (ten minutes,
 as it comes, its default-cache-ttl), of encrypted files and of your keys: the
 next to open one asks again. Text already open stays open: kill those
@@ -339,7 +339,7 @@ buffers too to lock it away."
                                        over 5 seconds")))
                        :asker :agent :quiet t)))
 
-(define-command gpg-decrypt-file ()
+(define-command gpg-decrypt-file (:cursors :once)
   "Decrypt the file shown (in a list of a directory, the files marked, or the
 one on the line; with \\[universal-argument], or where there is none, one asked
 for) into its name without .gpg, for you alone, after asking once: the text is
@@ -386,7 +386,7 @@ minibuffer's loopback, wiped once gpg has it; AFTER as RUN-GPG-WORK takes it."
                  (format nil "Signed: ~a" (abbreviated-path target))
                  :status "SIG_CREATED" :passphrase passphrase :after after)))
 
-(define-command gpg-sign-file ()
+(define-command gpg-sign-file (:cursors :once)
   "Sign the file shown (in a list of a directory, the files marked, or the one
 on the line; with \\[universal-argument], or where there is none, one asked for)
 with your key: a detached signature (FILE.sig, the file left as it is),
@@ -436,7 +436,7 @@ signature\" only for a single good signature on which gpg ended well."
             ((rest signatures) text)
             (t (concatenate 'string (string-upcase (subseq text 0 1)) (subseq text 1)))))))
 
-(define-command gpg-verify-file ()
+(define-command gpg-verify-file (:cursors :once)
   "Check the signature of the file shown (in a list of a directory, the files
 marked, or the one on the line; with \\[universal-argument], or where there is
 none, one asked for): a detached signature (FILE.sig, FILE.asc) against its
@@ -515,7 +515,7 @@ MESSAGE-----), to the keys or with a passphrase chosen in the minibuffer."
                                (run-gpg-work "encrypting the selection"
                                              (cons "--armor" (gpg-encrypt-arguments encryption))
                                              (lambda (output statuses ok said)
-                                               (if ok
+                                               (if (gpg-encrypted-p output statuses ok)
                                                    (when (replace-region-when-unchanged buffer start end version
                                                                                         output "Encrypting")
                                                      (message "The selection is encrypted in place"))
@@ -527,11 +527,11 @@ MESSAGE-----), to the keys or with a passphrase chosen in the minibuffer."
 at BEGIN in ROPE, as (START . END), the line end after it with it, its closing
 line ending at or before LIMIT; NIL when there is none, or STOP, the search's
 function asked whether to stop, said to."
-  (multiple-value-bind (stop after)
+  (multiple-value-bind (found after)
       (tuatara.syntax:search-forward rope (format nil "-----END PGP ~a-----"
                                                   (if (string= kind "SIGNED MESSAGE") "SIGNATURE" kind))
                                      :start begin :end limit :case-fold nil :stop stop)
-    (when (and stop (integerp after))
+    (when (and found (integerp after))
       (cons begin (if (and (< after (tuatara.text:rope-octet-length rope))
                            (= 10 (tuatara.text:rope-octet rope after)))
                       (1+ after)
@@ -710,7 +710,7 @@ before those of others, point on line POINT or kept."
   "The ID of KEY, one of GPG-KEYS: what a mark on it in the list of keys is kept by."
   (getf key :id))
 
-(define-command gpg-keys-manager ()
+(define-command gpg-keys-manager (:cursors :once)
   "List your GnuPG keys and those you have of others, in a section each: there
 \\<gpg-keys-mode>\\[list-mark-entry] marks one, \\[list-visit] shows its
 details, \\[gpg-keys-import] imports keys from a file, \\[gpg-keys-export]
@@ -753,7 +753,7 @@ background."
                       (message "No details of ~a: ~a" (getf key :id) (gpg-failure-words statuses said))))
                 :asker :agent :quiet t))
 
-(define-command gpg-keys-import ()
+(define-command gpg-keys-import (:cursors :once)
   "Import the keys in a file asked for (armoured or not) into your keyring; say what was imported."
   (let ((path (read-native-path "Import keys from: " :kind :file)))
     (when path
@@ -807,7 +807,7 @@ unchanged, changed (held already, more came with them) and not imported."
                       (message "No keys exported: ~a" (gpg-failure-words statuses said))))
                 :asker :agent))
 
-(define-command gpg-keys-export ()
+(define-command gpg-keys-export (:cursors :once)
   "Export the public part of the keys marked (or the one at the cursor), armoured, to a file asked for."
   (let ((keys (gpg-keys-chosen)))
     (if (null keys)
@@ -873,7 +873,7 @@ not, in words."
     (dolist (key keys (values deleted nil))
       (when (car cancel) (return (values deleted "stopped")))
       (multiple-value-bind (output statuses ok said)
-          (gpg-run (list "--batch" "--yes" (if (getf key :secret) "--delete-secret-and-public-key" "--delete-keys")
+          (gpg-run (list "--batch" (if (getf key :secret) "--delete-secret-and-public-key" "--delete-keys")
                          (getf key :fingerprint))
                    :asker :agent :cancel cancel)
         (declare (ignore output))

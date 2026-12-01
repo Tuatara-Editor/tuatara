@@ -58,9 +58,8 @@ letter, a digit or a sign, a capital not the same as its small letter.
 none."
   (let ((key (read-key prompt)))
     (when (quit-key-p key) (keyboard-quit-signal))
-    (let ((base (tuatara.frontend:key-base key)))
-      (cond ((and (characterp base) (graphic-char-p base) (char/= base #\Space)
-                  (not (tuatara.frontend:key-ctrl key)) (not (tuatara.frontend:key-meta key)))
+    (let ((base (plain-key-character key)))
+      (cond ((and base (graphic-char-p base) (char/= base #\Space))
              base)
             (t (message "~a names no register: a letter, a digit or a sign does"
                         (tuatara.frontend:key-description (tuatara.frontend:key-spec key)))
@@ -99,7 +98,7 @@ when there is nothing to keep."
                  (setf (tuatara.buffer:buffer-mark-active-p buffer) nil)))
               (t (message "The region is empty") nil)))))
 
-(define-command register-copy ()
+(define-command register-copy (:cursors :once)
   "Keep the selection under a character you type, as long as the editor runs:
 the text between point and mark, or the block of columns when a rectangle is
 selected (\\[rectangle-mark-mode]). \\[register-insert] puts it in again,
@@ -112,7 +111,7 @@ character replaces what was there. The kill ring is left as it was."
           (setf (gethash name *registers*) (make-register kind value (plaintext-sources (current-buffer))))
           (message "Register ~a keeps ~a" name (register-kind-words (gethash name *registers*))))))))
 
-(define-command register-point ()
+(define-command register-point (:cursors :once)
   "Keep where point is under a character you type, as long as the editor
 runs: \\[register-jump] goes back there, the text above it changed or not,
 and even after the buffer is closed when it was a file. A place worth keeping
@@ -126,7 +125,7 @@ beyond this session is a bookmark (\\[bookmark-set])."
               (make-register :position (make-register-place buffer anchor (file-place-here buffer offset))))
         (message "Register ~a keeps this place" name)))))
 
-(define-command register-number ()
+(define-command register-number (:cursors :once)
   "Keep a whole number under a character you type: the prefix argument, else
 one asked for. \\[register-add] adds to it and \\[register-insert] writes
 it into the text."
@@ -150,7 +149,7 @@ keeps, or before with FRONT."
                 (tuatara.buffer:buffer-mark-active-p buffer) nil)
           (message "Added to register ~a" name)))))
 
-(define-command register-add ()
+(define-command register-add (:cursors :once)
   "Add to what a register keeps: a number grows by the prefix argument (1
 without one, below 0 to take away), text has the selected text put after it.
 Asks for the character; the register must keep one of the two already."
@@ -164,7 +163,7 @@ Asks for the character; the register must keep one of the two already."
                 (message "Register ~a keeps ~d" name sum))
               (add-to-text-register name register (current-buffer) nil)))))))
 
-(define-command register-prepend ()
+(define-command register-prepend (:cursors :once)
   "Put the selected text before the text a register keeps, asked for by its
 character, as \\[register-add] puts it after."
   (let ((name (read-register-name "Prepend to register: ")))
@@ -206,7 +205,7 @@ A place in a buffer that kept no file, once closed, is said to be gone."
            (go-to-file-place (format nil "Register ~a" name) (register-place-place place) :other other))
           (t (message "Register ~a: its buffer was closed and had no file to go back to" name)))))
 
-(define-command register-jump ()
+(define-command register-jump (:cursors :once)
   "Go to the place a register keeps (\\[register-point]), asked for by its
 character: in its buffer, shown, point where it was set, moved with the text
 around it. When the buffer has been closed the file is visited again."
@@ -336,7 +335,7 @@ the object it keeps; another key means the list is out of date (KEEP-SHOWN-CURRE
 
 (keep-shown-current 'registers-mode 'registers-key)
 
-(define-command register-manager ()
+(define-command register-manager (:cursors :once)
   "List the registers in *Registers*, in a section for each kind they keep (a
 place, text, a rectangle, a number): the character that names each and a look
 at what it keeps. \\<registers-mode>\\[list-visit] or \\`RET' goes to the

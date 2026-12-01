@@ -890,7 +890,7 @@ from then on (DESKTOP-STYLE-TICK)."
   (let ((ta (and a (tuatara.display:find-theme a))) (tb (and b (tuatara.display:find-theme b))))
     (and ta (eq ta tb))))
 
-(define-command toggle-light-dark-theme ()
+(define-command toggle-light-dark-theme (:cursors :once)
   "Switch between the light and the dark theme: the two ao variants, unless the
 init file sets *light-theme* and *dark-theme* to others. The desktop's light or
 dark style is not followed after it."
@@ -930,7 +930,7 @@ for CHOOSE-THEME once FUNCTION has returned."
       (when shown
         (tuatara.display:apply-theme original)))))
 
-(define-command load-theme ()
+(define-command load-theme (:cursors :once)
   "Choose a colour theme, with each theme's description beside it. Moving
 through the list shows the whole screen in the theme selected;
 \\<minibuffer>\\[keyboard-quit] puts back the theme in force before and

@@ -254,10 +254,11 @@ entries match not looked for yet: quick, on whichever thread asks."
   (sb-ext:atomic-incf (car *evidence-generation*)))
 
 (defun publish-evidence-rules (rules)
-  "Put RULES in force: a new generation, every answer kept elsewhere looked at
-again, and a thread keeping other rules woken to end."
-  (next-evidence-generation)
+  "Put RULES in force, then begin a new generation, every answer kept
+elsewhere looked at again, and wake a thread keeping other rules to end. A
+reader that finds the new generation finds RULES in force too."
   (setf *evidence-rules* rules)
+  (next-evidence-generation)
   (wake-evidence-keeper))
 
 (defun add-entry-targets (entry targets)
@@ -682,18 +683,19 @@ followed too with FOLLOW, as when what it holds is read."
                      :follow follow)))
 
 (defun evidence-path-p (path &key follow)
-  "True when the file or directory at PATH is evidence (*EVIDENCE-DIRECTORIES*): it
-is an evidence directory, or within one, by where it really is, links on the
-way followed. A link at PATH is judged by its own place, where taking it
-away writes nothing in evidence; with FOLLOW, by what it leads to as well,
-as when what it holds is read. Two values then: the
-evidence directory (a native name ending in /) and the entry of
-*EVIDENCE-DIRECTORIES* that makes it one, as written. NIL at once when the
-setting names no directory. While an entry cannot be read (UNREAD-EVIDENCE-ENTRY)
-every path an entry read does not match is evidence too, but those in
-Tuatara's own configuration directory: the root, /, and that entry. A path on another machine (/ssh:HOST:/path) is told here by its name
-alone, as written, nothing asked of the server; the work done there asks it
-too (REMOTE-EVIDENCE)."
+  "True when the file or directory at PATH is evidence (*EVIDENCE-DIRECTORIES*):
+it is an evidence directory, or within one, by where it really is, links on
+the way followed. A link at PATH is judged by its own place, where taking it
+away writes nothing in evidence; with FOLLOW, by what it leads to as well, as
+when what it holds is read. Two values then: the evidence directory (a native
+name ending in /) and the entry of *EVIDENCE-DIRECTORIES* that makes it one,
+as written. NIL at once when the setting names no directory. While an entry
+cannot be read
+\(UNREAD-EVIDENCE-ENTRY), every path an entry read does not match is evidence
+too, except those in Tuatara's own configuration directory; the two values
+are then the root, /, and that entry. A path on another machine
+\(/ssh:HOST:/path) is told here by its name alone, as written, nothing asked
+of the server; the work done there asks it too (REMOTE-EVIDENCE)."
   (let ((rules (evidence-rules)))
     (when (and rules path)
       (let* ((remote (remote-name-p path))
@@ -733,18 +735,20 @@ evidence (EVIDENCE-PATH-P)."
                                  (tuatara.io:clean-path (tuatara.io:native (tuatara.io:expand-path path))))
                           :reason (evidence-words directory entry))))))
 
-(defun evidence-writing-refusal (path &key dirfd fd)
+(defun evidence-writing-refusal (path &key dirfd fd (follow t))
   "Why nothing may be written at PATH, the words of EVIDENCE-WORDS, when it is
 evidence. The answer is told by the path as written (a relative one taken from
 the process's directory, as the system takes it). It is also told by where the
 thing open as file descriptor (FD), or the directory open as DIRFD with PATH's
-name in it, really is, else by where PATH leads. NIL when it is not. With PATH
-NIL, true when *EVIDENCE-DIRECTORIES* names any directory. The core asks this before
-it writes \(TUATARA.IO:HOST-WRITING-REFUSAL)."
-  (let ((rules (evidence-rules)))
+name in it, really is, else by where PATH leads: a link at its end by its own
+place and, with FOLLOW, by what it leads to as well. NIL when it is not. With
+PATH NIL, true when *EVIDENCE-DIRECTORIES* names any directory. The core asks
+this before it writes \(TUATARA.IO:HOST-WRITING-REFUSAL)."
+  (let* ((rules (evidence-rules))
+         (unread (and rules path (unread-evidence-entry rules path))))
     (cond ((null rules) nil)
           ((null path) t)
-          ((unread-evidence-entry rules path) (evidence-words "/" (car (unread-evidence-entry rules))))
+          (unread (evidence-words "/" (car unread)))
           (t (let* ((written (absolute-native path))
                     (real (or (and fd (tuatara.io:fd-real-path fd))
                               (and dirfd (let ((directory (tuatara.io:fd-real-path dirfd)))
@@ -752,7 +756,8 @@ it writes \(TUATARA.IO:HOST-WRITING-REFUSAL)."
                                                                     (tuatara.io:native-file-name written)))))))
                     (match (if real
                                (evidence-match rules real written)
-                               (or (written-evidence-match rules written) (walked-evidence-match rules written)))))
+                               (or (written-evidence-match rules written)
+                                   (walked-evidence-match rules written :follow follow)))))
                (and match (evidence-words (car match) (evidence-entry-given (cdr match)))))))))
 
 ;;; Directories holding evidence
@@ -861,9 +866,10 @@ would take time is made in the background, DIRECTORY counting as holding one
 meanwhile, said so, with :LOOKING as a second value; a look that fails counts
 as holding one, its words saying why. NIL at once when the setting names no
 directory."
-  (let ((rules (evidence-rules)))
-    (when (and rules (unread-evidence-entry rules (tuatara.io:native (tuatara.io:expand-path directory))))
-      (return-from directory-holds-evidence-p (evidence-words "/" (car (unread-evidence-entry rules)))))
+  (let* ((rules (evidence-rules))
+         (unread (and rules (unread-evidence-entry rules (tuatara.io:native (tuatara.io:expand-path directory))))))
+    (when unread
+      (return-from directory-holds-evidence-p (evidence-words "/" (car unread))))
     (when rules
       (let* ((directory (string-right-trim "/" (tuatara.io:native (tuatara.io:expand-path directory))))
              (directory (if (zerop (length directory)) "/" directory))
@@ -913,11 +919,11 @@ as evidence, in the echo area and *Messages*, the first time only."
     (setf (gethash words *writing-told*) t)
     (message "~a" words)))
 
-(defmethod tuatara.io:host-writing-refusal ((host defaults-host) path &key dirfd fd)
+(defmethod tuatara.io:host-writing-refusal ((host defaults-host) path &key dirfd fd follow)
   "Why nothing may be written at PATH: it is in an evidence directory
 \(EVIDENCE-WRITING-REFUSAL); asked before anything is written, from the moment
 the defaults are loaded."
-  (evidence-writing-refusal path :dirfd dirfd :fd fd))
+  (evidence-writing-refusal path :dirfd dirfd :fd fd :follow follow))
 
 (defmethod tuatara.io:host-tree-writing-refusal ((host defaults-host) directory)
   "Why DIRECTORY is not deleted, moved or renamed as a whole: it is or holds an
@@ -946,13 +952,16 @@ directory."
         (evidence-rules)
         (if (and kept (eql (first kept) (car *evidence-generation*)) (equal (second kept) file))
             (cddr kept)
-            (let ((directory (handler-case (evidence-path-p (tuatara.io:native file) :follow t)
+            ;; the generation read before the answer is worked out, so that rules coming in meanwhile have it
+            ;; worked out again
+            (let* ((generation (car *evidence-generation*))
+                   (directory (handler-case (evidence-path-p (tuatara.io:native file) :follow t)
                                (error (e)
                                  (say-writing-once
                                   (format nil "Whether ~a is evidence cannot be told, so it counts as evidence: ~a"
                                           (abbreviated-path file) e))
                                  :unknown))))
-              (setf (tuatara.buffer:buffer-local buffer :evidence) (list* (car *evidence-generation*) file directory))
+              (setf (tuatara.buffer:buffer-local buffer :evidence) (list* generation file directory))
               directory))))))
 
 (defun evidence-mode-line (editor buffer)
@@ -1072,9 +1081,14 @@ evidence."
   "The value of *EVIDENCE-DIRECTORIES* when the buffers were last told of it, and
 a copy of it, as (VALUE . COPY).")
 
+(defvar *evidence-generation-seen* nil
+  "The generation of the rules (EVIDENCE-GENERATION) when the buffers were last
+looked at for files that became evidence.")
+
 (defun evidence-tick (editor)
   "Tick function: once *EVIDENCE-DIRECTORIES* has changed, say what is wrong with
-its entries, and make each buffer whose file is evidence now, opened before,
+its entries; once it or the rules read from it have changed (a drive mounted,
+a link learnt), make each buffer whose file is evidence now, opened before,
 read-only, saying so; nothing is written there in any case. The setting is
 taken as changed unless it is the very value seen last, its entries as they
 were then: one changed in place is noticed too."
@@ -1082,7 +1096,9 @@ were then: one changed in place is noticed too."
   (let ((value *evidence-directories*) (seen *evidence-directories-seen*))
     (unless (and (eq value (car seen)) (equal value (cdr seen)))
       (setf *evidence-directories-seen* (cons value (copy-tree value)))
-      (dolist (words (evidence-problems-words)) (message "~a" words))
+      (dolist (words (evidence-problems-words)) (message "~a" words)))
+    (unless (and (eq seen *evidence-directories-seen*) (eql *evidence-generation-seen* (car *evidence-generation*)))
+      (setf *evidence-generation-seen* (car *evidence-generation*))
       (dolist (buffer (copy-list tuatara.buffer:*buffers*))
         (let ((directory (buffer-evidence buffer)))
           (when (and directory (not (tuatara.io:safe-visit-p buffer)) (not (buffer-read-only-p buffer)))
@@ -1103,7 +1119,7 @@ that a file of evidence stays opened safely."
 
 ;;; Asking
 
-(define-command describe-evidence ()
+(define-command describe-evidence (:cursors :once)
   "Say whether the file or directory here is evidence, and by which entry of
 *EVIDENCE-DIRECTORIES*: a rimu list's entry on the line, a path written at
 point, or the buffer's file; a link is evidence when what it leads to is.
@@ -1225,11 +1241,11 @@ rimu list, or the one on the line; else the file at point or BUFFER's own
   "Copy files out of an evidence directory (*EVIDENCE-DIRECTORIES*) to a directory
 asked for, which may not be in one: in a rimu list the marked files, or the
 one on the line; elsewhere the file at point or the buffer's file, each of
-them in an evidence directory. Each
-copy's SHA-256 is checked against its original's, and a log beside the
-copies, copied-from-evidence-DATE-TIME.log, says of each what it was, where
-from, its size and both sums, and when. Nothing there is written over, and
-directories are not copied: their files are. Copied in the background."
+them in an evidence directory. Each copy's SHA-256 is checked against its
+original's, and a log beside the copies, copied-from-evidence-DATE-TIME.log,
+says of each what it was, where from, its size and both sums, and when.
+Nothing there is written over, and directories are not copied: their files
+are. Copied in the background."
   (let* ((buffer (current-buffer))
          (paths (copy-from-evidence-paths buffer))
          (no-file (find-if-not (lambda (path) (eq :regular (tuatara.io:path-kind path))) paths))

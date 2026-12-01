@@ -31,17 +31,26 @@ changed."
 Steel Bank Common Lisp (SBCL) in it (PACKAGE-CACHE)."
   (format nil "~apackages/" (tuatara.io:native (tuatara.io:cache-directory))))
 
+(defparameter *package-cache-unused-seconds* (* 7 24 3600)
+  "How long the packages compiled for another Tuatara are kept unchanged
+before they are deleted (PACKAGE-CACHE): another Tuatara may be running
+from the same cache, as an installed one beside one run from its sources,
+or tests of two source trees at once.")
+
 (defun package-cache ()
   "The directory packages are compiled into for this Tuatara and this Steel Bank
-Common Lisp (SBCL); those of other ones are deleted the first time it is
-asked for."
+Common Lisp (SBCL). The first time it is asked for, those of other ones left
+unchanged for *PACKAGE-CACHE-UNUSED-SECONDS* are deleted; another Tuatara
+using its own meanwhile keeps it."
   (let* ((sbcl (format nil "~a~a/" (packages-compiled-directory)
                        (tuatara.io:percent-encoded (lisp-implementation-version) :safe "._-")))
-         (here (format nil "~a~a/" sbcl (tuatara-identity))))
+         (here (format nil "~a~a/" sbcl (tuatara-identity)))
+         (before (- (get-universal-time) *package-cache-unused-seconds*)))
     (unless (probe-file here)
       (dolist (other (append (ignoring-errors-reported ("reading ~a" sbcl) (uiop:subdirectories sbcl))
                              (ignoring-errors-reported ("reading ~a" sbcl) (uiop:directory-files sbcl))))
-        (delete-package-directory (namestring other))))
+        (when (< (or (ignore-errors (file-write-date other)) 0) before)
+          (delete-package-directory (namestring other)))))
     here))
 
 (defun package-cache-place (path)

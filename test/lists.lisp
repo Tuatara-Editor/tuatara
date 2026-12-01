@@ -368,6 +368,17 @@ struct S {
   (let ((newline (position #\Newline text :end position :from-end t)))
     (list (1+ (count #\Newline text :end position)) (- position (if newline (1+ newline) 0)))))
 
+(define-test (lists definition-ranges-sorted-once)
+  ;; the definitions near a place come in order of start, each once
+  (multiple-value-bind (f editor) (session-in :rust-mode *rust-definitions* "")
+    (declare (ignore f))
+    (multiple-value-bind (query syntax) (tuatara.defaults::definition-rules (session-buffer editor))
+      (let ((ranges (tuatara.defaults::definition-ranges query syntax 0 (length *rust-definitions*))))
+        (true (> (length ranges) 3))
+        (loop for (a b) on ranges
+              while b
+              do (true (or (< (car a) (car b)) (and (= (car a) (car b)) (< (cdr a) (cdr b)))) "~a before ~a" a b))))))
+
 (define-test (lists definitions-by-rules)
   (flet ((goes (mode text from keys)
            (multiple-value-bind (f editor) (session-in mode text keys :point (search from text))
@@ -437,6 +448,11 @@ struct S {
     (multiple-value-bind (f editor) (session-in :lisp-mode "(foo bar)" "M-q" :point 2)
       (is string= "(foo bar)" (session-text editor))
       (is string= "Nothing to fill here: Lisp mode fills only comments and strings" (echo-text f)))))
+
+(define-test (lists fill-stops-at-a-bare-comment-marker-of-the-mode)
+  ;; a line holding only the mode's own comment marker (here %) separates two comment paragraphs
+  (let ((text (format nil "% one two~%%~%% three four~%")))
+    (is string= text (session-text (nth-value 1 (session-in :latex-mode text "C-u 7 0 M-q" :point 3))))))
 
 (define-test (lists fill-region-fills-strings)
   ;; fill-region fills the paragraphs of a documentation string as fill-paragraph does, the

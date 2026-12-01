@@ -5,7 +5,11 @@
 ;;;; space, the FICLONE ioctl that clones a file in no time where the file system
 ;;;; shares blocks (btrfs, XFS, bcachefs, ZFS), copy_file_range for copies the
 ;;;; kernel makes, and extended attributes (SELinux labels, ACLs). Every one has a
-;;;; plain fallback in files.lisp, so all Linux file systems are served.
+;;;; plain fallback in files.lisp, so all Linux file systems are served. Here
+;;;; too are poll, inotify and local sockets, terminals' sizes, named pipes,
+;;;; holes in files, and the places nothing may be written in. The cache and
+;;;; state directories are in directories.lisp, files written whole in
+;;;; whole-files.lisp.
 
 (in-package #:tuatara.io)
 
@@ -389,6 +393,11 @@ changed, in nanoseconds."))
     (#o100000 :regular) (#o040000 :directory) (#o010000 :fifo) (#o020000 :character-device)
     (#o060000 :block-device) (#o140000 :socket) (#o120000 :symlink) (t :other)))
 
+(defun now-nanoseconds ()
+  "The time now, in nanoseconds since 1970, as a stamp has it."
+  (multiple-value-bind (seconds microseconds) (sb-ext:get-time-of-day)
+    (+ (* seconds 1000000000) (* microseconds 1000))))
+
 (defun same-stamped-file-p (stamp other)
   "True when the STAMP OTHER, a file's, names the same file as STAMP: the same device and inode."
   (and stamp other (= (stamp-dev stamp) (stamp-dev other)) (= (stamp-ino stamp) (stamp-ino other))))
@@ -607,6 +616,14 @@ file or it cannot be examined."
   (multiple-value-bind (stamp errno) (statx-stamp fd "" #x1000) ; AT_EMPTY_PATH
     (or stamp (fail "examine" path errno))))
 
+(defun fd-on-path-p (fd path)
+  "True when the file descriptor (FD) is open on the file at PATH, however
+the names that lead to each run (links followed, as from a home directory
+reached through one); NIL when either cannot be examined."
+  (let ((open (statx-stamp fd "" #x1000))   ; AT_EMPTY_PATH
+        (named (path-stamp path :failure nil)))
+    (and open named (same-stamped-file-p open named))))
+
 (defun fd-size (fd &optional default)
   "The size in octets of the file open as file descriptor (FD), or DEFAULT
 when it cannot be examined."
@@ -709,8 +726,9 @@ leases."
   (zerop (%fcntl fd +f-setlease+ 0)))                ; F_RDLCK
 
 (defun lease-breaking-p (fd)
-  "True when a program waits to write the file open as file descriptor (FD)
-holds a read lease on."
+  "True when a program waits to write the file open as file descriptor (FD),
+on which a read lease was taken, or when FD holds no lease any more (it was
+broken and its time ran out)."
   (= (%fcntl fd +f-getlease+ 0) 2))                  ; F_UNLCK: the lease is to go
 
 (defun release-lease (fd)
@@ -1501,6 +1519,31 @@ those that cannot be set are left out, as on file systems without them."
               (with-octets-sap (key-sap key)
                 (%fsetxattr to key-sap sap (length value) 0)))))))))
 
+(defun path-xattr-p (path name &key follow)
+  "True when the file at PATH, a link itself and not what it leads to unless
+FOLLOW, has the extended attribute NAME. Reading it changes no time of the
+file."
+  (let ((key (sb-ext:string-to-octets name :external-format :latin-1 :null-terminate t)))
+    (with-c-string (sap (native path))
+      (with-octets-sap (key-sap key)
+        (>= (if follow
+                (%getxattr sap key-sap (sb-sys:int-sap 0) 0)
+                (%lgetxattr sap key-sap (sb-sys:int-sap 0) 0))
+            0)))))
+
+(defun set-path-xattr (path name value)
+  "Give the file or directory at PATH, a link itself and not what it leads to,
+the extended attribute NAME with VALUE, a string written as UTF-8, in place of
+any it had. True when it is set; NIL when the file system, the kind of file
+or your rights do not allow it."
+  (let ((key (sb-ext:string-to-octets name :external-format :latin-1 :null-terminate t))
+        (octets (tuatara.text:string-octets value)))
+    (with-c-string (sap (native path))
+      (with-octets-sap (key-sap key)
+        ;; an empty value set from a buffer of one octet, none of it given
+        (with-octets-sap (value-sap (if (plusp (length octets)) octets (make-array 1 :element-type '(unsigned-byte 8))))
+          (zerop (%lsetxattr sap key-sap value-sap (length octets) 0)))))))
+
 ;;; Directories and unnamed files
 
 (defun sync-directory (directory)
@@ -1700,35 +1743,39 @@ STAMP: the process runs as root, or as that owner and a member of that group."
   (:documentation "A file operation refused by the editor itself for where it
 would write, make, change or delete something (WRITING-REFUSAL)."))
 
-(defgeneric host-writing-refusal (host path &key dirfd fd)
+(defgeneric host-writing-refusal (host path &key dirfd fd follow)
   (:documentation "Where the editor writes nothing: why nothing may be written at PATH (a native
 name) where something is about to be written, made, renamed, changed or
 deleted, in words, or NIL when it may; DIRFD, a descriptor of the directory it is
 in, and file descriptor (FD), one of the thing itself, tell where that really
-is. With NIL for PATH, true when any place at all is refused. The evidence
-directories (*EVIDENCE-DIRECTORIES*) are refused so.")
-  (:method ((host tuatara.runtime:host) path &key dirfd fd)
-    (declare (ignore path dirfd fd))
+is. Told by PATH alone, a link at its end is judged by where it leads as well
+when FOLLOW is true, else by its own place only. With NIL for PATH, true when
+any place at all is refused. The evidence directories (*EVIDENCE-DIRECTORIES*)
+are refused so.")
+  (:method ((host tuatara.runtime:host) path &key dirfd fd follow)
+    (declare (ignore path dirfd fd follow))
     nil))
 
-(defun writing-refusal (path &key dirfd fd)
+(defun writing-refusal (path &key dirfd fd (follow t))
   "Why nothing may be written at PATH (a native name, or a pathname), in
 words, or NIL when it may: as HOST-WRITING-REFUSAL says, by where PATH
-really leads, every link followed; with DIRFD, an open descriptor of the
-directory PATH is in, or file descriptor (FD), one of PATH itself, by where that
-really is now, whatever names lead there."
-  (and path (host-writing-refusal tuatara.runtime:*host* (native path) :dirfd dirfd :fd fd)))
+really leads, every link followed; with FOLLOW NIL, a link at the end of PATH
+judged by its own place, as when it is taken away or renamed, which writes
+nothing where it leads. With DIRFD, an open descriptor of the directory PATH
+is in, or file descriptor (FD), one of PATH itself, by where that really is
+now, whatever names lead there."
+  (and path (host-writing-refusal tuatara.runtime:*host* (native path) :dirfd dirfd :fd fd :follow follow)))
 
 (defun writing-refused-anywhere-p ()
   "True when the editor refuses to write in some place
 \(HOST-WRITING-REFUSAL), so that what may reach one is looked at."
   (and (host-writing-refusal tuatara.runtime:*host* nil) t))
 
-(defun check-writing (path operation &key dirfd fd)
+(defun check-writing (path operation &key dirfd fd (follow t))
   "Signal WRITING-REFUSED for OPERATION (a verb phrase, \"save\") on PATH when
-nothing may be written there (WRITING-REFUSAL, DIRFD and file descriptor (FD)
-as it has them)."
-  (let ((why (writing-refusal path :dirfd dirfd :fd fd)))
+nothing may be written there (WRITING-REFUSAL, DIRFD, file descriptor (FD) and
+FOLLOW as it has them)."
+  (let ((why (writing-refusal path :dirfd dirfd :fd fd :follow follow)))
     (when why
       (error 'writing-refused :operation operation :path (native path) :reason why))))
 
@@ -1768,204 +1815,6 @@ nothing in (WRITING-REFUSAL)."
          (handler-case (progn (sb-posix:access (native path) sb-posix:w-ok) t) (sb-posix:syscall-error () nil)))
        (not (writing-refusal path))))
 
-(define-setting *cache-directory* nil
-  "The directory Tuatara keeps its cache in.
-The cache holds files made again when they are gone: compiled packages,
-previews and pages drawn, copies of files opened outside, the debug log and
-stderr.log. A directory on an encrypted drive keeps what files you open leave
-there on it: make it yourself, for you alone (mkdir -m 700); while it is not
-there, its drive not mounted, nothing is kept in its place and the work that
-needs it says so.
-- nil: ~/.cache/tuatara/ ($XDG_CACHE_HOME/tuatara/), the standard place.
-- a directory's name: that directory."
-  :values (or (member nil) directory))
-
-(define-setting *state-directory* nil
-  "The directory Tuatara keeps what it remembers between sessions in.
-That is the files visited lately, places in them, the session, auto-saved
-text, the packages fetched. As *CACHE-DIRECTORY*, make it yourself; while it
-is not there nothing is kept in its place.
-- nil: ~/.local/state/tuatara/ ($XDG_STATE_HOME/tuatara/), the standard
-  place.
-- a directory's name: that directory."
-  :values (or (member nil) directory))
-
-(defvar *directories-in-memory* '()
-  "The settings naming a directory that was not there when it was wanted
-\(CHOSEN-DIRECTORY), each as (SETTING NAME IN-MEMORY VALUE): the directory's
-NAME, the directory in memory used in its place, and the setting's VALUE then.
-One whose setting has been changed since counts no more.")
-
-(defun directory-in-memory-p (setting)
-  "True while the directory the setting SETTING (a symbol) names is kept in memory
-for want of its drive (CHOSEN-DIRECTORY): the setting has not been changed
-since."
-  (let ((entry (assoc setting *directories-in-memory*)))
-    (and entry (eq (fourth entry) (symbol-value setting)))))
-
-(defun xdg-home (variable directory &optional home)
-  "The directory the environment variable VARIABLE names (XDG_DATA_HOME and
-the others of the XDG base directories), or else DIRECTORY (.local/share/) in
-HOME, your home directory unless given; a pathname ending in /."
-  (or (own-directory variable)
-      (merge-pathnames directory (if home
-                                     (uiop:ensure-directory-pathname (uiop:parse-native-namestring (native home)))
-                                     (user-homedir-pathname)))))
-
-(defun data-home (&optional home)
-  "Where your data lives: $XDG_DATA_HOME, or .local/share/ in HOME, your home
-directory unless given."
-  (xdg-home "XDG_DATA_HOME" ".local/share/" home))
-
-(defun config-home (&optional home)
-  "Where your settings live: $XDG_CONFIG_HOME, or .config/ in HOME, your home
-directory unless given."
-  (xdg-home "XDG_CONFIG_HOME" ".config/" home))
-
-(defun cache-home (&optional home)
-  "Where files made again when they are gone live: $XDG_CACHE_HOME, or .cache/
-in HOME, your home directory unless given."
-  (xdg-home "XDG_CACHE_HOME" ".cache/" home))
-
-(defvar *download-directory-seen* nil
-  "The download directory as last read (DOWNLOAD-DIRECTORY): (KEY . DIRECTORY),
-KEY what it was read from, so that it is read again only when that changes.")
-
-(defun user-dirs-download-line (file)
-  "The value the last XDG_DOWNLOAD_DIR line of FILE, a user-dirs.dirs, gives, as
-the shell that reads it would take it: quotes taken away, spaces before the
-name allowed; NIL when it has none or cannot be read."
-  (ignore-errors
-   (with-open-file (in file :external-format :utf-8 :if-does-not-exist nil)
-     (and in (let ((value nil))
-               (loop for line = (read-line in nil)
-                     while line
-                     do (let ((line (string-left-trim '(#\Space #\Tab) line)))
-                          (when (uiop:string-prefix-p "XDG_DOWNLOAD_DIR=" line)
-                            (setf value (string-trim "\"" (string-trim '(#\Space #\Tab #\Return)
-                                                                       (subseq line (length "XDG_DOWNLOAD_DIR="))))))))
-               value)))))
-
-(defun download-directory ()
-  "Where files downloaded go, as the XDG user directories name it: the last
-XDG_DOWNLOAD_DIR line of user-dirs.dirs in the configuration home
-\(CONFIG-HOME), $HOME or ${HOME} at its start standing for your home
-directory, else the environment variable XDG_DOWNLOAD_DIR, else Downloads in
-your home directory; a native name ending in /. A line naming the home
-directory itself, which is how xdg-user-dirs turns the directory off, counts
-as none. The file is read again only when it, the variable or the home
-directory changes."
-  (let* ((home (string-right-trim "/" (sb-ext:native-namestring (user-homedir-pathname))))
-         (file (merge-pathnames "user-dirs.dirs" (config-home)))
-         (stamp (path-stamp (native file) :failure nil))
-         (variable (own-variable "XDG_DOWNLOAD_DIR"))
-         (key (list home variable (native file)
-                    (and stamp (list (stamp-dev stamp) (stamp-ino stamp) (stamp-size stamp) (stamp-mtime stamp)
-                                     (stamp-ctime stamp))))))
-    (if (equal key (car *download-directory-seen*))
-        (cdr *download-directory-seen*)
-        (flet ((absolute (name)
-                 (and name (plusp (length name)) (char= #\/ (char name 0))
-                      (string/= (string-right-trim "/" name) home)
-                      (slash-ended name))))
-          (let ((directory (or (let ((value (and stamp (user-dirs-download-line file))))
-                                 (and value
-                                      (absolute (cond ((uiop:string-prefix-p "${HOME}" value)
-                                                       (concatenate 'string home (subseq value (length "${HOME}"))))
-                                                      ((uiop:string-prefix-p "$HOME" value)
-                                                       (concatenate 'string home (subseq value (length "$HOME"))))
-                                                      (t value)))))
-                               (absolute variable)
-                               (concatenate 'string home "/Downloads/"))))
-            (setf *download-directory-seen* (cons key directory))
-            directory)))))
-
-(defun known-download-directory ()
-  "The download directory as DOWNLOAD-DIRECTORY last read it, nothing read
-again; NIL before it was first asked for. The same string while it stays the
-same, for a cheap EQ."
-  (cdr *download-directory-seen*))
-
-(defun path-xattr-p (path name &key follow)
-  "True when the file at PATH, a link itself and not what it leads to unless
-FOLLOW, has the extended attribute NAME. Reading it changes no time of the
-file."
-  (let ((key (sb-ext:string-to-octets name :external-format :latin-1 :null-terminate t)))
-    (with-c-string (sap (native path))
-      (with-octets-sap (key-sap key)
-        (>= (if follow
-                (%getxattr sap key-sap (sb-sys:int-sap 0) 0)
-                (%lgetxattr sap key-sap (sb-sys:int-sap 0) 0))
-            0)))))
-
-(defun set-path-xattr (path name value)
-  "Give the file or directory at PATH, a link itself and not what it leads to,
-the extended attribute NAME with VALUE, a string written as UTF-8, in place of
-any it had. True when it is set; NIL when the file system, the kind of file
-or your rights do not allow it."
-  (let ((key (sb-ext:string-to-octets name :external-format :latin-1 :null-terminate t))
-        (octets (tuatara.text:string-octets value)))
-    (with-c-string (sap (native path))
-      (with-octets-sap (key-sap key)
-        ;; an empty value set from a buffer of one octet, none of it given
-        (with-octets-sap (value-sap (if (plusp (length octets)) octets (make-array 1 :element-type '(unsigned-byte 8))))
-          (zerop (%lsetxattr sap key-sap value-sap (length octets) 0)))))))
-
-(defun user-font-directories (&optional (home (home-directory)))
-  "Your own font directories, native names without a / at the end: fonts in the
-data home ($XDG_DATA_HOME, or .local/share in HOME), then .fonts in HOME;
-HOME is your home directory unless given."
-  (list (path-join (native (data-home home)) "fonts")
-        (format nil "~a/.fonts" (string-right-trim "/" (native home)))))
-
-(defun chosen-directory (setting standard)
-  "The directory the setting SETTING (a symbol) names, as a pathname, when it
-names one, else STANDARD, made if needed, for you alone. A directory named must
-be there already: while it is not, its drive not mounted, one of the same
-name in memory ($XDG_RUNTIME_DIR/tuatara/, gone when the computer stops) is
-used in its place and noted in *DIRECTORIES-IN-MEMORY*, so that nothing kept
-for it lands on another drive; the note goes once the directory is there or the
-setting is changed. A FILE-SYSTEM-ERROR when there is no such memory either,
-or when the directory is one nothing may be written in (WRITING-REFUSED)."
-  (let ((chosen (symbol-value setting)))
-    (flet ((forget-in-memory ()
-             (when (assoc setting *directories-in-memory*)
-               (setf *directories-in-memory* (remove setting *directories-in-memory* :key #'first)))))
-      (unless (directory-in-memory-p setting)
-        (forget-in-memory))
-      (if (null chosen)
-          (directory-pathname (ensure-private-directory standard))
-          (let ((name (directory-name chosen)))
-            (check-writing name (format nil "keep files (~(~a~)) in" setting))
-            (if (eq :directory (path-kind name))
-                (progn (forget-in-memory)
-                       (directory-pathname name))
-                (let ((memory (own-directory "XDG_RUNTIME_DIR")))
-                  (unless memory
-                    (error 'file-system-error
-                           :operation "keep files in" :path name
-                           :reason (format nil "it is not there (~(~a~)): make it, or mount its drive" setting)))
-                  (let* ((kind (first (uiop:split-string (string-trim "*" (symbol-name setting)) :separator "-")))
-                         (in-memory (ensure-private-directory
-                                     (merge-pathnames (format nil "tuatara/~(~a~)/" kind) memory))))
-                    (unless (assoc setting *directories-in-memory*)
-                      (push (list setting name in-memory chosen) *directories-in-memory*))
-                    (directory-pathname in-memory)))))))))
-
-(defun directories-in-memory-words ()
-  "What is said once the init file is read of the directories it named that are
-not there (*DIRECTORIES-IN-MEMORY*), a sentence each; NIL when all are."
-  (loop for (setting name in-memory) in (reverse *directories-in-memory*)
-        when (directory-in-memory-p setting)
-          collect (format nil "~a (~(~a~)) is not there: kept in memory, ~a, until the computer stops"
-                          name setting in-memory)))
-
-(defun cache-directory ()
-  "The editor's cache directory, made if needed, for you alone: for scratch
-files that cannot go beside the file they serve. Never /tmp, which may be
-memory. *CACHE-DIRECTORY* when set (CHOSEN-DIRECTORY)."
-  (chosen-directory '*cache-directory* (merge-pathnames "tuatara/" (cache-home))))
-
 (defun sync-range (fd offset length &key wait)
   "Start writing the octets of the file open as file descriptor (FD) from
 OFFSET, LENGTH of them, out to the device; with WAIT, also wait until they
@@ -1973,164 +1822,6 @@ are there. True when the system did so; NIL on a file system that cannot
 (the caller's flush at the end then does it all)."
   (and (plusp length)
        (zerop (%sync-file-range fd offset length (if wait 7 2)))))  ; WAIT_BEFORE | WRITE | WAIT_AFTER, or WRITE
-
-(defun local-time-stamp (time &optional (between #\Space))
-  "The universal TIME, which is after 1900, in local time as year, month, day,
-then BETWEEN, then hours, minutes and seconds: 2026-10-04 10:30:00, or with
-BETWEEN #\\T, 2026-10-04T10:30:00."
-  (multiple-value-bind (second minute hour day month year) (decode-universal-time time)
-    (format nil "~4,'0d-~2,'0d-~2,'0d~c~2,'0d:~2,'0d:~2,'0d" year month day between hour minute second)))
-
-(defvar *session-log-words* nil
-  "What the session writing to stderr.log is (the window, the terminal), as
-SESSION-LOG was told; NIL before it is opened.")
-
-(defun session-log (what &key (name "stderr.log"))
-  "A descriptor open for writing on NAME, stderr.log, in the cache directory,
-for a session's standard error, kept as the debug log is
-\(TUATARA.RUNTIME:OPEN-ROTATED-LOG). It is for you alone. A new one is begun
-unless another session writes to it. The logs of the sessions before are kept
-as stderr.log.1, the one just before, to stderr.log.3, so that what a session
-that ended badly wrote is still there once the next has begun. A line first
-says WHAT the session is (the window, the terminal), its process and when it
-began. NIL when the log cannot be made. A daemon's log is named for it
-\(daemon-NAME.log)."
-  (setf *session-log-words* what)
-  (let ((directory (tuatara.runtime:ignoring-errors-reported ("finding the cache directory") (cache-directory))))
-    (when directory
-      (let ((fd (tuatara.runtime:ignoring-errors-reported ("opening the session log in ~a" directory)
-                  (tuatara.runtime:open-rotated-log (native (merge-pathnames name directory)) :rotate t))))
-        (when fd
-          (let ((octets (sb-ext:string-to-octets
-                         (format nil "Tuatara ~a on SBCL ~a, ~a, process ~d, began ~a~%"
-                                 (tuatara:version) (lisp-implementation-version) what (sb-posix:getpid)
-                                 (local-time-stamp (get-universal-time)))
-                         :external-format :utf-8)))
-            (with-octets-sap (sap octets)
-              (handler-case (sb-posix:write fd sap (length octets)) (sb-posix:syscall-error () nil))))
-          fd)))))
-
-(defun move-session-log ()
-  "When standard error goes to stderr.log in the standard cache directory and
-*CACHE-DIRECTORY* names another, send it to a new stderr.log there instead.
-Take the standard directory's logs away when no other session writes them, and
-the directory when it is left empty. What the session wrote before its init file
-was read was only the line saying what it is. Called once the init file is
-read."
-  (let ((standard (native (merge-pathnames "tuatara/stderr.log" (cache-home)))))
-    (when (and *cache-directory* *session-log-words*
-               (equal (handler-case (sb-posix:readlink "/proc/self/fd/2") (sb-posix:syscall-error () nil)) standard))
-      (let ((fd (session-log *session-log-words*)))
-        (when fd
-          (sb-posix:dup2 fd 2)
-          (sb-posix:close fd)
-          (unless (tuatara.runtime:lock-held-p standard :shared t)
-            (dolist (n '("" ".1" ".2" ".3"))
-              (handler-case (sb-posix:unlink (concatenate 'string standard n)) (sb-posix:syscall-error () nil)))
-            ;; the directory too, when nothing else is in it
-            (handler-case (sb-posix:rmdir (native (merge-pathnames "tuatara/" (cache-home))))
-              (sb-posix:syscall-error () nil))))))))
-
-(defun state-directory ()
-  "The editor's state directory, made if needed, for you alone: what it keeps
-between one session and the next, such as the files visited lately.
-*STATE-DIRECTORY* when set (CHOSEN-DIRECTORY), else $XDG_STATE_HOME/tuatara/,
-or ~/.local/state/tuatara/."
-  (chosen-directory '*state-directory* (merge-pathnames "tuatara/" (xdg-home "XDG_STATE_HOME" ".local/state/"))))
-
-(defun open-new-entry (dirfd name mode &key (access sb-posix:o-wronly))
-  "A descriptor of a new file NAME (a string) made in the directory open as
-DIRFD with permissions MODE less the umask, open for ACCESS (O_WRONLY, or
-O_RDWR), kept from programs started; made only when nothing is at NAME, a
-link included, never through one. NIL and the errno when it cannot be made
-\(EEXIST: the name is taken)."
-  (openat-octets dirfd (tuatara.text:string-octets name)
-                 (logior access sb-posix:o-creat sb-posix:o-excl +o-nofollow+ +o-cloexec+) mode))
-
-(defun call-with-new-entry (dirfd name mode function &key (path name))
-  "Make the file NAME (a string) in the directory open as DIRFD, new, with
-permissions MODE less the umask, open it for writing and call FUNCTION with its
-file descriptor (FD), returning what FUNCTION returns. The descriptor is closed
-however FUNCTION ends; when FUNCTION does not return (an error, a job
-stopped), the new file is taken away again. An error naming PATH, and nothing
-made, when something is at NAME already, a link too."
-  (multiple-value-bind (fd errno) (open-new-entry dirfd name mode)
-    (unless fd (fail "write" path errno))
-    (let ((returned nil))
-      (unwind-protect (multiple-value-prog1 (unwind-protect (funcall function fd)
-                                              (tuatara.runtime:close-fd-quietly fd "~a beside ~a" name path))
-                        (setf returned t))
-        (unless returned
-          (tuatara.runtime:ignoring-errors-reported ("taking away ~a beside ~a" name path)
-            (unlink-entry-at dirfd name)))))))
-
-(defun resolve-links (path)
-  "PATH with symbolic links followed to the file they name, even one not there
-yet, so that saving writes that file and the link stays a link: for a file of
-your own kept as a link, never for a name in a directory others fill."
-  (let ((path (expand-path path)))
-    (loop repeat 40
-          do (let ((stamp (path-stamp path :follow nil :failure nil)))
-               (unless (and stamp (eq (stamp-kind stamp) :symlink))
-                 (return))
-               (let ((target (or (symlink-target path) (return))))
-                 ;; a link's target is taken literally: a ~ there is a directory's name
-                 (setf path (expand-path target :directory (parent-path path) :tilde nil)))))
-    path))
-
-(defun replace-file (path contents &key (mode #o666) private follow-links)
-  "Write CONTENTS, a string (in UTF-8) or octets, as the whole of the file at
-PATH, its name as the system has it ([Content_Types].xml too); CONTENTS may
-instead be a function of a file descriptor (FD) that writes them there, an
-error from it leaving the file as it was. A symbolic link at PATH is replaced
-by the file, and what it led to is left as it was, a link to a file not there
-too: a link planted beside a document never leads the writing elsewhere. With
-FOLLOW-LINKS, for a file of your own that you may keep as a link (a state
-list in a repository of settings), the link is followed instead
-\(RESOLVE-LINKS): the file it leads to is written and the link stays a link. A
-file already there keeps its permissions; a new one is made with MODE less the
-umask; with PRIVATE, the file is for you alone (600) either way. It is written
-into a new file beside it, renamed over it once written and put on disk, so
-that the file is always whole, the old contents or the new, after a power cut
-too. The new file is taken away when it cannot be written whole (a full disk).
-Refused (WRITING-REFUSED) where nothing may be written, told by the directory
-opened, in which the new file is made and renamed."
-  (let* ((name (native path))
-         (stamp (path-stamp name :follow nil :failure nil))
-         (name (if (and follow-links stamp (eq (stamp-kind stamp) :symlink)) (native (resolve-links name)) name))
-         (octets (if (stringp contents) (tuatara.text:string-octets contents) contents)))
-    (when private (setf mode #o600))
-    (call-with-parent
-     name
-     (lambda (dirfd own)
-       (let ((temporary (native-file-name (scratch-name (parent-path name) "write")))
-             ;; a link not followed is replaced as a new file is made, its target's permissions not taken
-             (existing (let ((entry (statx-stamp dirfd own +at-symlink-nofollow+)))
-                         (and entry (not (eq (stamp-kind entry) :symlink)) entry))))
-         (call-with-new-entry
-          dirfd temporary mode
-          (lambda (fd)
-            (cond (private (sb-posix:fchmod fd #o600))
-                  (existing (sb-posix:fchmod fd (logand (stamp-mode existing) #o777))))
-            (if (functionp octets)
-                (funcall octets fd)
-                (write-octets fd octets :path name))
-            (flush-fd fd name)
-            (with-octets-sap (old (terminated-octets (tuatara.text:string-octets temporary)))
-              (with-octets-sap (new (terminated-octets own))
-                (multiple-value-bind (result errno) (rename-entry dirfd old dirfd new 0)
-                  (unless (zerop result) (fail "write" name errno))))))
-          :path name)
-         (sync-directory (parent-path name))))
-     :writing "write")
-    path))
-
-(defun environment-without (prefixes &rest added)
-  "The environment of this process, as NAME=VALUE strings, without those that
-begin with one of PREFIXES (\"GSK_RENDERER=\", \"TUATARA_\"), ADDED first:
-the environment for a program started with settings of its own."
-  (append added (remove-if (lambda (setting) (some (lambda (prefix) (uiop:string-prefix-p prefix setting)) prefixes))
-                           (sb-ext:posix-environ))))
 
 (defun open-named-pipe (path)
   "Make a named pipe at PATH, for its owner alone, and open it both ways
@@ -2159,35 +1850,6 @@ OPEN-NAMED-PIPE, and close it: nothing can open it from then on."
     (sb-posix:syscall-error () nil))
   (sb-posix:close fd))
 
-(defun write-private-file (path text &key follow-links)
-  "Write TEXT, a string, as the whole of the file at PATH in UTF-8, readable
-and writable by its owner only, in one step (REPLACE-FILE). A symbolic link
-at PATH is replaced, or with FOLLOW-LINKS followed, as REPLACE-FILE says."
-  (replace-file path text :mode #o600 :follow-links follow-links))
-
-(defun write-new-file (path contents &key end (mode #o400) sync)
-  "Write CONTENTS, a string (in UTF-8) or octets (the first END of them, when
-END is given), as a new file at PATH, made with MODE from the start: readable
-by you alone and written by nothing again (0400) as standard. An error, and
-nothing written, when something is at PATH already, a link too; the new file
-taken away when it cannot be written whole (a full disk). With SYNC, it is
-on the disk before this returns (fsync). Returns PATH. Refused
-\(WRITING-REFUSED) where nothing may be written, told by the directory opened,
-in which the file is made."
-  (let ((name (native path))
-        (octets (if (stringp contents) (tuatara.text:string-octets contents) (coerce contents 'tuatara.text:octets))))
-    (call-with-parent
-     name
-     (lambda (dirfd own)
-       (declare (ignore own))
-       (call-with-new-entry dirfd (native-file-name name) mode
-                            (lambda (fd)
-                              (write-octets fd octets :end (or end (length octets)) :path name)
-                              (when sync (sb-posix:fsync fd)))
-                            :path name))
-     :writing "write")
-    path))
-
 (defun fd-holes-p (fd stamp)
   "True when the regular file open as file descriptor (FD), whose STAMP was
 just taken (FD-STAMP), has holes: parts of it that hold no data on the disk,
@@ -2211,135 +1873,3 @@ when it cannot be opened or the system cannot tell."
     (when fd
       (unwind-protect (fd-holes-p fd (fd-stamp fd path))
         (sb-posix:close fd)))))
-
-(defun open-lock-file (path &key (wait 0) shared strict)
-  "Open the lock file at PATH, made readable and writable by you alone when it
-is not there, never through a link, and take its lock, held alone, or with
-SHARED shared with others that take it shared: the open file descriptor (FD),
-to close when the lock is to go, or NIL, nothing left open, when another holds
-it against this one for more than WAIT seconds. What is written through FD once
-a lock held alone is had is read by no one in the meantime who takes the lock.
-On a file system that keeps no locks the lock is taken as had
-\(TUATARA.RUNTIME:LOCK-FD), but with STRICT NIL and :UNLOCKED are returned,
-nothing left open. Signals FILE-SYSTEM-ERROR when it cannot be opened."
-  (let* ((fd (handler-case (sb-posix:open (native path)
-                                          (logior sb-posix:o-rdwr sb-posix:o-creat +o-nofollow+ +o-cloexec+) #o600)
-               (sb-posix:syscall-error (e) (fail "open" path (sb-posix:syscall-errno e)))))
-         (had (tuatara.runtime:lock-fd fd :wait wait :shared shared)))
-    (cond ((and had (not (and strict (eq had :unlocked)))) fd)
-          (t (sb-posix:close fd) (values nil had)))))
-
-(defun open-for-writing (path)
-  "A descriptor for reading and writing the file at PATH, a regular file there
-already: a symbolic link at PATH is refused as no file, and anything else that
-is not a regular file is refused without being opened (OPEN-EXAMINED), a
-FILE-SYSTEM-ERROR. Nothing is made, nor cut short."
-  (open-examined +at-fdcwd+ (tuatara.text:string-octets (native path)) (logior sb-posix:o-rdwr +o-nofollow+)
-                 path :accept '(:regular) :operation "open for writing"))
-
-(defun lock-file-held-p (path &key shared)
-  "True when the lock of the lock file at PATH (OPEN-LOCK-FILE) is held now,
-by another process or this one, alone, or with SHARED shared as well; NIL when
-it is free or there is no such file. Only a plain file counts: a link is not followed, and a named pipe or
-a device there is never waited on."
-  (tuatara.runtime:lock-held-p (native path) :shared shared))
-
-(defun call-with-state-lock (path function &key (wait 0.1))
-  "Call FUNCTION, of no arguments, holding the lock of the file at PATH, a
-file the sessions side by side keep together (the files visited lately, the
-places in files). The lock is a lock file beside it, its name with .lock after
-it, so that one session at a time reads it, changes it and writes it back, and
-none loses what another wrote meanwhile. Returns what FUNCTION returns. It
-returns NIL, FUNCTION not called, when another holds the lock for more than
-WAIT seconds or the lock file cannot be made, so that the editor is never held
-up. It does so too in a place nothing may be written in (WRITING-REFUSAL),
-told by the directory opened."
-  (let ((fd (tuatara.runtime:ignoring-errors-reported ("making the lock file of ~a" path)
-              (call-with-parent (concatenate 'string (native path) ".lock")
-                                (lambda (dirfd own)
-                                  (values (openat-octets dirfd own
-                                                         (logior sb-posix:o-rdwr sb-posix:o-creat
-                                                                   +o-nofollow+ +o-cloexec+)
-                                                         #o600)))
-                                :writing "lock"))))
-    (when fd
-      (unwind-protect
-           (when (tuatara.runtime:lock-fd fd :wait wait)
-             (funcall function))
-        (sb-posix:close fd)))))
-
-(defun append-to-file (path contents)
-  "Write CONTENTS, a string (in UTF-8) or octets, at the end of the file at
-PATH in one write, the file made readable and written by you alone when it is
-not there, never through a link: a line added this way by several sessions
-at once is never cut into another's (O_APPEND). Refused (WRITING-REFUSED)
-where nothing may be written, told by the directory opened."
-  (let ((octets (if (stringp contents) (tuatara.text:string-octets contents) contents)))
-    (call-with-parent (native path)
-                      (lambda (dirfd own)
-                        (multiple-value-bind (fd errno)
-                            (openat-octets dirfd own (logior sb-posix:o-wronly sb-posix:o-creat sb-posix:o-append
-                                                             +o-nofollow+ +o-cloexec+)
-                                           #o600)
-                          (unless fd (fail "append to" path errno))
-                          (unwind-protect (write-octets fd octets :path (native path))
-                            (sb-posix:close fd))))
-                      :writing "append to")))
-
-(defvar *saved-program* nil
-  "The path of the saved Tuatara program this process runs as, or NIL when it
-runs from the sources inside Steel Bank Common Lisp (SBCL): what
-RUN-PROGRAM-AGAIN runs, and what a copy of Tuatara started for a moment is
-started as.")
-
-(defvar *appimage* nil
-  "True when this process runs from Tuatara's AppImage, as its launcher says
-\(the value it gives TUATARA_APPIMAGE); NIL when it runs from none.")
-
-(defun argument-vector (strings)
-  "STRINGS as the system takes a program's arguments: foreign memory holding
-a pointer to each one's octets, ended by a zero octet, and a null pointer
-after the last. Each is written as every name handed to the system is, a raw
-byte's character (U+DC80..U+DCFF) as the octet it stands for and the rest as
-UTF-8. Freed with FREE-ARGUMENT-VECTOR."
-  (let ((argv (sb-alien:make-alien (* sb-alien:char) (1+ (length strings)))))
-    (loop for string in strings
-          for i from 0
-          do (let* ((octets (tuatara.text:string-octets string))
-                    (alien (sb-alien:make-alien (sb-alien:unsigned 8) (1+ (length octets))))
-                    (sap (sb-alien:alien-sap alien)))
-               (loop for octet across octets
-                     for at from 0
-                     do (setf (sb-sys:sap-ref-8 sap at) octet))
-               (setf (sb-sys:sap-ref-8 sap (length octets)) 0)
-               (setf (sb-alien:deref argv i) (sb-alien:sap-alien sap (* sb-alien:char)))))
-    (setf (sb-alien:deref argv (length strings)) (sb-alien:sap-alien (null-pointer) (* sb-alien:char)))
-    argv))
-
-(defun free-argument-vector (argv)
-  "Free ARGV, an ARGUMENT-VECTOR, and the strings it points at."
-  (loop for i from 0
-        for string = (sb-alien:deref argv i)
-        until (null-pointer-p (sb-alien:alien-sap string))
-        do (sb-alien:free-alien string))
-  (sb-alien:free-alien argv))
-
-(defun run-program-again (arguments &key (environment nil environment-p) heap)
-  "Run this program again in place of this process: *SAVED-PROGRAM* with
-ARGUMENTS, strings, after its name, in ENVIRONMENT, NAME=VALUE strings, or
-the environment as it is now; names that are not UTF-8 among them are handed
-on as the octets they were read from. HEAP, a number of megabytes, is the
-size of the memory it starts with. Returns only when that fails, or at once
-when Tuatara runs from the sources."
-  (unless *saved-program* (return-from run-program-again nil))
-  (let ((argv (argument-vector (cons (first sb-ext:*posix-argv*)
-                                     (if heap
-                                         (list* "--dynamic-space-size" (format nil "~dMB" heap) arguments)
-                                         arguments))))
-        (envp (and environment-p (argument-vector environment))))
-    (unwind-protect
-         (if envp
-             (%execve *saved-program* (sb-alien:alien-sap argv) (sb-alien:alien-sap envp))
-             (%execv *saved-program* (sb-alien:alien-sap argv)))
-      (when envp (free-argument-vector envp))
-      (free-argument-vector argv))))

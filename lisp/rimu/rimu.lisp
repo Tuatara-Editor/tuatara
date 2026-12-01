@@ -1,8 +1,8 @@
 ;;;; lisp/rimu/rimu.lisp --- Rimu: a directory listed, and moved through.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; M-x rimu (C-x d) lists a directory in a buffer of its own, laid out as
-;;;; Emacs's dired lays it out: the directory's name over its entries, one a
+;;;; M-x rimu (C-x d) lists a directory in a buffer of its own, laid out as a
+;;;; file manager lays out a directory: its name over its entries, one a
 ;;;; line, directories first. I shows or hides the details before the names
 ;;;; (the columns of *RIMU-COLUMNS*), H the entries whose names start with a
 ;;;; dot, s orders them by name or by time; l or RET opens the entry on the
@@ -781,7 +781,7 @@ free, and why it could not be read."
                       (rimu-size-words (loop for i in shown sum (tuatara.io:listed-used (aref entries i))))
                       (if free (rimu-size-words free) "unknown")))))
     (when (rimu-listing-reason listing)
-      (line (rimu-listing-reason listing) :error))))
+      (line (escape-controls (rimu-listing-reason listing)) :error))))
 
 (defun rimu-lay-out-entry (writer listing view i cells widths name-width last-after parts)
   "Write with WRITER the line of the entry at I among LISTING's entries, as
@@ -1236,7 +1236,7 @@ list of files found, reading again looks at those files again
                    (lambda ()
                     (unwind-protect
                          (handling-errors-reported ("listing ~a" directory)
-                             (let ((listing (or listing (cond (found (rimu-found-again old))
+                             (let ((listing (or listing (cond (found (rimu-found-again old found))
                                                               (rewound (rimu-source-listing rewound directory))
                                                               (t (rimu-carry-cells old (rimu-read directory) view))))))
                                (setf (rimu-job-listing job) listing)
@@ -1327,6 +1327,12 @@ showing it took is noted for the list (RIMU-LAY-OUT-REST)."
     (if (rimu-job-reason job)
         (progn
           (setf (tuatara.buffer:buffer-local buffer 'rimu-job) nil)
+          ;; a list still showing that it is being read shows why it was not
+          (when (null (tuatara.buffer:buffer-local buffer 'rimu-listing))
+            (rimu-show-layout buffer (rimu-reading-layout (rimu-list-directory buffer)
+                                                          (format nil "Could not list it: ~a"
+                                                                  (escape-controls (rimu-job-reason job))))
+                              nil :fresh t))
           (message "Could not list ~a: ~a" (rimu-list-directory buffer) (rimu-job-reason job)))
         (let ((read (rimu-listing-directory (rimu-job-listing job))))
           ;; a source may find where the directory is, from the root, only as it reads it
@@ -1686,7 +1692,7 @@ rimu-mode for its keys."
   (let ((chosen (read-directory-path "Rimu (directory): " :note nil)))
     (when chosen (note-visited-path chosen (rimu-show-directory chosen) :directory t))))
 
-(define-command rimu-other-frame ()
+(define-command rimu-other-frame (:cursors :once)
   "List a directory with rimu in another frame and work in it, the directory asked
 for as \\[rimu] asks."
   (let ((chosen (read-directory-path "Rimu in other frame (directory): " :note nil)))
@@ -1695,7 +1701,7 @@ for as \\[rimu] asks."
                          (rimu-show-directory chosen :show (lambda (buffer) (open-frame *editor* :buffer buffer)))
                          :directory t))))
 
-(define-command rimu-jump ()
+(define-command rimu-jump (:cursors :once)
   "List the directory of the current buffer's file with rimu, point on the
 file, the directory on the other machine for a file there; a buffer with no
 file lists the directory it stands in. In a rimu list, go up to the
@@ -1712,7 +1718,7 @@ point on the file; returns the list."
   (rimu-show-directory (tuatara.io:parent-path path)
                        :point-on (tuatara.text:string-octets (tuatara.io:native-file-name path))))
 
-(define-command rimu-up ()
+(define-command rimu-up (:cursors :once)
   "List the directory holding this one, in this list, point on the one left;
 in a list of files found, list the directory they were found in. At the top
 of a list opened from somewhere with a top of its own, a package's directory
@@ -1779,14 +1785,14 @@ opened safely, everything opens safely."
                                  (:here (lambda (b) (show-buffer b)))
                                  (:display #'rimu-display-show)))))))
 
-(define-command rimu-open ()
+(define-command rimu-open (:cursors :once)
   "Open the entry on the current line: a directory is listed in its place in
 this list; a file is visited as \\[find-file] visits it, safely where that would
 be, and with a prefix argument (\\[universal-argument]) safely always. A named
 pipe, a socket or a device is not opened; rimu says what it is."
   (rimu-open-entry (list-entry-at) :here :safe (and (prefix-argument) t)))
 
-(define-command rimu-display ()
+(define-command rimu-display (:cursors :once)
   "Show the entry on the current line in another window, staying in the list:
 a directory in a list of its own, a file as \\<rimu-mode>\\[rimu-open] opens it. With
 the preview on, it is shown in the preview's window, in place of the preview
@@ -1809,19 +1815,21 @@ list come back to) goes back to the name of the last entry."
     (when (and last (> (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-point buffer)) last))
       (rimu-goto-line buffer last))))
 
-(define-command rimu-goto-file ()
+(define-command rimu-goto-file (:cursors :once)
   "Go to an entry of this list, its name asked for with completion; among
 those the search filters leave, while they narrow the list."
   (let ((buffer (current-buffer)))
     (multiple-value-bind (entries lines) (list-shown-entries buffer)
-      (let ((names (mapcar (lambda (entry) (escape-controls (tuatara.io:listed-name entry))) entries)))
+      ;; each offered with its place, so that two names shown alike once escaped are each reached
+      (let ((names (loop for entry in entries
+                         for i from 0
+                         collect (make-candidate (escape-controls (tuatara.io:listed-name entry)) :value i))))
         (if (null names)
             (message "No files in this list")
-            (let* ((chosen (completing-read "Go to file: " names :require-match t))
-                   (index (position chosen names :test #'string=)))
-              (when index (rimu-goto-line buffer (aref lines index)))))))))
+            (let ((index (completing-read "Go to file: " names :require-match t)))
+              (when (integerp index) (rimu-goto-line buffer (aref lines index)))))))))
 
-(define-command rimu-goto-path ()
+(define-command rimu-goto-path (:cursors :once)
   "List with rimu the place a path typed or pasted names, in this window: a
 directory itself, a file in its directory, point on it, not opened. The path
 is asked as \\[find-file] asks one, the question empty for a path to be pasted
@@ -1840,7 +1848,10 @@ stays."
                         (concatenate 'string directory typed)))))
     (if remote
         (rimu-show-directory remote :safe safe)
-        (let ((native (tuatara.io:native (tuatara.io:expand-path (string-right-trim "/" typed) :directory directory))))
+        (let* ((trimmed (string-right-trim "/" typed))
+               ;; / alone is the root, never the list's own directory
+               (trimmed (if (and (string= trimmed "") (plusp (length typed))) "/" trimmed))
+               (native (tuatara.io:native (tuatara.io:expand-path trimmed :directory directory))))
           (case (tuatara.io:path-kind native)
             (:directory (rimu-show-directory native :safe safe))
             ((nil) (refuse "~a: nothing is there" (escape-controls typed)))
@@ -1855,11 +1866,11 @@ one before (STEP -1); true when there is one."
       (rimu-goto-line buffer (tuatara.buffer:buffer-line-number buffer (point)))
       t)))
 
-(define-command rimu-next-directory ()
+(define-command rimu-next-directory (:cursors :once)
   "Go to the next directory of this list."
   (unless (rimu-step-directory 1) (message "No directory below")))
 
-(define-command rimu-previous-directory ()
+(define-command rimu-previous-directory (:cursors :once)
   "Go to the previous directory of this list."
   (unless (rimu-step-directory -1) (message "No directory above")))
 
@@ -1873,19 +1884,19 @@ which: ON or OFF."
     (rimu-update buffer)
     (message (if (eql value on-value) on off))))
 
-(define-command rimu-toggle-details ()
+(define-command rimu-toggle-details (:cursors :once)
   "Show or hide the details before each name in this list: its inode number, as
 ls -i shows it, then its permissions, links, owner, group, size and when it
 last changed, as ls -l shows them, and where a symbolic link leads.
 *RIMU-DETAILS* says whether new lists show them."
   (rimu-toggle 'rimu-details "Details shown" "Details hidden"))
 
-(define-command rimu-toggle-dotfiles ()
+(define-command rimu-toggle-dotfiles (:cursors :once)
   "Show or hide the entries of this list whose names start with a dot, . and
 .. among them. *RIMU-DOTFILES* says whether new lists show them."
   (rimu-toggle 'rimu-dotfiles "Names starting with a dot shown" "Names starting with a dot hidden"))
 
-(define-command rimu-toggle-sort ()
+(define-command rimu-toggle-sort (:cursors :once)
   "Order this list by name or by time, those changed last first; the mode
 line says which. *RIMU-SORT* says how new lists are ordered."
   (rimu-toggle 'rimu-sort "Sorted by time, the latest first" "Sorted by name" :time :name))
@@ -1902,14 +1913,14 @@ and those above it are forgotten, to be worked out afresh (RIMU-FORGET-SIZES)."
       (rimu-start-search buffer)
       (rimu-update buffer :reread t)))
 
-(define-command rimu-home ()
+(define-command rimu-home (:cursors :once)
   "List your home directory in this list's place, or the remote one in a list
 of another machine, as its server names it, asked in the background."
   (let ((home (rimu-source-home (rimu-source (current-buffer)))))
     (rimu-end-quick-edit-first)
     (rimu-enter (current-buffer) home)))
 
-(define-command rimu-last-directory ()
+(define-command rimu-last-directory (:cursors :once)
   "List again the directory this list listed before, point on the entry it was
 on; again, back to this one, as cd - goes back and forth. Each list keeps its
 own; in a list of another machine it is read through the same connection, and

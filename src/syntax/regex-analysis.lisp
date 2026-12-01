@@ -581,14 +581,14 @@ none."
   "A cl-ppcre filter standing for \\z: POSITION when the text scanned ends
 there and that is where the text the pattern may see ends, not a window cut
 short of it (*WINDOW-CUT*); else NIL."
-  (and (= position cl-ppcre::*end-pos*) (null *window-cut*) position))
+  (and (= position (scan-end)) (null *window-cut*) position))
 
 (defun text-end-or-last-newline-filter (position)
   "A cl-ppcre filter standing for \\Z: POSITION when the text the pattern may
 see ends there, or one newline that ends it stands there; else NIL. Where
 the text scanned is a window cut short of that end (*WINDOW-CUT*), the rope
 tells what is left after it (*WINDOW-ROPE*)."
-  (let ((end cl-ppcre::*end-pos*) (cut *window-cut*))
+  (let ((end (scan-end)) (cut *window-cut*))
     (declare (type fixnum position end))
     (cond ((= position end)
            (and (or (null cut)
@@ -596,7 +596,7 @@ tells what is left after it (*WINDOW-ROPE*)."
                       (declare (ignore context octet))
                       (and (= (1+ cut) bound) (= 10 (tuatara.text:rope-octet rope cut)))))
                 position))
-          ((and (null cut) (= position (1- end)) (char= (char cl-ppcre::*string* position) #\Newline))
+          ((and (null cut) (= position (1- end)) (char= (char (scan-text) position) #\Newline))
            position))))
 
 (defvar *window-cut-met* nil
@@ -628,7 +628,7 @@ no carriage return comes before."
 the pattern may see, or when the text scanned is a window cut short of that
 end (*WINDOW-CUT*) and a line end comes after the cut
 \(LINE-END-AFTER-CUT-P). Else NIL."
-  (and (= position (the fixnum cl-ppcre::*end-pos*))
+  (and (= position (scan-end))
        (or (null *window-cut*) (line-end-after-cut-p))
        position))
 
@@ -638,7 +638,7 @@ at newlines alone (LINE-TREE): POSITION, unless it is the end of a window cut
 short (*WINDOW-CUT*) and no line end comes after the cut
 \(LINE-END-AFTER-CUT-P). Else NIL."
   (and (or (null *window-cut*)
-           (/= position (the fixnum cl-ppcre::*end-pos*))
+           (/= position (scan-end))
            (line-end-after-cut-p))
        position))
 
@@ -648,16 +648,11 @@ return (LINE-TREE): POSITION unless a newline stands there, in the text
 scanned or, at the end of a window cut short (*WINDOW-CUT*), in the rope after
 the cut. Else NIL."
   (declare (type fixnum position))
-  (and (if (< position (the fixnum cl-ppcre::*end-pos*))
-           (char/= (char cl-ppcre::*string* position) #\Newline)
+  (and (if (< position (scan-end))
+           (char/= (char (scan-text) position) #\Newline)
            (let ((cut *window-cut*))
              (or (null cut) (/= 10 (tuatara.text:rope-octet (first *window-rope*) cut)))))
        position))
-
-(defun regex-word-char-p (char)
-  "True when CHAR is one \\b and \\w take for a word's: a letter, a digit or
-an underscore."
-  (or (alphanumericp char) (char= char #\_)))
 
 (defun cut-boundary-p (position word)
   "Whether \\b, when WORD, else \\B, holds at POSITION, the end of a window cut
@@ -665,9 +660,9 @@ short (*WINDOW-CUT*), the character after the cut read from the rope: as a
 second value, whether it holds as the window alone has it, with nothing
 after its end."
   (declare (type fixnum position))
-  (let ((before (and (plusp position) (regex-word-char-p (char cl-ppcre::*string* (1- position)))))
+  (let ((before (and (plusp position) (tuatara.text:name-char-p (char (scan-text) (1- position)))))
         (after (let ((char (tuatara.text:rope-char-at (first *window-rope*) *window-cut*)))
-                 (and char (regex-word-char-p char)))))
+                 (tuatara.text:name-char-p char))))
     (values (eq word (not (eq before after))) (eq word before))))
 
 (defun make-boundary-filters (word)
@@ -679,12 +674,12 @@ it where the boundary holds and cl-ppcre's own says it does not
 \(CUT-BOUNDARY-P)."
   (cons (lambda (position)
           (declare (type fixnum position))
-          (if (and *window-cut* (= position (the fixnum cl-ppcre::*end-pos*)))
+          (if (and *window-cut* (= position (scan-end)))
               (and (cut-boundary-p position word) position)
               position))
         (lambda (position)
           (declare (type fixnum position))
-          (and *window-cut* (= position (the fixnum cl-ppcre::*end-pos*))
+          (and *window-cut* (= position (scan-end))
                (multiple-value-bind (holds alone) (cut-boundary-p position word)
                  (and holds (not alone)))
                position))))
@@ -698,7 +693,7 @@ it where the boundary holds and cl-ppcre's own says it does not
 where that would have been read: at the end of a window cut short
 \(*WINDOW-CUT*) it notes that the body met the cut (*WINDOW-CUT-TOUCHED*).
 Matches nowhere."
-  (when (and *window-cut* (= position (the fixnum cl-ppcre::*end-pos*)))
+  (when (and *window-cut* (= position (scan-end)))
     (setf *window-cut-touched* t))
   nil)
 
@@ -711,7 +706,7 @@ CUT-TOUCH-FILTER does. Keeps the place."
   (declare (type fixnum length))
   (lambda (position)
     (declare (type fixnum position))
-    (when (and *window-cut* (< (- (the fixnum cl-ppcre::*end-pos*) position) length))
+    (when (and *window-cut* (< (- (scan-end) position) length))
       (setf *window-cut-touched* t))
     position))
 
@@ -724,10 +719,9 @@ does. Matches nowhere."
   (lambda (position)
     (declare (type fixnum position))
     (when *window-cut*
-      (let ((start (svref cl-ppcre::*reg-starts* (1- register)))
-            (end (svref cl-ppcre::*reg-ends* (1- register))))
+      (multiple-value-bind (start end) (scan-register register)
         (when (and start end (> (+ position (- (the fixnum end) (the fixnum start)))
-                                (the fixnum cl-ppcre::*end-pos*)))
+                                (scan-end)))
           (setf *window-cut-touched* t))))
     nil))
 
@@ -819,8 +813,8 @@ TREE ignoring case, takes both cases of a letter."
                  (case name
                    (:digit-class (char<= #\0 c #\9))
                    (:non-digit-class (not (char<= #\0 c #\9)))
-                   (:word-char-class (regex-word-char-p c))
-                   (:non-word-char-class (not (regex-word-char-p c)))
+                   (:word-char-class (tuatara.text:name-char-p c))
+                   (:non-word-char-class (not (tuatara.text:name-char-p c)))
                    (:whitespace-char-class (<= code 32))
                    (:non-whitespace-char-class (not (member c '(#\Space #\Tab #\Newline #\Return #\Page))))
                    (:everything (or single (not (member c '(#\Newline #\Return)))))

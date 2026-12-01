@@ -365,7 +365,7 @@ cannot be had."
         (when window (select-window window)))
       buffer)))
 
-(define-command man ()
+(define-command man (:cursors :once)
   "Show a manual page in a buffer of its own, read-only: ask for it by name
 \(ls), with its section (ls(1)) or by section and name (1 ls), completing on
 the names of the pages the system has. In a file that is the source of a

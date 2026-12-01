@@ -124,7 +124,7 @@ so far (TAKE-RECENT-FILE-STAMPS)."
             (stamp (stamp-fields stamp now))
             (t (list (list "not found" :completion-annotation)))))))
 
-(define-command find-recent-file ()
+(define-command find-recent-file (:cursors :once)
   "Visit a file visited lately: the latest first, each with its permissions,
 size and when it last changed beside it. A file opened safely is marked safe
 and opened safely again; one opened both ways is there twice, so either way

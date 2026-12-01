@@ -588,6 +588,124 @@ items, their places and their roles are kept.")
   "The kinds of HEIF item that are pictures: the others (Exif, mime for XMP)
 hold what the file says of itself.")
 
+(defun heif-int (octets at size end)
+  "The big-endian whole number of SIZE octets at AT in OCTETS, as a HEIF
+writes one; NIL when it would run past END."
+  (and (<= (+ at size) end) (octets-integer octets at size :big-endian t)))
+
+(defun heif-read-item-info (octets start end item)
+  "Reads the item info entries (infe) of the HEIF in OCTETS whose iinf box
+holds the data from START below END: each item's :KIND (four letters),
+:NAME and :HIDDEN, set in the entry the function ITEM gives for its id. An
+entry too short for its id and kind is passed over."
+  (when (< start end)
+    (loop for (type from to) in (tuatara.io:box-children octets (+ start (if (zerop (aref octets start)) 6 8)) end)
+          when (and (string= type "infe") (< from to) (>= (aref octets from) 2))
+            do (let* ((wide (>= (aref octets from) 3))
+                      (id (heif-int octets (+ from 4) (if wide 4 2) to))
+                      (kind-at (+ from (if wide 10 8))))
+                 (when (and id (<= (+ kind-at 4) to))
+                   (let ((name-end (or (position 0 octets :start (+ kind-at 4) :end to) to))
+                         (entry (funcall item id)))
+                     (setf (getf (cdr entry) :kind) (octets-text octets kind-at (+ kind-at 4))
+                           (getf (cdr entry) :name) (escape-controls
+                                                     (octets-text octets (+ kind-at 4)
+                                                                  (min name-end (+ kind-at 4 200))))
+                           (getf (cdr entry) :hidden) (logtest 1 (heif-int octets (+ from 1) 3 to)))))))))
+
+(defun heif-read-item-locations (octets start end idat item)
+  "Reads the item locations of the HEIF in OCTETS whose iloc box holds the
+data from START below END: each item's :EXTENTS, :AT and :LENGTH (where its
+data lies, the first extent, and the length of all), set in the entry the
+function ITEM gives for its id. IDAT, the idat box (TYPE START END) or NIL,
+holds the data of an item kept there. At most 10,000 items and 1000
+extents of each."
+  (let* ((version (and (< start end) (aref octets start)))
+         (sizes (heif-int octets (+ start 4) 2 end)))
+    (when sizes
+      (let* ((offset-size (ldb (byte 4 12) sizes)) (length-size (ldb (byte 4 8) sizes))
+             (base-size (ldb (byte 4 4) sizes))
+             (index-size (if (>= version 1) (ldb (byte 4 0) sizes) 0))
+             (id-size (if (< version 2) 2 4))
+             (count (heif-int octets (+ start 6) id-size end))
+             (p (+ start 6 id-size)))
+        (dotimes (i (min (or count 0) 10000))
+          (let* ((id (heif-int octets p id-size end))
+                 (method (progn (incf p id-size)
+                                (if (>= version 1) (prog1 (logand 15 (or (heif-int octets p 2 end) 0)) (incf p 2)) 0)))
+                 (base (progn (incf p 2) (if (zerop base-size) 0 (heif-int octets p base-size end))))
+                 (extents (progn (incf p base-size) (heif-int octets p 2 end)))
+                 (first nil) (total 0))
+            (incf p 2)
+            (unless (and id base extents) (return))
+            (dotimes (e (min extents 1000))
+              (incf p index-size)
+              (let ((offset (if (zerop offset-size) 0 (heif-int octets p offset-size end)))
+                    (length (if (zerop length-size) 0 (heif-int octets (+ p offset-size) length-size end))))
+                (unless (and offset length) (return))
+                (when (zerop e) (setf first offset))
+                (incf total length))
+              (incf p (+ offset-size length-size)))
+            (when first
+              (let ((entry (funcall item id)))
+                ;; construction method 1: within the idat box; 2 (from other items): not followed
+                (setf (getf (cdr entry) :extents) extents
+                      (getf (cdr entry) :at) (case method
+                                               (0 (+ base first))
+                                               (1 (and idat (+ (second idat) base first))))
+                      (getf (cdr entry) :length) (and (plusp total) total))))))))))
+
+(defun heif-read-item-refs (octets start end item)
+  "Reads the item references of the HEIF in OCTETS whose iref box holds the
+data from START below END: each (TYPE . TO-IDS) pushed onto :REFS of the
+entry the function ITEM gives for the id it is from. At most 1000 ids to
+each."
+  (when (< start end)
+    (let* ((wide (plusp (aref octets start))) (size (if wide 4 2)))
+      (loop for (type from to) in (tuatara.io:box-children octets (+ 4 start) end)
+            do (let* ((id (heif-int octets from size to))
+                      (count (heif-int octets (+ from size) 2 to))
+                      (refs (loop for k below (min (or count 0) 1000)
+                                  for at = (+ from size 2 (* k size))
+                                  while (<= (+ at size) to)
+                                  collect (heif-int octets at size to))))
+                 (when id
+                   (push (cons type refs) (getf (cdr (funcall item id)) :refs))))))))
+
+(defun heif-read-item-properties (octets ipco ipma item)
+  "Reads the properties of the items of the HEIF in OCTETS: the ipma box
+IPMA, (TYPE START END), ties items to the properties of the ipco box IPCO,
+and each item's :WIDTH and :HEIGHT (its ispe property) and :AUX (its auxC
+property's name) are set in the entry the function ITEM gives for its id.
+At most 10,000 items."
+  (let ((properties (coerce (tuatara.io:box-children octets (second ipco) (third ipco)) 'vector))
+        (start (second ipma)) (end (third ipma)))
+    (when (and (plusp (length properties)) (<= (+ start 8) end))
+      (let* ((version (aref octets start)) (big-index (logtest 1 (aref octets (+ start 3))))
+             (id-size (if (< version 1) 2 4)) (index-size (if big-index 2 1))
+             (count (heif-int octets (+ start 4) 4 end)) (p (+ start 8)))
+        (dotimes (i (min (or count 0) 10000))
+          (let* ((id (heif-int octets p id-size end))
+                 (associations (heif-int octets (+ p id-size) 1 end)))
+            (incf p (1+ id-size))
+            (unless (and id associations) (return))
+            (dotimes (k associations)
+              (let* ((raw (heif-int octets p index-size end))
+                     (index (and raw (logand raw (if big-index #x7FFF #x7F))))
+                     (property (and index (plusp index) (<= index (length properties)) (aref properties (1- index)))))
+                (incf p index-size)
+                (when property
+                  (destructuring-bind (type from to) property
+                    (let ((entry (funcall item id)))
+                      (cond ((and (string= type "ispe") (<= (+ from 12) to))
+                             (setf (getf (cdr entry) :width) (heif-int octets (+ from 4) 4 to)
+                                   (getf (cdr entry) :height) (heif-int octets (+ from 8) 4 to)))
+                            ((and (string= type "auxC") (< (+ from 4) to))
+                             (setf (getf (cdr entry) :aux)
+                                   (escape-controls
+                                    (octets-text octets (+ from 4) (or (position 0 octets :start (+ from 4) :end to)
+                                                                       to)))))))))))))))))
+
 (defun heif-structure (octets)
   "The items of the HEIF in OCTETS, from its meta box, as two values: a list
 of (ID . PLIST), one an item, PLIST of :ID, :KIND (four letters), :NAME, :HIDDEN, :AT
@@ -595,118 +713,30 @@ and :LENGTH (where its data lies in OCTETS' file, the first extent, NIL when
 not said or kept otherwise), :WIDTH and :HEIGHT (its ispe property), :AUX
 \(its auxC property's name), :REFS (a list of (TYPE . TO-IDS) from its iref
 entries); and the primary item's id. At most 10,000 items, each structure
-checked to lie within OCTETS; NIL when there is no meta box."
-  (let* ((n (length octets))
-         (meta (tuatara.io:box-find octets 0 n "meta")))
+checked to lie within its box; NIL when there is no meta box."
+  (let ((meta (tuatara.io:box-find octets 0 (length octets) "meta")))
     (when meta
-      (let* ((children (tuatara.io:box-children octets (+ 4 (second meta)) (third meta)))
-             (items (make-hash-table)) (order '()) (primary nil))
-        (labels ((box (type) (find type children :key #'first :test #'string=))
-                 (int (at size) (and (< (+ at size -1) n) (octets-integer octets at size :big-endian t)))
-                 (item (id) (or (gethash id items)
-                                (progn (push id order) (setf (gethash id items) (cons id (list :id id)))))))
+      (let ((children (tuatara.io:box-children octets (+ 4 (second meta)) (third meta)))
+            (items (make-hash-table)) (order '()) (primary nil))
+        (flet ((box (type) (find type children :key #'first :test #'string=))
+               (item (id)
+                 (or (gethash id items)
+                     (progn (push id order) (setf (gethash id items) (cons id (list :id id)))))))
           (let ((pitm (box "pitm")))
-            (when (and pitm (< (second pitm) n))
-              (setf primary (int (+ (second pitm) 4) (if (zerop (aref octets (second pitm))) 2 4)))))
+            (when (and pitm (< (second pitm) (third pitm)))
+              (setf primary (heif-int octets (+ (second pitm) 4) (if (zerop (aref octets (second pitm))) 2 4)
+                                      (third pitm)))))
           (let ((iinf (box "iinf")))
-            (when (and iinf (< (second iinf) n))
-              (let ((at (+ (second iinf) (if (zerop (aref octets (second iinf))) 6 8))))
-                (loop for (type start end) in (tuatara.io:box-children octets at (third iinf))
-                      when (and (string= type "infe") (< (+ start 12) n) (>= (aref octets start) 2))
-                        do (let* ((wide (>= (aref octets start) 3))
-                                  (id (int (+ start 4) (if wide 4 2)))
-                                  (kind-at (+ start (if wide 10 8)))
-                                  (name-end (or (position 0 octets :start (+ kind-at 4) :end (min end n)) (min end n)))
-                                  (entry (item id)))
-                             (setf (getf (cdr entry) :kind) (octets-text octets kind-at (+ kind-at 4))
-                                   (getf (cdr entry) :name) (escape-controls
-                                                             (octets-text octets (+ kind-at 4)
-                                                                          (min name-end (+ kind-at 4 200))))
-                                   (getf (cdr entry) :hidden) (logtest 1 (or (int (+ start 1) 3) 0))
-                                   (gethash id items) entry))))))
-          (let ((iloc (box "iloc")) (idat (box "idat")))
-            (when (and iloc (int (+ (second iloc) 4) 2))
-              (let* ((at (second iloc)) (version (aref octets at))
-                     (sizes (int (+ at 4) 2))
-                     (offset-size (ldb (byte 4 12) sizes)) (length-size (ldb (byte 4 8) sizes))
-                     (base-size (ldb (byte 4 4) sizes))
-                     (index-size (if (>= version 1) (ldb (byte 4 0) sizes) 0))
-                     (count (int (+ at 6) (if (< version 2) 2 4)))
-                     (p (+ at (if (< version 2) 8 10))))
-                (dotimes (i (min (or count 0) 10000))
-                  (let* ((id (int p (if (< version 2) 2 4)))
-                         (method (progn (incf p (if (< version 2) 2 4))
-                                        (if (>= version 1) (prog1 (logand 15 (or (int p 2) 0)) (incf p 2)) 0))))
-                    (incf p 2)
-                    (let ((base (if (zerop base-size) 0 (int p base-size)))
-                          (extents (progn (incf p base-size) (int p 2))))
-                      (incf p 2)
-                      (unless (and id base extents) (return))
-                      (let ((first nil) (total 0))
-                        (dotimes (e (min extents 1000))
-                          (incf p index-size)
-                          (let ((offset (if (zerop offset-size) 0 (int p offset-size)))
-                                (length (if (zerop length-size) 0 (int (+ p offset-size) length-size))))
-                            (unless (and offset length) (return))
-                            (when (zerop e) (setf first offset))
-                            (incf total length))
-                          (incf p (+ offset-size length-size)))
-                        (when first
-                          (let ((entry (item id)))
-                            ;; construction method 1: within the idat box; 2 (from other items): not followed
-                            (setf (getf (cdr entry) :extents) extents
-                                  (getf (cdr entry) :at) (case method
-                                                           (0 (+ base first))
-                                                           (1 (and idat (+ (second idat) base first))))
-                                  (getf (cdr entry) :length) (and (plusp total) total)
-                                  (gethash id items) entry))))))))))
+            (when iinf (heif-read-item-info octets (second iinf) (third iinf) #'item)))
+          (let ((iloc (box "iloc")))
+            (when iloc (heif-read-item-locations octets (second iloc) (third iloc) (box "idat") #'item)))
           (let ((iref (box "iref")))
-            (when (and iref (< (second iref) n))
-              (let ((wide (plusp (aref octets (second iref)))))
-                (loop for (type start end) in (tuatara.io:box-children octets (+ 4 (second iref)) (third iref))
-                      do (let* ((from (int start (if wide 4 2)))
-                                (count (int (+ start (if wide 4 2)) 2))
-                                (to (loop for k below (min (or count 0) 1000)
-                                          for at = (+ start (if wide 6 4) (* k (if wide 4 2)))
-                                          while (<= (+ at (if wide 4 2)) end)
-                                          collect (int at (if wide 4 2)))))
-                           (when from
-                             (let ((entry (item from)))
-                               (push (cons type to) (getf (cdr entry) :refs))
-                               (setf (gethash from items) entry))))))))
+            (when iref (heif-read-item-refs octets (second iref) (third iref) #'item)))
           (let* ((iprp (box "iprp"))
                  (parts (and iprp (tuatara.io:box-children octets (second iprp) (third iprp))))
                  (ipco (find "ipco" parts :key #'first :test #'string=))
-                 (ipma (find "ipma" parts :key #'first :test #'string=))
-                 (properties (and ipco (coerce (tuatara.io:box-children octets (second ipco) (third ipco)) 'vector))))
-            (when (and ipma properties (< (+ (second ipma) 8) n))
-              (let* ((at (second ipma)) (version (aref octets at)) (big-index (logtest 1 (aref octets (+ at 3))))
-                     (count (int (+ at 4) 4)) (p (+ at 8)))
-                (dotimes (i (min (or count 0) 10000))
-                  (let ((id (int p (if (< version 1) 2 4))))
-                    (incf p (if (< version 1) 2 4))
-                    (let ((associations (and (< p n) (aref octets p))))
-                      (incf p)
-                      (unless (and id associations) (return))
-                      (dotimes (k associations)
-                        (let* ((raw (int p (if big-index 2 1)))
-                               (index (and raw (logand raw (if big-index #x7FFF #x7F))))
-                               (property (and index (plusp index) (<= index (length properties))
-                                              (aref properties (1- index)))))
-                          (incf p (if big-index 2 1))
-                          (when property
-                            (destructuring-bind (type start end) property
-                              (let ((entry (item id)))
-                                (cond ((and (string= type "ispe") (<= (+ start 12) end))
-                                       (setf (getf (cdr entry) :width) (int (+ start 4) 4)
-                                             (getf (cdr entry) :height) (int (+ start 8) 4)))
-                                      ((and (string= type "auxC") (< (+ start 4) end))
-                                       (setf (getf (cdr entry) :aux)
-                                             (escape-controls
-                                              (octets-text octets (+ start 4)
-                                                           (or (position 0 octets :start (+ start 4) :end end)
-                                                               end))))))
-                                (setf (gethash id items) entry))))))))))))
+                 (ipma (find "ipma" parts :key #'first :test #'string=)))
+            (when (and ipco ipma) (heif-read-item-properties octets ipco ipma #'item)))
           (values (mapcar (lambda (id) (gethash id items)) (nreverse order)) primary))))))
 
 (defun heif-aux-words (name)

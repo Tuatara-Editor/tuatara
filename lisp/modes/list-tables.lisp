@@ -3,16 +3,32 @@
 
 (in-package #:tuatara.defaults)
 
+;;; List items
+
+(defparameter *item-mark*
+  (format nil "(?:[~a]|[0-9]+[.)]|[A-Za-z]\\))" "-+•‣◦⁃·–*")
+  "A regular expression for the mark of a list item: one of the signs -, +, •,
+‣, ◦, ⁃, ·, – and *, a number with . or ), or a letter with ).")
+
+(defparameter *item-checkbox* "\\[[ xX-]\\]"
+  "A regular expression for the check box that may follow a list item's mark:
+a space, x, X or - between square brackets.")
+
+(defparameter *item-head-scanner*
+  (cl-ppcre:create-scanner (concatenate 'string "^[ \\t]*(?:" *item-mark* "[ \\t]+(?:" *item-checkbox* "[ \\t]+)?)?"))
+  "Matches the start of a line up to the text of a list item: its indentation,
+its mark (*ITEM-MARK*) and its check box (*ITEM-CHECKBOX*), each there or not.")
+
 ;;; Columns
 
 (defun hanging-columns (head &key cells)
   "The columns in where the text of the line beginning HEAD starts, once its
-indentation, its list bullet (-, + or *, a number and . or )) and its checkbox
-are passed: where the rows the line wraps into (\\[soft-wrap-mode]) line up.
-With CELLS, an indented line with no bullet that has a second cell, set apart
-from the first by two spaces or more, hangs under that cell, as a table's
-rows do. At most 30, so that a narrow window keeps room for its text."
-  (let* ((end (nth-value 1 (cl-ppcre:scan "^[ \\t]*(?:(?:[-+*]|[0-9]+[.)])[ \\t]+(?:\\[[ X-]\\][ \\t]+)?)?" head)))
+indentation, its list mark (*ITEM-MARK*) and its checkbox are passed: where
+the rows the line wraps into (\\[soft-wrap-mode]) line up. With CELLS, an
+indented line with no bullet that has a second cell, set apart from the first
+by two spaces or more, hangs under that cell, as a table's rows do. At most 30, so that a narrow window keeps room for
+its text."
+  (let* ((end (nth-value 1 (cl-ppcre:scan *item-head-scanner* head)))
          (indent (indentation-end head))
          (second-cell (and cells (plusp indent) (= end indent)
                            (let ((gap (search "  " head :start2 indent)))

@@ -175,7 +175,7 @@ its own text, or its file's with %date% today's date and %author% your name."
 
 (defun title-slug (title)
   "TITLE as the title part of a formatted name: in lower case, punctuation left
-out, spaces and underscores made single hyphens, none at either end."
+out, spaces, underscores and hyphens made single hyphens, none at either end."
   (let ((out (make-string-output-stream)) (pending nil) (started nil))
     (loop for char across title
           do (cond ((find char *title-slug-dropped*))
@@ -233,9 +233,9 @@ one; an empty string when it has none."
 (defun identifier-at-start-p (name)
   "True when NAME begins with an identifier: eight digits, T, six digits."
   (and (>= (length name) 15)
-       (every #'digit-char-p (subseq name 0 8))
+       (whole-number name :end 8 :digits-only t)
        (char= (char name 8) #\T)
-       (every #'digit-char-p (subseq name 9 15))))
+       (whole-number name :start 9 :end 15 :digits-only t)))
 
 (defun name-keyword-list (name)
   "The keywords in the formatted file NAME: after __, up to the next part or
@@ -641,7 +641,7 @@ is made when its buffer is saved."
   "NAME without its extension (NAME-EXTENSION)."
   (subseq name 0 (- (length name) (length (name-extension name)))))
 
-(define-command find-file-formatted ()
+(define-command find-file-formatted (:cursors :once)
   "Visit a file, or make a new one with a formatted name. A name that exists is
 visited as find-file visits it. The directory typed, taken as it is (the line
 typed is selected while it ends in /), makes a new file there, asking its title,
@@ -787,8 +787,8 @@ text already, asked first."
            (what (if path (tuatara.io:native-file-name path) chosen)))
       (cond ((zerop (length text)) (message "~a is empty: nothing inserted" what))
             ((and (plusp (tuatara.buffer:buffer-size buffer))
-                  (not (y-or-n-p* (format nil "~a has text already: insert ~a at point anyway?"
-                                          (tuatara.buffer:buffer-name buffer) what))))
+                  (not (y-or-n-p* (format nil "Insert ~a at point?" what)
+                                  :details (format nil "~a has text already." (tuatara.buffer:buffer-name buffer)))))
              (message "Nothing inserted"))
             (t (let ((at (point)))
                  (tuatara.buffer:buffer-insert buffer at (text-for-buffer text buffer))
@@ -828,7 +828,7 @@ offered for the title), and make the file: a new one with a formatted name in
   (multiple-value-bind (directory title keywords type template) (ask-formatted-file-answers :title title)
     (make-formatted-file directory title keywords (second type) :template template)))
 
-(define-command new-file-formatted ()
+(define-command new-file-formatted (:cursors :once)
   "Make a new file with a formatted name in *FORMATTED-FILE-DIRECTORY*:
 asks what *FORMATTED-FILE-PROMPTS* says (as standard the title, the
 subdirectory, the keywords, the kind of file and the template), and names it as
@@ -836,17 +836,17 @@ find-file-formatted does, with the header for its kind. Nothing is written
 until it is saved."
   (ask-formatted-file))
 
-(define-command open-file-formatted ()
-  "Open one of your files with formatted names, those in *FORMATTED-FILE-DIRECTORY* and
-its subdirectories, choosing among them by any part of the name: listed
-under their subdirectory or their kind, the ones changed last first, each as
-its date, its title and its keywords, with its size and when it changed at
-the right. The files are listed in the background as you type, the list
-growing as they are found (at once, when the directory is one of
-*indexed-directories*); \\<minibuffer>\\[minibuffer-finish] takes the best match
-once all are listed, or at once the one you moved to; with
-*preview-formatted-files*, the file selected is shown meanwhile, opened
-safely. It makes no file:
+(define-command open-file-formatted (:cursors :once)
+  "Open one of your files with formatted names, those in
+*FORMATTED-FILE-DIRECTORY* and its subdirectories, choosing among them by any
+part of the name: listed under their subdirectory or their kind, the ones
+changed last first, each as its date, its title and its keywords, with its
+size and when it changed at the right. The files are listed in the
+background as you type, the list growing as they are found (at once, when
+the directory is one of *indexed-directories*);
+\\<minibuffer>\\[minibuffer-finish] takes the best match once all are listed,
+or at once the one you moved to; with *preview-formatted-files*, the file
+selected is shown meanwhile, opened safely. It makes no file:
 new-file-formatted makes a new file there, and find-file-formatted a file
 with a formatted name anywhere."
   (multiple-value-bind (chosen typed) (read-formatted-file "Open file: " :preview t)

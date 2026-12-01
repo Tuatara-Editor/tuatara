@@ -408,6 +408,18 @@ ends its type (/sharedStrings, /notesSlide), to a part of the document, or
 NIL."
   (first (docx-related-all relations kind)))
 
+(defun docx-related-part (kind usual)
+  "The name of the part of the Word document being read that the first
+relation of its main part of the KIND that ends its type (/styles,
+/comments) leads to, as Word finds the part whatever it is called; USUAL
+\(word/styles.xml) when the main part has no such relation. Worked out once
+for each KIND."
+  (let ((key (list :related kind)) (parts (docx-reading-parts *docx-reading*)))
+    (or (gethash key parts)
+        (setf (gethash key parts)
+              (let ((related (docx-related (docx-part-relations (docx-main-part)) kind)))
+                (if related (getf related :target) usual))))))
+
 (defun docx-relations-part (part)
   "The name of the part holding the relations of PART: word/_rels/document.xml.rels for word/document.xml."
   (let ((slash (position #\/ part :from-end t)))
@@ -444,32 +456,34 @@ is asked for."
 (defun docx-reading-setup ()
   "Read the document's styles, numbering, footnotes and comments."
   (let ((r *docx-reading*))
-    (let ((styles (docx-reading-part "word/styles.xml")))
+    (let ((styles (docx-reading-part (docx-related-part "/styles" "word/styles.xml"))))
       (dolist (style (and styles (xml-find-all styles "w:style")))
         (let* ((name (let ((n (xml-child style "w:name"))) (and n (xml-attribute n "w:val"))))
                (outline (let ((o (xml-find-all style "w:outlineLvl")))
-                          (and o (whole-number (xml-attribute (first o) "w:val"))))))
+                          (and o (foreign-whole-number (xml-attribute (first o) "w:val"))))))
           (setf (gethash (xml-attribute style "w:styleId") (docx-reading-styles r)) (list name outline)))))
-    (let ((numbering (docx-reading-part "word/numbering.xml")))
+    (let ((numbering (docx-reading-part (docx-related-part "/numbering" "word/numbering.xml"))))
       (when numbering
         (let ((abstracts (make-hash-table :test 'equal)))
           (dolist (a (xml-find-all numbering "w:abstractNum"))
             (setf (gethash (xml-attribute a "w:abstractNumId") abstracts)
                   (loop for lvl in (xml-find-all a "w:lvl")
-                        collect (cons (whole-number (xml-attribute lvl "w:ilvl"))
+                        collect (cons (foreign-whole-number (xml-attribute lvl "w:ilvl"))
                                       (let ((f (xml-child lvl "w:numFmt"))) (and f (xml-attribute f "w:val")))))))
           (dolist (num (xml-find-all numbering "w:num"))
             (let ((abstract (xml-child num "w:abstractNumId")))
               (setf (gethash (xml-attribute num "w:numId") (docx-reading-numbering r))
                     (and abstract (gethash (xml-attribute abstract "w:val") abstracts))))))))
-    (loop for (part element kind) in '(("word/footnotes.xml" "w:footnote" :footnote)
-                                       ("word/endnotes.xml" "w:endnote" :endnote))
+    (loop for (part element kind) in (list (list (docx-related-part "/footnotes" "word/footnotes.xml")
+                                                 "w:footnote" :footnote)
+                                           (list (docx-related-part "/endnotes" "word/endnotes.xml")
+                                                 "w:endnote" :endnote))
           do (let ((notes (docx-reading-part part)))
                (dolist (note (and notes (xml-find-all notes element)))
                  (unless (xml-attribute note "w:type")
                    (setf (gethash (docx-read-note-label kind (xml-attribute note "w:id"))
                                   (docx-reading-footnotes r)) note)))))
-    (let ((comments (docx-reading-part "word/comments.xml")))
+    (let ((comments (docx-reading-part (docx-related-part "/comments" "word/comments.xml"))))
       (dolist (comment (and comments (xml-find-all comments "w:comment")))
         (setf (gethash (xml-attribute comment "w:id") (docx-reading-comments r)) comment)))))
 
@@ -621,10 +635,32 @@ the time, whose instructions the note leaves out where they stand: their
 results, the words Word last showed, stay.")
 
 (defparameter *docx-reaching-fields*
-  '("INCLUDEPICTURE" "INCLUDETEXT" "INCLUDE" "LINK" "IMPORT" "DDE" "DDEAUTO" "DATABASE" "MACROBUTTON" "EMBED")
+  '(("INCLUDEPICTURE" . :noted) ("INCLUDETEXT" . :noted) ("INCLUDE" . :noted) ("EMBED" . :noted)
+    ("LINK" . :as-text) ("IMPORT" . :as-text) ("DDE" . :as-text) ("DDEAUTO" . :as-text) ("DATABASE" . :as-text)
+    ("MACROBUTTON" . :as-text))
   "The fields of a Word document that fetch from elsewhere, run a program or
 a macro, or hold an embedded object, when the document is opened or the field
-updated: the note lists them in its first section, none run.")
+updated, each (NAME . IMPORTED). The note lists them all in its first
+section, none run. A template imported from the document keeps those
+IMPORTED :AS-TEXT only as their last result, and those :NOTED as they are,
+named in what the import says.")
+
+(defun docx-field-name (instruction)
+  "The name of the Word field of INSTRUCTION, its first word, in capitals, as
+Word reads field names in any case: HYPERLINK for hyperlink \"https://...\"."
+  (let ((start (position-if-not (lambda (c) (find c *blank-characters*)) instruction)))
+    (if start
+        (string-upcase (subseq instruction start (or (position-if (lambda (c) (or (find c *blank-characters*)
+                                                                                    (char= c #\")))
+                                                                   instruction :start start)
+                                                      (length instruction))))
+        "")))
+
+(defun docx-field-imported (instruction)
+  "How a template imported from a Word document keeps the field of
+INSTRUCTION when it is one of *DOCX-REACHING-FIELDS*: :AS-TEXT or :NOTED;
+NIL for any other field."
+  (cdr (assoc (docx-field-name instruction) *docx-reaching-fields* :test #'string=)))
 
 (defun docx-field-reach (instruction)
   "What the Word field of INSTRUCTION (HYPERLINK \"https://...\") reaches for,
@@ -636,7 +672,7 @@ HYPERLINK to a place within the document (\\l) alone; NIL for any other, a
 HYPERLINK of neither among them."
   (let* ((text (string-trim *blank-characters* instruction))
          (words (cl-ppcre:all-matches-as-strings "\"[^\"]*\"?|[^\\s\"]+" text))
-         (name (string-upcase (or (first words) ""))))
+         (name (docx-field-name text)))
     (cond ((string= name "HYPERLINK")
            (let ((address nil) (within nil))
              (loop for (word next) on (rest words)
@@ -650,7 +686,7 @@ HYPERLINK of neither among them."
                             (t (setf address (string-trim "\"" word)) (loop-finish))))
              (cond ((plusp (length address)) (values :link address))
                    (within :quiet))))
-          ((member name *docx-reaching-fields* :test #'string=) (values :reaches text))
+          ((docx-field-imported text) (values :reaches text))
           ((member name *docx-quiet-fields* :test #'string=) :quiet))))
 
 (defvar *docx-fields-open* :none
@@ -876,13 +912,13 @@ LIST the number of the list it is an item of, or NIL for text."
          (known (and style (gethash style (docx-reading-styles *docx-reading*))))
          (heading (docx-read-heading-level
                    style (let ((o (and ppr (xml-child ppr "w:outlineLvl"))))
-                           (and o (whole-number (xml-attribute o "w:val"))))))
+                           (and o (foreign-whole-number (xml-attribute o "w:val"))))))
          (numpr (and ppr (xml-child ppr "w:numPr"))))
     (cond (heading (list :heading heading))
           ((and style (cl-ppcre:scan "(?i)^title$" (or (first known) style))) (list :title))
           (numpr (let* ((id (let ((e (xml-child numpr "w:numId"))) (and e (xml-attribute e "w:val"))))
                         (level (max 0 (min 8 (or (let ((e (xml-child numpr "w:ilvl")))
-                                                   (and e (whole-number (xml-attribute e "w:val"))))
+                                                   (and e (foreign-whole-number (xml-attribute e "w:val"))))
                                                  0))))
                         (format (cdr (assoc level (gethash id (docx-reading-numbering *docx-reading*))))))
                    (and id (not (equal id "0"))
@@ -901,7 +937,7 @@ LIST the number of the list it is an item of, or NIL for text."
                                                        (xml-find-all cell "w:p")))))
                              ;; a cell spanning columns, empty ones after it, so that the columns line up;
                              ;; each cell takes room in the note, an empty one too
-                             (let ((span (max 1 (min 63 (or (whole-number
+                             (let ((span (max 1 (min 63 (or (foreign-whole-number
                                                              (xml-attribute
                                                               (first (xml-find-all (xml-child cell "w:tcPr")
                                                                                    "w:gridSpan"))
@@ -995,13 +1031,11 @@ paragraph of it (DOCX-FIELD-STEP)."
 
 (defun docx-read-number (element attribute)
   "ELEMENT's ATTRIBUTE as an integer, or NIL."
-  (and element (whole-number (xml-attribute element attribute))))
+  (and element (foreign-whole-number (xml-attribute element attribute))))
 
 (defun docx-read-theme-fonts ()
   "The document's theme's fonts: its headings' and its text's, two values, or NIL."
-  (let ((theme (or (docx-reading-part "word/theme/theme1.xml")
-                   (let ((related (docx-related (docx-part-relations (docx-main-part)) "/theme")))
-                     (and related (docx-reading-part (getf related :target)))))))
+  (let ((theme (docx-reading-part (docx-related-part "/theme" "word/theme/theme1.xml"))))
     (flet ((latin (name) (let* ((font (and theme (first (xml-find-all theme name))))
                                 (latin (and font (xml-child font "a:latin"))))
                            (and latin (xml-attribute latin "typeface")))))
@@ -1055,13 +1089,14 @@ plist of those they set: :FONT (a name, or (:THEME :MAJOR) or (:THEME :MINOR)),
   "The document's styles, a table of their elements by id, made once."
   (or (gethash :style-nodes (docx-reading-parts *docx-reading*))
       (setf (gethash :style-nodes (docx-reading-parts *docx-reading*))
-            (let ((table (make-hash-table :test 'equal)) (styles (docx-reading-part "word/styles.xml")))
+            (let ((table (make-hash-table :test 'equal))
+                  (styles (docx-reading-part (docx-related-part "/styles" "word/styles.xml"))))
               (dolist (style (and styles (xml-find-all styles "w:style")) table)
                 (setf (gethash (xml-attribute style "w:styleId") table) style))))))
 
 (defun docx-read-defaults ()
   "The look of text before any style, the document's defaults."
-  (let* ((styles (docx-reading-part "word/styles.xml"))
+  (let* ((styles (docx-reading-part (docx-related-part "/styles" "word/styles.xml")))
          (defaults (and styles (first (xml-find-all styles "w:docDefaults"))))
          (rpr (and defaults (first (xml-find-all defaults "w:rPr"))))
          (ppr (and defaults (first (xml-find-all defaults "w:pPr")))))
@@ -1151,7 +1186,8 @@ a missing font is said to be missing alone."
 (defun docx-read-font-alternatives ()
   "A hash table from the name of each font in the document's table of fonts
 to the font it names to stand in where it is missing."
-  (let ((table (docx-reading-part "word/fontTable.xml")) (alternatives (make-hash-table :test 'equal)))
+  (let ((table (docx-reading-part (docx-related-part "/fontTable" "word/fontTable.xml")))
+        (alternatives (make-hash-table :test 'equal)))
     (dolist (font (and table (xml-find-all table "w:font")) alternatives)
       (let ((alt (xml-child font "w:altName")))
         (when alt (setf (gethash (xml-attribute font "w:name") alternatives) (xml-attribute alt "w:val")))))))
@@ -1329,7 +1365,7 @@ paragraphs), each line taken from the room left for the note (OFFICE-SPEND)."
                (lambda (run)
                  (destructuring-bind (key . value) run
                    (format nil "- Text in ~a :: ~d run~:p, first \"~a\"~%"
-                           (org-safe-line key) (first value) (org-safe-line (second value)))))
+                           (org-safe-term key) (first value) (org-safe-line (second value)))))
                "- And ~:d fonts and sizes more set by hand (*office-most-listed*)~%"))
             (terpri s)))))))
 
@@ -1348,7 +1384,7 @@ footers, when it has any."
       (dolist (part (sort parts #'string< :key #'cdr))
         (let ((tree (docx-reading-part (cdr part)))
               (*docx-reading-from* (cdr part)))
-          (format s "- ~a (~a) :: ~a~%" (car part) (org-safe-line (cdr part))
+          (format s "- ~a (~a) :: ~a~%" (car part) (org-safe-term (cdr part))
                   (if tree
                       (string-trim " " (org-safe-line (with-output-to-string (b)
                                                         (dolist (root (xml-children tree))
@@ -1379,8 +1415,7 @@ one, so that the line's first :: always ends its label, for Org and for a
 program reading the note."
   (loop for (label . value) in fields
         when (plusp (length value))
-        do (format out "- ~a :: ~a~%" (cl-ppcre:regex-replace-all "::+" (metadata-value label) ":")
-                   (metadata-value value))))
+        do (format out "- ~a :: ~a~%" (org-safe-term (metadata-value label) :escaped t) (metadata-value value))))
 
 (defun office-about-section (what path fields &key more macros events embedded outside reaching (comments 0))
   "The first section of a note read from the office file at PATH, WHAT in
@@ -1441,8 +1476,8 @@ are listed, the rest counted, each value as long as a value is shown
             (destructuring-bind (kind author date words) change
               (format nil "- ~a by ~a~@[, ~a~] :: ~a~%"
                       (case kind (:inserted "Inserted") (:deleted "Deleted") (t "Formatting changed"))
-                      (org-safe-line (office-value (or author "someone")))
-                      (and date (org-safe-line (office-value date)))
+                      (org-safe-term (office-value (or author "someone")))
+                      (and date (org-safe-term (office-value date)))
                       (org-safe-line (office-value words))))))
          (terpri s)))))
 
@@ -1465,7 +1500,9 @@ outside it or fields that fetch or run (DOCX-PACKAGE-HOLDINGS,
 DOCX-REACHING-FIELDS)."
   (let* ((core (docx-reading-part "docProps/core.xml"))
          (app (docx-reading-part "docProps/app.xml"))
-         (settings (docx-reading-part "word/settings.xml")))
+         ;; a Word document's settings, by its relation: the attached template it names
+         (settings-part (and (string= program "Word") (docx-related-part "/settings" "word/settings.xml")))
+         (settings (and settings-part (docx-reading-part settings-part))))
     (multiple-value-bind (macros embedded outside) (docx-package-holdings (docx-main-part usual))
       (multiple-value-bind (links reaching) (if (string= program "Word") (docx-reaching-fields) (values '() '()))
         (flet ((core (name) (xml-first-text core name))
@@ -1490,7 +1527,7 @@ DOCX-REACHING-FIELDS)."
            :more (with-output-to-string (s)
                    (let ((attached (and settings (first (xml-find-all settings "w:attachedTemplate")))))
                      (when attached
-                       (let ((target (getf (docx-relation-with-id (docx-part-relations "word/settings.xml")
+                       (let ((target (getf (docx-relation-with-id (docx-part-relations settings-part)
                                                                   (xml-attribute attached "r:id")) :target)))
                          (when target (format s "- Attached template :: ~a (not fetched)~%" (org-safe-line target))))))
                    ;; the part its program shows is elsewhere than usual: said, and what is under the usual name too
@@ -1617,7 +1654,9 @@ footnotes; true when there was one."
         (let ((note (gethash id (docx-reading-footnotes *docx-reading*))))
           (when note
             (setf any t)
-            (let ((*docx-reading-from* (if (char= (char id 0) #\e) "word/endnotes.xml" "word/footnotes.xml"))
+            (let ((*docx-reading-from* (if (char= (char id 0) #\e)
+                                            (docx-related-part "/endnotes" "word/endnotes.xml")
+                                            (docx-related-part "/footnotes" "word/footnotes.xml")))
                   (*docx-read-no-headings* t))
               (format out "[fn:~a] ~a~%" id (string-trim '(#\Space #\Newline)
                                                          (with-output-to-string (n) (docx-read-block note n)))))))))))
@@ -1644,9 +1683,10 @@ Signals ZIP-ERROR or an error when it cannot be read."
                            (format s
                                    "[fn:~a] Comment by ~a~@[, ~a~]: ~a~%"
                                    (docx-read-note-label :comment id)
-                                   (org-safe-line (or (xml-attribute comment "w:author") "someone"))
-                                   (let ((date (xml-attribute comment "w:date"))) (and date (org-safe-line date)))
-                                   (let ((*docx-reading-from* "word/comments.xml"))
+                                   (org-safe-line (office-value (or (xml-attribute comment "w:author") "someone")))
+                                   (let ((date (xml-attribute comment "w:date")))
+                                     (and date (org-safe-line (office-value date))))
+                                   (let ((*docx-reading-from* (docx-related-part "/comments" "word/comments.xml")))
                                      (string-trim " "
                                                   (org-safe-line (with-output-to-string (n) (docx-read-block comment n))
                                                                  :escaped t))))))))))

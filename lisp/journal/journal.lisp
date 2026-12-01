@@ -215,8 +215,7 @@ visited as it is."
   "Open the journal's entry for the day DAY: the one there is, one chosen
 among several, or a new one made when there is none, or with NEW (with plain
 names, a day has one entry only)."
-  (let ((paths (and (or (not new) *journal-file-name*)
-                    (if *journal-file-name* (journal-entries-of day) (journal-entries-listed day)))))
+  (let ((paths (and (or (not new) *journal-file-name*) (journal-entries-listed day))))
     (cond ((null paths) (journal-make-entry day))
           ((null (rest paths)) (visit-path (first paths)))
           (t (let* ((root (journal-directory))
@@ -253,19 +252,19 @@ asked for (JOURNAL-OPEN-ENTRY, with NEW)."
   (let ((day (if (prefix-argument) (journal-read-day) (org-today))))
     (if day (journal-open-entry day :new new) (message "That is no date"))))
 
-(define-command journal-new-or-existing-entry ()
+(define-command journal-new-or-existing-entry (:cursors :once)
   "Open today's journal entry, or make it when there is none: in *journal-directory*, named and
 titled as *journal-file-name* and *journal-title-format* say, saved at
 once; with several for today, the one chosen. *journal-interval* makes it a
 week's, a month's or a year's entry instead. With \\[universal-argument], for a date asked for."
   (journal-open-entry-asked))
 
-(define-command journal-new-entry ()
+(define-command journal-new-entry (:cursors :once)
   "Make a new journal entry for today, whatever entries there are; with \\[universal-argument], for a date asked for.
 With plain names (*journal-file-name*) a day has one entry, which is opened."
   (journal-open-entry-asked :new t))
 
-(define-command calendar-journal-entry ()
+(define-command calendar-journal-entry (:cursors :once)
   "Open the journal's entry for the calendar's day at point, or make it: the
 calendar leaves its window, the entry shown where you were."
   (let ((day (calendar-cursor-date)))

@@ -34,7 +34,7 @@ car turns true."
                                                                                         :seconds *git-look-seconds*)
       (unless ok (return-from rimu-git-commits nil))
       (let ((tracked (make-hash-table :test 'equal)))
-        (dolist (path (uiop:split-string (tuatara.text:lenient-string tree)
+        (dolist (path (uiop:split-string (tuatara.text:octets-string tree)
                                          :separator (string (code-char 0))))
           (when (plusp (length path))
             (setf (gethash (subseq path 0 (or (position #\/ path) (length path))) tracked) t)))
@@ -98,7 +98,7 @@ NIL when it is in none, or none of those files is there."
                             (and own (git-paths-stamps (git-watched-paths own common)))))))
     (and (some #'identity stamps) stamps)))
 
-(define-command rimu-toggle-git ()
+(define-command rimu-toggle-git (:cursors :once)
   "Show or hide, after each name in this list, the entry's last commit in
 git's history: when it was made and the first line of its message.
 *RIMU-GIT-INFO* says whether new lists show it."
@@ -187,7 +187,7 @@ directory can have (., .. or one holding a /) is left out."
             (let ((tab (position #\Tab line)))
               (when tab
                 (destructuring-bind (mode type object &optional size)
-                    (remove "" (uiop:split-string (subseq line 0 tab) :separator '(#\Space)) :test #'string=)
+                    (tuatara.text:split-words (subseq line 0 tab) '(#\Space))
                   (let ((name (subseq line (1+ tab))))
                     (when (tuatara.io:entry-name-p name)
                       (push (list name (or (parse-integer mode :radix 8 :junk-allowed t) #o100644) type object

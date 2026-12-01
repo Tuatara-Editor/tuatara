@@ -220,7 +220,7 @@ made, while neither changed."
               (setf (gethash window **modal-mode-lines**) (list lighter line spans text text-spans))
               (values text text-spans)))))))
 
-(define-command toggle-mode-line-tuatara ()
+(define-command toggle-mode-line-tuatara (:cursors :once)
   "Write TUATARA before the modal state in the mode line, TUATARA[N], or the
 state alone, [N]; *mode-line-tuatara* says which as Tuatara starts."
   (setf *mode-line-tuatara* (not *mode-line-tuatara*))

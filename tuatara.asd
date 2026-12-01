@@ -5,7 +5,7 @@
   :description "Tuatara: a text editor for the terminal and the desktop, written and extended in Common Lisp."
   :author "Michael A Jones <yardquit@pm.me>"
   :license "GPL-3.0-or-later"
-  :version "0.90.51"
+  :version "0.90.52"
   :depends-on ("tuatara/core")
   :in-order-to ((test-op (test-op "tuatara/tests"))))
 
@@ -20,8 +20,8 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                (:file "version")
                (:module "runtime"  :serial t :components
                         ((:file "package") (:file "records") (:file "host") (:file "resources") (:file "stopping")
-                         (:file "debug") (:file "refusals") (:file "pool") (:file "threads") (:file "locks")
-                         (:file "jobs") (:file "hooks") (:file "settings")))
+                         (:file "debug") (:file "descriptors") (:file "refusals") (:file "pool") (:file "threads")
+                         (:file "locks") (:file "jobs") (:file "hooks") (:file "settings")))
                (:module "text"     :serial t :components
                         ((:file "package") (:file "utf8") (:file "mapping") (:file "rope") (:file "edits")
                          (:file "strings") (:file "octets") (:file "version") (:file "json") (:file "xml")
@@ -29,9 +29,10 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                (:module "buffer"   :serial t :components ((:file "package") (:file "buffer") (:file "job-result")
                                                                (:file "newlines")))
                (:module "io"       :serial t :components
-                        ((:file "package") (:file "posix") (:file "kinds") (:file "in-place") (:file "isolation")
-                         (:file "files") (:file "watch") (:file "save") (:file "programs") (:file "processes")
-                         (:file "scopes") (:file "sandbox") (:file "operations") (:file "deflate") (:file "zip")))
+                        ((:file "package") (:file "posix") (:file "directories") (:file "whole-files") (:file "kinds")
+                         (:file "in-place") (:file "isolation") (:file "files") (:file "watch") (:file "save")
+                         (:file "programs") (:file "processes") (:file "scopes") (:file "sandbox") (:file "operations")
+                         (:file "deflate") (:file "zip")))
                (:module "dates"    :serial t :components ((:file "package") (:file "dates") (:file "zones")))
                (:module "syntax"   :serial t :components
                         ((:file "package") (:file "literal-search") (:file "regex-syntax") (:file "named-patterns")

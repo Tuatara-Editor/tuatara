@@ -10,29 +10,29 @@
 
 (define-command mark-run-line-start ()
   "Stretch the run's start back to the start of its line, or with no run go
-there. \\<*mark-run-keymap*>\\[mark-run-line-start]
-\\[mark-run-line-end] in a run is the whole line's text."
-  (let ((b (current-buffer)) (extending (selection-continuing-p)))
+there. Pressing it and then \\<*mark-run-keymap*>\\[mark-run-line-end] in a
+run selects the whole line's text."
+  (let ((b (current-buffer)) (extending (continue-selection)))
     (goto (tuatara.buffer:buffer-line-start b (point)))
     (when extending (setf (tuatara.buffer:buffer-mark-active-p b) t))))
 
 (define-command mark-run-line-end ()
   "Stretch the run's end on to the end of its line, or with no run go there."
   (let ((b (current-buffer)))
-    (if (selection-continuing-p)
+    (if (continue-selection)
         (activate-mark-at (tuatara.buffer:buffer-line-end b (tuatara.buffer:buffer-mark b)))
         (goto (tuatara.buffer:buffer-line-end b (point))))))
 
 (define-command mark-run-buffer-start ()
   "Stretch the run's start back to the start of the text, or with no run go there."
-  (let ((b (current-buffer)) (extending (selection-continuing-p)))
+  (let ((b (current-buffer)) (extending (continue-selection)))
     (goto 0)
     (when extending (setf (tuatara.buffer:buffer-mark-active-p b) t))))
 
 (define-command mark-run-buffer-end ()
   "Stretch the run's end on to the end of the text, or with no run go there."
   (let ((b (current-buffer)))
-    (if (selection-continuing-p)
+    (if (continue-selection)
         (activate-mark-at (tuatara.buffer:buffer-size b))
         (goto (tuatara.buffer:buffer-size b)))))
 
@@ -41,7 +41,7 @@ there. \\<*mark-run-keymap*>\\[mark-run-line-start]
 down by whole lines: a run ending mid-line first takes the rest of that line."
   (let* ((b (current-buffer)) (n (max 1 (prefix))))
     (flet ((lines-down (p n) (let ((q p)) (dotimes (i n q) (setf q (next-line-start b q))))))
-      (if (selection-continuing-p)
+      (if (continue-selection)
           (activate-mark-at (lines-down (tuatara.buffer:buffer-mark b) n))
           (let ((start (tuatara.buffer:buffer-line-start b (point))))
             (select-bounds (current-buffer) start (lines-down start n)))))
@@ -52,7 +52,7 @@ down by whole lines: a run ending mid-line first takes the rest of that line."
 run starting mid-line first takes the start of that line."
   (let* ((b (current-buffer)) (n (max 1 (prefix))))
     (flet ((line-up (p) (if (plusp p) (tuatara.buffer:buffer-line-start b (1- p)) 0)))
-      (if (selection-continuing-p)
+      (if (continue-selection)
           (let ((p (point)))
             (if (= p (tuatara.buffer:buffer-line-start b p))
                 (dotimes (i n) (setf p (line-up p)))
@@ -144,9 +144,9 @@ it. \\[mark-run-line-forward] and \\[mark-run-line-backward] take whole lines;
 \\<normal>\\[select-paragraph] and \\[select-paragraph-backward] still work, and
 grow the run by paragraphs.")
 
-(defun mark-run-on-p ()
-  "True while a mark run lasts: its keys come first."
-  (eq (editor-transient-map *editor*) *mark-run-keymap*))
+(defun mark-run-on-p (&optional (editor *editor*))
+  "True while a mark run lasts in EDITOR: its keys come first."
+  (eq (editor-transient-map editor) *mark-run-keymap*))
 
 (defparameter *mark-run-bindings*
   '(("w" select-word) ("W" select-symbol) ("b" select-word-backward)
@@ -194,7 +194,7 @@ the run's, or starts a count."
 (defun mark-run-record (editor command)
   "Before a press of a mark run changes the selection, note it for
 \\<*mark-run-keymap*>\\[mark-run-step-back]."
-  (when (eq (editor-transient-map editor) *mark-run-keymap*)
+  (when (mark-run-on-p editor)
     (let ((command (pressed-command command)))
       (when (and (mark-run-member-p command)
                  (not (member command *mark-run-inert*))
@@ -205,7 +205,7 @@ the run's, or starts a count."
 (defun mark-run-remind (editor)
   "While a mark run lasts, keep its reminder in the echo area, over the
 object keys' Word marked and the like, though not over a complaint."
-  (when (eq (editor-transient-map editor) *mark-run-keymap*)
+  (when (mark-run-on-p editor)
     (let ((said (editor-message editor)))
       (when (or (null said) (eq said *marked-said*))
         (echo "~a" (substitute-command-keys *mark-run-hint* :marks t))))))

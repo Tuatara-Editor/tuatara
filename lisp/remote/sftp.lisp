@@ -330,16 +330,16 @@ another's now, and nothing of the work touches it again."))
   ((size :initarg :size :reader remote-too-large-size))
   (:documentation "Signalled when a file holds SIZE octets, more than the work asked for may take."))
 
-(defun sftp-refusal-of (link operation path reason &rest arguments)
-  "An SFTP-REFUSAL, not signalled: OPERATION on PATH, a path on LINK's server,
-refused for the REASON FORMAT makes of ARGUMENTS."
-  (make-condition 'sftp-refusal :operation operation :path (remote-name (sftp-link-host link) path)
-                  :reason (apply #'format nil reason arguments)))
+(defun sftp-condition (type link operation path reason arguments &rest initargs)
+  "A condition of TYPE, not signalled: OPERATION on PATH, a path on LINK's
+server, refused for the REASON FORMAT makes of ARGUMENTS, with INITARGS as well."
+  (apply #'make-condition type :operation operation :path (remote-name (sftp-link-host link) path)
+                               :reason (apply #'format nil reason arguments) initargs))
 
 (defun sftp-refuse (link operation path reason &rest arguments)
   "Signal an SFTP-REFUSAL: OPERATION on PATH, a path on LINK's server,
 refused for the REASON FORMAT makes of ARGUMENTS, the connection still good."
-  (error (apply #'sftp-refusal-of link operation path reason arguments)))
+  (error (sftp-condition 'sftp-refusal link operation path reason arguments)))
 
 (defun sftp-refused-as-p (condition code)
   "True when CONDITION, a refusal of a server, is its answer of the status CODE
@@ -354,14 +354,12 @@ request it took for a bad one."
 (defun sftp-fail (link operation path reason &rest arguments)
   "Signal a TUATARA.IO:FILE-SYSTEM-ERROR: OPERATION on PATH, a path on LINK's
 server, refused for the REASON FORMAT makes of ARGUMENTS."
-  (error 'tuatara.io:file-system-error :operation operation :path (remote-name (sftp-link-host link) path)
-         :reason (apply #'format nil reason arguments)))
+  (error (sftp-condition 'tuatara.io:file-system-error link operation path reason arguments)))
 
 (defun sftp-break (link operation path reason &rest arguments)
   "Signal an SFTP-BROKEN: OPERATION on PATH, a path on LINK's server, failed
 for the REASON FORMAT makes of ARGUMENTS, the connection lost."
-  (error 'sftp-broken :operation operation :path (remote-name (sftp-link-host link) path)
-                      :reason (apply #'format nil reason arguments)))
+  (error (sftp-condition 'sftp-broken link operation path reason arguments)))
 
 (defun sftp-await-ssh (link on-slow)
   "Wait until LINK's ssh has something to say or is gone, answering what it
@@ -503,16 +501,15 @@ SFTP-REFUSAL, not signalled."
                 (case code
                   (0 (values :done nil id))
                   (1 (values :end nil id))
-                  (t (let ((refusal (make-condition
-                                     'sftp-refusal
-                                     :code code :operation operation :path (remote-name (sftp-link-host link) path)
-                                     :reason (format nil "~a~@[ (~a)~]"
-                                                     (if (< code (length *sftp-status-words*))
-                                                         (aref *sftp-status-words* code)
-                                                         (format nil "the server gave status ~d" code))
-                                                     ;; the server's words where ours say less than it may
-                                                     (and (plusp (length words)) (not (member code '(2 3 8)))
-                                                          (tuatara.display:shorten-string words 200))))))
+                  (t (let ((refusal (sftp-condition
+                                     'sftp-refusal link operation path "~a~@[ (~a)~]"
+                                     (list (if (< code (length *sftp-status-words*))
+                                               (aref *sftp-status-words* code)
+                                               (format nil "the server gave status ~d" code))
+                                           ;; the server's words where ours say less than it may
+                                           (and (plusp (length words)) (not (member code '(2 3 8)))
+                                                (tuatara.display:shorten-string words 200)))
+                                     :code code)))
                        (if refusals (values :refused refusal id) (error refusal))))))
               (values kind said id)))))))
 
@@ -777,10 +774,10 @@ signalled."
 (defun sftp-each-name (link handle directory operation function)
   "Call FUNCTION with each entry (NAME . ATTRIBUTES) LINK's server lists of
 DIRECTORY, open as HANDLE, for OPERATION, . and .. among them, until FUNCTION
-gives true: what it gave. :CUT once the server has given *SFTP-MOST-LISTED*
-names and two more, . and .. counted and an answer of no names counting as
-one, so that a server answering without end is asked that many times at
-most; NIL when the listing ends first. Stopped between answers, as a job
+gives true: what it gave. :CUT once the server has given more than
+*SFTP-MOST-LISTED* names and two, . and .. counted and an answer of no names
+counting as one, so that a server answering without end is asked that many
+times at most; NIL when the listing ends first. Stopped between answers, as a job
 asked to stop is, when the job doing it is asked to stop or the work is no
 longer wanted (*REMOTE-CANCEL*)."
   (let ((given 0) (most (+ *sftp-most-listed* 2)))
@@ -791,7 +788,7 @@ longer wanted (*REMOTE-CANCEL*)."
        (dolist (entry names)
          (let ((given (funcall function entry)))
            (when given (return-from sftp-each-name given))))
-       (when (>= (incf given (max 1 (length names))) most)
+       (when (> (incf given (max 1 (length names))) most)
          (return :cut))
        (when (remote-cancelled-p) (error 'tuatara.runtime:job-stopped))
        (tuatara.runtime:job-check-stop)))))
@@ -811,21 +808,16 @@ characters of names, or the server gave that many answers without ending
         (let* ((entries '()) (count 0) (characters 0)
                (cut (sftp-each-name link handle directory "list"
                                     (lambda (entry)
-                                      (unless (member (car entry) '("." "..") :test #'string=)
-                                        (push entry entries)
-                                        (incf count)
-                                        (incf characters (length (car entry))))
-                                      (or (>= count *sftp-most-listed*)
-                                          (>= characters *sftp-most-listed-characters*))))))
-          (when cut
-            ;; the first entries, as many as both bounds let be
-            (setf entries (nreverse entries) characters 0 count 0)
-            (setf entries (loop for entry in entries
-                                while (and (< count *sftp-most-listed*)
-                                           (< (incf characters (length (car entry))) *sftp-most-listed-characters*))
-                                collect entry
-                                do (incf count))))
-          (values (if cut entries (nreverse entries)) (and cut t))))))))
+                                      (let ((more (+ characters (length (car entry)))))
+                                        (cond ((member (car entry) '("." "..") :test #'string=) nil)
+                                              ;; an entry that would pass a bound is left out and ends the list
+                                              ((or (>= count *sftp-most-listed*) (> more *sftp-most-listed-characters*))
+                                               :over)
+                                              (t (push entry entries)
+                                                 (incf count)
+                                                 (setf characters more)
+                                                 nil)))))))
+          (values (nreverse entries) (and cut t))))))))
 
 (defconstant +remote-first-part+ (* 1024 1024)
   "Octets of the start of a large file on another machine read before it opens.")
@@ -946,9 +938,8 @@ and with REMOTE-TOO-LARGE when MOST is given and the file holds more."
     (when (> size +remote-most-arriving+)
       (sftp-refuse link "read" path "the server says it holds ~a, more than can be read" (octets-words size)))
     (when (and most (> size most))
-      (error 'remote-too-large
-             :size size :operation "read" :path (remote-name (sftp-link-host link) path)
-             :reason (format nil "it holds ~a, more than ~a" (octets-words size) (octets-words most))))
+      (error (sftp-condition 'remote-too-large link "read" path "it holds ~a, more than ~a"
+                             (list (octets-words size) (octets-words most)) :size size)))
     size))
 
 (defun sftp-arrival-opened (link path attributes most arrival room)
@@ -1048,9 +1039,11 @@ attributes then, as SFTP-TAKE-ATTRIBUTES gives them."
 
 (defun remote-read-stretches (host path stretches)
   "The octets of the file at PATH on HOST in each of STRETCHES, read through
-one handle a piece (+SFTP-PIECE+ octets) at a time: a list of octet vectors,
-one for each stretch, a cons of its start and end, in order. Refused, as a read is,
-when the file there ends before a stretch does."
+one handle, +SFTP-PIECES-AHEAD+ pieces (of +SFTP-PIECE+ octets) asked before
+their answers are waited for: a list of octet vectors, one for each stretch,
+a cons of its start and end, in order. Refused, as a read is, when the file
+there ends before a stretch does. Stopped when the work is cancelled or the
+job is asked to stop."
   (call-with-sftp
    host path "read"
    (lambda (link)
@@ -1059,21 +1052,35 @@ when the file there ends before a stretch does."
       (lambda (handle)
         (loop for (start . end) in stretches
               collect (let ((octets (make-array (- end start) :element-type '(unsigned-byte 8)))
-                            (at start))
-                        (loop while (< at end)
-                              do (let ((asked (min +sftp-piece+ (- end at))))
-                                   (multiple-value-bind (answer data)
-                                       (sftp-ask link :read (list handle (list :u64 at) asked) path "read")
-                                     (unless (eq answer :data)
-                                       (sftp-fail link "read" path "it ends before ~d" end))
-                                     (let ((got (- (cdr data) (car data))))
-                                       (unless (<= 1 got asked)
-                                         (tuatara.frontend:malformed "~d octets where at most ~d were asked for"
-                                                                     got asked))
-                                       (replace octets (tuatara.frontend:inbox-octets (sftp-link-inbox link))
-                                                :start1 (- at start) :start2 (car data) :end2 (cdr data))
-                                       (incf at got))))
-                                 (tuatara.runtime:job-check-stop))
+                            (asked (make-hash-table))
+                            (next start))
+                        (flet ((ask (offset length)
+                                 (setf (gethash (sftp-put-packet link :read (list handle (list :u64 offset) length))
+                                                asked)
+                                       (cons offset length))))
+                          (loop
+                            (loop while (and (< next end) (< (hash-table-count asked) +sftp-pieces-ahead+))
+                                  do (let ((length (min +sftp-piece+ (- end next))))
+                                       (ask next length)
+                                       (incf next length)))
+                            (when (zerop (hash-table-count asked)) (return))
+                            (sftp-flush link path "read")
+                            (multiple-value-bind (answer data id)
+                                (sftp-answer link (loop for id being the hash-keys of asked collect id) path "read")
+                              (destructuring-bind (offset . length) (gethash id asked)
+                                (remhash id asked)
+                                (unless (eq answer :data)
+                                  (sftp-fail link "read" path "it ends before ~d" end))
+                                (let ((got (- (cdr data) (car data))))
+                                  (unless (<= 1 got length)
+                                    (tuatara.frontend:malformed "~d octets where at most ~d were asked for"
+                                                                got length))
+                                  (replace octets (tuatara.frontend:inbox-octets (sftp-link-inbox link))
+                                           :start1 (- offset start) :start2 (car data) :end2 (cdr data))
+                                  ;; the rest of a piece the server gave short
+                                  (when (< got length) (ask (+ offset got) (- length got))))))
+                            (when (remote-cancelled-p) (error 'tuatara.runtime:job-stopped))
+                            (tuatara.runtime:job-check-stop)))
                         octets)))))))
 
 (defvar *sftp-octets-sent* nil

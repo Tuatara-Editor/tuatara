@@ -196,6 +196,26 @@ a function taking or giving a :string is defined once it is loaded."
 (define-c-function ("setpriority" %setpriority) :int (which :int) (who :uint) (priority :int))
 (define-c-function ("sched_getaffinity" %sched-getaffinity) :int (pid :int) (size :size) (mask :pointer))
 
+;;; The machine's memory
+
+(sb-ext:defglobal **physical-memory** nil
+  "The octets of memory the machine has, once asked (PHYSICAL-MEMORY).")
+
+(defun physical-memory ()
+  "The octets of memory the machine has, as /proc/meminfo's MemTotal says it,
+or 0 when the system does not say; asked of it once."
+  (or **physical-memory**
+      (setf **physical-memory**
+            (let ((pages (%sysconf 85)) (size (%sysconf 30)))      ; _SC_PHYS_PAGES, _SC_PAGESIZE
+              (if (and (plusp pages) (plusp size)) (* pages size) 0)))))
+
+(defun forget-physical-memory ()
+  "Have the machine's memory asked again when next wanted, as for a program
+saved to run on another machine."
+  (setf **physical-memory** nil))
+
+(pushnew 'forget-physical-memory sb-ext:*save-hooks*)
+
 ;;; Reading nested data from a file
 
 (defvar *reading-depth* 0

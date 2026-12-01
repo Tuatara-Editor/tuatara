@@ -45,26 +45,39 @@ keeps (*DAEMON-VARIABLES*)."
                                               :environment (tuatara.io:restricted-environment
                                                             *daemon-variables* (format nil "TUATARA_DAEMON=~a" name))))
          (out (sb-ext:process-output process))
-         (deadline (tuatara.runtime:deadline-in tuatara.frontend:*starting-seconds*)))
+         (deadline (tuatara.runtime:deadline-in tuatara.frontend:*starting-seconds*))
+         ;; what has come of the line being written, read a character at a time, so that one written
+         ;; without its line end never keeps the deadline from being looked at
+         (line (make-array 80 :element-type 'character :adjustable t :fill-pointer 0)))
     (unwind-protect
          (loop
            (when (tuatara.runtime:deadline-passed-p deadline)
+             (when (plusp (length line)) (format *error-output* "~a~%" (shown line)))
              (format *error-output* "tuatara: the daemon ~a did not say it was ready within ~d seconds; its log is ~a~%"
                      name tuatara.frontend:*starting-seconds* (daemon-log-path name))
              (return 1))
            ;; lines read into the stream's buffer together wait there, the descriptor read empty
            (when (or (listen out) (plusp (tuatara.io:poll-fd (sb-sys:fd-stream-fd out) 1 1000)))
-             (let ((line (read-line out nil)))
-               (cond ((null line)
-                      (format *error-output* "tuatara: the daemon ~a ended before it was ready; its log is ~a~%"
-                              name (daemon-log-path name))
-                      (return 1))
-                     ((string= line "ready")
-                      (unless quiet
-                        (format t "The Tuatara daemon ~a runs: tuatara --client~:[=~a~;~*~] shows it~%"
-                                name (string= name tuatara.defaults:*daemon-default-name*) name))
-                      (return 0))
-                     (t (format *error-output* "~a~%" (shown line)))))))
+             (loop for c = (read-char-no-hang out nil :end)
+                   while c
+                   do (cond ((eq c :end)
+                             (when (plusp (length line)) (format *error-output* "~a~%" (shown line)))
+                             (format *error-output* "tuatara: the daemon ~a ended before it was ready; its log is ~a~%"
+                                     name (daemon-log-path name))
+                             (return-from start-daemon 1))
+                            ((char/= c #\Newline)
+                             (vector-push-extend c line)
+                             ;; a line that never ends is shown in pieces
+                             (when (>= (length line) 4096)
+                               (format *error-output* "~a~%" (shown line))
+                               (setf (fill-pointer line) 0)))
+                            ((string= line "ready")
+                             (unless quiet
+                               (format t "The Tuatara daemon ~a runs: tuatara --client~:[=~a~;~*~] shows it~%"
+                                       name (string= name tuatara.defaults:*daemon-default-name*) name))
+                             (return-from start-daemon 0))
+                            (t (format *error-output* "~a~%" (shown line))
+                               (setf (fill-pointer line) 0))))))
       (close out)
       (sb-ext:process-close process))))
 

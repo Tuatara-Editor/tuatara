@@ -620,6 +620,19 @@ list's own keys, anywhere else; the core's own host, none.")
     (declare (ignore command))
     nil))
 
+(defgeneric host-run-command (host command function)
+  (:documentation "Run FUNCTION, the body of the command named COMMAND, for a key or a name
+chosen: the defaults run it at every cursor while there are cursors; the
+core's own host calls it once.")
+  (:method ((host tuatara.runtime:host) command function)
+    (declare (ignore command))
+    (funcall function)))
+
+(defun call-command (command)
+  "Run the command named COMMAND as its keys would (HOST-RUN-COMMAND), from
+inside a command that chose it, as \\[execute-extended-command] does."
+  (host-run-command tuatara.runtime:*host* command (find-command command)))
+
 (defun call-with-guard (thunk what stop &key (quit "Quit") said naming trace-wanted shown)
   "Call THUNK, a function of no arguments, for WHAT, a name for messages, so
 that the editor carries on whatever it meets. C-g in it says QUIT (NIL to say
@@ -726,7 +739,7 @@ a refusal) stops recorded keys that are playing."
                        (tuatara.buffer:*narrowing-in-force* undo-buffer)
                        (*command-notes* (list '()))
                        (*command-undo-since* undo-since))
-                   (funcall function)
+                   (host-run-command tuatara.runtime:*host* command function)
                    (setf finished t)))
                (naming () (or (editor-this-command editor) command)))
           (flet ((shown (e trace)
@@ -760,7 +773,7 @@ a refusal) stops recorded keys that are playing."
   ;; a command may have set what the frontends read (M-: (setf *gui-padding* 12))
   (call-guarded 'follow-settings #'follow-settings editor))
 
-(define-command universal-argument ()
+(define-command universal-argument (:cursors :once)
   "Begin a numeric prefix argument: \\[universal-argument] alone means 4,
 \\[universal-argument] \\[universal-argument] 16, digits after it give their number,
 a leading minus negates."

@@ -633,7 +633,17 @@ anywhere: every copy of it passed was closed. IN is closed after."
                             (tuatara.frontend::renderers-text '(:gl :vulkan) nil))))
   (dolist (text '("" "GL 1 2 3" "GL 1 2 3 x" "#.(boom) 1 2 3 4" "GL 1 2 3 4 5" "GL -1 2 3 4" "GL 1 2 3 1234567890"))
     (false (tuatara.frontend::figures-from-text text) "~s" text))
-  (is equal '(:gl) (tuatara.frontend::renderers-from-text "gl metal BOOM / x")))
+  (is equal '(:gl) (tuatara.frontend::renderers-from-text "gl metal BOOM / x"))
+  ;; each way of drawing is named one way on the wire, to GTK and in words, from one table
+  (dolist (row tuatara.frontend::*renderers*)
+    (destructuring-bind (renderer name words) row
+      (is string= name (tuatara.frontend::renderer-word renderer))
+      (is string= name (tuatara.frontend:renderer-name renderer))
+      (is string= words (tuatara.frontend:renderer-words renderer))
+      (is eq renderer (tuatara.frontend::word-renderer name))))
+  (is string= "" (tuatara.frontend::renderer-word nil))
+  (false (tuatara.frontend::word-renderer ""))
+  (is string= "GTK's choice" (tuatara.frontend:renderer-words nil)))
 
 (define-test (remote client-missing-an-answer-asked-once)
   ;; a client that gives no answer in time holds the editor up once; asked again at once, it is taken

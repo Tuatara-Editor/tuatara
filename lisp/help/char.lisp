@@ -55,7 +55,7 @@ text's lines are still counted."
             (and at (round (* 100 at) (max 1 chars)))
             position (tuatara.buffer:buffer-column buffer position))))
 
-(define-command what-cursor-position ()
+(define-command what-cursor-position (:cursors :once)
   "Say in the echo area which character is at point, with its code in decimal,
 octal and hexadecimal, and where point is: its place counted in characters
 from 1, of how many there are and as a share of them, its octet and its
@@ -173,7 +173,7 @@ marked."
                                first name (and face (not (eq face :none)) face)
                                (and face (not shown) (setf shown t)))))))))))
 
-(define-command describe-char ()
+(define-command describe-char (:cursors :once)
   "Show in *Help* all that is known of the character at point: where it is, its
 code in decimal, octal and hexadecimal, its Unicode name and kind, its octets
 and the columns it takes, the face it shows in and the major mode. And in a

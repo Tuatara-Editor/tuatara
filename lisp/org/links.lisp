@@ -177,7 +177,7 @@ character, point rests at its start, the character, and goes past the rest."
                         ((> start line) (1- start))
                         (t end)))))))))
 
-(define-command org-toggle-link-display ()
+(define-command org-toggle-link-display (:cursors :once)
   "Show this Org buffer's links as written, [[target][label]], and its
 entities as written, \\dollar{}, or the links as their labels and the
 entities as their characters again (\\`C-c C-x L'). The text is not changed."

@@ -37,23 +37,23 @@ stash menu's switches; DOING is said while it works, DONE once it has."
                                  (and (plusp (length message)) (list "-m" message)))
                done))))
 
-(define-command git-stash ()
+(define-command git-stash (:cursors :once)
   "Put every change aside as a stash, staged or not, with a message asked
 for; the files go back to the last commit. The stash menu's switches take
 files not tracked (-u), and ignored ones (-a), too."
   (git-stash-push "Stashing" "Put the changes aside" '()))
 
-(define-command git-stash-index ()
+(define-command git-stash-index (:cursors :once)
   "Put only what is staged aside as a stash, with a message asked for; the
 changes not staged stay."
   (git-stash-push "Stashing what is staged" "Put what is staged aside" (list "--staged")))
 
-(define-command git-stash-keep-index ()
+(define-command git-stash-keep-index (:cursors :once)
   "Put every change aside as a stash, with a message asked for, keeping what
 is staged in place in the files and staged."
   (git-stash-push "Stashing" "Put the changes aside, what is staged kept" (list "--keep-index")))
 
-(define-command git-stash-apply ()
+(define-command git-stash-apply (:cursors :once)
   "Bring the changes of a stash, asked for, back into the files, the stash
 kept; git says when they meet changes of their own."
   (with-git-repository (top)
@@ -61,7 +61,7 @@ kept; git says when they meet changes of their own."
                    (lambda (name)
                      (git-run "Applying a stash" top (list "stash" "apply" name) (format nil "Applied ~a" name))))))
 
-(define-command git-stash-pop ()
+(define-command git-stash-pop (:cursors :once)
   "Bring the changes of a stash, asked for, back into the files and drop it;
 one whose changes meet others is kept, said so."
   (with-git-repository (top)
@@ -69,7 +69,7 @@ one whose changes meet others is kept, said so."
                    (lambda (name)
                      (git-run "Popping a stash" top (list "stash" "pop" name) (format nil "Popped ~a" name))))))
 
-(define-command git-stash-drop ()
+(define-command git-stash-drop (:cursors :once)
   "Drop a stash, asked for, after asking: its changes are gone."
   (with-git-repository (top)
     (git-ask-stash "Drop stash: " top
@@ -77,7 +77,7 @@ one whose changes meet others is kept, said so."
                      (when (yes-or-no-p* (format nil "Drop ~a?" name) :details "It cannot be undone.")
                        (git-run "Dropping a stash" top (list "stash" "drop" name) (format nil "Dropped ~a" name)))))))
 
-(define-command git-stash-branch ()
+(define-command git-stash-branch (:cursors :once)
   "Make a new branch, asked for, of a stash, asked for: checked out at the
 commit the stash was made on, its changes brought back, the stash dropped."
   (with-git-repository (top)
@@ -93,7 +93,7 @@ commit the stash was made on, its changes brought back, the stash dropped."
   (git-show-output "Reading the stash" top (list "stash" "show" "--no-color" "--no-ext-diff" "--stat" "--patch" name)
                    (format nil "*git ~a*" name)))
 
-(define-command git-stash-show ()
+(define-command git-stash-show (:cursors :once)
   "Show a stash, asked for: the files it changes and its changes."
   (with-git-repository (top)
     (git-ask-stash "Show stash: " top (lambda (name) (git-show-stash top name)))))

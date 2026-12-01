@@ -193,7 +193,7 @@ A save asks a question before it does something you may not want. It asks if:
   with this buffer?=, with the reason shown below the question. Say =n= and read
   the other version first, as described later in this chapter;
 - the file is write-protected: =Save write-protected ...?=;
-- you save as a name that is already a file: =... exists; overwrite it?=;
+- you save as a name that is already a file: =Overwrite NAME?=;
 - you save as a name that another buffer has open. Tuatara offers to write over
   it and kill that buffer: =Kill ... and write over its file?=;
 - you save as a file in a directory that is not there: =Make directory ...?=.

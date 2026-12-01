@@ -20,7 +20,7 @@ first, then call THEN with its name; said so when there is none."
   (git-ask-one-of "Reading the tags" top #'git-tag-names prompt "No tag"
                   (lambda (tag) (when (git-name-p tag) (funcall then tag)))))
 
-(define-command git-tag-create ()
+(define-command git-tag-create (:cursors :once)
   "Tag a revision asked for (the commit on point's line first, else HEAD)
 with a name asked for; the tag menu's -a makes it annotated with a message
 asked for, -s signed (with a message too), -f moves a tag of that name."
@@ -39,7 +39,7 @@ asked for, -s signed (with a message too), -f moves a tag of that name."
                                            (format nil "Tagged ~a as ~a" revision name)
                                            :environment *git-keep-messages*)))))))))
 
-(define-command git-tag-delete ()
+(define-command git-tag-delete (:cursors :once)
   "Delete a tag, asked for, here (not on any remote), after asking."
   (with-git-repository (top)
     (git-ask-tag "Delete tag: " top
@@ -63,8 +63,12 @@ push menu send tags. \\`C-h' there lists every action."
 (defun git-address-p (address)
   "True when ADDRESS may be given to git as a remote's: not empty, not
 beginning with - (an option to git), not of the NAME:: kind (ext:: or
-another, a program to run), no space or control character in it."
-  (and (git-name-p address)
+another, a program to run), no control character in it. A space may be in
+it, as in a directory's name: git is given it as one argument, never
+through a shell."
+  (and (plusp (length address))
+       (char/= (char address 0) #\-)
+       (notany (lambda (c) (or (char< c #\Space) (char= c #\Rubout))) address)
        (let ((helper (search "::" address)))
          (not (and helper (plusp helper)
                    (every (lambda (c) (or (alphanumericp c) (find c "+.-"))) (subseq address 0 helper)))))))
@@ -82,7 +86,7 @@ from ~/ made whole; NIL, said so, when it could not be given to git
         address
         (progn (message "Not an address git is given: ~a" (escape-controls address)) nil))))
 
-(define-command git-remote-add ()
+(define-command git-remote-add (:cursors :once)
   "Add a remote: a name asked for (origin when nothing is typed and there is
 none) and its address; its branches are fetched with f e."
   (with-git-repository (top)
@@ -97,7 +101,7 @@ none) and its address; its branches are fetched with f e."
                        (git-run "Adding a remote" top (list "remote" "add" name address)
                                 (format nil "Added the remote ~a" name))))))))))
 
-(define-command git-remote-rename ()
+(define-command git-remote-rename (:cursors :once)
   "Rename a remote, asked for, to a name asked for."
   (with-git-repository (top)
     (git-ask-remote "Rename remote: " top
@@ -107,7 +111,7 @@ none) and its address; its branches are fetched with f e."
                           (git-run "Renaming a remote" top (list "remote" "rename" old new)
                                    (format nil "Renamed ~a to ~a" old new))))))))
 
-(define-command git-remote-set-address ()
+(define-command git-remote-set-address (:cursors :once)
   "Give a remote, asked for, a new address, its own shown to begin with."
   (with-git-repository (top)
     (git-ask-remote "Address of remote: " top
@@ -120,7 +124,7 @@ none) and its address; its branches are fetched with f e."
                                      (git-run "Setting the address" top (list "remote" "set-url" remote address)
                                               (format nil "~a is at ~a now" remote (escape-controls address)))))))))))
 
-(define-command git-remote-remove ()
+(define-command git-remote-remove (:cursors :once)
   "Remove a remote, asked for, after asking: its branches here go with it."
   (with-git-repository (top)
     (git-ask-remote "Remove remote: " top
@@ -129,7 +133,7 @@ none) and its address; its branches are fetched with f e."
                         (git-run "Removing a remote" top (list "remote" "remove" remote)
                                  (format nil "Removed the remote ~a" remote)))))))
 
-(define-command git-remote-prune ()
+(define-command git-remote-prune (:cursors :once)
   "Forget the branches of a remote, asked for, that it no longer has."
   (with-git-repository (top)
     (git-ask-remote "Prune remote: " top
@@ -195,7 +199,7 @@ are (SECTIONED-PIECES), point as RENDER-PIECES puts it."
                             (list (git-refs-line head name hash upstream subject) (string #\Newline)))))
     (render-pieces buffer pieces :point point :entries entries :redraw 'git-refs-render)))
 
-(define-command git-show-refs ()
+(define-command git-show-refs (:cursors :once)
   "List the repository's branches (the one checked out marked *, each with
 its upstream), its remotes' branches and its tags, a line each with the
 commit it is at and its subject, in sections folded as in every list in

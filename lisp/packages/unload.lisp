@@ -91,7 +91,7 @@ VERB (\"unload\") saying what is done to it, or that there is none said."
   "The names of the packages the init file loads from a source, the first named first."
   (loop for (name source) in *declared-packages* when source collect name))
 
-(define-command package-unload ()
+(define-command package-unload (:cursors :once)
   "Take a package out of the running editor: its commands and keys, with their
 labels, its modes, the places it gave Tuatara's commands, its ways of showing
 text, its functions on Tuatara's lists of hooks and of work to do now and
@@ -115,7 +115,7 @@ the line."
                                                              ~:[its~;their~] own stays until Tuatara ends"
                                                         kept (rest kept))))))))))
 
-(define-command package-remove ()
+(define-command package-remove (:cursors :once)
   "Unload a package (\\[package-unload]) and take it out of the packages loaded:
 it is not loaded from now on, nor at the next start, though the init file
 names it; the init file is left as it is, and Tuatara says in *Messages* once
@@ -173,7 +173,7 @@ looked at again first (SWEEP-NEXT)."
                       names))
         (message "Nothing deleted"))))
 
-(define-command package-delete ()
+(define-command package-delete (:cursors :once)
   "Unload a package (\\[package-unload]), remove it from the packages loaded
 \(\\[package-remove]), and delete what Tuatara keeps of it: the versions of it
 fetched and their compiled files, or for a directory of your disk its compiled
@@ -185,7 +185,7 @@ again. In the package manager (\\[package-manager]) it deletes the packages
 marked (>), or the one on the line, as \\<packages-mode>\\[list-delete-marked] does."
   (act-on-packages "delete" (source-packages) #'start-packages-delete))
 
-(define-command package-load ()
+(define-command package-load (:cursors :once)
   "Load a package the init file loads from a source that is not loaded now,
 by its load-package there, as at the start: one unloaded (\\[package-unload]),
 removed (\\[package-remove]), whose loading failed, or one deleted, fetched

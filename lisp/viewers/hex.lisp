@@ -96,7 +96,7 @@ octet so typed one step to undo. Refused in a buffer that may not be written
     (if (hex-text-column-p b)
         (hex-overwrite (tuatara.text:string-octets string))
         (loop for c across string
-              for digit = (digit-char-p c 16)
+              for digit = (ascii-digit-p c 16)
               do (if (null digit)
                      (return (message "~a is no hex digit: 0-9 and a-f write here (\\`TAB' for the text)" c))
                      (let* ((p (tuatara.display:hex-point b))
@@ -120,7 +120,7 @@ octet so typed one step to undo. Refused in a buffer that may not be written
 (defun parse-octets (text)
   "The octets TEXT writes in hex, two digits each, spaces allowed between (\"de ad be ef\"), or NIL."
   (let ((digits (remove-if #'space-or-tab-char-p text)))
-    (when (and (plusp (length digits)) (evenp (length digits)) (every (lambda (c) (digit-char-p c 16)) digits))
+    (when (and (plusp (length digits)) (evenp (length digits)) (every (lambda (c) (ascii-digit-p c 16)) digits))
       (coerce (loop for i from 0 below (length digits) by 2
                     collect (parse-integer digits :start i :end (+ i 2) :radix 16))
               'tuatara.text:octets))))
@@ -138,7 +138,7 @@ as the mode line shows them; NIL when it is neither."
 whose text is not its file's (a PDF shown as its pages): each returns true
 when it did, and \\[hex-mode] does nothing more.")
 
-(define-command hex-mode ()
+(define-command hex-mode (:cursors :once)
   "Show the current buffer as a hex dump, or as text again: each row the
 offset, sixteen octets in hex and the text they make, a dot for an octet that
 is no printable ASCII character. The ordinary motion keys move by octets and

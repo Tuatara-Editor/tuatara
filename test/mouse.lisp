@@ -74,6 +74,19 @@ filters hide them (TUATARA.DISPLAY:HIDE-RANGES)."
     (true (plusp margin))
     (is = (+ 12 (- 6 margin)) (session-point editor))))
 
+(define-test (mouse click-ends-a-question)
+  ;; a click in a window's text while C-s or M-x asks leaves the question and puts point there; what is
+  ;; typed next goes into the text, not the question (with room for M-x's candidates below the text)
+  (let ((tuatara-user:*modal-editing* nil))
+    (is string= (format nil "helXlo world~%second line~%")
+        (session-text (nth-value 1 (run-events '("C-s s e c" (:down-mouse-1 3 0) "X")))))
+    (let ((editor (nth-value 1 (run-events '("M-x u p c" (:down-mouse-1 3 1) "X") :height 24))))
+      (is string= (format nil "hello world~%secXond line~%") (session-text editor))
+      (false (tuatara.command:editor-minibuffer-active editor)))
+    ;; a click on the echo row is no place in a window: the question goes on
+    (is string= *mouse-text*
+        (session-text (nth-value 1 (run-events '("C-s s e c" (:down-mouse-1 3 7) "X")))))))
+
 (define-test (mouse clicking-in-windows)
   ;; C-x 2 on twelve rows: the upper window's text on rows 0 to 4, the lower's on 6 to 9
   (let ((editor (nth-value 1 (run-events '("C-x 2" (:down-mouse-1 2 7)) :text *twenty-lines* :height 12))))
@@ -147,6 +160,17 @@ filters hide them (TUATARA.DISPLAY:HIDE-RANGES)."
       (tuatara.frontend.fake:fake-primary
        (run-events '((:down-mouse-1 0 0) (:drag-mouse-1 3 1) (:up-mouse-1 3 1))
                    :text (format nil "one~%two~%three~%") :hide #(3 7)))))
+
+(define-test (mouse click-on-bracket-keeps-to-the-reach)
+  ;; a bracket whose partner is further than *click-run-reach* is selected alone
+  (let ((b (tuatara.buffer:make-buffer "*click-reach-test*" :text (format nil "(~a)" (make-string 100 :initial-element #\a)))))
+    (unwind-protect
+         (progn
+           (is equal '(0 102) (multiple-value-list (tuatara.defaults::click-run b 0)))
+           (let ((tuatara.defaults::*click-run-reach* 10))
+             (is equal '(0 1) (multiple-value-list (tuatara.defaults::click-run b 0)))
+             (is equal '(101 102) (multiple-value-list (tuatara.defaults::click-run b 101)))))
+      (tuatara.buffer:kill-buffer b))))
 
 (define-test (mouse clicking-again)
   ;; twice: the word; three times: the line with its line break

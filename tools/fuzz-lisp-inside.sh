@@ -1,4 +1,3 @@
-#!/usr/bin/env bash
 # tools/fuzz-lisp-inside.sh --- Run a Lisp fuzzer, inside the toolbox.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Run by tools/fuzz-lisp.sh, inside the toolbox when there is one, as

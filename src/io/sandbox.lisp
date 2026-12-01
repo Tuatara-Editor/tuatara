@@ -146,6 +146,13 @@ user's own); each program is still held to *SANDBOX-MEMORY*.
 - nil: no such limit."
   :values (or (member nil) (octets 1 *)))
 
+(defun total-memory-for (memory)
+  "The memory all the programs of one run may take together
+\(*SANDBOX-TOTAL-MEMORY*) when one of them may take MEMORY: no less than
+MEMORY, so that the one is not held below its own limit; the setting as it
+is when MEMORY is NIL or the setting is."
+  (and *sandbox-total-memory* (max *sandbox-total-memory* (or memory 0))))
+
 (defparameter *sandbox-path* "/usr/local/bin:/usr/bin:/bin"
   "Where a program in the sandbox is looked for: the system's own directories
 of programs, the only ones it sees.")
@@ -303,6 +310,13 @@ it cannot."
                    (sb-thread:with-mutex (**sandbox-lock**)
                      (or **landlock** (setf **landlock** (try-landlock)))))))
     (values (first found) (second found))))
+
+(defun landlock-status-now ()
+  "Whether Landlock can hold a program here in place of bwrap
+\(LANDLOCK-PROGRAM), without waiting, for the editor's own thread: T or NIL
+once that was tried, :UNKNOWN before."
+  (let ((found **landlock**))
+    (if found (and (first found) t) :unknown)))
 
 (defun system-directory-arguments ()
   "bwrap's arguments showing the program the system's directories, read only:
@@ -1363,10 +1377,14 @@ SANDBOX-RUN."
                           ((and watch (setf outcome (funcall watch))))
                           (t (sleep 0.005))))
            (unless outcome
-             (setf outcome (if (and (eq (sb-ext:process-status started) :exited)
-                                    (member (sb-ext:process-exit-code started) ended-well))
-                               :done
-                               :failed))))
+             (setf outcome (let ((status (sb-ext:process-status started)) (code (sb-ext:process-exit-code started)))
+                             (cond ((and (eq status :exited) (member code ended-well)) :done)
+                                   ;; stopped by the signal of a file past its limit (SIGXFSZ, 25), itself or as
+                                   ;; the shell or bubblewrap before it says
+                                   ((or (and (eq status :signaled) (eql code 25))
+                                        (and (eq status :exited) (eql code 153)))
+                                    :file-limit)
+                                   (t :failed))))))
       (when process (end-sandbox process)))
     (values (or output (make-array 0 :element-type '(unsigned-byte 8))) outcome
             (said-text (or said (make-array 0 :element-type '(unsigned-byte 8)))))))
@@ -1842,7 +1860,8 @@ that keyword is how it went.
 Returns three values. The first is the octets it printed. The second is how it
 went: :DONE (it ended well, with an exit code among ENDED-WELL, 0 alone unless
 given), :FAILED (it ended with an error, or ran out of memory), :TIMEOUT,
-:TOO-MUCH, :CANCELLED, WATCH's keyword, or :UNAVAILABLE when there is no
+:TOO-MUCH, :FILE-LIMIT (it was stopped writing a file past FILE-LIMIT),
+:CANCELLED, WATCH's keyword, or :UNAVAILABLE when there is no
 sandbox here \(SANDBOX-STATUS). The third is what it said on its error output,
 or why there is no sandbox.
 FILES are files it is shown at PATH, read only, each (PATH . TEXT) or

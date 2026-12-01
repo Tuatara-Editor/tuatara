@@ -149,12 +149,16 @@ a moment.")
   (when (tuatara.export::latex-engines-found)
     (if (eq :ready (tuatara.io:sandbox-status))
         (true (search "shut in by the sandbox" (tuatara.export:latex-export-words)))
-        (true (search "unconfined" (tuatara.export:latex-export-words))))
-    ;; no sandbox program: unconfined, and said so
+        (true (or (search "unconfined" (tuatara.export:latex-export-words))
+                  (search "held by Landlock" (tuatara.export:latex-export-words)))))
+    ;; no sandbox program: held by Landlock where it can be, else unconfined, and said so
     (unwind-protect
          (let ((tuatara-user:*sandbox* nil))
            (tuatara.io:sandbox-status :again t)
-           (true (search "unconfined" (tuatara.export:latex-export-words))))
+           (call-with-landlock-as
+            nil (lambda () (true (search "unconfined" (tuatara.export:latex-export-words)))))
+           (call-with-landlock-as
+            t (lambda () (true (search "held by Landlock" (tuatara.export:latex-export-words))))))
       (tuatara.io:sandbox-status :again t))))
 
 (define-test (health drawing-recommended)

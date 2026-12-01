@@ -66,7 +66,7 @@ view, which shows every octet."
         (setf (tuatara.buffer:buffer-mark-active-p buffer) nil)
         (message "Narrowed to ~a: \\[widen] shows all of it again" (narrowed-words buffer)))))
 
-(define-command narrow-to-region ()
+(define-command narrow-to-region (:cursors :once)
   "Show only the selected text, and keep every command to it: motion, search
 and replacement, editing and selecting stop at its edges, and the rest of
 the buffer is out of sight and out of reach until \\[widen]. Text typed at
@@ -76,7 +76,7 @@ the whole file still. Without a selection, does nothing and says so."
     (multiple-value-bind (start end) (selected-region-or-say b 'narrow-to-region)
       (when start (narrow-to b start end)))))
 
-(define-command narrow-to-section ()
+(define-command narrow-to-section (:cursors :once)
   "Show only the section point is in, and keep every command to it, as
 \\[narrow-to-region] does for the selection: in Org, the subtree of the
 headline point is under, the headline with it; in code, the definition
@@ -88,7 +88,7 @@ point is in (or the one after it), as \\[beginning-of-defun] and
           (message "No section here to narrow to")
           (narrow-to b start end)))))
 
-(define-command widen ()
+(define-command widen (:cursors :once)
   "Show all of the buffer again after \\[narrow-to-region] or
 \\[narrow-to-section], every command reaching all of it, point staying where
 it is."

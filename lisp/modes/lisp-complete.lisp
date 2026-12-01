@@ -77,7 +77,7 @@ class; an empty string for none of them."
         ((find-class symbol nil) "class")
         (t "")))
 
-(defun value-preview (value)
+(defun lisp-completion-value-preview (value)
   "VALUE printed readably and short: a string's first 60 characters, other
 things cut to a line of 60."
   (let ((*print-length* 8) (*print-level* 3) (*print-circle* t))
@@ -97,7 +97,8 @@ documentation."
           ((fboundp symbol)
            (format nil "~a~2%~a" (or (lisp-signature symbol) (lisp-name-text symbol)) (doc 'function)))
           ((boundp symbol)
-           (format nil "~a = ~a~2%~a" (lisp-name-text symbol) (value-preview (symbol-value symbol)) (doc 'variable)))
+           (format nil "~a = ~a~2%~a" (lisp-name-text symbol) (lisp-completion-value-preview (symbol-value symbol))
+                   (doc 'variable)))
           ((find-class symbol nil)
            (format nil "~a, a class~2%~a" (lisp-name-text symbol) (doc 'type)))
           (t (lisp-name-text symbol)))))

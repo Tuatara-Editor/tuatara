@@ -51,6 +51,17 @@ the list."
   "The patterns of the filters kept on BUFFER."
   (mapcar #'tuatara:search-filter-string (tuatara:search-filters buffer)))
 
+(define-test (search-filters read-the-matcher-running)
+  ;; a filter reads the text, its end and a group of the match under way from cl-ppcre, through one place
+  (let ((seen nil))
+    (cl-ppcre:scan (list :sequence (list :register "ab")
+                         (list :filter (lambda (position)
+                                         (setf seen (list (tuatara.syntax::scan-text) (tuatara.syntax::scan-end)
+                                                          (multiple-value-list (tuatara.syntax::scan-register 1))))
+                                         position)))
+                   "xxabyy" :end 5)
+    (is equal '("xxabyy" 5 (2 4)) seen)))
+
 (define-test (search-filters narrowed-as-typed)
   ;; typed, the list narrows; headings stay over the entries shown, a heading with none goes
   (multiple-value-bind (f editor list) (filtered-session '("C-x / s a n" :look))
@@ -692,6 +703,30 @@ ITEMS and OPTIONS, the buffer killed and its file deleted after."
         ;; nothing changed meanwhile; an entry the list had not: matched again
         (is equal '(3 2) (mapcar #'tuatara.defaults::search-filter-alone filters))
         (false (tuatara.defaults::carried-filters filtering old (source '("apple" "fig")) (cdr held)))))))
+
+(define-test (search-filters list-drawn-again-carried-at-once)
+  ;; a short list that gives more text of its entries, drawn again with entries it had, as when one is marked:
+  ;; what its filters left carried over at once, no job started, nothing matched again
+  (flet ((source (lines)
+           (tuatara.defaults::make-list-source (format nil "~{~a~%~}" lines) nil nil (coerce lines 'simple-vector) 0)))
+    (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "carried at once")))
+           (filtering (tuatara.defaults::list-filtering-made buffer))
+           (old (source '("apple" "banana" "cherry" "carrot" "leek")))
+           (new (source '("apple" "carrot" "leek")))
+           (filter (tuatara.defaults::make-search-filter "e")))
+      (setf (tuatara.defaults::list-filtering-text filtering) (lambda (entry where) (declare (ignore entry where)) nil)
+            (tuatara.defaults::list-filtering-filters filtering) (list filter)
+            (tuatara.defaults::list-filtering-source filtering) old)
+      (multiple-value-call #'tuatara.defaults::keep-worked-out filter old
+        (tuatara.defaults::work-out-filter filtering filter old nil))
+      (let ((from (tuatara.defaults::filters-held-for filtering old)))
+        (setf (tuatara.defaults::list-filtering-source filtering) new)
+        (unwind-protect
+             (progn (true (tuatara.defaults::work-out-filters buffer filtering from))
+                    (false (tuatara.defaults::list-filtering-job filtering))
+                    (is = 2 (tuatara.defaults::search-filter-count filter)))
+          (tuatara.defaults::stop-filtering-job filtering)
+          (tuatara.buffer:kill-buffer buffer))))))
 
 (define-test (search-filters csv-tsv-and-header-lock)
   ;; a TSV alike; the header kept at the top while filters hide the rest
@@ -1901,6 +1936,29 @@ JSON and the value looked up in what is read: the oracle of the JSON Lines filte
       (sb-int:unencapsulate 'tuatara.text:string-octet-length 'counted)
       (tuatara.buffer:kill-buffer buffer))
     (true (< counted 100))))
+
+(define-test (search-filters top-entry-found-where-the-narrowed-list-keeps-it)
+  ;; the narrowed list keeps where in the whole list each entry it shows is, so that the entry at the top of
+  ;; the window is found there at each key typed, not looked for from the list's start
+  (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "filter top")))
+         (filtering (tuatara.defaults::list-filtering-made buffer))
+         (n 10000)
+         (text (format nil "~{entry ~d~%~}" (loop for i below n collect i)))
+         (entries (coerce (loop for i below n collect (format nil "entry ~d" i)) 'simple-vector))
+         (shown (make-array n :element-type 'bit :initial-element 0)))
+    (setf (sbit shown 0) 1 (sbit shown 5000) 1 (sbit shown 9999) 1
+          (tuatara.defaults::list-filtering-source filtering) (tuatara.defaults::make-list-source text '() '() entries 0)
+          (tuatara.defaults::list-filtering-shown filtering) shown)
+    (unwind-protect
+         (multiple-value-bind (made spans buttons kept first-line) (tuatara.defaults::filtered-list-text filtering)
+           (declare (ignore spans buttons))
+           (is equalp #(0 5000 9999) (tuatara.defaults::list-filtering-shown-from filtering))
+           (tuatara.buffer:buffer-insert buffer 0 made)
+           (setf (tuatara.buffer:buffer-local buffer 'tuatara.defaults::list-entries) (coerce kept 'simple-vector)
+                 (tuatara.buffer:buffer-local buffer 'tuatara.defaults::list-first-line) first-line)
+           (is = 9999 (tuatara.defaults::shown-entry-index buffer filtering entries
+                                                           (tuatara.buffer:buffer-goto-line buffer (+ first-line 2)))))
+      (tuatara.buffer:kill-buffer buffer))))
 
 (define-test (search-filters long-lines-let-a-stop-in)
   ;; a filter trying lines of its own way asks whether to stop as the octets pass, not only every 1024 lines,

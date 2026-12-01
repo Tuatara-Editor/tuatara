@@ -82,6 +82,7 @@ for the environment a program is started with. Packages have uiop's getenv from 
   (("src/io/in-place.lisp" "writing changes into a file where it is")
    ("src/io/operations.lisp" "the file operations: copy, make, move")
    ("src/io/posix.lisp" "the descriptor-level writing every other writer is built on")
+   ("src/io/whole-files.lisp" "files written whole, appended to, and lock files")
    ("src/io/save.lisp" "saving a buffer: the write, the temporary copy and the lock")
    ("src/runtime/locks.lisp" "the logs sessions share, rotated by their own code")
    ("src/program/client.lisp" "opens /dev/null for the daemon's output")
@@ -94,6 +95,7 @@ for the environment a program is started with. Packages have uiop's getenv from 
 (define-chokepoint files-removed
   ((("delete-file" "rename-file" "*:rename" "*:unlink" "*:rmdir" "delete-file-if-exists" "delete-directory-tree")))
   (("src/io/posix.lisp" "the descriptor-level calls every other remover is built on")
+   ("src/io/directories.lisp" "the standard directory's logs, once the session's log moved")
    ("src/io/save.lisp" "removing a temporary copy a save did not finish")
    ("src/runtime/locks.lisp" "rotating the logs sessions share")
    ("frontends/tui/tui.lisp" "removing a picture's shared memory object")

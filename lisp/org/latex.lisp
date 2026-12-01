@@ -313,29 +313,33 @@ when its :EXPORT: drawer says contents: no."
   "\\label{...} for NODE when it has a #+NAME, else an empty string."
   (if (org-property node :name) (format nil "\\label{~a}" (org-latex-label node)) ""))
 
-(defun latex-verbatim-escape (string &key (tab-width 8))
-  "STRING for a Verbatim environment that reads commands (commandchars \\, { and
-}). Those three are written as the characters they are, tabs as spaces to the
-next stop of TAB-WIDTH, and a place the line may break after every
-*LATEX-CODE-RUN-LIMIT* characters with no space or mark of punctuation \(a break
-the Verbatim environment makes of its own) among them, the rest as it is."
-  (with-output-to-string (out)
-    (let ((column 0) (run 0))
-      (loop for c across string
-            do (case c
-                 (#\\ (write-string "\\char92{}" out) (incf column))
-                 (#\{ (write-string "\\char123{}" out) (incf column))
-                 (#\} (write-string "\\char125{}" out) (incf column))
-                 (#\Tab (let ((spaces (- tab-width (mod column tab-width))))
-                          (dotimes (i spaces) (write-char #\Space out))
-                          (incf column spaces)))
-                 (#\Newline (write-char c out) (setf column 0))
-                 (t (write-char c out) (incf column)))
-            (if (or (find c '(#\Space #\Tab #\Newline)) (find c *latex-code-break-after*))
-                (setf run 0)
-                (when (>= (incf run) *latex-code-run-limit*)
-                  (write-string "\\discretionary{}{}{}" out)
-                  (setf run 0)))))))
+(defun latex-verbatim-escape (string out &key (start 0) (end (length string)) (column 0) (run 0) (tab-width 8))
+  "Write STRING from START below END to OUT for a Verbatim environment that
+reads commands (commandchars \\, { and }). Those three are written as the
+characters they are, tabs as spaces to the next stop of TAB-WIDTH, and a place
+the line may break after every *LATEX-CODE-RUN-LIMIT* characters with no space
+or mark of punctuation \(a break the Verbatim environment makes of its own)
+among them, the rest as it is. COLUMN is the column the text starts at on its
+line and RUN the characters before it since such a break could last be made;
+both as they are after it are returned, so that text written in pieces (a
+piece for each colour) is laid out as if written whole."
+  (loop for i from start below end
+        for c = (char string i)
+        do (case c
+             (#\\ (write-string "\\char92{}" out) (incf column))
+             (#\{ (write-string "\\char123{}" out) (incf column))
+             (#\} (write-string "\\char125{}" out) (incf column))
+             (#\Tab (let ((spaces (- tab-width (mod column tab-width))))
+                      (dotimes (k spaces) (write-char #\Space out))
+                      (incf column spaces)))
+             (#\Newline (write-char c out) (setf column 0))
+             (t (write-char c out) (incf column)))
+           (if (or (find c '(#\Space #\Tab #\Newline)) (find c *latex-code-break-after*))
+               (setf run 0)
+               (when (>= (incf run) *latex-code-run-limit*)
+                 (write-string "\\discretionary{}{}{}" out)
+                 (setf run 0))))
+  (values column run))
 
 (defun org-latex-code-faces (code name)
   "The face of each character of CODE read as the language NAME is (as a
@@ -389,6 +393,7 @@ stays where its lines can be broken anywhere."
       (loop with n = (length code)
             with i = 0
             with now = plain
+            with column = 0 and run = 0
             while (< i n)
             do (let* ((face (and faces (aref faces i)))
                       (end (loop for j from i below n
@@ -397,7 +402,7 @@ stays where its lines can be broken anywhere."
                                  finally (return n))))
                  (if (= end i)
                      ;; the line's end: the next begins plain
-                     (progn (write-char #\Newline out) (setf now plain) (incf i))
+                     (progn (write-char #\Newline out) (setf now plain column 0 run 0) (incf i))
                      (destructuring-bind (colour bold italic) (or (and face (org-latex-face-look face cache)) plain)
                        (destructuring-bind (was-colour was-bold was-italic) now
                          (unless (equal colour was-colour)
@@ -407,7 +412,8 @@ stays where its lines can be broken anywhere."
                          (unless (eq (and italic t) (and was-italic t))
                            (write-string (if italic "\\itshape{}" "\\upshape{}") out)))
                        (setf now (list colour bold italic))
-                       (write-string (latex-verbatim-escape (subseq code i end)) out)
+                       (setf (values column run)
+                             (latex-verbatim-escape code out :start i :end end :column column :run run))
                        (setf i end))))))))
 
 (defun org-latex-plain-verbatim (value)
@@ -451,8 +457,9 @@ breakafter=/-.\\,;:=,commandchars=\\\\\\{\\}]~%~a~%\\end{Verbatim}~%"
       (cond
         ((zerop (length (string-trim '(#\Space #\Tab #\Newline) value))) nil)
         (caption
-         (format out "\\begin{figure}[H]~%\\caption{~a}~a~%~a\\end{figure}~%"
-                 caption (org-latex-name-label node) block))
+         ;; held where it stands by the float package, which the plain export does not load
+         (format out "\\begin{figure}[~:[htbp~;H~]]~%\\caption{~a}~a~%~a\\end{figure}~%"
+                 enhanced caption (org-latex-name-label node) block))
         (t (write-string block out))))))
 
 (defparameter *org-latex-mark-open* (code-char #xD800)
@@ -721,51 +728,60 @@ FORMAT string of the counter's name (\\alph{~a}) for a, \\Alph for A,
           ((eql mark #\)) "\\arabic{~a})")
           (t nil))))
 
+(defun org-latex-list-environment (node)
+  "The LaTeX environment the plain list NODE is written as: description,
+enumerate or itemize, as its type and the style its :EXPORT: drawer gives
+say. As a second value that style (EXPORT-LIST-STYLE)."
+  (let ((style (export-list-style (org-export-setting node "style"))))
+    (values (cond ((eq (org-property node :type) 'descriptive) "description")
+                  ((third style) "enumerate")
+                  (style "itemize")
+                  ((eq (org-property node :type) 'ordered) "enumerate")
+                  (t "itemize"))
+            style)))
+
 (defun org-latex-plain-list (node out)
   "Write the plain list NODE to OUT, as itemize, enumerate or description;
 in the enhanced export as the style its :EXPORT: drawer gives says (bullets,
-none, numbers, letters, Letters, roman, Roman)."
-  (let* ((style (export-list-style (org-export-setting node "style")))
-         (numbered (third style))
-         (environment (cond ((eq (org-property node :type) 'descriptive) "description")
-                            (numbered "enumerate")
-                            (style "itemize")
-                            ((eq (org-property node :type) 'ordered) "enumerate")
-                            (t "itemize")))
-         (depth (count 'plain-list
-                       (loop for up = (org-node-parent node) then (org-node-parent up) while up
-                             collect (org-node-type up))
-                       :test #'eq))
-         (level (org-latex-roman (1+ (min depth 3)))))
-    (format out "\\begin{~a}~%" environment)
-    (cond (numbered
-           (format out "\\renewcommand{\\labelenum~a}{~a}~%" level (format nil numbered (format nil "enum~a" level))))
-          ((and (eq (second style) :none) (string= environment "itemize"))
-           (format out "\\renewcommand{\\labelitem~a}{}~%" level)))
-    ;; in the enhanced export a numbered list keeps its kind of number: a) A. 1)
-    (when (and (org-export-enhanced *org-export*) (string= environment "enumerate") (not numbered)
-               (eq (org-property node :type) 'ordered))
-      (let ((label (org-latex-enumerate-label (org-property (first (org-node-children node)) :bullet))))
-        (when label
-          (format out "\\renewcommand{\\labelenum~a}{~a}~%" level (format nil label (format nil "enum~a" level))))))
-    (dolist (item (org-node-children node))
-      (when (eq (org-node-type item) 'item)
-        (let ((counter (org-property item :counter))
-              (checkbox (case (org-property item :checkbox)
-                          (on "$\\boxtimes$") (off "$\\square$") (trans "$\\boxminus$")))
-              (tag (org-property item :tag))
-              (contents (string-trim '(#\Newline #\Space) (with-output-to-string (s) (org-latex-elements item s)))))
-          (when (and (integerp counter) (string= environment "enumerate"))
-            (format out "\\setcounter{enum~a}{~d}~%" level (1- counter)))
-          ;; a checkbox in place of the bullet, before the tag of a description
-          (let ((label (cond (tag (format nil "~@[~a ~]~a" checkbox (org-latex-string tag))) (checkbox checkbox))))
-            (write-string (org-latex-mark item) out)
-            (write-string "\\item" out)
-            (if label
-                (format out "[{~a}] " label)
-                (write-string (org-latex-item-gap contents) out))
-            (format out "~a~%" contents)))))
-    (format out "\\end{~a}~%" environment)))
+none, numbers, letters, Letters, roman, Roman). Its counters and labels are
+those of its level among the lists of its own environment it is in, as
+LaTeX counts enumerate and itemize apart."
+  (multiple-value-bind (environment style) (org-latex-list-environment node)
+    (let* ((numbered (third style))
+           (depth (loop for up = (org-node-parent node) then (org-node-parent up)
+                        while up
+                        count (and (eq (org-node-type up) 'plain-list)
+                                   (string= (org-latex-list-environment up) environment))))
+           (level (org-latex-roman (1+ (min depth 3)))))
+      (format out "\\begin{~a}~%" environment)
+      (cond (numbered
+             (format out "\\renewcommand{\\labelenum~a}{~a}~%" level (format nil numbered (format nil "enum~a" level))))
+            ((and (eq (second style) :none) (string= environment "itemize"))
+             (format out "\\renewcommand{\\labelitem~a}{}~%" level)))
+      ;; in the enhanced export a numbered list keeps its kind of number: a) A. 1)
+      (when (and (org-export-enhanced *org-export*) (string= environment "enumerate") (not numbered)
+                 (eq (org-property node :type) 'ordered))
+        (let ((label (org-latex-enumerate-label (org-property (first (org-node-children node)) :bullet))))
+          (when label
+            (format out "\\renewcommand{\\labelenum~a}{~a}~%" level (format nil label (format nil "enum~a" level))))))
+      (dolist (item (org-node-children node))
+        (when (eq (org-node-type item) 'item)
+          (let ((counter (org-property item :counter))
+                (checkbox (case (org-property item :checkbox)
+                            (on "$\\boxtimes$") (off "$\\square$") (trans "$\\boxminus$")))
+                (tag (org-property item :tag))
+                (contents (string-trim '(#\Newline #\Space) (with-output-to-string (s) (org-latex-elements item s)))))
+            (when (and (integerp counter) (string= environment "enumerate"))
+              (format out "\\setcounter{enum~a}{~d}~%" level (1- counter)))
+            ;; a checkbox in place of the bullet, before the tag of a description
+            (let ((label (cond (tag (format nil "~@[~a ~]~a" checkbox (org-latex-string tag))) (checkbox checkbox))))
+              (write-string (org-latex-mark item) out)
+              (write-string "\\item" out)
+              (if label
+                  (format out "[{~a}] " label)
+                  (write-string (org-latex-item-gap contents) out))
+              (format out "~a~%" contents)))))
+      (format out "\\end{~a}~%" environment))))
 
 ;;; Tables
 
@@ -1046,8 +1062,10 @@ out to fit (ORG-LATEX-FITTED-TABLE)."
                        (let ((*latex-code-run-limit* limit))
                          (org-latex-fitted-table node out rows special standard columns cookies measure))))
                 ((string= environment "longtable")
-                 (format out "~@[~a~%~]\\begin{longtable}{~a}~%~@[\\caption{~a}~a\\\\~%~]~a\\end{longtable}~%"
-                         font align caption (if caption (org-latex-name-label node) "") body))
+                 (format out "~@[{~a~%~]\\begin{longtable}{~a}~%~a~a\\end{longtable}~%~:[~;}~%~]"
+                         font align
+                         (if caption (format nil "\\caption{~a}~a\\\\~%" caption (org-latex-name-label node)) "")
+                         body font))
                 ((or caption (getf attributes :float))
                  (format out "\\begin{table}[~a]~%~@[\\caption{~a}~]~a~%~:[~;\\centering~%~]~@[~a~%~]~a\\end{table}~%"
                          placement caption (org-latex-name-label node) centred font table))
@@ -1470,7 +1488,8 @@ LaTeX says of a line to be told at the Org text's; :MISSING, the characters no
 font here has, each (CHARACTER . LINE) (enhanced only); :NOTES, what else to
 say of it, a list of sentences (a picture not shown); :TRUSTED, the texts of
 its template and setup files that are your own (EXPORT-TRUSTED-PATH-P), which
-alone may name pictures from other directories; :PICTURES, the files its own
+alone may name pictures from other directories; :UNTRUSTED-FILES, the paths
+of those that are not, the template's first; :PICTURES, the files its own
 pictures are drawn from (ORG-LATEX-IMAGE), the only ones of the note's
 directory a LaTeX program is shown when that directory may not be shown
 whole, and, when the template is your own, the files it asks the note for by
@@ -1505,6 +1524,8 @@ FILE, for the LaTeX program ENGINE, ENHANCED or not."
               :trusted (if own-template
                            (cons template (org-export-trusted *org-export*))
                            (org-export-trusted *org-export*))
+              :untrusted-files (append (and (not own-template) (list template-path))
+                                       (reverse (org-export-untrusted-files *org-export*)))
               :pictures (append (reverse (org-latex-pictures *org-export*))
                                 (and own-template (reverse (org-latex-paths *org-export*))))
               :bibliographies (reverse (org-latex-bibliography-files *org-export*))

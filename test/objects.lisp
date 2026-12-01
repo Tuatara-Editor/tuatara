@@ -119,6 +119,11 @@
     (declare (ignore editor))
     (true (search "No '(' found near cursor" (tuatara.frontend.fake:fake-screen-line f 7)))))
 
+(define-modal-test (objects pair-delimiter-is-a-plain-key)
+  ;; a delimiter typed with Meta or Control is no delimiter
+  (let ((f (run-keys "l l l l m i M-(" :text "(a (b) c)")))
+    (true (search "Unsupported delimiter 'M-('" (tuatara.frontend.fake:fake-screen-line f 7)))))
+
 (define-modal-test (objects filling)
   (flet ((filled (keys text) (session-text (nth-value 1 (run-keys keys :text text)))))
     (is string= (format nil "The quick brown fox~%jumps over the lazy~%dog and keeps~%running far away.~%~%Second paragraph stays.~%")
@@ -514,6 +519,12 @@ abc")
       (true (tuatara.frontend.fake:fake-frame-showing f "Digraphs")))
     (is = 1893 (length tuatara.defaults::*digraph-table*))))
 
+(define-test (objects digraph-chart-groups)
+  ;; the chart of every digraph puts letters under their script, signs under Symbols, controls apart
+  (is equal '("Latin" "Latin" "Symbols" "Symbols" "Control" "Control" "Arabic" "Arabic" "Hebrew" "Latin")
+      (mapcar (lambda (code) (tuatara.defaults::char-script-group (code-char code)))
+              '(#xE9 #xFB01 #xA1 #xBD #x80 #x1F #xFEC8 #xFDF2 #xFB2A #x207F))))
+
 (define-test (objects range-folded-by-one-fold)
   ;; a range is folded when one fold hides all of it
   (let ((b (tuatara.buffer:make-buffer "*range folded*" :text (format nil "a~%b~%c~%d~%e~%f~%"))))
@@ -551,6 +562,15 @@ abc")
     (is string= "féoo x féoo" (typed "rfc1345" "% f - o o RET i & e ' C-g" "foo x foo"))
     (is string= "åfoo|åfoo|" (typed "swedish-postfix" "t i a a C-g" (format nil "foo~%foo~%")))
     (is string= "ąfoo|ąfoo|" (typed "polish-slash" "t i / a C-g" (format nil "foo~%foo~%")))))
+
+(define-test (objects input-method-typing-one-undo-step)
+  ;; typing with an input method, deletions among it, is one undo step, as it is without one
+  (flet ((text-of (keys)
+           (let ((tuatara.defaults::*modal-editing* nil))
+             (session-text (nth-value 1 (run-keys keys :text ""))))))
+    (is string= "" (text-of "x y DEL a C-/"))
+    (is string= "" (text-of (format nil "M-x ~a RET ~a RET x y DEL a C-/"
+                                    (key-string "set-input-method") (key-string "swedish-postfix"))))))
 
 (define-test (objects input-method-descriptions-whole)
   ;; each input method is described by a whole sentence, its brackets closed, quoted as plain text is
@@ -1474,11 +1494,40 @@ first."
              (true (typep condition 'tuatara.runtime:refusal) "~a" condition)))
       (tuatara.buffer:kill-buffer b))))
 
+;; each level out from a pair is the pair around it, a pair standing just before it not taken for that
+(define-test (objects next-pair-out-passes-a-pair-before)
+  (flet ((level (text position open close)
+           (let ((b (tuatara.buffer:make-buffer "pair-levels" :text text)))
+             (unwind-protect
+                  (handler-case (tuatara.defaults::pair-around-level b (tuatara.buffer:buffer-forward-char b 0 position)
+                                                                     open close nil 2)
+                    (tuatara.runtime:refusal () :refused))
+               (tuatara.buffer:kill-buffer b)))))
+    (is equal '(0 . 8) (level "((a)(x))" 5 #\( #\)))
+    (is eq :refused (level "(a)(x)" 4 #\( #\)))
+    (is equal '(0 . 9) (level "(q(a)(x))" 6 #\( #\)))
+    ;; delimiters of more than one octet: the span is in octets
+    (is equal '(0 . 14) (level "««a»«x»»" 5 #\« #\»))
+    (is eq :refused (level "«a»«x»" 4 #\« #\»))))
+
 (define-modal-test (objects paste-over-last-line-keeps-its-line-end)
   ;; a paste over whole lines keeps their line end when the paste has none, the text's last line too
   (flet ((after (keys text) (session-text (nth-value 1 (run-keys keys :text text)))))
     (is string= (format nil "ab cd~%ab~%") (after "m w y j V p" (format nil "ab cd~%x~%")))
     (is string= (format nil "ab cd~%ab~%x~%") (after "m w y j V p" (format nil "ab cd~%y~%x~%")))))
+
+(define-test (objects banked-lines-worked-out-once-after-a-bank-goes)
+  ;; once the text of a bank has gone, the banked lines are worked out once, not again at the next look
+  (let ((b (tuatara.buffer:make-buffer "bank gone" :text (format nil "a~%b~%c~%"))))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::bank-span b (cons 0 2))
+           (tuatara.defaults::bank-span b (cons 4 6))
+           (tuatara.buffer:buffer-delete b 0 2)
+           (is = 1 (nth-value 1 (counting-calls (tuatara.defaults::banked-spans)
+                                  (tuatara.defaults::banked-spans-now b)
+                                  (tuatara.defaults::banked-spans-now b)))))
+      (tuatara.buffer:kill-buffer b))))
 
 (define-test (objects banks-spent-in-one-pass)
   ;; taking many lines out of as many banks looks at each bank once: the cost grows with the lines, not with

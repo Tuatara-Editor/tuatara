@@ -16,19 +16,19 @@
 
 ;;; Zlib data
 
-(defun zlib-octets (octets start end &key (limit (* 4 1024 1024)) errors)
+(defun zlib-octets (octets start end &key (limit (* 4 1024 1024)) errors prefix)
   "The octets the zlib data in OCTETS from START below END stands for (its
 two-octet header passed over, when it has one), at most LIMIT of them; NIL
 when it is damaged or stands for more, or with ERRORS, a ZIP-ERROR saying
-why."
+why. With PREFIX, data standing for more gives its first LIMIT octets."
   (let ((start (if (and (>= (- end start) 2) (= 8 (logand 15 (aref octets start)))
                         (zerop (mod (+ (* 256 (aref octets start)) (aref octets (1+ start))) 31)))
                    (+ start 2)
                    start)))
     (if errors
-        (inflate octets :start start :end end :limit limit)
+        (inflate octets :start start :end end :limit limit :prefix prefix)
         (ignoring-errors-reported ("inflating the zlib data at ~:d" start)
-          (handler-case (inflate octets :start start :end end :limit limit) (zip-error () nil))))))
+          (handler-case (inflate octets :start start :end end :limit limit :prefix prefix) (zip-error () nil))))))
 
 ;;; Values
 
@@ -260,6 +260,9 @@ where it ends; at least one octet long."
     (loop while (and (< j n) (not (pdf-delimiter-p (aref octets j)))) do (incf j))
     (values (tuatara.text:octets-latin-1 octets :start i :end (max (1+ i) j)) (max (1+ i) j))))
 
+(defvar *pdf-strings-raw* nil
+  "True while PDF-RAW-VALUE-AT reads: each string is kept as its octets.")
+
 (defun pdf-object-at (octets at &optional (depth 0))
   "The PDF object in OCTETS from AT, and where it ends: a dictionary as an
 alist of (NAME . VALUE), an array as a list, a string as text, a name as
@@ -272,12 +275,20 @@ it changes only in a new major version."
     (when (or (>= i n) (> depth 32)) (return-from pdf-object-at (values nil i)))
     (let ((c (aref octets i)))
       (cond ((and (= c 60) (< (1+ i) n) (= (aref octets (1+ i)) 60)) (pdf-dictionary-at octets i depth))
-            ((= c 60) (pdf-hex-string-at octets i))
-            ((= c 40) (pdf-literal-string-at octets i))
+            ((= c 60) (pdf-hex-string-at octets i *pdf-strings-raw*))
+            ((= c 40) (pdf-literal-string-at octets i *pdf-strings-raw*))
             ((= c 91) (pdf-array-at octets i depth))
             ((= c 47) (pdf-name-at octets i))
             ((or (<= 48 c 57) (member c '(43 45 46))) (pdf-number-at octets i))
             (t (pdf-word-at octets i))))))
+
+(defun pdf-raw-value-at (octets at)
+  "The PDF object in OCTETS from AT, and where it ends, as PDF-OBJECT-AT reads
+it, except that each string in it is a vector of its octets, its escapes
+undone and nothing decoded as text. A string is so told from a name, and an
+identifier keeps every octet, whatever its first octets look like."
+  (let ((*pdf-strings-raw* t))
+    (pdf-object-at octets at)))
 
 ;;; PDF values, as PDF-OBJECT-AT reads them
 
@@ -620,20 +631,34 @@ gone through."
           (pages (pdf-get catalog "/Pages") 0))))
     numbers))
 
-(defun pdf-own-saves-p (octets stream)
+(defun pdf-data-header (octets stream)
+  "Where the %PDF- header of a file kept within the data of STREAM, a
+PDF-INDIRECT of the PDF in OCTETS, begins: within the first 1024 octets of
+that data, as readers find a header; NIL when there is none."
+  (let ((start (pdf-indirect-stream-start stream)))
+    (tuatara.text:octets-search (load-time-value (tuatara.text:string-octets "%PDF-")) octets
+                                :start start :end (min (pdf-indirect-stream-end stream) (+ start 1024 5)))))
+
+(defun pdf-own-saves-p (octets stream header)
   "True when each %%EOF in the data of STREAM, a PDF-INDIRECT of the PDF in
-OCTETS, the first 64 of them, follows a startxref there. That startxref's
-number, counted from where the data begins, names a cross-reference section
-that lists an object written within that data, as its own. These are the
-saves of a file kept within the PDF, not the PDF's own."
-  (let ((start (pdf-indirect-stream-start stream)) (end (pdf-indirect-stream-end stream))
+OCTETS, the first 64 of them, follows a startxref there, and one of them at
+least names a cross-reference section that lists an object written within
+that data, as its own. The startxref's number counts from HEADER, where the
+data's %PDF- header is (PDF-DATA-HEADER); one naming 0, the header itself,
+as the first page's section of a file prepared for the web does, is passed
+over. These are the saves of a file kept within the PDF, not the PDF's own."
+  (let ((end (pdf-indirect-stream-end stream)) (named-own nil)
         (mark (load-time-value (tuatara.text:string-octets "%%EOF"))))
-    (loop for eof = (tuatara.text:octets-search mark octets :start start :end end)
-            then (tuatara.text:octets-search mark octets :start (+ eof 5) :end end)
-          repeat 64
-          while eof
-          always (let ((named (pdf-startxref-written octets :start start :end eof)))
-                   (and named (pdf-section-lists-within-p octets (+ start named) start end))))))
+    (and (loop for eof = (tuatara.text:octets-search mark octets :start header :end end)
+                 then (tuatara.text:octets-search mark octets :start (+ eof 5) :end end)
+               repeat 64
+               while eof
+               always (let ((named (pdf-startxref-written octets :start header :end eof)))
+                        (cond ((null named) nil)
+                              ((zerop named) t)
+                              ((pdf-section-lists-within-p octets (+ header named) header end)
+                               (setf named-own t)))))
+         named-own)))
 
 (defun pdf-section-lists-within-p (octets at start end)
   "True when the cross-reference section at AT in OCTETS, of a file whose
@@ -666,12 +691,13 @@ an object in use written there: a table, or a cross-reference stream."
   "True when STREAM, a PDF-INDIRECT of the PDF in OCTETS, is a file kept
 within it: a file specification the document reaches keeps it (its number
 in EMBEDDED, as PDF-EMBEDDED-FILE-NUMBERS gives them), its data begins
-with %PDF-, and each %%EOF in its data is that file's own
-\(PDF-OWN-SAVES-P). A stream merely beginning with %PDF-, calling itself an
-/EmbeddedFile or named by a file specification nothing reaches is none."
+with %PDF- (within its first 1024 octets), and each %%EOF in its data is
+that file's own (PDF-OWN-SAVES-P). A stream merely beginning with %PDF-,
+calling itself an /EmbeddedFile or named by a file specification nothing
+reaches is none."
   (and (gethash (pdf-indirect-number stream) embedded)
-       (tuatara.text:octets-at-p octets "%PDF-" (pdf-indirect-stream-start stream))
-       (pdf-own-saves-p octets stream)))
+       (let ((header (pdf-data-header octets stream)))
+         (and header (pdf-own-saves-p octets stream header)))))
 
 (defun pdf-table-names-objects-p (octets at shift)
   "True when the cross-reference table at AT in OCTETS lists two used
@@ -696,13 +722,13 @@ at their offsets moved by SHIFT."
 STREAM's octets (a PDF-INDIRECT): one a startxref there names at its place
 in the file (PDF-OFFSET-BASE added), or a table whose entries, at most 50
 read and two at least, all name the file's own objects where the file
-writes them. Within data that begins with %PDF- and whose %%EOF lines are
-explained by sections counted from where the data begins (PDF-OWN-SAVES-P),
-a PDF kept whole as data, a section that stands where those offsets put it
-is that file's own, and none of these. A list of their offsets."
+writes them. Within data holding a %PDF- header (PDF-DATA-HEADER), a PDF
+kept as data, a section that also stands where offsets counted from that
+header put it is that file's own, and none of these. A list of their
+offsets."
   (let* ((start (pdf-indirect-stream-start stream)) (end (pdf-indirect-stream-end stream))
          (base (pdf-offset-base octets))
-         (attachment (and (tuatara.text:octets-at-p octets "%PDF-" start) (pdf-own-saves-p octets stream)))
+         (header (pdf-data-header octets stream))
          (found '()))
     (flet ((within-p (at) (and (integerp at) (<= start at) (< at end))))
       (loop for at = (tuatara.text:octets-search (load-time-value (tuatara.text:string-octets "startxref")) octets
@@ -712,7 +738,7 @@ is that file's own, and none of these. A list of their offsets."
             while at
             do (let ((n (pdf-integer-at octets (+ at 9) end)))
                  (when (and n (within-p (+ n base)) (pdf-section-at-p octets (+ n base))
-                            (not (and attachment (pdf-section-at-p octets (+ n start)))))
+                            (not (and header (pdf-section-at-p octets (+ n header)))))
                    (pushnew (+ n base) found))))
       (loop for at = (tuatara.text:octets-search (load-time-value (tuatara.text:string-octets "xref")) octets
                                                :start start :end end)
@@ -721,7 +747,7 @@ is that file's own, and none of these. A list of their offsets."
             while at
             do (unless (or (and (>= at 5) (tuatara.text:octets-at-p octets "start" (- at 5))) (member at found))
                  (when (and (pdf-table-names-objects-p octets at 0)
-                            (not (and attachment (pdf-table-names-objects-p octets at (- start base)))))
+                            (not (and header (pdf-table-names-objects-p octets at (- header base)))))
                    (push at found)))))
     found))
 
@@ -943,11 +969,18 @@ PNG's (10 to 15) row by row, or TIFF's (2); DATA itself for none."
 SIZE of them, at most LIMIT."
   (make-array (max 64 (min limit size)) :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
 
+(defvar *pdf-decoding-prefix* nil
+  "True while only the first octets of a stream are wanted (PDF-STREAM-OCTETS
+with :PREFIX): a decoder reaching its limit gives what it has.")
+
 (defun pdf-decoded-put (out octet limit)
-  "Put OCTET at the end of OUT (PDF-DECODED-OUT); an error past LIMIT octets."
+  "Put OCTET at the end of OUT (PDF-DECODED-OUT); an error past LIMIT octets,
+or, while *PDF-DECODING-PREFIX* is true, OUT thrown to PDF-DECODED-PREFIX."
   (declare (type (and (vector (unsigned-byte 8)) (not simple-array)) out) (type (unsigned-byte 8) octet))
   (when (>= (fill-pointer out) limit)
-    (refuse "it decodes to more than ~:d octets" limit))
+    (if *pdf-decoding-prefix*
+        (throw 'pdf-decoded-prefix (coerce out 'tuatara.text:octets))
+        (refuse "it decodes to more than ~:d octets" limit)))
   (vector-push-extend octet out))
 
 (defun pdf-ascii-hex-decoded (data limit)
@@ -1037,7 +1070,7 @@ code early, as standard), as the octets it stands for, at most LIMIT of them."
   "The most filters one stream of a PDF may name to be decoded
 \(PDF-STREAM-OCTETS); no writer nests more than a few.")
 
-(defun pdf-stream-octets (dictionary raw &key (limit *pdf-largest-stream*) (start 0) (end (length raw)))
+(defun pdf-stream-octets (dictionary raw &key (limit *pdf-largest-stream*) (start 0) (end (length raw)) prefix)
   "The octets of the stream whose DICTIONARY is given and whose octets in the
 file are RAW from START below END (the whole of it, as standard; the first
 filter reads them there, never copied), its filters undone (Flate, LZW,
@@ -1046,9 +1079,13 @@ them, and at most *PDF-MOST-FILTERS* filters, as two values. The
 first is the octets. The second is NIL when every filter was undone. It is
 the name of the picture's filter it stopped at (*PDF-PICTURE-FILTERS*), the
 octets then the picture's data, when one stopped it. It is why it could not
-be decoded, in words, the octets then NIL, when decoding failed. A
-stream whose data another file keeps is not read. Nothing in it is run."
-  (let ((filters (pdf-stream-filters dictionary)) (data raw) (from start) (to end))
+be decoded, in words, the octets then NIL, when decoding failed. With PREFIX,
+a stream that decodes to more than LIMIT octets gives its first LIMIT, its
+last filter stopped there and the filters before it held to
+*PDF-LARGEST-STREAM*, rather than none: what a caller needs to tell a stream
+by how it begins, without decoding the rest. A stream whose data another
+file keeps is not read. Nothing in it is run."
+  (let* ((filters (pdf-stream-filters dictionary)) (last (car (last filters))) (data raw) (from start) (to end))
     (flet ((whole ()
              ;; the octets as a vector of their own: copied only when they are part of RAW
              (if (and (zerop from) (= to (length data))) data (subseq data from to))))
@@ -1062,27 +1099,40 @@ stream whose data another file keeps is not read. Nothing in it is run."
                (destructuring-bind (name . parameters) filter
                  (when (member name *pdf-picture-filters* :test #'equal)
                    (return (values (whole) name)))
-                 (handling-errors-reported ("decoding a stream's ~a" name)
-                     (setf data
-                           (cond ((member name '("/FlateDecode" "/Fl") :test #'equal)
-                                  (pdf-predicted (zlib-octets data from to :limit limit :errors t) parameters))
-                                 ((member name '("/LZWDecode" "/LZW") :test #'equal)
-                                  (pdf-predicted (pdf-lzw-decoded (whole) limit
-                                                                  (if (eql (pdf-get parameters "/EarlyChange") 0) 0 1))
-                                                 parameters))
-                                 ((member name '("/ASCIIHexDecode" "/AHx") :test #'equal)
-                                  (pdf-ascii-hex-decoded (whole) limit))
-                                 ((member name '("/ASCII85Decode" "/A85") :test #'equal)
-                                  (pdf-ascii-85-decoded (whole) limit))
-                                 ((member name '("/RunLengthDecode" "/RL") :test #'equal)
-                                  (pdf-run-length-decoded (whole) limit))
-                                 ((and (equal name "/Crypt")
-                                       (member (pdf-get parameters "/Name") '(nil "/Identity") :test #'equal))
-                                  (whole))
-                                 (t (return (values (whole) (format nil "its filter ~a is not one read here" name)))))
-                           from 0
-                           to (length data))
-                   (error (e) (return (values nil (format nil "it could not be decoded (~a): ~a" name e))))))))))))
+                 (let* ((cut (and prefix (eq filter last)))
+                        (limit (if (and prefix (not cut)) (max limit *pdf-largest-stream*) limit)))
+                   (handling-errors-reported ("decoding a stream's ~a" name)
+                       (setf data
+                             (cond ((member name '("/FlateDecode" "/Fl") :test #'equal)
+                                    (pdf-predicted (zlib-octets data from to :limit limit :errors t :prefix cut)
+                                                   parameters))
+                                   ((member name '("/LZWDecode" "/LZW" "/ASCIIHexDecode" "/AHx" "/ASCII85Decode"
+                                                   "/A85" "/RunLengthDecode" "/RL")
+                                            :test #'equal)
+                                    (let ((decoded
+                                            (catch 'pdf-decoded-prefix
+                                              (let ((*pdf-decoding-prefix* cut))
+                                                (cond ((member name '("/LZWDecode" "/LZW") :test #'equal)
+                                                       (pdf-lzw-decoded (whole) limit
+                                                                        (if (eql (pdf-get parameters "/EarlyChange") 0)
+                                                                            0
+                                                                            1)))
+                                                      ((member name '("/ASCIIHexDecode" "/AHx") :test #'equal)
+                                                       (pdf-ascii-hex-decoded (whole) limit))
+                                                      ((member name '("/ASCII85Decode" "/A85") :test #'equal)
+                                                       (pdf-ascii-85-decoded (whole) limit))
+                                                      (t (pdf-run-length-decoded (whole) limit)))))))
+                                      (if (member name '("/LZWDecode" "/LZW") :test #'equal)
+                                          (pdf-predicted decoded parameters)
+                                          decoded)))
+                                   ((and (equal name "/Crypt")
+                                         (member (pdf-get parameters "/Name") '(nil "/Identity") :test #'equal))
+                                    (whole))
+                                   (t (return (values (whole) (format nil "its filter ~a is not one read here"
+                                                                      name)))))
+                             from 0
+                             to (length data))
+                     (error (e) (return (values nil (format nil "it could not be decoded (~a): ~a" name e)))))))))))))
 
 ;;; Object streams
 

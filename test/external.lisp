@@ -822,6 +822,30 @@ cat \"$2\" && echo \" $*\" && echo \"$4 is gone\" >&2 && exit 1
 (defvar *private-directory-readings* '()
   "The buffers the private directory test reads into.")
 
+(define-test (external user-program-path-refuses-what-it-cannot-take)
+  ;; a relative path is never taken, for it would be a file of whatever directory the editor is in
+  (with-test-directory (dir)
+    (let ((program (concatenate 'string (tuatara.io:native dir) "tool"))
+          (plain (concatenate 'string (tuatara.io:native dir) "plain")))
+      (tuatara.io:replace-file program (format nil "#!/bin/sh~%"))
+      (sb-posix:chmod program #o700)
+      (tuatara.io:replace-file plain "text")
+      (flet ((said (name)
+               (handler-case (progn (tuatara.defaults::user-program-path name :setting 'tuatara-user:*sandbox-seconds*)
+                                    "")
+                 (tuatara.runtime:refusal (e) (princ-to-string e)))))
+        (is eq nil (tuatara.defaults::user-program-path "./tool"))
+        (is eq nil (tuatara.defaults::user-program-path "bin/sh"))
+        (is string= "*sandbox-seconds* is ./tool, a relative path: set it to the program's full path"
+            (said "./tool"))
+        (true (search "is a directory, not a program: set *sandbox-seconds*" (said (tuatara.io:native dir))))
+        (true (search "cannot be run: chmod +x it" (said plain)))
+        (true (search "Cannot find" (said (concatenate 'string program "-gone"))))
+        (is string= "" (said program))
+        (is eq nil (tuatara.defaults::user-program-path "no-such-program-anywhere"
+                                                        :setting 'tuatara-user:*sandbox-seconds*))
+        (is equal (tuatara.io:find-program "sh") (tuatara.defaults::user-program-path "sh"))))))
+
 (define-test (external private-directory-deleted-after-its-job)
   ;; a buffer READING-BUFFER gives a directory of its own: made for you alone, named while the buffer lives,
   ;; deleted when it is killed once its job has ended, and not before

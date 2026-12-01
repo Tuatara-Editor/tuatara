@@ -218,7 +218,10 @@ expression."
                (let ((key (cons text regex)))
                  (if (equal (car checked) key)
                      (cdr checked)
-                     (cdr (setf checked (cons key (pattern-problem text regex)))))))
+                     (cdr (setf checked (cons key (pattern-problem (if prefix
+                                                                       (nth-value 1 (typed-pattern text regex))
+                                                                       text)
+                                                                   regex)))))))
              (prompt (text) (pattern-prompt regex words (problem text))))
       (let ((text (let ((*toggle-pattern-kind* (lambda () (setf regex (not regex))))
                         (*pattern-finish* (lambda () (unless (problem (typed)) (finish-minibuffer)))))

@@ -312,7 +312,7 @@ trusted, and the tuatara to run there.")
 
 (keep-shown-current 'servers-mode (lambda (list) (declare (ignore list)) (state-list-entries *trusted-servers*)))
 
-(define-command server-manager ()
+(define-command server-manager (:cursors :once)
   "List the trusted servers, the machines whose daemons a client here
 \(tuatara --client=HOST) may give more than the keys typed and the size of
 the screen, each with what it is given: the ssh agent, with the machines its
@@ -325,7 +325,7 @@ There \\<servers-mode>\\[server-trust] trusts another, \\[server-toggle-agent], 
     (servers-show buffer)
     (show-buffer buffer)))
 
-(define-command server-trust ()
+(define-command server-trust (:cursors :once)
   "Trust a machine asked for in the minibuffer, as tuatara --client= names
 it (build.example, me@build.example, or an alias of ~/.ssh/config): it goes
 on the list of trusted servers (\\[server-manager]) with nothing given yet, each
@@ -375,7 +375,7 @@ saying in its details what the server is then given."
                          (and (not (server-field entry field))
                               (values (format nil question host) (format nil gives host))))))
 
-(define-command server-toggle-agent ()
+(define-command server-toggle-agent (:cursors :once)
   "Forward your ssh agent to the server on the line, or those marked, or no
 longer: on, the programs there can sign with your keys while a client
 shows its daemon, each use asked about here, and only for the machines
@@ -384,7 +384,7 @@ limit them. Asked before it is turned on."
   (toggle-server :agent "ssh agent" "Forward your ssh agent to ~a? "
                  "~a may then use your ssh keys, each use confirmed here"))
 
-(define-command server-toggle-gpg ()
+(define-command server-toggle-gpg (:cursors :once)
   "Forward gpg-agent to the server on the line, or those marked, or no
 longer: on, gpg there signs and decrypts with your keys, which stay here,
 and cannot export or change them. The passphrase is asked here; while
@@ -395,7 +395,7 @@ before it is turned on."
                  "~a may then sign and decrypt with your GnuPG keys, without asking you again while gpg-agent ~
                   keeps the passphrase (up to its max-cache-ttl, as much as 8 hours)"))
 
-(define-command server-toggle-clipboard ()
+(define-command server-toggle-clipboard (:cursors :once)
   "Share the clipboard with the server on the line, or those marked, or no
 longer: on, what is copied there reaches the clipboard here, as text with
 no control characters, and the daemon there may read what is copied here.
@@ -403,7 +403,7 @@ Asked before it is turned on."
   (toggle-server :clipboard "clipboard" "Share the clipboard with ~a? "
                  "~a may then read your clipboard and copy into it"))
 
-(define-command server-toggle-files ()
+(define-command server-toggle-files (:cursors :once)
   "Send the files dropped on a window showing the daemon of the server on
 the line, or those marked, to a directory there, asked for (from the home
 directory there unless it begins with /), or no longer: on, a file dropped is
@@ -423,7 +423,7 @@ copied there, its size checked first, and nothing of it run."
                                 (refuse "~a: a directory is letters, digits, /, ., _ and -, no part .. or ~
                                          starting with -" directory))))))))
 
-(define-command server-agent-destinations ()
+(define-command server-agent-destinations (:cursors :once)
   "Name, in the minibuffer, the machines the keys of your ssh agent may be
 used for from the server on the line, or those marked, commas between
 them (github.com, me@git.example); none for any. Kept with OpenSSH 8.9 or
@@ -444,7 +444,7 @@ later here, which refuses a key's use for any other machine."
                       (when bad (refuse "~a" (host-refusal bad)))
                       (server-entry-with entry :destinations hosts)))))
 
-(define-command server-tuatara-program ()
+(define-command server-tuatara-program (:cursors :once)
   "Name, in the minibuffer, the tuatara to run on the server on the line, or
 those marked, when it is not the one on the PATH of the commands ssh runs
 there: /opt/tuatara/bin/tuatara, or a name found on that PATH; empty for the
@@ -548,7 +548,7 @@ saying what was done (IMPORT-WORDS), as gpg there said it."
         (or (server-unreached-words host code complained seconds)
             (format nil "On ~a: ~a" host (import-words statuses (server-said-shown complained))))))))
 
-(define-command server-copy-keys ()
+(define-command server-copy-keys (:cursors :once)
   "Copy the public keys marked in the list of GnuPG keys (\\[gpg-keys-manager]),
 or the one at the cursor, into gpg's keyring on a trusted server asked for,
 so that \\[gpg-encrypt-file] there can encrypt to them: exported here and

@@ -287,7 +287,7 @@ below the headline. Saved when that is BUFFER's only change
             (org-save-changed buffer modified :existing t)
             (message "Clock starts at ~a: ~a" (format-time "%R" started) title))))))
 
-(define-command org-clock-in ()
+(define-command org-clock-in (:cursors :once)
   "Clock in on the task point is under (\\`C-c C-x I'): CLOCK: and the time go into its :LOGBOOK: drawer, made
 when it has none, after its planning line and properties; a clock running is
 clocked out first. While it runs, the mode line and the window's title show
@@ -335,7 +335,7 @@ buffer is narrowed to another part; the clock stops only once it is."
             (message "Clock stopped at ~a after ~a: ~a" (format-time "%R" ended)
                      (string-left-trim " " (org-duration-text minutes)) (org-clock-task clock)))))))
 
-(define-command org-clock-out ()
+(define-command org-clock-out (:cursors :once)
   "Clock out (\\`C-c C-x O', from any buffer \\`C-x a o'):
 the clock's line finished with the time it ended and how long it ran; with
 none running, of the one left open in the agenda files (ORG-CLOCK-RUNNING).
@@ -344,7 +344,7 @@ that the clock stays stopped after a restart; with changes of yours not
 saved in it, it is left for you to save."
   (if (org-clock-running) (org-clock-out-now) (message "No clock is running")))
 
-(define-command org-clock-cancel ()
+(define-command org-clock-cancel (:cursors :once)
   "Stop the clock running and take its line away
 (\\`C-c C-x C'): its :LOGBOOK: drawer too, when nothing else is in it;
 saved when that is its buffer's only change, as \\[org-clock-out] does."
@@ -377,7 +377,7 @@ saved when that is its buffer's only change, as \\[org-clock-out] does."
                (org-save-changed buffer modified :existing t)
                (message "Clock cancelled: ~a" (org-clock-task clock)))))))))
 
-(define-command org-clock-goto ()
+(define-command org-clock-goto (:cursors :once)
   "Go to the task the clock runs on (\\`C-c C-x J', in the agenda \\`C-c J',
 from any buffer \\`C-x a j'): its file opened again when its buffer was
 killed; with none running, one left open in the agenda files, as after a
@@ -402,12 +402,12 @@ finished CLOCK: line, write its duration again from its two times; true when it 
   (let* ((text (org-parse-text parse))
          (start (string-line-start text position))
          (line (org-line-at text start)))
-    (multiple-value-bind (from-text to-text) (org-read-clock-line line)
+    (multiple-value-bind (from-text to-text duration to-end) (org-read-clock-line line)
+      (declare (ignore duration))
       (let ((from (and to-text (org-ts-universal-time from-text))) (to (and to-text (org-ts-universal-time to-text))))
         (when (and from to)
           (let* ((minutes (floor (- to from) 60))
-                 (new (format nil "~a => ~a" (subseq line 0 (+ (search to-text line :from-end t) (length to-text)))
-                              (org-duration-text minutes))))
+                 (new (format nil "~a => ~a" (subseq line 0 to-end) (org-duration-text minutes))))
             (org-replace-chars parse start (+ start (length line)) new :point (min position (+ start (length new))))
             (message "Clock line: ~a" (string-left-trim " " (org-duration-text minutes)))
             t))))))

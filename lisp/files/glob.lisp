@@ -172,4 +172,4 @@ NAME at most, whatever the two hold."
 
 (defun glob-components (path)
   "The names of PATH, a glob or a path from the root, in order."
-  (remove "" (uiop:split-string path :separator "/") :test #'string=))
+  (tuatara.text:split-words path "/"))

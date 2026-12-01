@@ -468,7 +468,7 @@ waited for to the end as the buffer's file is let go."
                (not (tuatara.runtime:stop-and-settle job)))
       (setf (tuatara.buffer:buffer-lent-p buffer) t))))
 
-(define-command stop-job ()
+(define-command stop-job (:cursors :once)
   "Stop the work running in the background in the current buffer, after
 asking. The work may be a replacement or count, a search for a split, a change
 at a rectangle or at cursors past their limit, a sort or filter, a SHA-256
@@ -614,7 +614,7 @@ programs; another key means the list is out of date (KEEP-SHOWN-CURRENT)."
 
 (keep-shown-current 'jobs-mode 'jobs-key)
 
-(define-command jobs-manager ()
+(define-command jobs-manager (:cursors :once)
   "List the jobs in the background in *Jobs*, a section for each buffer: the
 job running there, with how far it has got, and those waiting their turn, in
 the order they will run, their text painted in the buffer meanwhile. The keys

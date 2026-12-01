@@ -54,11 +54,17 @@ LANGUAGE-TOOLS)."
     (and (or (null only) (member feature only :test #'string=))
          (not (member feature except :test #'string=)))))
 
+(defun server-capability-p (server &rest path)
+  "True when SERVER said it has the capability PATH leads to in its
+capabilities (\"hoverProvider\"; \"semanticTokensProvider\" \"full\"), ready
+or not: there, and not JSON false."
+  (let ((offered (apply #'tuatara.text:json-get (lsp-server-capabilities server) path)))
+    (and offered (not (eq offered :false)))))
+
 (defun server-offers-p (server capability &optional feature)
   "True when SERVER is ready, offers CAPABILITY (\"hoverProvider\") and may serve FEATURE."
   (and (eq (lsp-server-status server) :ready)
-       (let ((offered (tuatara.text:json-get (lsp-server-capabilities server) capability)))
-         (and offered (not (eq offered :false))))
+       (server-capability-p server capability)
        (or (null feature) (lsp-feature-allowed-p server feature))))
 
 (defun doc-server-offers (doc capability &optional feature)
@@ -167,15 +173,10 @@ fences taken out, blank lines kept single."
 
 ;;; Completion
 
-(defun lsp-word-char-p (char)
-  "True when CHAR is of a name as servers' completions and the names asked
-about are taken: a letter, a digit or _."
-  (and char (or (alphanumericp char) (char= char #\_))))
-
 (defun lsp-word-bounds (buffer position)
-  "Where the name at POSITION of BUFFER (LSP-WORD-CHAR-P) starts and ends, as
-two values (WORD-BOUNDS-AT); both POSITION when there is none."
-  (word-bounds-at buffer position #'lsp-word-char-p))
+  "Where the name at POSITION of BUFFER (TUATARA.TEXT:NAME-CHAR-P) starts and
+ends, as two values (WORD-BOUNDS-AT); both POSITION when there is none."
+  (word-bounds-at buffer position #'tuatara.text:name-char-p))
 
 (defun lsp-word-at (buffer position)
   "The name at POSITION of BUFFER (LSP-WORD-BOUNDS), or NIL."
@@ -192,10 +193,11 @@ then :ANSWERED once the answer came.")
 with what it was offered for: (DOC SERVER VERSION), VERSION the number of
 DOC's text it was asked of.")
 
-(defun completion-resolvable-p (server)
-  "True when SERVER gives what it leaves out of its completions when asked (completionItem/resolve)."
-  (tuatara.text:json-true-p (tuatara.text:json-get (lsp-server-capabilities server) "completionProvider"
-                                                   "resolveProvider")))
+(defun server-resolves-p (server provider)
+  "True when SERVER gives what it leaves out of what PROVIDER, a capability
+\(\"completionProvider\", \"codeLensProvider\"), sends only when asked: its
+resolveProvider is true."
+  (tuatara.text:json-true-p (tuatara.text:json-get (lsp-server-capabilities server) provider "resolveProvider")))
 
 (defun lsp-resolve-completion (server item &optional then)
   "Ask SERVER, once, for what it leaves out of ITEM, a completion it offered,
@@ -203,7 +205,7 @@ until it is chosen (its documentation, what it is, the other edits it makes);
 put in ITEM once it comes, for the box beside the list to show. THEN, when
 given, is called with no arguments once it is put in; it is asked again for
 that when it was asked before and has not yet answered."
-  (when (and (completion-resolvable-p server)
+  (when (and (server-resolves-p server "completionProvider")
              (or (not (gethash item *completions-resolved*))
                  (and then (eq (gethash item *completions-resolved*) :asked))))
     (setf (gethash item *completions-resolved*) :asked)
@@ -323,7 +325,7 @@ does not answer in time, what ELSE, a function of no arguments, gives."
                                  (unless (tuatara.text:json-get item "documentation")
                                    (lsp-resolve-completion server item))
                                  (markup-text (tuatara.text:json-get item "documentation"))))
-                             #'lsp-word-char-p))))
+                             #'tuatara.text:name-char-p))))
                else)))
 
 (defmethod mode-completion-at-point :around (mode buffer position)
@@ -596,15 +598,25 @@ the cursor is at named."
                                             "label")))
     (and label (if parameter (format nil "~a  — ~a" label parameter) label))))
 
+(defun last-fenced-block (text)
+  "The code of the last block TEXT, Markdown, fences with ``` (the lines after
+the opening fence's line, up to the closing fence), or NIL when it has none.
+Complexity: O(length of TEXT)."
+  (let ((start 0) (last nil))
+    (loop (let* ((open (search "```" text :start2 start))
+                 (newline (and open (position #\Newline text :start (+ open 3))))
+                 (close (and newline (search "```" text :start2 (1+ newline)))))
+            ;; with no fence closed after this one's line, none later can be either
+            (unless close (return last))
+            (setf last (subseq text (1+ newline) close)
+                  start (+ close 3))))))
+
 (defun hover-summary (contents)
   "What a server says of a thing (CONTENTS, as MARKUP-TEXT takes it) as one
 line: its last block of code, which is its type or signature, else its first
 line of words."
   (let* ((text (markup-source contents))
-         (code (let ((blocks '()))
-                 (cl-ppcre:do-register-groups (body) ("(?s)```[^\\n]*\\n(.*?)```" text)
-                   (push body blocks))
-                 (first blocks)))
+         (code (last-fenced-block text))
          (line (if code
                    (format nil "~{~a~^ ~}" (remove "" (mapcar (lambda (l) (string-trim '(#\Space #\Tab) l))
                                                               (uiop:split-string code :separator '(#\Newline)))
@@ -847,8 +859,9 @@ ASKED for of itself, or one that reaches outside its project. Two values:
 the prompt, and the details beside it naming the files, those outside the
 project first."
   (let* ((root (lsp-server-root server))
+         (paths (remove-duplicates paths :test #'equal :from-end t))
          (outside (remove-if (lambda (p) (tuatara.io:really-within-p p root)) paths))
-         (inside (set-difference paths outside :test #'equal)))
+         (inside (remove-if (lambda (p) (member p outside :test #'equal)) paths)))
     (values (format nil "Change ~d file~:p for ~a?" (length paths) (lsp-server-name server))
             (format nil "It ~:[would change them~;asks to change them of itself~]~@[, ~d outside its project~].~%~
                          ~{~{~a ~a:~%~{  ~a~^~%~}~}~^~%~}"
@@ -1020,7 +1033,7 @@ about first as LSP-APPLY-WORKSPACE-EDIT asks; not made, its command is not run."
     (location-definitions server locations
                           (lambda (found) (show-server-places found "places" nil :nothing "Nowhere to show")))))
 
-(define-command lsp-organise-imports ()
+(define-command lsp-organise-imports (:cursors :once)
   "Have the language server put the file's imports in order, as its own
 action for that does it (unused ones taken out, where it does that), once it
 answers, when the file is still as it was asked of."

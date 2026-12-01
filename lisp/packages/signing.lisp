@@ -86,7 +86,7 @@ signers file writes it (TYPE BASE64), read from the signature's own octets;
 NIL when it has none."
   (multiple-value-bind (begin end) (signature-block text kind)
     (let ((mark "-----BEGIN SSH SIGNATURE-----"))
-      (when (and begin (string= mark text :start2 begin :end2 (min (length text) (+ begin (length mark)))))
+      (when (and begin (tuatara.text:string-at-p mark text begin))
         (let* ((octets (tuatara.text:base64-octets
                         (tuatara.text:string-octets (subseq text (+ begin (length mark))
                                                             (search "-----END" text :start2 begin :end2 end)))))

@@ -304,7 +304,7 @@ more closely (COMPONENT-SCORE's second value, found at the start of a word
 before inside one, before the first letters of words, before letters apart).
 Among those matching as closely, entries of HISTORY (a list of strings, most
 recent first) and candidates with a RANK come before others, in that order.
-Then come those matching better (CANDIDATE-SCORE: most of the name in one
+Then come those matching better (COMPONENTS-SCORE: most of the name in one
 piece, near its start), then shorter strings, then alphabetical order.
 With KEEP-ORDER, those matching are kept in the order of CANDIDATES instead,
 the exact one still first. With KEEP-ORDER :UNTIL-TYPED, this holds only while

@@ -84,8 +84,8 @@ in prose, for positions asked in order from the first: an Org buffer's parse
 read once for all of them."
   (if (typep (buffer-major-mode buffer) 'org-mode)
       (let* ((parse (org-parse-now buffer))
-             (text (and parse (org-parse-text parse)))
-             (ranges (org-buffer-laid-out-ranges buffer (and parse (org-parse-tree parse)) text)))
+             (text (org-parse-text parse))
+             (ranges (org-buffer-laid-out-ranges buffer (org-parse-tree parse) text)))
         (lambda (position)
           (org-text-prose-p ranges text (org-parse-char parse position))))
       (lambda (position) (prose-p buffer position))))

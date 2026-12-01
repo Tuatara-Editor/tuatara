@@ -27,8 +27,7 @@ number is still its own, to be signalled."
   "The numbers in the file at PATH under /proc, read whole as text; NIL when it cannot be read."
   (let ((text (proc-text path)))
     (and text
-         (mapcar #'parse-integer
-                 (remove "" (uiop:split-string text :separator '(#\Space #\Newline)) :test #'string=)))))
+         (mapcar #'parse-integer (tuatara.text:split-words text '(#\Space #\Newline))))))
 
 (defun process-children (process)
   "The numbers of the processes PROCESS, a program started, has started and
@@ -64,10 +63,12 @@ or once PROCESS has ended, its number no longer its own."
 (defun process-stat (pid)
   "What /proc says of the process with process id (PID) after its name, as
 strings: its state, its parent's number, its group's, its session's and the
-rest; NIL when there is no such process."
-  (let ((stat (proc-text (format nil "/proc/~d/stat" pid))))
-    ;; pid (name) state ppid pgrp session ...: the fields after the name's closing parenthesis
-    (and stat (uiop:split-string (subseq stat (+ 2 (or (position #\) stat :from-end t) -2))) :separator " "))))
+rest; NIL when there is no such process, or its line is cut short before
+the end of the name."
+  (let* ((stat (proc-text (format nil "/proc/~d/stat" pid)))
+         ;; pid (name) state ppid pgrp session ...: the fields after the name's closing parenthesis
+         (name-end (and stat (position #\) stat :from-end t))))
+    (and name-end (uiop:split-string (subseq stat (min (length stat) (+ 2 name-end))) :separator " "))))
 
 (defun process-name (pid)
   "The name of the program the process with process id (PID) runs, as /proc
@@ -88,9 +89,7 @@ line."
          (start (and at (+ at (length field) 2)))
          (end (and at (or (position #\Newline status :start start) (length status)))))
     (and at
-         (mapcar #'parse-integer
-                 (remove "" (uiop:split-string (subseq status start end) :separator '(#\Space
-                                                                                      #\Tab)) :test #'string=)))))
+         (mapcar #'parse-integer (tuatara.text:split-words (subseq status start end))))))
 
 (defparameter *ssh-server-names* '("sshd" "sshd-session")
   "The names under which the OpenSSH server runs, as PROCESS-NAME gives them.")

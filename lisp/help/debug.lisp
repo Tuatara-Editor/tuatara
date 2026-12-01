@@ -69,7 +69,7 @@ time of day."
   (tuatara.runtime:set-debug on)
   (setf *debug-mode* (and on t)))
 
-(define-command debug-mode ()
+(define-command debug-mode (:cursors :once)
   "Switch debug mode on or off. While it is on, what the editor's parts do goes
 to *Debug*, a line each, stamped with the seconds since the start and the thread
 that did it. They are rules compiled and texts parsed, jobs in the background
@@ -87,7 +87,7 @@ editor with it on."
     (switch-debug-mode on)
     (message "Debug mode ~:[off~;on: what the editor does goes to *Debug* (\\[view-debug-buffer])~]" on)))
 
-(define-command view-debug-buffer ()
+(define-command view-debug-buffer (:cursors :once)
   "Show *Debug*, the reports of debug mode (\\[debug-mode]), where *Messages* is
 shown, its end in sight."
   (display-buffer (debug-buffer) :at :end))

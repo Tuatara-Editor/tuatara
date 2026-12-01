@@ -272,7 +272,7 @@ marks stay."
       (setf (gethash (tuatara.io:listed-octets entry) out) t))
     (rimu-update buffer :reread reread)))
 
-(define-command rimu-take-out-lines ()
+(define-command rimu-take-out-lines (:cursors :once)
   "Take the lines of the entries marked in this directory out of this list, or
 with none marked here the line point is on, their marks taken away: the files
 stay as they are, only the list shows fewer, to look at what is left.
@@ -305,10 +305,12 @@ FILES-ONLY only regular files. NIL when BUFFER is no list."
   "The paths of the entries with MARK in every rimu list and every directory
 each has shown, as RIMU-CHOSEN-PATHS gives them, each once, the first list's
 first; with FILES-ONLY only regular files."
-  (remove-duplicates (loop for buffer in tuatara.buffer:*buffers*
-                           when (rimu-list-p buffer)
-                             append (rimu-chosen-paths buffer :files-only files-only :mark mark))
-                     :test #'string= :from-end t))
+  (let ((seen (make-hash-table :test 'equal)))
+    (loop for buffer in tuatara.buffer:*buffers*
+          when (rimu-list-p buffer)
+            nconc (loop for path in (rimu-chosen-paths buffer :files-only files-only :mark mark)
+                        unless (shiftf (gethash path seen) t)
+                          collect path))))
 
 (defun rimu-paths-marked-apart (mark &key files-only (buffer (current-buffer)))
   "The paths with MARK in every rimu list (RIMU-PATHS-MARKED-ANYWHERE), and
@@ -316,16 +318,18 @@ those an operation in the rimu list BUFFER works on in the directory it shows
 \(RIMU-CHOSEN-PATHS), less those with MARK, as two values: masters marked
 anywhere, and what is compared with them here. With FILES-ONLY only regular
 files."
-  (let ((marked (rimu-paths-marked-anywhere mark :files-only files-only)))
+  (let* ((marked (rimu-paths-marked-anywhere mark :files-only files-only))
+         (masters (make-hash-table :test 'equal :size (max 16 (length marked)))))
+    (dolist (path marked) (setf (gethash path masters) t))
     (values marked
-            (remove-if (lambda (path) (member path marked :test #'string=))
+            (remove-if (lambda (path) (gethash path masters))
                        (rimu-chosen-paths buffer :files-only files-only :here-only t)))))
 
 (defparameter *rimu-master-mark* #\M
   "The mark of a master in a rimu list (\\<rimu-mode>\\[rimu-mark-master]): a file the
 files marked here are compared with, by the commands that compare them.")
 
-(define-command rimu-mark-master ()
+(define-command rimu-mark-master (:cursors :once)
   "Mark the file on the line of this rimu list as a master (M), a file that
 the files marked (\\<rimu-mode>\\[list-mark-entry]) are compared with by the
 commands that compare files, a photo of the person looked for among photos,
@@ -844,7 +848,7 @@ the words saying what was left alone."
           do (unless (gethash path order) (setf (gethash path order) i)))
     (stable-sort (copy-list pairs) #'< :key (lambda (pair) (gethash (car pair) order 0)))))
 
-(define-command rimu-copy ()
+(define-command rimu-copy (:cursors :once)
   "Copy the marked entries, or the one on the line, to a place asked for: the
 directory of the other list beside this one offered first, or this one; one
 entry may be given a new name. A directory is copied with all in it, links as
@@ -854,7 +858,7 @@ another machine nothing is replaced: a name there already is refused, said
 once the copy is done."
   (rimu-place :copy))
 
-(define-command rimu-move ()
+(define-command rimu-move (:cursors :once)
   "Move the marked entries, or the one on the line, into a directory asked
 for, navigating to it as \\[find-file] does, only directories offered: the directory
 of the other list beside this one offered first. On another drive, a copy,
@@ -864,7 +868,7 @@ old going to the trash; on another machine they are refused, said once the
 move is done. \\<rimu-mode>\\[rimu-rename] renames one in its place."
   (rimu-place :move))
 
-(define-command rimu-symlink ()
+(define-command rimu-symlink (:cursors :once)
   "Make symbolic links to the marked entries, or the one on the line, in a
 place asked for, as \\<rimu-mode>\\[rimu-copy] asks: the directory of the other
 list beside this one offered first; one entry's link may be given a new name.
@@ -872,14 +876,14 @@ Each link leads to its entry's whole name. Names already there are replaced
 only when you say so, the old going to the trash."
   (rimu-place :symlink))
 
-(define-command rimu-hardlink ()
+(define-command rimu-hardlink (:cursors :once)
   "Give the marked files, or the one on the line, a second name in a place
 asked for, as \\<rimu-mode>\\[rimu-copy] asks: one file, two names, on the same drive
 only, and no directory. Names already there are replaced only when you say
 so, the old going to the trash."
   (rimu-place :hardlink))
 
-(define-command rimu-archive-create ()
+(define-command rimu-archive-create (:cursors :once)
   "Pack the marked entries, from every directory they are marked in, or the
 one on the line, into one archive asked for, navigating to it as
 \\[find-file] does: the directory of the other list beside this one offered
@@ -957,7 +961,7 @@ meanwhile (HOLD-SECRET), and wiped when nothing is begun."
         (wipe-string password)
         (let-go-of-secret)))))
 
-(define-command rimu-diff ()
+(define-command rimu-diff (:cursors :once)
   "Compare the two entries marked, from every directory they are marked in,
 the one shown first taken as the old, and show the differences in a buffer
 of their own, which \\`q' closes, as \\[diff-files] does: unified, the old's
@@ -981,7 +985,7 @@ the background, shut in the sandbox."
                    (compare-paths (first paths) other)
                    (message "Nothing to compare with")))))))
 
-(define-command rimu-archive-extract ()
+(define-command rimu-archive-extract (:cursors :once)
   "Extract the archives marked, from every directory they are marked in, or
 the one on the line, into a directory asked for, navigating to it as
 \\[find-file] does, made when it is not there: for one archive, a directory of
@@ -1017,7 +1021,7 @@ bsdtar does it in the background, shut in the sandbox."
           (t (rimu-start-operation :extract (mapcar (lambda (path) (cons path (tuatara.io:slash-ended target))) paths)
                                    buffer)))))
 
-(define-command rimu-rename ()
+(define-command rimu-rename (:cursors :once)
   "Rename the entry on the line, or the one marked, in its place, the new name
 asked for, the old offered: a name only, no directory; a name there already is
 refused. Buffers visiting it follow it. \\<rimu-mode>\\[rimu-edit-names]
@@ -1110,7 +1114,7 @@ always does."
                                                               "(\\<rimu-mode>\\[list-mark-for-deletion] marks one)")))))
           (t (message "~a" (rimu-nothing-words list "delete"))))))
 
-(define-command rimu-make-directory ()
+(define-command rimu-make-directory (:cursors :once)
   "Make a directory, asked for, in this list's directory unless given
 elsewhere, with those above it that are not there; the list shows it."
   (let* ((buffer (current-buffer))
@@ -1147,7 +1151,7 @@ its octets are."
     (and (eq (escape-controls name) name)
          (equalp (tuatara.text:string-octets name) (tuatara.io:listed-octets entry)))))
 
-(define-command rimu-edit-names ()
+(define-command rimu-edit-names (:cursors :once)
   "Edit the names of this list's entries as text, a line each, in its window,
 with every key that edits text: \\<rimu-names-mode>\\[rimu-names-finish]
 renames those whose line changed, \\[rimu-names-cancel] leaves them. Names may
@@ -1228,7 +1232,7 @@ has been followed to, none taken away, added or joined to another."
     (tuatara.buffer:kill-buffer buffer)
     list))
 
-(define-command rimu-names-cancel ()
+(define-command rimu-names-cancel (:cursors :once)
   "Leave the names as they are, and go back to the list."
   (rimu-names-back (current-buffer))
   (message "No name changed"))
@@ -1301,9 +1305,62 @@ TO), full names."
                        when mark collect (cons (rimu-path-mark-key to) mark))))
     (loop for (key . mark) in moving do (rimu-put-mark list key mark))))
 
-(define-command rimu-names-finish ()
-  "Rename the entries whose line changed, and go back to the list: all or,
-when a line does not do, none, and why is said."
+(define-record (rimu-names-job (:include tuatara.runtime:job)
+                               (:constructor make-rimu-names-job (buffer edits directory names finals changes))
+                               (:copier nil))
+  "The files of DIRECTORY, listed in the rimu list BUFFER, renamed as their
+names were edited as text in EDITS, a job (TUATARA.RUNTIME:JOB) of BUFFER,
+so that what is typed in the list meanwhile waits for it: NAMES the names
+they had, FINALS the names they are given, CHANGES each (OLD . NEW) of
+those that change. Once over, DONE is the renames done, each (FROM . TO),
+FAILED the words for each that failed, and WHY, when nothing was renamed,
+the words saying why."
+  (edits nil :documentation "The buffer of the names RIMU-NAMES-JOB renames as they were edited.")
+  (directory nil :documentation "The directory of the files RIMU-NAMES-JOB renames.")
+  (names nil :documentation "The names the files RIMU-NAMES-JOB renames had.")
+  (finals nil :documentation "The names RIMU-NAMES-JOB gives the files, those not changed as they were.")
+  (changes nil :documentation "The renames RIMU-NAMES-JOB is to make, each (OLD . NEW).")
+  (done nil :documentation "The renames RIMU-NAMES-JOB made, each (FROM . TO), full names.")
+  (failed nil :documentation "The words for each rename of RIMU-NAMES-JOB that failed.")
+  (why nil :documentation "Why RIMU-NAMES-JOB renamed nothing, or NIL."))
+
+(tuatara.runtime:define-job-words rimu-names-job
+  :doing "Renaming"
+  :description (format nil "Renaming ~d in ~a" (length (rimu-names-job-changes job))
+                       (abbreviated-path (rimu-names-job-directory job)))
+  :verb "rename"
+  :left-words "the files renamed so far"
+  :at-exit :wait)
+
+(defmethod tuatara.runtime:job-take-in ((job rimu-names-job))
+  "Take in JOB, the names edited as text renamed: say why nothing was, the
+names shown again as edited; else follow the files renamed, move their
+marks, let the names go and say how many were renamed."
+  (let ((buffer (rimu-names-job-edits job))
+        (list (tuatara.runtime:job-buffer job))
+        (done (rimu-names-job-done job))
+        (failed (rimu-names-job-failed job)))
+    (cond ((not (eq (tuatara.runtime:job-status job) :done))
+           (message "Renaming in ~a: ~a" (abbreviated-path (rimu-names-job-directory job))
+                    (tuatara.runtime:job-ending-words job)))
+          ((rimu-names-job-why job)
+           (when (live-buffer-p buffer) (show-buffer buffer))
+           (message "Nothing renamed: ~a" (rimu-names-job-why job)))
+          (t
+           (follow-moved-paths done)
+           (rimu-forget-sizes (loop for (from . to) in done collect from collect to))
+           (when (live-buffer-p list)
+             (rimu-marks-renamed list done))
+           (let ((list (if (live-buffer-p buffer) (rimu-names-back buffer) list)))
+             (when (live-buffer-p list)
+               (rimu-update list :reread t
+                                 :point-on (and done (tuatara.text:string-octets
+                                                      (tuatara.io:native-file-name (cdr (first done))))))))
+           (message "Renamed ~d~@[; not renamed: ~{~a~^; ~}~]" (length done) failed)))))
+
+(define-command rimu-names-finish (:cursors :once)
+  "Rename the entries whose line changed, in the background, and go back to
+the list: all or, when a line does not do, none, and why is said."
   (let* ((buffer (current-buffer))
          (list (tuatara.buffer:buffer-local buffer 'rimu-names-list))
          (entries (tuatara.buffer:buffer-local buffer 'rimu-names-entries))
@@ -1327,28 +1384,28 @@ when a line does not do, none, and why is said."
             (rimu-names-back buffer)
             (message "No name changed")
             (return-from apply nil))
-          (let ((why (rimu-names-refusal directory names finals changes)))
-            (when why (nothing-renamed "~a" why)))
           (handling-errors-reported ("renaming in ~a" directory)
               (check-not-saving (mapcar (lambda (change) (tuatara.io:path-join directory (car change)))
                                         changes))
             (error (e) (nothing-renamed "~a" e)))
-          (multiple-value-bind (done failed why) (rimu-rename-in-two-steps directory changes)
-            (when why (nothing-renamed "~a" why))
-            (follow-moved-paths done)
-            (rimu-forget-sizes (loop for (from . to) in done collect from collect to))
-            (when (live-buffer-p list)
-              (rimu-marks-renamed list done))
-            (let ((list (rimu-names-back buffer)))
-              (when (live-buffer-p list)
-                (rimu-update list :reread t
-                                  :point-on (and done (tuatara.text:string-octets
-                                                       (tuatara.io:native-file-name (cdr (first done))))))))
-            (message "Renamed ~d~@[; not renamed: ~{~a~^; ~}~]" (length done) failed)))))))
+          ;; what looks at the disk and renames, in the background
+          ;; back in the list while they are renamed, the names kept should nothing be renamed
+          (when (live-buffer-p list) (show-buffer list))
+          (tuatara.runtime:start-job-thread
+           (make-rimu-names-job (if (live-buffer-p list) list buffer) buffer directory names finals changes)
+           (lambda (job)
+             (let ((why (rimu-names-refusal directory names finals changes)))
+               (if why
+                   (setf (rimu-names-job-why job) why)
+                   (multiple-value-bind (done failed why) (rimu-rename-in-two-steps directory changes)
+                     (setf (rimu-names-job-done job) done
+                           (rimu-names-job-failed job) failed
+                           (rimu-names-job-why job) why)))))
+           :name "tuatara rename"))))))
 
 ;;; New files
 
-(define-command rimu-touch ()
+(define-command rimu-touch (:cursors :once)
   "Touch a name asked for in this list's directory, as touch does: a name not
 there is made a new, empty file, the list on it for \\<rimu-mode>\\[rimu-open] to
 open it; a file or directory there has its times set to now (a link's own,
@@ -1385,7 +1442,7 @@ it; the other lists of its directory read again."
     (rimu-update list :reread t :point-on (tuatara.text:string-octets (tuatara.io:native-file-name path))))
   (message "Made ~a; \\<rimu-mode>\\[rimu-open] opens it" (abbreviated-path path)))
 
-(define-command rimu-make-formatted-file ()
+(define-command rimu-make-formatted-file (:cursors :once)
   "Make a new file with a formatted name in this list's directory, asking
 what new-file-formatted asks but the subdirectory (the title, the keywords,
 the kind and the template), with the header of its kind, saved at once; the
@@ -1400,7 +1457,7 @@ list shows it, point on it."
                 (made (message "~a is made when saved, encrypted: \\[save-buffer]"
                                (tuatara.buffer:buffer-name made)))))))))
 
-(define-command rimu-wipe-files ()
+(define-command rimu-wipe-files (:cursors :once)
   "Wipe the files marked (or the one on the line) as \\[wipe-file] does, asked once: overwritten, then deleted."
   (let* ((buffer (current-buffer))
          (paths (or (rimu-chosen-paths buffer :files-only t)

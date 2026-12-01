@@ -421,7 +421,7 @@ the message when the buffer is no Org buffer."
            :name "tuatara code files")
           (take-in-soon job *code-files-wait* "Looking at the code files in the background")))))
 
-(define-command tangle-all-code-blocks ()
+(define-command tangle-all-code-blocks (:cursors :once)
   "Write the code files of this Org file's source blocks (\\`C-c C-v t'), each
 block with :tangle FILE (on its #+begin_src line, in a subtree's property
 :header-args: or :header-args:LANGUAGE:, or in #+PROPERTY: header-args for the

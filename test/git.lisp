@@ -697,8 +697,11 @@ DIR is visited and its status read, the project trusted. Returns the frontend."
   ;; an address naming a helper program (NAME::) is never given to git; others are
   (dolist (address '("ext::sh" "fd::17" "Transport::x" "a+b.c-d::y"))
     (false (tuatara.git::git-address-p address) "~s" address))
-  (dolist (address '("https://example.invalid/r.git" "git@example.invalid:r.git" "/tmp/a::b" "ssh://h/r::x"))
-    (true (tuatara.git::git-address-p address) "~s" address)))
+  (dolist (address '("https://example.invalid/r.git" "git@example.invalid:r.git" "/tmp/a::b" "ssh://h/r::x"
+                     "/home/u/My Repos/x.git"))
+    (true (tuatara.git::git-address-p address) "~s" address))
+  (dolist (address (list "-x" "" (format nil "/tmp/a~cb" #\Newline)))
+    (false (tuatara.git::git-address-p address) "~s" address)))
 
 (define-test (git stage-hunk-in-a-file-of-lone-returns)
   ;; in a file whose carriage returns end lines alone, git counts lines by newlines: the
@@ -2643,7 +2646,11 @@ on the PATH and the system's are both of VERSION."
   (let ((tuatara.git::*git-versions* (git-versions-of '(2 43 0))))
     (true (member "--no-lazy-fetch" (tuatara.git::git-safety (list "log")) :test #'string=)))
   (let ((tuatara.git::*git-versions* (git-versions-of '(3))))
-    (true (tuatara.git::git-version-at-least-p '(2 41)))))
+    (true (tuatara.git::git-version-at-least-p '(2 41))))
+  ;; a number missing counts as 0, every later one compared
+  (let ((tuatara.git::*git-versions* (git-versions-of '(2))))
+    (false (tuatara.git::git-version-at-least-p '(2 0 5)))
+    (true (tuatara.git::git-version-at-least-p '(2 0 0)))))
 
 (define-test (git rimu-column-subject-escaped)
   ;; a commit subject holding Escape is shown with it written out, as every other list shows one
@@ -2994,3 +3001,66 @@ on the PATH and the system's are both of VERSION."
   (let ((tuatara.git::*git-versions* (git-versions-of '(2 43 0))))
     (true (member "--no-lazy-fetch" (tuatara.git::git-safety (list "log")) :test #'string=))
     (false (member "--no-lazy-fetch" (tuatara.git::git-safety (list "log") :lazy-fetch t) :test #'string=))))
+
+(define-test (git name-not-utf-8-kept)
+  ;; a file whose name is not UTF-8 is read from git with its octets kept, given back to git on its standard input
+  ;; as those octets, and never asked for under another name in an argument
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (uiop:run-program (list "sh" "-c" "printf x > \"$(printf 'a\\377b')\"") :directory (namestring dir))
+    (unwind-protect
+         (let* ((top (tuatara.git:repository-top (namestring dir)))
+                (name (format nil "a~cb" (code-char #xDCFF))))
+           (true (search name (tuatara.git::git-job-try nil top (list "status" "--porcelain=v2" "-z"))))
+           (fail (tuatara.git::run-git top (list "diff" "--" name)) 'tuatara.git::git-refused)
+           (true (nth-value 1 (tuatara.git::run-git top (list "add" "--pathspec-from-file=-" "--pathspec-file-nul")
+                                                    :input (format nil "~a~c" name #\Nul))))
+           (is equalp (coerce (list 97 255 98 0) '(vector (unsigned-byte 8)))
+               (coerce (tuatara.git::run-git top (list "diff" "--cached" "--name-only" "-z"))
+                       '(vector (unsigned-byte 8)))))
+      ;; taken away here: the test directory's own cleaning reads names as UTF-8
+      (uiop:run-program (list "sh" "-c" "rm -f \"$(printf 'a\\377b')\"") :directory (namestring dir)))))
+
+(define-test (git upstream-names-escaped)
+  ;; a remote's branch name with an invisible character in it shows it escaped, as every other name of a status
+  (let ((state (tuatara.git::make-git-state))
+        (name (format nil "origin/a~cb" (code-char #x202E))))
+    (setf (tuatara.git::git-state-upstream state) name
+          (tuatara.git::git-state-unpushed-to state) name
+          (tuatara.git::git-state-ahead state) 0
+          (tuatara.git::git-state-behind state) 0)
+    (true (notany (lambda (line) (and (stringp line) (find (code-char #x202E) line)))
+                  (tuatara.git::git-status-head-lines state)))
+    (false (find (code-char #x202E) (tuatara.git::git-status-section-title state :unpushed)))))
+
+(define-test (git directories-with-spaces-read)
+  ;; a directory with a space in its name is given in quotes, one directory
+  (sb-int:encapsulate 'tuatara.git::read-string 'typed (lambda (function prompt &rest keys)
+                                                         (declare (ignore function prompt keys))
+                                                         "src \"My files\""))
+  (unwind-protect (is equal '("src" "My files") (tuatara.git::git-read-directories "Directories: "))
+    (sb-int:unencapsulate 'tuatara.git::read-string 'typed)))
+
+(define-test (git commit-asks-for-gits-directory-once)
+  ;; beginning a commit asks git for its own directory once: the merge message is read from the one given
+  (is = 0 (nth-value 1 (counting-calls (tuatara.git::git-directory :stub "/nowhere/")
+                         (tuatara.git::git-merge-message nil "/nowhere/" "/nowhere/")))))
+
+(define-test (git diffs-of-a-section-read-at-once)
+  ;; the changes of the files of one section shown in a status are read by one git diff, as each by its own
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (put-file (merge-pathnames "b.txt" dir) (format nil "two~%"))
+    (git-output dir "add" "b.txt")
+    (git-output dir "commit" "-q" "-m" "Second")
+    (put-file (merge-pathnames "a.txt" dir) (format nil "one changed~%"))
+    (put-file (merge-pathnames "b.txt" dir) (format nil "two changed~%"))
+    (let* ((top (tuatara.git:repository-top (namestring dir)))
+           (job (tuatara.git::make-git-job nil "Reading" nil nil t))
+           (shown (list (list (cons :unstaged "a.txt") "a.txt") (list (cons :unstaged "b.txt") "b.txt"))))
+      (multiple-value-bind (diffs calls) (counting-calls (tuatara.git::run-git)
+                                           (tuatara.git::git-read-diffs job top shown))
+        (is = 1 calls)
+        (dolist (entry shown)
+          (is equal (tuatara.git::git-read-diff job top :unstaged (cdr entry))
+              (cdr (assoc (car entry) diffs :test #'equal))))))))

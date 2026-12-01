@@ -24,7 +24,8 @@
 the language when it begins one; NIL when it does neither."
   (if open
       (and (cl-ppcre:scan "(?i)^[ \\t]*#\\+end_src\\b" line) t)
-      (multiple-value-bind (match groups) (cl-ppcre:scan-to-strings "(?i)^[ \\t]*#\\+begin_src[ \\t]+([^ \\t]+)" line)
+      (multiple-value-bind (match groups)
+          (cl-ppcre:scan-to-strings "(?i)^[ \\t]*#\\+begin_src[ \\t]+([^ \\t\\r]+)" line)
         (and match (aref groups 0)))))
 
 (defun org-pair-source-blocks (lines)

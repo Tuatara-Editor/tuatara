@@ -21,6 +21,14 @@ is no octet of the file."
   (tuatara.text:rope-check-arrived rope byte (1+ byte))
   (tuatara.text:rope-octet rope byte))
 
+(defun rope-string (rope &key (start 0) (end (tuatara.text:rope-octet-length rope)))
+  "The text of ROPE, a buffer's text, from octet START below END, as a string,
+raw bytes as their characters (U+DC80 to U+DCFF); START and END begin
+characters. Refused (NOT-ARRIVED) when part of that range of a file has not
+arrived, for what is there cannot then be told."
+  (tuatara.text:rope-check-arrived rope start end)
+  (tuatara.text:rope-string rope :start start :end end))
+
 (defun rope-find-octet (rope value &key (start 0) (end (tuatara.text:rope-octet-length rope)))
   "The offset of the first octet VALUE of ROPE, a buffer's text, from START
 below END, or NIL. Refused (NOT-ARRIVED) when part of that range of a file has
@@ -154,7 +162,7 @@ next day."
     tuatara.command:pop-to-buffer tuatara.command:abbreviated-path tuatara.modes:find-or-make-buffer
     ;; a buffer's text as it stands, unchanged by later edits, for work in the background
     tuatara.buffer:buffer-text tuatara.text:rope-octet-length rope-octet tuatara.text:rope-copy-into rope-find-octet
-    tuatara.text:rope-line-start tuatara.text:rope-line-end
+    rope-string tuatara.text:rope-line-start tuatara.text:rope-line-end
     ;; asking and waiting
     tuatara.command:read-string tuatara.command:finish-minibuffer tuatara.command:quit tuatara.command:completing-read
     tuatara.command:completing-read-value tuatara.command:make-candidate tuatara.command:yes-or-no-p*
@@ -191,6 +199,7 @@ next day."
     tuatara.runtime:job-program-started tuatara.runtime:running-job take-in-soon heap-budget
     ;; failures nothing can be done about, kept in the debug log, and failures said
     tuatara.runtime:ignoring-errors-reported tuatara.runtime:*secret-at-hand* tuatara.runtime:failure-words
+    tuatara.runtime:refuse
     ;; hooks, each a list a package adds its function to
     *post-self-insert-functions* tuatara.buffer:*kill-buffer-functions* *kill-buffer-query-functions*
     tuatara.command:*mode-line-functions* *health-decoder-functions* *preview-text-functions*
@@ -228,6 +237,7 @@ next day."
     tuatara.text:content-text-escaped tuatara.text:content-parameter-text
     tuatara.text:string-line-start tuatara.text:parse-decimal tuatara.text:whole-number
     tuatara.text:lenient-string tuatara.text:merge-ranges tuatara.text:string-hash tuatara.text:octets-hash
+    tuatara.runtime:bisect
     tuatara.text:blank-text-p tuatara.text:xml-entity tuatara.text:xml-tag-end tuatara.text:xml-text-value
     tuatara.io:fd-octets tuatara.io:file-octets tuatara.text:xml-escape tuatara.text:xml-attribute
     tuatara.text:xml-children tuatara.text:xml-root tuatara.text:xml-local-name tuatara.text:xml-local-children
@@ -250,7 +260,8 @@ next day."
     org-agenda-file-entries agenda-entry-get org-read-ts make-org-ts org-ts-get org-ts-text org-ts-time-text
     org-day-timestamp-text org-read-rule org-rule-get org-rule-text-p org-rule-part-text org-rule-next
     org-occurrence-notes org-occurrence-note repeat-rule-text repeat-months repeat-open-end org-agenda-main-file
-    org-capture-with org-planning-line-p tuatara.text:ends-with-newline-p tuatara.text:ensure-final-newline
+    org-capture-with org-planning-line-p *org-cancel-keywords*
+    tuatara.text:ends-with-newline-p tuatara.text:ensure-final-newline
     ;; an Org file written to while it may be open: its buffer, its new text by lines, saved
     tuatara.io:visit-file put-text-by-lines line-edits save-buffer-with-care
     ;; text from elsewhere written into Org safely, and read back
@@ -260,7 +271,8 @@ next day."
     tuatara.io:jpeg-segments file-sha256 fd-sha256 octets-sha256 octets-md5
     shown-file
     ;; PDF objects, read from octets alone
-    pdf-object-at pdf-date-words *pdf-item-limit* tuatara.io:pdf-header-at pdf-white-p pdf-get pdf-dictionary-p
+    pdf-object-at pdf-raw-value-at pdf-date-words *pdf-item-limit* tuatara.io:pdf-header-at pdf-white-p pdf-get
+    pdf-dictionary-p
     pdf-ref-p pdf-array-items map-pdf-dictionary pdf-indirect-object-at pdf-indirect-get map-pdf-written-objects
     pdf-eof-lines pdf-startxref pdf-offset-base map-pdf-cross-reference-table map-pdf-cross-reference-stream
     pdf-stream-filters pdf-stream-octets *pdf-picture-filters* pdf-object-stream-offsets pdf-packed-object

@@ -546,6 +546,29 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
       (sb-int:unencapsulate 'tuatara.command:read-string 'asked))
     (false asked)))
 
+(define-test (encrypted region-kept-when-gpg-gives-nothing)
+  ;; gpg ending well with no output, or without saying it finished encrypting, leaves the selection as it was
+  (dolist (output (list (make-array 0 :element-type '(unsigned-byte 8))
+                        (make-array 3 :element-type '(unsigned-byte 8) :initial-element 65)))
+    (sb-int:encapsulate 'tuatara.defaults::choose-encryption 'chosen
+                        (lambda (function what encryption then &rest keys)
+                          (declare (ignore function what encryption keys))
+                          (funcall then (list :symmetric t))))
+    (sb-int:encapsulate 'tuatara.defaults::gpg-passphrase-for 'none
+                        (lambda (function &rest arguments) (declare (ignore function arguments)) nil))
+    (sb-int:encapsulate 'tuatara.defaults::gpg-run 'nothing
+                        (lambda (function &rest arguments)
+                          (declare (ignore function arguments))
+                          (values (copy-seq output) '() t "")))
+    (unwind-protect
+         (multiple-value-bind (f editor)
+             (run-keys (list* "C-x h" (typed "gpg-encrypt-region") (after-jobs)) :text "secret line" :width 100)
+           (is string= "secret line" (session-text editor))
+           (true (tuatara.frontend.fake:fake-frame-showing f "Not encrypted")))
+      (sb-int:unencapsulate 'tuatara.defaults::choose-encryption 'chosen)
+      (sb-int:unencapsulate 'tuatara.defaults::gpg-passphrase-for 'none)
+      (sb-int:unencapsulate 'tuatara.defaults::gpg-run 'nothing))))
+
 (define-test (encrypted block-found-without-copying-the-text)
   ;; the block near point is found in a time that does not grow with the rest of the buffer
   (flet ((seconds (size)

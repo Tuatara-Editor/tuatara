@@ -390,3 +390,16 @@ a new session would."
            (false (tuatara.syntax:user-grammar-store))
            (true (tuatara.syntax:user-grammar-store :make t)))
       (ignore-errors (sb-posix:rmdir name)))))
+
+(define-test (grammars-on grammar-added-after-the-table)
+  ;; a grammar you add after the table of grammars on was made is taken for yours once it is to be loaded, so that
+  ;; whether it is on and whether it may load agree
+  (with-test-grammar-added (directory)
+    (let* ((path (uiop:native-namestring (merge-pathnames "testjson.so" directory)))
+           (aside (concatenate 'string path ".aside"))
+           (tuatara-user:*grammars-on* '("testjson")))
+      (sb-posix:rename path aside)
+      (is eq t (gethash "testjson" (tuatara.defaults::grammars-on-table)) "taken for one of Tuatara's own")
+      (sb-posix:rename aside path)
+      (tuatara.defaults::user-grammar-allowed-p "testjson")
+      (is eq :named (gethash "testjson" (tuatara.defaults::grammars-on-table))))))

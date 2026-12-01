@@ -7,7 +7,7 @@
 
 (in-package #:tuatara.packages)
 
-(define-command package-update ()
+(define-command package-update (:cursors :once)
   "Fetch again each package load-package fetched (not the directories of your
 disk), in the background. The version it asks for is looked up anew (the
 newest tag, the newest commit, or the tag, branch or commit named). It is
@@ -170,7 +170,7 @@ of date (KEEP-SHOWN-CURRENT)."
 
 (keep-shown-current 'packages-mode 'packages-key)
 
-(define-command package-manager ()
+(define-command package-manager (:cursors :once)
   "Manage the packages the init file loads from a source (load-package with
 :source) in a list, as the buffer list (\\[buffer-manager]) manages buffers. Each
 line has its mark (> marked, D marked for deletion), name, the version kept
@@ -263,7 +263,7 @@ a second value, where the reading stopped, (LINE . WHY), or NIL."
                                  (error (e) (format nil "failed: ~a" e)))))))
      stopped)))
 
-(define-command package-scan ()
+(define-command package-scan (:cursors :once)
   "Look in the init file for the packages it loads from a source (each
 load-package with :source), and load each that is not loaded or on its way,
 as at the start: fetched in the background, asked about before it is
@@ -314,7 +314,7 @@ OTHER, opened safely, to read its source, each file previewed beside it;
                                      :back list)
                 (message "~a is not fetched yet" name)))))))
 
-(define-command package-trust-again ()
+(define-command package-trust-again (:cursors :once)
   "Trust the source of a package asked for anew, as the first time: who
 signed the versions taken from it is forgotten, and the package is fetched
 again (\\[package-update]); the version found is asked about with who signed it
@@ -332,7 +332,7 @@ in the init file (:signers) still decide for their source."
               (log-message (format nil "The source ~a is trusted anew: who signs it is asked again" where))
               (update-packages (list name))))))))
 
-(define-command package-update-marked ()
+(define-command package-update-marked (:cursors :once)
   "Fetch again the marked packages (>), or with none marked the one on the
 current line, as \\[package-update] does them all."
   (act-on-list (current-buffer) (lambda (list names) (update-packages names) (unmark-list list)) "package"))
@@ -388,7 +388,8 @@ the package manager (PACKAGE-PREVIEW-BUFFER)."
 
 (defun install-packages ()
   "Bind the package manager's keys, \\`P' turning the README beside it off and
-on, \\`L', \\`K' and \\`R' loading, unloading and removing the packages marked."
+on, \\`f' fetching the packages marked again, \\`L', \\`K' and \\`R' loading,
+unloading and removing them."
   (entry-list-keys 'packages-mode "the package manager (\\[package-manager])" :kind :manager)
   (define-keys *packages-keymap* '(("f" package-update-marked) ("L" package-load) ("K" package-unload)
                                    ("R" package-remove)))

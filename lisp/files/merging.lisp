@@ -1,4 +1,4 @@
-;;;; lisp/files/merging.lisp --- three files merged into one, conflicts marked, by git merge-file shut in.
+;;;; lisp/files/merging.lisp --- Three files merged into one, conflicts marked, by git merge-file shut in.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; For a program that runs the editor to merge (git mergetool): the file to
@@ -64,7 +64,8 @@ its buffer do not count."
 
 (defmethod tuatara.runtime:job-take-in ((job merge-job))
   "Put the merge in the buffer, its conflicts marked, and say how many there
-are, going to the first; or say why it could not be made, or that the file was changed meanwhile."
+are, going to the first; or say why it could not be made, or that the file
+was changed meanwhile."
   (let ((buffer (tuatara.runtime:job-buffer job)))
     (when (live-buffer-p buffer)
       (cond ((not (eq (tuatara.runtime:job-status job) :done))

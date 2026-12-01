@@ -22,46 +22,46 @@ where \\[xref-go-back] goes back to; the newest *HISTORY-KEPT* of them.")
   "The places \\[xref-go-back] went back from, newest first, each
 (BUFFER . ANCHOR): where \\[xref-go-forward] goes.")
 
-(defun here-marker ()
+(defun xref-here-marker ()
   "The current buffer and an anchor at point, for the history of
 \\[xref-find-definitions] and \\[xref-go-back]."
   (let ((b (current-buffer)))
     (cons b (tuatara.text:make-anchor (tuatara.buffer:buffer-version b) (point)))))
 
-(defun go-to-marker (marker)
+(defun xref-go-to-marker (marker)
   "Show MARKER's buffer in the selected window, point where MARKER's anchor is now."
   (destructuring-bind (b . anchor) marker
     (show-buffer b)
     (goto-shown b (or (anchor-in b anchor) 0))))
 
-(defun live-marker-p (marker)
+(defun xref-live-marker-p (marker)
   "True when MARKER's buffer is still alive."
   (live-buffer-p (car marker)))
 
 (defun push-xref-marker ()
   "Remember point as the place \\[xref-go-back] comes back to; the places to go
 forward to are forgotten."
-  (setf *xref-back* (pushed-and-kept (here-marker) *xref-back*)
+  (setf *xref-back* (pushed-and-kept (xref-here-marker) *xref-back*)
         *xref-forward* '()))
 
-(define-command xref-go-back ()
+(define-command xref-go-back (:cursors :once)
   "Go back to where \\[xref-find-definitions] was typed: each \\[xref-go-back]
 a step further back, \\[xref-go-forward] forward again."
-  (setf *xref-back* (remove-if-not #'live-marker-p *xref-back*))
+  (setf *xref-back* (remove-if-not #'xref-live-marker-p *xref-back*))
   (if (null *xref-back*)
       (message "At start of xref history")
       (let ((marker (pop *xref-back*)))
-        (setf *xref-forward* (pushed-and-kept (here-marker) *xref-forward*))
-        (go-to-marker marker))))
+        (setf *xref-forward* (pushed-and-kept (xref-here-marker) *xref-forward*))
+        (xref-go-to-marker marker))))
 
-(define-command xref-go-forward ()
+(define-command xref-go-forward (:cursors :once)
   "Go forward again to where \\[xref-go-back] came back from."
-  (setf *xref-forward* (remove-if-not #'live-marker-p *xref-forward*))
+  (setf *xref-forward* (remove-if-not #'xref-live-marker-p *xref-forward*))
   (if (null *xref-forward*)
       (message "At end of xref history")
       (let ((marker (pop *xref-forward*)))
-        (setf *xref-back* (pushed-and-kept (here-marker) *xref-back*))
-        (go-to-marker marker))))
+        (setf *xref-back* (pushed-and-kept (xref-here-marker) *xref-back*))
+        (xref-go-to-marker marker))))
 
 ;;; Definitions
 

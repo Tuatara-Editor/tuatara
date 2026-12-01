@@ -119,7 +119,6 @@ painted, for a run of many keys whose memory is measured."
   "The events queued on FRONTEND and not yet delivered, in order."
   (car (fake-source frontend)))
 
-
 (defmethod tuatara.frontend:frontend-images-p ((f fake-frontend))
   (and (fake-cell-pixels f) t))
 
@@ -160,7 +159,7 @@ painted, for a run of many keys whose memory is measured."
 (defmethod tuatara.frontend:frontend-set-font ((f fake-frontend) name)
   ;; the family is the name without a size at its end; the size kept is 11
   (let* ((words (uiop:split-string name :separator " "))
-         (sized (and (rest words) (every #'digit-char-p (car (last words)))))
+         (sized (and (rest words) (tuatara.text:whole-number (car (last words)) :digits-only t)))
          (family-words (if sized (butlast words) words)))
     (when (some (lambda (family)
                   (let ((family-words-n (length (uiop:split-string family :separator " "))))

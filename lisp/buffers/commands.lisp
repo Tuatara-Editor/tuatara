@@ -138,14 +138,14 @@ of the buffer; a new name makes one, and nothing typed does nothing."
     (unless (zerop (length name))
       (funcall show (find-or-make-buffer name)))))
 
-(define-command switch-to-buffer ()
+(define-command switch-to-buffer (:cursors :once)
   "Show another buffer, completing on the live buffers, the ones used lately
 first (\\<minibuffer>\\[minibuffer-finish] alone goes back to the one used
 last); a new name creates one. With *preview-buffers*, the buffer selected is
 shown meanwhile."
   (switch-to-buffer-reading "Switch to buffer: " #'show-buffer))
 
-(define-command switch-other-buffer ()
+(define-command switch-other-buffer (:cursors :once)
   "Switch to the buffer used before this one (one no other window shows,
 when there is one), so that doing it again comes back."
   (show-buffer (other-buffer (current-buffer))))
@@ -211,7 +211,7 @@ is killed whoever has it. True when it was killed or left."
          (tuatara.buffer:kill-buffer buffer)
          t)))
 
-(define-command kill-buffer ()
+(define-command kill-buffer (:cursors :once)
   "Kill the current buffer, asking first when it has changes not saved. Each
 window showing it shows the buffer it showed before, or another; a window made
 or kept for it closes. In a client of an editor running in the background, a
@@ -219,7 +219,7 @@ buffer another client has too is left to that client and only taken from this
 one, which shows another of its own in its place."
   (kill-buffer-asking (current-buffer)))
 
-(define-command new-empty-buffer ()
+(define-command new-empty-buffer (:cursors :once)
   "Show a new empty buffer, untitled (untitled<2> beside one already there),
 for text that has no file yet: \\[save-buffer] asks where to save it. Leaving
 the editor asks first while it holds text not saved, as for a file."
@@ -258,7 +258,7 @@ SAVE-BUFFERS-SAYING does; how many are saved or being saved."
                                       tuatara.buffer:*buffers*)
                        words))
 
-(define-command save-some-buffers ()
+(define-command save-some-buffers (:cursors :once)
   "Save every buffer visiting a file with changes not saved, after asking once,
 the files named beside the question: the files a rename across a project
 changed, say. In a
@@ -312,7 +312,7 @@ save to), every change then written to its auto-saved copy."
                                                           (mapcar #'tuatara.buffer:buffer-name left))))))))
               (progn (auto-save-every-change) t))))))
 
-(define-command save-buffers-kill-editor ()
+(define-command save-buffers-kill-editor (:cursors :once)
   "Exit the editor, asking first, once, whether to save the changes of the
 buffers visiting files, and of those made by \\[new-empty-buffer]
 \(SAVE-BEFORE-GOING): y saves them, and stays when a save is refused or fails;

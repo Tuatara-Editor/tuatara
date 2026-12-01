@@ -11,7 +11,7 @@ the reports of debug mode.")
   (:export #:define-record #:document-accessors #:one-line #:control-code-p #:host #:*host* #:host-wake #:jobs-of
            #:make-spares #:take-spare #:give-back-spare #:with-spare
            #:resource-directories #:own-variable #:foreign-library-p #:*source-tree*
-           #:cpu-count #:run-tasks
+           #:cpu-count #:physical-memory #:run-tasks
            ;; calling C
            #:define-c-function #:c-type #:null-pointer #:null-pointer-p #:with-c-string #:sap-string #:%sysconf
            #:*task-wrappers* #:*around-long-work* #:wait-on #:wait-on-until

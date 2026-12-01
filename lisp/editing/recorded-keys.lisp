@@ -41,7 +41,7 @@ which is never recorded, <secret>."
                              (tuatara.frontend:key-spec (tuatara.frontend:event-key event))))))
                events)))
 
-(define-command start-recording-keys ()
+(define-command start-recording-keys (:cursors :once)
   "Begin recording the keys you type, the answers typed to questions too,
 until \\[stop-recording-keys]; \\[play-recorded-keys] then plays them again,
 as if typed once more: \\[start-recording-keys] \\[regex-search-forward] date RET \\[kill-line] \\[stop-recording-keys]
@@ -63,7 +63,7 @@ the last recording began, however far plays took it meanwhile."
            (start-keys-recording)
            (message "Recording keys: \\[stop-recording-keys] ends the recording, ~a gives it up" (quit-key-text)))))
 
-(define-command stop-recording-keys ()
+(define-command stop-recording-keys (:cursors :once)
   "End the recording \\[start-recording-keys] began: the keys typed since,
 but those of this command, become the keys \\[play-recorded-keys] plays. A
 recording of no keys leaves the keys recorded before as they were."
@@ -102,7 +102,7 @@ plays were done fail that one too."
                (note-command-failed))
         (t (unless (= times 1) (message "Played ~:d times" done)))))))
 
-(define-command play-recorded-keys ()
+(define-command play-recorded-keys (:cursors :once)
   "Play the keys recorded last (\\[start-recording-keys] ... \\[stop-recording-keys]) as if
 typed again, answers to questions too. With a prefix argument N, N times
 \(\\[universal-argument] 300 \\[play-recorded-keys]); with 0, again and again until a play fails. A
@@ -146,7 +146,7 @@ it."
     (goto (tuatara.buffer:buffer-insert buffer (point) text))
     (incf *keys-counter* (prefix 1))))
 
-(define-command set-keys-counter ()
+(define-command set-keys-counter (:cursors :once)
   "Set the number \\[insert-keys-counter] inserts next, asked for, or the
 prefix argument when one is given. Set while no keys are recorded, the next
 recording begins with it, even when plays insert the counter before that
@@ -157,7 +157,7 @@ recording begins."
         *keys-counter-set* (and (not (keys-recording-p)) *keys-counter*))
   (message "The counter is ~d" *keys-counter*))
 
-(define-command set-keys-counter-format ()
+(define-command set-keys-counter-format (:cursors :once)
   "Set how \\[insert-keys-counter] writes the counter: %d for the number,
 %03d for it in three digits with zeros before (001), %3d with spaces before,
 %-3d with spaces after, %% a per cent sign, the rest as it is (Item %d.
@@ -209,7 +209,7 @@ with a prefix argument N, N times, with 0 until a play fails." text)))))
 digits and - _ + * / < > = ! ? %, not all digits."
   (and (plusp (length name))
        (every (lambda (c) (or (alphanumericp c) (find c "-_+*/<>=!?%"))) name)
-       (notevery #'digit-char-p name)))
+       (notevery #'ascii-digit-p name)))
 
 (defun read-recorded-keys-name (prompt default)
   "Ask with PROMPT for a name for recorded keys (RECORDED-KEYS-NAME-P),
@@ -233,7 +233,7 @@ number or another thing than that symbol (-5, 1e3), or a name of Lisp's own
                       (message "~a is a name of Lisp's own" name) nil)
                      (t symbol)))))))
 
-(define-command name-recorded-keys ()
+(define-command name-recorded-keys (:cursors :once)
   "Give the keys recorded last a name, asked for, which then plays them as a
 command: M-x NAME, or a key bound to it, as \\[play-recorded-keys] does, a
 prefix argument as with it. The name lasts while the editor runs;

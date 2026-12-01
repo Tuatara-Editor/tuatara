@@ -158,3 +158,14 @@ tab width, whether tabs indent, fill column, and what the echo area said."
     (unwind-protect
          (is equal '(("fill-column" . 60)) (tuatara.defaults::file-local-settings b))
       (tuatara.buffer:kill-buffer b))))
+
+(define-test (file-local numbers-only-in-ascii-digits)
+  ;; digits of other scripts are text in a file, a list or a git date, never a number
+  (let ((arabic-three (string (code-char #x0663))) (wide-five (string (code-char #xFF15))))
+    (is equal arabic-three (tuatara.defaults::file-local-value arabic-three))
+    (is eql 42 (tuatara.defaults::file-local-value "42"))
+    (false (tuatara.defaults::parse-saved-place-line (format nil "1~a /tmp/x" wide-five)))
+    (is equal '("/tmp/x" . 15) (tuatara.defaults::parse-saved-place-line "15 /tmp/x"))
+    (is eql 0 (tuatara.git::git-zone-seconds (format nil "+0~a00" arabic-three)))
+    (is eql 7200 (tuatara.git::git-zone-seconds "+0200"))
+    (false (tuatara.defaults::digits-word-p (make-string 21 :initial-element #\7)))))

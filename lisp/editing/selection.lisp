@@ -26,10 +26,11 @@ the region active and not empty; else NIL."
        (let ((region (multiple-value-list (tuatara.buffer:buffer-region buffer))))
          (and (< (first region) (second region)) region))))
 
-(defun say-not-run (command &optional (why "No selection"))
+(defun say-not-run (command &optional (why "No selection") instead)
   "Say that COMMAND, a command's name, was not run, for WHY (that nothing is
-selected, unless given), and return NIL."
-  (message "~a: ~(~a~) was not run" why command)
+selected, unless given), and INSTEAD, words naming what may serve, when
+given; return NIL."
+  (message "~a: ~(~a~) was not run~@[; ~a~]" why command instead)
   nil)
 
 (defun selected-region-or-say (buffer command &key change)

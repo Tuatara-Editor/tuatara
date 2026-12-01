@@ -224,10 +224,11 @@ in CHANGED is said and the question goes on (CALL-IN-QUESTION)."
 
 (defun answer-event (editor event take-in)
   "Act on EVENT, read while EDITOR's minibuffer asks a question: C-g, the
-window closed or files dropped end it; a tick has TAKE-IN, a function of no
-arguments, take in the candidates come meanwhile; text pasted is typed into
-the answer; a key is handled (HANDLE-MINIBUFFER-KEY). True when EVENT is a key
-to be handled after the choice waiting for all the candidates is made."
+window closed, files dropped or a click in a window's text end it, the click
+then acting as it does with no question open; a tick has TAKE-IN, a function
+of no arguments, take in the candidates come meanwhile; text pasted is typed
+into the answer; a key is handled (HANDLE-MINIBUFFER-KEY). True when EVENT is
+a key to be handled after the choice waiting for all the candidates is made."
   (let ((completion (editor-completion editor)))
     (case (tuatara.frontend:event-kind event)
       (:quit (keyboard-quit-signal))
@@ -236,17 +237,46 @@ to be handled after the choice waiting for all the candidates is made."
        ;; the window closed or files dropped: the question ends as C-g ends it
        (setf (editor-deferred editor) (append (editor-deferred editor) (list event)))
        (keyboard-quit-signal))
+      (:key
+       (let ((key (tuatara.frontend:event-key event)))
+         (cond ((and (member (tuatara.frontend:key-base key) '(:down-mouse-1 :mouse-2))
+                     (mouse-key-window editor key))
+                ;; a click in a window's text leaves the question, as C-g does, and then acts there
+                (setf (editor-deferred editor) (append (editor-deferred editor) (list event)))
+                (keyboard-quit-signal))
+               ((and completion (completion-done-pending completion) (not (quit-key-p key)))
+                t)
+               (t (handle-minibuffer-key editor key) nil))))
       ;; text pasted: typed into the answer, none of it taken for keys
       (:paste
        (minibuffer-take-pasted (tuatara.frontend:event-text event))
        ;; a secret pasted is left in the answer alone
        (when *minibuffer-hidden* (wipe-string (tuatara.frontend:event-text event)))
-       nil)
-      (:key
-       (let ((key (tuatara.frontend:event-key event)))
-         (if (and completion (completion-done-pending completion) (not (quit-key-p key)))
-             t
-             (progn (handle-minibuffer-key editor key) nil)))))))
+       nil))))
+
+(defvar *answer-replay* nil
+  "While one command runs at many places in turn, a cons: the answers to give
+before asking for any, and those given so far, newest first. Each answer is
+a list of its kind, :KEY for READ-KEY or :TEXT for READ-STRING, the prompt it
+answered, and what was answered. So what the command asks for is asked once
+and given at every place; a question asked differently there is asked
+anew.")
+
+(defun replayed-answer (kind prompt)
+  "Two values: the next answer that *ANSWER-REPLAY* holds to give, when it is
+of KIND and answered PROMPT, and true; or NIL and NIL, the question then to
+be asked, the answer kept for the question it answered."
+  (let* ((replay *answer-replay*) (next (and replay (first (car replay)))))
+    (if (and next (eq (first next) kind) (equal (second next) prompt))
+        (values (third (pop (car replay))) t)
+        (values nil nil))))
+
+(defun note-answer (kind prompt answer)
+  "Keep ANSWER, of KIND (:KEY or :TEXT), to PROMPT, to be given at the next
+places while one command runs at many (*ANSWER-REPLAY*). Returns ANSWER."
+  (let ((replay *answer-replay*))
+    (when replay (push (list kind prompt answer) (cdr replay)))
+    answer))
 
 (defun read-string (prompt &rest arguments
                     &key (initial "") complete select-initial changed rewrite update keymap history completion fresh
@@ -295,7 +325,10 @@ With FRESH, for a question that comes unasked, only keys pressed once it is
 shown count (CALL-ASKED-UNASKED): keys typed before never become part of it.
 With TRIM, the spaces and tabs at either end of the answer are left out.
 DETAILS, what the answer does, warnings and anything longer than the prompt
-should hold, are shown beside it while it is asked (CALL-WITH-QUESTION-DETAILS)."
+should hold, are shown beside it while it is asked (CALL-WITH-QUESTION-DETAILS).
+While one command runs at many places, as at every cursor, the question is
+asked at the first and its answer given at the rest (*ANSWER-REPLAY*),
+CHANGED called once with it there."
   (when details
     (return-from read-string
       (call-with-question-details details (lambda () (apply #'read-string prompt :details nil arguments)))))
@@ -304,7 +337,14 @@ should hold, are shown beside it while it is asked (CALL-WITH-QUESTION-DETAILS).
       (string-trim '(#\Space #\Tab) (apply #'read-string prompt :trim nil arguments))))
   (when fresh
     (return-from read-string
-      (call-asked-unasked prompt (lambda () (apply #'read-string prompt :fresh nil arguments)))))
+      ;; a question that comes unasked is never answered for it
+      (let ((*answer-replay* nil))
+        (call-asked-unasked prompt (lambda () (apply #'read-string prompt :fresh nil arguments))))))
+  ;; one command at many places: answered at the first, the answer given at the rest, as typing it would
+  (multiple-value-bind (replayed found) (replayed-answer :text prompt)
+    (when found
+      (when changed (funcall changed replayed))
+      (return-from read-string replayed)))
   (let ((editor *editor*)
         (held '())
         (answered nil)
@@ -327,7 +367,7 @@ should hold, are shown beside it while it is asked (CALL-WITH-QUESTION-DETAILS).
           (editor-message editor) nil)
     (unwind-protect
          (prog1 (block reading
-                  (let ((*minibuffer-finish* (lambda (answer) (return-from reading answer))))
+                  (let ((*minibuffer-finish* (lambda (answer) (return-from reading (note-answer :text prompt answer)))))
                     (flet ((take-in ()
                              ;; what came in the background; a choice held back is made once all has come
                              (take-in-source editor)
@@ -503,11 +543,6 @@ simply waits."
                   (t (return-from wait-while-interruptibly nil)))))))
     t))
 
-(defvar *read-key-replay* nil
-  "While one command runs at many places in turn, a cons: the keys READ-KEY
-gives before reading any, and those read so far, newest first. So a key the
-command asks for is asked once and given at every place.")
-
 (defun discard-typed-ahead (editor)
   "Throw away the keys typed to EDITOR and not read yet, so that a question
 asked now is answered only by a key pressed once it is shown: those waiting
@@ -536,9 +571,9 @@ recording going; it is for a question no key typed ahead may answer, asked by
 Tuatara of itself. Signals QUIT when the frontend has nothing more to
 deliver. PROMPT leaves the echo area once the key is pressed, unless the
 key said something in its place."
-  (let ((replay *read-key-replay*))
-    (if (and replay (car replay) (not fresh))
-        (pop (car replay))
+  (multiple-value-bind (replayed found) (if fresh (values nil nil) (replayed-answer :key prompt))
+    (if found
+        replayed
         (let ((editor *editor*) (*key-question* t) (shown nil))
           (flet ((answer ()
                    (setf shown (editor-message editor))
@@ -546,7 +581,7 @@ key said something in its place."
                           (key (case (tuatara.frontend:event-kind event)
                                  (:quit (quit-asking fresh))
                                  (t (tuatara.frontend:event-key event)))))
-                     (when (and replay (not fresh)) (push key (cdr replay)))
+                     (unless fresh (note-answer :key prompt key))
                      key)))
             (prog1 (if fresh
                        (call-asked-unasked prompt #'answer)

@@ -23,7 +23,7 @@ sets the size. Returns the steps, or NIL in a terminal."
   "The steps the window's font is scaled by now; 0 in a terminal."
   (or (tuatara.frontend:frontend-font-steps (editor-frontend *editor*)) 0))
 
-(define-command text-scale-adjust ()
+(define-command text-scale-adjust (:cursors :once)
   "Make the window's font larger or smaller, by the last key of the keys that
 ran it: \\`-' a step smaller, \\`0' the size it started with, any other
 (\\`+', \\`=') a step larger, 1.2 times; with a prefix argument, that many
@@ -37,7 +37,7 @@ a terminal the font is the terminal's."
       (#\0 (scale-font 0))
       (t (scale-font (+ (font-steps) (prefix)))))))
 
-(define-command mouse-wheel-text-scale ()
+(define-command mouse-wheel-text-scale (:cursors :once)
   "Make the window's font a step larger as the mouse wheel turns up with Ctrl
 held (\\`C-<wheel-up>'), a step smaller as it turns down."
   (let ((key (editor-this-key *editor*)))
@@ -61,7 +61,7 @@ command (RUN-AND-WAIT-INTERRUPTIBLY)."
     (run-and-wait-interruptibly (lambda () (funcall function frontend))
                                 :message "Listing the fonts..." :name "tuatara fonts")))
 
-(define-command set-frame-font ()
+(define-command set-frame-font (:cursors :once)
   "Choose the window's font among the fixed-width fonts installed: a family,
 with any style and size typed after it (DejaVu Sans Mono Bold 12); without a
 size, the size in use stays, and so does any scaling by \\[text-scale-adjust].
@@ -93,12 +93,12 @@ terminal, say that its window is the terminal's."
   (unless (tuatara.frontend:frontend-toggle-state (editor-frontend *editor*) state)
     (message "In a terminal the window is the terminal's to change")))
 
-(define-command toggle-frame-fullscreen ()
+(define-command toggle-frame-fullscreen (:cursors :once)
   "Make the window fill the screen, without its title bar, or go back to how it
 was."
   (toggle-window-state :fullscreen))
 
-(define-command toggle-frame-maximized ()
+(define-command toggle-frame-maximized (:cursors :once)
   "Make the window as large as the screen allows, or go back to its size before."
   (toggle-window-state :maximised))
 

@@ -30,7 +30,7 @@ elsewhere.")
    #:stamp-dev #:stamp-ino #:stamp-size #:stamp-mtime #:stamp-nlink #:stamp-mode #:stamp-uid #:stamp-gid #:stamp-ctime
    #:file-holes-p #:fd-holes-p
    #:same-stamped-file-p #:same-state-p #:symlink-target
-   #:fd-file-system #:file-system-class #:free-octets #:free-inodes #:set-path-mode #:umask-bits #:now-nanoseconds
+   #:fd-file-system #:file-system-class #:free-octets #:free-inodes #:set-path-mode #:umask-bits
    #:read-only-mount-p #:can-give-owner-p #:writable-p #:nearest-directory #:writing-refused #:host-writing-refusal
    #:writing-refusal
    #:writing-refused-anywhere-p #:check-writing #:check-tree-writing #:host-tree-writing-refusal
@@ -61,7 +61,8 @@ elsewhere.")
    #:tiff-octets-p #:tiff-entries #:box-contents-start #:octets-reader #:j2k-header #:jp2-header #:jxl-header
    #:jxl-file-header #:jpeg-segments #:box-children #:box-find #:*compound-file-signature*
    #:kind-name-disagrees-p #:name-kinds
-   #:sandbox-status #:sandbox-status-now #:sandbox-run #:sandbox-start #:end-sandbox #:*sandbox-carried-settings*
+   #:sandbox-status #:sandbox-status-now #:sandbox-run-status #:landlock-status-now #:sandbox-run #:sandbox-start
+   #:end-sandbox #:*sandbox-carried-settings* #:total-memory-for
    #:end-sandboxes #:sandbox-memory-scope-p #:shown-place-p #:place-unshown-why #:place-unshown-words #:real-place
    #:sealed-copy
    #:sealed-copy-intact-p #:close-sealed-copy #:sandbox-input-refusal
@@ -83,7 +84,8 @@ elsewhere.")
    #:read-stream-octets
    #:session-log #:move-session-log #:state-directory #:write-private-file #:write-new-file #:replace-file
    #:open-lock-file #:lock-file-held-p #:call-with-state-lock
-   #:sync-directory #:run-program-again #:*saved-program* #:*appimage* #:slash-ended #:directory-name #:setsid-command
+   #:sync-directory #:run-program-again #:*saved-program* #:*appimage* #:slash-ended #:slash-ended-p #:directory-name
+   #:setsid-command
    #:drive-trash-sound-p
    #:ensure-private-directory #:path-kind #:fd-kind #:fd-size #:clean-path #:dot-entry-name-p #:entry-name-p #:fit-name
    #:remove-file-if-there #:environment-without #:path-directory-and-name #:owner-name #:owner-group-name

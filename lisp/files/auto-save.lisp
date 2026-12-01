@@ -152,11 +152,12 @@ told without making its name again: nothing is made for each key typed."
                        (tuatara.buffer:buffer-local buffer 'auto-save-for) nil))))))
 
 (define-record (auto-save-job (:include tuatara.runtime:job)
-                             (:constructor make-auto-save-job (buffer content))
+                             (:constructor make-auto-save-job (buffer content copy))
                              (:copier nil))
   "BUFFER's text, CONTENT the number of the text it is, written to its
-auto-saved copy in the background, a job."
-  (content nil :documentation "The number of the text of the buffer of AUTO-SAVE-JOB that it writes."))
+auto-saved copy at COPY in the background, a job."
+  (content nil :documentation "The number of the text of the buffer of AUTO-SAVE-JOB that it writes.")
+  (copy nil :documentation "The auto-saved copy AUTO-SAVE-JOB writes."))
 
 (tuatara.runtime:define-job-words auto-save-job
   :doing "Auto-saving"
@@ -185,7 +186,8 @@ background."
   (let* ((rope (tuatara.text:version-rope (tuatara.buffer:buffer-version buffer)))
          (file (tuatara.io:native (tuatara.buffer:buffer-file buffer)))
          (directory (auto-save-directory))
-         (job (make-auto-save-job buffer (tuatara.buffer:buffer-content-number buffer))))
+         (copy (auto-save-path file directory))
+         (job (make-auto-save-job buffer (tuatara.buffer:buffer-content-number buffer) copy)))
     (setf (tuatara.buffer:buffer-local buffer 'auto-save-job) job
           (tuatara.buffer:buffer-local buffer 'auto-save-seen) nil)
     (note-auto-save-file buffer file)
@@ -194,7 +196,7 @@ background."
      (lambda (job)
        (declare (ignore job))
        (tuatara.io:ensure-private-directory directory)
-       (write-auto-save rope file (auto-save-path file directory)))
+       (write-auto-save rope file copy))
      :name "tuatara auto-save")))
 
 (defun auto-save-now (buffer)
@@ -223,8 +225,11 @@ them back however the editor ends next. How many were written."
 (defmethod tuatara.runtime:job-take-in ((job auto-save-job))
   "Note the copy written, or that it was not, saying why the first time it
 fails after one written; a buffer saved meanwhile has its copy deleted, the
-file holding all it has."
+file holding all it has, and so has a buffer killed meanwhile with nothing
+to save, whose copy was deleted as it was killed."
   (let ((buffer (auto-save-job-buffer job)))
+    (when (and (not (live-buffer-p buffer)) (not (tuatara.buffer:buffer-modified-p buffer)))
+      (delete-auto-save-copy (auto-save-job-copy job)))
     (when (and (live-buffer-p buffer) (eq (tuatara.buffer:buffer-local buffer 'auto-save-job) job))
       (setf (tuatara.buffer:buffer-local buffer 'auto-save-job) nil)
       (case (auto-save-job-status job)
@@ -292,7 +297,7 @@ otherwise."
         (message "~a has changes auto-saved ~a, newer than the file: \\[recover-file] takes them"
                  (tuatara.buffer:buffer-name buffer) (short-time-words time))))))
 
-(define-command recover-file ()
+(define-command recover-file (:cursors :once)
   "Take into the current buffer the changes auto-saved for its file (*AUTO-SAVE*)
 after asking, as one edit: \\[undo] takes it back, a save writes it to the file.
 For a buffer whose file has no auto-saved copy newer than it, says so."
@@ -450,7 +455,7 @@ point as AUTO-SAVES-SHOW says."
   "What a mark on COPY, one of AUTO-SAVE-COPIES, in their list is kept by: the copy's path."
   (getf copy :copy))
 
-(define-command auto-saves-manager ()
+(define-command auto-saves-manager (:cursors :once)
   "List the auto-saved copies of changes not saved (*AUTO-SAVE-DIRECTORY*), the
 newest first, those newer than their file in a section before the rest: after a
 crash or a quit without saving, what can be taken back.

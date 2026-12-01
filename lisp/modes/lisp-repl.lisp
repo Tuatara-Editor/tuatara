@@ -76,19 +76,23 @@ after POSITION, found by halves; their number when none does."
   (let ((inputs (lisp-repl-inputs buffer)))
     (tuatara.runtime:bisect (i 0 (length inputs)) (<= (lisp-repl-input-place buffer (aref inputs i) 0) position))))
 
-(defun status-line-p (buffer line)
+(defun lisp-repl-status-line-p (buffer line)
   "True when the line starting at LINE of BUFFER is one of *Lisp REPL*'s own, the
-banner or a \"*** ...\" line, which are no Lisp."
-  (let ((size (tuatara.buffer:buffer-size buffer)))
-    (and (<= (+ line 4) size)
-         (equalp (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer) :start line :end (+ line 4))
-                 #(42 42 42 32)))))
+banner (*LISP-REPL-BANNER*) or a \"*** ...\" line, which are no Lisp."
+  (let ((rope (tuatara.buffer:buffer-text buffer)))
+    (flet ((at-p (prefix)
+             (let ((end (+ line (length prefix))))
+               (and (<= end (tuatara.text:rope-octet-length rope))
+                    (loop for i from line
+                          for char across prefix
+                          always (eql (tuatara.text:rope-octet rope i) (char-code char)))))))
+      (or (at-p "*** ") (at-p "Lisp REPL: ")))))
 
 (defun lisp-repl-input (buffer)
   "The input typed after BUFFER's last prompt."
   (tuatara.buffer:buffer-string buffer :start (lisp-repl-input-start buffer)))
 
-(define-command lisp-repl ()
+(define-command lisp-repl (:cursors :once)
   "Show *Lisp REPL*, where Lisp typed after the prompt is evaluated in the running
 editor: made with a prompt the first time, as it was after."
   (let* ((working (current-buffer))
@@ -264,7 +268,7 @@ current, (insert \"x\") putting text in it."
 which are no Lisp, and colour its prompts (LISP-REPL-INPUTS) over them."
   (let ((plain (loop for row across rows
                      for start = (tuatara.display:row-start row)
-                     when (and (not (tuatara.display:row-continuation-p row)) (status-line-p buffer start))
+                     when (and (not (tuatara.display:row-continuation-p row)) (lisp-repl-status-line-p buffer start))
                        collect (cons start (tuatara.display:row-end row)))))
     (flet ((lisp-only (ranges)
              (remove-if (lambda (span)

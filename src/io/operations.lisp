@@ -100,8 +100,8 @@ directory of the same file system; a FILE-SYSTEM-ERROR when TO is there
 already, unless REPLACE, or when it is on another file system. Refused
 \(WRITING-REFUSED) where nothing may be written: FROM, anything within it,
 or TO (CHECK-TREE-WRITING)."
-  (check-tree-writing from "rename")
-  (check-writing to "rename")
+  (check-tree-writing from "rename" :follow nil)
+  (check-writing to "rename" :follow nil)
   (rename-checked from to :replace replace))
 
 (defun rename-checked (from to &key replace)
@@ -226,7 +226,7 @@ FILE-SYSTEM-ERROR when PATH is taken, FROM is a directory or the two are on
 different drives; WRITING-REFUSED where nothing may be written, at PATH, told
 by the directory it is made in, held open, or at FROM, whose file a second name
 changes (its count of names, its time of change)."
-  (check-writing from "give another name to")
+  (check-writing from "give another name to" :follow nil)
   (call-with-parent
    path
    (lambda (dirfd name)
@@ -236,12 +236,15 @@ changes (its count of names, its time of change)."
                      "make the link" path))))
    :writing "make the link"))
 
+(defun slash-ended-p (name)
+  "True when NAME, a string, ends in a /, as a directory's name written to put
+another name after does, and as a path typed for a directory does."
+  (and (plusp (length name)) (char= #\/ (char name (1- (length name))))))
+
 (defun slash-ended (name)
-  "NAME, a string, with a / at its end when it has none: a directory's name
-as one to put another name after (\"/\" for an empty one)."
-  (if (and (plusp (length name)) (char= #\/ (char name (1- (length name)))))
-      name
-      (concatenate 'string name "/")))
+  "NAME, a string, with a / at its end when it has none (SLASH-ENDED-P): a
+directory's name as one to put another name after (\"/\" for an empty one)."
+  (if (slash-ended-p name) name (concatenate 'string name "/")))
 
 (defun directory-name (directory &key clean)
   "DIRECTORY (a string or pathname, ~ for the home directory) as an absolute
@@ -525,44 +528,53 @@ leaves is a hidden .tuatara-copy-... name."
                                              cancel progress skipped))
                             :writing "copy")))))
            (unless (and cancel (car cancel))
-             (check-writing to "copy")
+             (check-writing to "copy" :follow nil)
              (rename-checked scratch to)
              (setf named t))
            (and named whole))
       (unless named (tuatara.runtime:ignoring-errors-reported ("taking away the unfinished copy ~a" scratch)
                       (delete-tree scratch))))))
 
-(defun delete-entry-at (dirfd name path cancel &optional (depth 0))
+(defun delete-entry-at (dirfd name path cancel &optional device (depth 0))
   "DELETE-TREE for the entry NAME (octets) of the directory open as DIRFD, PATH
-its path, DEPTH directories down the tree (CHECK-TREE-DEPTH). An empty directory
-that cannot be read is removed all the same."
+its path, DEPTH directories down the tree (CHECK-TREE-DEPTH), DEVICE the one
+the tree's top is on (NIL for the top itself). An empty directory that cannot
+be read is removed all the same. A directory on another device, a drive
+mounted inside the tree, is not gone into: a FILE-SYSTEM-ERROR, nothing on
+it touched."
   (when (and cancel (car cancel)) (return-from delete-entry-at nil))
-  (if (eq (stamp-kind (entry-stamp dirfd name path)) :directory)
-      (let ((fd (handler-case (open-directory-entry dirfd name path)
-                  (file-system-error (condition)
-                    ;; a directory that cannot be read (one the kernel leaves with no
-                    ;; permissions at all): gone when it is empty, else the reason it cannot be
-                    (handler-case (progn (remove-entry-at dirfd name path t)
-                                         (return-from delete-entry-at t))
-                      (file-system-error () (error condition)))))))
-        (unwind-protect
-             (progn
-               (check-tree-depth depth path)
-               (dolist (entry (fd-entry-names fd path))
-                 (delete-entry-at fd entry (entry-path path entry) cancel (1+ depth))))
-          (sb-posix:close fd))
-        (unless (and cancel (car cancel))
-          (remove-entry-at dirfd name path t)))
-      (remove-entry-at dirfd name path nil))
+  (let ((stamp (entry-stamp dirfd name path)))
+    (when (and device (eq (stamp-kind stamp) :directory) (/= (stamp-dev stamp) device))
+      (error 'file-system-error :operation "delete" :path path
+                                :reason "another drive is mounted there, which is left as it is"))
+    (setf device (or device (stamp-dev stamp)))
+    (if (eq (stamp-kind stamp) :directory)
+        (let ((fd (handler-case (open-directory-entry dirfd name path)
+                    (file-system-error (condition)
+                      ;; a directory that cannot be read (one the kernel leaves with no
+                      ;; permissions at all): gone when it is empty, else the reason it cannot be
+                      (handler-case (progn (remove-entry-at dirfd name path t)
+                                           (return-from delete-entry-at t))
+                        (file-system-error () (error condition)))))))
+          (unwind-protect
+               (progn
+                 (check-tree-depth depth path)
+                 (dolist (entry (fd-entry-names fd path))
+                   (delete-entry-at fd entry (entry-path path entry) cancel device (1+ depth))))
+            (sb-posix:close fd))
+          (unless (and cancel (car cancel))
+            (remove-entry-at dirfd name path t)))
+        (remove-entry-at dirfd name path nil)))
   t)
 
 (defun delete-tree (path &key cancel)
   "Delete PATH for good: a file or a symbolic link (not where it leads), or a
 directory with all in it. CANCEL, a cons, stops it between files. Nothing in
 it is followed when it is a symbolic link, even one put there while the
-deleting goes on: only what is in PATH is deleted."
+deleting goes on: only what is in PATH is deleted. A drive mounted inside it
+is not gone into: the deleting stops there with a FILE-SYSTEM-ERROR."
   (when (and cancel (car cancel)) (return-from delete-tree nil))
-  (check-tree-writing path "delete")
+  (check-tree-writing path "delete" :follow nil)
   (call-with-parent path (lambda (dirfd name) (delete-entry-at dirfd name (native path) cancel)) :writing "delete")
   t)
 
@@ -749,12 +761,14 @@ refuses, every directory of the tree is looked at (REFUSED-PLACE-WITHIN).")
   (:method ((host tuatara.runtime:host) directory)
     (refused-place-within directory)))
 
-(defun check-tree-writing (path operation)
+(defun check-tree-writing (path operation &key (follow t))
   "Signal WRITING-REFUSED for OPERATION on PATH when nothing may be written
 there, or, PATH being a directory, in any directory within it
 \(HOST-TREE-WRITING-REFUSAL): a directory holding such a place is not deleted,
-moved or renamed as a whole. Links in it are not followed."
-  (check-writing path operation)
+moved or renamed as a whole. Links in it are not followed; a link at PATH is
+judged by where it leads as well unless FOLLOW is NIL (CHECK-WRITING), as for
+what takes it away or renames it."
+  (check-writing path operation :follow follow)
   (when (and (writing-refused-anywhere-p) (eq :directory (path-kind path :follow nil)))
     (let ((why (host-tree-writing-refusal tuatara.runtime:*host* (native path))))
       (when why
@@ -766,8 +780,8 @@ copy, FROM deleted only once all of it is copied. When the copy stopped or
 left something out (a named pipe, a socket, a device), FROM is left as it was,
 nothing of it under TO, and a FILE-SYSTEM-ERROR says so; SKIPPED as
 COPY-PATH-TREE has it."
-  (check-tree-writing from "move")
-  (check-writing to "move")
+  (check-tree-writing from "move" :follow nil)
+  (check-writing to "move" :follow nil)
   (handler-case (rename-checked from to)
     (file-system-error (e)
       (if (and (path-stamp from :follow nil)
@@ -998,8 +1012,8 @@ it always fits in a directory. True as a second value when it was shortened."
           do (let ((c (char text i)))
                (if (and (char= c #\%)
                         (< (+ i 2) (length text))
-                        (digit-char-p (char text (1+ i)) 16)
-                        (digit-char-p (char text (+ i 2)) 16))
+                        (tuatara.text:ascii-digit-p (char text (1+ i)) 16)
+                        (tuatara.text:ascii-digit-p (char text (+ i 2)) 16))
                    (progn
                      (vector-push-extend (parse-integer text :start (1+ i) :end (+ i 3) :radix 16) octets)
                      (incf i 3))
@@ -1040,7 +1054,7 @@ can put it back. Returns where it went; a FILE-SYSTEM-ERROR when there is no
 trash for it."
   (let* ((path (string-right-trim "/" (native path)))
          (base (native-file-name path)))
-    (check-tree-writing path "put in the trash")
+    (check-tree-writing path "put in the trash" :follow nil)
     (multiple-value-bind (trash top) (trash-for path)
       (flet ((target (n) (path-join trash (format nil "files/~a" (trash-name base n)))))
         ;; the .trashinfo made first keeps the name for this file alone; a name taken

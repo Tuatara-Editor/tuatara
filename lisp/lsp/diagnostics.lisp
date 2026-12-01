@@ -156,7 +156,7 @@ again."
   (let ((path (uri-path uri)))
     (when (and path (tuatara.io:really-within-p path (lsp-server-root server)))
       (let ((others (remove server (gethash path *lsp-file-diagnostics*) :key #'car))
-            (items (worst-diagnostics (tuatara.text:json-items items))))
+            (items (worst-diagnostics items)))
         (if (plusp (length items))
             (setf (gethash path *lsp-file-diagnostics*) (acons server items others))
             (if others (setf (gethash path *lsp-file-diagnostics*) others) (remhash path *lsp-file-diagnostics*))))
@@ -259,10 +259,14 @@ asked of; what it found unchanged since it was last asked kept as it was."
                                                 (diagnostic-entries doc server
                                                                     (tuatara.text:json-items result "items"))))))))))))
 
-(defun lsp-forget-diagnostics (buffer doc)
-  "DOC, of BUFFER, is no longer open in a server: what servers found in it let go."
+(defun lsp-forget-diagnostics (buffer doc server)
+  "DOC, of BUFFER, is no longer open in SERVER: what SERVER found in it let go,
+what the others found kept."
   (setf (tuatara.buffer:buffer-local buffer 'lsp-diagnostics)
-        (remove doc (tuatara.buffer:buffer-local buffer 'lsp-diagnostics) :key #'caar))
+        (remove-if (lambda (key)
+                     ;; (DOC . SERVER) for what it sent, (DOC SERVER :ASKED) for what it was asked
+                     (and (eq (car key) doc) (eq (if (consp (cdr key)) (second key) (cdr key)) server)))
+                   (tuatara.buffer:buffer-local buffer 'lsp-diagnostics) :key #'car))
   (incf *diagnostics-changes*))
 
 ;;; Shown
@@ -521,7 +525,7 @@ with :keep where it was; of the files not open, the worst
                      :point point :entries (coerce entries 'vector) :first-line 1
                      :refill (lambda (buffer) (diagnostics-show buffer :keep))))))
 
-(define-command lsp-diagnostics ()
+(define-command lsp-diagnostics (:cursors :once)
   "List what the language servers found wrong in the open files, a line each,
 then in the files of their projects not open, in a window across the bottom;
 RET there goes to it, opening the file."

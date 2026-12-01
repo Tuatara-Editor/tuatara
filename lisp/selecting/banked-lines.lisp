@@ -82,11 +82,6 @@ filters hide left out (TUATARA.DISPLAY:SHOWN-PARTS)."
   (dolist (part (tuatara.display:shown-parts buffer (car span) (cdr span)))
     (push (make-bank buffer (car part) (cdr part)) (buffer-banks buffer))))
 
-(defun bank-release-span (buffer span)
-  "Take the whole lines of SPAN, (START . END), of BUFFER out of its banks,
-the banks around them kept."
-  (spend-banks buffer (list span)))
-
 (defun bank-parts-outside (buffer bank spans)
   "What is left of BANK of BUFFER with the lines of SPANS, a vector of (START .
 END) in order, none touching another, taken out: a list of banks, BANK itself
@@ -175,8 +170,10 @@ changed: a fold widens a banked line to all it hides."
     (if (and kept (eql (first kept) version) (eq (second kept) banks) (eq (third kept) folds)
              (eq (fourth kept) narrowing))
         (fifth kept)
+        ;; kept against the banks left once those whose text has gone are forgotten
         (let ((spans (coerce (banked-spans buffer) 'simple-vector)))
-          (setf (tuatara.buffer:buffer-local buffer 'banked-spans-kept) (list version banks folds narrowing spans))
+          (setf (tuatara.buffer:buffer-local buffer 'banked-spans-kept)
+                (list version (buffer-banks buffer) folds narrowing spans))
           spans))))
 
 (defun banked-highlights (editor window rows)
@@ -223,7 +220,7 @@ Banked lines outlast \\[tuatara-quit]: \\[bank-release-line],
                     (lines (span-line-count b parts))
                     (left-out (if (rest parts) (tuatara.display:lines-left-out b (car span) (cdr span) parts) 0))
                     (unbanking (lines-banked-p b span)))
-               (if unbanking (bank-release-span b span) (bank-span b span))
+               (if unbanking (spend-banks b (list span)) (bank-span b span))
                (setf (tuatara.buffer:buffer-mark-active-p b) nil)
                (line-selection-clear b)
                (message "~:[Banked~;Unbanked~] ~d line~:p ~a~a~:[: navigate, then ~
@@ -245,7 +242,7 @@ Banked lines outlast \\[tuatara-quit]: \\[bank-release-line],
 line not banked, say so."
   (let ((b (current-buffer)))
     (if (banked-run-at b (point))
-        (progn (bank-release-span b (whole-lines-span b (point) (point)))
+        (progn (spend-banks b (list (whole-lines-span b (point) (point))))
                (message "Unbanked this line ~a" (bank-total-note b)))
         (message "No banked line at point"))))
 
@@ -255,11 +252,11 @@ beside each other at once; the banks elsewhere are kept."
   (let* ((b (current-buffer)) (run (banked-run-at b (point))))
     (if run
         (let ((lines (span-line-count b (list run))))
-          (bank-release-span b run)
+          (spend-banks b (list run))
           (message "Unbanked ~d line~:p ~a" lines (bank-total-note b)))
         (message "No banked section at point"))))
 
-(define-command bank-clear ()
+(define-command bank-clear (:cursors :once)
   "Let go of every banked line of this buffer; the text is left as it is."
   (let* ((b (current-buffer)) (count (banked-line-count b)))
     (clear-banks b)

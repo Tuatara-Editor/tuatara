@@ -40,7 +40,7 @@ or what its file says)."
 it is NIL, whatever *SENTENCE-END-DOUBLE-SPACE* says."
   (setf (tuatara.buffer:buffer-local buffer :sentence-end-double-space) value))
 
-(define-command set-fill-column ()
+(define-command set-fill-column (:cursors :once)
   "Set the column the current buffer's lines are filled to by \\[fill-paragraph]
 and \\[fill-region], wrapped at by \\[soft-wrap-mode] and marked by
 \\[display-fill-column-mode], while the editor runs: a count given first
@@ -165,17 +165,16 @@ is."
   "True when TEXT, a line of BUFFER, is not part of a paragraph of COMMENTS
 (comment lines when true, else lines of text): blank, no prose in its mode
 \(MODE-UNFILLED-LINE-P), a line of the other kind, or a comment with nothing
-after its marker."
+after its marker (the signs ; # / - ! * and the mode's own comment marker
+count as a marker)."
   (let ((comment (comment-line-p buffer text)))
     (or (blank-text-p text)
         (mode-unfilled-line-p (buffer-major-mode buffer) text)
         (not (eq (and comment t) (and comments t)))
-        (and comment (blank-text-p (string-left-trim '(#\; #\# #\/ #\- #\! #\* #\Space #\Tab) text))))))
-
-(defparameter *item-mark*
-  (format nil "(?:[~a]|[0-9]+[.)]|[A-Za-z]\\))" "-+•‣◦⁃·–*")
-  "A regular expression for the mark of a list item: one of the signs -, +, •,
-‣, ◦, ⁃, ·, – and *, a number with . or ), or a letter with ).")
+        (and comment
+             (blank-text-p (string-left-trim (concatenate 'string ";#/-!* " (string #\Tab)
+                                                          (mode-comment-syntax (buffer-major-mode buffer)))
+                                             text))))))
 
 (defparameter *item-start-scanner*
   (cl-ppcre:create-scanner (concatenate 'string "^" *item-mark* "(?:[ \\t]|$)"))
@@ -308,7 +307,7 @@ or more, or the line's end, follow it."
 and the blanks after it.")
 
 (defparameter *item-head-re*
-  (cl-ppcre:create-scanner (concatenate 'string "^(.*?)(" *item-mark* "[ \\t]+(?:\\[[ xX-]\\][ \\t]+)?)$"))
+  (cl-ppcre:create-scanner (concatenate 'string "^(.*?)(" *item-mark* "[ \\t]+(?:" *item-checkbox* "[ \\t]+)?)$"))
   "The text before a list item's words: what comes before its mark (an
 indentation, a comment's marker), then the mark (*ITEM-MARK*), its blanks and
 any check box.")

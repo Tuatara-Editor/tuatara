@@ -334,10 +334,10 @@ texts as they were sent."
 
 (defun lsp-range-bytes (server rope range)
   "The byte offsets of ROPE where RANGE, as SERVER sent it, starts and ends, as
-two values; NIL when it is no range."
+two values; NIL when it is no range, or starts after it ends."
   (let ((start (lsp-byte server rope (tuatara.text:json-get range "start")))
         (end (lsp-byte server rope (tuatara.text:json-get range "end"))))
-    (and start end (values (min start end) end))))
+    (and start end (<= start end) (values start end))))
 
 (defun doc-position (doc server byte)
   "BYTE of DOC's buffer as a position of DOC for SERVER: the same for a whole
@@ -397,10 +397,19 @@ reads DOC's texts as they are now, whatever is sent or typed later."
 (defun doc-range-bytes (doc server range)
   "Where RANGE, a range of DOC SERVER sent, starts and ends in DOC's buffer, as
 two values: text typed since at its start left out of it, as at its end; NIL
-when it is no range."
+when it is no range, or starts after it ends as sent."
   (let ((start (doc-byte doc server (tuatara.text:json-get range "start") :after))
         (end (doc-byte doc server (tuatara.text:json-get range "end"))))
-    (and start end (values (min start end) end))))
+    ;; a range sent the wrong way round is none; one emptied by text typed since at it is kept, empty
+    (and start end (not (range-reversed-p range)) (values (min start end) end))))
+
+(defun range-reversed-p (range)
+  "True when RANGE, as a server sent it, starts after it ends."
+  (let ((start (tuatara.text:json-get range "start"))
+        (end (tuatara.text:json-get range "end")))
+    (flet ((at (position key) (or (tuatara.text:json-integer position key) 0)))
+      (or (> (at start "line") (at end "line"))
+          (and (= (at start "line") (at end "line")) (> (at start "character") (at end "character")))))))
 
 ;;; Places that follow the text
 
@@ -518,8 +527,9 @@ server does not work out answers that would be let go."
 
 (defun lsp-sync-kind (server)
   "How SERVER wants changes: 0 not at all, 1 the whole text, 2 only what changed."
-  (let ((sync (tuatara.text:json-get (lsp-server-capabilities server) "textDocumentSync")))
-    (if (integerp sync) sync (or (tuatara.text:json-get sync "change") 0))))
+  (let* ((sync (tuatara.text:json-get (lsp-server-capabilities server) "textDocumentSync"))
+         (kind (if (hash-table-p sync) (tuatara.text:json-get sync "change") sync)))
+    (if (typep kind '(integer 0 2)) kind 0)))
 
 (defun lsp-open-document (server doc)
   "Tell SERVER that DOC is open, with its whole text; the changes not yet
@@ -580,25 +590,36 @@ change of its buffer noted to be sent (LSP-NOTE-CHANGE)."
         (lsp-open-document server doc)))))
 
 (defun lsp-forget-document (server doc)
-  "Have SERVER forget DOC: told it is closed, when it runs; what it found and hinted there let go."
+  "Have SERVER forget DOC: told it is closed, when it runs; what it found there
+let go, what the other servers of DOC found kept. The inlay hints and
+semantic tokens of DOC are let go when SERVER may have given them, and asked
+of the next server that gives them."
   (when (member server (lsp-doc-servers doc))
+    (let ((hinting (server-capability-p server "inlayHintProvider"))
+          (colouring (server-capability-p server "semanticTokensProvider")))
     (when (eq (lsp-server-status server) :ready)
       (lsp-notify server "textDocument/didClose" (tuatara.text:json-object "textDocument" (doc-identifier doc))))
     (setf (lsp-doc-servers doc) (remove server (lsp-doc-servers doc))
           (lsp-doc-heard doc) (remove server (lsp-doc-heard doc) :key #'car)
           (lsp-server-documents server) (remove doc (lsp-server-documents server)))
     (let ((buffer (lsp-doc-buffer doc)))
-      (lsp-forget-diagnostics buffer doc)
-      (forget-hints buffer doc)
+      (lsp-forget-diagnostics buffer doc server)
+      (when hinting
+        (drop-hints buffer (lambda (key) (eq key doc)))
+        ;; asked again of the next server as the window is drawn
+        (setf (lsp-doc-hint-lines doc) nil))
       (when (eq server (car (tuatara.buffer:buffer-local buffer 'lsp-lenses)))
         (forget-lenses buffer))
-      (keep-placed buffer 'lsp-tokens doc nil)
+      (when colouring
+        (keep-placed buffer 'lsp-tokens doc nil)
+        (when (lsp-doc-servers doc)
+          (lsp-ask-tokens doc)))
       (unless (lsp-doc-servers doc)
         (setf (lsp-doc-kept doc) '() (lsp-doc-saved doc) nil
               (tuatara.buffer:buffer-local buffer 'lsp-docs) (remove doc (buffer-docs buffer))))
       (unless (buffer-docs buffer)
         (setf (tuatara.buffer:buffer-change-functions buffer)
-              (remove 'lsp-note-change (tuatara.buffer:buffer-change-functions buffer)))))))
+              (remove 'lsp-note-change (tuatara.buffer:buffer-change-functions buffer))))))))
 
 (defvar *lsp-most-changes* 1000
   "The most changes sent to a language server at once, each a stretch of the
@@ -857,25 +878,34 @@ those larger than *LSP-LARGEST-DOCUMENT*, unless ANY-SIZE."
                          (and language (list (list language (path-uri (tuatara.buffer:buffer-file buffer)) nil
                                                    (tuatara.buffer:buffer-size buffer)))))))))
 
+(defun doc-spec-key (spec)
+  "What tells apart the documents SPEC, as LSP-DOC-SPECS gives one, and
+another describe: its language and its address, as a list."
+  (list (first spec) (second spec)))
+
 (defun whole-text-current-p (buffer)
   "True when BUFFER is seen by its servers as one whole text, of the file it
-visited when it was opened in them (LSP-CONNECT), and no function of
+visited when it was opened in them (LSP-CONNECT), in its language now, and no function of
 *LSP-DOC-SPEC-FUNCTIONS* gives other documents for it: what they see of it is
 still right. Complexity: O(1) besides those functions."
   (let ((docs (buffer-docs buffer)))
     (and docs (null (rest docs)) (null (lsp-doc-shadow (first docs)))
          (eq (tuatara.buffer:buffer-local buffer 'lsp-docs-file) (tuatara.buffer:buffer-file buffer))
+         (eq (lsp-doc-language (first docs)) (buffer-language buffer))
          (not (run-hook-until-success *lsp-doc-spec-functions* buffer)))))
 
 (defun lsp-doc-specs-change-p (buffer)
   "True when what servers should see of BUFFER is no longer what they do (a
 language's source blocks added to a note, or gone, a file saved under
-another name), nor what was last asked of them for it: what no server took
+another name, the buffer's language changed), nor what was last asked of
+them for it: what no server took
 \(a project not trusted) is asked again only once it changes."
   (and *lsp-doc-spec-functions*
        (not (whole-text-current-p buffer))
-       (let ((wanted (sort (mapcar #'second (lsp-doc-specs buffer)) #'string<)))
-         (and (not (equal wanted (sort (mapcar #'lsp-doc-uri (buffer-docs buffer)) #'string<)))
+       (let ((wanted (sort (mapcar #'doc-spec-key (lsp-doc-specs buffer)) #'string< :key #'second)))
+         (and (not (equal wanted (sort (mapcar (lambda (doc) (list (lsp-doc-language doc) (lsp-doc-uri doc)))
+                                               (buffer-docs buffer))
+                                       #'string< :key #'second)))
               (not (equal wanted (shiftf (tuatara.buffer:buffer-local buffer 'lsp-docs-asked) wanted)))))))
 
 (defun lsp-end-untrusted (server)
@@ -940,14 +970,16 @@ is found (LSP-PROJECT-OF). Returns the servers."
     (setf (tuatara.buffer:buffer-local buffer 'lsp-docs-file) (tuatara.buffer:buffer-file buffer))
     ;; documents no longer wanted closed
     (dolist (doc (copy-list (buffer-docs buffer)))
-      (unless (find (lsp-doc-uri doc) specs :key #'second :test #'equal)
+      (unless (find (list (lsp-doc-language doc) (lsp-doc-uri doc)) specs :key #'doc-spec-key :test #'equal)
         (dolist (server (copy-list (lsp-doc-servers doc)))
           (lsp-forget-document server doc))))
     (loop for (language uri shadow) in specs
           for root = (if roots-p (cdr (assoc language roots)) (lsp-project-of buffer language))
           for running = (and root (lsp-servers-for buffer language :start start :root root))
           when running
-          do (let ((doc (or (find uri (buffer-docs buffer) :key #'lsp-doc-uri :test #'equal)
+          do (let ((doc (or (find-if (lambda (doc)
+                                       (and (equal (lsp-doc-uri doc) uri) (eq (lsp-doc-language doc) language)))
+                                     (buffer-docs buffer))
                             (car (push (make-lsp-doc buffer language uri shadow)
                                        (tuatara.buffer:buffer-local buffer 'lsp-docs))))))
                (dolist (server running)
@@ -1011,7 +1043,7 @@ its servers installed (LSP-INSTALLED-SERVERS); NIL when one can."
                          append (mapcar (lambda (s) (first (getf s :command)))
                                         (language-server-commands language))))))))
 
-(define-command lsp ()
+(define-command lsp (:cursors :once)
   "Start the language servers of the current buffer's language for its project,
 after asking whether you trust the project: a server runs the project's code
 \(build scripts, macros, plugins). Trusted, its servers start by themselves
@@ -1029,7 +1061,7 @@ never given to a server, nor one that is not all UTF-8."
           (unless (lsp-connect buffer :start t :roots (installed-roots installed))
             (message "No language server could be started"))))))
 
-(define-command lsp-forget-project ()
+(define-command lsp-forget-project (:cursors :once)
   "Trust the current buffer's project no more: its language servers end, and
 all the trust it was given goes, so that it is asked about again before any
 of it runs. Its language servers no longer start by themselves, git no longer
@@ -1051,7 +1083,7 @@ stays trusted, and so does a project outside *UNTRUSTED-DIRECTORIES*."
           (message "~a is trusted no more~:[~;; it is outside *untrusted-directories*, which still trusts it~]"
                    (abbreviated-path root) (project-trusted-p root))))))
 
-(define-command lsp-shutdown ()
+(define-command lsp-shutdown (:cursors :once)
   "End the language servers the current buffer is open in; \\[lsp] starts them again."
   (let ((servers (buffer-servers (current-buffer))))
     (if (null servers)
@@ -1059,7 +1091,7 @@ stays trusted, and so does a project outside *UNTRUSTED-DIRECTORIES*."
         (progn (mapc #'lsp-stop servers)
                (message "Ended ~{~a~^, ~}" (mapcar #'lsp-server-name servers))))))
 
-(define-command lsp-restart ()
+(define-command lsp-restart (:cursors :once)
   "End the language servers the current buffer is open in and start them
 again; in a project not trusted, none is started (\\[lsp] asks first)."
   (let ((buffer (current-buffer)))

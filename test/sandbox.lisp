@@ -90,6 +90,15 @@ as text, how it went, and what it said on its error output."
                                  (is eql 3 (sb-ext:process-exit-code process)))
             (tuatara.io:done-with-program process)))))))
 
+(define-test (sandbox process-line-cut-short)
+  ;; a /proc stat line cut short before its name ends gives no fields, not the wrong ones
+  (sb-int:encapsulate 'tuatara.io::proc-text 'cut (lambda (f path) (declare (ignore f path)) "1234 (cut"))
+  (unwind-protect
+       (progn (false (tuatara.io::process-stat 1234))
+              (false (tuatara.io::process-parent 1234)))
+    (sb-int:unencapsulate 'tuatara.io::proc-text 'cut))
+  (is eql (sb-posix:getppid) (tuatara.io::process-parent (sb-posix:getpid))))
+
 (define-test (sandbox program-refusing-to-end-killed)
   ;; a program that will not end when asked is killed, with what it started,
   ;; once its time to end is up; the one done with it does not wait for that
@@ -251,6 +260,14 @@ as text, how it went, and what it said on its error output."
                      (tuatara.io:file-system-error (e) e))))
         (true (typep error 'tuatara.io:file-system-error))
         (true (search "*sandbox-input-limit*" (princ-to-string error)))))))
+
+(define-test (sandbox file-past-its-limit-said)
+  ;; a program stopped writing a file larger than it may is said so, not said to have failed
+  (multiple-value-bind (output outcome) (sandbox-shell "exec dd if=/dev/zero of=/tmp/large bs=1024 count=3000"
+                                                       :file-limit (* 1024 1024))
+    (declare (ignore output))
+    (is eq :file-limit outcome))
+  (true (search "wrote a file larger than it may" (tuatara.command::sandbox-outcome-words :file-limit "" :label "dd"))))
 
 (define-test (sandbox limit-not-a-number-refused)
   ;; a limit that is no number refuses the run rather than lifting it to the most there may be
@@ -1462,3 +1479,12 @@ but its standard input and outputs, and put back what was open there after."
                                                                                     :name "tuatara test asker"))
                  "made from work in the background"))
         (tuatara.io::end-starters)))))
+
+(define-test (sandbox total-memory-raised-one-way)
+  ;; the memory all of one run's programs may take is raised to one's own, never dropped for a program held to none
+  (let ((tuatara-user:*sandbox-total-memory* 100))
+    (is = 100 (tuatara.io:total-memory-for nil))
+    (is = 100 (tuatara.io:total-memory-for 50))
+    (is = 200 (tuatara.io:total-memory-for 200)))
+  (let ((tuatara-user:*sandbox-total-memory* nil))
+    (false (tuatara.io:total-memory-for 200))))

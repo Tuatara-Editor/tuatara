@@ -15,7 +15,7 @@ alone, as XML writes it: a sign, a blank or the number 0 make it none."
                 (radix (if hex 16 10))
                 (code (and (< start (length name))
                            (loop for i from start below (length name)
-                                 always (let ((c (char name i))) (and (< (char-code c) 128) (digit-char-p c radix))))
+                                 always (ascii-digit-p (char name i) radix))
                            (parse-integer name :start start :radix radix))))
            (and code (< 0 code char-code-limit) (not (<= #xD800 code #xDFFF)) (string (code-char code)))))))
 
@@ -209,6 +209,29 @@ is refused, as made to exhaust the reader.")
   "The most elements an XML document read by XML-PARSE may have, as standard:
 past it the document is refused, as made to exhaust the memory.")
 
+(defun xml-declaration-end (text start)
+  "Where the declaration or DTD of TEXT beginning at START, at its <!, ends:
+the index of its closing >, or of TEXT's end when it has none. Its brackets
+are counted, and what is quoted and the comments and processing instructions
+inside it are passed over whole, so that a > or ] in them ends nothing."
+  (let ((brackets 0) (quoted nil) (j (+ start 2)) (n (length text)))
+    (flet ((past (end-mark from)
+             (let ((e (search end-mark text :start2 from)))
+               (if e (+ e (length end-mark) -1) n))))
+      (loop while (< j n)
+            do (let ((c (char text j)))
+                 (cond (quoted (when (char= c quoted) (setf quoted nil)))
+                       ((or (char= c #\") (char= c #\')) (setf quoted c))
+                       ((and (char= c #\<) (< (+ j 3) n) (string= "<!--" text :start2 j :end2 (+ j 4)))
+                        (setf j (past "-->" (+ j 4))))
+                       ((and (char= c #\<) (< (1+ j) n) (char= (char text (1+ j)) #\?))
+                        (setf j (past "?>" (+ j 2))))
+                       ((char= c #\[) (incf brackets))
+                       ((char= c #\]) (decf brackets))
+                       ((and (char= c #\>) (<= brackets 0)) (return))))
+               (incf j)))
+    j))
+
 (defun xml-parse (text &key (most *xml-most-elements*))
   "TEXT, an XML document, as a tree: each element (NAME ATTRIBUTES .
 CHILDREN), ATTRIBUTES an alist of (NAME . VALUE), its children elements and
@@ -234,15 +257,11 @@ second value."
                         (let ((e (or (search "]]>" text :start2 i) n)))
                           (when stack (add (subseq text (+ i 9) e)))
                           (setf i (min n (+ e 3)))))
-                       ((and (< (1+ i) n) (member (char text (1+ i)) '(#\? #\!)))
-                        ;; a declaration, an instruction, a DTD: passed over, its brackets counted
-                        (let ((brackets 0) (j (1+ i)))
-                          (loop while (< j n)
-                                do (case (char text j)
-                                     (#\[ (incf brackets)) (#\] (decf brackets))
-                                     (#\> (when (<= brackets 0) (return))))
-                                   (incf j))
-                          (setf i (1+ j))))
+                       ((and (< (1+ i) n) (char= (char text (1+ i)) #\?))
+                        ;; an instruction: passed over to its ?>, whatever is in it
+                        (setf i (let ((e (search "?>" text :start2 (+ i 2)))) (if e (+ e 2) n))))
+                       ((and (< (1+ i) n) (char= (char text (1+ i)) #\!))
+                        (setf i (1+ (xml-declaration-end text i))))
                        ((and (< (1+ i) n) (char= (char text (1+ i)) #\/))
                         (let ((e (or (xml-tag-end text i) n)))
                           (when stack

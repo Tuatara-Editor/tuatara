@@ -1,0 +1,53 @@
+;;;; src/runtime/descriptors.lisp --- File descriptors closed, kept from programs, and handed to them.
+;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
+;;;;
+;;;; Every descriptor the editor opens is kept from the programs it starts
+;;;; unless it is handed to one; one that cannot be closed where another
+;;;; error is being handled is let go, said in the debug log while debug mode
+;;;; is on.
+
+(in-package #:tuatara.runtime)
+
+(defconstant +o-cloexec+ #o2000000 "open's O_CLOEXEC: the descriptor is not given to programs started.")
+
+(defun duplicate-fd (fd &key (lowest 0))
+  "A new file descriptor (FD) for what FD is open on, the lowest free one from
+LOWEST, kept from the programs started (F_DUPFD_CLOEXEC)."
+  (sb-posix:fcntl fd 1030 lowest))
+
+(defun close-fd-quietly (fd &optional control &rest arguments)
+  "Close the file descriptor (FD) FD, letting an error in closing it go, for use
+where another error is already being handled or nothing is left to tell. With
+CONTROL, a format control, and ARGUMENTS saying which file FD is, the error is
+reported in the debug log while debug mode is on (REPORTING-ERRORS). An FD of
+NIL is left alone. Returns NIL."
+  (declare (dynamic-extent arguments))
+  (when fd
+    (handler-case
+        (handler-bind ((error (lambda (condition)
+                                (when (and control *debug-on*)
+                                  (report-error "closing ~?" (list control (copy-list arguments)) condition)))))
+          (sb-posix:close fd))
+      (error () nil)))
+  nil)
+
+(defmacro with-fd-closed-on-error ((fd &optional control &rest arguments) &body body)
+  "Run BODY and return what it returns; when an error leaves BODY, the file
+descriptor FD, a form evaluated after BODY has begun, is closed first
+\(CLOSE-FD-QUIETLY with CONTROL and ARGUMENTS), and the error goes on to
+whatever handles it. For a descriptor that BODY hands on when it succeeds."
+  `(handler-bind ((error (lambda (condition)
+                           (declare (ignore condition))
+                           (close-fd-quietly ,fd ,@(when control `(,control ,@arguments))))))
+     ,@body))
+
+(defun fd-for-program (fd)
+  "File descriptor (FD) FD to be handed to a program started (PRESERVE-FDS of
+START-PROGRAM), or, when it is 3, a new one for what it is open on, the lowest
+free one from 4, kept open in programs started, FD closed: SBCL's RUN-PROGRAM
+never hands a program descriptor 3, whatever it is told to keep. Make every
+descriptor a program is given through it as soon as it is opened."
+  (if (/= fd 3)
+      fd
+      (prog1 (with-fd-closed-on-error (fd) (sb-posix:fcntl fd sb-posix:f-dupfd 4))
+        (close-fd-quietly fd))))

@@ -9,7 +9,8 @@
 
 (defun gitignore-rule (line)
   "The rule a line of a .gitignore file makes, as a list (GLOB
-DIRECTORIES-ONLY NEGATED ANCHORED), GLOB read by GLOB-MATCH, or NIL for a blank line or a comment: a
+DIRECTORIES-ONLY NEGATED ANCHORED), GLOB read by GLOB-MATCH, its stars as
+git reads them (GITIGNORE-STARS), or NIL for a blank line or a comment: a
 pattern ending with / matches directories only, one beginning with ! takes
 back what the lines before it left out, and one with a / before its end is of
 paths from the .gitignore's directory rather than of names at any depth.
@@ -29,7 +30,30 @@ Spaces at the end are dropped, but one after a backslash, as git reads them."
              (anchored (find #\/ text))
              (text (if (and anchored (plusp (length text)) (char= (char text 0) #\/)) (subseq text 1) text)))
         (when (plusp (length text))
-          (list text directories-only negated anchored))))))
+          (list (gitignore-stars text) directories-only negated anchored))))))
+
+(defun gitignore-stars (glob)
+  "GLOB, a pattern of a .gitignore, with each run of two or more * that is not
+a whole part of the path made one *, as git reads it: ** stands for any
+directories only as a part of its own (**/a, a/**, a/**/b); a**b is a*b.
+A * after a backslash is left as it is."
+  (with-output-to-string (out)
+    (let ((i 0) (length (length glob)))
+      (loop while (< i length)
+            do (let ((char (char glob i)))
+                 (cond ((and (char= char #\\) (< (1+ i) length))
+                        (write-char char out)
+                        (write-char (char glob (1+ i)) out)
+                        (incf i 2))
+                       ((char= char #\*)
+                        (let* ((end (or (position #\* glob :start i :test-not #'char=) length))
+                               (whole (and (or (zerop i) (char= (char glob (1- i)) #\/))
+                                           (or (= end length) (char= (char glob end) #\/)))))
+                          (if (and (> (- end i) 1) (not whole))
+                              (write-char #\* out)
+                              (write-string glob out :start i :end end))
+                          (setf i end)))
+                       (t (write-char char out) (incf i))))))))
 
 (defparameter *gitignore-most-octets* (* 1024 1024)
   "The largest file of git's patterns (a .gitignore, an excludes file, a git

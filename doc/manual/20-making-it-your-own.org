@@ -789,7 +789,8 @@ and ~K~ move the cursor a month. ~.~ goes to today, and ~g l~ goes back to where
 you were before you moved. ~g d~ asks for a date and goes to it. You can
 answer with =2026-12-24=, with =tomorrow=, =fri= or =+3d=, or as any date is
 asked for in Tuatara. ~o~ shows the months around one you name, such as =jan 27=
-for January 2027.
+for January 2027. The year is two digits or four: =oct 3= is the third of
+October, and the calendar shows its month.
 
 Days that have something on them are marked. An agenda entry (chapter 14) marks
 its day, and a journal entry (the next section) underlines it. ~RET~ on a day

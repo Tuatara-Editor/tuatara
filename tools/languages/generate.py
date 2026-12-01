@@ -723,6 +723,9 @@ def main():
         injection = injection_names(language["injection_regex"])
         unit = language["indent_unit"]
         indent = (language["tab_width"] or 4) if unit == "\t" else (len(unit) if unit else 4)
+        # a name from Helix's list is written bare, as a Lisp symbol: it holds nothing that would read as more
+        if not re.fullmatch(r"[a-z0-9+.-]+", name):
+            sys.exit(f"generate.py: the language name {name!r} cannot be written as a Lisp symbol")
         lang_symbol = name.replace(".", "-")
         if mode and mode not in EXISTING_MODES:
             opts = [f":lighter {lisp_string(lighter)}"]

@@ -288,6 +288,18 @@ offsets, by one scan of the whole text as a string."
                 (tuatara.syntax:regex-search-backward rope pattern :start size :threads 2)
                 "last ~s" pattern)))))))
 
+(define-test (search-agreement word-characters-as-the-scan-has-them)
+  ;; \w, \b and a class of \w take the characters one scan of the whole text takes for a word's, an
+  ;; Arabic-Indic zero among them, across the edges of small windows
+  (let* ((zero (string (code-char #x660)))
+         (text (format nil "~{~a~}" (loop repeat 300 collect (format nil "x~a~a _~a~a.ab " zero zero zero zero))))
+         (rope (tuatara.text:string->rope text)))
+    (dolist (pattern (list "\\w+" "\\b\\w" "[\\w.]+" "\\W+" (format nil "\\b~a" zero) (format nil "~a\\b" zero)))
+      (let ((tuatara.syntax:*serial-window* 700) (tuatara.syntax:*parallel-piece* 900))
+        (is equal (matches-of-scan text pattern)
+            (matcher-matches rope (tuatara.defaults::make-pattern-matcher pattern :regex t))
+            "every match of ~s" pattern)))))
+
 (define-test (search-agreement raw-bytes-stand-alone)
   ;; a raw byte in a pattern finds that byte standing alone, never the same octet inside a
   ;; character: as plain text, as a pattern of no special character, and as \xA9
@@ -664,7 +676,10 @@ rope window by window finds them (MAP-REGEX-MATCHES)."
       (is eql 6 (backward "0a"))
       (is equal '(6 9) (forward "0a c3 a9"))
       (is equal '(8 9) (forward "a9"))
-      (is equal '(nil) (forward "0D 0A 0D")))))
+      (is equal '(nil) (forward "0D 0A 0D"))))
+  ;; only ASCII hex digits ask for octets: a digit of another script, Arabic-Indic or full-width, asks for none
+  (false (tuatara.defaults::parse-octets (format nil "~c1" (code-char #x663))))
+  (false (tuatara.defaults::parse-octets (format nil "3~c" (code-char #xff11)))))
 
 (defun first-per-line-walked (buffer matcher)
   "The matches of MATCHER in the whole of BUFFER that a replacement asking at
@@ -725,6 +740,18 @@ each without a prefix visits, all left as they are, as (START END)."
     (let* ((rope (tuatara.buffer:buffer-text b))
            (matcher (tuatara.defaults::make-pattern-matcher "a|b\\nc|c" :regex t)))
       (is equal '(6) (mapcar #'first (tuatara.defaults::matcher-shading rope matcher (list (cons 4 8)) nil))))))
+
+(define-test (search-agreement shaded-past-the-stretch-shown)
+  ;; a queued replacement's shade sees the text past the last row shown up to where the job ends, so that a
+  ;; match running past that row, or looking ahead past it, is shaded as the job will change it
+  (with-test-buffer (b "*shade-past*" :text (format nil "foo bar~%"))
+    (let ((rope (tuatara.buffer:buffer-text b)))
+      (dolist (case '(("foo(?= bar)" (0)) ("o b" (2)) ("bar$" ())))
+        (destructuring-bind (pattern starts) case
+          (let ((matcher (tuatara.defaults::make-pattern-matcher pattern :regex t)))
+            (is equal starts
+                (mapcar #'first (tuatara.defaults::matcher-shading rope matcher (list (cons 0 3)) t :high 8))
+                "~s" pattern)))))))
 
 ;;; the matches lit while a replacement is typed, as MATCHES-IN-VIEW finds them for a state
 (defun lit-for-replacement (rope matcher pieces all)

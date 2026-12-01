@@ -185,7 +185,7 @@ the prompt, with the question's own keys; the marks stay shown with KEEP-MARKS."
       (calendar-show-day *org-date-calendar* (if (zerop months) (+ from days) (day-months-on from months))))
     (when *org-date-choosing* (org-date-choice-shown *org-date-choosing*))))
 
-(define-command org-date-choose-mark ()
+(define-command org-date-choose-mark (:cursors :once)
   "In Org's date question, answered in the calendar: mark the calendar's day,
 beside those marked where the question takes several days, else in place of
 the one marked."
@@ -197,7 +197,7 @@ the one marked."
             (if (org-date-choice-several choice) (adjoin day (org-date-choice-marked choice)) (list day)))
       (org-date-choice-shown choice))))
 
-(define-command org-date-choose-unmark ()
+(define-command org-date-choose-unmark (:cursors :once)
   "In Org's date question, answered in the calendar: take the mark off the calendar's day."
   (let* ((choice *org-date-choosing*)
          (calendar (and choice (org-date-calendar-live)))
@@ -206,7 +206,7 @@ the one marked."
       (setf (org-date-choice-marked choice) (remove day (org-date-choice-marked choice)))
       (org-date-choice-shown choice))))
 
-(define-command org-date-choose-write ()
+(define-command org-date-choose-write (:cursors :once)
   "In Org's date question, answered in the calendar: write the days chosen at
 the prompt (the calendar's day when none is marked), to add a time or a
 repeat to; RET there takes it."
@@ -550,48 +550,48 @@ answered in the calendar (*ORG-DATE-CHOOSING*), the calendar's day alone moves."
        (setf (editor-minibuffer-text *editor*) new
              (editor-minibuffer-point *editor*) (length new))))))
 
-(define-command org-calendar-forward-day ()
+(define-command org-calendar-forward-day (:cursors :once)
   "In Org's date prompt: the calendar's day a day on, written at the prompt."
   (org-date-calendar-step 1 0))
 
-(define-command org-calendar-backward-day ()
+(define-command org-calendar-backward-day (:cursors :once)
   "In Org's date prompt: the calendar's day a day back, written at the prompt."
   (org-date-calendar-step -1 0))
 
-(define-command org-calendar-forward-week ()
+(define-command org-calendar-forward-week (:cursors :once)
   "In Org's date prompt: the calendar's day a week on, written at the prompt."
   (org-date-calendar-step 7 0))
 
-(define-command org-calendar-backward-week ()
+(define-command org-calendar-backward-week (:cursors :once)
   "In Org's date prompt: the calendar's day a week back, written at the prompt."
   (org-date-calendar-step -7 0))
 
-(define-command org-calendar-forward-month ()
+(define-command org-calendar-forward-month (:cursors :once)
   "In Org's date prompt: the calendar's day a month on, written at the prompt as
 the same day of the month, or the month's last when it has fewer (31 January
 a month on is 28 February), as the calendar moves; +1m typed counts on past
 the month's end instead (3 March)."
   (org-date-calendar-step 0 1))
 
-(define-command org-calendar-backward-month ()
+(define-command org-calendar-backward-month (:cursors :once)
   "In Org's date prompt: the calendar's day a month back, written at the
 prompt as the same day of the month, or the month's last when it has fewer, as
 the calendar moves; -1m typed counts on past the month's end instead."
   (org-date-calendar-step 0 -1))
 
-(define-command org-calendar-forward-year ()
+(define-command org-calendar-forward-year (:cursors :once)
   "In Org's date prompt: the calendar's day a year on, written at the prompt, so
 29 February a year on is 28 February, as the calendar moves; +1y typed is
 1 March."
   (org-date-calendar-step 0 12))
 
-(define-command org-calendar-backward-year ()
+(define-command org-calendar-backward-year (:cursors :once)
   "In Org's date prompt: the calendar's day a year back, written at the
 prompt, so 29 February a year back is 28 February, as the calendar moves; -1y
 typed is 1 March."
   (org-date-calendar-step 0 -12))
 
-(define-command org-calendar-goto-today ()
+(define-command org-calendar-goto-today (:cursors :once)
   "In Org's date prompt: the calendar on today, written at the prompt."
   (when (org-date-calendar-live)
     (org-date-calendar-step (- (org-today) (or (calendar-date-at *org-date-calendar*) (org-today))) 0)))
@@ -824,24 +824,25 @@ is none."
 inactive [...]; on a timestamp or just after it (ORG-TIMESTAMP-AROUND), put it
 in that one's place, its repeater and warning kept, and its time when none
 was typed. An active one may be several days chosen in the calendar, put in
-one after another (*ORG-READ-DATE-IN-CALENDAR*). On a timestamp the question
+one after another (*ORG-READ-DATE-IN-CALENDAR*), or a date by rule; either
+takes the place of the timestamp at point whole. On a timestamp the question
 starts from it."
   (org-ask-date
    (if active "Date" "Inactive date")
    (lambda (ts)
      (cond
        ((null ts) (org-no-date))
-       ((stringp ts)
-        (if active
-            (with-org-structure (parse buffer tree text position)
-              (org-replace-chars parse position position ts :point (+ position (length ts))))
-            (message "A date by rule is an active timestamp only: \\[org-time-stamp] writes it")))
+       ((and (stringp ts) (not active))
+        (message "A date by rule is an active timestamp only: \\[org-time-stamp] writes it"))
        (t
+        ;; a timestamp, or the text of one by rule or of several days, in place of the one at point
         (with-org-structure (parse buffer tree text position)
           (multiple-value-bind (from to) (org-timestamp-around text position)
             (let* ((old (and from (org-read-ts (subseq text from to))))
-                   (new (progn (setf (org-ts-active ts) active)
-                               (org-ts-text (org-ts-keep-from ts old))))
+                   (new (if (stringp ts)
+                            ts
+                            (progn (setf (org-ts-active ts) active)
+                                   (org-ts-text (org-ts-keep-from ts old)))))
                    (from (or from position)))
               (org-replace-chars parse from (or to position) new :point (+ from (length new)))))))))
    :several active

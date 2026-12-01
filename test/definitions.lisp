@@ -16,9 +16,9 @@
   (loop for top in '("src" "lisp" "frontends") append (source-files top)))
 
 (defun tree-lisp-files ()
-  "Every Lisp file of the repository, as native names, its directories build,
-.project and .git never entered: what the editor is made of, its tests and its
-tools."
+  "Every Lisp file of the repository, as native names, the directory build and
+those whose names start with a dot (.git, .project, worktrees) never entered:
+what the editor is made of, its tests and its tools."
   (let ((files '()))
     (tuatara.io:walk-directory (sb-ext:native-namestring (asdf:system-source-directory "tuatara"))
                                (lambda (directory relative entry)
@@ -26,7 +26,7 @@ tools."
                                  (destructuring-bind (&optional name kind &rest more) entry
                                    (declare (ignore more))
                                    (case kind
-                                     (:directory (not (member name '("build" ".project" ".git") :test #'string=)))
+                                     (:directory (not (or (string= name "build") (uiop:string-prefix-p "." name))))
                                      (:regular (when (uiop:string-suffix-p name ".lisp")
                                                  (push (concatenate 'string directory name) files))
                                                nil)

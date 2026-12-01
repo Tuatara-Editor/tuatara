@@ -58,7 +58,7 @@ of. They are read in the background (DECODE-TOKENS), against the text as it
 was sent, and moved with the text typed meanwhile as they are shown."
   (let ((server (and *lsp-semantic-tokens* (doc-server-offers doc "semanticTokensProvider" "semantic-tokens")))
         (buffer (lsp-doc-buffer doc)))
-    (when (and server (tuatara.text:json-get (lsp-server-capabilities server) "semanticTokensProvider" "full"))
+    (when (and server (server-capability-p server "semanticTokensProvider" "full"))
       (let ((version (lsp-doc-version doc)))
         (lsp-ask-anew doc :tokens server "textDocument/semanticTokens/full"
                       (tuatara.text:json-object "textDocument" (doc-identifier doc))
@@ -120,7 +120,7 @@ it runs on any thread."
   "BUFFER no longer coloured as its servers see it."
   (setf (tuatara.buffer:buffer-local buffer 'lsp-tokens) nil))
 
-(define-command lsp-semantic-tokens-mode ()
+(define-command lsp-semantic-tokens-mode (:cursors :once)
   "Colour code as its language server sees it, or no longer: each name in the
 face of its kind (a parameter, a field, a macro), over the mode's colours."
   (toggle-server-showing '*lsp-semantic-tokens* #'lsp-ask-tokens #'forget-tokens "Colours from the language servers"))

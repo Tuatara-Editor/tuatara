@@ -91,7 +91,7 @@ or the list the list of filters there is for; NIL when there is none."
 
 ;;; The commands
 
-(define-command search-filter-regex ()
+(define-command search-filter-regex (:cursors :once)
   "Narrow the list here to the entries a regular expression matches, as it is
 typed: those whose line matches, or what more the list holds of them (a
 mailbox the headers and contents of its messages). Case is ignored while the
@@ -176,7 +176,7 @@ date."
 
 (keep-shown-current 'search-filters-mode 'search-filters-key)
 
-(define-command search-filter-list ()
+(define-command search-filter-list (:cursors :once)
   "List the search filters narrowing the list here (\\[search-filter-regex])
 in a buffer of their own, each with how many entries it leaves; there
 \\<search-filters-mode>\\[search-filter-remove] takes away the filter on the
@@ -196,7 +196,7 @@ line and \\[search-filter-remove-all] all of them."
     (when (typep (buffer-major-mode buffer) 'search-filters-mode)
       (search-filters-render buffer (tuatara.buffer:buffer-local buffer 'filtered-list)))))
 
-(define-command search-filter-remove ()
+(define-command search-filter-remove (:cursors :once)
   "Take away the search filter on the current line of the list of filters
 \(\\[search-filter-list]): the list it narrowed widens, the filters after
 it narrowing again what those before it leave, in the background where that
@@ -208,7 +208,7 @@ takes time."
              (refresh-filters-list)
              (message "Filter ~a taken away" (search-filter-words filter))))))
 
-(define-command search-filter-toggle-apart ()
+(define-command search-filter-toggle-apart (:cursors :once)
   "Switch the search filters narrowing the list here, or the list the list of
 filters here is for, between two ways of narrowing it. In turn, as they start:
 each looks only at what those before it left, as grep | grep does, so that a
@@ -229,7 +229,7 @@ in use."
           (message "Filters ~:[narrow in turn, each what those before it left~;judged apart, each on the whole~]"
                    (list-filtering-apart filtering))))))
 
-(define-command search-filter-remove-all ()
+(define-command search-filter-remove-all (:cursors :once)
   "Take away every search filter narrowing the list here, or the list the
 list of filters here is for: the whole list is shown again."
   (let ((filtered (filtered-list-at-hand)))
@@ -329,7 +329,7 @@ leaves what it does not match. COMMAND names the command in messages."
                       (say-not-run command (string-capitalize why :end 1))
                       (keep-new-filter buffer filter)))))))))
 
-(define-command search-filter-show-records ()
+(define-command search-filter-show-records (:cursors :once)
   "Show only the records whose line a regular expression matches, hiding the
 others, as \\[search-filter-regex] does, deleting nothing. In a file of records
 a column is asked for first, and the pattern is tried on its value alone.
@@ -352,7 +352,7 @@ filter is kept with the others, the next narrowing what it leaves;
 \\[list-keep-records] deletes the others instead."
   (filter-records-by 'search-filter-show-records nil))
 
-(define-command search-filter-hide-records ()
+(define-command search-filter-hide-records (:cursors :once)
   "Hide the records whose line a regular expression matches, showing the
 others, deleting nothing: asked for as \\[search-filter-show-records] asks, kept with
 the other filters. \\[list-delete-records] deletes them instead."

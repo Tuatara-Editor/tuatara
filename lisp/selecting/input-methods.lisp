@@ -130,7 +130,7 @@ True when CHAR was taken as it is, starting and settling nothing."
                (octets (tuatara.text:string-octets new)))
           (tuatara.buffer:buffer-edit buffer
                                       (vector (tuatara.text:make-edit from to (if (plusp (length octets)) octets nil)))
-                                      :group (eq (editor-last-command *editor*) 'self-insert-command))
+                                      :group (typing-goes-on-p))
           (let ((settled (+ from (tuatara.text:string-octet-length done))))
             (pushnew buffer *input-method-waiting*)
             (setf (tuatara.buffer:buffer-point buffer) (+ from (length octets))
@@ -205,7 +205,7 @@ puts a method of its own on a key with a command calling this."
   (setf *default-input-method* name)
   (message "~a on~a" (if label (format nil "~a (~a)" label name) name) (input-method-state-words)))
 
-(define-command set-input-method ()
+(define-command set-input-method (:cursors :once)
   "Choose an input method and turn it on in this buffer. The keys typed then go
 through its rules, swedish-postfix's aa typing å, rfc1345's &e' typing é. It
 becomes the default, which \\[toggle-input-method] turns on and off from then
@@ -213,24 +213,21 @@ on; \\[describe-input-method] lists its rules."
   (let ((name (read-input-method "Input method: ")))
     (when name (turn-on-input-method name))))
 
-(define-command toggle-input-method ()
+(define-command toggle-input-method (:cursors :once)
   "Turn this buffer's input method off, or on again. On again means the one it
 had last, else the default (*default-input-method*), else one asked for
 \(\\[set-input-method])."
-  (let* ((buffer (current-buffer))
-         (method (buffer-input-method buffer)))
-    (if method
-        (progn (input-method-turn-off buffer)
-               (message "~a off" (input-method-name method)))
-        (let ((name (or (and (find-input-method (tuatara.buffer:buffer-local buffer 'input-method-last))
-                             (tuatara.buffer:buffer-local buffer 'input-method-last))
-                        (and (find-input-method *default-input-method*) *default-input-method*))))
+  (let ((buffer (current-buffer)))
+    (if (buffer-input-method buffer)
+        (deactivate-input-method)
+        (let ((name (find-if #'find-input-method
+                             (list (tuatara.buffer:buffer-local buffer 'input-method-last) *default-input-method*))))
           (if name
               (progn (activate-input-method name buffer)
                      (message "~a on~a" name (input-method-state-words)))
               (set-input-method))))))
 
-(define-command deactivate-input-method ()
+(define-command deactivate-input-method (:cursors :once)
   "Turn off this buffer's input method, whichever it is."
   (let ((method (buffer-input-method)))
     (if method
@@ -238,7 +235,7 @@ had last, else the default (*default-input-method*), else one asked for
                (message "~a off" (input-method-name method)))
         (message "No input method is on"))))
 
-(define-command describe-input-method ()
+(define-command describe-input-method (:cursors :once)
   "Show an input method's rules, the keys typed in turn and what they give:
 this buffer's, else one asked for."
   (let* ((name (or (tuatara.buffer:buffer-local (current-buffer) :input-method)
@@ -262,7 +259,7 @@ longer rule are shown underlined until the next key settles them.~%~%")
 
 ;;; The digraphs as an input method
 
-(define-command digraph-input-mode ()
+(define-command digraph-input-mode (:cursors :once)
   "Type digraphs as you go: turn on the rfc1345 input method, so that typed
 text takes & and a digraph's keys for its character, &e' for e with an
 acute; & and keys that make none stay as typed. Where rfc1345 is already

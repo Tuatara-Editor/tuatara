@@ -695,6 +695,14 @@ endobj"))))
              (true signs "~a" name)))
   ;; one the document's embedded files name is an attached file, no sign
   (false (nth-value 3 (tuatara:pdf-eof-lines (pdf-sample "attached-pdf.pdf"))))
+  ;; a file prepared for the web kept within its own later save: its first page's startxref names 0, and its
+  ;; sections, standing where its own offsets put them, are none of the file's, though the outer file begins
+  ;; with the same octets
+  (multiple-value-bind (lines doubtful lying signs) (tuatara:pdf-eof-lines (pdf-sample "attached-linearized.pdf"))
+    (is equal '(311 451 1287) (mapcar #'car lines))
+    (false doubtful)
+    (false lying)
+    (false signs))
   ;; a save written within another stream's data, nothing of the file naming it: a sign, not a save
   ;; a stream merely beginning with %PDF- or calling itself an /EmbeddedFile, no file specification keeping it,
   ;; is no attached file
@@ -883,6 +891,25 @@ endobj"))))
   (multiple-value-bind (data why) (tuatara.defaults::pdf-stream-octets '(("/F" . "elsewhere.dat")) (octets-of "x"))
     (false data)
     (true (search "another file" why)))
+  ;; only the first octets wanted: a stream that decodes to more gives them, through Flate or a decoder of its own
+  (let ((zeros (make-array 2000 :element-type '(unsigned-byte 8) :initial-element 7)))
+    (multiple-value-bind (data why)
+        (tuatara.defaults::pdf-stream-octets '(("/Filter" . "/FlateDecode")) (zlib-stored-octets zeros)
+                                             :limit 8 :prefix t)
+      (is equalp (subseq zeros 0 8) data)
+      (false why))
+    (is equalp (octets-of "abcx")
+        (tuatara.defaults::pdf-stream-octets '(("/Filter" "/AHx" "/RL")) (octets-of "02616263FE7880>")
+                                             :limit 4 :prefix t))
+    (is equalp (octets-of "abcxxx")
+        (tuatara.defaults::pdf-stream-octets '(("/Filter" "/AHx" "/RL")) (octets-of "02616263FE7880>")
+                                             :limit 100 :prefix t)))
+  ;; values read raw: a string kept as its octets, told from a name, an identifier that looks like UTF-16 whole
+  (let ((dictionary (tuatara:pdf-raw-value-at (octets-of "<< /ID [<FEFFD800AB> (/Foo)] /N /Foo >>") 0)))
+    (is equalp (octets-of #xFE #xFF #xD8 #x00 #xAB) (first (tuatara:pdf-get dictionary "/ID")))
+    (is equalp (octets-of "/Foo") (second (tuatara:pdf-get dictionary "/ID")))
+    (is string= "/Foo" (tuatara:pdf-get dictionary "/N")))
+  (is string= "/Foo" (second (tuatara:pdf-get (tuatara:pdf-object-at (octets-of "<< /ID [<00> (/Foo)] >>") 0) "/ID")))
   ;; an object stream's objects
   (let* ((data (octets-of "7 0 8 8 (seven) (eight)"))
          (offsets (tuatara.defaults::pdf-object-stream-offsets '(("/N" . 2) ("/First" . 8)) data))
@@ -1005,6 +1032,17 @@ OPERANDS FROM END), and how many it counted, as two values."
          (size (length tag))
          (octets (octets-of "ID3" 4 0 #x40 0 0 (ldb (byte 7 7) size) (ldb (byte 7 0) size) tag)))
     (true (search "- Title :: Kea call" (format nil "~{~a~}" (tuatara.defaults::id3-metadata octets))))))
+
+(define-test (metadata id3-several-values-joined)
+  ;; a version 2.4 text frame keeping two values apart by NUL shows both, joined by /, in UTF-8, Latin-1 and UTF-16
+  (loop for (encoding . data) in (list (list* 3 (coerce (octets-of "A" 0 "B" 0) 'list))
+                                       (list* 0 (coerce (octets-of "A" 0 "B") 'list))
+                                       (list 1 #xFF #xFE 65 0 0 0 #xFF #xFE 66 0))
+        do (let* ((frame (apply #'octets-of "TPE1" 0 0 0 (1+ (length data)) 0 0 encoding data))
+                  (size (length frame))
+                  (octets (octets-of "ID3" 4 0 0 0 0 (ldb (byte 7 7) size) (ldb (byte 7 0) size) frame)))
+             (true (search "- Artist :: A/B" (format nil "~{~a~}" (tuatara.defaults::id3-metadata octets)))
+                   "encoding ~d" encoding))))
 
 (define-test (metadata sound-and-video-read)
   (with-test-directory (dir)
@@ -1417,6 +1455,25 @@ OPERANDS FROM END), and how many it counted, as two values."
                (check info))))
           (skip "pdfinfo is not installed here" (true nil))))))
 
+(define-test (metadata pdf-info-too-long-says-so)
+  ;; a title longer than pdfinfo may print hides what it found after it: the notes say JavaScript and encryption
+  ;; are not known rather than nothing
+  (let ((octets (pdf-with-table
+                 (list '(1 . "<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R >>")
+                       '(2 . "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+                       '(3 . "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>")
+                       '(4 . "<< /S /JavaScript /JS (app.alert(1)) >>")
+                       (cons 6 (format nil "<< /Title (~a) >>" (make-string 70000 :initial-element #\k)))))))
+    (if (tuatara.io:sandbox-find-program "pdfinfo")
+        (tuatara.io:call-with-memory-file
+         "test pdf" octets
+         (lambda (fd)
+           (let ((notes (nth-value 1 (tuatara.defaults::decode-pdf fd :text nil))))
+             (true (find-if (lambda (note) (and (search "JavaScript and encryption not known" (car note))
+                                                (eq :warning (cdr note))))
+                            notes)))))
+        (skip "pdfinfo is not installed here" (true nil)))))
+
 (define-test (metadata pdf-info-words-in-other-capitals)
   ;; the last lines of a PDF's title naming pdfinfo's own fields in other capitals stay the title's: the
   ;; JavaScript, encryption, pages and page size read are what pdfinfo found
@@ -1624,6 +1681,18 @@ OPERANDS FROM END), and how many it counted, as two values."
                                    fd (tuatara.io:read-fd-start fd native size 4096) :heif :size size)))
                     (true (tuatara.defaults::inner-picture-image fd :heif (fourth pictures) 64 64))
                     (false (tuatara.defaults::inner-picture-source (second pictures)))))))))))
+
+(define-test (metadata heif-short-item-info-passed-over)
+  ;; an infe box too short for its id and kind is passed over: the items after it are still read, their kind and
+  ;; name from their own box
+  (let* ((iinf (box "iinf" 0 0 0 0 (be-octets 2 2)
+                    (box "infe" 2 0 0 0)
+                    (box "infe" 2 0 0 0 (be-octets 2 2) (be-octets 0 2) "Exif" "kept" 0)))
+         (items (tuatara.defaults::heif-structure
+                 (octets-of (box "ftyp" "heic" 0 0 0 0) (box "meta" 0 0 0 0 iinf) (box "free" 0 0 0 0 0 0 0 0)))))
+    (is = 1 (length items))
+    (is equal "Exif" (getf (cdr (first items)) :kind))
+    (is equal "kept" (getf (cdr (first items)) :name))))
 
 (define-test (metadata heif-item-of-several-extents-not-drawn)
   ;; a JPEG item kept in two stretches of the file is not drawn as if it were one; an empty pitm box at the

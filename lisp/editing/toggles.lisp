@@ -204,10 +204,10 @@ GLOBAL begin with the package's name."
                         ',(if (cddr where) (third where) (first (first values)))
                         (buffer-setting buffer ,key (setting-in-force ',modes) ,global ,default-modes))
                    `(buffer-setting buffer ,key (setting-in-force ',modes) ,global ,default-modes))))
-       (define-command ,command ()
+       (define-command ,command (:cursors :once)
          ,(filled-docstring "~a The buffer keeps its choice whatever ~a and ~a say; ~a" doc modes global count-doc)
          (switch-display ',name))
-       (define-command ,global-command ()
+       (define-command ,global-command (:cursors :once)
          ,(filled-docstring "~a, in every buffer, or stop, while the editor runs (~a in the init file keeps ~
                              it); a buffer that chose with \\[~(~a~)], and the modes ~a names, keep theirs; ~a"
                             what-capital global command modes count-doc)

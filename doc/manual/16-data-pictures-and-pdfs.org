@@ -341,7 +341,8 @@ place after the cursor that holds them. =ff d8 ff= finds the start of a JPEG
 photo, for example, and =25 50 44 46= finds =%PDF=, the first four octets of a
 PDF. The octets are found exactly as typed, wherever they stand: =0a= is the
 line feed alone, never a carriage return, and =c3 a9= finds the é that is
-made of them. The echo area says where it was found, in hex and in decimal.
+made of them. Only the digits 0 to 9 and the letters a to f count, as they do
+when you type over octets: a digit of another script is refused. The echo area says where it was found, in hex and in decimal.
 ~M-x hex-search-backward~ looks before the cursor.
 
 *** Changing octets
@@ -560,6 +561,10 @@ any text. You can search it in every way chapter 6 describes, select a
 paragraph and copy it with the keys of chapter 4. ~T~ goes back to the pages,
 at the page the cursor was on. ~PageDown~, ~PageUp~ and ~g p~ go by pages in
 the text too.
+
+The line over the PDF warns when it holds JavaScript or is encrypted. When
+that could not be told, because the PDF's title or other words are too long
+for the program that reads them, it warns of that instead.
 
 A scanned PDF is a special case. A scanner makes a photo of each page, and a
 photo of words holds no text. Such a PDF shows its pages like any other, but a

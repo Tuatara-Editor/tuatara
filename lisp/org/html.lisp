@@ -91,10 +91,16 @@ HTML and the rest escaped, each line break a <br> with NEWLINES."
 
 ;;; Headings and places
 
-(defun org-html-new-id (words)
+(defun org-html-new-id (words &key as-written)
   "A new id for the place WORDS name, letters, digits and hyphens in lower
-case, made different from the ids given before it; \"place\" when WORDS holds none."
-  (let* ((slug (remove-if-not (lambda (c) (or (alphanumericp c) (char= c #\-))) (title-slug words)))
+case, made different from the ids given before it; \"place\" when WORDS holds
+none. With AS-WRITTEN, WORDS themselves when they are an id as they are (no
+blank, nothing HTML would have to write otherwise), numbered only when given
+before."
+  (let* ((slug (if (and as-written (plusp (length words))
+                        (notany (lambda (c) (or (find c *blank-characters*) (find c "\"'<>&"))) words))
+                   words
+                   (remove-if-not (lambda (c) (or (alphanumericp c) (char= c #\-))) (title-slug words))))
          (base (if (zerop (length slug)) "place" slug))
          (ids (org-html-ids *org-html*)))
     (loop for n from (gethash base ids 1)
@@ -105,16 +111,19 @@ case, made different from the ids given before it; \"place\" when WORDS holds no
           (return name))))
 
 (defun org-html-id (node)
-  "The id of the place NODE, given once: a headline's by its CUSTOM_ID or else its
-title, an element's by its #+NAME, a target's by its words."
+  "The id of the place NODE, given once: a headline's by its CUSTOM_ID as it
+is written or else its title, an element's by its #+NAME, a target's by its
+words."
   (let ((labels (org-export-labels *org-export*)))
     (or (gethash node labels)
         (setf (gethash node labels)
-              (org-html-new-id (or (org-headline-property node "CUSTOM_ID")
-                                   (org-property node :raw-value)
-                                   (org-property node :name)
-                                   (org-property node :value)
-                                   ""))))))
+              (let ((custom (org-headline-property node "CUSTOM_ID")))
+                (if custom
+                    (org-html-new-id custom :as-written t)
+                    (org-html-new-id (or (org-property node :raw-value)
+                                         (org-property node :name)
+                                         (org-property node :value)
+                                         ""))))))))
 
 (defun org-html-headline-title (headline)
   "HEADLINE's title alone as HTML."

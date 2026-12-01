@@ -375,7 +375,7 @@ command is asked whether it keeps it, as the one that set it would not be."
   "Search SCOPE of BUFFER (a list of (START . END) stretches or a BLOCK-SCOPE),
 named WORDS, for REGEXP in the background, the matches REACH asks for
 \(SPLIT-INPUT: the first on each line without one), cut into pieces searched on
-every core at once, and hold the matches as a split when it ends
+all but two cores at once, and hold the matches as a split when it ends
 \(SPLIT-SEARCH-TAKE-IN). One more match than may be held (PLACE-LIMIT) is a
 refusal: for a pattern kept within a line the search stops as it finds that
 one; for one whose matches may run over a line's end it goes on to the end,

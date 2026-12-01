@@ -65,8 +65,8 @@ into it. PAINTED is what it showed when it was last painted while another
 frame was worked in, for PAINT-OTHER-FRAMES, or NIL to be painted again.
 HELD is, while its question waits for what is done in another frame to run
 inside it (RUN-INSIDE-QUESTION), the variables of that question, their
-values there and the buffer it is about, as (VARIABLES VALUES BUFFER). It is
-NIL otherwise. DELETED is true once the frame has left the editor. NAME is
+values there and the buffers it is about, as (VARIABLES VALUES BUFFERS). It
+is NIL otherwise. DELETED is true once the frame has left the editor. NAME is
 what it is called, F1 for the first: the mode line shows it while frames take
 turns on one display, as in a terminal. CLIENT is the one who works in it
 \(CLIENT), whose buffers it shows first."
@@ -134,8 +134,8 @@ gives its keys before any typed, and nothing is drawn; NIL otherwise.")
   (painted nil
            :documentation "What FRAME showed when it was last painted while another
 frame was worked in, or NIL (PAINT-OTHER-FRAMES).")
-  (held nil :documentation "While FRAME's question waits for another frame, its variables, their values and its buffer,
-as (VARIABLES VALUES BUFFER).")
+  (held nil :documentation "While FRAME's question waits for another frame, its variables, their values and the
+buffers it is about, as (VARIABLES VALUES BUFFERS).")
   (deleted nil :documentation "True once FRAME has left its editor (REMOVE-FRAME).")
   (client nil :documentation "The client who works in FRAME (CLIENT)."))
 

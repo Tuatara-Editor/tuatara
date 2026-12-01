@@ -1,4 +1,3 @@
-#!/usr/bin/env bash
 # tools/fuzz-grammars-inside.sh --- Compile and fuzz a grammar, inside the toolbox.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Run by tools/fuzz-grammars.sh, inside the toolbox when there is one, in one
@@ -65,7 +64,8 @@ case "$kind" in
     fi
     # a grammar gone wrong can build without end: 8 GB at most, then it fails
     ulimit -v 8000000
-    "${fuzz_held[@]}" bash -c ". \"\$0\"; run_shut_in \"\$@\"" "$build" "$root" "$cases" \
+    # the grammar's code is shown the built tools, its library and the samples, all in build/, nothing else
+    "${fuzz_held[@]}" bash -c ". \"\$0\"; run_shut_in \"\$@\"" "$build" "$root/build" "$cases" \
       "$cli" fuzz --lib-path "$lib" --lang-name "$name" --iterations "$iterations" --edits 3
     ;;
   *) echo "Usage: tools/fuzz-grammars-inside.sh harness|hostile|fuzz ARGUMENTS..." >&2; exit 2 ;;

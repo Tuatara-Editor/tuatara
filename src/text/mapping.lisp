@@ -25,9 +25,9 @@ ahead (READ-AHEAD), which a pass reading the file through leaves in memory
 began. ASKED is the stretch (START . END) asked about last outside a pass
 \(ASK-ABSENT). WANTED and ASKED are each a new cons when they change, so that
 a reader on another thread takes one stretch whole. RELEASING is held while
-pieces of it are let go of, which closing it waits for (LET-GO-RELEASED). PIECES is, of each piece passes
-reading it through hold (HOLD-PIECE), how many hold it and which of its pages
-the system held before.
+pieces of it are let go of, which closing it waits for (LET-GO-RELEASED).
+PIECES is, of each piece passes reading it through hold (HOLD-PIECE), how
+many hold it and which of its pages the system held before.
 HOLES is the stretches (START . END) of a file still arriving from elsewhere
 that are not here yet, read as zeros by the system, which reading them refuses
 \(NOT-ARRIVED), a new list each time, never changed in place. TORN is true when

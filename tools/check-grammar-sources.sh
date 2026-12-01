@@ -330,7 +330,7 @@ while IFS=$'\t' read -r name url commit; do
         echo
         # the scanner and headers in full; the generated parser's size only
         https_git -C "$files" diff "$old" "$commit" -- grammar.js '*.h' '*scanner.c' '*scanner.cc' '*.c' ':!*parser.c'
-      } > "$out"
+      } | shown > "$out"
       diffs+=("$name: $out")
     else
       stops+=("$name: the files of ${old:0:12} or ${commit:0:12} could not be fetched to compare")

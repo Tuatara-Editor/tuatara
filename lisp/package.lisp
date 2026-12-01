@@ -20,8 +20,9 @@
                 #:with-fd-closed-on-error)
   (:import-from #:tuatara.text #:blank-char-p #:*blank-characters* #:blank-text-p #:ends-with-newline-p
                 #:ensure-final-newline #:+fnv-offset+ #:indentation-end #:letter-or-mark-p #:name-char-p
-                #:number-formatter #:octets-integer #:octets-signed #:octets-text #:octets-words #:parse-decimal
-                #:search-count #:space-or-tab-char-p #:spaces #:string-line-end #:string-line-start #:text-lines
+                #:apostrophe-p #:ascii-digit-p #:number-formatter #:octets-integer #:octets-signed #:octets-text
+                #:octets-words #:parse-decimal #:search-count #:space-or-tab-char-p #:spaces #:string-at-p
+                #:unescape-with #:string-line-end #:string-line-start #:text-lines
                 #:utf-16-text #:whole-number #:word-char-p #:xml-all-text #:xml-attribute #:xml-child #:xml-children
                 #:*xml-deepest* #:xml-element #:xml-element-inner #:xml-element-inside #:xml-elements #:xml-entity
                 #:xml-escape #:xml-find-all #:xml-first-text #:xml-local-children #:xml-local-name #:*xml-most-elements*

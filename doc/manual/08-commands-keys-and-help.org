@@ -478,7 +478,9 @@ and errors. ~C-h E~ shows it in =*Debug*=. The same lines go to a file that
 survives a crash, so that it can be read afterwards. =Debug= in the mode line
 says it is on, and ~M-x debug-mode~ again turns it off. =*debug-mode*= set to
 =t= turns it on when Tuatara starts, and =*debug-log-limit*= is how many lines
-=*Debug*= keeps.
+=*Debug*= keeps. While nothing shows them, as in a daemon no client looks at,
+about 5,000 lines wait for =*Debug*=; the oldest are then left out and a line
+says how many, while the file keeps them all.
 
 #+table: commands check-health debug-mode view-debug-buffer
 

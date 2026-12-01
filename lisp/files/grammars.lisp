@@ -45,7 +45,7 @@ never parsed, whatever this says.
 (defun print-grammar-answer (answer)
   "The line of the list of grammar answers kept between sessions for ANSWER,
 \(NAME . ON): the language's name, a tab, and on or off."
-  (format nil "~a~c~:[off~;on~]" (car answer) #\Tab (cdr answer)))
+  (state-fields-line (list (car answer) (if (cdr answer) "on" "off"))))
 
 (defun parse-grammar-answer (line)
   "The answer (NAME . ON) a LINE of the list of grammar answers writes, or NIL
@@ -113,8 +113,10 @@ has no grammar of."
 from it share, and a name that is a grammar's), and of those turned on when
 asked. A grammar you added is never among the common ones: :NAMED when the
 setting names it, :USER when it was turned on when asked; either is on only
-as USER-GRAMMAR-ON-P says. Worked out again only when the setting, the
-languages or the answers change."
+as USER-GRAMMAR-ON-P says. Worked out again, the directories of grammars
+you added listed, when the setting, the languages or the answers change, or
+a grammar you added is found that it took for one of Tuatara's own
+\(USER-GRAMMAR-ALLOWED-P)."
   (let ((seen *grammars-on-table*)
         (answers (grammar-answers)))
     (if (and seen (eq (first seen) *grammars-on*) (eq (second seen) *languages*) (eq (third seen) answers))
@@ -141,7 +143,8 @@ languages or the answers change."
 (defun grammar-on-p (language)
   "True when LANGUAGE's grammar may read text: it is on (*GRAMMARS-ON*, or
 turned on when asked), and when it is one you added, USER-GRAMMAR-ON-P says
-so. Nothing is read from the disk."
+so. Nothing is read from the disk unless the table of grammars on is made
+again (GRAMMARS-ON-TABLE)."
   (let* ((grammar (language-grammar language))
          (on (gethash grammar (grammars-on-table))))
     (if (member on '(:user :named))
@@ -155,7 +158,7 @@ so. Nothing is read from the disk."
 
 (defun print-user-grammar-sum (entry)
   "The line of the list of sums of grammars you added for ENTRY, (NAME . SUM)."
-  (format nil "~a~c~a" (car entry) #\Tab (cdr entry)))
+  (state-fields-line (list (car entry) (cdr entry))))
 
 (defun parse-user-grammar-sum (line)
   "The entry (NAME . SUM) a LINE of the list of sums of grammars you added
@@ -282,6 +285,10 @@ nothing is read again for it (*USER-GRAMMAR-VERDICTS*). Asked when the
 grammar is loaded (TUATARA.SYNTAX:HOST-USER-GRAMMAR-ALLOWED-P), on the
 thread loading it."
   (let ((how (gethash name (grammars-on-table))))
+    ;; a grammar you added after the table was made is in it as one of Tuatara's own: made again
+    (when (eq how t)
+      (setf *grammars-on-table* nil
+            how (gethash name (grammars-on-table))))
     (when (member how '(:user :named))
       (let ((verdict (gethash name *user-grammar-verdicts*)))
         (unless verdict
@@ -441,7 +448,7 @@ offering the current buffer's when it is one; the language chosen, or NIL."
         (progn (message "Every grammar is ~:[on~;off~]" on) nil)
         (find-language (completing-read prompt names :require-match t :default default)))))
 
-(define-command turn-on-grammar ()
+(define-command turn-on-grammar (:cursors :once)
   "Turn on the grammar of a language, asked for (the current buffer's first
 when its grammar is off): its files are coloured and parsed from now on, and
 text in it inside other files, in later sessions too. A grammar is code from
@@ -455,7 +462,7 @@ asking; \\[turn-off-grammar] turns one off again."
       (grammars-changed)
       (message "The ~a grammar is on" (language-words language)))))
 
-(define-command turn-off-grammar ()
+(define-command turn-off-grammar (:cursors :once)
   "Turn off the grammar of a language, asked for (the current buffer's first):
 its files are no longer coloured or parsed, nor text in it inside other files,
 in later sessions too, and no file asks to turn it on again;

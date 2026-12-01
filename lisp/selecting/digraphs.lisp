@@ -1,5 +1,4 @@
-;;;; lisp/selecting/digraphs.lisp --- Digraphs: two keys for a character the keyboard lacks, as
-;;;; RFC 1345 lists them.
+;;;; lisp/selecting/digraphs.lisp --- Digraphs: two keys for a character the keyboard lacks, as RFC 1345 lists them.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 
 (in-package #:tuatara.defaults)
@@ -37,12 +36,11 @@ a key that goes on with none. \\`C-g' gives up."
             (key (read-key (if whole
                                (format-with-keys nil "Digraph: ~a (~a), \\`RET' or more: " keys whole)
                                (format nil "Digraph: ~a" keys))))
-            (base (tuatara.frontend:key-base key))
-            (plain (and (characterp base) (not (tuatara.frontend:key-ctrl key)) (not (tuatara.frontend:key-meta key)))))
+            (plain (plain-key-character key)))
        (cond ((quit-key-p key) (keyboard-quit-signal))
-             ((eq base :enter) (return (values keys whole)))
+             ((eq (tuatara.frontend:key-base key) :enter) (return (values keys whole)))
              ((not plain) (return (values keys nil)))
-             (t (let ((next (concatenate 'string keys (string base))))
+             (t (let ((next (concatenate 'string keys (string plain))))
                   (cond ((digraph-prefix-p next) (setf keys next))
                         ((digraph-char next) (return (values next (digraph-char next))))
                         (whole (return (values keys whole)))
@@ -70,11 +68,14 @@ too."
 (defun char-script-group (char)
   "The heading CHAR comes under in the chart of every digraph."
   (let ((code (char-code char)))
-    (cond ((or (<= code #x24F) (<= #x1E00 code #x1EFF) (<= #x250 code #x2AF)) "Latin")
+    (cond ((or (< code #x20) (<= #x7F code #x9F)) "Control")
+          ((and (alpha-char-p char)
+                (or (<= code #x2FF) (<= #x1E00 code #x1EFF) (<= #xFB00 code #xFB06) (= code #x2071) (= code #x207F)))
+           "Latin")
           ((or (<= #x370 code #x3FF) (<= #x1F00 code #x1FFF)) "Greek")
           ((<= #x400 code #x52F) "Cyrillic")
-          ((<= #x590 code #x5FF) "Hebrew")
-          ((<= #x600 code #x6FF) "Arabic")
+          ((or (<= #x590 code #x5FF) (<= #xFB1D code #xFB4F)) "Hebrew")
+          ((or (<= #x600 code #x6FF) (<= #xFB50 code #xFDFF) (<= #xFE70 code #xFEFE)) "Arabic")
           ((<= #x3040 code #x30FF) "Kana")
           ((<= #x3100 code #x312F) "Bopomofo")
           ((or (<= #x4E00 code #x9FFF) (<= #x3400 code #x4DBF)) "Han")
@@ -83,10 +84,11 @@ too."
           (t "Symbols"))))
 
 (defparameter *digraph-groups*
-  '("Latin" "Greek" "Cyrillic" "Hebrew" "Arabic" "Symbols" "Kana" "Bopomofo" "Han" "CJK, other" "Private use")
+  '("Latin" "Greek" "Cyrillic" "Hebrew" "Arabic" "Symbols" "Kana" "Bopomofo" "Han" "CJK, other" "Private use"
+    "Control")
   "The headings of the chart of every digraph, in order.")
 
-(define-command list-digraphs ()
+(define-command list-digraphs (:cursors :once)
   "Show every digraph: the keys that type a character a keyboard lacks,
 those English text wants most first, then all of them by script, with
 the code point and name of each, and how to type them."

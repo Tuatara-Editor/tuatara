@@ -58,7 +58,7 @@ where it files its text, and the % placeholders the text takes.
 \\[org-capture-template-copy] makes one of Tuatara's yours to change."
   :values (list-of directory))
 
-(define-command describe-capture-template-settings ()
+(define-command describe-capture-template-settings (:cursors :once)
   "Show what a capture template's file holds: its head, where it files its
 text, and the % placeholders its text takes, with an example. The lines are
 filled to *HELP-COLUMN*."
@@ -156,7 +156,7 @@ yours taking the place of one of Tuatara's with the same key."
                  (lambda (a b) (or (string-lessp a b) (and (string-equal a b) (string> a b))))
                  :key #'capture-template-key)))
 
-(define-command org-capture-template-copy ()
+(define-command org-capture-template-copy (:cursors :once)
   "Copy one of Tuatara's own capture templates, chosen by its name, into your
 capture templates directory (the first of *CAPTURE-TEMPLATE-DIRECTORIES*) and
 visit it: your copy, changed as you like (where it files, its text), takes
@@ -289,13 +289,14 @@ file, else agenda.org in the directory it names or its pattern's directory."
   "The buffer of the file TARGET files into, read when it is not open,
 without showing it, editable when its directory is not there yet but can be
 made (saving asks to make it); for the journal, the entry of DAY (a day
-number, today unless given), made when there is none."
+number, today unless given), made when there is none, the journal listed on
+a thread of its own (JOURNAL-ENTRIES-LISTED)."
   (case (first target)
     ((:file-headline :file :olp)
      (multiple-value-bind (buffer existing) (tuatara.io:visit-file (capture-target-path (second target)))
        (unless existing (say-new-file-directory buffer))
        buffer))
-    (:journal (let ((path (first (journal-entries-of day))))
+    (:journal (let ((path (first (journal-entries-listed day))))
                 (if path
                     (tuatara.io:visit-file path)
                     (let ((window (current-window)))
@@ -303,27 +304,26 @@ number, today unless given), made when there is none."
                         (show-buffer (tuatara.display:window-buffer window)))))))
     (t (refuse "No such capture target: ~s" target))))
 
-(defun org-capture-file (text target &optional (day (org-today)) at)
-  "File TEXT where TARGET says (ORG-INSERT-ENTRY), one change to undo, the
-journal's entry being DAY's, an :OLP heading the one beginning at the
-character AT of several with its titles; returns the buffer it went into and
-where it begins there (an octet)."
-  (let ((buffer (org-capture-target-buffer target day)))
-    (check-writable buffer)
-    (let ((parse (org-parse-now buffer)))
-      (values buffer
-              (case (first target)
-                (:file-headline
-                 (let ((headline (org-headline-titled (org-parse-tree parse) (third target))))
-                   (if headline
-                       (org-insert-entry parse text :headline headline)
-                       (org-insert-entry parse text :title (third target)))))
-                (:olp
-                 (let ((headline (org-headline-at-path (org-parse-tree parse) (cddr target) at)))
-                   (unless headline
-                     (refuse "~a is not there" (if *secret-at-hand* "The heading" (org-olp-text target))))
-                   (org-insert-entry parse text :headline headline)))
-                (t (org-insert-entry parse text)))))))
+(defun org-capture-file (text target buffer &optional at)
+  "File TEXT where TARGET says (ORG-INSERT-ENTRY) in BUFFER, the buffer
+ORG-CAPTURE-TARGET-BUFFER gives for it, one change to undo, an :OLP heading
+the one beginning at the character AT of several with its titles; returns
+the buffer and where the entry begins there (an octet)."
+  (check-writable buffer)
+  (let ((parse (org-parse-now buffer)))
+    (values buffer
+            (case (first target)
+              (:file-headline
+               (let ((headline (org-headline-titled (org-parse-tree parse) (third target))))
+                 (if headline
+                     (org-insert-entry parse text :headline headline)
+                     (org-insert-entry parse text :title (third target)))))
+              (:olp
+               (let ((headline (org-headline-at-path (org-parse-tree parse) (cddr target) at)))
+                 (unless headline
+                   (refuse "~a is not there" (if *secret-at-hand* "The heading" (org-olp-text target))))
+                 (org-insert-entry parse text :headline headline)))
+              (t (org-insert-entry parse text))))))
 
 (defun org-capture-clock (buffer at started resume)
   "Clock the heading of BUFFER at the octet AT from the universal time
@@ -431,7 +431,7 @@ the current buffer again when ORIGIN is gone."
   (org-capture-begin (make-capture-template "" name target text)
                      (if (live-buffer-p origin) origin (current-buffer))))
 
-(define-command org-capture ()
+(define-command org-capture (:cursors :once)
   "Take a note, a task or a journal entry down from wherever you are:
 press the key of one of the capture templates (Tuatara's and yours, in
 *CAPTURE-TEMPLATE-DIRECTORIES*), answer what it asks, write in the *Capture*
@@ -440,7 +440,7 @@ with \\[org-capture-kill]); you are back where you were. \\<calendar-mode>\\[org
 calendar or the agenda captures for the day at point instead of today."
   (org-capture-chosen))
 
-(define-command org-capture-on-day ()
+(define-command org-capture-on-day (:cursors :once)
   "Capture, as \\[org-capture] does, for the day at point in the calendar or on
 the agenda (the day of its line, or of the date above it), so that the agenda
 lists the entry that day: the template's %t and %T are that day's date, and a
@@ -458,12 +458,12 @@ template files into that day's entry. %U and %u stay the time it is written."
   (leave-window (current-window))
   (tuatara.buffer:kill-buffer buffer))
 
-(define-command org-capture-finalize ()
+(define-command org-capture-finalize (:cursors :once)
   "File the text of this *Capture* buffer where its template says, and go
 back to where you were; with its template's clock, clock it."
   (org-capture-finish))
 
-(define-command org-capture-refile ()
+(define-command org-capture-refile (:cursors :once)
   "File the text of this *Capture* buffer under a heading chosen as
 \\<org-mode>\\[org-refile] chooses one, instead of where its template says."
   (let ((capture (tuatara.buffer:buffer-local (current-buffer) 'org-capture)))
@@ -485,8 +485,9 @@ capture began."
       (if (zerop (length text))
           (progn (org-capture-done buffer) (message "Nothing captured: it was empty"))
           (let* ((day (or day (org-today started)))
-                 (was-modified (tuatara.io:changes-unsaved-p (org-capture-target-buffer target day))))
-            (multiple-value-bind (into at) (org-capture-file text target day elsewhere-at)
+                 (target-buffer (org-capture-target-buffer target day))
+                 (was-modified (tuatara.io:changes-unsaved-p target-buffer)))
+            (multiple-value-bind (into at) (org-capture-file text target target-buffer elsewhere-at)
               ;; filed: whatever happens after, the capture is closed, never filed twice
               (unwind-protect
                    (progn (when clock-in (org-capture-clock into at started clock-resume))
@@ -494,7 +495,7 @@ capture began."
                 (org-capture-done buffer))
               (message "~a filed ~a" description (org-capture-target-text target))))))))
 
-(define-command org-capture-kill ()
+(define-command org-capture-kill (:cursors :once)
   "Throw away what this *Capture* buffer holds, and go back to where you were."
   (let ((buffer (current-buffer)))
     (unless (tuatara.buffer:buffer-local buffer 'org-capture) (refuse "This is no capture buffer"))

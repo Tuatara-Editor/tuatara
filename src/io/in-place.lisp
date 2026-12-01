@@ -243,8 +243,7 @@ second line says how long the header is (\"data N\"), up to
     (let* ((start (head 4096))
            (data (second start))
            (octets (and data (uiop:string-prefix-p "data " data)
-                        (every #'digit-char-p (subseq data 5)) (< 5 (length data) 15)
-                        (parse-integer data :start 5))))
+                        (tuatara.text:whole-number data :start 5 :digits-only t :most-digits 9))))
       (if (and octets (< 4096 octets) (<= octets +journal-header-most+)) (head octets) start))))
 
 (defun journal-unread-why (fd path)
@@ -270,14 +269,19 @@ in messages."
     (flet ((numbers (line words)
              (let ((parts (uiop:split-string line :separator " ")))
                (and (= (length parts) (1+ words))
-                    (every (lambda (part) (and (plusp (length part)) (every #'digit-char-p part))) (rest parts))
-                    (mapcar #'parse-integer (rest parts))))))
+                    (let ((numbers (mapcar (lambda (part)
+                                             (tuatara.text:whole-number part :digits-only t :most-digits 30))
+                                           (rest parts))))
+                      (and (every #'identity numbers) numbers))))))
       (unless (equal (first lines) (format nil "~a ~d" *journal-heading* +journal-version+))
         ;; a journal of another release: its version said
         (return-from read-journal-header
           (values nil (let ((prefix (format nil "~a " *journal-heading*)) (line (first lines)))
                         (and line (uiop:string-prefix-p prefix line)
-                             (parse-integer line :start (length prefix) :junk-allowed t))))))
+                             (tuatara.text:whole-number
+                              line :start (length prefix) :digits-only t :most-digits 9
+                                   :end (or (position-if-not #'tuatara.text:ascii-digit-p line :start (length prefix))
+                                            (length line))))))))
       (dolist (line (rest lines) nil)
         (let* ((word (subseq line 0 (or (position #\Space line) (length line))))
                (key (cdr (assoc word
@@ -420,11 +424,6 @@ gone. Nothing is said when it cannot be: a note without its journal is never
 used."
   (tuatara.runtime:ignoring-errors-reported ("removing the note of a save in place")
     (remove-file-if-there (journal-token-path token))))
-
-(defun now-nanoseconds ()
-  "The time now, in nanoseconds since 1970, as a stamp has it."
-  (multiple-value-bind (seconds microseconds) (sb-ext:get-time-of-day)
-    (+ (* seconds 1000000000) (* microseconds 1000))))
 
 (defun start-heartbeat (journal target)
   "Mark JOURNAL, the journal of a save in place of TARGET, with the time now,

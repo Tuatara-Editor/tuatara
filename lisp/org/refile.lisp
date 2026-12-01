@@ -248,7 +248,7 @@ agenda saves its files. With \\[universal-argument], go to the heading chosen in
               (org-refile-subtree buffer headline target at)
               (message "Refiled to ~a" (org-olp-text target))))))))
 
-(define-command org-agenda-refile ()
+(define-command org-agenda-refile (:cursors :once)
   "Move the entry on the agenda's line under another heading, as
 \\<org-mode>\\[org-refile] moves one. In an Org file, the heading point is under."
   (org-agenda-act 'org-refile :elsewhere t))

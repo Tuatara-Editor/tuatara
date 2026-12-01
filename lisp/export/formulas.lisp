@@ -241,7 +241,8 @@ sessions drawing at once never share one."
                    (run-shut-in job tex path (list "-interaction=nonstopmode" "-halt-on-error" "-no-shell-escape"
                                                    (concatenate 'string "-output-directory=" directory) tex)
                                 directory :places (tex-program-places path directory)))
-             (let* ((octets (handler-case (tuatara.io:file-octets pdf :limit *formula-pdf-limit*)
+             (let* ((octets (handler-case (and (build-file-p pdf)
+                                                  (tuatara.io:file-octets pdf :limit *formula-pdf-limit* :follow nil))
                               (tuatara.io:file-system-error () nil)))
                     (boxes (and octets (pdf-page-boxes octets)))
                     (scale (/ height *formula-row-points*)))

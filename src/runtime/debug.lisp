@@ -23,6 +23,34 @@ editor.")
 THREAD TOPIC TEXT), TIME in internal time units, THREAD the name of the thread
 that made it.")
 
+(defconstant +debug-reports-most+ 5000
+  "The most reports kept for *Debug* while nothing shows them; the oldest go
+first, the debug log on disk keeping them all.")
+
+(sb-ext:defglobal **debug-reports-counted** (list 0)
+  "About how many reports *DEBUG-REPORTS* holds, in its car: counted up as
+they are queued, from 0 again when it is found empty, and counted afresh
+when it passes +DEBUG-REPORTS-MOST+.")
+
+(defun hold-debug-reports-down ()
+  "When *DEBUG-REPORTS* holds more than +DEBUG-REPORTS-MOST+ reports, nothing
+having shown them, take the oldest tenth away and queue a report saying how
+many went. Counted afresh only once in a tenth of the most, so a report
+costs O(1) on the whole."
+  (let ((counted **debug-reports-counted**))
+    (when (> (sb-ext:atomic-incf (car counted)) +debug-reports-most+)
+      (let ((held (sb-concurrency:queue-count *debug-reports*)))
+        (if (<= held +debug-reports-most+)
+            (setf (car counted) held)
+            (let ((dropped (loop repeat (floor +debug-reports-most+ 10)
+                                 while (sb-concurrency:dequeue *debug-reports*)
+                                 count t)))
+              (setf (car counted) (- held dropped -1))
+              (sb-concurrency:enqueue (list (get-internal-real-time) (sb-thread:thread-name sb-thread:*current-thread*)
+                                            :debug (format nil "~:d earlier reports left out here, nothing showing ~
+                                                                them; the debug log holds them" dropped))
+                                      *debug-reports*)))))))
+
 (defvar *debug-log-path* nil
   "The file the reports of debug mode are written to as they are made, the
 debug log (debug.log in the cache directory); NIL for none.")
@@ -59,9 +87,13 @@ leading \"tuatara \", cut to the 12 columns it has), the topic and the text."
 (defun queue-debug-report (topic text)
   "Queue TEXT about TOPIC to be shown in *Debug*, stamped with the time and the
 thread (DEBUG-REPORT), write it to the debug log at once, and wake the editor
-to show it."
+to show it. While nothing shows them, at most about +DEBUG-REPORTS-MOST+ are
+kept for *Debug*."
   (let ((report (list (get-internal-real-time) (sb-thread:thread-name sb-thread:*current-thread*) topic text)))
+    (when (sb-concurrency:queue-empty-p *debug-reports*)
+      (setf (car **debug-reports-counted**) 0))
     (sb-concurrency:enqueue report *debug-reports*)
+    (hold-debug-reports-down)
     (let ((stream *debug-log-stream*))
       (when stream
         ;; made inside error handlers too: a write that fails in any way is let
@@ -74,67 +106,6 @@ to show it."
   ;; saying it would make another report
   (ignore-errors (host-wake *host*))
   nil)
-
-(defconstant +o-cloexec+ #o2000000 "open's O_CLOEXEC: the descriptor is not given to programs started.")
-
-(defun duplicate-fd (fd &key (lowest 0))
-  "A new file descriptor (FD) for what FD is open on, the lowest free one from
-LOWEST, kept from the programs started (F_DUPFD_CLOEXEC)."
-  (sb-posix:fcntl fd 1030 lowest))
-
-(defun close-fd-quietly (fd &optional control &rest arguments)
-  "Close the file descriptor (FD) FD, letting an error in closing it go, for use
-where another error is already being handled or nothing is left to tell. With
-CONTROL, a format control, and ARGUMENTS saying which file FD is, the error is
-reported in the debug log while debug mode is on (REPORTING-ERRORS). An FD of
-NIL is left alone. Returns NIL."
-  (declare (dynamic-extent arguments))
-  (when fd
-    (handler-case
-        (handler-bind ((error (lambda (condition)
-                                (when (and control *debug-on*)
-                                  (report-error "closing ~?" (list control (copy-list arguments)) condition)))))
-          (sb-posix:close fd))
-      (error () nil)))
-  nil)
-
-(defmacro with-fd-closed-on-error ((fd &optional control &rest arguments) &body body)
-  "Run BODY and return what it returns; when an error leaves BODY, the file
-descriptor FD, a form evaluated after BODY has begun, is closed first
-\(CLOSE-FD-QUIETLY with CONTROL and ARGUMENTS), and the error goes on to
-whatever handles it. For a descriptor that BODY hands on when it succeeds."
-  `(handler-bind ((error (lambda (condition)
-                           (declare (ignore condition))
-                           (close-fd-quietly ,fd ,@(when control `(,control ,@arguments))))))
-     ,@body))
-
-(defun fd-for-program (fd)
-  "File descriptor (FD) FD to be handed to a program started (PRESERVE-FDS of
-START-PROGRAM), or, when it is 3, a new one for what it is open on, the lowest
-free one from 4, kept open in programs started, FD closed: SBCL's RUN-PROGRAM
-never hands a program descriptor 3, whatever it is told to keep. Make every
-descriptor a program is given through it as soon as it is opened."
-  (if (/= fd 3)
-      fd
-      (prog1 (with-fd-closed-on-error (fd) (sb-posix:fcntl fd sb-posix:f-dupfd 4))
-        (close-fd-quietly fd))))
-
-(defun open-debug-log ()
-  "Open the debug log for writing at its end (OPEN-ROTATED-LOG), for you
-alone; the first time in a session, when no other session is writing to it,
-beginning a new one, the logs of the sessions before kept as debug.log.1, the
-one just before, to debug.log.3. NIL when there is no debug log to open."
-  (when *debug-log-path*
-    (handler-case
-        (let* ((path (pathname *debug-log-path*))
-               (native (sb-ext:native-namestring path)))
-          (ensure-directories-exist path)
-          (let ((fd (open-rotated-log native :rotate (not *debug-log-begun*))))
-            (setf *debug-log-begun* t)
-            (with-fd-closed-on-error (fd)
-              (sb-sys:make-fd-stream fd :output t :external-format :utf-8 :buffering :full
-                                        :auto-close t :file native))))
-      ((or file-error sb-posix:syscall-error) () nil))))
 
 (defvar *secret-at-hand* nil
   "True while a secret is in the calls under way (a passphrase, a text to be

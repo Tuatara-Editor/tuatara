@@ -751,3 +751,70 @@ not UTF-8 shown as ?."
   "What PROGRAM says of its version (--version), its environment empty; an
 empty string when it says nothing within five seconds."
   (or (program-output (list program "--version") :seconds 5 :environment '()) ""))
+
+;;; This program run again
+
+(defun environment-without (prefixes &rest added)
+  "The environment of this process, as NAME=VALUE strings, without those that
+begin with one of PREFIXES (\"GSK_RENDERER=\", \"TUATARA_\"), ADDED first:
+the environment for a program started with settings of its own."
+  (append added (remove-if (lambda (setting) (some (lambda (prefix) (uiop:string-prefix-p prefix setting)) prefixes))
+                           (sb-ext:posix-environ))))
+
+(defvar *saved-program* nil
+  "The path of the saved Tuatara program this process runs as, or NIL when it
+runs from the sources inside Steel Bank Common Lisp (SBCL): what
+RUN-PROGRAM-AGAIN runs, and what a copy of Tuatara started for a moment is
+started as.")
+
+(defvar *appimage* nil
+  "True when this process runs from Tuatara's AppImage, as its launcher says
+\(the value it gives TUATARA_APPIMAGE); NIL when it runs from none.")
+
+(defun argument-vector (strings)
+  "STRINGS as the system takes a program's arguments: foreign memory holding
+a pointer to each one's octets, ended by a zero octet, and a null pointer
+after the last. Each is written as every name handed to the system is, a raw
+byte's character (U+DC80..U+DCFF) as the octet it stands for and the rest as
+UTF-8. Freed with FREE-ARGUMENT-VECTOR."
+  (let ((argv (sb-alien:make-alien (* sb-alien:char) (1+ (length strings)))))
+    (loop for string in strings
+          for i from 0
+          do (let* ((octets (tuatara.text:string-octets string))
+                    (alien (sb-alien:make-alien (sb-alien:unsigned 8) (1+ (length octets))))
+                    (sap (sb-alien:alien-sap alien)))
+               (loop for octet across octets
+                     for at from 0
+                     do (setf (sb-sys:sap-ref-8 sap at) octet))
+               (setf (sb-sys:sap-ref-8 sap (length octets)) 0)
+               (setf (sb-alien:deref argv i) (sb-alien:sap-alien sap (* sb-alien:char)))))
+    (setf (sb-alien:deref argv (length strings)) (sb-alien:sap-alien (null-pointer) (* sb-alien:char)))
+    argv))
+
+(defun free-argument-vector (argv)
+  "Free ARGV, an ARGUMENT-VECTOR, and the strings it points at."
+  (loop for i from 0
+        for string = (sb-alien:deref argv i)
+        until (null-pointer-p (sb-alien:alien-sap string))
+        do (sb-alien:free-alien string))
+  (sb-alien:free-alien argv))
+
+(defun run-program-again (arguments &key (environment nil environment-p) heap)
+  "Run this program again in place of this process: *SAVED-PROGRAM* with
+ARGUMENTS, strings, after its name, in ENVIRONMENT, NAME=VALUE strings, or
+the environment as it is now; names that are not UTF-8 among them are handed
+on as the octets they were read from. HEAP, a number of megabytes, is the
+size of the memory it starts with. Returns only when that fails, or at once
+when Tuatara runs from the sources."
+  (unless *saved-program* (return-from run-program-again nil))
+  (let ((argv (argument-vector (cons (first sb-ext:*posix-argv*)
+                                     (if heap
+                                         (list* "--dynamic-space-size" (format nil "~dMB" heap) arguments)
+                                         arguments))))
+        (envp (and environment-p (argument-vector environment))))
+    (unwind-protect
+         (if envp
+             (%execve *saved-program* (sb-alien:alien-sap argv) (sb-alien:alien-sap envp))
+             (%execv *saved-program* (sb-alien:alien-sap argv)))
+      (when envp (free-argument-vector envp))
+      (free-argument-vector argv))))

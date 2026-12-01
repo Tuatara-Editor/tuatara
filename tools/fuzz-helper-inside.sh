@@ -1,4 +1,3 @@
-#!/usr/bin/env bash
 # tools/fuzz-helper-inside.sh --- Build and fuzz the syntax helper, inside the toolbox.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Run by tools/fuzz-helper.sh, inside the container it names, in one of two

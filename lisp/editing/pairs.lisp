@@ -148,7 +148,7 @@ True when it did."
           (goto start)
           t)))))
 
-(define-command auto-close-mode ()
+(define-command auto-close-mode (:cursors :once)
   "Turn closing delimiters as they are typed on or off. With it on, ( { [ \" and
 the other pairs *AUTO-CLOSE-DELIMITERS* names write their closing half after
 point, typing that half where it stands steps over it, and

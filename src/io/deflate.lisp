@@ -43,28 +43,75 @@ memory when unpacked cannot.")
 
 ;;; Inflating, as RFC 1951 says, after Mark Adler's puff
 
-(defparameter *inflate-length-base*
-  #(3 4 5 6 7 8 9 10 11 13 15 17 19 23 27 31 35 43 51 59 67 83 99 115 131 163 195 227 258)
+(deftype inflate-table () '(simple-array (unsigned-byte 16) (*)))
+
+(declaim (type inflate-table *inflate-length-base* *inflate-length-extra* *inflate-distance-base*
+               *inflate-distance-extra*))
+(sb-ext:define-load-time-global *inflate-length-base*
+    (coerce #(3 4 5 6 7 8 9 10 11 13 15 17 19 23 27 31 35 43 51 59 67 83 99 115 131 163 195 227 258) 'inflate-table)
   "The lengths the length codes 257 to 285 begin at.")
-(defparameter *inflate-length-extra* #(0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 2 3 3 3 3 4 4 4 4 5 5 5 5 0)
+(sb-ext:define-load-time-global *inflate-length-extra*
+    (coerce #(0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 2 3 3 3 3 4 4 4 4 5 5 5 5 0) 'inflate-table)
   "The extra bits after each length code.")
-(defparameter *inflate-distance-base*
-  #(1 2 3 4 5 7 9 13 17 25 33 49 65 97 129 193 257 385 513 769 1025 1537 2049 3073 4097 6145 8193 12289 16385 24577)
+(sb-ext:define-load-time-global *inflate-distance-base*
+    (coerce #(1 2 3 4 5 7 9 13 17 25 33 49 65 97 129 193 257 385 513 769 1025 1537 2049 3073 4097 6145 8193 12289
+              16385 24577)
+            'inflate-table)
   "The distances the distance codes 0 to 29 begin at.")
-(defparameter *inflate-distance-extra* #(0 0 0 0 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11 11 12 12 13 13)
+(sb-ext:define-load-time-global *inflate-distance-extra*
+    (coerce #(0 0 0 0 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11 11 12 12 13 13) 'inflate-table)
   "The extra bits after each distance code.")
 (defparameter *inflate-code-order* #(16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1 15)
   "The order the code lengths of a dynamic block's code lengths come in.")
 
-(defun inflate (octets &key (start 0) (end (length octets)) (limit *zip-largest-entry*) size)
+(defconstant +inflate-fast-bits+ 9
+  "How many bits of a code INFLATE looks up at once; longer codes are read a bit at a time.")
+
+(defun inflate-huffman-table (lengths)
+  "The canonical Huffman table of the code LENGTHS (a vector, a length a
+symbol, 0 for a symbol not used) of deflated data, as INFLATE decodes with it:
+a list of how many codes there are of each length, the symbols in code order,
+and a table of the first +INFLATE-FAST-BITS+ bits of the codes no longer than
+that. Signals ZIP-ERROR for lengths that hold more codes than they can."
+  (let ((count (make-array 16 :element-type 'fixnum :initial-element 0))
+        (offsets (make-array 16 :element-type 'fixnum :initial-element 0))
+        (symbols (make-array (length lengths) :element-type 'fixnum :initial-element 0))
+        (fast (make-array (ash 1 +inflate-fast-bits+) :element-type '(unsigned-byte 16)
+                                                       :initial-element 0)))
+    (loop for l across lengths do (incf (aref count l)))
+    (setf (aref count 0) 0)
+    ;; more codes of a length than the codes shorter leave room for
+    (let ((left 1))
+      (loop for l from 1 to 15
+            do (setf left (- (* 2 left) (aref count l)))
+               (when (minusp left) (zip-fail "damaged packed data: more codes than their lengths hold"))))
+    (loop for l from 1 below 15 do (setf (aref offsets (1+ l)) (+ (aref offsets l) (aref count l))))
+    (loop for symbol from 0 for l across lengths
+          when (plusp l) do (setf (aref symbols (aref offsets l)) symbol) (incf (aref offsets l)))
+    ;; each short code, its bits reversed as the data holds them, at every entry it begins
+    (let ((code 0) (index 0))
+      (declare (type fixnum code index))
+      (loop for l of-type fixnum from 1 to +inflate-fast-bits+
+            do (dotimes (k (aref count l))
+                 (let ((reversed 0))
+                   (declare (type fixnum reversed))
+                   (dotimes (b l) (setf reversed (logior (ash reversed 1) (ldb (byte 1 b) code))))
+                   (loop for entry of-type fixnum from reversed below (length fast) by (ash 1 l)
+                         do (setf (aref fast entry) (logior (ash (aref symbols index) 4) l))))
+                 (incf code) (incf index))
+               (setf code (ash code 1))))
+    (list* count symbols fast)))
+
+(defun inflate (octets &key (start 0) (end (length octets)) (limit *zip-largest-entry*) size prefix)
   "The octets the deflated data OCTETS from START below END stand for, at most
 LIMIT of them, SIZE of them when that is known. Signals ZIP-ERROR for data
-that is damaged or would unpack to more."
+that is damaged or would unpack to more; with PREFIX, data that would unpack
+to more gives its first LIMIT octets instead."
   (let ((octets (coerce octets 'tuatara.text:octets))
         (out (tuatara.text:make-octets (min limit (or size (max 1024 (* 4 (- end start)))))))
         (fill 0) (at start) (bit-buffer 0) (bit-count 0))
-    (declare (type tuatara.text:octets octets out) (type fixnum fill at end limit bit-count)
-             (type (unsigned-byte 32) bit-buffer))
+    (declare (type tuatara.text:octets octets out) (type fixnum fill at end limit) (type (integer 0 31) bit-count)
+             (type (unsigned-byte 32) bit-buffer) (optimize speed))
     (labels ((bits (need)
                (declare (type (integer 0 16) need))
                (loop while (< bit-count need)
@@ -74,45 +121,48 @@ that is damaged or would unpack to more."
                (prog1 (ldb (byte need 0) bit-buffer)
                  (setf bit-buffer (ash bit-buffer (- need))) (decf bit-count need)))
              (put (o)
+               (declare (type (unsigned-byte 8) o))
                (when (= fill (length out))
-                 (when (>= fill limit) (zip-fail "a part unpacks to more than ~:d octets" limit))
+                 (when (>= fill limit)
+                   (if prefix
+                       (return-from inflate out)
+                       (zip-fail "a part unpacks to more than ~:d octets" limit)))
                  (setf out (replace (tuatara.text:make-octets (min limit (max 1024 (* 2 (length out))))) out)))
                (setf (aref out fill) o)
                (incf fill))
-             (table (lengths)
-               ;; canonical Huffman: how many codes of each length, the symbols in code order
-               (let ((count (make-array 16 :initial-element 0)) (offsets (make-array 16 :initial-element 0))
-                     (symbols (make-array (length lengths) :initial-element 0)))
-                 (loop for l across lengths do (incf (aref count l)))
-                 (setf (aref count 0) 0)
-                 ;; more codes of a length than the codes shorter leave room for
-                 (let ((left 1))
-                   (loop for l from 1 to 15
-                         do (setf left (- (* 2 left) (aref count l)))
-                            (when (minusp left) (zip-fail "damaged packed data: more codes than their lengths hold"))))
-                 (loop for l from 1 below 15 do (setf (aref offsets (1+ l)) (+ (aref offsets l) (aref count l))))
-                 (loop for symbol from 0 for l across lengths
-                       when (plusp l) do (setf (aref symbols (aref offsets l)) symbol) (incf (aref offsets l)))
-                 (cons count symbols)))
              (decode (h)
-               (let ((code 0) (first 0) (index 0) (count (car h)))
+               ;; a code of up to +INFLATE-FAST-BITS+ bits from the table, a longer one a bit at a time
+               (loop while (and (< bit-count +inflate-fast-bits+) (< at end))
+                     do (setf bit-buffer (logior bit-buffer (ash (aref octets at) bit-count)))
+                        (incf at) (incf bit-count 8))
+               (let* ((fast (cddr h))
+                      (entry (aref (the (simple-array (unsigned-byte 16) (*)) fast)
+                                   (ldb (byte +inflate-fast-bits+ 0) bit-buffer)))
+                      (length (logand entry 15)))
+                 (when (and (plusp length) (<= length bit-count))
+                   (setf bit-buffer (ash bit-buffer (- length)))
+                   (decf bit-count length)
+                   (return-from decode (ash entry -4))))
+               (let ((code 0) (first 0) (index 0) (count (car h)) (symbols (cadr h)))
+                 (declare (type fixnum code first index)
+                          (type (simple-array fixnum (16)) count) (type (simple-array fixnum (*)) symbols))
                  (loop for l from 1 to 15
                        do (setf code (logior code (bits 1)))
                           (let ((c (aref count l)))
                             (when (< (- code c) first)
-                              (return-from decode (aref (cdr h) (+ index (- code first)))))
+                              (return-from decode (aref symbols (+ index (- code first)))))
                             (incf index c) (incf first c)
                             (setf first (ash first 1) code (ash code 1))))
                  (zip-fail "damaged packed data: a code that is none")))
              (codes (lengths-table distances-table)
                (loop
-                 (let ((symbol (decode lengths-table)))
+                 (let ((symbol (the fixnum (decode lengths-table))))
                    (cond ((< symbol 256) (put symbol))
                          ((= symbol 256) (return))
                          (t (let ((s (- symbol 257)))
                               (when (>= s 29) (zip-fail "damaged packed data: a length that is none"))
                               (let* ((length (+ (aref *inflate-length-base* s) (bits (aref *inflate-length-extra* s))))
-                                     (d (decode distances-table))
+                                     (d (the fixnum (decode distances-table)))
                                      (distance (progn
                                                  (when (>= d 30)
                                                    (zip-fail "damaged packed data: a distance that is none"))
@@ -134,12 +184,14 @@ that is damaged or would unpack to more."
             (1 (let ((lengths (make-array 288 :initial-element 0)))
                  (loop for i below 288 do (setf (aref lengths i)
                                                 (cond ((< i 144) 8) ((< i 256) 9) ((< i 280) 7) (t 8))))
-                 (codes (table lengths) (table (make-array 30 :initial-element 5)))))
+                 (codes (inflate-huffman-table lengths) (inflate-huffman-table (make-array 30 :initial-element 5)))))
             (2 (let* ((nlen (+ 257 (bits 5))) (ndist (+ 1 (bits 5))) (ncode (+ 4 (bits 4)))
                       (lengths (make-array 19 :initial-element 0)))
                  (when (or (> nlen 286) (> ndist 30)) (zip-fail "damaged packed data: too many codes"))
                  (dotimes (i ncode) (setf (aref lengths (aref *inflate-code-order* i)) (bits 3)))
-                 (let ((lencode (table lengths)) (all (make-array (+ nlen ndist) :initial-element 0)) (i 0))
+                 (let ((lencode (inflate-huffman-table lengths))
+                       (all (make-array (+ nlen ndist) :initial-element 0))
+                       (i 0))
                    (loop while (< i (+ nlen ndist))
                          do (let ((symbol (decode lencode)))
                               (if (< symbol 16)
@@ -157,7 +209,7 @@ that is damaged or would unpack to more."
                                     (when (> (+ i times) (+ nlen ndist))
                                       (zip-fail "damaged packed data: too many lengths"))
                                     (dotimes (k times) (setf (aref all i) previous) (incf i))))))
-                   (codes (table (subseq all 0 nlen)) (table (subseq all nlen))))))
+                   (codes (inflate-huffman-table (subseq all 0 nlen)) (inflate-huffman-table (subseq all nlen))))))
             (t (zip-fail "damaged packed data: a block of no kind")))
           (when (= last 1) (return)))))
     (if (= fill (length out)) out (subseq out 0 fill))))

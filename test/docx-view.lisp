@@ -57,6 +57,13 @@ and long.xml deflated (fixed and dynamic codes), stored.bin stored."
              (loop for i from start below end do (vector-push-extend (aref octets i) out)))
     (coerce out '(simple-array (unsigned-byte 8) (*)))))
 
+(define-test (docx-view zip-written-within-its-fields)
+  ;; more entries than a zip archive without zip64 counts are refused, not written with a wrong count
+  (let ((entries (loop for i below 65534 collect (cons (format nil "~d" i) ""))))
+    (is = 65534 (length (tuatara.io:zip-entries (tuatara.io:zip-octets entries))))
+    (fail (tuatara.io:zip-octets (cons (cons "one more" "") entries)) 'tuatara.io:zip-error)
+    (fail (tuatara.io:zip-octets (list (cons (make-string 65536 :initial-element #\a) ""))) 'tuatara.io:zip-error)))
+
 (define-test (docx-view inflate-makes-little-garbage)
   ;; a part of known size is unpacked into octets of that size, and nothing more is made
   (let* ((size (* 4 1024 1024))

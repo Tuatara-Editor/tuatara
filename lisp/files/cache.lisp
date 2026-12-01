@@ -78,12 +78,12 @@ cache directory (CACHE-PLACE-P) is none."
 (defun cache-entry-line (entry)
   "The line of the list \"cache\" writing ENTRY: its place, kind, key, name,
 when made and last used, pinned or not and its facts, parted by tabs."
-  (format nil (format nil "~~{~~a~~^~c~~}" #\Tab)
-          (mapcar #'escape-path
-                  (list (cache-entry-place entry) (cache-entry-kind entry) (cache-entry-key entry)
-                        (cache-entry-name entry) (princ-to-string (cache-entry-made entry))
-                        (princ-to-string (cache-entry-used entry)) (if (cache-entry-pinned entry) "pinned" "")
-                        (cache-entry-facts entry)))))
+  (state-fields-line
+   (mapcar #'escape-path
+           (list (cache-entry-place entry) (cache-entry-kind entry) (cache-entry-key entry)
+                 (cache-entry-name entry) (princ-to-string (cache-entry-made entry))
+                 (princ-to-string (cache-entry-used entry)) (if (cache-entry-pinned entry) "pinned" "")
+                 (cache-entry-facts entry)))))
 
 (define-state-list *cache-entries* "cache" 'parse-cache-entry-line 'cache-entry-line '*cache-entries-kept*
   :header (format nil "# What the cache directory keeps to be used again, a line each. A tab ends~%~
@@ -532,7 +532,8 @@ not in use."
 (defvar *old-copies-swept* (make-hash-table :test 'equal :synchronized t)
   "The directories of private directories this session made some in
 \(SWEEP-OLD-COPIES), each swept of what is old as the cache is looked through
-\(CLEAR-OLD-CACHE), by name; the value, when it was first swept, in universal time.")
+\(CLEAR-OLD-CACHE), by name; the value, when its first sweep ended, in
+universal time, or :SWEEPING while that sweep goes on.")
 
 (defun sweep-old-copies (directory)
   "Delete what DIRECTORY holds that was last used more than *CACHE-KEEP* ago
@@ -540,9 +541,12 @@ not in use."
 session, so that making a directory in it never waits on the sweep; from then
 on whenever the cache is looked through (CLEAR-OLD-CACHE)."
   (unless (gethash directory *old-copies-swept*)
-    (setf (gethash directory *old-copies-swept*) (get-universal-time))
+    (setf (gethash directory *old-copies-swept*) :sweeping)
     (tuatara.runtime:make-guarded-thread
-     (tuatara.runtime:carry-settings '(*cache-keep* *cache-directory*) (lambda () (forget-old-copies directory)))
+     (tuatara.runtime:carry-settings '(*cache-keep* *cache-directory*)
+                                     (lambda ()
+                                       (unwind-protect (forget-old-copies directory)
+                                         (setf (gethash directory *old-copies-swept*) (get-universal-time)))))
      :name "tuatara old copies")))
 
 (defun clear-old-cache (&key (now (get-universal-time)))
@@ -555,8 +559,10 @@ noticed (CACHE-ROOT). While the directory *CACHE-DIRECTORY* names is away
 and the cache kept in memory meanwhile, the entries kept between sessions
 are left as they are: their directories are on the drive."
   (ignoring-errors-reported ("looking for the cache directory") (tuatara.io:cache-directory))
-  (loop for (directory) in (locked-table-entries *old-copies-swept*)
-        do (forget-old-copies directory :now now))
+  ;; a directory whose first sweep goes on is left to it
+  (loop for (directory . swept) in (locked-table-entries *old-copies-swept*)
+        unless (eq swept :sweeping)
+          do (forget-old-copies directory :now now))
   (dolist (entry (and (not (tuatara.io:directory-in-memory-p 'tuatara-user:*cache-directory*))
                       (state-list-entries *cache-entries*)))
     (let* ((directory (cache-place-directory (cache-entry-place entry)))
@@ -715,10 +721,10 @@ it is cleared once unused, or that it is not cleared by itself."
 
 (defun cache-list-show (buffer &optional (point :first-entry))
   "Fill BUFFER, the list of the cache, point on the first entry, or with
-POINT :keep on the line it was on, marks kept on the entries still there. What the cache
-holds and the sizes are read on a thread of their own (CACHE-LISTING,
-SHOW-LIST-FROM-THREAD), and BUFFER filled once they are; a listing overlapped
-by a later one stops summing sizes."
+POINT :keep on the line it was on, marks kept on the entries still there.
+What the cache holds and the sizes are read on a thread of their own
+\(CACHE-LISTING, SHOW-LIST-FROM-THREAD), and BUFFER filled once they are; a
+listing overlapped by a later one stops summing sizes."
   (show-list-from-thread buffer "Reading what the cache holds..."
                          (lambda (wanted) (cache-listing :wanted wanted))
                          (lambda (sections) (cache-list-fill buffer sections point))
@@ -754,7 +760,7 @@ CACHE-LIST-SHOW says."
      :point point
      :refill (lambda (buffer) (cache-list-show buffer :keep)))))
 
-(define-command cache-manager ()
+(define-command cache-manager (:cursors :once)
   "List what the cache directory keeps to save time, by kind: copies of files
 read from other machines, mailboxes read by a package, search indexes, pictures
 of formulas and the rest (the logs and the compiled packages left out), with
@@ -817,7 +823,7 @@ those in use are not deleted, and said."
             :name "tuatara cache deleted"))
           (t (message "Kept")))))
 
-(define-command cache-toggle-pin ()
+(define-command cache-toggle-pin (:cursors :once)
   "Pin the marked entries of the list of the cache, or the one on the line, so
 that they are never cleared by themselves (*CACHE-KEEP*); entries all pinned
 already are unpinned. A pin keeps only a directory in the cache directory."

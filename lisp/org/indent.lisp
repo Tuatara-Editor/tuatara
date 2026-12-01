@@ -187,7 +187,7 @@ them."
                            pictures)
         found)))
 
-(define-command org-indent-mode ()
+(define-command org-indent-mode (:cursors :once)
   "Show the current Org buffer indented, or as it is again: each line
 indented by the level of the headline it is under, a headline's stars but the
 last hidden. The text is not changed.

@@ -176,7 +176,7 @@ said on its error output as a third. The job goes on however git ended."
       (run-git top arguments :cancel (and job (tuatara.runtime:job-cancel job)) :errors errors
                              :environment environment :input input)
     (declare (ignore too-large))
-    (values (if octets (tuatara.text:lenient-string octets) "") ok said)))
+    (values (if octets (tuatara.text:octets-string octets) "") ok said)))
 
 (defparameter *git-shown-limit* (* 64 1024 1024)
   "The most git may print for a commit, a stash or changes shown in a buffer
@@ -206,25 +206,15 @@ wrong (GIT-FAILURE-WORDS) or that it printed too much."
 
 (defun git-job-output (job top arguments &key environment input)
   "On JOB's thread: what git printed with ARGUMENTS in TOP, as text, as
-GIT-JOB-OCTETS runs it; JOB ends there when git failed."
-  (tuatara.text:lenient-string (git-job-octets job top arguments :environment environment :input input)))
+GIT-JOB-OCTETS runs it, an octet that is not UTF-8 kept as its raw byte's
+character (TUATARA.TEXT:OCTETS-STRING), so that a file's name is given back
+to git as the very octets it has; JOB ends there when git failed."
+  (tuatara.text:octets-string (git-job-octets job top arguments :environment environment :input input)))
 
 (defun git-output-line (job top arguments)
   "On JOB's thread: what git prints with ARGUMENTS in TOP, often one line,
 the newlines at its ends left out (GIT-JOB-OUTPUT)."
   (string-trim '(#\Newline) (git-job-output job top arguments)))
-
-(defun git-in-background (doing top arguments then &key environment input after quiet)
-  "Run git with ARGUMENTS for the repository at TOP as a job of the current
-buffer doing DOING (START-GIT-JOB, GIT-JOB-OUTPUT); THEN is called with what
-it printed, as text, when it succeeded, AFTER however it ended; what went
-wrong is said when it failed."
-  (start-git-job doing (lambda (job)
-                        (call-with-git-environment environment arguments
-                                                   (lambda (environment)
-                                                     (git-job-output job top arguments :environment environment
-                                                                                       :input input))))
-                 then :after after :quiet quiet))
 
 (defun git-top (buffer)
   "The top of the repository BUFFER's file or directory is in, or NIL: NIL too
@@ -306,13 +296,17 @@ not beginning with - (an option to git) or /, and never going up with .."
 INPUT on its standard input and ENVIRONMENT added; once it has, say DONE (a
 string, or a function of what git printed giving one) and call THEN, when
 given, with what it printed; what went wrong is said when it failed. Its
-status is read again however it ended."
-  (git-in-background doing top arguments
-                     (lambda (text)
-                       (message "~a" (if (functionp done) (funcall done text) done))
-                       (when then (funcall then text)))
-                     :input input :environment environment
-                     :after (lambda () (git-refresh-repository top))))
+status is read again however it ended. Git runs as a job of the current
+buffer (START-GIT-JOB, GIT-JOB-OUTPUT)."
+  (start-git-job doing (lambda (job)
+                         (call-with-git-environment environment arguments
+                                                    (lambda (environment)
+                                                      (git-job-output job top arguments :environment environment
+                                                                                        :input input))))
+                 (lambda (text)
+                   (message "~a" (if (functionp done) (funcall done text) done))
+                   (when then (funcall then text)))
+                 :after (lambda () (git-refresh-repository top))))
 
 (defun git-remote-names (job top)
   "On JOB's thread: the names of the remotes of the repository at TOP."
@@ -410,7 +404,7 @@ actions in the full menus all, in the slim ones those *GIT-SLIM-ACTIONS* names
                      *git-slim-actions* chooses."
                 hidden))))
 
-(define-command git-toggle-full-menus ()
+(define-command git-toggle-full-menus (:cursors :once)
   "Make the git menus of this status show every action, or only the ones
 most used again (*GIT-MENUS*, *GIT-SLIM-ACTIONS*)."
   (let ((full (eq (git-menus-level) :full)))
@@ -764,11 +758,70 @@ relative to it) that PATHS name, its name and, for a rename, its name
 before, as GIT-PARSE-DIFF gives them. An octet that is not UTF-8 is kept as
 its raw byte's character (TUATARA.TEXT:OCTETS-STRING), so that a patch made of
 these lines gives git the very octets the file holds."
-  (git-parse-diff (tuatara.text:octets-string
-                   (git-job-octets job top (append (list "diff" "--no-color" "--no-ext-diff")
-                                                   (and (eq section :staged) (list "--cached" "-M"))
-                                                   (list "--")
-                                                   paths)))))
+  (git-parse-diff (tuatara.text:octets-string (git-job-octets job top (git-diff-arguments section paths)))))
+
+(defun git-diff-arguments (section paths)
+  "The arguments of git diff for the changes of SECTION (:UNMERGED, :UNSTAGED
+or :STAGED) of the files at PATHS."
+  (append (list "diff" "--no-color" "--no-ext-diff")
+          (and (eq section :staged) (list "--cached" "-M"))
+          (list "--")
+          paths))
+
+(defun git-path-plain-p (path)
+  "True when git writes PATH in a diff's first line as it is, unquoted:
+printable ASCII, neither a quote nor a backslash."
+  (every (lambda (c) (and (char< #\Space c #\Rubout) (char/= c #\") (char/= c #\\))) path))
+
+(defun git-read-diffs (job top shown)
+  "On JOB's thread: the changes of the files SHOWN names, each (KEY . PATHS),
+KEY's car its section and PATHS as GIT-READ-DIFF takes them, as a list of
+each (KEY . changes). The files of one section, :UNSTAGED or :STAGED, whose
+names git writes unquoted are read by one git diff, split by file; a name
+that is not UTF-8, which git cannot be given as an argument, is shown so;
+any other is read by a git diff of its own (GIT-READ-DIFF)."
+  (let ((diffs '()) (batches (make-hash-table)))
+    (loop for entry in shown
+          for (key . paths) = entry
+          do (cond ((some (lambda (path) (find-if (lambda (c) (tuatara.text:raw-byte-code-p (char-code c))) path))
+                          paths)
+                    (push (cons key (list (format nil "Not shown: ~a is not UTF-8, and git can be given it only as ~
+                                                       UTF-8~%"
+                                                  (first paths))))
+                          diffs))
+                   ((and (member (car key) '(:unstaged :staged)) (every #'git-path-plain-p paths))
+                    (push entry (gethash (car key) batches)))
+                   (t (push (cons key (git-read-diff job top (car key) paths)) diffs))))
+    (maphash (lambda (section entries)
+               (let ((chunks (git-diff-chunks
+                              (tuatara.text:octets-string
+                               (git-job-octets job top (git-diff-arguments section
+                                                                           (remove-duplicates
+                                                                            (loop for (nil . paths) in entries
+                                                                                  append paths)
+                                                                            :test #'string=)))))))
+                 (loop for (key . paths) in entries
+                       ;; a rename's paths are (NEW OLD), its first line naming OLD then NEW
+                       for first-line = (format nil "diff --git a/~a b/~a"
+                                                (or (second paths) (first paths)) (first paths))
+                       do (push (cons key (git-parse-diff (or (gethash first-line chunks) ""))) diffs))))
+             batches)
+    diffs))
+
+(defun git-diff-chunks (text)
+  "TEXT, what one git diff printed for several files, as a table from the
+first line of each file's part (diff --git a/A b/B) to that part."
+  (let ((table (make-hash-table :test 'equal)) (starts '()))
+    (when (uiop:string-prefix-p "diff --git " text) (push 0 starts))
+    (loop with mark = (format nil "~%diff --git ")
+          for at = (search mark text) then (search mark text :start2 (1+ at))
+          while at do (push (1+ at) starts))
+    (setf starts (nreverse starts))
+    (loop for (start next) on starts
+          for end = (or next (length text))
+          do (setf (gethash (subseq text start (or (position #\Newline text :start start :end end) end)) table)
+                   (subseq text start end)))
+    table))
 
 (defun git-entry-paths (file)
   "The paths FILE, an entry of a status's section (PATH KIND [ORIGINAL]), is
@@ -985,7 +1038,8 @@ middle of and the keys going on with it, when it is."
                                              "(no commit yet)"
                                              (escape-controls (or (second (first (git-state-recent state))) ""))))))
           (and (git-state-upstream state)
-               (list (format nil "Upstream: ~a~:[~*~*~; (~d ahead, ~d behind)~]" (git-state-upstream state)
+               (list (format nil "Upstream: ~a~:[~*~*~; (~d ahead, ~d behind)~]"
+                             (escape-controls (git-state-upstream state))
                              (plusp (+ (git-state-ahead state) (git-state-behind state)))
                              (git-state-ahead state) (git-state-behind state))))
           (let ((words (assoc (git-state-doing state) *git-operation-words*)))
@@ -1035,7 +1089,7 @@ ignores."
     (:submodules "Submodules")
     (:stashes "Stashes")
     (:unpushed (if (git-state-unpushed-to state)
-                   (format nil "Unpushed to ~a" (git-state-unpushed-to state))
+                   (format nil "Unpushed to ~a" (escape-controls (git-state-unpushed-to state)))
                    "Unpushed, on no remote"))
     (:recent "Recent commits")
     (:ignored "Ignored files")
@@ -1254,8 +1308,7 @@ an earlier one end after it."
                                 (stamps (append stamps (git-paths-stamps (nthcdr (length stamps) paths))))
                                 (state (git-read-state job top directory :previous previous :ignored ignored
                                                                          :common common))
-                                (diffs (loop for (key . paths) in shown
-                                             collect (cons key (git-read-diff job top (car key) paths)))))
+                                (diffs (git-read-diffs job top shown)))
                            (values state diffs directory common paths stamps (git-directories-of paths)
                                    (git-elsewhere-notes top) look-only))))
                      (lambda (state diffs directory common paths stamps watched elsewhere look-only)
@@ -1559,7 +1612,7 @@ file git could not join is refused: it is staged whole once put right."
                       (format nil done (git-hunks-words chosen section))
                       :input patch)))))
 
-(define-command git-stage ()
+(define-command git-stage (:cursors :once)
   "Stage the file on the line of the status, or on a section's title all of
 its files; on a hunk, the hunk; with lines selected in hunks, those lines."
   (multiple-value-bind (chosen section) (git-hunks-chosen)
@@ -1593,7 +1646,7 @@ with no commit yet; say DONE once done."
                  (lambda (text) (declare (ignore text)) (message "~a" done))
                  :after (lambda () (git-refresh-repository top))))
 
-(define-command git-unstage ()
+(define-command git-unstage (:cursors :once)
   "Unstage the file on the line of the status, or on a section's title all of
 its files, a rename by both its names; on a hunk, the hunk; with lines
 selected in hunks, those lines."
@@ -1699,7 +1752,7 @@ file left as it is and why (LEFT, each (PATH WHY))."
           (concatenate 'string (string-upcase (subseq words 0 1)) (subseq words 1)))
         "Nothing reversed")))
 
-(define-command git-reverse ()
+(define-command git-reverse (:cursors :once)
   "Reverse the changes of the file on the line of the status (on a
 section's title, of all its files), after asking, which says it cannot be
 undone: git kept no copy of them. A file not tracked, or a new file staged,
@@ -1735,7 +1788,7 @@ files of the section whose title it is, after asking, as \\[git-reverse] does."
                               (message "~a" (git-reverse-words changed moved left)))
                             :after (lambda () (git-refresh-repository top))))))))
 
-(define-command git-toggle-diff ()
+(define-command git-toggle-diff (:cursors :once)
   "Show the changes of the file on the line of the status under it, in hunks,
 the first *GIT-DIFF-LINES* of them, or no longer. On the line saying more lines
 or files are not shown, show more of them. On a section's heading, or another
@@ -1770,11 +1823,11 @@ folded at first, and read once opened."
                                         (t (message "No changes to show")))))
                               :quiet t))))))
 
-(define-command git-next-section ()
+(define-command git-next-section (:cursors :once)
   "Go to the next file or hunk of the status, or the next title."
   (git-go-to-section 1))
 
-(define-command git-previous-section ()
+(define-command git-previous-section (:cursors :once)
   "Go to the previous file or hunk of the status, or the previous title."
   (git-go-to-section -1))
 
@@ -1785,7 +1838,7 @@ folded at first, and read once opened."
                            :test (lambda (entry) (or (not (eq (first entry) :hunk)) (zerop (fifth entry)))))
     (message (if (plusp direction) "No more below" "No more above"))))
 
-(define-command git-visit ()
+(define-command git-visit (:cursors :once)
   "Visit the file on the line of the status, at the line of the hunk's line
 point is on, a file in conflict at its first conflict, its conflicts shown
 \(\\[conflict-markers-mode]); or show the commit or the stash on it, or a
@@ -1877,7 +1930,7 @@ line is first found in what is staged, past the changes not staged above it
                               (git-refresh-repository top))
                             :buffer buffer))))))
 
-(define-command git-stage-hunk ()
+(define-command git-stage-hunk (:cursors :once)
   "Stage the hunk at point: in the status (\\[git]) the one on point's line,
 as \\<git-status-mode>\\[git-stage] does; in a file's own buffer, saved, the change git sees at
 point's line, as the file is on disk."
@@ -1885,7 +1938,7 @@ point's line, as the file is on disk."
       (git-stage)
       (git-file-hunk :stage)))
 
-(define-command git-unstage-hunk ()
+(define-command git-unstage-hunk (:cursors :once)
   "Unstage the hunk at point: in the status (\\[git]) the one on point's
 line, as \\<git-status-mode>\\[git-unstage] does; in a file's own buffer, saved, the change staged
 at point's line."

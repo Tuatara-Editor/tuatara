@@ -42,7 +42,7 @@ DEFAULT, the number offered: the number typed, or DEFAULT when nothing is.
 Asks again, saying REFUSAL first, while what is typed is no whole number that
 VALID, a function of it, is true for (as standard, more than 0). DETAILS are
 shown beside it while it is asked (CALL-WITH-QUESTION-DETAILS)."
-  (read-number-as (lambda (text) (and (every #'digit-char-p text) (parse-integer text)))
+  (read-number-as (lambda (text) (whole-number text :digits-only t :most-digits 18))
                   prompt default valid refusal details))
 
 (defun read-decimal-number (prompt default &key (valid #'plusp) (refusal "Not a number above 0.") details)

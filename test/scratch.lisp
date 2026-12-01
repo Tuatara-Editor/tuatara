@@ -619,12 +619,12 @@ does not take: longer than the editor waits for an evaluation it stopped to end.
       (tuatara.defaults::lisp-repl-results
        (tuatara.defaults::make-evaluation :kind :values :count 1 :output "" :package *package*)))
   (is string= "#<a value that cannot be printed: no printing here>"
-      (tuatara.defaults::value-preview (make-unprintable-sample)))
+      (tuatara.defaults::lisp-completion-value-preview (make-unprintable-sample)))
   (is string= "(1 2 3) ; \"a b\"" (tuatara.defaults::format-values (list '(1 2 3) (format nil "a~%b"))))
   ;; a huge value is printed only as far as is shown, never whole first
   (let ((big (make-string 20000000 :initial-element #\a)))
     (dolist (show (list #'tuatara.defaults::format-values
-                        (lambda (values) (tuatara.defaults::value-preview (first values)))))
+                        (lambda (values) (tuatara.defaults::lisp-completion-value-preview (first values)))))
       (let ((before (sb-ext:get-bytes-consed)))
         (true (search "aaa" (funcall show (list (vector big)))))
         (true (< (- (sb-ext:get-bytes-consed) before) 4000000) "~:d octets" (- (sb-ext:get-bytes-consed) before))))))

@@ -90,19 +90,6 @@ of one of Tuatara's."
 LENGTH, the octets up to the first zero."
   (tuatara.text:lenient-string (sap-octets pointer length)))
 
-(sb-ext:defglobal **physical-memory** nil
-  "The octets of memory the machine has, once asked (PHYSICAL-MEMORY).")
-
-(defun physical-memory ()
-  "The octets of memory the machine has, or 0 when the system does not say;
-asked of it once."
-  (or **physical-memory**
-      (setf **physical-memory**
-            (flet ((conf (name)
-                     (tuatara.runtime:%sysconf name)))
-              (let ((pages (conf 85)) (size (conf 30)))      ; _SC_PHYS_PAGES, _SC_PAGESIZE
-                (if (and (plusp pages) (plusp size)) (* pages size) 0))))))
-
 (defvar *syntax-helper-memory* (* 4 1024 1024 1024)
   "The octets of memory each program parsing for the editor (its syntax
 helper, which runs the grammars) may take, 4 GB; NIL for no limit. A
@@ -692,7 +679,6 @@ reply read late is read on."
                              (call-open call) nil)
                        (return (setf (call-status call) status)))))))))))
 
-
 (defmacro with-call ((call helper op) &body body)
   "Run BODY with CALL a connection to HELPER (CALL-SEND) no other call uses,
 begun as a request of OP, given back after; nothing when HELPER has ended,
@@ -1213,10 +1199,14 @@ for it meanwhile makes, as soon as it is made."
     (setf (tuatara.buffer:buffer-local buffer :syntax-helper-forgotten) t))
   (forget-buffer-helper buffer))
 
-(defun helper-memory (helper)
+(defun helper-memory (helper &key quick)
   "What HELPER says of its memory: the octets its trees and grammars hold,
 whether the memory it keeps for running short is kept, and the octets it may
-still take (-1 for no limit), as three values; NIL when it has ended."
+still take (-1 for no limit), as three values; NIL when it has ended. With
+QUICK, for the editor's thread, NIL too when it does not answer within
++QUICK-ANSWER-WAIT+ seconds, the helper left running."
   (with-call (call helper +op-memory+)
-    (when (eql 0 (call-send call))
+    (when (eql 0 (if quick
+                     (call-send call :seconds +quick-answer-wait+ :late :drop)
+                     (call-send call)))
       (values (reply-i64-at call 0) (= 1 (reply-u32 call 2)) (reply-i64-at call 16)))))

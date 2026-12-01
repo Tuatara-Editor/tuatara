@@ -137,8 +137,7 @@ with a letter, a . / or ~, or have a . or / in its name."
   (declare (type simple-string line) (type fixnum end first token-end second) (optimize speed))
   (flet ((starts (prefix &optional (at 0))
            (declare (type simple-string prefix) (type fixnum at))
-           (let ((stop (+ at (length prefix))))
-             (and (<= stop end) (string= prefix line :start2 at :end2 stop))))
+           (tuatara.text:string-at-p prefix line at end))
          (ends (suffix &optional (at token-end))
            (declare (type simple-string suffix) (type fixnum at))
            (let ((from (- at (length suffix))))
@@ -1083,7 +1082,7 @@ nothing runs."
         (compile-in (compile-run-command run) (compile-run-directory run))
         (message "Nothing has run here"))))
 
-(define-command compile ()
+(define-command compile (:cursors :once)
   "Run a command asked for, a build or the tests (make -k, cargo build, pytest),
 with your shell from the root of the project the current buffer's file is in
 \(see *PROJECT-ROOT-MARKERS*), or from its directory when it is in none, and

@@ -595,7 +595,8 @@ is drawn as an outline there while you type in the minibuffer.
  count prompt    answer
 #+end_example
 
-Press ~RET~ to give the answer, or ~C-g~ or ~ESC~ to give up. Before the prompt
+Press ~RET~ to give the answer, or ~C-g~ or ~ESC~ to give up. A click in a
+window's text gives up too, and puts the cursor there. Before the prompt
 Tuatara may show a count, such as =3/12=, which means the third of twelve
 choices. A search shows which match the cursor is at and how many there are.
 =*/0= means nothing matches but what you typed can be taken, and =!/0= means it

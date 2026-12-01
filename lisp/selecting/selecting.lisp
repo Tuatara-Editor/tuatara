@@ -54,7 +54,7 @@ both.
 ;;; Selections: the mark, and visual-line sessions started with V
 
 (defun line-selection-anchor (&optional (buffer (current-buffer)))
-  "The byte offset of the line where the visual-line session started, or NIL."
+  "The octet offset of the line where the visual-line session started, or NIL."
   (tuatara.buffer:buffer-local buffer 'line-selection-anchor))
 
 (defun line-selection-clear (&optional (buffer (current-buffer)))
@@ -225,7 +225,7 @@ one is active, else as MOTION, the command moving by a line, would."
 ;;; Delete, change, copy, paste
 
 (defun char-span (count)
-  "Two values: the byte range of COUNT characters after point (before it when
+  "Two values: the octet range of COUNT characters after point (before it when
 COUNT is negative), a letter with its accents or an emoji with its skin tone
 one (CLUSTER-FORWARD), clipped to the text, or NIL for a zero count."
   (unless (zerop count)
@@ -417,7 +417,7 @@ functions."
         (tuatara.text:anchor-move last version now)
         (setf (tuatara.buffer:buffer-local b 'selection-last-anchor) (tuatara.text:make-anchor version now)))))
 
-(define-command jump-back ()
+(define-command jump-back (:cursors :once)
   "Rotate to the next stored position in the ring and jump there; press again
 to cycle. Meant for taking back a mis-keyed jump. Cursors that ended (a key
 they do not have, \\`C-g' twice, a click) are one position of the ring:
@@ -600,10 +600,10 @@ language's mode indents them. The selection ends."
 ;;; Repeating a change with its selection
 
 (defvar *text-object-commands-found* nil
-  "SELECTION-OBJECT-COMMANDS as last found, with the keymap generation it was
+  "TEXT-OBJECT-COMMANDS as last found, with the keymap generation it was
 found in: (GENERATION . COMMANDS).")
 
-(defun selection-object-commands ()
+(defun text-object-commands ()
   "The commands NORMAL state selects a text object with: those it binds under
 \\`m' that make a selection of a kind (a word, a sentence, a pair ...). Found
 again only when keys have changed."
@@ -681,7 +681,7 @@ with how many it took, anything else as a selection to measure."
            (setf (tuatara.buffer:buffer-local buffer 'selection-maker) nil)
            (when (and before entry (eq (car entry) command))
              (setf *repeat-selection* (cons entry before))))
-          ((member command (selection-object-commands))
+          ((member command (text-object-commands))
            (let ((maker (tuatara.buffer:buffer-local buffer 'selection-maker)))
              (setf (tuatara.buffer:buffer-local buffer 'selection-maker)
                    (cons command (+ (if (and (consp maker) (eq (car maker) command) before) (cdr maker) 0)

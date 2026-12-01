@@ -128,6 +128,10 @@ sixth" "C-u M-^" "third<POINT> sixth")
   <POINT>(a)" "M-^" "'<POINT>(a)")
     (:lisp-mode "(
   <POINT>a)" "M-^" "(<POINT>a)")
+    (:emacs-lisp-mode "'
+  <POINT>(a)" "M-^" "'<POINT>(a)")
+    (:scheme-mode "(a '
+  <POINT>(b))" "M-^" "(a '<POINT>(b))")
     (nil "a  <POINT>  b" "M-\\" "a<POINT>b")
     (nil "a  <POINT>  b" "C-u M-\\" "a<POINT>  b")
     (nil "a  <POINT>  b" "M-x j u s t - o n e - s p a c e RET" "a <POINT>b")

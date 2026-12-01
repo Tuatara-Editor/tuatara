@@ -442,12 +442,12 @@ goes along point's line instead, sideways (WINDOW-PAGE-SIDEWAYS)."
                         window (* direction (max 1 (- (tuatara.display:window-height window) 2)))))
           (tuatara.display:window-page-sideways window direction)))))
 
-(define-command scroll-up-command ()
+(define-command scroll-up-command (:cursors :once)
   "Scroll the window forward by nearly a screenful: by the rows it shows, where
 long lines wrap. With a count, that many rows; back when it is negative."
   (scroll-by-count (current-window) 1))
 
-(define-command scroll-down-command ()
+(define-command scroll-down-command (:cursors :once)
   "Scroll the window backward by nearly a screenful: by the rows it shows, where
 long lines wrap. With a count, that many rows; forward when it is negative."
   (scroll-by-count (current-window) -1))
@@ -458,7 +458,7 @@ mouse (\\[scroll-by-wheel]).
 - a whole number, 1 or more: the lines. 3 as standard."
   :values (integer 1 *))
 
-(define-command scroll-by-wheel ()
+(define-command scroll-by-wheel (:cursors :once)
   "Scroll the window under the mouse, else the selected one, as the mouse wheel
 turned: *WHEEL-SCROLL-LINES* lines on for \\`<wheel-down>', back for
 \\`<wheel-up>'; that window's point stays in view."
@@ -469,7 +469,7 @@ turned: *WHEEL-SCROLL-LINES* lines on for \\`<wheel-down>', back for
                                    (* (if (and key (eq (tuatara.frontend:key-base key) :wheel-up)) -1 1)
                                       *wheel-scroll-lines*))))
 
-(define-command recenter ()
+(define-command recenter (:cursors :once)
   "Scroll so that the current line is in the middle of the window."
   (tuatara.display:window-recenter (current-window)))
 
@@ -584,19 +584,19 @@ Refused when *TEXT-SCAN-LIMIT* comes first."
              (when (and (= p scan) (> scan limit)) (refuse "No start of the word within ~a" (scan-limit-words))))
     p))
 
-(defun sexp-end-after (buffer position)
+(defun sexp-end-after (buffer position &key (limit *text-scan-limit*))
   "The byte offset where the balanced expression after POSITION in BUFFER
 ends, by the text alone: skipping whitespace, then a bracketed group or a
 symbol. Brackets in strings and comments are not told apart. A second value is
 false when the brackets do not balance (no partner before the end of the text,
-or within *TEXT-SCAN-LIMIT*); the offset is then just after the bracket. A
-symbol without its end within *TEXT-SCAN-LIMIT* is refused."
+or within LIMIT octets, *TEXT-SCAN-LIMIT* by default); the offset is then just
+after the bracket. A symbol without its end within *TEXT-SCAN-LIMIT* is refused."
   (let ((p (skip-blanks buffer position)) (balanced t))
     (let ((c (tuatara.buffer:buffer-char-at buffer p)))
       (cond ((null c))
             ((find c tuatara.text:*openers*)
              (let ((end (tuatara.text:rope-bracket-match (tuatara.buffer:buffer-text buffer) p
-                                                         :limit *text-scan-limit*)))
+                                                         :limit limit)))
                (if end
                    (setf p end)
                    (setf p (tuatara.buffer:buffer-forward-char buffer p) balanced nil))))
@@ -604,13 +604,13 @@ symbol without its end within *TEXT-SCAN-LIMIT* is refused."
             (t (setf p (symbol-run-end buffer p)))))
     (values p balanced)))
 
-(defun sexp-start-before (buffer position)
+(defun sexp-start-before (buffer position &key (limit *text-scan-limit*))
   "The byte offset where the balanced expression ending at or before POSITION
 in BUFFER begins, by the text alone: skipping whitespace backward, then a
 bracketed group or a symbol with any quote before it. Brackets in strings and
 comments are not told apart. A second value is false when the brackets do not
-balance (no partner after the start of the text, or within
-*TEXT-SCAN-LIMIT*); the offset is then that of the bracket. A symbol without
+balance (no partner after the start of the text, or within LIMIT octets,
+*TEXT-SCAN-LIMIT* by default); the offset is then that of the bracket. A symbol without
 its start within *TEXT-SCAN-LIMIT* is refused."
   (let ((p position) (balanced t))
     (setf p (skip-blanks buffer p :backward t))
@@ -618,7 +618,7 @@ its start within *TEXT-SCAN-LIMIT* is refused."
       (cond ((null c))
             ((find c tuatara.text:*closers*)
              (let ((start (tuatara.text:rope-bracket-match (tuatara.buffer:buffer-text buffer) p :backward t
-                                                           :limit *text-scan-limit*)))
+                                                           :limit limit)))
                (if start
                    (setf p start)
                    (setf p (tuatara.buffer:buffer-forward-char buffer p -1) balanced nil))))
@@ -773,6 +773,32 @@ Consecutively typed characters form one undo group. With an input method on
            (goto (tuatara.buffer:buffer-insert (current-buffer) (point) string :group (typing-goes-on-p)))
            (unless (prefix-argument)
              (run-hook *post-self-insert-functions* (current-buffer) (tuatara.frontend:key-base key)))))))))
+
+(defun insert-lines-alone (buffer lines)
+  "Put LINES, strings, in BUFFER at point each on a line of its own and return
+the octet where the first starts and the octet after the last. On a line
+holding only blanks they replace the blanks; elsewhere the line is split at
+point, so that no text of it shares a line with them. Point is left after them."
+  (flet ((text-between-p (start end)
+           (not (tuatara.text:blank-text-p (tuatara.buffer:buffer-string buffer :start start :end end)))))
+    (let* ((point (tuatara.buffer:buffer-point buffer))
+           (line-start (tuatara.buffer:buffer-line-start buffer point))
+           (line-end (tuatara.buffer:buffer-line-end buffer point))
+           (blank (not (text-between-p line-start line-end)))
+           (newline (tuatara.buffer:buffer-newline buffer))
+           (before (and (not blank) (text-between-p line-start point)))
+           (after (and (not blank) (text-between-p point line-end)))
+           (text (format nil "~{~a~}" (loop for (line . more) on lines collect line when more collect newline)))
+           (from (if blank line-start point))
+           (first (+ from (if before (length newline) 0)))
+           (end (+ first (length (tuatara.text:string-octets text)))))
+      (tuatara.buffer:buffer-edit
+       buffer (vector (tuatara.text:make-edit
+                       from (if blank line-end point)
+                       (tuatara.text:string-octets
+                        (concatenate 'string (if before newline "") text (if after newline ""))))))
+      (setf (tuatara.buffer:buffer-point buffer) end)
+      (values first end))))
 
 ;;; Indenting lines
 
@@ -1257,6 +1283,12 @@ made a string."
 each with the buffers it came from: they leave the kill ring with any of
 those buffers (FORGET-PLAINTEXT-COPIES).")
 
+(defvar *kills-gathered* nil
+  "While one command runs at every cursor in turn, a list of one: what the
+cursor at hand has killed so far, or NIL. KILL-TEXT puts a kill there rather
+than on the kill ring, so that once every cursor has run their kills are one
+kill of a part a cursor (KILL-IN-PARTS).")
+
 (defun kill-text (text &key (append (kill-command-p (editor-last-command *editor*))) (prepend nil) (before nil))
   "Put TEXT on the kill ring, a string, or a rope for a kill too large for the
 system clipboard (REGION-TEXT); appending or prepending to the last kill when
@@ -1264,7 +1296,18 @@ the previous command was a kill too, and on the system clipboard
 (SEND-TO-CLIPBOARD). BEFORE, a text too, goes in front: of the last kill when
 TEXT is appended to it, else of TEXT, so that a kill made on both sides of
 point changes the ring once. A kill from a decrypted file's text is noted with
-its buffer, to leave the ring with it (*PLAINTEXT-KILLS*)."
+its buffer, to leave the ring with it (*PLAINTEXT-KILLS*). While a command
+runs at every cursor, the kill is kept for the cursor at hand instead
+\(*KILLS-GATHERED*); its value is then what that cursor has killed."
+  (when *kills-gathered*
+    (let ((had (car *kills-gathered*)))
+      (return-from kill-text
+        (setf (car *kills-gathered*)
+              (cond ((and append had)
+                     (let ((joined (if prepend (kill-join text had) (kill-join had text))))
+                       (if before (kill-join before joined) joined)))
+                    (before (kill-join before text))
+                    (t text))))))
   (let* ((ring (editor-kill-ring *editor*))
          (sources (and append ring (gethash (first ring) *plaintext-kills*))))
     (flet ((in-front (kill) (if before (kill-join before kill) kill)))
@@ -1557,7 +1600,7 @@ buffers where marks were set."
                       (message "Mark activated"))))
           (t (push-mark-at-point nil nil)))))
 
-(define-command pop-global-mark ()
+(define-command pop-global-mark (:cursors :once)
   "Go to the newest mark of the global mark ring, in its buffer, that mark going
 to the ring's far end. Pressed again and again (\\[pop-global-mark]), it goes
 back through the buffers where marks were set, and round."
@@ -1584,7 +1627,7 @@ back through the buffers where marks were set, and round."
   "Functions of no arguments \\[keyboard-quit] calls before it quits: what is
 shown until then lets go (a search's matches lit after it ended).")
 
-(define-command keyboard-quit ()
+(define-command keyboard-quit (:cursors :once)
   "Abandon the current operation and deactivate the region; what stays shown
 until then goes, such as the matches of the last search. In the view of a
 picture or a PDF, its decoding under way stops."

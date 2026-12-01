@@ -612,7 +612,7 @@ meanwhile until the new one is ready."
                         pieces)
                       :name "*Health*" :mode 'health-mode)))
 
-(define-command check-health ()
+(define-command check-health (:cursors :once)
   "Show what each language and major mode has here.
 For each language, whether its tree-sitter grammar is found, and whether each
 set of its rules is there and works (colours, indentation, selection, other

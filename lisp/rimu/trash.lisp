@@ -71,11 +71,7 @@ looked at again just before they are changed, each trash once."
 (defun mount-field (raw)
   "RAW, a field of /proc/self/mounts, its \\NNN (a space, a tab, a line feed, a
 backslash, in octal) made the characters again."
-  (cl-ppcre:regex-replace-all "\\\\([0-7]{3})" raw
-                              (lambda (match code)
-                                (declare (ignore match))
-                                (string (code-char (parse-integer code :radix 8))))
-                              :simple-calls t))
+  (tuatara.text:escaped-codes-decoded raw "\\\\([0-7]{3})" 8))
 
 (defparameter *mounts-file* "/proc/self/mounts"
   "The list of the drives mounted, as the system gives it, where the trashes of
@@ -175,7 +171,7 @@ top directory (GROUP-SECTIONS)."
   "The cells of THING's line, marked MARK, in the list of the trash."
   (let ((directory (trashed-directory thing)))
     (list (list-mark-sign mark)
-          (cons (escape-controls (format nil "~a~:[~;/~]" (tuatara.io:native-file-name (trashed-path thing)) directory))
+          (cons (format nil "~a~:[~;/~]" (tuatara.io:native-file-name (trashed-path thing)) directory)
                 (or (list-mark-face mark) (and directory :list-directory)))
           (substitute #\Space #\T (trashed-date thing))
           (abbreviated-path (tuatara.io:parent-path (trashed-path thing))))))
@@ -276,7 +272,7 @@ could not be read."
                     (lambda (list) (declare (ignore list)) *trash-changes*)
                     (lambda (list window) (declare (ignore window)) (rimu-trash-read list)))
 
-(define-command trash-manager ()
+(define-command trash-manager (:cursors :once)
   "List what is in the trash, as the buffer list (\\[buffer-manager]) lists buffers: a
 section for your own trash and one for each drive's, the last to go there
 first, each thing's name, when it went and where it was. There
@@ -408,7 +404,7 @@ background (TRASH-DELETE-THINGS); they cannot be put back."
                             :details +cannot-be-put-back+))
            (trash-delete-things things list)))))
 
-(define-command rimu-trash-restore ()
+(define-command rimu-trash-restore (:cursors :once)
   "Put the marked things (>), or with none marked the one on the current line,
 back where they were, after asking, where they go said; another name asked
 for when one's is taken, the directories above it made again when they are
@@ -436,7 +432,7 @@ selected."
                         (lambda (b) (display-buffer b :other t))
                         (lambda (b) (show-buffer b)))))
 
-(define-command rimu-trash-empty ()
+(define-command rimu-trash-empty (:cursors :once)
   "Empty the trash: everything the list of the trash shows deleted for good,
 after asking twice, in the background."
   (let* ((list (current-buffer))

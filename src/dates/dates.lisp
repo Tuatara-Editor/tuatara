@@ -7,7 +7,7 @@
 ;;;; 6. Local time reaches back before 1900: times before 1901 are counted in
 ;;;; the offset from universal time the time zone has at the start of 1901.
 ;;;; FORMAT-TIME and FORMAT-DAY write a time in a pattern of strftime's %
-;;;; specifiers, padded as Emacs's format-time-string pads them.
+;;;; specifiers, with - to leave out the padding, ^ for capitals and : in %:z.
 
 (in-package #:tuatara.dates)
 
@@ -304,8 +304,15 @@ NIL for none."
   "SECONDS, how long something took or may take, in words: 1 second, 0.25
 seconds, 2.4 seconds, 3 minutes 12 seconds, 2 hours 5 minutes, 1 day 0 hours.
 A whole number of seconds is said without a fraction, less than a second to two
-significant digits, any other to a tenth."
-  (let ((seconds (if (and (>= seconds 1) (< seconds 60)) (/ (round seconds 1/10) 10) seconds)))
+significant digits, any other to a tenth; less than none (a clock set back)
+as 0 seconds."
+  (let* ((seconds (max 0 seconds))
+         (seconds (cond ((and (>= seconds 1) (< seconds 60)) (/ (round seconds 1/10) 10))
+                        ((and (plusp seconds) (< seconds 1))
+                         ;; two significant digits, 0.996 rounding up to a whole second
+                         (let ((scale (expt 10 (max 1 (- 1 (floor (log seconds 10)))))))
+                           (/ (round (* seconds scale)) scale)))
+                        (t seconds))))
     (multiple-value-bind (minutes rest) (floor seconds 60)
       (cond ((and (< seconds 60) (= seconds (round seconds)))
              (format nil "~d second~:p" (round seconds)))
@@ -455,7 +462,7 @@ date. O(length of INPUT)."
 (defun ascii-digit (text i end)
   "The value of the digit 0 to 9 at index I of TEXT, or NIL when there is
 none before END."
-  (and (< i end) (let ((c (char text i))) (and (char<= #\0 c #\9) (- (char-code c) 48)))))
+  (and (< i end) (tuatara.text:ascii-digit-p (char text i))))
 
 (declaim (inline fixed-digits short-digits char-at-p))
 (defun fixed-digits (text start count end)
@@ -721,7 +728,8 @@ east of UTC, as day and nanoseconds in UTC: two values."
 own zone: 2024-03-01 12:00:00 +13:00; TEXT as it is when it is no such date.
 Two more values: the universal time it names (its zone taken as UTC when it
 gives none), NIL when it names none; and its zone in minutes east of UTC, NIL
-when it gives none."
+when it gives none. A zone past 23 hours or 59 minutes is shown as the PDF
+writes it, and names no time and no zone."
   (let* ((text (or text ""))
          (end (length text))
          (at (if (char-at-p text 0 end "D") 1 0))
@@ -730,7 +738,7 @@ when it gives none."
     (if (null year)
         text
         ;; month, day, hour, minute and second, two digits each, as far as written
-        (let ((parts (list 1 1 0 0 0)) (zone nil) (mark nil))
+        (let ((parts (list 1 1 0 0 0)) (zone nil) (mark nil) (written-zone nil))
           (incf at 4)
           (loop for cell on parts
                 for part = (fixed-digits text at 2 end)
@@ -740,13 +748,18 @@ when it gives none."
             (let* ((hours (fixed-digits text (1+ at) 2 end))
                    (after (if (char-at-p text (+ at 3) end "'") (+ at 4) (+ at 3)))
                    (minutes (and hours (fixed-digits text after 2 end))))
-              (setf zone (* (if (char= mark #\-) -1 1) (+ (* 60 (or hours 0)) (or minutes 0))))))
+              (if (and (<= (or hours 0) 23) (<= (or minutes 0) 59))
+                  (setf zone (* (if (char= mark #\-) -1 1) (+ (* 60 (or hours 0)) (or minutes 0))))
+                  ;; the sign, the hours, and the minutes with the quotes around them as written
+                  (let ((zone-end (if minutes (+ after 2) (+ at 3))))
+                    (setf written-zone
+                          (subseq text at (if (char-at-p text zone-end end "'") (1+ zone-end) zone-end)))))))
           (destructuring-bind (month day hour minute second) parts
             (values
              (format nil "~4,'0d-~2,'0d-~2,'0d ~2,'0d:~2,'0d:~2,'0d~@[ ~a~]" year month day hour minute second
-                     (cond ((null zone) nil) ((char= mark #\Z) "UTC")
+                     (cond (written-zone written-zone) ((null zone) nil) ((char= mark #\Z) "UTC")
                            (t (format nil "~c~2,'0d:~2,'0d" mark (floor (abs zone) 60) (mod (abs zone) 60)))))
-             (and (valid-date-p year month day) (<= hour 23) (<= minute 59) (<= second 59)
+             (and (null written-zone) (valid-date-p year month day) (<= hour 23) (<= minute 59) (<= second 59)
                   (utc-universal-time year month day hour minute second (or zone 0)))
              zone))))))
 

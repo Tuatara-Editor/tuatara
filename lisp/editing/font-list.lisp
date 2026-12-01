@@ -79,7 +79,7 @@ search filters (\\[search-filter-regex])."
     (set-search-filtering buffer :nouns "fonts" :heading #'consp)
     (render-pieces buffer pieces :point point :entries lines :refill 'font-list-refill)))
 
-(define-command font-list ()
+(define-command font-list (:cursors :once)
   "List every font installed in *Fonts*, the fixed-width ones first: each family
 with its variants, the line of the init file that chooses each, and a sample
 written in it. \\<font-list-mode>\\[font-list-use] on a variant shows the window

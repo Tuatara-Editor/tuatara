@@ -504,8 +504,7 @@ log keeps it: - State \"DONE\" from \"TODO\" [2026-10-01 Thu 18:00]."
          (end (string-line-end text start))
          (at (or (position-if-not #'space-or-tab-char-p text :start start :end end) end))
          (mark "- State \""))
-    (and (<= (+ at (length mark)) end)
-         (string= mark text :start2 at :end2 (+ at (length mark))))))
+    (tuatara.text:string-at-p mark text at end)))
 
 (defun org-fontify-item (node)
   "An item: its checkbox in :org-checkbox, a description's term in :org-list-dt."
@@ -606,14 +605,13 @@ LAST, kept and given again while the text, the range, the blocks and the
 rules compiled are as they were; the last eight ranges asked for are kept,
 but not those made before the program parsing the code was running. True as
 a second value when the colours are kept."
-  (let* ((key (list (tuatara.buffer:buffer-version buffer) first last *org-src-blocks*
-                    (car tuatara.syntax:*rules-generation*)))
-         (cache (tuatara.buffer:buffer-local buffer 'org-src-colours))
-         (hit (assoc key cache :test #'equal)))
-    (if hit
-        (values (cdr hit) t)
-        (multiple-value-bind (ranges whole) (org-src-highlights buffer rope *org-src-blocks* first last)
-          (when whole
-            (setf (tuatara.buffer:buffer-local buffer 'org-src-colours)
-                  (cons (cons key ranges) (subseq cache 0 (min 7 (length cache))))))
-          (values ranges whole)))))
+  (values (tuatara.syntax:keep-lately
+           (list (tuatara.buffer:buffer-version buffer) first last *org-src-blocks*
+                 (car tuatara.syntax:*rules-generation*))
+           (multiple-value-bind (ranges whole) (org-src-highlights buffer rope *org-src-blocks* first last)
+             (unless whole
+               (return-from org-src-cached-highlights (values ranges nil)))
+             ranges)
+           (tuatara.buffer:buffer-local buffer 'org-src-colours)
+           :most 8)
+          t))

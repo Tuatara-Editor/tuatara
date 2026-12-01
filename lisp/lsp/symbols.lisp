@@ -159,7 +159,7 @@ headings."
 
 ;;; The project's names
 
-(define-command lsp-find-symbol ()
+(define-command lsp-find-symbol (:cursors :once)
   "Go to a function, type or other name of the current buffer's project, as
 its language server finds them by what you type (the name at point offered):
 each is listed with what it is and where, and the one chosen is gone to."

@@ -124,7 +124,8 @@ and the first sentence of its docstring at the right."
     ;; by name, the package's own (made as the package loaded, not while the editor runs) taken
     (loop for symbol being the hash-keys of *commands*
           do (let* ((name (symbol-name symbol)) (kept (gethash name named)))
-               (when (or (null kept) (and (command-made-while-running-p kept) (not (command-made-while-running-p symbol))))
+               (when (or (null kept)
+                         (and (command-made-while-running-p kept) (not (command-made-while-running-p symbol))))
                  (setf (gethash name named) symbol))))
     (loop for symbol being the hash-values of named
           unless (and (not everywhere) (or (key-only-command-p symbol) (command-refusal-reason symbol)))
@@ -185,7 +186,7 @@ nothing is offered, say so, unless QUIET."
                 (multiple-value-call #'complete (word-completion-at-point b (point)))))
           (mode-completion-at-point (buffer-major-mode b) b (point))))))
 
-(define-command execute-extended-command ()
+(define-command execute-extended-command (:cursors :once)
   "Run a command chosen by name, with completion over every command: the
 candidates show each command's keys and the first line of its documentation."
   (let ((chosen (completing-read "M-x " (command-candidates) :require-match t :history *command-history*)))
@@ -200,4 +201,4 @@ candidates show each command's keys and the first line of its documentation."
       (let ((refusal (mode-command-refusal chosen)))
         (if refusal
             (message "~a" refusal)
-            (funcall (find-command chosen)))))))
+            (call-command chosen))))))

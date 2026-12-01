@@ -26,10 +26,26 @@ that it never runs the editor out of memory. The answer changes as other
 work runs: ask again for each piece of work rather than keeping it."
   (or setting (floor (heap-free) 4)))
 
+(defvar *room-collection-failed-at* nil
+  "When a collection made for HEAP-ROOM-P last left less room than asked for,
+in internal time units; NIL before.")
+
+(defparameter *room-collection-pause* 10
+  "Seconds after a collection that did not make the room asked for (HEAP-ROOM-P)
+before another is made for the same purpose.")
+
 (defun heap-room-p (octets)
-  "True when the heap has OCTETS free, its garbage collected first when it has not."
+  "True when the heap has OCTETS free, its garbage collected first when it has not.
+A collection that left less than that is not made again for ten seconds
+\(*ROOM-COLLECTION-PAUSE*): asked at every key, with the heap full of data in
+use, each would stop the editor for as long as a full collection takes."
   (or (> (heap-free) octets)
-      (progn (sb-ext:gc :full t) (> (heap-free) octets))))
+      (and (or (null *room-collection-failed-at*)
+               (>= (- (get-internal-real-time) *room-collection-failed-at*)
+                   (* *room-collection-pause* internal-time-units-per-second)))
+           (progn (sb-ext:gc :full t)
+                  (or (> (heap-free) octets)
+                      (progn (setf *room-collection-failed-at* (get-internal-real-time)) nil))))))
 
 ;;; How often
 

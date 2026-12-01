@@ -161,7 +161,7 @@ places used last, or say there is none yet."
       (step-place *places-in-force* direction)
       (message "No list of places yet: \\[compile], \\[search-in-files] or a language server's diagnostics make one")))
 
-(define-command next-place ()
+(define-command next-place (:cursors :once)
   "Go to the next place of the list of places used last: the next line naming
 a file and line in a compile's output (\\[compile]), the next line a search of
 files found (\\[search-in-files]), the next place the language servers found
@@ -170,7 +170,7 @@ file opens it at that line, in another window from the list itself, else in
 this one."
   (step-place-in-force 1))
 
-(define-command previous-place ()
+(define-command previous-place (:cursors :once)
   "Go to the place before the one gone to last in the list of places used
 last: a compile's output (\\[compile]), the lines a search of files found
 \(\\[search-in-files]), the places the language servers found something

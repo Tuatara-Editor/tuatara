@@ -649,6 +649,18 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
         (mapcar (lambda (picture) (tuatara.defaults::formula-text (tuatara.defaults::inline-picture-source picture)))
                 (tuatara.defaults::latex-formulas b 0 (tuatara.buffer:buffer-size b))))))
 
+(define-test (inline-pictures latex-formulas-not-in-verbatim-from-below-a-blank)
+  ;; a window that starts below a blank line inside a verbatim text shows no formula of that text
+  (let* ((text (format nil "\\begin{document}~%\\begin{verbatim}~%first~%~%$x^2$ in verbatim~%\\end{verbatim}~%$y$~%"))
+         (b (tuatara.buffer:make-buffer "*latex-verbatim-test*" :text text)))
+    (unwind-protect
+         (flet ((sources (start)
+                  (mapcar (lambda (p) (tuatara.defaults::formula-text (tuatara.defaults::inline-picture-source p)))
+                          (tuatara.defaults::latex-formulas b start (tuatara.buffer:buffer-size b)))))
+           (is equal '("$y$") (sources 0))
+           (is equal '("$y$") (sources (search "$x^2$" text))))
+      (tuatara.buffer:kill-buffer b))))
+
 (define-test (inline-pictures latex-formulas-drawn)
   ;; a LaTeX file whose preamble takes in a package of its own the sandbox does not show: its formulas drawn all
   ;; the same, after *formula-preamble*

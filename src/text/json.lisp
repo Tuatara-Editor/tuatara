@@ -78,11 +78,6 @@ found (JSON-PATH-BOUNDS)."
   "Signal a JSON-ERROR saying WHAT was wrong where SCAN has got to."
   (error 'json-error :text what :position (json-scan-i scan)))
 
-(declaim (inline json-decimal))
-(defun json-decimal (c)
-  "The weight of C, an ASCII digit, or NIL: digits of other scripts are not JSON."
-  (and (char<= #\0 c #\9) (- (char-code c) 48)))
-
 (declaim (inline json-at-p json-digit-at))
 (defun json-at-p (scan c &optional (offset 0))
   "True when the character OFFSET past where SCAN has got to is C."
@@ -94,7 +89,7 @@ found (JSON-PATH-BOUNDS)."
   "The weight of the ASCII digit OFFSET past where SCAN has got to, or NIL."
   (with-json-scan (scan)
     (let ((j (+ i offset)))
-      (and (< j end) (json-decimal (char text j))))))
+      (and (< j end) (ascii-digit-p (char text j))))))
 
 (defun json-blank (scan)
   "Move SCAN past white space."
@@ -111,7 +106,7 @@ found (JSON-PATH-BOUNDS)."
 (defun json-word (scan word value)
   "Move SCAN past WORD, true, false or null, and return VALUE."
   (with-json-scan (scan)
-    (unless (and (<= (+ i (length word)) end) (string= word text :start2 i :end2 (+ i (length word))))
+    (unless (string-at-p word text i end)
       (json-fail scan "a word other than true, false or null"))
     (incf i (length word))
     value))
@@ -121,7 +116,7 @@ found (JSON-PATH-BOUNDS)."
   (with-json-scan (scan)
     (and (<= (+ at 4) end)
          (loop for j from at below (+ at 4)
-               always (and (char< (char text j) #\Rubout) (digit-char-p (char text j) 16)))
+               always (ascii-digit-p (char text j) 16))
          (parse-integer text :start at :end (+ at 4) :radix 16))))
 
 (defun json-escape (scan out)
@@ -293,7 +288,7 @@ way."
             ((char= c #\t) (json-word scan "true" t))
             ((char= c #\f) (json-word scan "false" :false))
             ((char= c #\n) (json-word scan "null" :null))
-            ((or (char= c #\-) (json-decimal c)) (json-scan-number scan read))
+            ((or (char= c #\-) (ascii-digit-p c)) (json-scan-number scan read))
             (t (json-fail scan "a value expected"))))))
 
 (defun scan-json (text start end path)

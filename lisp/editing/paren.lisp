@@ -209,7 +209,7 @@ tree in, which may tell a bracket in a string from one that counts."
               (setf *paren-shown* (list buffer version point ranges tree))
               ranges))))))
 
-(define-command show-matching-bracket-mode ()
+(define-command show-matching-bracket-mode (:cursors :once)
   "Switch on or off showing the bracket that pairs with the one at point, in
 every buffer: when on, the bracket before point when it closes, else the one
 after it when it opens, is shown with its partner in :paren-match, or in

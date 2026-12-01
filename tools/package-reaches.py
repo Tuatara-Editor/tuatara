@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lisp_text import code_only
-from repositories import lisp_files, report
+from repositories import lisp_files, report, text_lines
 
 OWN = re.compile(r"\(in-package\s+#?:?([^\s)]+)", re.I)
 REACH = re.compile(r"(?<![\w:.-])#?:?([A-Za-z][\w.-]*)::([^\s()'`,\"]+)")
@@ -41,7 +41,7 @@ def reaches(text):
     own = OWN.search(code)
     own = own.group(1).lower() if own else ""
     found = []
-    for number, code in enumerate(code.splitlines(), 1):
+    for number, code in enumerate(text_lines(code), 1):
         for match in REACH.finditer(code):
             if match.group(1).lower() != own:
                 found.append((number, f"{match.group(1)}::{match.group(2)}"))

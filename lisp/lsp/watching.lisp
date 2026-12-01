@@ -96,7 +96,8 @@ the whole path; those that cannot be read left out."
   "The directories under ROOT, ROOT first and those nearer it before those further
 down (WALK-DIRECTORY), as native names ending in /, and what each holds (a
 table by directory, as WATCHED-TREE's STAMPS): hidden ones and those
-*LSP-WATCH-SKIPPED* names left out, *LSP-WATCHED-MOST* at most. Two values."
+*LSP-WATCH-SKIPPED* names left out, *LSP-WATCHED-MOST* at most, a symbolic
+link to a directory not followed (as DIRECTORY-MADE has it). Two values."
   (let ((stamps (make-hash-table :test 'equal)) (found '()))
     (walk-directory root
                     (lambda (directory relative entry)
@@ -109,7 +110,7 @@ table by directory, as WATCHED-TREE's STAMPS): hidden ones and those
                               (when read
                                 (setf (gethash directory stamps) (entries-contents entries)))
                               entries))
-                    :breadth-first t :follow-links t :limit *lsp-watched-most*)
+                    :breadth-first t :follow-links nil :limit *lsp-watched-most*)
     (values (nreverse found) stamps)))
 
 (defun watch-skipped-p (name)
@@ -205,8 +206,15 @@ directory made watched (its files made), one gone let go (its files deleted)."
         (maphash (lambda (name what)
                    (let ((before (and old (gethash name old))))
                      (cond ((eq what :directory)
-                            (when (and (null before) (not (watch-skipped-p name)))
-                              (setf changes (append (directory-made tree (format nil "~a/" (path name))) changes))))
+                            (unless (eq before :directory)
+                              ;; a file made a directory: the file gone first
+                              (when before (push (list (path name) 3) changes))
+                              (unless (watch-skipped-p name)
+                                (setf changes (append (directory-made tree (format nil "~a/" (path name))) changes)))))
+                           ((eq before :directory)
+                            ;; a directory made a file: the directory and its files gone, the file made
+                            (setf changes (append (directory-gone tree (format nil "~a/" (path name))) changes))
+                            (push (list (path name) 1) changes))
                            ((null before) (push (list (path name) 1) changes))
                            ((not (eql before what)) (push (list (path name) 2) changes)))))
                  new))

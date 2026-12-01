@@ -232,7 +232,7 @@ ROWS rows, its own count of rows being another."
   (message "Rectangle row mismatch: selection has ~:d row~:p, copied rectangle has ~:d; paste refused"
            rows (killed-rectangle-rows)))
 
-(define-command rectangle-mark-mode ()
+(define-command rectangle-mark-mode (:cursors :once)
   "Start a rectangle: the block of columns between point and the mark on each
 line from one to the other; any motion sizes it, and its corner can stand past
 the end of a short line. Started with nothing selected it holds the character
@@ -330,7 +330,7 @@ of those are left out. A block with no width copies nothing and stays."
 START-COLUMN END-COLUMN) as RECTANGLE-ROWS gives it, a row short of the block
 padded out to its left column first unless PAD is false, a tab across an edge
 of the block made spaces outside it; one change \(DELETE-SPANS), joining the
-newest with GROUP. Returns two byte offsets, just after TEXT on the last row
+newest with GROUP. Returns two octet offsets, just after TEXT on the last row
 and on the first, and whether anything changed. Refused, nothing changed,
 when that would take part of the text a fold hides, but not all of it."
   (multiple-value-bind (left right) (rectangle-columns buffer)
@@ -428,7 +428,7 @@ POSITION, each other at POSITION's column on the screen on the line below the
 last (a short line padded out to it with spaces, a tab across it made spaces).
 New lines are made at the end as needed. It is refused when that would be past
 the part shown of a narrowed buffer. One change, joining the newest with
-GROUP. Returns the byte offset after the last row."
+GROUP. Returns the octet offset after the last row."
   (let* ((column (tuatara.display:buffer-screen-column buffer position))
          ;; the end of the text, or of the part shown of a narrowed buffer
          (size (tuatara.buffer:buffer-end buffer))
@@ -1363,7 +1363,7 @@ background."
                                            (lambda (top bottom left right)
                                              (start-rows-job buffer
                                                              (rows-job-spec buffer :paste top bottom left right
-                                                                            :source source :repeat (max 1 times))
+                                                                            :source source :repeat times)
                                                              (rows-between buffer top bottom))))
               (setf (tuatara.buffer:buffer-mark-active-p buffer) nil))))
       (progn
@@ -1377,17 +1377,16 @@ background."
                (line (tuatara.buffer:buffer-line-number buffer p))
                (last (tuatara.text:byte->line (tuatara.buffer:buffer-text buffer) (tuatara.buffer:buffer-size buffer)))
                (bottom-line (min last (+ line (rectangle-source-rows source) -1))))
-          (when (plusp times)
-            (let ((top (tuatara.buffer:buffer-line-start buffer p))
-                  (bottom (tuatara.buffer:buffer-goto-line buffer bottom-line)))
-              (run-or-queue buffer (job-words :paste :doing (rectangle-rows-words (rectangle-source-rows source)))
-                            (list (cons top :before) (cons bottom :before) (cons p :before))
-                            ;; in at point's column as it is when its turn comes
-                            (lambda (top bottom at)
-                              (let ((column (tuatara.display:buffer-screen-column buffer at)))
-                                (start-rows-job buffer
-                                                (rows-job-spec buffer :paste top bottom column column
-                                                               :source source :repeat times)
-                                                (rows-between buffer top bottom))))
-                            ;; a strip a column wide where it goes in
-                            :shade (block-shade buffer column (1+ column)))))))))
+          (let ((top (tuatara.buffer:buffer-line-start buffer p))
+                (bottom (tuatara.buffer:buffer-goto-line buffer bottom-line)))
+            (run-or-queue buffer (job-words :paste :doing (rectangle-rows-words (rectangle-source-rows source)))
+                          (list (cons top :before) (cons bottom :before) (cons p :before))
+                          ;; in at point's column as it is when its turn comes
+                          (lambda (top bottom at)
+                            (let ((column (tuatara.display:buffer-screen-column buffer at)))
+                              (start-rows-job buffer
+                                              (rows-job-spec buffer :paste top bottom column column
+                                                             :source source :repeat times)
+                                              (rows-between buffer top bottom))))
+                          ;; a strip a column wide where it goes in
+                          :shade (block-shade buffer column (1+ column))))))))

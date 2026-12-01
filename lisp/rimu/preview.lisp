@@ -545,7 +545,7 @@ refused for want of room and the list's is the size it was (SIDE-PREVIEW-ROOM-P)
                          (t (rimu-preview-start state editor)
                             (and (rimu-preview-job state) t))))))))))
 
-(define-command rimu-toggle-picture ()
+(define-command rimu-toggle-picture (:cursors :once)
   "Switch the preview between the picture of a file and its text: the first
 page of a PDF or its text, an image or its octets in the hex view. The list
 keeps the choice for the files after. Pictures show in the window and in
@@ -627,7 +627,7 @@ the list's window."
                    (message "Quick edit: \\<*rimu-quick-edit-normal-keymap*>\\[rimu-quick-edit-finish] goes back ~
                              to the preview"))))))))
 
-(define-command rimu-quick-edit ()
+(define-command rimu-quick-edit (:cursors :once)
   "Edit the file on the current line where the preview shows it, the quick
 edit: the preview becomes the file itself, opened as \\[find-file] opens it
 \(safely where that would be, and with \\[universal-argument] safely always), and the
@@ -679,7 +679,7 @@ file on another machine is opened with \\`RET' instead."
                    (select-window (rimu-preview-window state))))
                (rimu-quick-edit-file state entry directory (and (prefix-argument) t) place))))))
 
-(define-command rimu-quick-edit-finish ()
+(define-command rimu-quick-edit-finish (:cursors :once)
   "Go back from the quick edit of this file to the preview beside the rimu
 list (as the cursor going back to the list does), asking first whether to save
 the changes made: \\`y' saves them; \\`n' lets them go (a buffer open before the

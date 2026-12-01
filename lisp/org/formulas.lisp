@@ -961,7 +961,7 @@ it gives.")
   "The flags written after ; in a table formula, each as it is written and what
 it does.")
 
-(define-command describe-table-formula-settings ()
+(define-command describe-table-formula-settings (:cursors :once)
   "Show what a #+TBLFM: line under an Org table may hold: the places a
 formula fills, the references it takes, its operators, functions and flags,
 with small examples. The lines are filled to *HELP-COLUMN*."

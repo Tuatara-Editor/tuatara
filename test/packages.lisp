@@ -104,6 +104,24 @@ key, what is shown below it then kept in *PACKAGE-QUESTION-DETAILS*."
          (setf *package-question-details* (and buffer (tuatara.buffer:buffer-string buffer)))
          t)))
 
+(define-test (packages compiled-for-another-tuatara-kept-while-used)
+  ;; the packages compiled for another Tuatara sharing the cache (one installed, one run from its sources, or the
+  ;; tests of two source trees at once) are kept while that one uses them, and deleted once left for a week
+  (with-test-directory (dir)
+    (let* ((tuatara-user:*cache-directory* (namestring dir))
+           (tuatara.packages::*tuatara-identity* "sources-3")
+           (sbcl (format nil "~a~a/" (tuatara.packages::packages-compiled-directory)
+                         (tuatara.io:percent-encoded (lisp-implementation-version) :safe "._-")))
+           (used (format nil "~asources-2/" sbcl))
+           (left (format nil "~asources-1/" sbcl)))
+      (ensure-directories-exist used)
+      (ensure-directories-exist left)
+      (let ((long-ago (- (sb-posix:time) (* 8 24 3600))))
+        (sb-posix:utimes left long-ago long-ago))
+      (tuatara.packages::package-cache)
+      (true (probe-file used))
+      (false (probe-file left)))))
+
 (define-test (packages newest-tag-by-date)
   ;; no version asked for: the tag made last, though its name sorts first; only its directory kept
   (with-package-repository (dir where)
@@ -925,17 +943,6 @@ loading, and what the packages left forgotten afterwards."
               (is equal (tuatara.buffer:buffer-local directory 'tuatara.defaults::rimu-directory)
                   (tuatara.buffer:buffer-local directory 'tuatara.defaults::rimu-root))
               (true (typep (tuatara.defaults::buffer-major-mode back) 'tuatara.packages::packages-mode)))))))))
-
-(define-test (packages compiled-for-one-tuatara)
-  ;; compiled packages are kept for the Tuatara that compiled them: another one's are deleted
-  (let* ((other (format nil "~aother-tuatara-~36r/"
-                       (directory-namestring (string-right-trim "/" (tuatara.packages::package-cache)))
-                       (random (expt 36 6))))
-         (tuatara.packages::*tuatara-identity* (format nil "test-~36r" (random (expt 36 8) (make-random-state t)))))
-    (alexandria:write-string-into-file "x" (ensure-directories-exist (merge-pathnames "kept.fasl" other)))
-    (let ((here (tuatara.packages::package-cache)))
-      (true (search tuatara.packages::*tuatara-identity* here))
-      (false (probe-file other)))))
 
 (define-test (packages readme-below-a-narrow-list)
   ;; the README goes beside the package manager only when the list keeps its columns

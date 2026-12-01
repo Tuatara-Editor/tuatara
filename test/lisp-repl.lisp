@@ -76,6 +76,22 @@ M-p and M-n bring back inputs; C-c C-b chooses the working buffer; Modal editing
                                                      (key-string "(* * 10)")))))))
     (true (search (format nil "~%30~%") text))))
 
+(define-test (lisp-repl own-lines-are-no-lisp)
+  ;; the banner and the *** lines are the REPL's own and are not coloured as Lisp; a Lisp line is
+  (let ((b (tuatara.buffer:make-buffer "*lisp-repl-lines-test*"
+                                       :text (format nil "~aCL-USER> (list 1)~%*** Evaluation stopped~%"
+                                                     (tuatara.command:substitute-command-keys
+                                                      tuatara.defaults::*lisp-repl-banner*)))))
+    (unwind-protect
+         (let ((second (tuatara.buffer:buffer-line-start b (tuatara.buffer:buffer-size b))))
+           (true (tuatara.defaults::lisp-repl-status-line-p b 0))
+           (false (tuatara.defaults::lisp-repl-status-line-p
+                   b (position #\C (tuatara.buffer:buffer-string b) :start 1 :test #'char=)))
+           (true (tuatara.defaults::lisp-repl-status-line-p
+                  b (search "*** Eval" (tuatara.buffer:buffer-string b))))
+           (is = (tuatara.buffer:buffer-size b) second))
+      (tuatara.buffer:kill-buffer b))))
+
 (define-test (lisp-repl history-and-old-input)
   ;; M-p brings back the input before, M-n goes on again
   (let ((text (lisp-repl-text (nth-value 1 (in-lisp-repl (format nil "~a RET M-p RET" (key-string "(+ 20 3)")))))))

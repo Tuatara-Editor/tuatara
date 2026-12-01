@@ -2060,3 +2060,19 @@ alpha.txt and gamma.txt, so that both have alpha.txt and show it."
       (is = 0 (let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
                 (tuatara.program::start-daemon "ready-at-once" nil)))
       (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 3)))))
+
+(define-test (daemon start-gives-up-on-a-line-never-ended)
+  ;; a daemon that prints without a line end and then hangs is given up at the deadline, its words shown
+  (with-test-directory (dir)
+    (let ((tuatara.io:*saved-program*
+            (tuatara.io:native (put-program (merge-pathnames "daemon.sh" dir)
+                                            (format nil "#!/bin/sh~%printf 'loading'~%sleep 30~%"))))
+          (tuatara.frontend:*starting-seconds* 2)
+          (start (get-internal-real-time))
+          (said (make-string-output-stream)))
+      (is = 1 (let ((*standard-output* (make-broadcast-stream)) (*error-output* said))
+                (tuatara.program::start-daemon "never-ended" nil)))
+      (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 5))
+      (let ((words (get-output-stream-string said)))
+        (true (search "loading" words))
+        (true (search "did not say it was ready" words))))))

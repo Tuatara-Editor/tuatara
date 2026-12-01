@@ -42,9 +42,9 @@ Changed while Tuatara runs, it takes effect at once.
   three times a line, the second button pastes, the wheel scrolls, and a
   terminal's program in \\[terminal] gets them; in a terminal as *TUI-MOUSE*
   says. This is the standard.
-- nil: nothing of the mouse works: clicks, drags and the wheel do nothing in
-  the window, and in a terminal Tuatara does not ask for the mouse, which is
-  left to the terminal, its own selection, copying and scrolling."
+- nil: clicks, drags and the wheel do nothing in the window, and in a
+  terminal Tuatara does not ask for the mouse, which is left to the terminal,
+  its own selection, copying and scrolling."
   :values boolean)
 
 (define-setting tuatara-user:*altgr-as-meta* t
@@ -362,15 +362,20 @@ frame showing it; NIL when it could not be measured. Takes a few seconds;
 called on a thread of its own.")
   (:method (frontend renderer) (declare (ignore frontend renderer)) nil))
 
+(defparameter *renderers* '((:gl "gl" "GL") (:vulkan "vulkan" "Vulkan") (:cairo "cairo" "the processor"))
+  "The ways a window can be drawn, as *GUI-RENDERER* names them, each
+\(RENDERER NAME WORDS): NAME as GTK (GSK_RENDERER) and the messages between
+a client and its editor name it, WORDS as you read it.")
+
 (defun renderer-name (renderer)
   "GTK's name (GSK_RENDERER) for RENDERER, a way of drawing the window as
-*GUI-RENDERER* names it; NIL for GTK's own choice."
-  (case renderer (:gl "gl") (:vulkan "vulkan") (:cairo "cairo") (t nil)))
+*GUI-RENDERER* names it (*RENDERERS*); NIL for GTK's own choice."
+  (second (assoc renderer *renderers*)))
 
 (defun renderer-words (renderer)
   "RENDERER, a way of drawing the window as *GUI-RENDERER* names it, in words:
 \"GL\", \"Vulkan\", \"the processor\" or \"GTK's choice\"."
-  (case renderer (:gl "GL") (:vulkan "Vulkan") (:cairo "the processor") (t "GTK's choice")))
+  (or (third (assoc renderer *renderers*)) "GTK's choice"))
 
 (defgeneric frontend-terminal-device (frontend)
   (:documentation "The device of the terminal FRONTEND shows the editor in

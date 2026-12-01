@@ -720,7 +720,7 @@ wherever this is called from (it is woken), within *LEAVING-SECONDS*
   (setf (editor-running editor) nil)
   (wake-editor editor))
 
-(define-command daemon-quit ()
+(define-command daemon-quit (:cursors :once)
   "Stop the editor running in the background (tuatara --daemon), from any of
 its clients, asked first, once, about every change not saved in it, the
 clients that ended included, as \\[save-buffers-kill-editor] asks before

@@ -281,3 +281,16 @@ A session file not of its own kind is left alone, nothing in it evaluated. Off, 
         (tuatara.defaults::*session-looked* (get-internal-real-time))
         (tuatara.command:*last-input-time* (- (get-internal-real-time) internal-time-units-per-second)))
     (false (tuatara.defaults::session-tick nil))))
+
+(define-test (session scratch-buffers-kept-as-listed)
+  ;; every scratch buffer listed is kept in the session as a scratch buffer, one added to the list too
+  (let ((tuatara.defaults::*scratch-buffers*
+          (append tuatara.defaults::*scratch-buffers* '(("*markdown-scratch*" fundamental-mode "")))))
+    (let ((buffer (tuatara.buffer:make-buffer "*markdown-scratch*")))
+      (unwind-protect (is equal (list :scratch 0 "*markdown-scratch*") (tuatara.defaults::session-entry buffer))
+        (tuatara.buffer:kill-buffer buffer)))
+    (true (tuatara.defaults::scratch-buffer-name-p "*lisp-scratch*"))
+    (true (tuatara.defaults::scratch-buffer-name-p "*scratch*"))
+    (let ((buffer (tuatara.buffer:make-buffer "*not-scratch*")))
+      (unwind-protect (false (tuatara.defaults::session-entry buffer))
+        (tuatara.buffer:kill-buffer buffer)))))

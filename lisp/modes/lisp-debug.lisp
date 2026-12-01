@@ -72,7 +72,7 @@ without a name (a lambda, a top-level form)."
   (declare (ignore buffer))
   (function-candidates))
 
-(define-command toggle-backtrace-on-error ()
+(define-command toggle-backtrace-on-error (:cursors :once)
   "Switch *backtrace-on-error* on or off: while it is on, an error in a command, or
 in Lisp evaluated in the editor
 (\\<lisp-mode>\\[eval-last-expression], \\[eval-top-level-form], \\[eval-expression],

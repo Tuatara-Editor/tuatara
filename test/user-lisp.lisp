@@ -15,6 +15,17 @@ killed afterwards."
      (unwind-protect (progn ,@body)
        (tuatara.buffer:kill-buffer ,buffer))))
 
+(define-test (user-lisp defvar-evaluated-again)
+  ;; a defvar with a value is evaluated as a defparameter, a value written with #. as well, a defvar
+  ;; without a value and other forms as they are
+  (with-lisp-buffer (b "")
+    (flet ((again (text) (tuatara.defaults::defvar-again b text)))
+      (is string= "(cl:defparameter *x* 1)" (again "(defvar *x* 1)"))
+      (is string= (format nil "(cl:defparameter *x*~%  #.(+ 1 2))") (again (format nil "(defvar *x*~%  #.(+ 1 2))")))
+      (is string= "(cl:defparameter *x* 1 \"doc\")" (again "(cl:defvar *x* 1 \"doc\")"))
+      (is string= "(defvar *x*)" (again "(defvar *x*)"))
+      (is string= "(defparameter *x* 1)" (again "(defparameter *x* 1)")))))
+
 (define-test (user-lisp forward-line-in-octets)
   ;; "héllo" is six octets, é two of them: the second line starts at 7, the text ends at 13
   (with-lisp-buffer (b (format nil "héllo~%world~%"))

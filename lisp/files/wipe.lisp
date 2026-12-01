@@ -131,7 +131,7 @@ LIST-QUESTION)."
                    (format nil "~@[~a~%~%~]~@[~a~%~%~]"
                            details (and (rest paths) (names-shown paths :name-of #'abbreviated-path))))))
 
-(define-command wipe-file ()
+(define-command wipe-file (:cursors :once)
   "Wipe the file shown (in a list of a directory, the one on the line; with
 \\[universal-argument], or where there is none, asked for) after asking: its contents
 overwritten with random octets, put on disk, then the file renamed and deleted,

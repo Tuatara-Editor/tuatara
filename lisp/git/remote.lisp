@@ -103,18 +103,18 @@ it has one), then call THEN with its name; said so when it has none."
 
 ;;; Fetching
 
-(define-command git-fetch ()
+(define-command git-fetch (:cursors :once)
   "Fetch the commits of the branch's upstream remote (or origin) that this
 repository has not, the branches checked out left as they are."
   (with-git-repository (top switches)
     (git-over-network "Fetching" top (list* "fetch" switches) "Fetched")))
 
-(define-command git-fetch-all ()
+(define-command git-fetch-all (:cursors :once)
   "Fetch from every remote."
   (with-git-repository (top switches)
     (git-over-network "Fetching from every remote" top (list* "fetch" "--all" switches) "Fetched from every remote")))
 
-(define-command git-fetch-remote ()
+(define-command git-fetch-remote (:cursors :once)
   "Fetch from a remote asked for."
   (with-git-repository (top switches)
     (git-ask-remote "Fetch from: " top
@@ -142,7 +142,7 @@ to bring in commits the branch cannot simply move on to."
       arguments
       (cons "--ff-only" arguments)))
 
-(define-command git-pull ()
+(define-command git-pull (:cursors :once)
   "Bring in the upstream's commits: only when the branch can simply move on
 to them (fast-forward), unless the pull menu says to rebase (-r) or merge
 \(-m) when it cannot. With HEAD detached there is no branch to bring them in to."
@@ -153,7 +153,7 @@ to them (fast-forward), unless the pull menu says to rebase (-r) or merge
                    (git-over-network "Pulling" top (list* "pull" (git-pull-arguments switches)) "Pulled")
                    (message "HEAD is detached: no branch to pull into"))))))
 
-(define-command git-pull-from ()
+(define-command git-pull-from (:cursors :once)
   "Bring in the commits of a branch, asked for, of a remote asked for, as \\[git-pull] does."
   (with-git-repository (top switches)
     (git-ask-remote "Pull from remote: " top
@@ -196,14 +196,14 @@ take away commits it has, only once asked."
                        :details "Its commits not on this branch go, unless it has new ones since the last fetch."))
         (t t)))
 
-(define-command git-push ()
+(define-command git-push (:cursors :once)
   "Push the branch to its upstream, in the background; the push menu's
 switches go with it (a forced push asked first)."
   (with-git-repository (top switches)
     (when (git-push-allowed-p switches)
       (git-over-network "Pushing" top (list* "push" switches) "Pushed"))))
 
-(define-command git-push-elsewhere ()
+(define-command git-push-elsewhere (:cursors :once)
   "Push the branch checked out to a remote asked for, under its own name; -u
 in the push menu makes that its upstream."
   (with-git-repository (top switches)
@@ -218,13 +218,13 @@ in the push menu makes that its upstream."
                                                          (append (list "push") switches (list remote branch))
                                                          (format nil "Pushed ~a to ~a" branch remote))))))))))
 
-(define-command git-push-tags ()
+(define-command git-push-tags (:cursors :once)
   "Push every tag to the upstream remote (or origin)."
   (with-git-repository (top switches)
     (when (git-push-allowed-p switches)
       (git-over-network "Pushing the tags" top (list* "push" "--tags" switches) "Pushed the tags"))))
 
-(define-command git-push-tag ()
+(define-command git-push-tag (:cursors :once)
   "Push a tag, asked for, to a remote asked for."
   (with-git-repository (top switches)
     (git-ask-tag "Push tag: " top
@@ -274,7 +274,7 @@ could not list them; NIL then."
                                       (tuatara.io:filter-through-program (list git "--list-cmds=builtins") nil)
                                     (declare (ignore said))
                                     (and (eql code 0) (tuatara.text:lenient-string output)))))))
-              (and listed (remove "" (uiop:split-string listed :separator '(#\Newline)) :test #'string=))))))
+              (tuatara.text:split-words listed '(#\Newline))))))
 
 (defun git-command-refusal (words &key (own nil own-given))
   "Why git is not run with WORDS, typed for \\[git-run-command], in words; NIL
@@ -305,7 +305,7 @@ filters, programs)."
              (concatenate 'string "while evidence directories are named, git config only reads here (--get, --list): "
                           "a setting it writes could have git run a program"))))))
 
-(define-command git-run-command ()
+(define-command git-run-command (:cursors :once)
   "Run git with the words asked for (log --oneline -5, say; quotes group
 words as in a shell) in the repository at hand, no shell between, and show
 what it printed; for what the menus have no action for. While evidence

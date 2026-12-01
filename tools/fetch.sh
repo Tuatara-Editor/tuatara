@@ -36,7 +36,9 @@
 # commit, however COMMIT names it (a tag object names one). Its files are
 # written as the commit holds them, whatever its .gitattributes say: no line
 # ends changed, no filter run; and an archive of it (git archive) leaves no
-# file out and rewrites none.
+# file out and rewrites none. A fetch that fails, as a host answering 504 for
+# a moment, is tried again after each pause of FETCH_PAUSES (seconds, 10 30
+# 60 as standard), saying so.
 #
 # shown  copies its input to its output with each control character but the
 # line end and the tab made ?, so that text from elsewhere (what a fetched
@@ -97,19 +99,29 @@ fetch_commit() {
      [ "$head" != "$(https_git -C "$dir" rev-parse -q --verify "$commit^{commit}" 2>/dev/null || true)" ] ||
      [ "$(https_git -C "$dir" rev-parse --git-dir 2>/dev/null)" != .git ] ||
      [ "$(cat "$dir/.git/info/attributes" 2>/dev/null)" != "$verbatim" ]; then
-    rm -rf "$dir" && mkdir -p "$dir/.git/info" &&
-      https_git -C "$dir" init -q &&
-      echo "$verbatim" > "$dir/.git/info/attributes" &&
-      https_git -C "$dir" fetch -q --depth 1 "$url" "$commit" &&
-      https_git -C "$dir" checkout -q FETCH_HEAD
+    local pause
+    for pause in "" ${FETCH_PAUSES-10 30 60}; do
+      if [ -n "$pause" ]; then
+        echo "$url could not be fetched; trying again in $pause seconds" >&2
+        sleep "$pause"
+      fi
+      rm -rf "$dir" && mkdir -p "$dir/.git/info" &&
+        https_git -C "$dir" init -q &&
+        echo "$verbatim" > "$dir/.git/info/attributes" &&
+        https_git -C "$dir" fetch -q --depth 1 "$url" "$commit" &&
+        https_git -C "$dir" checkout -q FETCH_HEAD &&
+        return 0
+    done
+    return 1
   fi
 }
 
 shown() {
+  # a control of the C1 range, in UTF-8 the octets C2 80 to C2 9F, is taken for one by some terminals
   if [ "${1:-}" = --one-line ]; then
-    LC_ALL=C tr '\000-\037\177' '?'
+    LC_ALL=C tr '\000-\037\177' '?' | LC_ALL=C sed 's/\xc2[\x80-\x9f]/?/g'
   else
-    LC_ALL=C tr '\000-\010\013-\037\177' '?'
+    LC_ALL=C tr '\000-\010\013-\037\177' '?' | LC_ALL=C sed 's/\xc2[\x80-\x9f]/?/g'
   fi
 }
 

@@ -105,7 +105,7 @@ DEFINE-COMMAND takes it: NIL for a menu opened only by a key or by code."
                                     collect `(cons ,group-title (list ,@(mapcar #'parse-menu-entry specs)))))
                       :show ,(and show `',show) :note ,(and note `',note) :summary ,(and summary `',summary)
                       :hold ,hold))
-     (define-command ,name (:interactive ,interactive) ,doc (open-menu (gethash ',name *menus*)))))
+     (define-command ,name (:interactive ,interactive :cursors :once) ,doc (open-menu (gethash ',name *menus*)))))
 
 (defparameter *menu-keeping-commands*
   '(menu-toggle-switch menu-set-option menu-entry-left-out menu-entry-refused menu-key-not-here menu-leave)
