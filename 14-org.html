@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.51</small>
+<small>for version 0.90.52</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -683,7 +683,8 @@ already has: its <code>SCHEDULED:</code> or <code>DEADLINE:</code>, and for a re
 <code>SCHEDULED:</code> the date in its text. The calendar opens on that day, <kbd>RET</kbd> with
 nothing typed keeps it, and a day typed with no time keeps the time: <code>fri</code>
 turns <code>&lt;2026-11-25 Wed 18:00&gt;</code> into <code>&lt;2026-11-27 Fri 18:00&gt;</code>. <kbd>C-c .</kbd> on a
-date starts from that date.</p>
+date starts from that date, and what you answer takes that date's place: one
+date, several days marked in the calendar, or a date by rule.</p>
 <p>A reminder has one time, so scheduling it moves the date in its text into
 <code>SCHEDULED:</code>. With <code>* Ring the plumber :reminder:notify:</code> and <code>&lt;2026-11-25 Wed
 18:00&gt;</code> in its text, <kbd>C-c C-s</kbd> and <code>sun</code> give <code>SCHEDULED: &lt;2026-11-29 Sun
@@ -793,7 +794,8 @@ ten minutes before and again at the time. An entry with a date and no time is
 announced at eight in the morning. <code>*org-notify-before*</code> and
 <code>*org-notify-day-time*</code> change both. <code>*org-notify-before*</code> is the number of
 minutes, 10 as standard; <code>0</code> or <code>nil</code> tells only when the time comes, and a
-<code>NOTIFY_BEFORE</code> property on one entry says otherwise for it.
+<code>NOTIFY_BEFORE</code> property on one entry says otherwise for it, in minutes
+(<code>15</code>) or as a time with its unit (<code>15m</code>, <code>1h</code>, <code>1h30m</code>).
 <code>*org-notify-day-time*</code> is the time of day as text, <code>&quot;08:00&quot;</code> as standard, as
 in <code>(setf *org-notify-day-time* &quot;07:30&quot;)</code>; <code>nil</code> means an entry with a date
 and no time is never announced. The tag itself is
@@ -1579,6 +1581,8 @@ every link of the buffer as it is written, and the same key hides them again.</p
 <tr><td><code>[[file:chores.org::*Mow the lawn]]</code></td><td>A heading in another file</td></tr>
 <tr><td><code>[[https://orgmode.org][Org]]</code></td><td>A web page</td></tr>
 </tbody></table></div>
+<p>On the web page an export makes, a heading's <code>CUSTOM_ID</code> is its id as
+written, so a link from elsewhere to <code>page.html#beds</code> reaches it.</p>
 <h3 id="making-and-following-links"><span class="num">14.12.1</span> Making and following links</h3>
 <p>You seldom write a link by hand. The usual way has two steps. Go to the
 place you want to link to and press <kbd>C-x a l</kbd>, which remembers a link to it.
@@ -1652,11 +1656,11 @@ understands as well.</p>
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>C-x a l</kbd></td><td><code>org-store-link</code></td><td>Keep a link to where point is, for insert-link (M-x insert-link) to offer.</td></tr>
-<tr><td>none</td><td><kbd>C-c C-l</kbd></td><td><code>insert-link</code></td><td>Insert a link (C-c C-l in Org, Markdown and LaTeX files), written as the file's mode writes links: LABEL in Org, [LABEL](LINK) in Markdown, <code>\href{LINK}{LABEL}</code> in LaTeX.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-l</kbd></td><td><code>insert-link</code></td><td>Insert a link (C-c C-l in Org, Markdown and LaTeX files), written as the file's mode writes links: <code>[[LINK][LABEL]]</code> in Org, [LABEL](LINK) in Markdown, <code>\href{LINK}{LABEL}</code> in LaTeX.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-o</kbd></td><td><code>org-open-at-point</code></td><td>Follow the link point is on (C-c C-o): to a headline, a custom ID or a target here, a file, an ID, a note by its identifier, or a web or mail address in the desktop's program, after asking.</td></tr>
-<tr><td>none</td><td><kbd>C-c C-x L</kbd></td><td><code>org-toggle-link-display</code></td><td>Show this Org buffer's links as written, <a href="#target">label</a>, and its entities as written, <code>\dollar{}</code>, or the links as their labels and the entities as their characters again (C-c C-x L).</td></tr>
-<tr><td>none</td><td><kbd>C-x n l</kbd></td><td><code>match-formatted-files-link</code></td><td>Insert a link to your files with formatted names whose names match a regular expression, asked for, the files it matches listed as it is typed: LABEL.</td></tr>
-<tr><td>none</td><td><kbd>M-x match-denote-files-link</kbd></td><td><code>match-denote-files-link</code></td><td>Insert a link to your files with formatted names whose names match what is asked for, the files it matches listed as it is typed, as a denote: link, which other programs reading those links follow too, written LABEL; in Markdown [LABEL](denote:query-filenames:TEXT) and in text files &lt;denote:query-filenames:TEXT&gt;.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-x L</kbd></td><td><code>org-toggle-link-display</code></td><td>Show this Org buffer's links as written, <code>[[target][label]]</code>, and its entities as written, <code>\dollar{}</code>, or the links as their labels and the entities as their characters again (C-c C-x L).</td></tr>
+<tr><td>none</td><td><kbd>C-x n l</kbd></td><td><code>match-formatted-files-link</code></td><td>Insert a link to your files with formatted names whose names match a regular expression, asked for, the files it matches listed as it is typed: <code>[[formatted-match:REGEX][LABEL]]</code>.</td></tr>
+<tr><td>none</td><td><kbd>M-x match-denote-files-link</kbd></td><td><code>match-denote-files-link</code></td><td>Insert a link to your files with formatted names whose names match what is asked for, the files it matches listed as it is typed, as a denote: link, which other programs reading those links follow too, written <code>[[denote:query-filenames:TEXT][LABEL]]</code>; in Markdown [LABEL](denote:query-filenames:TEXT) and in text files &lt;denote:query-filenames:TEXT&gt;.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>

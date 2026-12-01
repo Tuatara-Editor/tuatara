@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.51</small>
+<small>for version 0.90.52</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.51, every chapter on one page</p>
+<p class="lead">for version 0.90.52, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-the-screen">
 <h1 id="01-the-screen--the-screen">The screen</h1>
@@ -598,7 +598,8 @@ is drawn as an outline there while you type in the minibuffer.</p>
 </pre>
 <figcaption>Figure 1.3. The parts of the minibuffer.</figcaption>
 </figure>
-<p>Press <kbd>RET</kbd> to give the answer, or <kbd>C-g</kbd> or <kbd>ESC</kbd> to give up. Before the prompt
+<p>Press <kbd>RET</kbd> to give the answer, or <kbd>C-g</kbd> or <kbd>ESC</kbd> to give up. A click in a
+window's text gives up too, and puts the cursor there. Before the prompt
 Tuatara may show a count, such as <code>3/12</code>, which means the third of twelve
 choices. A search shows which match the cursor is at and how many there are.
 <code>*/0</code> means nothing matches but what you typed can be taken, and <code>!/0</code> means it
@@ -1498,7 +1499,7 @@ while it is on.</p>
 <tr><td>none</td><td><kbd>M-x insert-tab</kbd></td><td><code>insert-tab</code></td><td>Puts in a tab character, whatever the tab settings say.</td></tr>
 <tr><td>none</td><td><kbd>C-x 8 RET</kbd></td><td><code>insert-char</code></td><td>Asks for a Unicode name, such as <code>em dash</code>, or a code in hex such as <code>e9</code>, <code>U+00E9</code> or <code>#xe9</code>. The names that fit are listed as you type. A number first puts the character in that many times.</td></tr>
 <tr><td>none</td><td><kbd>C-x 8 &amp;</kbd></td><td><code>insert-digraph</code></td><td>Asks for the two keys of a digraph, <code>e'</code> for é, <code>-&gt;</code> for an arrow, <code>&lt;&lt;</code> for a guillemet. With a selection, the character wraps it in a pair, such as « ». It works from NORMAL state too.</td></tr>
-<tr><td>none</td><td><kbd>M-x list-digraphs</kbd></td><td><code>list-digraphs</code></td><td>Lists every digraph, the common ones first.</td></tr>
+<tr><td>none</td><td><kbd>M-x list-digraphs</kbd></td><td><code>list-digraphs</code></td><td>Lists every digraph, the common ones first, then all by script, signs under Symbols and control characters last.</td></tr>
 <tr><td>none</td><td><kbd>C-x 8 .</kbd></td><td><code>digraph-input-mode</code></td><td>Turns digraphs on as you type: <kbd>&amp;</kbd> and the digraph's keys give the character, so <code>&amp;e'</code> types é. Pressed again, it turns them off.</td></tr>
 <tr><td>none</td><td><kbd>C-x 8 -</kbd></td><td><code>deactivate-input-method</code></td><td>Turns off whichever input method is on in this buffer.</td></tr>
 <tr><td>none</td><td><kbd>C-\</kbd></td><td><code>toggle-input-method</code></td><td>Turns this buffer's input method off, or on again. The first time it uses <code>*default-input-method*</code>, or asks.</td></tr>
@@ -2525,6 +2526,7 @@ each cursor. The table lists the keys that need a word of explanation.</p>
 <tr><td><kbd>y</kbd>, <kbd>p</kbd></td><td>none</td><td>Copy every selection as one kill, a line to a cursor. Paste: a kill of as many parts as there are cursors gives each its own.</td></tr>
 <tr><td><kbd>&gt;</kbd>, <kbd>C</kbd></td><td>none</td><td>Indent each line, or comment or uncomment it.</td></tr>
 <tr><td><kbd>M-u</kbd>, <kbd>M-l</kbd>, <kbd>M-c</kbd></td><td>none</td><td>Put each selection in capitals, small letters, or capitalised.</td></tr>
+<tr><td>other keys, <kbd>M-x</kbd></td><td>none</td><td>Run the command at each cursor, as one change.</td></tr>
 <tr><td><kbd>u</kbd>, <kbd>U</kbd></td><td>none</td><td>Undo or redo, the cursors kept.</td></tr>
 <tr><td><kbd>.</kbd></td><td>none</td><td>Run the last command again at every cursor.</td></tr>
 <tr><td><kbd>=</kbd></td><td>none</td><td>Bring every cursor to the column of the first.</td></tr>
@@ -2540,15 +2542,30 @@ lines (<kbd>o</kbd>, <kbd>O</kbd>, <kbd>=</kbd>, <kbd>&gt;</kbd>, <kbd>C</kbd> a
 once for each cursor on it. A key that reaches to the right (<kbd>D</kbd>, <kbd>d</kbd> or <kbd>c</kbd>
 with a number, a case change with a number) stops at the next cursor on the
 line, so that no cursor changes another's text.</p>
-<p>A key the cursors do not know ends them and then does its own work. <kbd>j</kbd> and
-<kbd>k</kbd> end them so too. Ended cursors are kept: their places become one entry of
-the list of places <kbd>S</kbd> goes back through (chapter 2), and the places follow the
-edits you make after. <kbd>S</kbd> on that entry brings every cursor back, each with its
-selection, in NORMAL state, and the echo area says <code>3 cursors back</code>.</p>
-<p>While you type at the cursors, a key that deletes beside your cursor deletes as
-many characters at every other cursor as it took at yours. <kbd>C-k</kbd> there takes
-the length of your line's tail from every line, not each line's own tail. To
-kill each line's own tail, press <kbd>C-g</kbd> and then <kbd>D</kbd>.</p>
+<p>Any other key, and any command run by name with <kbd>M-x</kbd>, runs at every cursor
+in turn, as one change to undo: <kbd>C-x C-u</kbd> puts each selection in capitals, <kbd>j</kbd>
+moves every cursor down a line, <kbd>C-d</kbd> deletes a character at each.
+<kbd>M-x undo</kbd> is the cursors' own <kbd>u</kbd>. What the command asks for, a key or an
+answer typed in the minibuffer, is asked once and used at every cursor:
+<kbd>C-x 8 RET</kbd> and <code>e9</code> put an é at each. What the cursors kill is one kill with
+a part from each cursor, so <kbd>p</kbd> gives each cursor its own part back, and a
+selected line grows by whole lines as <kbd>V</kbd> grows it.</p>
+<p>Commands that act on the buffer, a window or the editor rather than at a
+place run once, and the cursors stay: saving, scrolling, help, switching
+windows, modes and toggles, recording keys, compiling, git, exports and
+evaluation, and the replacements <kbd>r r</kbd> and <kbd>r q</kbd>, which work over the
+cursors' lines themselves. A command that takes you
+to another buffer, such as <kbd>C-x b</kbd>, ends the cursors, as does a mouse click.</p>
+<p>Ended cursors are kept: their places become one entry of the list of places
+<kbd>S</kbd> goes back through (chapter 2), and the places follow the edits you make
+after. <kbd>S</kbd> on that entry brings every cursor back, each with its selection, in
+NORMAL state, and the echo area says <code>3 cursors back</code>.</p>
+<p>While you type at the cursors, what you type goes in at every cursor, and
+<kbd>DEL</kbd> and <kbd>C-d</kbd> delete as many characters at every other cursor as they took
+at yours. Any other command runs at every cursor, each as far into what was
+typed there as yours is: <kbd>C-k</kbd> kills each line's own tail, <kbd>M-u</kbd> puts the
+word after each cursor in capitals, <kbd>C-e</kbd> takes every cursor to its line's
+end. You go on typing at them all after it.</p>
 <p>The copy and paste rule is worth a moment. Say you select four lines, one at
 each of four cursors, and press <kbd>y</kbd>. The four lines are one kill. <kbd>p</kbd> at the
 same four cursors puts each line back at its own cursor. If you paste a
@@ -2570,7 +2587,8 @@ sight are written to in the background as each thing is done, and those
 cursors move only together: <kbd>h</kbd>, <kbd>l</kbd>, <kbd>g h</kbd> and <kbd>g l</kbd> (non-modal: <kbd>C-b</kbd>, <kbd>C-f</kbd>,
 <kbd>C-a</kbd>, <kbd>C-e</kbd>) move them all alike, and <kbd>i</kbd>, <kbd>a</kbd>, <kbd>I</kbd>, <kbd>A</kbd>, <kbd>c</kbd> and <kbd>d</kbd> edit at
 them. Any other key, <kbd>w</kbd> among them, says what works and leaves them as they
-were. If cursors out of sight stand at the ends of their lines, <kbd>I</kbd> types at
+were, and so does such a command named with <kbd>M-x</kbd> (<kbd>M-x upcase-word</kbd> as
+<kbd>M-u</kbd>). If cursors out of sight stand at the ends of their lines, <kbd>I</kbd> types at
 the lines' starts. If you undo straight after such an edit, while the lines out
 of sight are still being written, that writing is stopped: the undo takes back
 the lines in sight and the others stay as they were. A redo after that brings
@@ -2968,7 +2986,7 @@ so the two agree.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td>none</td><td><kbd>C-s</kbd></td><td><code>regex-search-forward</code></td><td>Search forward as you type for a regular expression (Perl-compatible regular expression (PCRE) syntax); a pattern without upper-case letters ignores case, unless it names a case: :upper:, :lower:, <code>\p{Lu}</code>, <code>\p{Ll}</code> and <code>\p{Lt}</code> heed it, as a capital letter does.</td></tr>
+<tr><td>none</td><td><kbd>C-s</kbd></td><td><code>regex-search-forward</code></td><td>Search forward as you type for a regular expression (Perl-compatible regular expression (PCRE) syntax); a pattern without upper-case letters ignores case, unless it names a case: <code>[[:upper:]]</code>, <code>[[:lower:]]</code>, <code>\p{Lu}</code>, <code>\p{Ll}</code> and <code>\p{Lt}</code> heed it, as a capital letter does.</td></tr>
 <tr><td>none</td><td><kbd>C-r</kbd></td><td><code>regex-search-backward</code></td><td>Search backward as you type for a regular expression; keys, replacing and the limit on matches of more than 4 KB as in regex-search-forward.</td></tr>
 <tr><td>none</td><td><kbd>C-M-s</kbd></td><td><code>literal-search-forward</code></td><td>Search forward as you type for literal text: keys as in regex-search-forward, nothing typed special.</td></tr>
 <tr><td>none</td><td><kbd>C-M-r</kbd></td><td><code>literal-search-backward</code></td><td>Search backward as you type for literal text; see literal-search-forward.</td></tr>
@@ -2983,8 +3001,8 @@ so the two agree.</p>
 <tr><td>none</td><td><kbd>C-x T s</kbd></td><td><code>search-toggle-highlight</code></td><td>Light the matches of the last search that ended at a match again, in its buffer, or take them away when they are lit, as M-x keyboard-quit does.</td></tr>
 <tr><td>none</td><td><kbd>M-x regex-search-forward-thorough</kbd></td><td><code>regex-search-forward-thorough</code></td><td>Search forward as regex-search-forward does, finding every match of up to a megabyte (about a million characters of ASCII) whole however many lines it spans, where regex-search-forward may miss one of more than 4 KB that runs across lines and needs text further on (a block of lines matched by <code>BEGIN[\s\S]*?END</code>, say).</td></tr>
 <tr><td>none</td><td><kbd>M-x regex-search-backward-thorough</kbd></td><td><code>regex-search-backward-thorough</code></td><td>Search backward as regex-search-backward does, finding every match of up to a megabyte whole however many lines it spans, with the cost and the limit of regex-search-forward-thorough: a match of more than a megabyte is still cut short, or missed when it needs text further on.</td></tr>
-<tr><td>none</td><td><kbd>M-x save-named-pattern</kbd></td><td><code>save-named-pattern</code></td><td>Save a pattern under a name, so that :NAME: stands for it in every regular expression searched for after, in this session and the next: the pattern is asked for as a filter's is, M-r switching between a regular expression and literal text, then its name, small letters and then digits too, and what it finds, in words.</td></tr>
-<tr><td>none</td><td><kbd>M-x forget-named-pattern</kbd></td><td><code>forget-named-pattern</code></td><td>Take away a pattern saved under a name (M-x save-named-pattern), chosen from those saved: :NAME: stands for nothing after, in this session and the next.</td></tr>
+<tr><td>none</td><td><kbd>M-x save-named-pattern</kbd></td><td><code>save-named-pattern</code></td><td>Save a pattern under a name, so that <code>[[:NAME:]]</code> stands for it in every regular expression searched for after, in this session and the next: the pattern is asked for as a filter's is, M-r switching between a regular expression and literal text, then its name, small letters and then digits too, and what it finds, in words.</td></tr>
+<tr><td>none</td><td><kbd>M-x forget-named-pattern</kbd></td><td><code>forget-named-pattern</code></td><td>Take away a pattern saved under a name (M-x save-named-pattern), chosen from those saved: <code>[[:NAME:]]</code> stands for nothing after, in this session and the next.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -4507,7 +4525,9 @@ and errors. <kbd>C-h E</kbd> shows it in <code>*Debug*</code>. The same lines go
 survives a crash, so that it can be read afterwards. <code>Debug</code> in the mode line
 says it is on, and <kbd>M-x debug-mode</kbd> again turns it off. <code>*debug-mode*</code> set to
 <code>t</code> turns it on when Tuatara starts, and <code>*debug-log-limit*</code> is how many lines
-<code>*Debug*</code> keeps.</p>
+<code>*Debug*</code> keeps. While nothing shows them, as in a daemon no client looks at,
+about 5,000 lines wait for <code>*Debug*</code>; the oldest are then left out and a line
+says how many, while the file keeps them all.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -4793,7 +4813,7 @@ said.</p>
   with this buffer?</code>, with the reason shown below the question. Say <code>n</code> and read
   the other version first, as described later in this chapter;</li>
 <li>the file is write-protected: <code>Save write-protected ...?</code>;</li>
-<li>you save as a name that is already a file: <code>... exists; overwrite it?</code>;</li>
+<li>you save as a name that is already a file: <code>Overwrite NAME?</code>;</li>
 <li>you save as a name that another buffer has open. Tuatara offers to write over
   it and kill that buffer: <code>Kill ... and write over its file?</code>;</li>
 <li>you save as a file in a directory that is not there: <code>Make directory ...?</code>.</li>
@@ -6318,7 +6338,7 @@ already has, is reported and no file is renamed. You can swap two names.</p>
 <tbody>
 <tr><td>none</td><td><kbd>R</kbd>, <kbd>C-c R</kbd></td><td><code>rimu-rename</code></td><td>Rename the entry on the line, or the one marked, in its place, the new name asked for, the old offered: a name only, no directory; a name there already is refused.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-q</kbd></td><td><code>rimu-edit-names</code></td><td>Edit the names of this list's entries as text, a line each, in its window, with every key that edits text: C-c C-c renames those whose line changed, C-c C-k leaves them.</td></tr>
-<tr><td>none</td><td><kbd>C-c C-c</kbd></td><td><code>rimu-names-finish</code></td><td>Rename the entries whose line changed, and go back to the list: all or, when a line does not do, none, and why is said.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-c</kbd></td><td><code>rimu-names-finish</code></td><td>Rename the entries whose line changed, in the background, and go back to the list: all or, when a line does not do, none, and why is said.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-k</kbd></td><td><code>rimu-names-cancel</code></td><td>Leave the names as they are, and go back to the list.</td></tr>
 </tbody></table></div>
 <h2 id="10-directories--deleting-the-trash-and-wiping"><span class="num">10.9</span> Deleting, the trash and wiping</h2>
@@ -7767,8 +7787,14 @@ Tuatara looks for it on the PATH, so a <code>bwrap</code> installed somewhere of
 is found when its directory is on the PATH. If it was not found, or if you set
 <code>*sandbox*</code> to <code>nil</code>, Tuatara does not decode: pictures and PDFs are shown as
 bytes and text. Your files are not at risk for that reason. Exports to PDF
-still work after you say yes, and say that LaTeX ran without a wall; a note or
-LaTeX file from outside is then not exported at all, and nothing is asked.</p>
+still work. Where the kernel can hold LaTeX (Landlock, through util-linux's
+setpriv, as for git below), it is held to the directories it would be shown
+in the sandbox, writes only in its working directory and has no network, and
+the export says so; nothing is asked. Where it cannot, they work after you
+say yes, and say that LaTeX ran without a wall: it could then read any of
+your files, though it writes only in its working directory. A note or LaTeX
+file from outside, or a note taking in a setup file or template from
+outside, is then not exported at all.</p>
 <p>ImageMagick, which draws most pictures, runs under a policy of its own that
 lets it read only the picture formats Tuatara shows. GraphicsMagick, used
 where ImageMagick is not installed, has no such policy: it may read any format
@@ -9018,8 +9044,9 @@ buffer <code>*lisp-scratch*</code> (<kbd>M-x lisp-scratch</kbd>) and your init f
   value, and runs only what you typed.</li>
 <li><kbd>C-c C-m</kbd> (<code>lisp-macroexpand</code>) shows a macro call expanded once,
   laid out in a window of its own, and <kbd>C-c M-m</kbd> expanded all the way down.
-  Expanding only looks: a call holding <code>#.</code>, <code>#S</code>, <code>#A</code> or <code>#P</code>, a
-  <code>macrolet</code>, or an operator the expander would run (<code>compiler-let</code> and
+  Expanding only looks: a call holding <code>#.</code>, <code>#S</code>, <code>#A</code>, <code>#P</code> or <code>#*</code> with a
+  count above 1024, a call longer than 64 KB or with more than 200 brackets
+  open at once, a <code>macrolet</code>, or an operator the expander would run (<code>compiler-let</code> and
   SBCL's own special operators), anywhere in it and inside a backquote's
   commas too, is not expanded, and the echo area says why. Reading the call
   adds no names to any package: a name written with its package
@@ -10114,7 +10141,8 @@ already has: its <code>SCHEDULED:</code> or <code>DEADLINE:</code>, and for a re
 <code>SCHEDULED:</code> the date in its text. The calendar opens on that day, <kbd>RET</kbd> with
 nothing typed keeps it, and a day typed with no time keeps the time: <code>fri</code>
 turns <code>&lt;2026-11-25 Wed 18:00&gt;</code> into <code>&lt;2026-11-27 Fri 18:00&gt;</code>. <kbd>C-c .</kbd> on a
-date starts from that date.</p>
+date starts from that date, and what you answer takes that date's place: one
+date, several days marked in the calendar, or a date by rule.</p>
 <p>A reminder has one time, so scheduling it moves the date in its text into
 <code>SCHEDULED:</code>. With <code>* Ring the plumber :reminder:notify:</code> and <code>&lt;2026-11-25 Wed
 18:00&gt;</code> in its text, <kbd>C-c C-s</kbd> and <code>sun</code> give <code>SCHEDULED: &lt;2026-11-29 Sun
@@ -10224,7 +10252,8 @@ ten minutes before and again at the time. An entry with a date and no time is
 announced at eight in the morning. <code>*org-notify-before*</code> and
 <code>*org-notify-day-time*</code> change both. <code>*org-notify-before*</code> is the number of
 minutes, 10 as standard; <code>0</code> or <code>nil</code> tells only when the time comes, and a
-<code>NOTIFY_BEFORE</code> property on one entry says otherwise for it.
+<code>NOTIFY_BEFORE</code> property on one entry says otherwise for it, in minutes
+(<code>15</code>) or as a time with its unit (<code>15m</code>, <code>1h</code>, <code>1h30m</code>).
 <code>*org-notify-day-time*</code> is the time of day as text, <code>&quot;08:00&quot;</code> as standard, as
 in <code>(setf *org-notify-day-time* &quot;07:30&quot;)</code>; <code>nil</code> means an entry with a date
 and no time is never announced. The tag itself is
@@ -11010,6 +11039,8 @@ every link of the buffer as it is written, and the same key hides them again.</p
 <tr><td><code>[[file:chores.org::*Mow the lawn]]</code></td><td>A heading in another file</td></tr>
 <tr><td><code>[[https://orgmode.org][Org]]</code></td><td>A web page</td></tr>
 </tbody></table></div>
+<p>On the web page an export makes, a heading's <code>CUSTOM_ID</code> is its id as
+written, so a link from elsewhere to <code>page.html#beds</code> reaches it.</p>
 <h3 id="14-org--making-and-following-links"><span class="num">14.12.1</span> Making and following links</h3>
 <p>You seldom write a link by hand. The usual way has two steps. Go to the
 place you want to link to and press <kbd>C-x a l</kbd>, which remembers a link to it.
@@ -11083,11 +11114,11 @@ understands as well.</p>
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>C-x a l</kbd></td><td><code>org-store-link</code></td><td>Keep a link to where point is, for insert-link (M-x insert-link) to offer.</td></tr>
-<tr><td>none</td><td><kbd>C-c C-l</kbd></td><td><code>insert-link</code></td><td>Insert a link (C-c C-l in Org, Markdown and LaTeX files), written as the file's mode writes links: LABEL in Org, [LABEL](LINK) in Markdown, <code>\href{LINK}{LABEL}</code> in LaTeX.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-l</kbd></td><td><code>insert-link</code></td><td>Insert a link (C-c C-l in Org, Markdown and LaTeX files), written as the file's mode writes links: <code>[[LINK][LABEL]]</code> in Org, [LABEL](LINK) in Markdown, <code>\href{LINK}{LABEL}</code> in LaTeX.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-o</kbd></td><td><code>org-open-at-point</code></td><td>Follow the link point is on (C-c C-o): to a headline, a custom ID or a target here, a file, an ID, a note by its identifier, or a web or mail address in the desktop's program, after asking.</td></tr>
-<tr><td>none</td><td><kbd>C-c C-x L</kbd></td><td><code>org-toggle-link-display</code></td><td>Show this Org buffer's links as written, <a href="#14-org--target">label</a>, and its entities as written, <code>\dollar{}</code>, or the links as their labels and the entities as their characters again (C-c C-x L).</td></tr>
-<tr><td>none</td><td><kbd>C-x n l</kbd></td><td><code>match-formatted-files-link</code></td><td>Insert a link to your files with formatted names whose names match a regular expression, asked for, the files it matches listed as it is typed: LABEL.</td></tr>
-<tr><td>none</td><td><kbd>M-x match-denote-files-link</kbd></td><td><code>match-denote-files-link</code></td><td>Insert a link to your files with formatted names whose names match what is asked for, the files it matches listed as it is typed, as a denote: link, which other programs reading those links follow too, written LABEL; in Markdown [LABEL](denote:query-filenames:TEXT) and in text files &lt;denote:query-filenames:TEXT&gt;.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-x L</kbd></td><td><code>org-toggle-link-display</code></td><td>Show this Org buffer's links as written, <code>[[target][label]]</code>, and its entities as written, <code>\dollar{}</code>, or the links as their labels and the entities as their characters again (C-c C-x L).</td></tr>
+<tr><td>none</td><td><kbd>C-x n l</kbd></td><td><code>match-formatted-files-link</code></td><td>Insert a link to your files with formatted names whose names match a regular expression, asked for, the files it matches listed as it is typed: <code>[[formatted-match:REGEX][LABEL]]</code>.</td></tr>
+<tr><td>none</td><td><kbd>M-x match-denote-files-link</kbd></td><td><code>match-denote-files-link</code></td><td>Insert a link to your files with formatted names whose names match what is asked for, the files it matches listed as it is typed, as a denote: link, which other programs reading those links follow too, written <code>[[denote:query-filenames:TEXT][LABEL]]</code>; in Markdown [LABEL](denote:query-filenames:TEXT) and in text files &lt;denote:query-filenames:TEXT&gt;.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -13627,7 +13658,8 @@ place after the cursor that holds them. <code>ff d8 ff</code> finds the start of
 photo, for example, and <code>25 50 44 46</code> finds <code>%PDF</code>, the first four octets of a
 PDF. The octets are found exactly as typed, wherever they stand: <code>0a</code> is the
 line feed alone, never a carriage return, and <code>c3 a9</code> finds the é that is
-made of them. The echo area says where it was found, in hex and in decimal.
+made of them. Only the digits 0 to 9 and the letters a to f count, as they do
+when you type over octets: a digit of another script is refused. The echo area says where it was found, in hex and in decimal.
 <kbd>M-x hex-search-backward</kbd> looks before the cursor.</p>
 <h3 id="16-data-pictures-and-pdfs--changing-octets"><span class="num">16.4.2</span> Changing octets</h3>
 <p>The hex view can change a file, one octet over another. In INSERT state, with
@@ -13851,6 +13883,9 @@ any text. You can search it in every way chapter 6 describes, select a
 paragraph and copy it with the keys of chapter 4. <kbd>T</kbd> goes back to the pages,
 at the page the cursor was on. <kbd>PageDown</kbd>, <kbd>PageUp</kbd> and <kbd>g p</kbd> go by pages in
 the text too.</p>
+<p>The line over the PDF warns when it holds JavaScript or is encrypted. When
+that could not be told, because the PDF's title or other words are too long
+for the program that reads them, it warns of that instead.</p>
 <p>A scanned PDF is a special case. A scanner makes a photo of each page, and a
 photo of words holds no text. Such a PDF shows its pages like any other, but a
 search finds nothing and <kbd>T</kbd> shows a single line saying that there is no text
@@ -16657,7 +16692,8 @@ and <kbd>K</kbd> move the cursor a month. <kbd>.</kbd> goes to today, and <kbd>g
 you were before you moved. <kbd>g d</kbd> asks for a date and goes to it. You can
 answer with <code>2026-12-24</code>, with <code>tomorrow</code>, <code>fri</code> or <code>+3d</code>, or as any date is
 asked for in Tuatara. <kbd>o</kbd> shows the months around one you name, such as <code>jan 27</code>
-for January 2027.</p>
+for January 2027. The year is two digits or four: <code>oct 3</code> is the third of
+October, and the calendar shows its month.</p>
 <p>Days that have something on them are marked. An agenda entry (chapter 14) marks
 its day, and a journal entry (the next section) underlines it. <kbd>RET</kbd> on a day
 opens what it is marked for. When a day has both, Tuatara asks which, and each
@@ -17629,7 +17665,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x font-list</kbd></td><td><code>font-list</code></td><td>List every font installed in <strong>Fonts</strong>, the fixed-width ones first: each family with its variants, the line of the init file that chooses each, and a sample written in it.</td></tr>
 <tr><td>none</td><td><kbd>w</kbd>, <kbd>C-c w</kbd></td><td><code>font-list-copy</code></td><td>Copy the init-file line that chooses the font on the current line, to put in the init file (C-x C-f ~/.config/tuatara/init.lisp).</td></tr>
 <tr><td>none</td><td><kbd>RET</kbd></td><td><code>font-list-use</code></td><td>Show the window in the font on the current line of the list of fonts, for this session; w copies the line that chooses it for good.</td></tr>
-<tr><td>none</td><td><kbd>M-x forget-named-pattern</kbd></td><td><code>forget-named-pattern</code></td><td>Take away a pattern saved under a name (M-x save-named-pattern), chosen from those saved: :NAME: stands for nothing after, in this session and the next.</td></tr>
+<tr><td>none</td><td><kbd>M-x forget-named-pattern</kbd></td><td><code>forget-named-pattern</code></td><td>Take away a pattern saved under a name (M-x save-named-pattern), chosen from those saved: <code>[[:NAME:]]</code> stands for nothing after, in this session and the next.</td></tr>
 <tr><td>none</td><td><kbd>C-c f</kbd></td><td><code>format-buffer</code></td><td>Lay out the code of the current buffer as its language's formatter does (<strong>LANGUAGE-FORMATTERS</strong>, else the language's usual one: rustfmt, ruff, clang-format, shfmt…), in the background, shut in the sandbox; the change is one that C-/ takes back whole.</td></tr>
 <tr><td>none</td><td><kbd>C-c F</kbd></td><td><code>format-region</code></td><td>Lay out the code selected as the language server does; with no server that lays out a part, each line selected indented as the mode indents it.</td></tr>
 <tr><td>none</td><td><kbd>TAB</kbd></td><td><code>forward-button</code></td><td>Move point to the next button, from the last round to the first.</td></tr>
@@ -17859,7 +17895,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x i</kbd></td><td><code>insert-formatted-note-template</code></td><td>Read a note template, or any file, into the current buffer at point: one of your templates (blank, and each file in your note templates' directory, NOTE-TEMPLATES-DIRECTORY), %date% and %author% filled in, or with &quot;Another file…&quot; any file, as it is.</td></tr>
 <tr><td>none</td><td><kbd>M-x insert-formatted-sequence-block</kbd></td><td><code>insert-formatted-sequence-block</code></td><td>Put in a dynamic block listing a file with a sequence for its signature and those under it (a block also written denote-sequence): the file asked for, and how many levels to list, its own the first.</td></tr>
 <tr><td>none</td><td><kbd>M-x insert-keys-counter</kbd></td><td><code>insert-keys-counter</code></td><td>Insert the counter at point, written as M-x set-keys-counter-format set (the number alone as standard), and add 1 to it, or with a prefix argument N, add N.</td></tr>
-<tr><td>none</td><td><kbd>C-c C-l</kbd></td><td><code>insert-link</code></td><td>Insert a link (C-c C-l in Org, Markdown and LaTeX files), written as the file's mode writes links: LABEL in Org, [LABEL](LINK) in Markdown, <code>\href{LINK}{LABEL}</code> in LaTeX.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-l</kbd></td><td><code>insert-link</code></td><td>Insert a link (C-c C-l in Org, Markdown and LaTeX files), written as the file's mode writes links: <code>[[LINK][LABEL]]</code> in Org, [LABEL](LINK) in Markdown, <code>\href{LINK}{LABEL}</code> in LaTeX.</td></tr>
 <tr><td>none</td><td><kbd>M-(</kbd></td><td><code>insert-pair</code></td><td>Put the pair of the delimiter of the key pressed around the region (M-( for parentheses), point on the first character inside; when the pair stands just outside the region already, take it off.</td></tr>
 <tr><td>none</td><td><kbd>M-x insert-pasted-text</kbd></td><td><code>insert-pasted-text</code></td><td>Put in the text just pasted into the terminal Tuatara runs in, as text: none of it is taken for keys or commands, whatever it holds, in any editing state.</td></tr>
 <tr><td>none</td><td><kbd>M-x insert-recorded-keys-definition</kbd></td><td><code>insert-recorded-keys-definition</code></td><td>Insert at point the Lisp text that makes the keys recorded last a command again and binds it to a key, both asked for, for an init file: a name (the one M-x name-recorded-keys gave, as standard) and a key (nothing typed for none).</td></tr>
@@ -17970,8 +18006,8 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x h</kbd></td><td><code>mark-whole-buffer</code></td><td>Select the whole buffer: mark at the end, point at the start; where point was goes on the mark ring, with the mark before.</td></tr>
 <tr><td>none</td><td><kbd>M-@</kbd></td><td><code>mark-word</code></td><td>Set the mark at the end of the next word, point staying, and activate the region; with a count, that many words.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-o</kbd></td><td><code>markdown-follow-link-at-point</code></td><td>Follow the Markdown link point is on (C-c C-o, and RET in NORMAL state): to the heading a table of contents's link (#an-anchor) leads to, a web or mail address in the desktop's program after asking, or a file, visited (safely from a file opened safely).</td></tr>
-<tr><td>none</td><td><kbd>M-x match-denote-files-link</kbd></td><td><code>match-denote-files-link</code></td><td>Insert a link to your files with formatted names whose names match what is asked for, the files it matches listed as it is typed, as a denote: link, which other programs reading those links follow too, written LABEL; in Markdown [LABEL](denote:query-filenames:TEXT) and in text files &lt;denote:query-filenames:TEXT&gt;.</td></tr>
-<tr><td>none</td><td><kbd>C-x n l</kbd></td><td><code>match-formatted-files-link</code></td><td>Insert a link to your files with formatted names whose names match a regular expression, asked for, the files it matches listed as it is typed: LABEL.</td></tr>
+<tr><td>none</td><td><kbd>M-x match-denote-files-link</kbd></td><td><code>match-denote-files-link</code></td><td>Insert a link to your files with formatted names whose names match what is asked for, the files it matches listed as it is typed, as a denote: link, which other programs reading those links follow too, written <code>[[denote:query-filenames:TEXT][LABEL]]</code>; in Markdown [LABEL](denote:query-filenames:TEXT) and in text files &lt;denote:query-filenames:TEXT&gt;.</td></tr>
+<tr><td>none</td><td><kbd>C-x n l</kbd></td><td><code>match-formatted-files-link</code></td><td>Insert a link to your files with formatted names whose names match a regular expression, asked for, the files it matches listed as it is typed: <code>[[formatted-match:REGEX][LABEL]]</code>.</td></tr>
 <tr><td>none</td><td><kbd>M-x menu-describe</kbd></td><td><code>menu-describe</code></td><td>List in <strong>Help</strong> every entry of the open menu: its keys, what it says and the command or argument behind it, those not shown now too.</td></tr>
 <tr><td>none</td><td><kbd>M-x menu-leave</kbd></td><td><code>menu-leave</code></td><td>Leave the open menu, asked first when anything in it was changed; it stays open unless the answer is yes.</td></tr>
 <tr><td>none</td><td><kbd>M-x menu-set-option</kbd></td><td><code>menu-set-option</code></td><td>Give the option of the open menu whose key was typed a value, asked for, or take its value away when it has one, or ask it again with that value when the option says so (MENU-ENTRY-REPLACE), or say it is left out of the menu now; the menu stays open.</td></tr>
@@ -18111,7 +18147,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-c !</kbd></td><td><code>org-time-stamp-inactive</code></td><td>Put in an inactive timestamp at point (C-c !): as M-x org-time-stamp, written <span class="timestamp">[2026-10-13 Tue]</span>, which the agenda leaves out.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-t</kbd></td><td><code>org-todo</code></td><td>Change the TODO keyword of the headline point is in to the next of the document's (#+TODO:, else TODO, WAIT and DONE), none after the last, those of <strong>org-todo-keywords-not-cycled</strong> passed over (CANCELLED, which M-x org-cancel-task sets); a task done is noted with CLOSED: and when.</td></tr>
 <tr><td>none</td><td><kbd>M-x org-todo-list</kbd></td><td><code>org-todo-list</code></td><td>Show the TODO list: every task not done in <strong>ORG-AGENDA-FILES</strong>.</td></tr>
-<tr><td>none</td><td><kbd>C-c C-x L</kbd></td><td><code>org-toggle-link-display</code></td><td>Show this Org buffer's links as written, label, and its entities as written, <code>\dollar{}</code>, or the links as their labels and the entities as their characters again (C-c C-x L).</td></tr>
+<tr><td>none</td><td><kbd>C-c C-x L</kbd></td><td><code>org-toggle-link-display</code></td><td>Show this Org buffer's links as written, <code>[[target][label]]</code>, and its entities as written, <code>\dollar{}</code>, or the links as their labels and the entities as their characters again (C-c C-x L).</td></tr>
 <tr><td>none</td><td><kbd>M-x org-update-all-dblocks</kbd></td><td><code>org-update-all-dblocks</code></td><td>Make every dynamic block of the current Org buffer again: each written from the text as it is now, in the background, the editor free meanwhile, and put in together, in one step to undo.</td></tr>
 <tr><td>none</td><td><kbd>M-x org-update-toc</kbd></td><td><code>org-update-toc</code></td><td>Make the table of contents of the current Org file again, under its first headline tagged :TOC: (as saving does, with <strong>org-toc-on-save</strong>), a list of links to its headlines, two levels deep unless the tag says how deep (:TOC_3:), to GitHub's anchors unless it says :TOC_2_org: for their titles; :TOC:QUOTE: puts it in a quote block.</td></tr>
 <tr><td>none</td><td><kbd>C-x 5 o</kbd></td><td><code>other-frame</code></td><td>Go to the next frame and bring its window before the others, or in a terminal show it in place of the frame shown; with a count N, the Nth frame on, back when N is negative.</td></tr>
@@ -18172,7 +18208,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td><kbd>U</kbd></td><td><kbd>C-?</kbd>, <kbd>M-_</kbd>, <kbd>C-M-_</kbd></td><td><code>redo</code></td><td>Redo the last undone change: the cursor goes after what it makes again, but for a change made in the background (a large replacement, a sort), after which it stays where it is.</td></tr>
 <tr><td>none</td><td><kbd>C-r</kbd></td><td><code>regex-search-backward</code></td><td>Search backward as you type for a regular expression; keys, replacing and the limit on matches of more than 4 KB as in regex-search-forward.</td></tr>
 <tr><td>none</td><td><kbd>M-x regex-search-backward-thorough</kbd></td><td><code>regex-search-backward-thorough</code></td><td>Search backward as regex-search-backward does, finding every match of up to a megabyte whole however many lines it spans, with the cost and the limit of regex-search-forward-thorough: a match of more than a megabyte is still cut short, or missed when it needs text further on.</td></tr>
-<tr><td>none</td><td><kbd>C-s</kbd></td><td><code>regex-search-forward</code></td><td>Search forward as you type for a regular expression (Perl-compatible regular expression (PCRE) syntax); a pattern without upper-case letters ignores case, unless it names a case: :upper:, :lower:, <code>\p{Lu}</code>, <code>\p{Ll}</code> and <code>\p{Lt}</code> heed it, as a capital letter does.</td></tr>
+<tr><td>none</td><td><kbd>C-s</kbd></td><td><code>regex-search-forward</code></td><td>Search forward as you type for a regular expression (Perl-compatible regular expression (PCRE) syntax); a pattern without upper-case letters ignores case, unless it names a case: <code>[[:upper:]]</code>, <code>[[:lower:]]</code>, <code>\p{Lu}</code>, <code>\p{Ll}</code> and <code>\p{Lt}</code> heed it, as a capital letter does.</td></tr>
 <tr><td>none</td><td><kbd>M-x regex-search-forward-thorough</kbd></td><td><code>regex-search-forward-thorough</code></td><td>Search forward as regex-search-forward does, finding every match of up to a megabyte (about a million characters of ASCII) whole however many lines it spans, where regex-search-forward may miss one of more than 4 KB that runs across lines and needs text further on (a block of lines matched by <code>BEGIN[\s\S]*?END</code>, say).</td></tr>
 <tr><td>none</td><td><kbd>C-x r +</kbd></td><td><code>register-add</code></td><td>Add to what a register keeps: a number grows by the prefix argument (1 without one, below 0 to take away), text has the selected text put after it.</td></tr>
 <tr><td>none</td><td><kbd>C-x r s</kbd></td><td><code>register-copy</code></td><td>Keep the selection under a character you type, as long as the editor runs: the text between point and mark, or the block of columns when a rectangle is selected (C-x r SPC).</td></tr>
@@ -18212,7 +18248,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>g m</kbd></td><td><code>rimu-mark-master</code></td><td>Mark the file on the line of this rimu list as a master (M), a file that the files marked (m) are compared with by the commands that compare files, a photo of the person looked for among photos, and go to the next line; u takes the mark away.</td></tr>
 <tr><td>none</td><td><kbd>M</kbd>, <kbd>C-c M</kbd></td><td><code>rimu-move</code></td><td>Move the marked entries, or the one on the line, into a directory asked for, navigating to it as C-x C-f does, only directories offered: the directory of the other list beside this one offered first.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-k</kbd></td><td><code>rimu-names-cancel</code></td><td>Leave the names as they are, and go back to the list.</td></tr>
-<tr><td>none</td><td><kbd>C-c C-c</kbd></td><td><code>rimu-names-finish</code></td><td>Rename the entries whose line changed, and go back to the list: all or, when a line does not do, none, and why is said.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-c</kbd></td><td><code>rimu-names-finish</code></td><td>Rename the entries whose line changed, in the background, and go back to the list: all or, when a line does not do, none, and why is said.</td></tr>
 <tr><td>none</td><td><kbd>&gt;</kbd>, <kbd>C-c &gt;</kbd></td><td><code>rimu-next-directory</code></td><td>Go to the next directory of this list.</td></tr>
 <tr><td>none</td><td><kbd>l</kbd>, <kbd>RET</kbd>, <kbd>C-c l</kbd></td><td><code>rimu-open</code></td><td>Open the entry on the current line: a directory is listed in its place in this list; a file is visited as C-x C-f visits it, safely where that would be, and with a prefix argument (C-u) safely always.</td></tr>
 <tr><td>none</td><td><kbd>C-x 5 d</kbd></td><td><code>rimu-other-frame</code></td><td>List a directory with rimu in another frame and work in it, the directory asked for as C-x d asks.</td></tr>
@@ -18240,7 +18276,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x w R</kbd></td><td><code>rotate-windows-back</code></td><td>Move each window's buffer to the window before it, from the top left, and the first window's to the last; you go with your buffer.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-s</kbd></td><td><code>save-buffer</code></td><td>Save the current buffer to its file, asking for one if it has none, as C-x C-f asks.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-c</kbd></td><td><code>save-buffers-kill-editor</code></td><td>Exit the editor, asking first, once, whether to save the changes of the buffers visiting files, and of those made by C-x n e (SAVE-BEFORE-GOING): y saves them, and stays when a save is refused or fails; n leaves them in auto-saved copies, which M-x recover-file takes back; C-g stays.</td></tr>
-<tr><td>none</td><td><kbd>M-x save-named-pattern</kbd></td><td><code>save-named-pattern</code></td><td>Save a pattern under a name, so that :NAME: stands for it in every regular expression searched for after, in this session and the next: the pattern is asked for as a filter's is, M-r switching between a regular expression and literal text, then its name, small letters and then digits too, and what it finds, in words.</td></tr>
+<tr><td>none</td><td><kbd>M-x save-named-pattern</kbd></td><td><code>save-named-pattern</code></td><td>Save a pattern under a name, so that <code>[[:NAME:]]</code> stands for it in every regular expression searched for after, in this session and the next: the pattern is asked for as a filter's is, M-r switching between a regular expression and literal text, then its name, small letters and then digits too, and what it finds, in words.</td></tr>
 <tr><td>none</td><td><kbd>C-x s</kbd></td><td><code>save-some-buffers</code></td><td>Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: the files a rename across a project changed, say.</td></tr>
 <tr><td>none</td><td><kbd>&lt;wheel-up&gt;</kbd>, <kbd>&lt;wheel-down&gt;</kbd></td><td><code>scroll-by-wheel</code></td><td>Scroll the window under the mouse, else the selected one, as the mouse wheel turned: <strong>WHEEL-SCROLL-LINES</strong> lines on for &lt;wheel-down&gt;, back for &lt;wheel-up&gt;; that window's point stays in view.</td></tr>
 <tr><td>none</td><td><kbd>M-v</kbd>, <kbd>&lt;prior&gt;</kbd></td><td><code>scroll-down-command</code></td><td>Scroll the window backward by nearly a screenful: by the rows it shows, where long lines wrap.</td></tr>

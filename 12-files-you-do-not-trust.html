@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.51</small>
+<small>for version 0.90.52</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -549,8 +549,14 @@ Tuatara looks for it on the PATH, so a <code>bwrap</code> installed somewhere of
 is found when its directory is on the PATH. If it was not found, or if you set
 <code>*sandbox*</code> to <code>nil</code>, Tuatara does not decode: pictures and PDFs are shown as
 bytes and text. Your files are not at risk for that reason. Exports to PDF
-still work after you say yes, and say that LaTeX ran without a wall; a note or
-LaTeX file from outside is then not exported at all, and nothing is asked.</p>
+still work. Where the kernel can hold LaTeX (Landlock, through util-linux's
+setpriv, as for git below), it is held to the directories it would be shown
+in the sandbox, writes only in its working directory and has no network, and
+the export says so; nothing is asked. Where it cannot, they work after you
+say yes, and say that LaTeX ran without a wall: it could then read any of
+your files, though it writes only in its working directory. A note or LaTeX
+file from outside, or a note taking in a setup file or template from
+outside, is then not exported at all.</p>
 <p>ImageMagick, which draws most pictures, runs under a policy of its own that
 lets it read only the picture formats Tuatara shows. GraphicsMagick, used
 where ImageMagick is not installed, has no such policy: it may read any format

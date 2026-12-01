@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.51</small>
+<small>for version 0.90.52</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -317,7 +317,7 @@ while it is on.</p>
 <tr><td>none</td><td><kbd>M-x insert-tab</kbd></td><td><code>insert-tab</code></td><td>Puts in a tab character, whatever the tab settings say.</td></tr>
 <tr><td>none</td><td><kbd>C-x 8 RET</kbd></td><td><code>insert-char</code></td><td>Asks for a Unicode name, such as <code>em dash</code>, or a code in hex such as <code>e9</code>, <code>U+00E9</code> or <code>#xe9</code>. The names that fit are listed as you type. A number first puts the character in that many times.</td></tr>
 <tr><td>none</td><td><kbd>C-x 8 &amp;</kbd></td><td><code>insert-digraph</code></td><td>Asks for the two keys of a digraph, <code>e'</code> for é, <code>-&gt;</code> for an arrow, <code>&lt;&lt;</code> for a guillemet. With a selection, the character wraps it in a pair, such as « ». It works from NORMAL state too.</td></tr>
-<tr><td>none</td><td><kbd>M-x list-digraphs</kbd></td><td><code>list-digraphs</code></td><td>Lists every digraph, the common ones first.</td></tr>
+<tr><td>none</td><td><kbd>M-x list-digraphs</kbd></td><td><code>list-digraphs</code></td><td>Lists every digraph, the common ones first, then all by script, signs under Symbols and control characters last.</td></tr>
 <tr><td>none</td><td><kbd>C-x 8 .</kbd></td><td><code>digraph-input-mode</code></td><td>Turns digraphs on as you type: <kbd>&amp;</kbd> and the digraph's keys give the character, so <code>&amp;e'</code> types é. Pressed again, it turns them off.</td></tr>
 <tr><td>none</td><td><kbd>C-x 8 -</kbd></td><td><code>deactivate-input-method</code></td><td>Turns off whichever input method is on in this buffer.</td></tr>
 <tr><td>none</td><td><kbd>C-\</kbd></td><td><code>toggle-input-method</code></td><td>Turns this buffer's input method off, or on again. The first time it uses <code>*default-input-method*</code>, or asks.</td></tr>

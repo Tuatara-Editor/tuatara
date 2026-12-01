@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.51</small>
+<small>for version 0.90.52</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -1083,8 +1083,9 @@ buffer <code>*lisp-scratch*</code> (<kbd>M-x lisp-scratch</kbd>) and your init f
   value, and runs only what you typed.</li>
 <li><kbd>C-c C-m</kbd> (<code>lisp-macroexpand</code>) shows a macro call expanded once,
   laid out in a window of its own, and <kbd>C-c M-m</kbd> expanded all the way down.
-  Expanding only looks: a call holding <code>#.</code>, <code>#S</code>, <code>#A</code> or <code>#P</code>, a
-  <code>macrolet</code>, or an operator the expander would run (<code>compiler-let</code> and
+  Expanding only looks: a call holding <code>#.</code>, <code>#S</code>, <code>#A</code>, <code>#P</code> or <code>#*</code> with a
+  count above 1024, a call longer than 64 KB or with more than 200 brackets
+  open at once, a <code>macrolet</code>, or an operator the expander would run (<code>compiler-let</code> and
   SBCL's own special operators), anywhere in it and inside a backquote's
   commas too, is not expanded, and the echo area says why. Reading the call
   adds no names to any package: a name written with its package

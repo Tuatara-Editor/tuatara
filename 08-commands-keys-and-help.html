@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.51</small>
+<small>for version 0.90.52</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -554,7 +554,9 @@ and errors. <kbd>C-h E</kbd> shows it in <code>*Debug*</code>. The same lines go
 survives a crash, so that it can be read afterwards. <code>Debug</code> in the mode line
 says it is on, and <kbd>M-x debug-mode</kbd> again turns it off. <code>*debug-mode*</code> set to
 <code>t</code> turns it on when Tuatara starts, and <code>*debug-log-limit*</code> is how many lines
-<code>*Debug*</code> keeps.</p>
+<code>*Debug*</code> keeps. While nothing shows them, as in a daemon no client looks at,
+about 5,000 lines wait for <code>*Debug*</code>; the oldest are then left out and a line
+says how many, while the file keeps them all.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>

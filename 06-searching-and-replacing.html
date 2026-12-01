@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.51</small>
+<small>for version 0.90.52</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -210,7 +210,7 @@ so the two agree.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td>none</td><td><kbd>C-s</kbd></td><td><code>regex-search-forward</code></td><td>Search forward as you type for a regular expression (Perl-compatible regular expression (PCRE) syntax); a pattern without upper-case letters ignores case, unless it names a case: :upper:, :lower:, <code>\p{Lu}</code>, <code>\p{Ll}</code> and <code>\p{Lt}</code> heed it, as a capital letter does.</td></tr>
+<tr><td>none</td><td><kbd>C-s</kbd></td><td><code>regex-search-forward</code></td><td>Search forward as you type for a regular expression (Perl-compatible regular expression (PCRE) syntax); a pattern without upper-case letters ignores case, unless it names a case: <code>[[:upper:]]</code>, <code>[[:lower:]]</code>, <code>\p{Lu}</code>, <code>\p{Ll}</code> and <code>\p{Lt}</code> heed it, as a capital letter does.</td></tr>
 <tr><td>none</td><td><kbd>C-r</kbd></td><td><code>regex-search-backward</code></td><td>Search backward as you type for a regular expression; keys, replacing and the limit on matches of more than 4 KB as in regex-search-forward.</td></tr>
 <tr><td>none</td><td><kbd>C-M-s</kbd></td><td><code>literal-search-forward</code></td><td>Search forward as you type for literal text: keys as in regex-search-forward, nothing typed special.</td></tr>
 <tr><td>none</td><td><kbd>C-M-r</kbd></td><td><code>literal-search-backward</code></td><td>Search backward as you type for literal text; see literal-search-forward.</td></tr>
@@ -225,8 +225,8 @@ so the two agree.</p>
 <tr><td>none</td><td><kbd>C-x T s</kbd></td><td><code>search-toggle-highlight</code></td><td>Light the matches of the last search that ended at a match again, in its buffer, or take them away when they are lit, as M-x keyboard-quit does.</td></tr>
 <tr><td>none</td><td><kbd>M-x regex-search-forward-thorough</kbd></td><td><code>regex-search-forward-thorough</code></td><td>Search forward as regex-search-forward does, finding every match of up to a megabyte (about a million characters of ASCII) whole however many lines it spans, where regex-search-forward may miss one of more than 4 KB that runs across lines and needs text further on (a block of lines matched by <code>BEGIN[\s\S]*?END</code>, say).</td></tr>
 <tr><td>none</td><td><kbd>M-x regex-search-backward-thorough</kbd></td><td><code>regex-search-backward-thorough</code></td><td>Search backward as regex-search-backward does, finding every match of up to a megabyte whole however many lines it spans, with the cost and the limit of regex-search-forward-thorough: a match of more than a megabyte is still cut short, or missed when it needs text further on.</td></tr>
-<tr><td>none</td><td><kbd>M-x save-named-pattern</kbd></td><td><code>save-named-pattern</code></td><td>Save a pattern under a name, so that :NAME: stands for it in every regular expression searched for after, in this session and the next: the pattern is asked for as a filter's is, M-r switching between a regular expression and literal text, then its name, small letters and then digits too, and what it finds, in words.</td></tr>
-<tr><td>none</td><td><kbd>M-x forget-named-pattern</kbd></td><td><code>forget-named-pattern</code></td><td>Take away a pattern saved under a name (M-x save-named-pattern), chosen from those saved: :NAME: stands for nothing after, in this session and the next.</td></tr>
+<tr><td>none</td><td><kbd>M-x save-named-pattern</kbd></td><td><code>save-named-pattern</code></td><td>Save a pattern under a name, so that <code>[[:NAME:]]</code> stands for it in every regular expression searched for after, in this session and the next: the pattern is asked for as a filter's is, M-r switching between a regular expression and literal text, then its name, small letters and then digits too, and what it finds, in words.</td></tr>
+<tr><td>none</td><td><kbd>M-x forget-named-pattern</kbd></td><td><code>forget-named-pattern</code></td><td>Take away a pattern saved under a name (M-x save-named-pattern), chosen from those saved: <code>[[:NAME:]]</code> stands for nothing after, in this session and the next.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
