@@ -290,7 +290,7 @@ row's text; NIL for a list that is no such table."
               when (plusp (length title))
                 collect (list title column (and first (< column (length first)) (svref first column))))))))
 
-(defun table-cell (column text)
+(defun list-table-column-text (column text)
   "TEXT in COLUMN (see TABLE-HEADING-PIECES), its control characters escaped
 \(ESCAPE-CONTROLS): cut or padded to its width, as COLUMN-TEXT does, or as it
 is in a column with no width."
@@ -298,6 +298,11 @@ is in a column with no width."
     (declare (ignore title shade))
     (let ((text (escape-controls text)))
       (if width (column-text text width :right right :elide elide) text))))
+
+(defun table-cell (column text)
+  "Obsolete since 0.90.53, and to be taken out of what tuatara exports at 1.0:
+use LIST-TABLE-COLUMN-TEXT, which does the same."
+  (list-table-column-text column text))
 
 (defun table-columns-width (columns last)
   "The columns a row of COLUMNS (TABLE-HEADING-PIECES) takes: the width of each,
@@ -313,7 +318,8 @@ columns wide (the last may have no width, taking the rest of the line), RIGHT
 set to the right, cut with ... unless ELIDE is NIL; with SHADE a cell's face
 covers the spaces either side of it too (TABLE-ROW-PIECES). One space between
 columns."
-  (let ((title (format nil "~{~a~^ ~}" (mapcar (lambda (column) (table-cell column (first column))) columns))))
+  (let ((title (format nil "~{~a~^ ~}"
+                       (mapcar (lambda (column) (list-table-column-text column (first column))) columns))))
     (list (cons title :header-line) (string #\Newline)
           (cons (substitute-if #\- (lambda (c) (char/= c #\Space)) title) :header-line) (string #\Newline))))
 
@@ -325,7 +331,7 @@ the line's end."
     (loop for column in columns
           for cell in cells
           do (multiple-value-bind (text face) (if (consp cell) (values (car cell) (cdr cell)) (values cell nil))
-               (let ((text (table-cell column text)))
+               (let ((text (list-table-column-text column text)))
                  (if (getf (cdr column) :shade)
                      (progn (push (cons (format nil "~:[ ~;~]~a " spaced text) face) pieces)
                             (setf spaced t))

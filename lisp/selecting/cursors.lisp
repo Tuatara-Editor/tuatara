@@ -85,14 +85,18 @@ press, which each cursor keeps for itself: a line selection's anchor too.")
        t))
 
 (defun cursor-memory (buffer)
-  "What the selecting keys left in BUFFER, for a cursor to keep."
-  (mapcar (lambda (name) (tuatara.buffer:buffer-local buffer name)) *cursor-memory*))
+  "What the selecting keys left in BUFFER, for a cursor to keep, and last the
+column the current window's vertical motions aim for (its goal column)."
+  (append (mapcar (lambda (name) (tuatara.buffer:buffer-local buffer name)) *cursor-memory*)
+          (list (tuatara.display:window-goal-column (current-window)))))
 
 (defun set-cursor-memory (buffer memory)
-  "Give BUFFER the selecting keys' state a cursor kept, MEMORY."
+  "Give BUFFER the selecting keys' state a cursor kept, MEMORY, and the current
+window the column its vertical motions aimed for there (CURSOR-MEMORY)."
   (loop for name in *cursor-memory*
         for i from 0
-        do (setf (tuatara.buffer:buffer-local buffer name) (nth i memory))))
+        do (setf (tuatara.buffer:buffer-local buffer name) (nth i memory)))
+  (setf (tuatara.display:window-goal-column (current-window)) (nth (length *cursor-memory*) memory)))
 
 (defun cursors-meet-p (buffer place other)
   "True when the cursors of PLACE and OTHER in BUFFER meet: they are at the same
@@ -179,6 +183,7 @@ start of the one after it, or the line's end. O(1)."
   (let ((b (split-buffer split)))
     (loop for place across (split-places split)
           do (set-cursor b place (cursor-position b place) nil nil nil))
+    (setf (tuatara.buffer:buffer-local b 'linear-selection) nil)
     (settle-cursors split)))
 
 (defun adopt-cursor-places (split)
@@ -195,10 +200,12 @@ selection keeps its direction, and an empty place is its cursor."
 
 (defun resume-cursors (split)
   "Take a split of cursors back to its cursors once the typing at them is
-over: each as far into its place as point is into its own."
+over: each as far into its place as point is into its own, the marks they
+kept while typed at let go."
   (let* ((b (split-buffer split))
          (primary (split-primary split))
          (offset (- (tuatara.buffer:buffer-point b) (place-bounds b primary))))
+    (drop-cursor-marks split)
     (loop for place across (split-places split)
           do (multiple-value-bind (s e) (place-bounds b place)
                (set-cursor b place (max s (min e (+ s offset))) nil nil nil)))
@@ -245,7 +252,7 @@ answer now, MOOD as SPLIT-HINT-MOOD gave it."
 \\[align-cursors] line up, \\[cursors-select] \\[cursors-select-lines] \\`m' \\[cursors-run-toggle] select, ~
 \\[cursors-insert] \\[cursors-append] \\[cursors-insert-line] \\[cursors-append-line] ~
 \\[cursors-open-below] \\[cursors-open-above] \\[cursors-change] \\[cursors-delete] ~
-\\[cursors-copy] \\[cursors-yank] \\[cursors-kill-line], \\[split-selection] find, \\[cursors-quit]"
+\\[cursors-copy] \\[cursors-yank] \\[cursors-kill-line], \\[jump-to-match] \\[split-selection] find, \\[cursors-quit]"
                            (places-phrase (length (split-places split))) (eq mood :selecting)
                            (hidden-left-words (split-hidden split))))))
 
@@ -257,11 +264,17 @@ typing starts."
   (split-primary split))
 
 (defun wrap-targets (split)
-  "The cursors of SPLIT a wrap acts on, as a list in order: every one selecting
-something."
+  "The cursors of SPLIT a wrap acts on, in order, each as (PLACE START END),
+what it wraps: what the cursor selects, or the character under a cursor
+selecting nothing. A cursor at its line's end selecting nothing, and one
+holding an empty selection, an empty match, have none."
   (let ((b (split-buffer split)))
-    (remove-if-not (lambda (place) (multiple-value-bind (s e) (place-bounds b place) (< s e)))
-                   (coerce (split-places split) 'list))))
+    (loop for place across (split-places split)
+          for (s e) = (multiple-value-list (place-bounds b place))
+          if (< s e)
+            collect (list place s e)
+          else if (and (not (cursor-selecting-p place)) (< s (tuatara.buffer:buffer-line-end b s)))
+                 collect (list place s (tuatara.buffer:buffer-forward-char b s 1)))))
 
 (define-command cursors-quit ()
   "End the cursors, keeping what they changed. In a mark run, or with a cursor
@@ -273,6 +286,15 @@ them."
            (when (split-running split) (end-cursors-run split))
            (deselect-cursors split))
           (t (dissolve-split)))))
+
+(defun let-cursors-go (buffer)
+  "End the cursors in BUFFER, when there are any, as \\[cursors-quit] pressed
+twice does: their selections let go first, then the cursors, the real one
+left as point, selecting nothing."
+  (when (split-here-p buffer)
+    (deselect-cursors *split*)
+    (dissolve-split)
+    (setf (tuatara.buffer:buffer-mark-active-p buffer) nil)))
 
 (defun ready-new-places (split places)
   "Give each of PLACES, just held by SPLIT as they came into sight, its
@@ -312,24 +334,98 @@ there may be (PAST-LIMIT-CHOICE, which may ask)."
     (arm-split split *cursor-keymap*)
     split))
 
+(defun copy-place (buffer place)
+  "A place of BUFFER of its own where PLACE is now, its cursor as PLACE's:
+where it stands, what it selects and how."
+  (multiple-value-bind (start end) (place-bounds buffer place)
+    (let ((copy (make-place buffer start end)))
+      (setf (place-at-end copy) (place-at-end place)
+            (place-anchored copy) (place-anchored place)
+            (place-line copy) (place-line place)
+            (place-offset copy) (place-offset place))
+      copy)))
+
+(defun place-as-copy-p (buffer place copy)
+  "True when the cursor of PLACE in BUFFER stands where that of COPY, made by
+COPY-PLACE or REFILL-PLACE, does, selecting the same."
+  (multiple-value-bind (s e) (place-bounds buffer place)
+    (multiple-value-bind (cs ce) (place-bounds buffer copy)
+      (and (= s cs) (= e ce)
+           (eq (place-at-end place) (place-at-end copy))
+           (eq (place-anchored place) (place-anchored copy))
+           (eq (place-line place) (place-line copy))
+           (eql (place-offset place) (place-offset copy))))))
+
+(defun refill-place (buffer copy place)
+  "Make COPY, a place of BUFFER made by COPY-PLACE, a copy of PLACE as it is
+now, making nothing anew."
+  (multiple-value-bind (start end) (place-bounds buffer place)
+    (move-place buffer copy start end)
+    (setf (place-at-end copy) (place-at-end place)
+          (place-anchored copy) (place-anchored place)
+          (place-line copy) (place-line place)
+          (place-offset copy) (place-offset place))
+    copy))
+
+(defun formation-of (split entry)
+  "ENTRY, a CURSORS-PLACE kept from before or NIL, made what the cursors of
+SPLIT are now: its places refilled when it has as many, else a new one."
+  (let* ((b (split-buffer split)) (live (split-places split))
+         (places (if (and entry (= (length (cursors-place-places entry)) (length live)))
+                     (let ((kept (cursors-place-places entry)))
+                       (dotimes (i (length live) kept)
+                         (refill-place b (aref kept i) (aref live i))))
+                     (map 'simple-vector (lambda (place) (copy-place b place)) live)))
+         (primary (aref places (or (position (split-primary split) live) 0))))
+    (if (and entry (eq places (cursors-place-places entry)))
+        (progn (setf (cursors-place-primary entry) primary
+                     (cursors-place-column entry) (split-column split))
+               entry)
+        (make-cursors-place places primary (split-column split)))))
+
+(defun track-cursors (buffer command)
+  "After COMMAND, when the cursors of the split in BUFFER moved during it and
+the text did not change, keep the formation they left as the newest entry of
+BUFFER's position ring (a CURSORS-PLACE), for \\[jump-back] to bring back one
+movement at a time, as point's previous place is kept when it moves; what
+they are now is then noted for the next command. While they stand still,
+nothing is made; after an edit or a \\[jump-back], what they are now is
+noted in the places already kept. O(N) for N cursors. True while a split is
+in BUFFER."
+  (let ((split *split*) (trail (tuatara.buffer:buffer-local buffer 'cursors-trail)))
+    (cond ((not (and split (eq (split-buffer split) buffer)))
+           (when trail (setf (tuatara.buffer:buffer-local buffer 'cursors-trail) nil))
+           nil)
+          ((not (and trail (eq (first trail) split)
+                     (= (length (cursors-place-places (third trail))) (length (split-places split)))))
+           ;; new cursors, or as many no longer: nothing they left to go back to
+           (setf (tuatara.buffer:buffer-local buffer 'cursors-trail)
+                 (list split (tuatara.buffer:buffer-version buffer) (formation-of split nil)))
+           t)
+          ((loop with b = buffer
+                 for place across (split-places split)
+                 for copy across (cursors-place-places (third trail))
+                 always (place-as-copy-p b place copy))
+           t)
+          ((and (eql (second trail) (tuatara.buffer:buffer-version buffer)) (not (eq command 'jump-back)))
+           (let ((past (push-position buffer (third trail))))
+             (setf (third trail) (formation-of split (and (cursors-place-p past) past))))
+           t)
+          (t (setf (second trail) (tuatara.buffer:buffer-version buffer))
+             (formation-of split (third trail))
+             t))))
+
 (defun bring-back-cursors (buffer entry words)
   "Make the cursors ENTRY keeps, a CURSORS-PLACE of BUFFER's position ring, the
 cursors in force again, each with its selection, wherever the edits since have
 moved them, those that now meet made one (SETTLE-CURSORS), point at the real
 one, in NORMAL state; said with WORDS, which name the position."
+  ;; the cursors left are not kept, as a jump back keeps no point it leaves
+  (when *split* (dissolve-split :quiet t :keep nil))
   (let* ((split (begin-cursor-split buffer (cursors-place-column entry)))
          (kept (cursors-place-places entry))
          ;; places of their own, so that the entry stays as the cursors ended however these move
-         (places (map 'simple-vector
-                      (lambda (place)
-                        (multiple-value-bind (start end) (place-bounds buffer place)
-                          (let ((copy (make-place buffer start end)))
-                            (setf (place-at-end copy) (place-at-end place)
-                                  (place-anchored copy) (place-anchored place)
-                                  (place-line copy) (place-line place)
-                                  (place-offset copy) (place-offset place))
-                            copy)))
-                      kept)))
+         (places (map 'simple-vector (lambda (place) (copy-place buffer place)) kept)))
     (setf (split-places split) places
           (split-primary split) (aref places (or (position (cursors-place-primary entry) kept) 0))
           *split* split)
@@ -1070,6 +1166,7 @@ motion or selection they are on, or in a mark run, the run's."
   (let* ((split (live-cursors)) (b (split-buffer split)))
     (loop for place across (split-places split)
           do (let ((cursor (cursor-position b place))) (set-cursor b place cursor cursor nil nil)))
+    (setf (tuatara.buffer:buffer-local b 'linear-selection) t)
     (settle-cursors split)))
 
 (define-command cursors-select-lines ()
@@ -1294,16 +1391,33 @@ a selected line with its newline, the selection, or nothing at the cursor."
         ((cursor-selecting-p place) (place-bounds buffer place))
         (t (let ((c (cursor-position buffer place))) (values c c)))))
 
+(defun cursor-kill-line-span (buffer places i)
+  "The start and end, as a list, of what killing to the line's end takes at
+the cursor at I in PLACES, a split's cursors in BUFFER in order: to the end of
+its line, or as far as the next cursor on the line. With only spaces and tabs
+left before the line's end, and no other cursor there, the newline too, as
+\\[kill-line] does at one cursor. In a narrowed buffer, no further than the end
+of the part shown. O(log n + blanks passed)."
+  (let* ((c (cursor-position buffer (aref places i)))
+         (end (nth-value 1 (cursor-reach buffer places i)))
+         (line-end (tuatara.buffer:buffer-line-end buffer c)))
+    (list c (if (and (= end line-end)
+                     (= end (skip-blanks buffer c :octets '(32 9)))
+                     (or (= (1+ i) (length places))
+                         (> (values (place-bounds buffer (aref places (1+ i)))) line-end)))
+                (tuatara.buffer:within-narrowing buffer (tuatara.buffer:next-line-start buffer c))
+                end))))
+
 (define-command cursors-kill-line ()
   "Kill from every cursor to the end of its line, or as far as the next cursor
-on the line, as one kill and one change; a cursor at its line's end kills
-nothing. When that would take part of the text a fold hides, but not all of
+on the line, as one kill and one change; a cursor with only spaces and tabs
+left before its line's end kills the newline too, as \\[kill-line] does at one
+cursor. When that would take part of the text a fold hides, but not all of
 it, nothing is killed: the fold is shown instead, and the key pressed again
 kills."
   (let* ((split (live-cursors)) (b (split-buffer split))
          (places (split-places split))
-         (spans (loop for i below (length places)
-                      collect (list (cursor-position b (aref places i)) (nth-value 1 (cursor-reach b places i)))))
+         (spans (loop for i below (length places) collect (cursor-kill-line-span b places i)))
          (texts (if (cursor-spans-too-large-p spans "Killing at every cursor")
                     (return-from cursors-kill-line)
                     (loop for (s e) in spans collect (tuatara.buffer:buffer-string b :start s :end e)))))
@@ -1584,6 +1698,7 @@ answer again."
     (wrap-selection-with-key . split-wrap-key)
     (add-cursor-below . add-cursor-below)
     (add-cursor-above . add-cursor-above)
+    (jump-to-match . jump-to-match)
     (split-selection . split-selection)
     (mark-run-toggle . cursors-run-toggle))
   "Each NORMAL state command the cursors answer, and what answers it on the
@@ -1597,7 +1712,7 @@ same keys.")
 (\\[upcase-word] \\[downcase-word] \\[capitalize-word]), and what answers it.")
 
 (defparameter *past-limit-ending-verbs*
-  '(cursors-undo cursors-redo cursors-repeat add-cursor-below add-cursor-above split-selection)
+  '(cursors-undo cursors-redo cursors-repeat add-cursor-below add-cursor-above jump-to-match split-selection)
   "The cursors' verbs whose commands end cursors past their limit and do their
 own job: undo, redo, repeating and making cursors.")
 
@@ -1722,25 +1837,59 @@ keys up, :EDIT for cursors typed at in INSERT state."
 real cursor copied to the others (typing, a new line, deleting beside the
 cursor), and the one that ends the typing. Others run at every cursor.")
 
+(defun keep-cursor-marks (split)
+  "Before the typing at SPLIT's cursors opens again: each cursor's selection,
+as the command run at the cursors left it, becomes the mark it keeps while
+typed at (PLACE-MARK), and the cursor is left selecting nothing. True when
+the real cursor keeps one. O(cursors)."
+  (let ((b (split-buffer split)))
+    (loop for place across (split-places split)
+          do (let ((mark (cursor-anchor b place)))
+               (setf (place-mark place)
+                     (and mark (tuatara.text:make-anchor (tuatara.buffer:buffer-version b) mark :bias :before)))
+               (when mark (set-cursor b place (cursor-position b place) nil nil nil))))
+    (settle-cursors split)
+    (and (place-mark (split-primary split)) t)))
+
+(defun drop-cursor-marks (split)
+  "Let go of the marks SPLIT's cursors kept while typed at (PLACE-MARK). O(cursors)."
+  (loop for place across (split-places split) do (setf (place-mark place) nil)))
+
+(defun cursor-mark (buffer place)
+  "Where the mark PLACE's cursor kept while typed at is in BUFFER, or NIL."
+  (let ((mark (place-mark place)))
+    (and mark (tuatara.text:anchor-position mark (tuatara.buffer:buffer-version buffer)))))
+
 (defun run-at-cursors-typing (split command)
   "Run COMMAND at every cursor of SPLIT while it is typed at: the typing is
 written at every place and closed, every cursor put as far into its place as
-point is into its own, COMMAND run at each (RUN-AT-CURSORS), and the typing
-opened again where the cursors then are. All of it stays one change with
-the typing for undo. A command that takes you to another buffer ends the
-cursors."
+point is into its own, with the mark it kept while the real cursor's mark is
+active, COMMAND run at each (RUN-AT-CURSORS), and the typing opened again
+where the cursors then are, each keeping the mark COMMAND left it. All of it
+stays one change with the typing for undo. A command that takes you to
+another buffer ends the cursors."
   (let* ((b (split-buffer split))
          (since (split-since split))
          (primary (split-primary split))
-         (offset (- (tuatara.buffer:buffer-point b) (place-bounds b primary))))
+         (offset (- (tuatara.buffer:buffer-point b) (place-bounds b primary)))
+         (marks (tuatara.buffer:buffer-mark-active-p b)))
     (close-split-edit split :background nil)
     (loop for place across (split-places split)
           do (multiple-value-bind (s e) (place-bounds b place)
-               (set-cursor b place (max s (min e (+ s offset))) nil nil nil)))
+               (set-cursor b place (max s (min e (+ s offset)))
+                           (and marks (if (eq place primary) (tuatara.buffer:buffer-mark b) (cursor-mark b place)))
+                           nil nil)))
+    (drop-cursor-marks split)
     (settle-cursors split)
     (unwind-protect (run-at-cursors split command (prefix-argument) :any)
       (cond ((not (eq *split* split)))
-            ((eq (selected-window-buffer) b) (enter-split-edit split nil :start :since since))
+            ((eq (selected-window-buffer) b)
+             (let ((marked (keep-cursor-marks split)))
+               (enter-split-edit split nil :start :since since)
+               ;; the real cursor's mark is the buffer's, shown and seen as one cursor's is
+               (when marked
+                 (setf (tuatara.buffer:buffer-mark b) (cursor-mark b (split-primary split))
+                       (tuatara.buffer:buffer-mark-active-p b) t))))
             (t (dissolve-split :quiet t))))))
 
 (defmethod host-run-command ((host defaults-host) command function)
@@ -1786,7 +1935,7 @@ them when another key is pressed."
                              cursors-run-refuse cursors-run-step-back
                              cursors-run-step-forward add-cursor-below
                              add-cursor-above)
-                           (remove 'split-selection (mapcar #'cdr *cursor-verbs*))
+                           (set-difference (mapcar #'cdr *cursor-verbs*) '(jump-to-match split-selection))
                            (mapcar #'cdr *cursor-global-verbs*)))
     (pushnew command *split-commands*))
   (build-cursor-keymaps)

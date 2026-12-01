@@ -325,24 +325,49 @@ true when ncurses was started for 24-bit colour."
 (defun spec-attributes (spec)
   "The ncurses attribute bits (flags and colour pair) for face SPEC, cached until
 a face changes. A change of theme starts the colour pairs afresh, so that
-switching themes back and forth never uses the pairs up."
+switching themes back and forth never uses the pairs up. For a SPEC underlined
+:bar in a colour the terminal can show (BAR-ATTRIBUTES), the bits a bar
+cursor's cells take are a second value, as a cons: those of a character, in
+the underline's colour and underlined, and those of the bar drawn on an empty
+cell (*BAR-CELL*); NIL for any other SPEC."
   (multiple-value-bind (table emptied) (tuatara.display:face-cache-table *spec-cache*)
     (when emptied
       (clrhash *pairs*)
       (setf *next-pair* 1))
-    (or (gethash spec table)
-        (setf (gethash spec table)
-              (multiple-value-bind (fg bg flags) (tuatara.display:resolve-face-spec spec)
-                (multiple-value-bind (fg-number fg-extra) (terminal-colour fg)
-                  (multiple-value-bind (bg-number bg-extra) (terminal-colour bg)
-                    (declare (ignore bg-extra))
-                    (logior (colour-pair (pair-for fg-number bg-number))
-                            fg-extra
-                            (if (member :bold flags) +a-bold+ 0)
-                            (if (member :italic flags) +a-italic+ 0)
-                            (if (member :underline flags) +a-underline+ 0)
-                            (if (member :reverse flags) +a-reverse+ 0)
-                            (if (member :dim flags) +a-dim+ 0)))))))))
+    (let ((entry (or (gethash spec table)
+                     (setf (gethash spec table)
+                           (multiple-value-bind (fg bg flags) (tuatara.display:resolve-face-spec spec)
+                             (let ((attrs (multiple-value-bind (fg-number fg-extra) (terminal-colour fg)
+                                            (logior (colour-pair (pair-for fg-number (terminal-colour bg)))
+                                                    fg-extra
+                                                    (if (member :bold flags) +a-bold+ 0)
+                                                    (if (member :italic flags) +a-italic+ 0)
+                                                    (if (member :underline flags) +a-underline+ 0)
+                                                    (if (member :reverse flags) +a-reverse+ 0)
+                                                    (if (member :dim flags) +a-dim+ 0))))
+                                   (bar (and (member :bar flags) (bar-attributes spec fg bg flags))))
+                               (if bar (cons attrs bar) attrs)))))))
+      (if (consp entry) (values (car entry) (cdr entry)) (values entry nil)))))
+
+(defparameter *bar-cell* (string (code-char #x258f))
+  "What an empty cell under a cursor of a bar's shape other than the real one
+shows: U+258F, a thin bar at the cell's left edge.")
+
+(defun bar-attributes (spec fg bg flags)
+  "For face SPEC, underlined :bar, whose colours and flags are FG, BG and
+FLAGS (TUATARA.DISPLAY:RESOLVE-FACE-SPEC), the bits a cursor of a bar's shape
+other than the real one takes, as a cons: a character on it in the underline's
+colour, underlined, and the bar of an empty cell (*BAR-CELL*) in that colour on
+the cell's ground. NIL where the terminal shows eight colours or fewer, or the
+underline has no colour of its own: the cell is then only underlined."
+  (let ((colour (tuatara.display:resolve-face-underline-colour spec)))
+    (when (and colour *colours* (> *terminal-colours* 8))
+      (multiple-value-bind (ink ink-extra) (terminal-colour colour)
+        (let ((rest (logior (if (member :bold flags) +a-bold+ 0) (if (member :italic flags) +a-italic+ 0))))
+          (flet ((on (ground)
+                   (logior (colour-pair (pair-for ink (terminal-colour ground))) ink-extra rest)))
+            (let ((ground (if (member :reverse flags) fg bg)))
+              (cons (logior (on ground) +a-underline+) (on ground)))))))))
 
 (defconstant +key-code-yes+ 256 "wget_wch result meaning the value is a function-key code.")
 
@@ -1556,8 +1581,15 @@ key let go) is no event: the wait goes on, once the keys handed back
                     while (< start length)
                     when (< start end)
                       do (put string pos start row-attrs)
-                         (put string start (min end length)
-                              (spec-attributes (tuatara.display:combine-faces span-face face)))
+                         (multiple-value-bind (attrs bar)
+                             (spec-attributes (tuatara.display:combine-faces span-face face))
+                           (if bar
+                               ;; a bar cursor: a character in its colour, underlined; on a space, the bar
+                               (loop for i from start below (min end length)
+                                     do (if (char= (char string i) #\Space)
+                                            (put *bar-cell* 0 1 (cdr bar))
+                                            (put string i (1+ i) (car bar))))
+                               (put string start (min end length) attrs)))
                          (setf pos (min end length)))
               (put string pos length row-attrs))
             (if face

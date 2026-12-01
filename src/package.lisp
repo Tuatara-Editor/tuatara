@@ -111,8 +111,8 @@ available unqualified, and the public API of TUATARA is used.")
            #:*open-externally-ask* #:*rimu-delete-to-trash* #:*latex-engines*
            #:*latex-main-font* #:*latex-sans-font*
            #:*latex-mono-font* #:*latex-redaction-commands* #:*logos-directory*
-           ;; the cursor, and its look in each of the modal states
-           #:*cursor-shape* #:*cursor-colour*
+           ;; the cursor, its look in each of the modal states, and the other cursors of a split
+           #:*cursor-shape* #:*cursor-colour* #:*split-cursor-shape* #:*split-cursor-colour*
            #:*tuatara-normal-cursor-shape* #:*tuatara-normal-cursor-colour* #:*tuatara-insert-cursor-shape*
            #:*tuatara-insert-cursor-colour* #:*tuatara-support-cursor-shape* #:*tuatara-support-cursor-colour*
            ;; where buffers are shown, and window sizes
@@ -150,7 +150,7 @@ available unqualified, and the public API of TUATARA is used.")
            #:*pair-delimiters* #:*auto-close-mode* #:*auto-close-delimiters* #:*auto-close-safe-exclusions*
            ;; cursors
            #:*cursors-limit* #:*modal-editing* #:*insert-escape-keys* #:*mode-line-tuatara*
-           #:*split-limit-ask* #:*tuatara-normal-tab-modes*
+           #:*split-limit-ask* #:*split-selects-matches* #:*tuatara-normal-tab-modes*
            ;; the window frontend
            #:*gui-font* #:*gui-renderer* #:*gui-title* #:*gui-padding* #:*window-colours-from-desktop* #:*tui-padding*
            #:*tui-pictures* #:*mouse* #:*tui-mouse* #:*tui-colours* #:*follow-desktop-style*

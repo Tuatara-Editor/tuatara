@@ -43,8 +43,9 @@ list starts on its first line, on a screen WIDTH by HEIGHT."
     (is string= "*Buffers*" (current-name editor))))
 
 (define-modal-test (buffers free-keys)
-  ;; as in every list, moves by word and selections but by lines are free keys, V selecting lines
-  (dolist (key tuatara.defaults::*list-free-keys*)
+  ;; as in every list, moves by word and selections but by lines are free keys, V selecting lines; w is the
+  ;; buffer list's own, for the wheel
+  (dolist (key (remove "w" tuatara.defaults::*list-free-keys* :test #'string=))
     (multiple-value-bind (f editor) (fresh-list-session (format nil "C-x C-b ~a" key))
       (declare (ignore editor))
       (true (tuatara.frontend.fake:fake-frame-showing f (format nil "~a is undefined" key)))))
@@ -52,6 +53,9 @@ list starts on its first line, on a screen WIDTH by HEIGHT."
                                                 (tuatara.frontend:parse-key-sequence "w")))
   (false (tuatara.command:lookup-key (tuatara.modes:mode-keymap 'tuatara.defaults::buffers-mode)
                                      (tuatara.frontend:parse-key-sequence "V")))
+  (is eq 'tuatara.defaults::buffer-wheel-toggle
+      (tuatara.command:lookup-key (tuatara.modes:mode-keymap 'tuatara.defaults::buffers-mode)
+                                  (tuatara.frontend:parse-key-sequence "w")))
   ;; making another client the one that stays is C-c K alone
   (flet ((key (keys) (tuatara.command:lookup-key (tuatara.modes:mode-keymap 'tuatara.defaults::buffers-mode)
                                                  (tuatara.frontend:parse-key-sequence keys))))
@@ -217,13 +221,13 @@ list starts on its first line, on a screen WIDTH by HEIGHT."
                (fresh-list-session "C-x b n o t e s RET i x C-g C-x C-b" :width 100 :height 16)
              (let* ((text (session-text editor))
                     (lines (uiop:split-string text :separator '(#\Newline))))
-               (is string= (format nil "   MR  ~18a ~9@a ~16a Filename/Process" "Name" "Size" "Mode") (first lines))
-               (is string= (format nil "   --  ~18a ~9@a ~16a ----------------" "----" "----" "----") (second lines))
+               (is string= (format nil "   MR   W ~18a ~9@a ~16a Filename/Process" "Name" "Size" "Mode") (first lines))
+               (is string= (format nil "   --   - ~18a ~9@a ~16a ----------------" "----" "----" "----") (second lines))
                ;; the buffers in no project under their heading
                (true (uiop:string-prefix-p "▾ No project" (third lines)))
-               (true (uiop:string-prefix-p (format nil "   *   ~18a ~9@a Fundamental" "notes" "6") (fourth lines)))
+               (true (uiop:string-prefix-p (format nil "   *      ~18a ~9@a Fundamental" "notes" "6") (fourth lines)))
                ;; read-only: %; a long name cut to its column
-               (true (uiop:string-prefix-p (format nil "    %  ~a ~9@a Fundamental" "a-name-longer-t..." "3")
+               (true (uiop:string-prefix-p (format nil "    %     ~a ~9@a Fundamental" "a-name-longer-t..." "3")
                                            (line-of text "a-name-longer")))
                ;; the sum at the end
                (true (search " buffers" (car (last lines 2))))
@@ -1072,3 +1076,103 @@ at the top shows it, without its line end."
              (is string= "one" (alexandria:read-file-into-string a)))
         (dolist (buffer (copy-list tuatara.buffer:*buffers*))
           (when (tuatara.buffer:buffer-file buffer) (tuatara.buffer:kill-buffer buffer)))))))
+
+(defun call-with-wheel-buffers (function &rest names)
+  "Call FUNCTION with buffers made for NAMES and an empty buffer wheel, killing the buffers afterwards."
+  (let ((tuatara.defaults::*buffer-wheels* '())
+        (buffers (mapcar #'tuatara.buffer:make-buffer names)))
+    (unwind-protect (apply function buffers)
+      (dolist (b buffers) (when (tuatara.buffer:live-buffer-p b) (tuatara.buffer:kill-buffer b))))))
+
+(define-test (buffers wheel-cycles-in-order-and-wraps)
+  (call-with-wheel-buffers
+   (lambda (a b c d)
+     (declare (ignore a b c d))
+     (flet ((after (keys) (current-name (nth-value 1 (run-keys keys :text "" :width 60)))))
+       ;; added in the order wa, wc, wb: the wheel goes in that order, and round
+       (run-keys "C-x b w a RET C-x C a C-x b w c RET C-x C a C-x b w b RET C-x C a" :text "" :width 60)
+       (is equal '("wa" "wc" "wb") (mapcar #'tuatara.buffer:buffer-name (tuatara.defaults::buffer-wheel nil)))
+       (is string= "wc" (after "C-x b w a RET C-x B"))
+       (is string= "wb" (after "C-x b w a RET C-x B C-x B"))
+       (is string= "wa" (after "C-x b w a RET C-x B C-x B C-x B"))
+       ;; B alone goes on right after C-x B, until another key
+       (is string= "wa" (after "C-x b w a RET C-x B B B"))
+       (is string= "wb" (after "C-x b w a RET C-x B B"))
+       ;; from a buffer that is not on the wheel, the first
+       (is string= "wa" (after "C-x b w d RET C-x B"))))
+   "wa" "wb" "wc" "wd"))
+
+(define-test (buffers wheel-empty-says-so)
+  (call-with-wheel-buffers
+   (lambda (a)
+     (declare (ignore a))
+     (multiple-value-bind (f editor) (run-keys "C-x b w a RET C-x B" :text "" :width 60)
+       (is string= "wa" (current-name editor))
+       (true (tuatara.frontend.fake:fake-frame-showing f "The buffer wheel is empty"))))
+   "wa"))
+
+(define-test (buffers wheel-add-remove-and-killed)
+  (call-with-wheel-buffers
+   (lambda (a b)
+     (run-keys "C-x b w a RET C-x C a C-x C a C-x b w b RET C-x C a" :text "" :width 60)
+     (is equal (list a b) (tuatara.defaults::buffer-wheel nil))
+     (run-keys "C-x b w a RET C-x C d" :text "" :width 60)
+     (is equal (list b) (tuatara.defaults::buffer-wheel nil))
+     ;; taking off one that is not on it changes nothing
+     (run-keys "C-x b w a RET C-x C d" :text "" :width 60)
+     (is equal (list b) (tuatara.defaults::buffer-wheel nil))
+     ;; a killed buffer leaves the wheel
+     (setf (tuatara.defaults::buffer-wheel nil) (list a b))
+     (tuatara.buffer:kill-buffer a)
+     (is equal (list b) (tuatara.defaults::buffer-wheel nil)))
+   "wa" "wb"))
+
+(define-test (buffers wheel-in-the-buffer-list)
+  (call-with-wheel-buffers
+   (lambda (a b)
+     (setf (tuatara.defaults::buffer-wheel nil) (list b))
+     ;; the line shows the place on the wheel, in its own face, those not on it nothing
+     (is equal '("2" . :list-wheel) (second (tuatara.defaults::buffer-cells b nil (list a b))))
+     (is string= "" (second (tuatara.defaults::buffer-cells a nil '())))
+     (multiple-value-bind (f editor) (fresh-list-session "C-x C-b" :width 100 :height 20)
+       (declare (ignore editor))
+       (true (tuatara.frontend.fake:fake-frame-showing f "MR   W")))
+     ;; w puts the buffer of the line on the wheel, after those on it, and again takes it off
+     (fresh-list-session "C-x C-b C-s w a RET w" :width 100 :height 20)
+     (is equal (list b a) (tuatara.defaults::buffer-wheel nil))
+     (fresh-list-session "C-x C-b C-s w a RET w" :width 100 :height 20)
+     (is equal (list b) (tuatara.defaults::buffer-wheel nil)))
+   "wa" "wb"))
+
+(define-test (buffers wheels-of-two-clients-are-separate)
+  ;; each client of an editor running in the background has a wheel of its own, the one of an editor of its
+  ;; own another; C-x C a, C-x B and a killed buffer act on the client's in the frame they are run in
+  (call-with-wheel-buffers
+   (lambda (a b c d)
+     (let ((c2 (tuatara.command:make-client :number 2 :remote t))
+           (c3 (tuatara.command:make-client :number 3 :remote t)))
+       (flet ((names (client) (mapcar #'tuatara.buffer:buffer-name (tuatara.defaults::buffer-wheel client)))
+              (as (client keys) (current-name (nth-value 1 (run-keys (list (as-daemon-client client '()) keys)
+                                                                      :text "" :width 60)))))
+         (as c2 "C-x b w a RET C-x C a C-x b w b RET C-x C a")
+         (as c3 "C-x b w c RET C-x C a C-x b w d RET C-x C a")
+         (is equal '("wa" "wb") (names c2))
+         (is equal '("wc" "wd") (names c3))
+         (is equal '() (names nil))
+         ;; each cycles its own
+         (is string= "wb" (as c2 "C-x b w a RET C-x B"))
+         (is string= "wd" (as c3 "C-x b w c RET C-x B"))
+         (is string= "wa" (as c2 "C-x b w b RET C-x B"))
+         ;; taking off acts on one
+         (as c2 "C-x b w a RET C-x C d")
+         (is equal '("wb") (names c2))
+         (is equal '("wc" "wd") (names c3))
+         ;; a killed buffer leaves every wheel
+         (setf (tuatara.defaults::buffer-wheel c2) (list a b)
+               (tuatara.defaults::buffer-wheel c3) (list b c)
+               (tuatara.defaults::buffer-wheel nil) (list b d))
+         (tuatara.buffer:kill-buffer b)
+         (is equal '("wa") (names c2))
+         (is equal '("wc") (names c3))
+         (is equal '("wd") (names nil)))))
+   "wa" "wb" "wc" "wd"))

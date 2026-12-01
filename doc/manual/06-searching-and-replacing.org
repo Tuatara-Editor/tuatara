@@ -222,7 +222,9 @@ so the two agree.
 When a region is active, a search stays inside it, and the text outside is
 faded (=:search-outside-scope=) so that you can see the limit. Everything you
 type at ~C-s~ is the pattern, a =/=, a =%= or a =-= at the start too, so a
-search for =-foo= finds =-foo=.
+search for =-foo= finds =-foo=. A search from many cursors (chapter 5) lets
+the cursors go first, as ~C-g C-g~ does, and their selections too, and then
+searches from the real cursor.
 
 ** Replacing
 
@@ -231,23 +233,18 @@ Replacing uses the same prompt as searching. In NORMAL state press ~r r~
 pattern, then ~RET~, which types the =/= for you, then the new text, then ~RET~.
 You can also type it all on one line as =pattern/new text=.
 
-What gets changed depends on the first character of the pattern and on what
-is selected, as for ~f~ (chapter 5):
-
-| Prefix | Nothing selected            | With a selection                |
-|--------+-----------------------------+---------------------------------|
-| none   | The first match on the line | The first match on each line    |
-| =-=    | Every match on the line     | Every match in the selection    |
-| =%=    | Every match in the buffer   | Every match in the buffer       |
-
-So =tui/kea= changes the first =tui= on the line, =-tui/kea= every =tui= on
-it, and =%tui/kea= every =tui= in the buffer. The line's line break counts as
-part of it, so =x\n/= joins the line to the next; so does each cursor's line
-when the cursors select nothing, an empty one too. To replace a - or a % at the
-start of the pattern, write =\-= or =\%=. The =g= flag of earlier versions is
-gone: a =-= in front says it, and =/g= typed shows a note at the prompt. A
+~r r~ replaces every match in what is selected, a selection, the block of a
+rectangle or banked lines, or, with nothing selected, on the line at point.
+There is no prefix: a =-= or a =%= at the start of the pattern is text, so
+=-tui/kea= changes every =-tui=. To change the whole buffer, press ~%~ (select
+the whole buffer) first and then ~r r~. So =tui/kea= changes every =tui= on the
+line, and the same after ~%~ every =tui= in the buffer. At cursors, it is every
+match in each cursor's selection, or on its line when it selects nothing. The
+line's line break counts as part of it, so =x\n/= joins the line to the next; so
+does each cursor's line when the cursors select nothing, an empty one too. A
 replacement is a single change, so one ~u~ (non-modal: ~C-/~) takes the whole
 thing back, however many places it changed.
+
 
 While you type, Tuatara shows what will happen. Each match that is going away
 is lit as =:replace-going=, and the new text stands beside it in
@@ -256,8 +253,8 @@ Afterwards the echo area says how much was done, for instance =Replaced 3
 occurrences on 3 lines=.
 
 ~M-%~ replaces plain text at every match in the region, or in the whole
-buffer. It reads no prefix: everything before the slash is the text, so
-=-a/b= replaces every =-a=. A slash in the text is written =\/= and a
+buffer. Everything before the slash is the text, so =-a/b= replaces every
+=-a=. A slash in the text is written =\/= and a
 backslash =\\=, here and wherever plain text is asked for (~f~ switched to
 plain text with ~M-r~ too); any other backslash stands for itself, so
 =a\b/c= replaces =a\b=. A plain-text pattern with a line break or a tab comes
@@ -279,12 +276,17 @@ read-only buffer and in a file opened safely.
 
 If the pattern has no capital letters, the replacement follows the case of
 each match: a match in capitals is replaced in capitals, and one that starts
-with a capital gets a capital. So =%tui/kokako= turns Tui into Kokako.
+with a capital gets a capital. So =tui/kokako= turns Tui into Kokako.
 
 *** Replacing with questions
 
 ~r q~ (non-modal: ~C-z r q~) replaces a regular expression and asks about each
-match, with =Query replacing ... with ...:= and the keys =y n ! . q=:
+match, with =Query replacing ... with ...:= and the keys =y n ! . q=. On the
+line it asks from point on: matches before point on the line are not asked
+about. In a selection, a rectangle, banked lines or at cursors it asks from the
+start of what is selected. As with ~r r~, a =-= or a =%= at the start of the
+pattern is text, and ~%~ first takes the whole buffer. The number before the
+prompt says how many matches will be asked about.
 
 | Modal | Non-modal | Does                                     |
 |-------+-----------+------------------------------------------|
@@ -351,15 +353,16 @@ takes the whole replacement back.
    =We met the tui at Akaroa. The tui sings at dawn. Tui are rare.=, a line
    break, =Yours, Aroha=. Press ~C-g~ and ~g g~.
 2. Press ~j~ (non-modal: ~C-n~) to move to the second line, then ~r r~ and type
-   =tui/kea=, then ~RET~. Only the first match on this line changes. Press ~u~
-   (non-modal: ~C-/~) to take it back.
-3. Press ~r r~ and type =%tui/kea=, ~RET~. Every tui of the whole letter
-   changes, and the third one keeps its capital: =Kea are rare=. The echo area
-   says =Replaced 3 occurrences on 1 line=. Press ~u~.
-4. Press ~r q~ (non-modal: ~C-z r q~), type =%tui/kea=, ~RET~. Press ~y~ at the
-   first, ~n~ at the second and ~!~ at the third. Only the first and the last
-   were changed. Press ~u~.
-5. Press ~r r~ and type =%(\w+) at (\w+)/\2 at \1=, ~RET~. Look at what
+   =tui/kea=, then ~RET~. Both tui on the line change, and Tui keeps its
+   capital. Press ~u~ (non-modal: ~C-/~) to take it back.
+3. Press ~%~ to select the whole letter, then ~r r~ and type =tui/kea=, ~RET~.
+   Every tui of the letter changes, and the third one keeps its capital:
+   =Kea are rare=. The echo area says =Replaced 3 occurrences on 1 line=.
+   Press ~u~.
+4. Press ~%~, then ~r q~ (non-modal: ~C-z r q~), type =tui/kea=, ~RET~. Press
+   ~y~ at the first, ~n~ at the second and ~!~ at the third. Only the first and
+   the last were changed. Press ~u~.
+5. Press ~%~, then ~r r~ and type =(\w+) at (\w+)/\2 at \1=, ~RET~. Look at what
    =\1= and =\2= did: the two words either side of "at" swap places, as in
    =Akaroa at tui=. Press ~u~.
 #+end_try

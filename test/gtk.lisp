@@ -1937,3 +1937,22 @@ windows side by side, \"floated\" for an Org note's two pictures."
              (made (- (sb-ext:get-bytes-consed) before)))
         (is eq kept again)
         (true (< made 1024) "~d octets made" made)))))
+
+(define-test (gtk underline-bar-drawn-as-the-cursors-bar)
+  ;; a face underlined :bar, as the other cursors of a split in a bar's shape, is drawn as the cursor's bar: two
+  ;; pixels down the left of its cell, in the underline's colour
+  (let ((theme tuatara.display::*current-theme*))
+    (unwind-protect
+         (progn
+           (tuatara.display:apply-theme 'ao-dark)
+           (tuatara.display:set-face-attributes :split-cursor :fg nil :bg nil :reverse nil :underline :bar
+                                                             :underline-colour "#ff0000")
+           (tuatara.frontend.gtk:call-with-painted-frame
+            (lambda (surface width height cell-width cell-height)
+              (declare (ignore width height))
+              (is string= "#ff0000" (tuatara.frontend.gtk:pixel-colour surface cell-width (floor cell-height 2)))
+              (isnt string= "#ff0000"
+                    (tuatara.frontend.gtk:pixel-colour surface (+ cell-width 3) (floor cell-height 2))))
+            (tuatara.frontend.gtk:make-frame (vector (list "abc" nil '((1 2 :split-cursor))) nil))
+            :columns 4 :rows 2 :font "Adwaita Mono 11"))
+      (tuatara.display:apply-theme theme))))

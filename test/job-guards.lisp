@@ -203,7 +203,7 @@ ARGUMENTS are RUN-KEYS's."
   (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.3))))
     (with-background ()
       (with-questions (prompts t)
-        (multiple-value-bind (f editor) (run-keys "r r % a / b RET C-g i x C-g" :text "a a a" :width 150)
+        (multiple-value-bind (f editor) (run-keys "% r r a / b RET C-g i x C-g" :text "a a a" :width 150)
           (declare (ignore f))
           (is equal '() prompts)
           (let ((text (session-text editor)))

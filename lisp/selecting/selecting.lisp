@@ -41,6 +41,14 @@ those. More matches than this are refused: a replacement takes any number.
 - nil: as many as the memory has room for."
   :values (or (member nil) (integer 0 *)))
 
+(define-setting *split-selects-matches* t
+  "Whether each cursor \\<normal>\\[split-selection] puts at a match selects
+it, from its start, the cursor at its end.
+- t: each match is selected, an empty one an empty selection; moving on grows
+  the selection past it.
+- nil: each cursor stands at its match's start, selecting nothing."
+  :values boolean)
+
 (define-setting *split-limit-ask* nil
   "Whether to be asked, when the cursors would pass *CURSORS-LIMIT*, to hold
 them all the same, the memory having room, rather than those in sight only:
@@ -382,12 +390,15 @@ the one point was in; COLUMN, where cursors added to them go."
 
 (defun push-position (buffer entry)
   "Put ENTRY, an anchor or a CURSORS-PLACE, first in BUFFER's position ring, the
-oldest let go past *POSITION-RING-MAX*, the next \\[jump-back] going to it."
-  (let ((ring (cons entry (tuatara.buffer:buffer-local buffer 'position-ring '()))))
-    (let ((past (nthcdr (1- *position-ring-max*) ring)))
-      (when past (setf (cdr past) nil)))
+oldest let go past *POSITION-RING-MAX*, the next \\[jump-back] going to it.
+Returns the entry let go, or NIL."
+  (let* ((ring (cons entry (tuatara.buffer:buffer-local buffer 'position-ring '())))
+         (past (nthcdr (1- *position-ring-max*) ring))
+         (gone (and past (cadr past))))
+    (when past (setf (cdr past) nil))
     (setf (tuatara.buffer:buffer-local buffer 'position-ring) ring
-          (tuatara.buffer:buffer-local buffer 'position-index) 0)))
+          (tuatara.buffer:buffer-local buffer 'position-index) 0)
+    gone))
 
 (defun keep-ended-cursors (buffer places primary column)
   "Keep the cursors of BUFFER that end, at PLACES, PRIMARY the one point is in
@@ -400,15 +411,18 @@ place before the command is not kept beside it."
 
 (defun track-position (editor)
   "After every command, record the previous point in the buffer's position ring
-when point moved. The previous point is kept as an anchor made while it was
-valid, so it follows the text through whatever the command changed; one not
-put in the ring is moved along, not made again. Runs from the post-command
-functions."
+when point moved, or while cursors stand there, the formation they left when
+they moved (TRACK-CURSORS). The previous point is kept as an anchor made while
+it was valid, so it follows the text through whatever the command changed;
+one not put in the ring is moved along, not made again. Runs from the
+post-command functions."
   (let* ((b (tuatara.display:window-buffer (editor-window editor)))
          (version (tuatara.buffer:buffer-version b))
          (now (tuatara.buffer:buffer-point b))
-         (last (tuatara.buffer:buffer-local b 'selection-last-anchor)))
+         (last (tuatara.buffer:buffer-local b 'selection-last-anchor))
+         (cursors (track-cursors b (editor-this-command editor))))
     (when (and last
+               (not cursors)
                (/= (tuatara.text:anchor-position last version) now)
                (not (eq (editor-this-command editor) 'jump-back)))
       (push-position b last)
@@ -420,9 +434,10 @@ functions."
 (define-command jump-back (:cursors :once)
   "Rotate to the next stored position in the ring and jump there; press again
 to cycle. Meant for taking back a mis-keyed jump. Cursors that ended (a key
-they do not have, \\`C-g' twice, a click) are one position of the ring:
-reaching it brings every one of them back, each with its selection, in NORMAL
-state."
+they do not have, \\`C-g' twice, a click) are one position of the ring, and
+so is each place cursors moved from, whatever moved them: reaching it brings
+every one of them back there, each with its selection, in NORMAL state, one
+movement further back at each press."
   (let* ((b (current-buffer))
          (ring (tuatara.buffer:buffer-local b 'position-ring '())))
     (if (null ring)

@@ -1519,7 +1519,12 @@ change it; move off and the picture comes back.
 Pictures are drawn in the background, only those you can see, by the same
 program that draws a picture you open, shut in the sandbox. The size is read
 from the file first, so the rows are held at once and the text does not jump
-when the picture arrives. A file opened safely never shows its pictures.
+when the picture arrives. A picture on a network drive (NFS, SMB, sshfs and
+other FUSE drives) has its size read in the background too, so that a server
+that is slow or gone never holds up the editor: its link shows until the size
+is known, then the picture. One that cannot be read stays a link, and is
+tried again half a minute later. A file opened safely never shows its
+pictures.
 
 The =#+ATTR_ORG:= line above the link says how large the picture is and
 where it stands, as Org reads it:
@@ -2117,7 +2122,9 @@ settings. ~M-x org-insert-export-drawer~ writes a drawer for whatever the
 cursor is on, holding every setting that fits it, each set to =auto= for you
 to change. ~M-x describe-export-settings~ explains them all, with examples.
 A word in a drawer that is not a setting is shown in the colour of an error
-as you type it.
+as you type it. A =columns= setting takes up to 10 columns in a PDF or a web
+page and up to 45 in a Word document; a larger number is left out, and the
+export says so.
 
 *** Your own look
 

@@ -270,16 +270,14 @@ symbol's in BUFFER."
       "[^\\s()\"'`,;|]"
       "[\\p{L}\\p{Nd}_-]"))
 
-(defun search-quote (text regex &key whole (parsed t) prefix)
+(defun search-quote (text regex &key whole (parsed t))
   "TEXT written so that the prompt asking finds it as it is: in a regular
 expression (REGEX true) its special characters escaped, and with WHOLE true
 kept from matching inside a longer symbol of the current buffer, no symbol
 character (SYMBOL-CHAR-P) just before or after it. PARSED true, the default,
 when the prompt reads a pattern and a replacement: then / is escaped, and in
-literal text \\ too; else literal text is itself. PREFIX true when the prompt
-reads a prefix (PATTERN-PREFIX) and TEXT goes at its start: a - or % that
-would be read as one is escaped. The one way literal text is quoted for a
-regular expression."
+literal text \\ too; else literal text is itself. The one way literal text
+is quoted for a regular expression."
   (let ((quoted (if (and (not regex) (not parsed))
                     text
                     (with-output-to-string (out)
@@ -288,9 +286,7 @@ regular expression."
                                            (t (or (tuatara.syntax:regex-special-char-p c) (and parsed (char= c #\/)))))
                                  (write-char #\\ out))
                                (write-char c out))))))
-    (when (and regex whole (plusp (length text)))
-      (let ((chars (symbol-chars-pattern)))
-        (setf quoted (format nil "(?<!~a)~a(?!~a)" chars quoted chars))))
-    (if (and prefix (plusp (length quoted)) (find (char quoted 0) "-%"))
-        (concatenate 'string "\\" quoted)
+    (if (and regex whole (plusp (length text)))
+        (let ((chars (symbol-chars-pattern)))
+          (format nil "(?<!~a)~a(?!~a)" chars quoted chars))
         quoted)))

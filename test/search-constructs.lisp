@@ -263,17 +263,17 @@
       ("\\p{Nope}" "a property no character has" "\\p{Nope}" "" (:refused "invalid: no character property \\p{Nope}"))))
     ("In a replacement"
      "What follows the =/= of =r r= or =r q= is the text written for each match, not a pattern. Without =\\u=, =\\U=, =\\l= or =\\L= in it, a pattern of no capitals writes it in the case of what it replaces."
-     ((:replace "&" "the whole match" "%\\d+" "[&]" "rooms 12 and 7" "rooms [12] and [7]")
-      (:replace "\\0" "the same" "%kea" "\\0s" "a kea" "a keas")
-      (:replace "\\1 … \\9" "what group 1 to 9 matched; a named group by its number" "%(\\w+), (\\w+)" "\\2 \\1"
+     ((:replace "&" "the whole match" "\\d+" "[&]" "rooms 12 and 7" "rooms [12] and [7]")
+      (:replace "\\0" "the same" "kea" "\\0s" "a kea" "a keas")
+      (:replace "\\1 … \\9" "what group 1 to 9 matched; a named group by its number" "(\\w+), (\\w+)" "\\2 \\1"
                 "Smith, John" "John Smith")
-      (:replace "\\u" "the next letter a capital" "%\\bk" "\\u&" "kia kaha" "Kia Kaha")
-      (:replace "\\U … \\E" "capitals up to =\\E= or the end" "%(\\w+)@" "\\U\\1\\E@" "joe@example" "JOE@example")
-      (:replace "\\l" "the next letter small" "%\\bK" "\\l&" "Kia Kaha" "kia kaha")
-      (:replace "\\L … \\E" "small letters up to =\\E= or the end" "%\\b(\\w)(\\w*)" "\\u\\1\\L\\2" "kia ORA" "Kia Ora")
-      (:replace "\\n \\t \\r" "a line end, a tab, a carriage return" "%, " "\\n" "kea, tui" ,(joined-lines "kea" "tui"))
-      (:replace "\\& \\/ \\\\" "=&=, =/=, =\\= themselves" "%and" "\\&" "kea and tui" "kea & tui")
-      (:replace "(the case)" "a match all capitals writes capitals; one whose words each start with a capital, capitals there; any other as it is written" "%fox" "wolf" "FOx FoX fOX Fox FOX foX" "Wolf Wolf wolf Wolf WOLF wolf"))))
+      (:replace "\\u" "the next letter a capital" "\\bk" "\\u&" "kia kaha" "Kia Kaha")
+      (:replace "\\U … \\E" "capitals up to =\\E= or the end" "(\\w+)@" "\\U\\1\\E@" "joe@example" "JOE@example")
+      (:replace "\\l" "the next letter small" "\\bK" "\\l&" "Kia Kaha" "kia kaha")
+      (:replace "\\L … \\E" "small letters up to =\\E= or the end" "\\b(\\w)(\\w*)" "\\u\\1\\L\\2" "kia ORA" "Kia Ora")
+      (:replace "\\n \\t \\r" "a line end, a tab, a carriage return" ", " "\\n" "kea, tui" ,(joined-lines "kea" "tui"))
+      (:replace "\\& \\/ \\\\" "=&=, =/=, =\\= themselves" "and" "\\&" "kea and tui" "kea & tui")
+      (:replace "(the case)" "a match all capitals writes capitals; one whose words each start with a capital, capitals there; any other as it is written" "fox" "wolf" "FOx FoX fOX Fox FOX foX" "Wolf Wolf wolf Wolf WOLF wolf"))))
   "Every construct of the search patterns, by sections (TITLE INTRODUCTION
 ROWS), each row an example: a search's (WRITTEN MEANS PATTERN TEXT FINDS
 SHOWN), or a replacement's (:REPLACE WRITTEN MEANS PATTERN REPLACEMENT TEXT

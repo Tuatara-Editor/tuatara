@@ -39,7 +39,8 @@ fonts, rich cells, windows and frames.")
            #:theme #:define-theme #:register-theme #:apply-theme #:find-theme #:theme-names #:*themes* #:*current-theme*
            #:theme-name #:theme-doc #:theme-specs #:theme-settings #:theme-palette #:theme-faces-from #:theme-colourless
            #:theme-role-colour #:face-attribute-in-theme #:theme-source #:role-p
-           #:parse-hex-colour #:colour-hex #:mix-colours #:displayable #:colour-components #:basic-colour-index
+           #:parse-hex-colour #:colour-hex #:mix-colours #:softer-shade #:readable-text-colour #:displayable
+           #:colour-components #:basic-colour-index
            #:nearest-palette-index #:palette-colour #:set-user-face #:*user-face-settings*
            #:reader #:make-reader #:reader-next #:reader-position
            #:window #:make-window #:window-buffer #:window-start #:call-keeping-window-starts

@@ -346,7 +346,7 @@ width, and ~C-f~ and ~C-n~ (modal: ~l~, ~j~) size it.
 
 When you change a rectangle with ~c~, every row of the block gets a cursor and
 what you type appears on all of them. On a very tall block that would make
-every key slow, so =*cursors-limit*=, the same limit as for ~t~ and ~f~ (see
+every key slow, so =*cursors-limit*=, the same limit as for ~t~ and ~s~ (see
 Limits below), caps the number of rows that hold a cursor. It is 2,000 as
 standard. Past the cap, the rows in sight hold the cursors, and the other rows
 are emptied and written in the background as you type. You see the same
@@ -417,7 +417,8 @@ each cursor. The table lists the keys that need a word of explanation.
 | ~i~, ~a~            | none      | Type before or after the character, or the selection. |
 | ~I~, ~A~            | none      | Type at the start or the end of the line.             |
 | ~o~, ~O~            | none      | Open a line below or above each and type on them all. |
-| ~c~                 | none      | Empty each selection, or as many characters as a number says, then type. |
+| ~c~                 | none      | Empty each selection, or as many characters as a number says, then type. A cursor selecting nothing among cursors that select has its characters emptied too. |
+| a bracket or quote  | none      | Wrap each selection in the pair, or the character under a cursor selecting nothing. Press it again to take it off. |
 | ~d~, ~D~            | none      | Delete each selection or character, or kill to the end of the line. |
 | ~y~, ~p~            | none      | Copy every selection as one kill, a line to a cursor. Paste: a kill of as many parts as there are cursors gives each its own. |
 | ~>~, ~C~            | none      | Indent each line, or comment or uncomment it.         |
@@ -437,7 +438,9 @@ Several cursors may stand on one line. A key that works on whole
 lines (~o~, ~O~, ~=~, ~>~, ~C~ and banking lines) acts once for each line, not
 once for each cursor on it. A key that reaches to the right (~D~, ~d~ or ~c~
 with a number, a case change with a number) stops at the next cursor on the
-line, so that no cursor changes another's text.
+line, so that no cursor changes another's text. ~D~ and ~C-k~ at a cursor
+with only spaces and tabs left before its line's end kill the line break too,
+as they do at one cursor, so a second ~D~ joins each line to the next.
 
 Any other key, and any command run by name with ~M-x~, runs at every cursor
 in turn, as one change to undo: ~C-x C-u~ puts each selection in capitals, ~j~
@@ -452,20 +455,29 @@ Commands that act on the buffer, a window or the editor rather than at a
 place run once, and the cursors stay: saving, scrolling, help, switching
 windows, modes and toggles, recording keys, compiling, git, exports and
 evaluation, and the replacements ~r r~ and ~r q~, which work over the
-cursors' lines themselves. A command that takes you
+cursors' lines themselves. A scroll moves no cursor: while the cursors
+stand, the mode line gives the line and column of the real cursor, not of the
+lines scrolled to. A command that takes you
 to another buffer, such as ~C-x b~, ends the cursors, as does a mouse click.
 
 Ended cursors are kept: their places become one entry of the list of places
 ~S~ goes back through (chapter 2), and the places follow the edits you make
 after. ~S~ on that entry brings every cursor back, each with its selection, in
-NORMAL state, and the echo area says =3 cursors back=.
+NORMAL state, and the echo area says =3 cursors back=. The same list keeps
+where standing cursors were before each move, whatever moved them, ~j~, ~w~ or
+~f~. ~S~ at the cursors puts every one of them back where the last move took
+it from, and ~S~ again one move further back. Typing at the cursors moves them
+too, but that is not kept as a move.
 
 While you type at the cursors, what you type goes in at every cursor, and
 ~DEL~ and ~C-d~ delete as many characters at every other cursor as they took
 at yours. Any other command runs at every cursor, each as far into what was
 typed there as yours is: ~C-k~ kills each line's own tail, ~M-u~ puts the
 word after each cursor in capitals, ~C-e~ takes every cursor to its line's
-end. You go on typing at them all after it.
+end. You go on typing at them all after it. A mark set with ~C-SPC~ is set at
+every cursor and kept through the typing, each cursor's region lit, so
+~C-SPC M-b C-x C-u~ puts the word before each cursor in capitals. ~C-g~ ends
+the typing and lets go of the marks with it.
 
 The copy and paste rule is worth a moment. Say you select four lines, one at
 each of four cursors, and press ~y~. The four lines are one kill. ~p~ at the
@@ -483,7 +495,7 @@ at all of them.
 Every key but typing runs once at every cursor, so a great many cursors make
 every key slow. Tuatara holds up to =*cursors-limit*= cursors, 2,000 as
 standard. It is one limit for the cursors of ~t~ and ~T~, for the rows of a
-rectangle that ~c~ changes and for the matches of ~f~; =nil= means as many as
+rectangle that ~c~ changes and for the matches of ~s~; =nil= means as many as
 the memory has room for.
 
 Selecting more lines than that and pressing ~t~, or changing a taller
@@ -499,12 +511,12 @@ of sight are still being written, that writing is stopped: the undo takes back
 the lines in sight and the others stay as they were. A redo after that brings
 back only the lines in sight.
 
-~f~ has no part out of sight. Past the limit it holds nothing and leaves the
+~s~ has no part out of sight. Past the limit it holds nothing and leaves the
 selection as it was. It says =More than 2,000 matches: r r (replace-regexp) or
 r q (query-replace-regexp), then <up>, replaces them=, with the keys of the
 state you are in. Those two replace any number of matches, in the background
 when there are many, and ~<up>~ at their prompt brings the pattern you typed
-for ~f~ back, its prefix too.
+for ~s~ back.
 
 #+table: commands add-cursor-below add-cursor-above drop-last-cursor align-cursors cursors-select cursors-select-lines cursors-insert cursors-append cursors-insert-line cursors-append-line cursors-open-below cursors-open-above cursors-line-end cursors-change cursors-delete cursors-kill-line cursors-copy cursors-yank cursors-indent cursors-comment cursors-upcase cursors-downcase cursors-capitalise cursors-undo cursors-redo cursors-repeat cursors-replay cursors-run-toggle cursors-run-step-back cursors-run-step-forward cursors-move-past-limit cursors-bank cursors-unbank
 
@@ -512,46 +524,74 @@ for ~f~ back, its prefix too.
 
 *** Showing the cursors
 
-The cursors other than the real one are drawn in their own colours, one for
-NORMAL state and one while you type. What each cursor selects shows as a
-selection, and so do the places a split holds, described next: the real
-cursor's in the =:region= face, every other cursor's in =:region-secondary=, a
-softer shade of the same colour. Where the theme gives no colours, the others'
-selections are underlined.
+The cursors other than the real one look like it: the same shape in the
+state at hand, a block in NORMAL state and, as many set it, a bar while you
+type, in a softer shade of its colour. =*split-cursor-shape*= gives them a
+shape of their own, =:block=, =:bar= or =:underline=, and
+=*split-cursor-colour*= a colour of their own, as faces take colours. On a
+block the character shows in the text or the ground colour, whichever reads
+better.
+
+A terminal has only the one cursor, so there the others are drawn in their
+cells: a block as the cell's ground in the colour, an underline as a line
+under the character. A bar comes as near the real one as a cell allows: on an
+empty cell, or past the end of the line, a thin bar =▏= at the cell's left
+edge in the colour; on a character, that character in the colour and
+underlined, so that no text is hidden. Where the theme gives no colours, or
+the terminal shows eight colours or fewer, they are drawn in reverse video, as
+the faces
+=:split-cursor= and =:split-cursor-insert= have them. Set one of those faces
+yourself and it is drawn as you set it.
+
+What each cursor selects shows as a selection, and so do the places a split
+holds, described next: the real cursor's in the =:region= face, every other
+cursor's in =:region-secondary=, a softer shade of the same colour. Where the
+theme gives no colours, the others' selections are underlined.
+
+#+table: settings *split-cursor-shape* *split-cursor-colour*
 
 #+table: faces :region :region-secondary :split-cursor :split-cursor-insert
 
 ** Splitting a selection on what matches
 
-A pattern can make the cursors for you. Press ~f~ (non-modal: ~C-z f~).
+A pattern can make the cursors for you. Press ~s~ (non-modal: ~C-z s~).
 Tuatara asks for a regular expression, a pattern as used in a search
-(chapter 6). It holds the matches it finds at once, one place for each, and
-waits for you to say what to do with them.
+(chapter 6). It puts a cursor at every match it finds, in what is selected
+(a selection, the block of a rectangle or banked lines) or, with nothing
+selected, on the line at point with its line break, and waits for you to say
+what to do with them.
 
-The first character of the pattern says which matches. ~r r~ and ~r q~ read it
-the same way (chapter 6).
+Each cursor selects its match, and stands at its end, so that moving on grows
+the selection past the match. A match with nothing in it, such as =^= or =$=
+finds, is an empty selection. =C-g= lets go of the selections and keeps the
+cursors; pressed again it ends them. A =-= or a =%= at the start of the
+pattern is only text, as at ~C-s~: =s -x= puts a cursor at every =-x=. To
+search the whole buffer, press ~%~ first, which selects it, and then ~s~. The
+setting =*split-selects-matches*= is =t= as standard; with =nil= each cursor
+stands at the start of its match and selects nothing. A delimiter typed at a
+cursor that selects nothing wraps the character under it.
 
-| Prefix | Nothing selected                    | With a selection                   |
-|--------+-------------------------------------+------------------------------------|
-| none   | Jumps to the next match on the line | The first match on each line of it |
-| =-=    | Every match on the line             | Every match in the selection       |
-| =%=    | Every match in the buffer           | Every match in the buffer          |
+~f~ (non-modal: ~C-z f~) asks for a pattern in the same way, but only jumps.
+The cursor goes to the start of the next match after it, in the same places ~s~
+searches, or to the first match there when none comes after. Nothing is
+selected or held, however long the match. =f an= goes to the start of the next
+=an=. With a count typed as a number, =C-u 3 f an= goes to the third (=C-u=
+alone is no count here). ~f~ again goes on in the same places, a selection, a
+block or banked lines still being the ones searched, while you have changed
+and selected nothing meanwhile.
 
-So =f a= moves the cursor to the next =a= on its line and holds nothing, like a
-quick search; with a count typed as a number, =C-u 3 f a= goes to the third
-(=C-u= alone is no count here). =f -a= holds every =a= on the line, and =f %a=
-every =a= in the buffer. To find a - or a % itself at the start, write =\-= or
-=\%=: =f \-x= jumps to the next =-x=, and =f --x= holds every =-x= on the line.
+While you are making a selection with ~v~ or ~V~, ~f~ is a motion like the
+others: the cursor goes to the next match on its line and the selection
+follows. =v f a= selects up to the next =a=, and ~f~ again takes it further.
+At cursors it is the same after ~v~ or ~V~ there. A selection made another
+way, with ~m w~, a mouse drag, ~%~ or ~s~, is where ~f~ looks instead.
 
-With a selection, =-= takes only what is selected of a line: on a selection
-that starts halfway along a line, the matches before it are left alone. With
-cursors (~t~ and ~T~ above), =f a= moves each cursor to the next =a= on its own
-line, and the cursors stay; a cursor whose line has no =a= stays where it is,
-and the echo area says how many moved. When the cursors select something (~V~
-or ~m w~ at the cursors), =f a= holds the first =a= in each cursor's selection
-instead, as a split in their place; a cursor that selects nothing gives the
-next =a= on its line. =f -a= holds every =a= on the cursors' lines, or in their
-selections.
+With cursors (~t~ and ~T~ above), ~f~ moves each cursor to the next match in
+its own selection, or on its own line when it selects nothing; a cursor with
+no match stays where it is, and the echo area says how many moved. ~s~ puts a
+cursor at every match in each cursor's selection or line, in place of that
+cursor. A search with ~C-s~ or ~C-r~ from the cursors lets them go first, as
+~C-g C-g~ does, their selections too, and searches from the real cursor.
 
 | Modal              | Non-modal | Command          | What it does with every match         |
 |--------------------+-----------+------------------+---------------------------------------|
@@ -565,8 +605,8 @@ selections.
 What you type at one match appears at all of them, and the writing is one
 change, so ~u~ (non-modal: ~C-/~) takes it all back. Case is ignored when
 the pattern has no capital letter. As you type the pattern, the number of
-matches it will take shows before the prompt: for a jump, those after the
-cursor on its line.
+matches it will take shows before the prompt: for ~f~, the matches it can go
+to, for ~s~ every match in what is searched.
 
 While you type at the matches, a key that deletes just outside the match you
 are in, such as ~DEL~ at its start, deletes the same text beside every other
@@ -575,12 +615,12 @@ deletion is made at yours only. A match out of sight with other text there is
 left as it was when you finish; the others are written, and the echo area says
 how many were left.
 
-Matches that touch cannot each hold a cursor, so ~f~ refuses them and says where
+Matches that touch cannot each hold a cursor, so ~s~ refuses them and says where
 they are, as in =Matches touch on line 1 (aa): matches that touch cannot each
 hold a cursor=. A match that a fold hides any of gets no cursor and is left
-alone. With nothing selected, =f -= searches the line with its line break, as
-~r r~ does, so =f -o\n= finds a match that takes the line break. So does each
-cursor's line when the cursors select nothing, an empty line too: =f -^= puts a
+alone. With nothing selected, ~s~ searches the line with its line break, as
+~r r~ does, so =s o\n= finds a match that takes the line break. So does each
+cursor's line when the cursors select nothing, an empty line too: =s ^= puts a
 cursor on an empty line a cursor stands on, and ~r r~ replaces there. When the
 search for the matches goes on in the background and finds none, or finds ones
 that touch, the selection stays as it was, a rectangle still a rectangle. With
@@ -594,42 +634,45 @@ A pattern typed as plain text with a line break or a tab comes back from the
 history as it was meant.
 
 On a line so long that one look for the match takes more than a moment (25
-milliseconds), the jump says =Stopped looking for PATTERN on this line: it took
-too long= and moves nothing. On a large text a pattern with a fixed text in it,
-such as =\bzq\w=, is looked for in the background after the same moment, so that
-the editor does not wait.
+milliseconds), ~f~ and ~s~ say =Stopped looking for PATTERN on this line: it
+took too long= (or =in the selection=) and moves nothing. On a large text a
+pattern with a fixed text in it, such as =\bzq\w=, is looked for in the
+background after the same moment, so that the editor does not wait.
 
-If the selection is a rectangle, ~f~ searches its block, and ~C-u~ before it
-changes nothing. To work on each row's whole line, replace with ~C-u r r~
+If the selection is a rectangle, ~f~ and ~s~ search its block, and ~C-u~ before
+them changes nothing. To work on each row's whole line, replace with ~C-u r r~
 (chapter 6).
 
 #+begin_try Try it, with the recipe
 1. Open =~/pancakes.txt=. Press ~g g j V~ to select the second line, the one
    with the quantities.
-2. Press ~f~, type =-[0-9]+= and press ~RET~. The three numbers are held. The
-   echo area says how many places it holds and what you can do.
+2. Press ~s~, type =[0-9]+= and press ~RET~. A cursor stands at each of the
+   three numbers, selecting it. The echo area says how many places it holds
+   and what you can do.
 3. Press ~(~. Each number is wrapped in brackets. Press ~u~.
-4. Press ~V~, then ~f~, type =-,= and press ~RET~. Press ~c~, type =;= and press
+4. Press ~V~, then ~s~, type =,= and press ~RET~. Press ~c~, type =;= and press
    ~C-g~. The commas are now semicolons. Press ~u~ (non-modal: ~C-/~).
-5. Press ~%~ and ~f~, type =%pancake=, press ~RET~ and then ~i~. Type =*= and
+5. Press ~%~ and ~s~, type =pancake=, press ~RET~ and then ~i~. Type =*= and
    press ~C-g~. The word =Pancakes= has a star in front of it. Press ~u~.
+6. Press ~C-g~ and ~g g~, then ~f~, type =pan= and press ~RET~. The cursor
+   goes to the start of the next =pan=, and nothing is selected.
 #+end_try
 
-=f= may miss a match of more than 4 KB that runs across several lines. For
-text where that matters, =split-selection-thorough= finds every match of up
-to a megabyte. It is slower, so it has no key of its own. A pattern with
-many matches is limited by =*cursors-limit*= (see Limits above). A selection of
-32 MB or more is searched in the
-background, and so is any selection where the pattern is so slow on its text
-that one step of the search would keep a key waiting. A key pressed while a
-smaller one is searched stops the search and nothing is split. When a search
-in the background ends, its matches are held only if the buffer is as it was
-left: if you have selected something, made cursors or made another split
-meanwhile, that stays and the echo area says the matches were not held.
+~s~ and ~f~ may miss a match of more than 4 KB that runs across several lines.
+For text where that matters, =split-selection-thorough= finds every match of up
+to a megabyte. It is slower, so it has no key of its own. A pattern with many
+matches is limited by =*cursors-limit*= (see Limits above). A selection of 32 MB
+or more is searched in the background, and so is any selection where the pattern
+is so slow on its text that one step of the search would keep a key waiting. A
+key pressed while a smaller one is searched stops the search and nothing is
+split. When a search in the background ends, its matches are held only if the
+buffer is as it was left: if you have selected something, made cursors or made
+another split meanwhile, that stays and the echo area says the matches were not
+held.
 
-#+table: commands split-selection split-selection-thorough split-wrap
+#+table: commands jump-to-match split-selection split-selection-thorough split-wrap
 
-#+table: settings *split-limit-ask*
+#+table: settings *split-limit-ask* *split-selects-matches*
 
 ** Summary of the NORMAL keys
 
@@ -643,5 +686,6 @@ For quick reference, in one place.
 | ~M~                               | none      | Keep adding to a selection with single keys.      |
 | ~m v~                             | none      | Start a rectangle.                                |
 | ~t~, ~T~                          | none      | Add a cursor below or above.                      |
-| ~f~                               | none      | Jump to a match, or hold the matches found.       |
+| ~f~                               | none      | Jump to the start of the next match.              |
+| ~s~                               | none      | Put a cursor at every match, selecting it.        |
 | ~C-g~                             | none      | Let go. Press it again to end the cursors.        |

@@ -1158,7 +1158,7 @@ time, so that no row looks anything up in the text."
                    (incf rows)
                    (setf (rewrite-piece-done piece) next)
                    (when (>= next next-checkpoint)
-                     (piece-checkpoint piece next (piece-written piece writer) start)
+                     (piece-checkpoint piece next (piece-written piece writer))
                      (setf next-checkpoint (+ next interval)))))
                rope start bound (rows-job-left spec) (rows-job-right spec) :octets t (rows-job-slice-keys spec))))
     (unless (car cancel)
@@ -1332,7 +1332,7 @@ job's joins (REWRITE). Returns the job."
                                     :text (rows-job-text spec) :open (rows-job-open spec))
                :point (tuatara.buffer:buffer-point buffer)
                :mapper (rectangle-mapper spec)
-               :all t :doing (job-words kind :doing)
+               :doing (job-words kind :doing)
                :report (or report
                            (job-report kind (lambda (n) (declare (ignore n)) (rectangle-rows-words rows))
                                        "the rectangle" :refused (rows-job-refused spec)

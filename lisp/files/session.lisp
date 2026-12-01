@@ -31,9 +31,8 @@ and opened again as it was when it starts without files.
   "Seconds between the writings of the session while the editor runs, when it has
 changed (*KEEP-SESSION*).
 It is what a crash can lose. Lower it to lose less; raise it where writing is
-slow, as on a drive that sleeps. At 0 the session is gathered from every
-buffer and written after each key that moves point, which costs time on
-each key with many buffers open.
+slow, as on a drive that sleeps. One second is the least: 0 or anything below
+1 acts as 1, so the session is written once a second at most.
 - a time: seconds, or words such as \"90s\" or \"2m\"; 30 as standard."
   :values (seconds 0 *))
 
@@ -153,7 +152,8 @@ their group."
          (ordered (append (remove-if (lambda (b) (member b *buffer-order*)) tuatara.buffer:*buffers*)
                           (reverse (remove-if-not #'live-buffer-p *buffer-order*))))
          (frames (cons (editor-frame editor) (remove (editor-frame editor) (editor-frames editor))))
-         (own (remove-if (lambda (frame) (remote-client-p (frame-client frame))) frames)))
+         (own (remove-if (lambda (frame) (remote-client-p (frame-client frame))) frames))
+         (client-wheels '()))
     (labels ((out (format &rest arguments) (push (apply #'format nil format arguments) lines))
              (section (layout) (out "frame") (dolist (line layout) (out "~a" line))))
       (dolist (buffer ordered)
@@ -189,7 +189,17 @@ their group."
                    (or (client-ended client) (get-universal-time))
                    (if (client-directory client) (escape-path (client-directory client)) "-"))
               (dolist (entry entries) (out "buffer ~a" (session-entry-words entry)))
-              (mapc #'section layouts)))))
+              (mapc #'section layouts)
+              (dolist (buffer (buffer-wheel client))
+                (let ((entry (session-entry buffer)))
+                  (when entry (push (format nil "client-wheel ~d ~a" (client-number client)
+                                            (session-entry-words entry))
+                                    client-wheels))))))))
+      ;; last, past everything an older reader reads: it stops at a line it does not know
+      (dolist (buffer (buffer-wheel nil))
+        (let ((entry (session-entry buffer)))
+          (when entry (out "wheel ~a" (session-entry-words entry)))))
+      (dolist (line (nreverse client-wheels)) (push line lines))
       (out "end"))
     (nreverse lines)))
 
@@ -220,6 +230,11 @@ It returns NIL when it could not write."
 (defvar *session-looked* nil
   "When the session was last looked at to be written (an internal real time), or NIL.")
 
+(defun session-interval ()
+  "The seconds between the writings of the session: *KEEP-SESSION-INTERVAL*, but
+not less than 1."
+  (max 1 *keep-session-interval*))
+
 (defun session-tick (editor)
   "Write the session now and then while the editor runs, every
 *KEEP-SESSION-INTERVAL* seconds when it has changed, on a thread of its own;
@@ -228,7 +243,7 @@ done since the last look (*LAST-INPUT-TIME*): the editor sleeps then."
   (when *keep-session*
     (let* ((now (get-internal-real-time))
            (due (if *session-looked*
-                    (+ *session-looked* (* *keep-session-interval* internal-time-units-per-second))
+                    (+ *session-looked* (* (session-interval) internal-time-units-per-second))
                     now)))
       (cond ((and *session-looked* (< *last-input-time* *session-looked*)) nil)
             ((< now due) (values (ceiling (- due now) internal-time-units-per-second)))
@@ -237,7 +252,7 @@ done since the last look (*LAST-INPUT-TIME*): the editor sleeps then."
                  (when (and lines (not (equal lines *session-written*)))
                    (setf *session-written* lines)
                    (tuatara.runtime:make-guarded-thread (session-writer lines) :name "tuatara session"))
-                 *keep-session-interval*))))))
+                 (session-interval)))))))
 
 (defun session-at-exit (editor)
   "Write the session as the editor stops (*KEEP-SESSION*)."
@@ -290,14 +305,17 @@ as a second value. Refused when they hold no layout."
       (values tree lines))))
 
 (defun read-session ()
-  "The session kept, as five values. The first is the buffers not shown, each
+  "The session kept, as seven values. The first is the buffers not shown, each
 \(KIND POINT TARGET). The second is the windows' layout of the frame worked
 in, as SESSION-LAYOUT reads it, or NIL. The third is the layouts of the other
 frames, a list of such trees. The fourth is the lines of each of their
 sections as written, a list of lists of strings. The fifth is the clients of
 an editor running in the background, each a property list of :NUMBER, :BEGAN,
 :ENDED (universal times), :DIRECTORY (or NIL), :ENTRIES, the buffers of its
-own not shown, and :LAYOUTS, the lines of each of its frames' sections. NIL
+own not shown, and :LAYOUTS, the lines of each of its frames' sections. The
+sixth is the entries of the buffers on the wheel of an editor of its own, in
+their order. The seventh is those on the wheels of the clients, each (NUMBER .
+ENTRIES), NUMBER that of the client's kept group. NIL
 when there is none or it is not one this editor wrote.
 Read as text: nothing in it is evaluated."
   (let* ((text (ignoring-errors-reported ("reading the session")
@@ -337,7 +355,21 @@ Read as text: nothing in it is evaluated."
                                                       :layouts (mapcar #'cdr (sections))))))))
                 (when (or frames clients)
                   (values buffers (car (first frames)) (mapcar #'car (rest frames)) (mapcar #'cdr (rest frames))
-                          clients)))
+                          clients
+                          (loop while (and rest (uiop:string-prefix-p "wheel " (first rest)))
+                                for entry = (session-line-entry (rest (session-words (pop rest))))
+                                when entry collect entry)
+                          (let ((wheels '()))
+                            (loop while (and rest (uiop:string-prefix-p "client-wheel " (first rest)))
+                                  do (let* ((words (session-words (pop rest)))
+                                            (number (parse-integer (or (second words) "") :junk-allowed t))
+                                            (entry (and number (session-line-entry (cddr words)))))
+                                       (when entry
+                                         (let ((found (assoc number wheels)))
+                                           (if found
+                                               (setf (cdr found) (append (cdr found) (list entry)))
+                                               (setf wheels (append wheels (list (list number entry)))))))))
+                            wheels))))
             (error () nil)))))))
 
 (defun session-number (text)
@@ -346,6 +378,15 @@ a whole one or a double float (TUATARA.TEXT:PARSE-DECIMAL); NIL for anything
 else."
   (let ((n (tuatara.text:parse-decimal text :most-digits 18)))
     (if (or (null n) (integerp n)) n (coerce n 'double-float))))
+
+(defun session-wheel-restore (entries &optional client)
+  "Put on the wheel of CLIENT (BUFFER-WHEEL), none for the editor's own, the
+buffers open that ENTRIES, those of the session's wheel in their order; one
+that is not open is left off."
+  (let ((buffers (loop for entry in entries
+                       for buffer = (session-entry-buffer entry)
+                       when (and buffer (not (member buffer (buffer-wheel client)))) collect buffer)))
+    (when buffers (setf (buffer-wheel client) (append (buffer-wheel client) buffers)))))
 
 (defun session-open (entry)
   "Open again the buffer ENTRY of the session (KIND POINT TARGET), point where it
@@ -409,7 +450,8 @@ the background opens its clients' groups again instead, as ended
 frames at most, laid out once the first window is there (*SESSION-LAYOUT*),
 the sections of those past them kept as they were (*SESSION-SECTIONS-KEPT*).
 The buffer the frame worked in shows, or NIL when there is no session."
-  (multiple-value-bind (buffers tree others sections) (read-session)
+  (multiple-value-bind (buffers tree others sections clients wheel) (read-session)
+    (declare (ignore clients))
     (when tree
       (let ((missing 0) (selected nil) (layouts '())
             (shown (min (length others) (1- *most-frames*))))
@@ -432,6 +474,7 @@ The buffer the frame worked in shows, or NIL when there is no session."
               *session-sections-read* (1+ (length others))
               *session-sections-kept* (nthcdr shown sections)
               *session-opened* t)
+        (session-wheel-restore wheel)
         (message "Session opened again~[~:;: ~:*~d file~:p no longer there~]" missing)
         (or selected (cdr (find-if #'cdr (second (first layouts)))))))))
 
@@ -442,7 +485,8 @@ left as they are; so that the session written as it stops still holds them,
 the other frames' sections as they were (*SESSION-SECTIONS-KEPT*)."
   (declare (ignore editor))
   (setf *session-opened* t)
-  (multiple-value-bind (buffers tree others sections) (read-session)
+  (multiple-value-bind (buffers tree others sections clients wheel) (read-session)
+    (declare (ignore clients))
     ;; no frame opened for the other frames: their sections kept as they were
     (setf *session-sections-kept* sections
           *session-sections-read* (if tree (1+ (length others)) 0))
@@ -454,7 +498,8 @@ the other frames' sections as they were (*SESSION-SECTIONS-KEPT*)."
         (unless (and (member (first entry) '(:file :safe :directory :safe-directory)) (session-entry-buffer entry))
           (when (session-open entry) (incf opened))))
       (when (plusp opened)
-        (message "~d file~:p of the session kept opened again, behind those named" opened)))))
+        (message "~d file~:p of the session kept opened again, behind those named" opened)))
+    (session-wheel-restore wheel)))
 
 (defun session-build-layout (editor tree opened)
   "Split the windows of EDITOR's frame worked in as TREE, a layout of the
@@ -535,8 +580,8 @@ safely (evidence) are not opened: they wait closed in their group
 \(*EVIDENCE-WAITING*), said by how many in *Messages* and the daemon's log.
 The clients are numbered from 1 again, in the order they began."
   (setf *session-opened* t)
-  (multiple-value-bind (buffers tree others sections clients) (read-session)
-    (declare (ignore tree others sections))
+  (multiple-value-bind (buffers tree others sections clients wheel client-wheels) (read-session)
+    (declare (ignore tree others sections wheel))
     (let ((missing 0) (groups 0) (waiting 0))
       (flet ((open-or-wait (entries owner)
                ;; the buffers opened; the evidence left closed, waiting in OWNER's group
@@ -564,6 +609,7 @@ The clients are numbered from 1 again, in the order they began."
                                                  client))
                      (join-client buffer client))
                    (setf (client-ended client) (getf kept :ended))
+                   (session-wheel-restore (cdr (assoc (getf kept :number) client-wheels)) client)
                    (when layouts (push (cons client layouts) *client-layouts*))
                    (incf groups))))
       (message "Session opened again: ~d group~:p of clients that ended~[~:;, ~:*~d file~:p no longer there~]"
@@ -626,6 +672,11 @@ windows of its own is asked for those windows, laid out as they come
         (setf *client-layouts* (remove ended *client-layouts* :key #'car)
               *evidence-waiting* (remove ended *evidence-waiting* :key #'car)
               (editor-clients editor) (remove ended (editor-clients editor)))
+        ;; its wheel goes to CLIENT, after the buffers already on that
+        (let ((wheel (buffer-wheel ended)))
+          (setf (buffer-wheel ended) '())
+          (setf (buffer-wheel client)
+                (append (buffer-wheel client) (remove-if (lambda (b) (member b (buffer-wheel client))) wheel))))
         (dolist (buffer tuatara.buffer:*buffers*)
           (let ((clients (buffer-clients buffer)))
             (when (member ended clients)

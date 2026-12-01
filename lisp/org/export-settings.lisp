@@ -39,7 +39,7 @@
      "single, 1.5, double or a number (1.15): the space between the lines, as a word processor counts it")
     ("columns"
      (:heading :paragraph :list :block :table)
-     "a number up to 10: the text set in that many columns")
+     "a number up to 10 (45 in a Word document): the text set in that many columns")
     ("page"
      (:heading :paragraph :list :block :table :picture)
      #.(concatenate 'string "landscape: on pages turned sideways, from a page of their own (side by side, they "
@@ -105,9 +105,16 @@ for it, and the part of the text's size it makes, as LaTeX's are of 11 points.")
   "The words each setting of *ORG-EXPORT-SETTINGS* that takes words is given,
 in any case; align one for each column of a table.")
 
-(defparameter *export-most-columns* 10
-  "The most columns a columns setting sets text in, as many as LaTeX's
-multicols takes.")
+(defparameter *export-most-columns* '((:latex . 10) (:docx . 45) (:html . 10))
+  "The most columns a columns setting sets text in, for each format, (FORMAT .
+MOST): as many as LaTeX's multicols sets, as many as Word's own limit of 45
+for a section, and for a web page as many as are legible side by side.")
+
+(defun export-most-columns (&optional (format (if *org-export* (org-export-format *org-export*) :latex)))
+  "The most columns a columns setting sets text in when the export is written as
+FORMAT (:LATEX, :DOCX or :HTML), as the export being written is by standard
+and LaTeX when none is."
+  (cdr (assoc format *export-most-columns*)))
 
 (defun export-setting-fault (name value)
   "What is wrong with VALUE for the setting NAME, as words to say after the
@@ -125,8 +132,9 @@ lines are looked at where they are read."
            (unless (or (assoc value *org-font-sizes* :test #'string-equal) (char= (char value 0) #\\))
              (format nil "font: ~a is none of ~{~a~^, ~}; left out" value (mapcar #'car *org-font-sizes*))))
           ((string= name "columns")
-           (unless (let ((n (whole-number value :most-digits 9))) (and n (<= 1 n *export-most-columns*)))
-             (format nil "columns: ~a is no number of columns from 1 to ~d; left out" value *export-most-columns*))))))
+           (let ((most (export-most-columns)))
+             (unless (let ((n (whole-number value :most-digits 9))) (and n (<= 1 n most)))
+               (format nil "columns: ~a is no number of columns from 1 to ~d; left out" value most)))))))
 
 (defun org-export-drawer-p (node)
   "True when NODE is an :EXPORT: drawer."
@@ -277,11 +285,11 @@ between lines (1 single, 1.5, 2 double); NIL for none, or what is no number."
 
 (defun export-columns (node)
   "How many columns NODE's columns setting sets its text in, two up to
-*EXPORT-MOST-COLUMNS*; NIL for one, and for a setting of more, which is left
-out."
+the most the format takes (EXPORT-MOST-COLUMNS); NIL for one, and for a
+setting of more, which is left out."
   (let* ((value (org-export-setting node "columns"))
          (n (and value (whole-number value :most-digits 9))))
-    (and n (< 1 n (1+ *export-most-columns*)) n)))
+    (and n (< 1 n (1+ (export-most-columns))) n)))
 
 (defun export-setting-no-p (node name)
   "True when NODE's setting NAME says no."

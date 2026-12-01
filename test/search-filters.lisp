@@ -1486,7 +1486,7 @@ tiny pieces, a few lines each, so that a small text exercises it."
              (false tuatara.defaults::*search-lit*)
              (true (tuatara.frontend.fake:fake-frame-showing f "Filter by the column:"))
              ;; the columns offered: those with a title
-             (is equal '("MR" "Name" "Size" "Mode" "Filename/Process")
+             (is equal '("MR" "W" "Name" "Size" "Mode" "Filename/Process")
                      (mapcar #'first (tuatara.defaults::list-table-columns list)))))
       (dolist (b made) (when (tuatara.buffer:live-buffer-p b) (tuatara.buffer:kill-buffer b)))
       (forget-list))))

@@ -6,7 +6,7 @@
 ;;;; HEIF, AVIF, ICO) as a PNG: the picture is turned into pixels by the
 ;;;; program that shows pictures, shut in the sandbox (DECODE-IMAGE), and the
 ;;;; pixels written here as a PNG in the cache, kept while the picture is
-;;;; unchanged. The PNG holds its pixels uncompressed (zlib's stored blocks).
+;;;; unchanged. The PNG's pixels are compressed.
 
 (in-package #:tuatara.defaults)
 
@@ -20,70 +20,28 @@ take as they are.")
 
 (defun png-octets (image)
   "IMAGE, a TUATARA.FRONTEND:IMAGE of 3 or 4 channels, as the octets of a PNG
-file: its rows, each with no filter, in zlib's stored blocks, uncompressed.
-The file is written into one array of its size, made once."
+file: its rows, each with no filter, compressed (TUATARA.IO:ZLIB-DEFLATE). The
+rows are put together once, in one array of their size."
   (let* ((width (tuatara.frontend:image-width image))
          (height (tuatara.frontend:image-height image))
          (channels (tuatara.frontend:image-channels image))
-         (pixels (coerce (tuatara.frontend:image-pixels image) '(simple-array (unsigned-byte 8) (*))))
+         (pixels (coerce (tuatara.frontend:image-pixels image) 'tuatara.text:octets))
          (row (* width channels))
-         (raw-length (* height (1+ row)))
-         (blocks (max 1 (ceiling raw-length 65535)))
-         ;; zlib: its header, each block's five octets before its data, the Adler-32
-         (z-length (+ 2 (* 5 blocks) raw-length 4))
-         (out (make-array (+ 8 (+ 12 13) (+ 12 z-length) 12) :element-type '(unsigned-byte 8)))
-         (at 0))
-    (declare (type (simple-array (unsigned-byte 8) (*)) out pixels) (type fixnum at))
-    (labels ((put (&rest octets) (dolist (o octets) (setf (aref out at) o) (incf at)))
-             (put-integer (n count &key big-endian)
-               (tuatara.text:octets-put-integer out n count :at at :big-endian big-endian)
-               (incf at count))
-             (chunk (type length writer)
-               (put-integer length 4 :big-endian t)
-               (let ((start at))
-                 (loop for c across type do (put (char-code c)))
-                 (funcall writer)
-                 (put-integer (crc32 out start at) 4 :big-endian t))))
-      (put 137 80 78 71 13 10 26 10)
-      (chunk "IHDR" 13 (lambda ()
-                         (put-integer width 4 :big-endian t)
-                         (put-integer height 4 :big-endian t)
-                         (put 8 (if (= channels 4) 6 2) 0 0 0)))
-      (chunk "IDAT" z-length
-             (lambda ()
-               (put #x78 #x01)
-               ;; the Adler-32 sums taken modulo 65521 only every 5552 octets, the most before B could pass 32 bits
-               (let ((a 1) (b 0) (done 0) (pending 0) (x 0) (row-start 0))
-                 (declare (type fixnum a b done pending x row-start))
-                 (flet ((sum (from to)
-                          ;; the Adler-32 sums over the octets of OUT from FROM below TO, written already
-                          (loop for i of-type fixnum from from below to
-                                do (setf a (+ a (aref out i)) b (+ b a))
-                                   (when (= (incf pending) 5552)
-                                     (setf a (mod a 65521) b (mod b 65521) pending 0)))))
-                   (dotimes (k blocks)
-                     (let ((length (min 65535 (- raw-length done))))
-                       (put (if (= k (1- blocks)) 1 0))
-                       (put-integer length 2)
-                       (put-integer (logxor length #xFFFF) 2)
-                       ;; the rows' octets of this block: each row its filter (none), then its pixels, a run at a time
-                       (loop with left of-type fixnum = length
-                             while (plusp left)
-                             do (if (zerop x)
-                                    (progn (setf (aref out at) 0)
-                                           (sum at (1+ at))
-                                           (incf at) (decf left) (setf x 1))
-                                    (let ((n (min left (- (1+ row) x)))
-                                          (from (+ row-start x -1)))
-                                      (declare (type fixnum n from))
-                                      (replace out pixels :start1 at :start2 from :end2 (+ from n))
-                                      (sum at (+ at n))
-                                      (incf at n) (decf left n) (incf x n)
-                                      (when (> x row) (setf x 0 row-start (+ row-start row))))))
-                       (incf done length))))
-                 (put-integer (logior (ash (mod b 65521) 16) (mod a 65521)) 4 :big-endian t))))
-      (chunk "IEND" 0 (lambda ())))
-    out))
+         (raw (tuatara.text:make-octets (* height (1+ row))))
+         (header (tuatara.text:make-octets 13)))
+    (dotimes (y height)
+      (replace raw pixels :start1 (+ (* y (1+ row)) 1) :start2 (* y row) :end2 (* (1+ y) row)))
+    (tuatara.text:octets-put-integer header width 4 :at 0 :big-endian t)
+    (tuatara.text:octets-put-integer header height 4 :at 4 :big-endian t)
+    (replace header (list 8 (if (= channels 4) 6 2) 0 0 0) :start1 8)
+    (let ((parts (list (coerce '(137 80 78 71 13 10 26 10) 'tuatara.text:octets)
+                       (png-chunk-octets "IHDR" header)
+                       (png-chunk-octets "IDAT" (tuatara.io:zlib-deflate raw))
+                       (png-chunk-octets "IEND" (tuatara.text:make-octets 0)))))
+      (let ((out (tuatara.text:make-octets (reduce #'+ parts :key #'length))) (at 0))
+        (dolist (part parts out)
+          (replace out part :start1 at)
+          (incf at (length part)))))))
 
 (defun latex-pictures-directory ()
   "Where the pictures made into PNG for the enhanced export are kept, for you

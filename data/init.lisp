@@ -64,8 +64,8 @@
   ;; C-s finds every match up to 1 MB whole, across lines; slower.
   ;; (bind-key "C-s" 'regex-search-forward-thorough)
 
-  ;; f the same.
-  ;; (bind-key "f" 'split-selection-thorough :map :normal)
+  ;; s the same.
+  ;; (bind-key "s" 'split-selection-thorough :map :normal)
 
   ;; How r r and r q show a replacement while it is typed: the text going and
   ;; the text coming, as a difference shows them, each with its own colour and
@@ -278,6 +278,15 @@
 
   ;; A colour: :red, a number 0-255 or "#rrggbb". Not set: nil: *cursor-colour*.
   ;; (setf *tuatara-support-cursor-colour* :green)
+
+  ;; The other cursors of a split: :block, :bar or :underline (a terminal draws
+  ;; a bar as a thin bar on an empty cell, else the character underlined). Not
+  ;; set: nil: the real cursor's in the state.
+  ;; (setf *split-cursor-shape* :underline)
+
+  ;; Their colour, as set-face takes colours. Not set: nil: a softer shade of
+  ;; the real cursor's.
+  ;; (setf *split-cursor-colour* "#987654")
 
   ;;; Modal editing (NORMAL and INSERT states) and Escape
 
@@ -513,13 +522,17 @@
   ;; (setf *relative-age-limit* 0)
 
   ;; Up to 5,000 cursors at once: those t makes, c on an m v block puts on its
-  ;; rows, and the matches f holds. Not set: 2,000; nil: as many as memory has
+  ;; rows, and the matches s holds. Not set: 2,000; nil: as many as memory has
   ;; room for.
   ;; (setf *cursors-limit* 5000)
 
   ;; Past t's or a block's limit, asked whether to go on all the same. Not
   ;; set: nil.
   ;; (setf *split-limit-ask* t)
+
+  ;; s leaves each cursor at its match's start, selecting nothing. Not set: t,
+  ;; each match selected, the cursor at its end.
+  ;; (setf *split-selects-matches* nil)
 
   ;; C-x / s narrows a file of these modes, a record a line, as a CSV, by
   ;; hiding the lines left out; here also a mode of your own. Not set: logs,
@@ -744,7 +757,7 @@
   ;; (setf *keep-session* t)
 
   ;; The session written every 60 seconds while it changes, for a crash. Not
-  ;; set: 30.
+  ;; set: 30. Less than 1 acts as 1.
   ;; (setf *keep-session-interval* 60)
 
   ;; No copies of changes not saved. Not set: t: written now and then to a copy

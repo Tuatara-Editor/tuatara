@@ -5,6 +5,7 @@
   (:use #:cl #:alexandria)
   (:import-from #:tuatara.runtime #:define-record #:refuse #:define-setting #:quit #:quit-words)
   (:import-from #:tuatara-user #:*use-system-clipboard* #:*cursor-shape* #:*cursor-colour* #:message #:current-buffer
+                #:*split-cursor-shape* #:*split-cursor-colour*
                 #:*messages-kept* #:*mode-line-name-limit* #:*gui-title* #:place-buffers #:*split-height-threshold*
                 #:*split-width-threshold* #:*show-completion-count* #:*prompt-above-candidates* #:*key-hint-rows*
                 #:*backtrace-on-error*)
@@ -110,7 +111,7 @@ hooks, the minibuffer core, the modal state slot.")
            #:editor-transient-exit #:editor-pre-command-functions #:rectangle-rows
            #:rectangle-live-p #:end-rectangle #:rectangle-point-column #:keep-rectangle-column
            #:rectangle-columns #:region-rectangle-rows #:*other-cursor-functions* #:*point-marked-functions*
-           #:*answer-replay*
+           #:*answer-replay* #:*mode-line-place-functions*
            #:*this-command-keys* #:*command-undo-since* #:*command-notes* #:editor-transient-fresh #:*dropped*
            #:*backtrace-on-error* #:host-show-backtrace #:*backtrace-frames* #:capture-backtrace
            ;; completing a word in the text

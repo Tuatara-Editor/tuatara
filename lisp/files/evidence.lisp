@@ -545,15 +545,81 @@ were more) or :ANYWHERE."
     (values found how)))
 
 (defun mounts-shown ()
-  "The drives mounted, each (DEVICE ROOT PLACE): the device's numbers, the
-directory of it shown, and where it is shown, their escapes read (MOUNT-FIELD)."
+  "The drives mounted, in the order they were mounted, each (DEVICE ROOT PLACE
+TYPE): the device's numbers, the directory of it shown, where it is shown,
+their escapes read (MOUNT-FIELD), and the type of its file system as the
+system names it (ext4, nfs4, fuse.sshfs), or NIL when the line gives none."
   (with-open-file (in *mounts-info-file* :if-does-not-exist nil)
     (and in
          (loop for line = (read-line in nil)
                while line
                for fields = (uiop:split-string line :separator " ")
+               for dash = (position "-" fields :start (min 6 (length fields)) :test #'string=)
                when (>= (length fields) 5)
-                 collect (list (third fields) (mount-field (fourth fields)) (mount-field (fifth fields)))))))
+                 collect (list (third fields) (mount-field (fourth fields)) (mount-field (fifth fields))
+                               (and dash (nth (1+ dash) fields)))))))
+
+(defvar *mount-classes* (cons 0 '())
+  "The drives mounted as PATH-MOUNT-CLASS last read them, (READ MOUNTS
+ANSWERED . ANSWERS): READ, the internal real time they were read at (0
+before they are); MOUNTS, each (PLACE . CLASS), as
+TUATARA.IO:PATH-CLASS-FROM-MOUNTS takes them; ANSWERS, a table of the class
+told for each path since ANSWERED, an internal real time.")
+
+(defvar *mounts-watch* nil
+  "The file of the drives mounted kept open to be told when they change
+\(MOUNTS-CHANGED-P), as (FD . NAME), NAME the file's, or NIL before it is
+opened.")
+
+(defparameter *mount-classes-kept* 5
+  "How many seconds the class told for a path (PATH-MOUNT-CLASS) stands
+before it is told again, the links on its way looked at anew.")
+
+(defun mounts-changed-p ()
+  "True when the drives mounted may have changed since this was last asked:
+the system marks the file of them, kept open (*MOUNTS-WATCH*), when a drive
+is mounted or taken away, and asking clears the mark; true as well when the
+file is opened anew, or could not be opened (for *MOUNTS-INFO-FILE* naming
+another file, as a test has it). Nothing is read."
+  (let ((watch *mounts-watch*))
+    (if (and watch (equal (cdr watch) *mounts-info-file*))
+        (or (null (car watch))
+            (logtest (logior +pollpri+ +pollerr+) (tuatara.io:poll-fd (car watch) +pollpri+ 0)))
+        (progn
+          (when (car watch)
+            (tuatara.runtime:close-fd-quietly (car watch) "~a" (cdr watch)))
+          (setf *mounts-watch*
+                (cons (ignoring-errors-reported ("opening ~a" *mounts-info-file*)
+                        (tuatara.io:open-for-reading *mounts-info-file* nil :accept '(:regular)))
+                      *mounts-info-file*))
+          t))))
+
+(defun path-mount-class (path)
+  "How files on the file system holding the file at PATH are handled,
+:PSEUDO, :REMOTE or :LOCAL, as TUATARA.IO:FILE-SYSTEM-CLASS has it, links
+followed: told at once, nothing on a remote file system looked at, so that a
+drive whose server does not answer never holds the caller up
+\(TUATARA.IO:PATH-CLASS-FROM-MOUNTS). The drives mounted (*MOUNTS-INFO-FILE*)
+are read again only when they change (MOUNTS-CHANGED-P); a path's class
+stands *MOUNT-CLASSES-KEPT* seconds.
+Complexity: a look at each part of PATH, each against every mount, then
+constant while the class stands."
+  (let ((kept *mount-classes*)
+        (now (get-internal-real-time)))
+    (cond ((or (zerop (car kept)) (mounts-changed-p))
+           (setf kept (setf *mount-classes*
+                            (list* now
+                                   (loop for (nil nil place type)
+                                           in (ignoring-errors-reported ("reading the drives mounted") (mounts-shown))
+                                         collect (cons (if (string= place "/") place (string-right-trim "/" place))
+                                                       (if type (tuatara.io:mount-type-class type) :local)))
+                                   now (make-hash-table :test 'equal)))))
+          ((> (- now (third kept)) (* *mount-classes-kept* internal-time-units-per-second))
+           (setf (third kept) now
+                 (cdddr kept) (make-hash-table :test 'equal))))
+    (let ((answers (cdddr kept)))
+      (or (gethash path answers)
+          (setf (gethash path answers) (tuatara.io:path-class-from-mounts path (second kept)))))))
 
 (defvar *mounts* :unread
   "The drives mounted (MOUNTS-SHOWN) while one directory is looked at: read
@@ -571,7 +637,8 @@ drive, or a directory of one, mounted in more than one place."
                       do (setf best mount)
                     finally (return best))))
     (when here
-      (destructuring-bind (device root place) here
+      (destructuring-bind (device root place &optional type) here
+        (declare (ignore type))
         (let ((inside (concatenate 'string
                                    (string-right-trim "/" root)
                                    (subseq directory (length (string-right-trim "/" place))))))

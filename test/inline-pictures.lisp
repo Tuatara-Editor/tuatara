@@ -25,9 +25,7 @@ frontend show pictures. Returns the frontend and the editor."
     (clrhash tuatara.defaults::*inline-picture-images*)
     (clrhash tuatara.defaults::*inline-picture-sizes*)
     (queue-test-keys f keys)
-    (labels ((busy () (some (lambda (job) (or (tuatara.defaults::inline-picture-job-p job)
-                                              (tuatara.export::formula-job-p job)))
-                            tuatara.runtime:*jobs*))
+    (labels ((busy () (some (lambda (job) (typep job 'tuatara.defaults::decoding-job)) tuatara.runtime:*jobs*))
              (check ()
                (if (and (busy) (< (- (get-internal-real-time) start) (* 20 internal-time-units-per-second)))
                    (progn (sleep 0.02) (tuatara.frontend.fake:fake-queue-event f #'check))
@@ -841,6 +839,44 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
             (list long-ago nil)))
     (tuatara.defaults::inline-picture-size "/nonexistent/new.png")
     (is = 1 (hash-table-count tuatara.defaults::*inline-picture-sizes*))))
+
+(define-test (inline-pictures remote-size-read-in-background)
+  ;; a picture on a remote file system: its file is never looked at on the editor's thread while frames are
+  ;; drawn, its size read in a job, the picture shown once that is taken in
+  (with-plain-org
+    (with-test-directory (dir)
+      (picture-file dir "pic.png" 200 100)
+      (with-test-directory (other)
+        (let* ((place (string-right-trim "/" (sb-ext:native-namestring (truename dir))))
+               (info (put-file (merge-pathnames "mountinfo" other)
+                               (format nil "1 0 0:900 / / rw - ext4 /dev/x rw~%2 1 0:901 / ~a rw - nfs4 h:/ rw~%"
+                                       place)))
+               (main sb-thread:*current-thread*)
+               (looked '()))
+          (flet ((watch (name)
+                   (sb-int:encapsulate name 'remote-picture
+                                       (lambda (function path &rest more)
+                                         (when (and (eq sb-thread:*current-thread* main)
+                                                    (search "pic.png" (tuatara.io:native path)))
+                                           (push (list name path) looked))
+                                         (apply function path more)))))
+            (watch 'tuatara.io:path-stamp)
+            (watch 'tuatara.io:file-head)
+            (unwind-protect
+                 (let ((tuatara.defaults::*mounts-info-file* (namestring info))
+                       (tuatara.defaults::*mount-classes* (cons 0 '())))
+                   (let ((f (picture-session dir *picture-note* "C-x T p" :cell-pixels '(10 20))))
+                     (is equal '() looked)
+                     (is = 1 (length (tuatara.frontend.fake:fake-images f)))
+                     (is equal '("Above" "" "" "" "" "" "Below") (subseq (screen-lines f) 0 7))))
+              (sb-int:unencapsulate 'tuatara.io:path-stamp 'remote-picture)
+              (sb-int:unencapsulate 'tuatara.io:file-head 'remote-picture))))
+        ;; on a local one it is read at once, for the first frame to hold its rows
+        (let ((tuatara.defaults::*mount-classes* (cons 0 '())))
+          (clrhash tuatara.defaults::*inline-picture-sizes*)
+          (is equal '(:png 200 100)
+              (multiple-value-list (tuatara.defaults::inline-picture-size
+                                    (namestring (merge-pathnames "pic.png" dir))))))))))
 
 (define-test (inline-pictures float-gone-meanwhile)
   ;; a picture the text goes round, begun above the window's start, gone by the time the frame is drawn:

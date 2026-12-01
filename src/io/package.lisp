@@ -30,7 +30,8 @@ elsewhere.")
    #:stamp-dev #:stamp-ino #:stamp-size #:stamp-mtime #:stamp-nlink #:stamp-mode #:stamp-uid #:stamp-gid #:stamp-ctime
    #:file-holes-p #:fd-holes-p
    #:same-stamped-file-p #:same-state-p #:symlink-target
-   #:fd-file-system #:file-system-class #:free-octets #:free-inodes #:set-path-mode #:umask-bits
+   #:fd-file-system #:file-system-class #:mount-type-class #:path-class-from-mounts
+   #:free-octets #:free-inodes #:set-path-mode #:umask-bits
    #:read-only-mount-p #:can-give-owner-p #:writable-p #:nearest-directory #:writing-refused #:host-writing-refusal
    #:writing-refusal
    #:writing-refused-anywhere-p #:check-writing #:check-tree-writing #:host-tree-writing-refusal

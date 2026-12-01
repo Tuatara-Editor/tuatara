@@ -76,61 +76,46 @@ parts of lines are matched as text. Signals why when it does not compile."
                     (and stretch (<= (car stretch) from) (<= to (cdr stretch)))))
                 groups)))
 
-(defun piece-matches (function rope matcher scope groups from to halt &key texts allowed)
+(defun piece-matches (function rope matcher scope groups from to halt &key texts)
   "Call FUNCTION as STRETCH-MATCHES does for each match of MATCHER in the piece
 of SCOPE from FROM below TO, in order, as one scan of the stretch finds them
-going on from FROM; with ALLOWED, the first offset a first match on a line may
-start at there, only the first on each line as they are, every other told as
-passed over (FIRST-PER-LINE-MATCHES). Matches are found within the stretch of
-GROUPS each is part of (none in the text between stretches). A match may run on
-past TO to the stretch's end, and the empty match at the stretch's end is
-included when the piece ends it. For a block, the matches are found within each
-of the rows the piece holds, with its line before it as the pattern's context
+going on from FROM. Matches are found within the stretch of GROUPS each is
+part of (none in the text between stretches). A match may run on past TO to
+the stretch's end, and the empty match at the stretch's end is included when
+the piece ends it. For a block, the matches are found within each of the rows
+the piece holds, with its line before it as the pattern's context
 \(TUATARA.SYNTAX:MAP-SLICE-MATCHES). The empty match at its end is included, and
 the search starts from the whole row FROM is in (a caller that starts after a
 match passes over those before it). A stretch with no text, and a row the
 block has no text of (one that ends before its columns), hold no match, an
-empty one neither. Two values: true when FUNCTION stopped it, and where the
-next first match on a line may start."
+empty one neither. True when FUNCTION stopped it."
   (if (block-scope-p scope)
-      (let* ((wide (block-scope-wide scope))
-             (gate (and allowed (first-on-line-gate rope 0)))
-             (function (if gate
-                           (lambda (s e m g)
-                             (if (funcall gate s e) (funcall function s e m g) (pass-over function s e)))
-                           function))
-             (rows 0))
+      (let ((wide (block-scope-wide scope))
+            (rows 0))
         (declare (type fixnum rows))
-        (values
-         (block each-row
-           (tuatara.syntax:with-decoder (decoder)
-             (tuatara.text:with-octet-block (reused (* 1024 1024))
-               (apply
-                #'tuatara.text:map-line-slices
-                (lambda (line s e start-column end-column line-end)
-                  (declare (ignore start-column end-column))
-                  (when (and halt (zerop (logand (incf rows) 1023)) (funcall halt)) (return-from each-row nil))
-                  (let ((s (if wide line s)) (e (if wide line-end e)))
-                    (unless (= s e)
-                      (when (tuatara.syntax:map-slice-matches function rope (matcher-scanner matcher) line s e
-                                                              :decoder decoder :texts texts)
-                        (return-from each-row t)))))
-                ;; from the start of the line FROM is in: the rows are read whole, and a
-                ;; walk over the matches may begin just after one
-                rope (tuatara.text:rope-line-start rope from) to
-                (if wide 0 (block-scope-left scope)) (if wide 0 (block-scope-right scope))
-                :block reused
-                (tuatara.display:screen-slice-keys (block-scope-crlf scope) (block-scope-tab-width scope)))))
-           nil)
-         allowed))
+        (block each-row
+          (tuatara.syntax:with-decoder (decoder)
+            (tuatara.text:with-octet-block (reused (* 1024 1024))
+              (apply
+               #'tuatara.text:map-line-slices
+               (lambda (line s e start-column end-column line-end)
+                 (declare (ignore start-column end-column))
+                 (when (and halt (zerop (logand (incf rows) 1023)) (funcall halt)) (return-from each-row nil))
+                 (let ((s (if wide line s)) (e (if wide line-end e)))
+                   (unless (= s e)
+                     (when (tuatara.syntax:map-slice-matches function rope (matcher-scanner matcher) line s e
+                                                             :decoder decoder :texts texts)
+                       (return-from each-row t)))))
+               ;; from the start of the line FROM is in: the rows are read whole, and a
+               ;; walk over the matches may begin just after one
+               rope (tuatara.text:rope-line-start rope from) to
+               (if wide 0 (block-scope-left scope)) (if wide 0 (block-scope-right scope))
+               :block reused
+               (tuatara.display:screen-slice-keys (block-scope-crlf scope) (block-scope-tab-width scope)))))
+          nil))
       (let ((range (stretch-holding groups from to)))
-        (cond ((or (null range) (= (car range) (cdr range))) (values nil allowed))
-              (allowed
-               (multiple-value-bind (stopped next)
-                   (first-per-line-matches function rope matcher from to (max allowed (car range))
-                                           :ends (eql to (cdr range)) :texts texts :halt halt :bound (cdr range))
-                 (values stopped next)))
-              (t (stretch-matches function rope matcher from to (eql to (cdr range)) texts halt (cdr range)))))))
+        (and range (< (car range) (cdr range))
+             (stretch-matches function rope matcher from to (eql to (cdr range)) texts halt (cdr range))))))
 
 (defun block-mapper (rope matcher block texts)
   "A job's mapper (REWRITE), a function of (FUNCTION FROM TO HALT), over the
@@ -160,11 +145,11 @@ it. HALT is asked now and then whether to give way."
   "About how many octets of a large rectangle's rows are read at once while a
 replacement asks at each match in it (BLOCK-NEXT-MATCH).")
 
-(defun block-next-match (buffer matcher block low high all &key stop)
+(defun block-next-match (buffer matcher block low high &key stop)
   "A NEXT-MATCH for QUERY-REPLACE-LOOP over the rows of BLOCK, a BLOCK-SCOPE,
 the lines of BUFFER from LOW below HIGH: from an offset, the next match within
-the block's columns, without ALL the first on each row, each told where it
-stands after the replacements made since (ASKED-WHERE-IT-STANDS). The rows are
+the block's columns, each told where it stands after the replacements made
+since (ASKED-WHERE-IT-STANDS). The rows are
 read as the asking comes to them, about *BLOCK-ASKING-OCTETS* at a time, never
 the block ahead: a row's part is matched as text of its own, so the rows are
 not walked as one stretch is (PIECES-NEXT-MATCH). STOP is asked now and then
@@ -184,7 +169,7 @@ asking began; and how far the answers have moved them since."
                     (found (block-matches rope matcher block (list (cons row to))
                                           :halt (and stop (lambda () (and (funcall stop) (setf stopped t)))))))
                (unless stopped
-                 (setf queue (if all found (first-per-line rope found))
+                 (setf queue found
                        row to))
                stopped)))
       (asked-where-it-stands
@@ -198,42 +183,36 @@ asking began; and how far the answers have moved them since."
        (lambda (pos)
          (values (from pos) (and (< row high) row) high))))))
 
-(defun piece-search (offsets rope matcher scope groups from to
-                     &key limit counter allowed folds hidden halt seen count-on)
+(defun piece-search (offsets rope matcher scope groups from to &key limit counter folds hidden halt seen count-on)
   "Find the matches of MATCHER in the piece of SCOPE from FROM below TO
-\(PIECE-MATCHES, which takes ROPE, GROUPS, HALT and ALLOWED, the first match on
-each line alone when ALLOWED is given), adding the start and end of each to
-OFFSETS, an adjustable vector of fixnums: the one way a split's search reads a
-piece, on the editor's thread and in the background. A match FOLDS hide any of
-\(TUATARA.DISPLAY:FOLDS-HIDING) is left out and counted in the car of HIDDEN;
-one that is the match last added, found again where two stretches meet, is
-left out. The others are counted in the car of COUNTER (TALLY). With LIMIT the
-search ends when the count reaches it, in this piece or another; with
-COUNT-ON it goes on counting past LIMIT, keeping no more than LIMIT matches
-here. SEEN, when given, is called with the end of every match come to. Two
-values: true when the count reached LIMIT, and where the next first match on
-a line may start."
-  (multiple-value-bind (stopped after)
-      (piece-matches (lambda (s e m g)
-                       (declare (ignore g) (type fixnum s e))
-                       (when seen (funcall seen e))
-                       (let ((n (fill-pointer offsets)))
-                         (cond ((eq m :passed))
-                               ((and folds (tuatara.display:folds-hiding folds s e)) (tally hidden))
-                               ((and (>= n 2) (= (aref offsets (- n 2)) s) (= (aref offsets (- n 1)) e)))
-                               (t (when (or (null limit) (< n (* 2 limit)))
-                                    (vector-push-extend s offsets)
-                                    (vector-push-extend e offsets))
-                                  (tally counter))))
-                       (and limit (not count-on) (>= (car counter) limit)))
-                     rope matcher scope groups from to halt :allowed allowed)
-    (declare (ignore stopped))
-    (values (and limit (>= (car counter) limit)) after)))
+\(PIECE-MATCHES, which takes ROPE, GROUPS and HALT), adding the start and end
+of each to OFFSETS, an adjustable vector of fixnums: the one way a split's
+search reads a piece, on the editor's thread and in the background. A match
+FOLDS hide any of (TUATARA.DISPLAY:FOLDS-HIDING) is left out and counted in
+the car of HIDDEN; one that is the match last added, found again where two
+stretches meet, is left out. The others are counted in the car of COUNTER
+\(TALLY). With LIMIT the search ends when the count reaches it, in this piece
+or another; with COUNT-ON it goes on counting past LIMIT, keeping no more than
+LIMIT matches here. SEEN, when given, is called with the end of every match
+come to. True when the count reached LIMIT."
+  (piece-matches (lambda (s e m g)
+                   (declare (ignore m g) (type fixnum s e))
+                   (when seen (funcall seen e))
+                   (let ((n (fill-pointer offsets)))
+                     (cond ((and folds (tuatara.display:folds-hiding folds s e)) (tally hidden))
+                           ((and (>= n 2) (= (aref offsets (- n 2)) s) (= (aref offsets (- n 1)) e)))
+                           (t (when (or (null limit) (< n (* 2 limit)))
+                                (vector-push-extend s offsets)
+                                (vector-push-extend e offsets))
+                              (tally counter))))
+                   (and limit (not count-on) (>= (car counter) limit)))
+                 rope matcher scope groups from to halt)
+  (and limit (>= (car counter) limit)))
 
 (define-record (search-rewrite (:include rewrite) (:constructor %make-search-rewrite) (:copier nil))
   "A REWRITE that writes nothing: a split's search for the matches of MATCHER
 over SCOPE (START-SPLIT-SEARCH), its pieces those of GROUPS (SCOPE-GROUPS).
-With FIRST-ONLY only the first match on each line is found. Each piece's
+Each piece's
 matches are kept at its place (INDEX) in FOUND. The matches FOLDS hide any of,
 when FOLDS is not NIL, are counted in the car of HIDDEN, the others in the car
 of COUNT. LIMIT is one more than may be held: the search stops when the count
@@ -242,7 +221,6 @@ end, a piece alone may count matches one scan of the scope does not find, so
 the search goes on to the end and the count is judged once the pieces are
 joined (MEND-SEAMS)."
   (matcher nil :documentation "The MATCHER JOB finds the matches of.")
-  (first-only nil :documentation "True when JOB finds only the first match on each line.")
   (scope nil :documentation "What JOB searches: a list of (START . END) stretches or a BLOCK-SCOPE.")
   (groups nil :documentation "The stretches of the scope of JOB with their pieces (SCOPE-GROUPS).")
   (found nil :documentation "A vector holding each piece's matches of JOB, start and end offsets in pairs.")
@@ -255,8 +233,7 @@ joined (MEND-SEAMS)."
   (hidden nil :documentation "A cons whose car counts the matches JOB left out because a fold hides them."))
 
 (defmethod write-piece ((job search-rewrite) piece)
-  "Find the matches of JOB's MATCHER in PIECE (PIECE-SEARCH), with FIRST-ONLY
-the first on each line from where the piece's ALLOWED says, and keep them at
+  "Find the matches of JOB's MATCHER in PIECE (PIECE-SEARCH), and keep them at
 the piece's place (INDEX) in FOUND. The job is stopped when the count reaches
 its LIMIT, unless it counts on (COUNT-ON). A match may run past the piece's
 end (MEND-SEAMS)."
@@ -265,18 +242,16 @@ end (MEND-SEAMS)."
         (offsets (make-array 64 :element-type 'fixnum :adjustable t :fill-pointer 0))
         (start (rewrite-piece-start piece))
         (end (rewrite-piece-end piece)))
-    (multiple-value-bind (full after)
-        (piece-search offsets (rewrite-rope job) (search-rewrite-matcher job) (search-rewrite-scope job)
-                      (search-rewrite-groups job) start end
-                      :limit (search-rewrite-limit job) :counter (search-rewrite-count job)
-                      :allowed (and (search-rewrite-first-only job) (rewrite-piece-allowed piece))
-                      :folds (search-rewrite-folds job) :hidden (search-rewrite-hidden job)
-                      :halt (lambda () (car cancel)) :count-on (search-rewrite-count-on job)
-                      :seen (lambda (e)
-                              (setf (rewrite-piece-done piece) e
-                                    (rewrite-piece-reach piece) (max e (rewrite-piece-reach piece)))))
-      (when (and full (not (search-rewrite-count-on job))) (setf (car cancel) t))
-      (setf (rewrite-piece-allowed-after piece) (or after start)))
+    (when (and (piece-search offsets (rewrite-rope job) (search-rewrite-matcher job) (search-rewrite-scope job)
+                             (search-rewrite-groups job) start end
+                             :limit (search-rewrite-limit job) :counter (search-rewrite-count job)
+                             :folds (search-rewrite-folds job) :hidden (search-rewrite-hidden job)
+                             :halt (lambda () (car cancel)) :count-on (search-rewrite-count-on job)
+                             :seen (lambda (e)
+                                     (setf (rewrite-piece-done piece) e
+                                           (rewrite-piece-reach piece) (max e (rewrite-piece-reach piece)))))
+               (not (search-rewrite-count-on job)))
+      (setf (car cancel) t))
     (setf (svref (search-rewrite-found job) (gethash piece (search-rewrite-index job))) offsets)
     (unless (car cancel) (setf (rewrite-piece-done piece) end))))
 
@@ -340,16 +315,15 @@ name the replacement."
                             :replace (and untouched (or back (null selection)))
                             :folds (plusp (car (search-rewrite-hidden job))))))
 
-(defun split-search-take-in (buffer regexp words reach job standing selection)
+(defun split-search-take-in (buffer regexp words job standing selection)
   "Hold as a split what JOB, a search in the background (SEARCH-REWRITE), found
-in BUFFER, in order, the matches of REGEXP in the scope named WORDS that REACH
-asks for (SPLIT-INPUT); as many as its LIMIT or more are refused
-\(SPLIT-SEARCH-REFUSAL), the count being the one its pieces joined give. The
-matches left alone because a fold hides them are said, as HOLD-SPLIT says
-them. Only while the search can be taken up (SEARCH-ENDED-HERE-P, which takes
-STANDING). When nothing is held, SELECTION, the selection the search let go
-as it began, is given back (SELECTION-GIVEN-BACK), as a search done at once
-leaves it. Returns what to say."
+in BUFFER, in order: every match of REGEXP in the scope named WORDS. As many as
+its LIMIT or more are refused (SPLIT-SEARCH-REFUSAL), the count being the one
+its pieces joined give. The matches left alone because a fold hides them are
+said, as HOLD-SPLIT says them. Only while the search can be taken up
+\(SEARCH-ENDED-HERE-P, which takes STANDING). When nothing is held, SELECTION,
+the selection the search let go as it began, is given back
+\(SELECTION-GIVEN-BACK), as a search done at once leaves it. Returns what to say."
   (let ((found (search-rewrite-found job)))
     (cond ((>= (car (search-rewrite-count job)) (search-rewrite-limit job))
            (split-search-refusal buffer job selection))
@@ -359,7 +333,7 @@ leaves it. Returns what to say."
                                              collect (cons (aref offsets k) (aref offsets (1+ k))))))
                     (before *split*)
                     ;; point stays where moving about meanwhile left it: the verbs go to the places
-                    (said (hold-split buffer regexp spans words reach
+                    (said (hold-split buffer regexp spans words
                                       :move nil :hidden (car (search-rewrite-hidden job)))))
                (if (eq *split* before)
                    (progn (selection-given-back buffer job selection) said)
@@ -371,11 +345,10 @@ command is asked whether it keeps it, as the one that set it would not be."
   (setf (editor-transient-fresh *editor*) nil)
   said)
 
-(defun start-split-search (buffer regexp scope words reach)
+(defun start-split-search (buffer regexp scope words)
   "Search SCOPE of BUFFER (a list of (START . END) stretches or a BLOCK-SCOPE),
-named WORDS, for REGEXP in the background, the matches REACH asks for
-\(SPLIT-INPUT: the first on each line without one), cut into pieces searched on
-all but two cores at once, and hold the matches as a split when it ends
+named WORDS, for every match of REGEXP in the background, cut into pieces
+searched on all but two cores at once, and hold the matches as a split when it ends
 \(SPLIT-SEARCH-TAKE-IN). One more match than may be held (PLACE-LIMIT) is a
 refusal: for a pattern kept within a line the search stops as it finds that
 one; for one whose matches may run over a line's end it goes on to the end,
@@ -387,7 +360,7 @@ the job, or :QUEUED when another job runs or waits in BUFFER: it then waits
 its turn, SCOPE followed meanwhile."
   (when (queue-if-busy buffer (job-words :search :doing (format nil "~a for ~a" words regexp)) (scope-positions scope)
                        (lambda (&rest positions)
-                         (start-split-search buffer regexp (scope-at scope positions) words reach))
+                         (start-split-search buffer regexp (scope-at scope positions) words))
                        :shade (scope-shade buffer scope))
     (return-from start-split-search :queued))
   (multiple-value-bind (cap why) (place-limit)
@@ -410,7 +383,7 @@ its turn, SCOPE followed meanwhile."
                  :what (job-words :search :doing (format nil "~a for ~a" words regexp))
                  :count-only t :doing (job-words :search :doing)
                  :verb (job-words :search :verb (format nil "for ~a" regexp)) :leaves "nothing held"
-                 :matcher matcher :first-only (null reach) :scope scope :groups groups
+                 :matcher matcher :scope scope :groups groups
                  :found (make-array (length pieces) :initial-element #()) :index index
                  ;; one more than may be held: finding it is the refusal
                  :limit (1+ cap)
@@ -421,7 +394,7 @@ its turn, SCOPE followed meanwhile."
                  :report (lambda (job how changes seconds kept)
                            (declare (ignore changes seconds kept))
                            (ecase how
-                             (:done (split-search-take-in buffer regexp words reach job standing selection))
+                             (:done (split-search-take-in buffer regexp words job standing selection))
                              ;; stopped at the limit, not by hand
                              (:stopped (and (>= (car (search-rewrite-count job)) (search-rewrite-limit job))
                                             (split-search-refusal buffer job selection)))))

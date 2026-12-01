@@ -415,6 +415,43 @@ relationships'><sheets>~{~a~}</sheets></workbook>"
   (true (search "\\begin{multicols}{3}"
                 (org-latex-of (format nil "* Wide~%:EXPORT:~%columns: 3~%:END:~%Text.~%") :enhanced t))))
 
+(define-test (latex-export columns-limit-of-each-format)
+  ;; LaTeX and a web page take 10 columns, a Word document 45: the most is set, one more is left out and said with
+  ;; the format's own most
+  (flet ((note (columns) (format nil "* Wide~%:EXPORT:~%columns: ~d~%:END:~%Text.~%" columns))
+         (said (notes columns most)
+           (find-if (lambda (n) (search (format nil "columns: ~d is no number of columns from 1 to ~d; left out"
+                                                columns most)
+                                        n))
+                    notes)))
+    (multiple-value-bind (latex output notes) (org-latex-of (note 10) :enhanced t)
+      (declare (ignore output))
+      (true (search "\\begin{multicols}{10}" latex))
+      (false notes "~s" notes))
+    (multiple-value-bind (latex output notes) (org-latex-of (note 11) :enhanced t)
+      (declare (ignore output))
+      (false (search "multicols" latex))
+      (true (said notes 11 10) "~s" notes))
+    (flet ((docx (columns)
+             (multiple-value-bind (octets output notes) (tuatara.defaults::org-docx-document (note columns))
+               (declare (ignore output))
+               (values (docx-text octets) notes))))
+      (multiple-value-bind (xml notes) (docx 45)
+        (true (search "<w:cols w:num=\"45\"" xml))
+        (false notes "~s" notes))
+      (multiple-value-bind (xml notes) (docx 46)
+        (false (search "<w:cols w:num=\"46\"" xml))
+        (true (said notes 46 45) "~s" notes)))
+    (multiple-value-bind (html notes) (html-of (note 10))
+      (declare (ignore html))
+      (false notes "~s" notes))
+    (multiple-value-bind (html notes) (html-of (note 11))
+      (declare (ignore html))
+      (true (said notes 11 10) "~s" notes))
+    ;; the columns of a Word section read in follow the Word limit
+    (is = 45 (getf (tuatara.defaults::docx-import-page "<w:cols w:num=\"45\"/>") :columns))
+    (is = 45 (getf (tuatara.defaults::docx-import-page "<w:cols w:num=\"46\"/>") :columns))))
+
 (define-test (template-import latex-percent-in-addresses-and-verbatim-kept)
   ;; a % in a \url or \href address, in \verb's text and in a verbatim environment is no comment: the link and the
   ;; words after it on the line are read, a real comment is still left out

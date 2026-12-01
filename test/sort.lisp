@@ -253,7 +253,7 @@ are rewritten at once."
         (tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2)))
         (b nil))
     (run-keys (list (lambda () (setf b (tuatara.command:current-buffer)))
-                    "r r % z / y RET" "g g j V j M-x s o r t - l i n e s RET" "g g i X C-g"
+                    "% r r z / y RET" "g g j V j M-x s o r t - l i n e s RET" "g g i X C-g"
                     (lambda () (loop while (tuatara.runtime:jobs-of b :running t) do (sleep 0.05)))
                     :tick :tick
                     (lambda () (loop while (or (tuatara.runtime:jobs-of b :running t) (tuatara.defaults::queued-in b))

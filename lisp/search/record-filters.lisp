@@ -415,7 +415,7 @@ END) each: with EVERY each match, else the lines FILTER leaves
 answers true. Counted on all but two cores, with EVERY on nine in ten."
   (let ((rope (tuatara.buffer:buffer-text buffer)))
     (if every
-        (count-in-stretches rope (search-filter-matcher filter) stretches :every t :stop stop)
+        (count-in-stretches rope (search-filter-matcher filter) stretches :stop stop)
         (let ((count (nth-value 1 (lines-matching-everywhere
                                    filter rope
                                    (coerce (loop for (start . end) in stretches collect start collect end)

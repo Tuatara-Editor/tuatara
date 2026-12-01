@@ -305,7 +305,8 @@ before the cursor's last move, and ~S~ again goes further back, round the list.
 It is meant for taking back a key that jumped to the wrong place. The echo area
 says =Position 2 of 7= so you know how far back you are. A count before ~S~
 skips that many places. Cursors that ended are one place of this list, and ~S~
-there brings them all back (chapter 5).
+there brings them all back (chapter 5). While many cursors stand, each move of
+theirs is kept the same way, and ~S~ puts them all back one move at a time.
 
 Registers and bookmarks keep a place for longer. A register (~C-x r p~, then a
 character) keeps the place until Tuatara quits, and ~C-x r j~ with the same

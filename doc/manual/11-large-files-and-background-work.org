@@ -286,8 +286,9 @@ place, described below. Stopping it half-way would leave the file spoiled.
 The shop finds that what it sold as kereru soft toys were kea all along.
 1. Open =~/sales.csv= from the first Try it and wait until =Counting lines=
    has gone.
-2. Press ~r r~, type =%kereru/kea= and press ~RET~. The lines on the screen
-   say =kea= at once. The echo area says the rest goes on in the background,
+2. Press ~%~ to select the whole file, then ~r r~, type =kereru/kea= and press
+   ~RET~. The lines on the
+   screen say =kea= at once. The echo area says the rest goes on in the background,
    and P lights up at the front of the mode line. A fast computer may end the
    job within a second. Then make the file ten times longer, with 60000000 in
    place of 6000000 in the command, and start again.
@@ -297,7 +298,7 @@ The shop finds that what it sold as kereru soft toys were kea all along.
    freely while the job works.
 5. When the echo area says how many it replaced, press ~u~. All six million
    lines say =kereru= again.
-6. Press ~r r~, type =%kereru/kea= and ~RET~ once more, and this time press
+6. Press ~%~, then ~r r~, type =kereru/kea= and ~RET~ once more, and this time press
    ~C-x J~ and answer =y=. The job stops.
 7. Press ~C-x k~ and answer that the changes may go. Nothing was saved, so
    the file on disk is as you made it.

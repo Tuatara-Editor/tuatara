@@ -113,8 +113,9 @@ labelled with COMMAND NIL, its binding left as it is: (bind-key \"t\" nil :map
   "Change face NAME (a keyword such as :comment, :keyword or :csv-column-1) with
 ATTRIBUTES. :fg and :bg take a colour (:red, :bright-blue ..., a number 0-255,
 or \"#rrggbb\"). :bold :italic :reverse :dim take T or NIL. :underline takes T
-\(a straight line), :wave, :dotted, :box (a box round each character; a terminal
-draws a line) or NIL. :underline-colour takes a colour (NIL for the text's).
+\(a straight line), :wave, :dotted, :box (a box round each character), :bar (a
+bar before each character, as the cursor's bar) or NIL; a terminal draws a line
+for :box and :bar. :underline-colour takes a colour (NIL for the text's).
 :inherit names a face. In a window of its own (tuatara --gui), :font names a
 font and its weight (\"Adwaita Mono Bold\"), drawn at the window's size. In that
 window :height 1.25, 1.5, 2 (up to 3) draws a line beginning in the face that

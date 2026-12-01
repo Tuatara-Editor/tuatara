@@ -190,9 +190,6 @@ in parallel (LINE-MATCHES)."
                          (eq crlf t) sizes apart))
                 (is = (length oracle) (tuatara.defaults::count-line-matches rope matcher 0 size)
                     "how many ~s~:[~;, CRLF~] at ~a" pattern (eq crlf t) sizes)
-                (is = (length (tuatara.defaults::first-per-line rope oracle))
-                    (tuatara.defaults::count-first-per-line rope matcher 0 size)
-                    "first on each line of ~s~:[~;, CRLF~] at ~a" pattern (eq crlf t) sizes)
                 (loop repeat 3
                       for start = (tuatara.text:rope-char-start rope (random size))
                       do (is eql (next-match-at scanner scanned start)
@@ -379,23 +376,6 @@ character on after an empty one going forward."
       (is = (second case)
           (tuatara.defaults::count-line-matches rope (tuatara.defaults::make-pattern-matcher (first case) :regex t) 0 4)
           "how many ~s" (first case)))))
-
-(define-modal-test (search-agreement first-per-line-after-empty)
-  ;; without g one match on each line, also when the first is an empty one at a line's start
-  (let* ((text (format nil "foo bar~%foo bar~%bxx~%"))
-         (rope (tuatara.text:string->rope text))
-         (size (tuatara.text:rope-octet-length rope)))
-    (dolist (case '(("\\b" ((0 0) (8 8) (16 16))) ("x*" ((0 0) (8 8) (16 16)))))
-      (destructuring-bind (pattern wanted) case
-        (let ((matcher (tuatara.defaults::make-pattern-matcher pattern :regex t)) (all '()))
-          (tuatara.defaults::stretch-matches (lambda (s e m g) (declare (ignore m g)) (push (list s e) all) nil)
-                                             rope matcher 0 size t nil nil)
-          (is equal wanted (mapcar (lambda (m) (subseq m 0 2)) (tuatara.defaults::first-per-line rope (nreverse all)))
-              "first on each line of ~s" pattern)
-          (is = (length wanted) (tuatara.defaults::count-first-per-line rope matcher 0 size) "how many of ~s" pattern))))
-    ;; r r over the whole text selected
-    (is string= (format nil "|foo bar~%|foo bar~%|bxx~%")
-        (session-text (nth-value 1 (run-keys (format nil "C-x h r r ~a RET" (key-string "\\b/|")) :text text :width 200))))))
 
 (define-test (search-agreement files-line-ends-agree)
   ;; search-in-files reads each file's lines as they end: $ before a carriage return and a
@@ -681,66 +661,6 @@ rope window by window finds them (MAP-REGEX-MATCHES)."
   (false (tuatara.defaults::parse-octets (format nil "~c1" (code-char #x663))))
   (false (tuatara.defaults::parse-octets (format nil "3~c" (code-char #xff11)))))
 
-(defun first-per-line-walked (buffer matcher)
-  "The matches of MATCHER in the whole of BUFFER that a replacement asking at
-each without a prefix visits, all left as they are, as (START END)."
-  (let ((next (tuatara.defaults::pieces-next-match buffer matcher t (list (cons 0 (tuatara.buffer:buffer-size buffer)))
-                                                   nil))
-        (pos 0) (walked '()))
-    (loop for m = (and (<= pos (tuatara.buffer:buffer-size buffer)) (funcall next pos))
-          while m
-          do (push (subseq m 0 2) walked)
-             (setf pos (if (= (first m) (second m)) (1+ (second m)) (second m))))
-    (nreverse walked)))
-
-(define-test (search-agreement first-per-line-counted-replaced-and-lit-alike)
-  ;; without a prefix what is counted, walked at each question and lit while a replacement waits are the
-  ;; first match on each line, on a line holding two, with a match running past a line's end, in CR LF text
-  (let ((tuatara.syntax:*parallel-piece* 7))
-    (dolist (crlf '(nil t))
-      (let ((text (let ((end (if crlf (format nil "~c~c" #\Return #\Newline) (string #\Newline))))
-                    (format nil "foo foo~afoo~ao~aab o~afo~aoo foo~a" end end end end end end))))
-        (dolist (pattern '("foo" "o\\s+f" "o\\r?\\n" "o$" "\\b" "o+"))
-          (with-test-buffer (b "*first-per-line*" :text text)
-            (let* ((rope (tuatara.buffer:buffer-text b))
-                   (size (tuatara.text:rope-octet-length rope))
-                   (matcher (tuatara.defaults::make-pattern-matcher pattern :regex t))
-                   (all '()))
-              (tuatara.defaults::stretch-matches (lambda (s e m g) (declare (ignore m g)) (push (list s e) all) nil)
-                                                 rope matcher 0 size t nil nil)
-              (let ((kept (tuatara.defaults::first-per-line rope (nreverse all))))
-                (is = (length kept) (tuatara.defaults::count-first-per-line rope matcher 0 size)
-                    "~s counted~:[~;, CR LF~]" pattern crlf)
-                (is equal kept (first-per-line-walked b matcher) "~s walked~:[~;, CR LF~]" pattern crlf)
-                (is equal (mapcar #'first kept)
-                    (mapcar #'first (tuatara.defaults::matcher-shading rope matcher (list (cons 0 size)) nil))
-                    "~s lit~:[~;, CR LF~]" pattern crlf)))))))))
-
-(define-test (search-agreement first-per-line-walked-as-scanned)
-  ;; asking at the first match on each line walks the matches one scan finds: a match passed over that
-  ;; runs into the next line hides the match there, as it does from a replacement made at once
-  (dolist (case `((,(format nil "x b~%c~%") "x|b\\nc|c") (,(format nil "a b~%c c~%") "a|b\\nc|c")
-                  (,(format nil "a bb~%b~%c~%") "a|b+\\n?")))
-    (destructuring-bind (text pattern) case
-      (with-test-buffer (b "*walked*" :text text)
-        (let* ((rope (tuatara.buffer:buffer-text b))
-               (size (tuatara.text:rope-octet-length rope))
-               (matcher (tuatara.defaults::make-pattern-matcher pattern :regex t))
-               (all '()))
-          (tuatara.defaults::stretch-matches (lambda (s e m g) (declare (ignore m g)) (push (list s e) all) nil)
-                                             rope matcher 0 size t nil nil)
-          (let ((kept (tuatara.defaults::first-per-line rope (nreverse all))))
-            (is = (length kept) (tuatara.defaults::count-first-per-line rope matcher 0 size) "~s counted" pattern)
-            (is equal kept (first-per-line-walked b matcher) "~s walked" pattern)))))))
-
-(define-test (search-agreement first-per-line-lit-below-a-match-running-in)
-  ;; with only the lines below in sight, a match of the lines above running into them hides the match it hides
-  ;; from a replacement made at once, so what is lit is what is replaced
-  (with-test-buffer (b "*lit-below*" :text (format nil "a b~%c c~%"))
-    (let* ((rope (tuatara.buffer:buffer-text b))
-           (matcher (tuatara.defaults::make-pattern-matcher "a|b\\nc|c" :regex t)))
-      (is equal '(6) (mapcar #'first (tuatara.defaults::matcher-shading rope matcher (list (cons 4 8)) nil))))))
-
 (define-test (search-agreement shaded-past-the-stretch-shown)
   ;; a queued replacement's shade sees the text past the last row shown up to where the job ends, so that a
   ;; match running past that row, or looking ahead past it, is shaded as the job will change it
@@ -750,31 +670,27 @@ each without a prefix visits, all left as they are, as (START END)."
         (destructuring-bind (pattern starts) case
           (let ((matcher (tuatara.defaults::make-pattern-matcher pattern :regex t)))
             (is equal starts
-                (mapcar #'first (tuatara.defaults::matcher-shading rope matcher (list (cons 0 3)) t :high 8))
+                (mapcar #'first (tuatara.defaults::matcher-shading rope matcher (list (cons 0 3)) :high 8))
                 "~s" pattern)))))))
 
 ;;; the matches lit while a replacement is typed, as MATCHES-IN-VIEW finds them for a state
-(defun lit-for-replacement (rope matcher pieces all)
+(defun lit-for-replacement (rope matcher pieces)
   "The (START END) of the matches lit in the whole of ROPE while a replacement
 of MATCHER's matches is typed, limited to PIECES, or to the whole text for
-NIL, every match of a line with ALL, else the first of each."
+NIL."
   (let ((state (tuatara.defaults::make-search-state 0 t t nil (list :flags "")))
         (size (tuatara.text:rope-octet-length rope)))
     (sb-int:encapsulate 'tuatara.defaults::search-pieces 'given (lambda (function state)
                                                                  (declare (ignore function state))
                                                                  pieces))
-    (sb-int:encapsulate 'tuatara.defaults::search-every-p 'given (lambda (function state)
-                                                                  (declare (ignore function state))
-                                                                  all))
     (unwind-protect
          (mapcar (lambda (m) (subseq m 0 2))
-                 (tuatara.defaults::matches-in-view state rope matcher (list (cons 0 size)) 0 size))
-      (sb-int:unencapsulate 'tuatara.defaults::search-pieces 'given)
-      (sb-int:unencapsulate 'tuatara.defaults::search-every-p 'given))))
+                 (tuatara.defaults::matches-in-view state rope matcher (list (cons 0 size)) size))
+      (sb-int:unencapsulate 'tuatara.defaults::search-pieces 'given))))
 
 (define-test (search-agreement lit-while-typed-as-replaced)
-  ;; the matches lit while a replacement is typed are those it replaces: the first on each line, or every
-  ;; one after - or %, over the whole text and over pieces (cursors, a block) that begin and end inside lines
+  ;; the matches lit while a replacement is typed are those it replaces, over the whole text and over pieces
+  ;; (cursors, a block) that begin and end inside lines
   (let ((tuatara.syntax:*parallel-piece* 7))
     (dolist (crlf '(nil t))
       (let ((text (let ((end (if crlf (format nil "~c~c" #\Return #\Newline) (string #\Newline))))
@@ -785,16 +701,14 @@ NIL, every match of a line with ALL, else the first of each."
                    (size (tuatara.text:rope-octet-length rope))
                    (matcher (tuatara.defaults::make-pattern-matcher pattern :regex t)))
               (dolist (pieces (list nil (list (cons 1 6) (cons 9 size)) (list (cons 0 2) (cons 2 13) (cons 30 size))))
-                (dolist (all '(nil t))
-                  (is equal (mapcar (lambda (m) (subseq m 0 2))
-                                    (tuatara.defaults::pieces-line-matches rope matcher t (or pieces (list (cons 0 size)))
-                                                                           all))
-                      (lit-for-replacement rope matcher pieces all)
-                      "~s in ~s~:[~;, every~]~:[~;, CR LF~]" pattern pieces all crlf))))))))))
+                (is equal (mapcar (lambda (m) (subseq m 0 2))
+                                  (tuatara.defaults::pieces-line-matches rope matcher t (or pieces (list (cons 0 size)))))
+                    (lit-for-replacement rope matcher pieces)
+                    "~s in ~s~:[~;, CR LF~]" pattern pieces crlf)))))))))
 
-(defun searched-in-pieces (rope matcher ranges first-only &key (piece 1))
-  "What a split's search in the background finds of MATCHER in RANGES of ROPE,
-the first match on each line only with FIRST-ONLY: its pieces, of about PIECE
+(defun searched-in-pieces (rope matcher ranges &key (piece 1))
+  "What a split's search in the background finds of MATCHER in RANGES of ROPE:
+its pieces, of about PIECE
 octets ending at line starts (a line each as standard), done one by one and
 then joined as its job joins them (MEND-SEAMS). The matches, (START . END) in
 order."
@@ -804,7 +718,7 @@ order."
          (index (make-hash-table :test 'eq))
          (found (make-array (length pieces) :initial-element #()))
          (job (tuatara.defaults::%make-search-rewrite
-               :rope rope :matcher matcher :first-only first-only :scope ranges :groups groups :found found
+               :rope rope :matcher matcher :scope ranges :groups groups :found found
                :index index :count (list 0) :hidden (list 0) :pieces pieces)))
     (loop for piece across pieces for i from 0 do (setf (gethash piece index) i))
     (loop for piece across pieces do (tuatara.defaults::run-piece job piece))
@@ -813,15 +727,14 @@ order."
           nconc (loop for k from 0 below (length offsets) by 2
                       collect (cons (aref offsets k) (aref offsets (1+ k)))))))
 
-(define-test (search-agreement split-first-per-line-as-replaced)
-  ;; f without a prefix on a selection holds the first match on each line of it: found at once, and piece by
-  ;; piece as in the background, the same as the first of each line of what f - finds there, and as a
-  ;; replacement without a prefix replaces them
+(define-test (search-agreement split-as-replaced)
+  ;; s on a selection holds every match in it: found at once, and piece by piece as in the background, the
+  ;; same as each range searched alone, and as a replacement replaces them
   (dolist (crlf '(nil t))
     (let ((text (let ((end (if crlf (format nil "~c~c" #\Return #\Newline) (string #\Newline))))
                   (format nil "foo foo~afoo~ao~aab o~afo~aoo foo~aaaa aaa~a" end end end end end end end))))
       (dolist (pattern '("foo" "o\\s+f" "o\\r?\\n" "o$" "\\b" "o+" "aa"))
-        (with-test-buffer (b "*split-first*" :text text)
+        (with-test-buffer (b "*split-every*" :text text)
           (let* ((rope (tuatara.buffer:buffer-text b))
                  (size (tuatara.text:rope-octet-length rope))
                  (matcher (tuatara.defaults::make-pattern-matcher pattern :regex t)))
@@ -829,70 +742,17 @@ order."
                                   (list (cons 0 2) (cons 2 13) (cons 30 size))))
               (tuatara.command:with-buffer-current (b)
                 (let ((wanted (loop for range in ranges
-                                    append (mapcar (lambda (m) (cons (first m) (second m)))
-                                                   (tuatara.defaults::first-per-line
-                                                    rope (mapcar (lambda (span) (list (car span) (cdr span)))
-                                                                 (tuatara.defaults::split-search matcher
-                                                                                                 (list range))))))))
-                  (is equal wanted (tuatara.defaults::split-search matcher ranges :first-only t)
+                                    append (tuatara.defaults::split-search matcher (list range)))))
+                  (true wanted "~s in ~s finds some" pattern ranges)
+                  (is equal wanted (tuatara.defaults::split-search matcher ranges)
                       "~s in ~s at once~:[~;, CR LF~]" pattern ranges crlf)
-                  (is equal wanted (searched-in-pieces rope matcher ranges t)
+                  (is equal wanted (searched-in-pieces rope matcher ranges)
                       "~s in ~s by pieces~:[~;, CR LF~]" pattern ranges crlf)
                   (unless (member pattern '("o$" "\\b") :test #'string=)
                     (is equal wanted
                         (mapcar (lambda (m) (cons (first m) (second m)))
-                                (tuatara.defaults::pieces-line-matches rope matcher t ranges nil))
+                                (tuatara.defaults::pieces-line-matches rope matcher t ranges))
                         "~s in ~s as replaced~:[~;, CR LF~]" pattern ranges crlf)))))))))))
-
-(define-modal-test (search-agreement first-per-line-across-many-line-ends)
-  ;; a kept first match that runs over two or more line ends shuts out the lines it reaches, the same at
-  ;; once, piece by piece with a piece starting on every line, and as f holds them
-  (let ((text (format nil "xa~%b~%c a~%b~%c~%q a~%b~%c~%a~%b c~%a~%b~%c"))
-        (tuatara.defaults::*rewrite-piece* 1))
-    (dolist (pattern '("a\\nb\\nc" "a\\n[^\\n]*\\n[^\\n]*" "a(\\n.){2}"))
-      (with-test-buffer (b "*first-many-lines*" :text text)
-        (let* ((rope (tuatara.buffer:buffer-text b))
-               (size (tuatara.text:rope-octet-length rope))
-               (matcher (tuatara.defaults::make-pattern-matcher pattern :regex t))
-               (ranges (list (cons 0 size)))
-               (wanted (tuatara.defaults::first-per-line
-                        rope (let ((all '()))
-                               (tuatara.defaults::stretch-matches
-                                (lambda (s e m g) (declare (ignore m g)) (push (list s e) all) nil)
-                                rope matcher 0 size t nil nil)
-                               (nreverse all))))
-               (spans (mapcar (lambda (m) (cons (first m) (second m))) wanted)))
-          (tuatara.command:with-buffer-current (b)
-            (is equal spans (tuatara.defaults::split-search matcher ranges :first-only t) "~s at once" pattern))
-          (is equal spans (searched-in-pieces rope matcher ranges t) "~s in pieces of a line" pattern)
-          (let ((marked (copy-seq text)))
-            (loop for m in (reverse wanted)
-                  do (setf marked (concatenate 'string (subseq marked 0 (first m)) "X" (subseq marked (first m)))))
-            (is string= marked (every-match-text (list (format nil "% f ~a RET" (key-string pattern)) "i X C-g")
-                                                 text)
-                "~s held" pattern)))))))
-
-(define-test (search-agreement first-per-line-over-a-long-chain)
-  ;; first matches each running into the next line, every other line shut out, over more than a megabyte:
-  ;; the same at once and in pieces
-  (let ((text (with-output-to-string (o)
-                (format o "xa~%")
-                (loop repeat 300001 do (format o "b a~%"))
-                (write-string "b" o))))
-    (with-test-buffer (b "*long-chain*" :text text)
-      (let* ((rope (tuatara.buffer:buffer-text b))
-             (size (tuatara.text:rope-octet-length rope))
-             (matcher (tuatara.defaults::make-pattern-matcher "a\\nb" :regex t))
-             (ranges (list (cons 0 size)))
-             (all '()))
-        (tuatara.defaults::stretch-matches (lambda (s e m g) (declare (ignore m g)) (push (list s e) all) nil)
-                                           rope matcher 0 size t nil nil)
-        (let ((wanted (mapcar (lambda (m) (cons (first m) (second m)))
-                              (tuatara.defaults::first-per-line rope (nreverse all)))))
-          (is = 150001 (length wanted))
-          (tuatara.command:with-buffer-current (b)
-            (is equal wanted (tuatara.defaults::split-search matcher ranges :first-only t) "at once"))
-          (is equal wanted (searched-in-pieces rope matcher ranges t :piece 4096) "in pieces"))))))
 
 (define-test (search-agreement gone-to-in-pieces-as-replaced)
   ;; going from match to match in a replacement limited to pieces (cursors, a block), forward or back, goes
@@ -910,7 +770,7 @@ order."
              (size (tuatara.text:rope-octet-length rope))
              (matcher (tuatara.defaults::make-pattern-matcher pattern :regex regex))
              (replaced (mapcar (lambda (m) (subseq m 0 2))
-                               (tuatara.defaults::pieces-line-matches rope matcher t pieces t)))
+                               (tuatara.defaults::pieces-line-matches rope matcher t pieces)))
              (forward (handler-case
                           (sb-ext:with-timeout 10
                             (loop with from = 0
@@ -938,7 +798,7 @@ order."
         (is equal replaced forward "~s in ~s, pieces ~s" pattern text pieces)
         (is equal replaced backward "~s in ~s, pieces ~s, going back" pattern text pieces)))))
 
-(define-modal-test (search-agreement first-per-line-asked-as-replaced-at-once)
+(define-modal-test (search-agreement line-end-asked-as-replaced-at-once)
   ;; a match taking a line's end replaced at each question leaves the next line's match to ask at, as the
   ;; replacement made at once replaces it
   (let ((text (format nil "o~%ab o~%cd~%")))
@@ -992,15 +852,20 @@ order."
                          ("o/0" t) ("%\\d+/<&&>" t) ("%r  \\z|foo 0/E" t) ("%\\bfoo\\b(?= 1)/G" t)))
            (destructuring-bind (typed sight) case
              (dolist (reach '(65536 60))
-               (let* ((keys (format nil "C-x h r r ~a RET" (key-string typed)))
-                      (in-memory (replaced-text keys text))
+               ;; % here: the whole buffer selected; else a cursor selecting the whole text
+               (let* ((keys (format nil "r r ~a RET" (key-string (string-left-trim "%" typed))))
+                      (turns (if (char= (char typed 0) #\%)
+                                 (list (format nil "C-x h ~a" keys) "")
+                                 (one-cursor-over-all keys "")))
+                      (in-memory (session-text (nth-value 1 (run-keys-in-turns turns :text text :width 120))))
                       (before in-sight)
                       ;; every scope goes to the background, the job in tiny pieces
                       (mixed (let ((tuatara.defaults::*split-sight-octets* reach)
                                    (tuatara.defaults::*rewrite-threshold* 0)
                                    (tuatara.defaults::*rewrite-piece* 40)
                                    (tuatara.defaults::*rewrite-checkpoint* 16))
-                               (session-text (nth-value 1 (run-keys keys :text text :width 120 :height 12))))))
+                               (session-text (nth-value 1 (run-keys-in-turns turns :text text :width 120
+                                                                                   :height 12))))))
                  (false (string= text in-memory) "~a changes nothing" typed)
                  (is string= in-memory mixed "~a with ~d octets in sight" typed reach)
                  ;; the lines in sight are replaced at once only for a pattern kept within a line
@@ -1200,12 +1065,15 @@ order."
                   ("%^" "> " "x~%~%y~%" "> x~%> ~%> y~%" 3)
                   ("%(?<=a)b" "a" "abbb ab~%" "aabb aa~%" 2)
                   ("%o\\n" "X" "o~%ab o~%cd~%" "Xab Xcd~%" 2)
-                  ("\\bo" "" "oo oo~%oo~%" "o oo~%o~%" 2)))
+                  ("\\bo" "" "oo oo~%oo~%" "o o~%o~%" 3)))
     (destructuring-bind (typed replacement before after matches) case
       (let* ((text (format nil before))
              (wanted (format nil after))
-             (at-once (format nil "C-x h r r ~a RET" (key-string (format nil "~a/~a" typed replacement))))
-             (asked (format nil "C-x h r q ~a RET ~@[~a ~]RET" (key-string typed)
+             ;; % here: the whole buffer selected; else a cursor selecting the whole text
+             (scope (if (char= (char typed 0) #\%) "C-x h" "g g s ^ RET V M->"))
+             (typed (string-left-trim "%" typed))
+             (at-once (format nil "~a r r ~a RET" scope (key-string (format nil "~a/~a" typed replacement))))
+             (asked (format nil "~a r q ~a RET ~@[~a ~]RET" scope (key-string typed)
                             (and (plusp (length replacement)) (key-string replacement)))))
         (flet ((typed-on (keys) (session-text (nth-value 1 (run-keys keys :text text :width 120)))))
           (is string= wanted (typed-on at-once) "~a at once" typed)
@@ -1215,7 +1083,7 @@ order."
           (is string= wanted (typed-on (format nil "~a y !" asked)) "~a, y then !" typed)))))
   ;; n at the first, y at the rest: the first match stays, the others go as they stood
   (is string= (format nil "aab ab~%b~%")
-      (session-text (nth-value 1 (run-keys (format nil "C-x h r q ~a RET RET n y y" (key-string "%\\ba"))
+      (session-text (nth-value 1 (run-keys (format nil "C-x h r q ~a RET RET n y y" (key-string "\\ba"))
                                            :text (format nil "aab aab~%ab~%") :width 120)))))
 
 (defun every-way-found (rope pattern regex)
@@ -1375,12 +1243,12 @@ number last."
         (decoded 0))
     (with-test-buffer (b "*lit within a frame*" :text text)
       (let* ((tuatara.command::*current-buffer* b)
-             (state (tuatara.defaults::make-search-state 0 t t nil (list :flags "" :every-after-percent t)))
+             (state (tuatara.defaults::make-search-state 0 t t nil (list :flags "")))
              (start (floor (length text) 2))
              (end (+ start 8192))
              (shown nil)
              (began (get-internal-real-time)))
-        (setf (tuatara.defaults::search-state-string state) "%\\s+$/x")
+        (setf (tuatara.defaults::search-state-string state) "\\s+$/x")
         (sb-int:encapsulate 'tuatara.syntax::decode-window 'counted (lambda (function decoder rope from to)
                                                                       (incf decoded (- to from))
                                                                       (funcall function decoder rope from to)))
@@ -1405,10 +1273,10 @@ number last."
     (flet ((counted (typed)
              (tuatara.defaults::count-line-matches
               rope (tuatara.defaults::search-line-matcher (tuatara.defaults::parse-search-line typed t) t) 0 size)))
-      (is = 10 (counted "%BEGIN[\\s\\S]*?END/X"))
-      (is = 10 (counted "%BEGIN[\\s\\S]*?END/X/n")))
+      (is = 10 (counted "BEGIN[\\s\\S]*?END/X"))
+      (is = 10 (counted "BEGIN[\\s\\S]*?END/X/n")))
     (is string= (format nil "~{~a~}" (loop repeat 10 collect (format nil "X~%")))
-        (session-text (nth-value 1 (run-keys (format nil "C-x h r r ~a RET" (key-string "%BEGIN[\\s\\S]*?END/X"))
+        (session-text (nth-value 1 (run-keys (format nil "C-x h r r ~a RET" (key-string "BEGIN[\\s\\S]*?END/X"))
                                              :text text :width 120))))))
 
 (define-test (search-agreement texts-of-many-windows-agree)
@@ -1561,39 +1429,66 @@ between. A reference for texts whose lines end with a newline alone."
               (is eql (first wanted) (tuatara.syntax:search-forward rope needle) "first ~s" needle)
               (is eql (car (last wanted)) (tuatara.syntax:search-backward rope needle) "last ~s" needle))))))))
 
-(define-modal-test (search-agreement f-cursors-are-what-is-replaced)
-  ;; the cursors f, f - and f % make are the matches r r, r r - and r r % replace: changing them to a text
-  ;; gives what replacing with it gives, with nothing selected, a selection, cursors that select and cursors
-  ;; on their lines, where lines end with a newline or a carriage return and a newline, and when the search is
-  ;; done in the background in pieces of a line each; the line at point and each cursor's line have their
-  ;; newline for both
+(define-modal-test (search-agreement split-cursors-are-what-is-replaced)
+  ;; the cursors s makes are the matches r r replaces: changing them to a text gives what replacing with it
+  ;; gives, with nothing selected, a selection, the whole buffer, cursors that select and cursors on their
+  ;; lines, where lines end with a newline or a carriage return and a newline, and when the search is done in
+  ;; the background in pieces of a line each; the line at point and each cursor's line have their newline for
+  ;; both
   (dolist (crlf '(nil t))
     (let ((text (cl-ppcre:regex-replace-all "\\n" (format nil "a za~%fa a~%~%az~%f a a")
                                             (if crlf (format nil "~c~%" #\Return) (string #\Newline)))))
       (flet ((session (turns)
                (run-keys-in-turns (append turns '("")) :text text :crlf crlf :width 120 :height 12)))
         (dolist (pattern '("a" "^a" "a$" "z\\nf" "^" "a\\r?\\n"))
-          (dolist (prefix '("" "-" "%"))
-            (dolist (before '("" "v j j j l " "t t t t v g l " "t t t t "))
-              ;; f with no prefix jumps and holds nothing, with nothing selected or from cursors that select nothing
-              (unless (and (string= prefix "") (member before '("" "t t t t ") :test #'string=))
-                (let ((replaced (session-text
-                                 (nth-value 1 (session (list (format nil "~ar r ~a RET" before
-                                                                     (key-string (format nil "~a~a/XY" prefix pattern))))))))
-                      (find (format nil "~af ~a RET" before (key-string (format nil "~a~a" prefix pattern)))))
-                  (dolist (background '(nil t))
-                    (let ((tuatara.defaults::*rewrite-threshold*
-                            (if background 0 tuatara.defaults::*rewrite-threshold*))
-                          (tuatara.defaults::*rewrite-piece* (if background 1 tuatara.defaults::*rewrite-piece*)))
-                      (if (tuatara.frontend.fake:fake-frame-showing (session (list find)) "Nothing matched")
-                          (is string= text replaced "~s ~s ~s: nothing held, something replaced" before prefix pattern)
-                          (is string= replaced (session-text (nth-value 1 (session (list find "c X Y C-g"))))
-                              "~s ~s ~s~:[~; in the background~]~:[~; with CR LF~]"
-                              before prefix pattern background crlf)))))))))))))
+          (dolist (before '("" "v j j j l " "% " "t t t t v g l " "t t t t "))
+            (let ((replaced (session-text
+                             (nth-value 1 (session (list (format nil "~ar r ~a RET" before
+                                                                 (key-string (format nil "~a/XY" pattern))))))))
+                  (split (format nil "~as ~a RET" before (key-string pattern))))
+              (dolist (background '(nil t))
+                (let ((tuatara.defaults::*rewrite-threshold*
+                        (if background 0 tuatara.defaults::*rewrite-threshold*))
+                      (tuatara.defaults::*rewrite-piece* (if background 1 tuatara.defaults::*rewrite-piece*)))
+                  (if (tuatara.frontend.fake:fake-frame-showing (session (list split)) "Nothing matched")
+                      (is string= text replaced "~s ~s: nothing held, something replaced" before pattern)
+                      (is string= replaced (session-text (nth-value 1 (session (list split "c X Y C-g"))))
+                          "~s ~s~:[~; in the background~]~:[~; with CR LF~]" before pattern background crlf)))))))))))
+
+(define-modal-test (search-agreement jumps-are-what-is-split)
+  ;; f goes to the start of each match s holds, in their order after point, round to the first and on: on the
+  ;; line at point, in a selection and in the whole buffer, where lines end with a newline or a carriage return
+  ;; and a newline, and where a match runs across a line end into the line of a later match
+  (dolist (crlf '(nil t))
+    (dolist (case '(("a za~%fa a~%~%az~%f a a" "a" "^a" "a$" "z\\nf" "^" "a\\r?\\n" "\\b")
+                    ("ay~%yzyQyzy~%" "y\\r?\\n.|y.y")
+                    ("b~%c a a a ~%" "b\\r?\\n\\w|\\w a")))
+      (let ((text (cl-ppcre:regex-replace-all "\\n" (format nil (first case))
+                                              (if crlf (format nil "~c~%" #\Return) (string #\Newline)))))
+        (flet ((typed (keys)
+                 (nth-value 1 (run-keys-in-turns (list keys "") :text text :crlf crlf :width 120 :height 12))))
+          (dolist (pattern (rest case))
+            (dolist (before '("" "m p " "% "))
+              ;; where s puts its cursors, each at its match's start, marked by a | typed there
+              (let* ((marked (let ((tuatara-user:*split-selects-matches* nil))
+                               (session-text (typed (format nil "~as ~a RET i | C-g" before (key-string pattern))))))
+                     (starts (loop for k from 0
+                                   for at = (position #\| marked) then (position #\| marked :start (1+ at))
+                                   while at collect (- at k)))
+                     (point (session-point (typed before)))
+                     (wanted (append (remove-if-not (lambda (start) (> start point)) starts)
+                                     (remove-if (lambda (start) (> start point)) starts)))
+                     (jump (format nil "f ~a RET" (key-string pattern))))
+                (when starts
+                  (is equal (loop for k below 3 collect (nth (mod k (length wanted)) wanted))
+                      (loop for k from 1 to 3
+                            collect (session-point
+                                     (typed (format nil "~a~{~a~^ ~}" before (make-list k :initial-element jump)))))
+                      "~s ~s~:[~;, CR LF~]" before pattern crlf))))))))))
 
 (define-modal-test (search-agreement cursor-lines-read-as-the-line-at-point)
   ;; cursors that select nothing search each its line as the line at point is searched with no cursors, its
-  ;; line end with it, an empty line too: on each line r r, r r - and f - give what they give there alone
+  ;; line end with it, an empty line too: on each line r r and s give what they give there alone
   (dolist (crlf '(nil t))
     (let ((text (format nil "~{~a~a~}" (loop for line in '("oo ab" "" "o o" "abc")
                                              append (list line (if crlf (format nil "~c~%" #\Return) #\Newline))))))
@@ -1601,9 +1496,8 @@ between. A reference for texts whose lines end with a newline alone."
                (uiop:split-string (session-text (nth-value 1 (run-keys-in-turns (list keys "") :text text :crlf crlf
                                                                                                :width 120 :height 12)))
                                   :separator '(#\Newline))))
-        (loop for (pattern . keys) in '(("^" . "r r ~a RET") ("$" . "r r ~a RET") ("o*" . "r r ~a RET")
-                                        ("-^" . "r r ~a RET") ("-$" . "r r ~a RET") ("-o*" . "r r ~a RET")
-                                        ("-^" . "f ~a RET i X C-g") ("-$" . "f ~a RET i X C-g"))
+        (loop for (pattern . keys) in '(("^" . "r r ~a RET") ("$" . "r r ~a RET") ("a*b" . "r r ~a RET")
+                                        ("o*" . "r r ~a RET") ("^" . "s ~a RET i X C-g") ("$" . "s ~a RET i X C-g"))
               do (let ((typed (format nil keys (key-string (if (search "r r" keys)
                                                                     (format nil "~a/X" pattern)
                                                                     pattern)))))
@@ -1613,38 +1507,29 @@ between. A reference for texts whose lines end with a newline alone."
                        (subseq (lines-after (format nil "t t t ~a" typed)) 0 4)
                        "~a~:[~;, CR LF~]" typed crlf)))))))
 
-(define-modal-test (search-agreement first-per-line-one-body)
-  ;; the first match on each line is decided in one place: what r r replaces at once, in the background in
-  ;; pieces of a line each and in a rectangle too large to read at once, the cursors f holds and the count
-  ;; before the prompt all agree
-  (let ((callers (loop for (nil . tokens) in (core-tokens)
-                       sum (count "next-line-start-after" tokens :test #'string=))))
-    (is = 2 callers "NEXT-LINE-START-AFTER defined and called once, in FIRST-ON-LINE-GATE"))
+(define-modal-test (search-agreement replaced-at-a-cursor-as-counted)
+  ;; what r r replaces at a cursor selecting the whole text, at once and in the background in pieces of a
+  ;; line each, and the count of every match agree
   (dolist (crlf '(nil t))
-    (let* ((text (cl-ppcre:regex-replace-all "\\n" (format nil "foo foo~%foo~%o~%ab o~%fo~%oo foo~%")
-                                             (if crlf (format nil "~c~%" #\Return) (string #\Newline))))
-           (size (length text)))
+    (let ((text (cl-ppcre:regex-replace-all "\\n" (format nil "foo foo~%foo~%o~%ab o~%fo~%oo foo~%")
+                                            (if crlf (format nil "~c~%" #\Return) (string #\Newline)))))
       (flet ((replaced (keys &key background)
                (let ((tuatara.defaults::*rewrite-threshold* (if background 0 tuatara.defaults::*rewrite-threshold*))
                      (tuatara.defaults::*rewrite-piece* (if background 1 tuatara.defaults::*rewrite-piece*)))
-                 (session-text (nth-value 1 (run-keys-in-turns (list keys "") :text text :crlf crlf :point 0
-                                                                              :mark size :width 120 :height 12))))))
+                 (session-text (nth-value 1 (run-keys-in-turns (one-cursor-over-all keys "") :text text :crlf crlf
+                                                                                             :width 120 :height 12))))))
         (dolist (pattern '("foo" "o\\s+f" "o\\r?\\n" "o$" "\\b" "o+"))
           (let ((at-once (replaced (format nil "r r ~a RET" (key-string (format nil "~a/X" pattern))))))
             (is string= at-once (replaced (format nil "r r ~a RET" (key-string (format nil "~a/X" pattern)))
                                           :background t)
                 "~s in the background~:[~;, CR LF~]" pattern crlf)
-            ;; o\r?\n has matches that touch, which f does not hold
-            (unless (string= pattern "o\\r?\\n")
-              (is string= at-once (replaced (format nil "f ~a RET c X C-g" (key-string pattern)))
-                  "~s held by f~:[~;, CR LF~]" pattern crlf))
             (with-test-buffer (b "*one-body*" :text text)
               (let ((rope (tuatara.buffer:buffer-text b)))
                 (is = (count #\X at-once)
-                    (tuatara.defaults::count-first-per-line
-                     rope (tuatara.defaults::make-pattern-matcher pattern :regex t) 0 size)
+                    (tuatara.defaults::count-line-matches
+                     rope (tuatara.defaults::make-pattern-matcher pattern :regex t) 0 (length text))
                     "~s counted~:[~;, CR LF~]" pattern crlf))))))))
-  ;; a large rectangle: the rows in sight, and the rest by the job, as a rectangle read at once
+  ;; a large rectangle: every match r r takes in it, found as in a rectangle read at once
   (dolist (pattern '("o+" "o\\b" "\\b"))
     (flet ((block-text (threshold)
              (let ((tuatara.defaults::*rewrite-threshold* threshold))
@@ -1657,7 +1542,7 @@ between. A reference for texts whose lines end with a newline alone."
       (is string= (block-text tuatara.defaults::*rewrite-threshold*) (block-text 0) "~s in a block" pattern))))
 
 (define-modal-test (search-agreement rows-short-of-a-block-hold-nothing)
-  ;; a row that ends before a rectangle's columns holds no match, an empty one neither: r r and f find the
+  ;; a row that ends before a rectangle's columns holds no match, an empty one neither: r r and s find the
   ;; same in a rectangle read at once and in one too large to, where lines end with a newline or with a
   ;; carriage return and a newline
   (dolist (crlf '(nil t))
@@ -1671,21 +1556,20 @@ between. A reference for texts whose lines end with a newline alone."
                    (session-text
                     (nth-value 1 (run-keys-in-turns (append keys '("")) :text text :crlf crlf
                                                                         :width 120 :height 12))))))
-          ;; the pattern, whether f holds its matches (none that touch, and some), and the rows after
-          (loop for (pattern held . rows) in '(("-$" t "oo oo Xo ooo" "o" "" "abcoooXodef")
-                                               ("$" t "oo oo Xo ooo" "o" "" "abcoooXodef")
-                                               ("-\\b" t "oo XooX o ooo" "o" "" "abcoooXodef")
-                                               ("-o*" nil "oo XX Xo ooo" "o" "" "abcXXodef")
-                                               ("-^" nil "oo oo o ooo" "o" "" "abcoooodef"))
+          ;; the pattern, whether s holds its matches (none that touch, and some), and the rows after
+          (loop for (pattern held . rows) in '(("$" t "oo oo Xo ooo" "o" "" "abcoooXodef")
+                                               ("\\b" t "oo XooX o ooo" "o" "" "abcoooXodef")
+                                               ("o*" nil "oo XX Xo ooo" "o" "" "abcXXodef")
+                                               ("^" nil "oo oo o ooo" "o" "" "abcoooodef"))
                 do (let ((wanted (text-of rows))
                          (replace (format nil "r r ~a RET" (key-string (format nil "~a/X" pattern))))
-                         (find (format nil "f ~a RET" (key-string pattern))))
+                         (find (format nil "s ~a RET" (key-string pattern))))
                      (dolist (large '(nil t))
                        (is string= wanted (typed large replace)
                            "r r ~a~:[~;, too large to read at once~]~:[~;, CR LF~]" pattern large crlf)
                        (when held
                          (is string= wanted (typed large find "i X C-g")
-                             "f ~a~:[~;, too large to read at once~]~:[~;, CR LF~]" pattern large crlf))))))))))
+                             "s ~a~:[~;, too large to read at once~]~:[~;, CR LF~]" pattern large crlf))))))))))
 
 (define-test (search-agreement fixed-text-scan-gives-way)
   ;; a scan for a pattern whose every match holds a fixed text asks whether to give way as it looks through a

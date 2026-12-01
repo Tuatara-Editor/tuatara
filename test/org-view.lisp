@@ -119,13 +119,13 @@
     (flet ((after (keys)
              (multiple-value-bind (lines editor) (org-screen keys :text *org-two-folded* :height 8)
                (values (session-text editor) lines))))
-      ;; f on the line shown holds the match seen, never the one the fold hides
-      (multiple-value-bind (text lines) (after "S-TAB f - o n e RET d")
+      ;; s on the line shown holds the match seen, never the one the fold hides
+      (multiple-value-bind (text lines) (after "S-TAB s o n e RET d")
         (is string= (format nil "* ~%body one~%* Two~%body two~%") text)
         (is equal '("* ..." "* Two...") (subseq lines 0 2)))
       ;; over the whole text too, the match the fold hides left alone (more in
       ;; matches-in-folds)
-      (dolist (keys '("S-TAB % f - o n e RET d" "S-TAB % f - o n e RET c"))
+      (dolist (keys '("S-TAB % s o n e RET d" "S-TAB % s o n e RET c"))
         (multiple-value-bind (text lines) (after keys)
           (is string= (format nil "* ~%body one~%* Two~%body two~%") text "~a deletes the one shown" keys)
           (is equal '("* ..." "* Two...") (subseq lines 0 2) "~a keeps the fold" keys)))
@@ -138,7 +138,7 @@
         (is equal '("* Two...") (subseq lines 0 1))))))
 
 (define-modal-test (org matches-in-folds)
-  ;; f acts only on what is shown, whatever is searched, % too; r r and r q
+  ;; s acts only on what is shown, whatever is searched, % too; r r and r q
   ;; act on matches hidden too, the folds kept; asking at
   ;; each, a match in folded text has its fold opened first
   (let ((tuatara-user:*org-startup-indented* nil)
@@ -159,37 +159,37 @@
                                     :text *org-two-folded* :width 100)
                (values (session-text editor) f
                        (loop for i below 2 collect (string-right-trim " " (tuatara.frontend.fake:fake-screen-line f i)))))))
-      ;; f, over the whole buffer or a selection of folded headlines: only the
+      ;; s, over the whole buffer or a selection of folded headlines: only the
       ;; match shown is a place, and every verb acts there alone
       (loop for (keys text shown)
-              in '(("% f - o n e RET d" "* ~%body one~%* Two~%body two~%" ("* ..." "* Two..."))
-                   ("% f - o n e RET c X C-g" "* X~%body one~%* Two~%body two~%" ("* X..." "* Two..."))
-                   ("% f - o n e RET i X C-g" "* XOne~%body one~%* Two~%body two~%" ("* XOne..." "* Two..."))
-                   ("% f - o n e RET a X C-g" "* OneX~%body one~%* Two~%body two~%" ("* OneX..." "* Two..."))
+              in '(("% s o n e RET d" "* ~%body one~%* Two~%body two~%" ("* ..." "* Two..."))
+                   ("% s o n e RET c X C-g" "* X~%body one~%* Two~%body two~%" ("* X..." "* Two..."))
+                   ("% s o n e RET i X C-g" "* XOne~%body one~%* Two~%body two~%" ("* XOne..." "* Two..."))
+                   ("% s o n e RET a X C-g" "* OneX~%body one~%* Two~%body two~%" ("* OneX..." "* Two..."))
                    ;; a headline no more: its fold opens
-                   ("% f - o n e RET i DEL C-g" "*One~%body one~%* Two~%body two~%" ("*One" "body one"))
-                   ("% f - o n e RET (" "* (One)~%body one~%* Two~%body two~%" ("* (One)..." "* Two..."))
-                   ("f % o n e RET d" "* ~%body one~%* Two~%body two~%" ("* ..." "* Two..."))
-                   ("V f - o n e RET d" "* ~%body one~%* Two~%body two~%" ("* ..." "* Two..."))
-                   ("V g l f - o n e RET d" "* ~%body one~%* Two~%body two~%" ("* ..." "* Two..."))
-                   ("V J f - o RET d" "* ne~%body one~%* Tw~%body two~%" ("* ne..." "* Tw..."))
-                   ("l v j l l l l f - o RET d" "* ne~%body one~%* Tw~%body two~%" ("* ne..." "* Tw...")))
+                   ("% s o n e RET i DEL C-g" "*One~%body one~%* Two~%body two~%" ("*One" "body one"))
+                   ("% s o n e RET (" "* (One)~%body one~%* Two~%body two~%" ("* (One)..." "* Two..."))
+                   ("% s o n e RET d" "* ~%body one~%* Two~%body two~%" ("* ..." "* Two..."))
+                   ("V s o n e RET d" "* ~%body one~%* Two~%body two~%" ("* ..." "* Two..."))
+                   ("V g l s o n e RET d" "* ~%body one~%* Two~%body two~%" ("* ..." "* Two..."))
+                   ("V J s o RET d" "* ne~%body one~%* Tw~%body two~%" ("* ne..." "* Tw..."))
+                   ("l v j l l l l s o RET d" "* ne~%body one~%* Tw~%body two~%" ("* ne..." "* Tw...")))
             do (multiple-value-bind (now lines f) (after keys)
                  (is string= (format nil text) now "~a acts at what is shown" keys)
                  (is equal shown lines "~a keeps the folds" keys)
                  (true (tuatara.frontend.fake:fake-frame-showing f "hidden in folds left alone") "~a says so" keys)))
-      (multiple-value-bind (now lines f) (after "% f - o n e RET d")
+      (multiple-value-bind (now lines f) (after "% s o n e RET d")
         (declare (ignore now lines))
         (true (tuatara.frontend.fake:fake-frame-showing f "Split: 1 cursor; 1 hidden in folds left alone")))
       ;; V on the first headline, whose fold hides the rest of the text: the
       ;; selection is all of the text, yet only the line shown is acted on
       (let ((text (format nil "* One~%body one~%** One A~%one more")))
-        (multiple-value-bind (now lines f) (after "V g l f - o n e RET d" text)
+        (multiple-value-bind (now lines f) (after "V g l s o n e RET d" text)
           (is string= (format nil "* ~%body one~%** One A~%one more") now)
           (is equal '("* ..." "") lines)
           (true (tuatara.frontend.fake:fake-frame-showing f "3 hidden in folds left alone"))))
       ;; a match a fold hides is no place at all: nothing to hold
-      (multiple-value-bind (now lines f) (after "% f - b o d y RET")
+      (multiple-value-bind (now lines f) (after "% s b o d y RET")
         (is string= *org-two-folded* now)
         (is equal '("* One..." "* Two...") lines)
         (true (tuatara.frontend.fake:fake-frame-showing f "Nothing matched body; 2 hidden in folds left alone")))
@@ -197,15 +197,12 @@
       (loop for (keys text shown)
               in '(("% r r o n e RET 1 RET" "* 1~%body 1~%* Two~%body two~%" ("* 1..." "* Two..."))
                    ("r r o n e RET 1 RET" "* 1~%body one~%* Two~%body two~%" ("* 1..." "* Two..."))
-                   ("r r % o n e RET 1 RET" "* 1~%body 1~%* Two~%body two~%" ("* 1..." "* Two..."))
                    ("V r r o n e RET 1 RET" "* 1~%body 1~%* Two~%body two~%" ("* 1..." "* Two..."))
-                   ("l v j l l l l r r - o RET 0 RET" "* 0ne~%b0dy 0ne~%* Tw0~%body two~%" ("* 0ne..." "* Tw0..."))
-                   ("l v j l l l l r r o RET 0 RET" "* 0ne~%b0dy one~%* Tw0~%body two~%" ("* 0ne..." "* Tw0..."))
-                   ("% r r o n e / 1 RET" "* 1~%body 1~%* Two~%body two~%" ("* 1..." "* Two..."))
+                   ("l v j l l l l r r o RET 0 RET" "* 0ne~%b0dy 0ne~%* Tw0~%body two~%" ("* 0ne..." "* Tw0..."))
                    ("% r r o n e / 1 RET" "* 1~%body 1~%* Two~%body two~%" ("* 1..." "* Two..."))
                    ("V r r o n e / 1 RET" "* 1~%body 1~%* Two~%body two~%" ("* 1..." "* Two..."))
                    ("r r o n e / 1 RET" "* 1~%body one~%* Two~%body two~%" ("* 1..." "* Two..."))
-                   ("r q % o n e RET 1 RET !" "* 1~%body 1~%* Two~%body two~%" ("* 1..." "* Two...")))
+                   ("% r q o n e RET 1 RET !" "* 1~%body 1~%* Two~%body two~%" ("* 1..." "* Two...")))
             do (multiple-value-bind (now lines f) (after keys)
                  (is string= (format nil text) now "~a replaces the matches in its scope" keys)
                  (is equal shown lines "~a keeps the folds" keys)
@@ -213,9 +210,9 @@
       ;; r q: asked at the hidden match, its fold
       ;; is shown first, the other left folded; y replaces it, n leaves it
       (loop for (keys answer text seen shown)
-              in '(("r q % o n e RET 1 RET y" "y" "* 1~%body 1~%* Two~%body two~%" ("* 1" "body one" "* Two...") ("* 1" "body 1" "* Two..."))
-                   ("r q % o n e RET 1 RET y" "n" "* 1~%body one~%* Two~%body two~%" ("* 1" "body one" "* Two...") ("* 1" "body one" "* Two..."))
-                   ("r q % o n e RET 1 RET n" "y" "* One~%body 1~%* Two~%body two~%" ("* One" "body one" "* Two...") ("* One" "body 1" "* Two..."))
+              in '(("% r q o n e RET 1 RET y" "y" "* 1~%body 1~%* Two~%body two~%" ("* 1" "body one" "* Two...") ("* 1" "body 1" "* Two..."))
+                   ("% r q o n e RET 1 RET y" "n" "* 1~%body one~%* Two~%body two~%" ("* 1" "body one" "* Two...") ("* 1" "body one" "* Two..."))
+                   ("% r q o n e RET 1 RET n" "y" "* One~%body 1~%* Two~%body two~%" ("* One" "body one" "* Two...") ("* One" "body 1" "* Two..."))
                    ("% r q o n e / 1 RET y" "y" "* 1~%body 1~%* Two~%body two~%" ("* 1" "body one" "* Two...") ("* 1" "body 1" "* Two...")))
             do (let ((asking nil))
                  (multiple-value-bind (f editor)
@@ -235,11 +232,11 @@
       (let ((tuatara.defaults::*rewrite-threshold* 0))
         ;; searched in the background, the same: the match shown held, the one hidden left alone and said; i
         ;; types at it, as at this threshold a delete at the cursors is refused
-        (multiple-value-bind (now f lines) (in-turns '("% f - o n e RET"))
+        (multiple-value-bind (now f lines) (in-turns '("% s o n e RET"))
           (is string= *org-two-folded* now)
           (is equal '("* One..." "* Two...") lines)
           (true (tuatara.frontend.fake:fake-frame-showing f "Split: 1 cursor selecting; 1 hidden in folds left alone")))
-        (multiple-value-bind (now f lines) (in-turns '("% f - o n e RET" "i X C-g"))
+        (multiple-value-bind (now f lines) (in-turns '("% s o n e RET" "i X C-g"))
           (declare (ignore f))
           (is string= (format nil "* XOne~%body one~%* Two~%body two~%") now)
           (is equal '("* XOne..." "* Two...") lines))

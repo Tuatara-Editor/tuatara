@@ -738,3 +738,50 @@ whether the kitty keyboard protocol is taken as on."
       (is equal '(-1 0) (multiple-value-list (tuatara.frontend.tui::terminal-colour "#ff0000"))))
     (let ((tuatara.frontend.tui::*terminal-colours* 8))
       (is equal '(1 0) (multiple-value-list (tuatara.frontend.tui::terminal-colour 196))))))
+
+(define-test (tui bar-cursor-cells)
+  ;; another cursor of a split in a bar's shape comes as near the real bar as a cell allows: on a space a thin
+  ;; bar at the cell's left edge in the cursor's colour, on a letter the letter in that colour, underlined; in a
+  ;; terminal of eight colours an underline only
+  (let ((theme tuatara.display::*current-theme*) (written '()) (pairs '()))
+    (unwind-protect
+         (with-functions-replaced ((tuatara.frontend.tui::%wmove (lambda (window y x) (declare (ignore window y x)) 0))
+                                   (tuatara.frontend.tui::%getmaxx (lambda (window) (declare (ignore window)) 80))
+                                   (tuatara.frontend.tui::%getmaxy (lambda (window) (declare (ignore window)) 24))
+                                   (tuatara.frontend.tui::%wclrtoeol (lambda (window) (declare (ignore window)) 0))
+                                   (tuatara.frontend.tui::pair-for
+                                    (lambda (fg bg)
+                                      (let ((at (position (list fg bg) pairs :test #'equal)))
+                                        (if at
+                                            (1+ at)
+                                            (progn (setf pairs (append pairs (list (list fg bg)))) (length pairs))))))
+                                   (tuatara.frontend.tui::attributes-on (lambda (window attrs)
+                                                                          (declare (ignore window))
+                                                                          (push attrs written)))
+                                   (tuatara.frontend.tui::attributes-off (lambda (window) (declare (ignore window))))
+                                   (tuatara.frontend.tui::%waddstr-octets
+                                    (lambda (window octets) (declare (ignore window))
+                                      (push (tuatara.runtime:sap-string octets) written)
+                                      0)))
+           (tuatara.display:apply-theme 'tuatara.defaults::ao-dark)
+           (tuatara.display:set-face-attributes :split-cursor :fg nil :bg nil :reverse nil :underline :bar
+                                                              :underline-colour "#ff0000")
+           (let ((f (tuatara.frontend.tui:make-tui-frontend))
+                 (tuatara.frontend.tui::*direct-colour* nil))
+             (setf (tuatara.frontend.tui::tui-window f) :window)
+             (flet ((cells (colours)
+                      (let ((tuatara.frontend.tui::*colours* t) (tuatara.frontend.tui::*terminal-colours* colours))
+                        (setf written '())
+                        (tuatara.display:set-face-attributes :split-cursor :dim nil)
+                        (tuatara.frontend:frontend-put-row f 0 " a" :spans '((0 1 :split-cursor) (1 2 :split-cursor)))
+                        ;; each cell as (TEXT UNDERLINED FG BG)
+                        (loop for (attrs text) on (reverse written) by #'cddr
+                              collect (list text (logtest attrs tuatara.frontend.tui::+a-underline+)
+                                            (nth (1- (ash attrs -32)) pairs))))))
+               (let ((pair (let ((tuatara.frontend.tui::*terminal-colours* 256))
+                             (list (tuatara.frontend.tui::terminal-colour "#ff0000")
+                                   (tuatara.frontend.tui::terminal-colour "#080d15")))))
+                 (is equal (list (list (string (code-char #x258f)) nil pair) (list "a" t pair)) (cells 256)))
+               ;; eight colours: underlined, the text as it is
+               (is equal '((" " t) ("a" t)) (mapcar (lambda (cell) (subseq cell 0 2)) (cells 8))))))
+      (tuatara.display:apply-theme theme))))

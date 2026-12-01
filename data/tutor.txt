@@ -752,9 +752,11 @@ if you want it wrapped.  To type MANY of them, turn digraphs on with
 Lesson 14 -- editing every match at once
 ----------------------------------------
 
-\[split-selection] asks for a regexp and holds the first match on each line you
-have selected.  It changes nothing by itself.  It selects, and then waits
-for you to say what to do with all of them at once:
+\[split-selection] asks for a regexp and puts a cursor at every match in what
+you have selected, or in the line the cursor is on, each cursor selecting
+its match (Lesson 15 tells the rest).  It changes nothing by itself.  It
+selects, and then waits for you to say what to do with all of them at
+once:
 
   \`i' types before every match, \`a' after it, \`c' empties them first,
   \`d' deletes them, \`w' or any delimiter wraps them, and \`C-g' ends it.
@@ -793,8 +795,8 @@ copy when the matches agree, so \[yank-over-selection] pastes what was there rat
 than a column of copies, and every match on a line of its own when they
 differ.
 
->> Select the three DRAFT lines, press \[split-selection], type DRAFT: and \`SPC'
-   and \`RET', then \`d'.  The label leaves all three lines at once.
+>> Select the three DRAFT lines, press \[split-selection], type DRAFT: and
+   \`SPC' and \`RET', then \`d'.  The label leaves all three lines at once.
 
    ----> DRAFT: open the window
    ----> DRAFT: close the door
@@ -834,31 +836,43 @@ Lesson 15 -- choosing what a split holds
 ----------------------------------------
 
 What a split searches is what you selected, or the line the cursor is
-on.  The first character of the regexp says which matches: none, the
-first on each line; a -, every one; a %, every one in the whole buffer,
-whatever is selected.  With nothing selected and no prefix,
-\[split-selection] only jumps to the next match on the line, holding nothing.
-With - in front it holds every match on the line the cursor is on.
+on, its line break too.  Every match in it gets a cursor.  A cursor
+selects its match from the start, and stands at its end, so that moving
+on grows the selection; an empty match, as \`$' finds, selects nothing.
+A \`-' or a \`%' at the start of the regexp is only text.
 
->> Put the cursor on the first date below, press \[split-selection], type -/ and
+\[jump-to-match] asks for a regexp as well, but only jumps: the cursor
+goes to the start of the next match after it, in what is selected or on
+the line, or to the first there when none comes after.  Nothing is
+selected or held.  \[jump-to-match] again goes on to the next, while
+you have changed and selected nothing meanwhile.
+
+>> Press \[jump-to-match], type a and \`RET'.  The cursor jumps to the next
+   a on its line.  Press \[jump-to-match], type a and \`RET' again for the
+   one after it.
+
+   ----> a banana and an apple
+
+>> Put the cursor on the first date below, press \[split-selection], type / and
    \`RET', then \`c' and \`-'.  Only that line's slashes change.  \`C-g'.
 
    ----> 2026/09/24
    ----> 2026/09/25
 
-Or type the regexp with % in front, and the whole buffer is searched,
-whatever is selected; the % is not part of the search, and \% at the
-start searches for a percent sign, as \- does for a dash.
+To search the whole buffer, press \[select-whole-buffer] first and then
+\[split-selection].
 
->> Press \[split-selection], type %split and \`RET'.  The reminder counts every split
-   in this buffer, not only this line's.  \`C-g' lets them go.
+>> Press \[select-whole-buffer] and \[split-selection], type split and \`RET'.
+   The reminder counts every split in this buffer, not only this line's.
+   \`C-g' lets go of the selections and keeps the cursors; \`C-g' again
+   ends them.
 
 It holds at most *cursors-limit* matches, 2,000 until you change it.  With
 more, it holds nothing and says so: \[replace-regexp] and \[query-replace-regexp]
-replace as many as there are, and \`M-p' or the up arrow at their prompt bring your pattern back.
+replace as many as there are, and \`M-p' or the up arrow at their prompt
+bring your pattern back.
 
-Under \[rectangle-mark-mode] the search stays INSIDE the block; a count before
-\[split-selection] widens it to each row's whole line.
+Under \[rectangle-mark-mode] the search stays INSIDE the block.
 
 Banked lines, from Lesson 8, reach lines that are not next to each
 other.  Every banked line is searched, and opening the split spends the
@@ -1031,8 +1045,8 @@ cursors.
 What the cursors copy goes on the kill ring one line per cursor, and a
 paste with as many lines as there are cursors gives each its own.
 
-\[split-selection] from the cursors searches only their lines, or only their selections
-when they have them.
+\[split-selection] from the cursors searches only their lines, or only their
+selections when they have them.
 
 >> Put the cursor on the first number line and press \[add-cursor-below] twice.  Press
    \[split-selection], type , and \`RET', then \`c' and type ;.  The commas change on the
@@ -1082,8 +1096,9 @@ In NORMAL state, four things differ:
 Searching: \`C-s' forward and \`C-r' back, in every state; the prompt says
 which match you are at and how many there are.  Replacing is on
 \[replace-regexp] (all at once) and \[query-replace-regexp] (asking at each),
-typed as pattern/replacement: the first match on each line of what is
-selected, or of the line you are on, and every match with % in front.
+typed as pattern/replacement: every match in what is selected, or on the
+line you are on.  Press \[select-whole-buffer] first for the whole buffer.
+\[query-replace-regexp] from the line asks about the matches from the cursor on.
 \`M-r' while typing switches between a pattern and plain text.  The
 word under the cursor is offered as the pattern.  \[split-selection] edits
 every match at once.  \`M-p' brings back what you typed before.

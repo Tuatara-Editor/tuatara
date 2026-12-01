@@ -36,7 +36,7 @@ work in the background the one before began is done."
 (define-modal-test (many-places change-is-one-undo)
   ;; c empties and types at many places as one change: one u takes both back
   (let ((two (format nil "foo bar~%foo baz~%")))
-    (is string= two (many-text "% f - f o o RET c X C-g u" two))
+    (is string= two (many-text "% s f o o RET c X C-g u" two))
     (is string= two (many-text "t c X C-g u" two))
     (is string= two (many-text "t m w c X C-g u" two))
     (is string= two (many-text "m v j l c X C-g C-g u" two))))
@@ -74,11 +74,11 @@ work in the background the one before began is done."
   ;; a wrap key wraps, and again takes the pair off, at every kind of place
   (let ((two (format nil "ab~%ab~%")) (wrapped (format nil "(ab)~%(ab)~%")))
     (is string= (format nil "(ab)~%ab~%") (many-text "m w (" two))
-    (is string= wrapped (many-text "% f - a b RET ( C-g" two))
+    (is string= wrapped (many-text "% s a b RET ( C-g" two))
     (is string= wrapped (many-text "t m w (" two))
     (is string= wrapped (many-text "m v j l (" two))
     (is string= two (many-text "l m w (" (format nil "(ab)~%ab~%")))
-    (is string= two (many-text "% f - a b RET ( C-g" wrapped))
+    (is string= two (many-text "% s a b RET ( C-g" wrapped))
     (is string= two (many-text "l t m w (" wrapped))
     (is string= two (many-text "l m v j l (" wrapped))
     ;; a rectangle over much text unwraps in the background, decided by the rows in sight
@@ -91,7 +91,7 @@ work in the background the one before began is done."
 (define-test (many-places one-deletion)
   ;; every kind refuses a buffer that may not be written, one way, and changes nothing
   (let ((two (format nil "foo~%foo~%")))
-    (dolist (keys '("% f - f o o RET d" "t d" "t m w d" "m v j l d" "m l j m l d" "y m w p" "m l y j m l p"))
+    (dolist (keys '("% s f o o RET d" "t d" "t m w d" "m v j l d" "m l j m l d" "y m w p" "m l y j m l p"))
       (multiple-value-bind (f editor)
           (run-keys (format nil "M-x r e a d - o n l y - m o d e RET ~a" keys) :text two :width 80 :height 10)
         (is string= two (session-text editor) "~a" keys)
@@ -108,7 +108,7 @@ work in the background the one before began is done."
       (tuatara.buffer:kill-buffer b))))
 
 (define-modal-test (many-places one-matcher)
-  ;; f, r r and :s find a pattern one way
+  ;; s, r r and :s find a pattern one way
   (flet ((kind (pattern &rest keys)
            (tuatara.defaults::matcher-kind (apply #'tuatara.defaults::make-pattern-matcher pattern keys))))
     (is eq :literal (kind "foo" :regex t))
@@ -122,9 +122,9 @@ work in the background the one before began is done."
       (false matcher)
       (is string= "incomplete" problem)))
   (let ((text (format nil "Äpfel äpfel~%")))
-    (true (tuatara.frontend.fake:fake-frame-showing (many-frame "% f - ä RET" text) "Split: 2 cursors"))
-    (is string= (format nil "Xpfel Xpfel~%") (many-text "C-x h M-x r e p l a c e - r e g e x p RET % ä RET X RET" text))
-    (is string= (format nil "Xpfel Xpfel~%") (many-text "r r % ä / X RET" text))))
+    (true (tuatara.frontend.fake:fake-frame-showing (many-frame "% s ä RET" text) "Split: 2 cursors"))
+    (is string= (format nil "Xpfel Xpfel~%") (many-text "C-x h M-x r e p l a c e - r e g e x p RET ä RET X RET" text))
+    (is string= (format nil "Xpfel Xpfel~%") (many-text "% r r ä / X RET" text))))
 
 (define-modal-test (many-places one-words-for-jobs)
   ;; every job at many places says what it does from one table
@@ -143,7 +143,7 @@ work in the background the one before began is done."
       (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("l m v j y g g m v j P" "") text)
                                                       "Pasting the rectangle's 2 rows in the background")))
     ;; and how they ended, one way
-    (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("% f - z RET" "") text) "Nothing matched z"))
+    (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("% s z RET" "") text) "Nothing matched z"))
     (let ((tuatara.defaults::*rewrite-threshold* 0))
       (true (tuatara.frontend.fake:fake-frame-showing (many-frame '("l m v j d" "") text)
                                                       "Cut the rectangle's 2 rows in")))))
@@ -167,9 +167,9 @@ work in the background the one before began is done."
 
 (defun octets-kept-typing (places keys)
   "The octets still held after a full collection once KEYS characters are
-typed at PLACES cursors, f's matches of a, all in sight."
+typed at PLACES cursors, s's matches of a, all in sight."
   (let ((tuatara-user:*cursors-limit* places) (before 0) (kept 0))
-    (run-keys (append (list "f % a RET C-g" :tick
+    (run-keys (append (list "% s a RET C-g" :tick
                             (lambda () (loop while (find-if #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*)
                                              do (sleep 0.005)))
                             "i"
@@ -227,7 +227,7 @@ step from reading as growth."
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (tuatara.buffer:make-buffer "*scratch*" :text (tuatara.defaults::repeated-text (format nil "a~%") n))
-    (tuatara.frontend.fake:fake-queue-keys f "% f - a RET i")
+    (tuatara.frontend.fake:fake-queue-keys f "% s a RET i")
     (tuatara.frontend.fake:fake-queue-event
      f (lambda ()
          (let ((split tuatara.defaults::*split*) (typing tuatara.defaults::*split-typing*))

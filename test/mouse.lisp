@@ -57,9 +57,9 @@ filters hide them (TUATARA.DISPLAY:HIDE-RANGES)."
   ;; a click or a drag lets go of the cursors, f's as t's: one cursor is
   ;; left, where the mouse went down or, after a drag, where it went up
   (is string= "foo Xbar foo"
-      (session-text (nth-value 1 (run-events '("f - f o o RET" (:down-mouse-1 4 0) "i X C-g") :text "foo bar foo"))))
+      (session-text (nth-value 1 (run-events '("s f o o RET" (:down-mouse-1 4 0) "i X C-g") :text "foo bar foo"))))
   (is string= "foo baXr foo"
-      (session-text (nth-value 1 (run-events '("f - f o o RET" (:down-mouse-1 4 0) (:drag-mouse-1 6 0) "i X C-g")
+      (session-text (nth-value 1 (run-events '("s f o o RET" (:down-mouse-1 4 0) (:drag-mouse-1 6 0) "i X C-g")
                                              :text "foo bar foo"))))
   ;; in INSERT state too, which it stays in
   (multiple-value-bind (f editor) (run-events '("i" (:down-mouse-1 2 0) "x"))
@@ -224,7 +224,7 @@ filters hide them (TUATARA.DISPLAY:HIDE-RANGES)."
     (is = 21 (tuatara.display:window-start (second windows))))
   ;; a split stays while the wheel turns
   (is string= "Xfoo bar Xfoo"
-      (session-text (nth-value 1 (run-events '("f - f o o RET" (:wheel-down 0 0) "i X C-g") :text "foo bar foo"))))
+      (session-text (nth-value 1 (run-events '("s f o o RET" (:wheel-down 0 0) "i X C-g") :text "foo bar foo"))))
   ;; without a cell, the selected window; up goes back
   (is = 0 (tuatara.display:window-start
            (tuatara.command:editor-window (nth-value 1

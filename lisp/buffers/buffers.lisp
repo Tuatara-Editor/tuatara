@@ -22,14 +22,15 @@ buffers up into this client), \\[list-visit-other] in another window,
 \\[list-mark-for-deletion] marks it for deletion (D; on the heading of a client
 that ended, every buffer of its group), \\[list-unmark-entry] unmarks it,
 \\[list-unmark-all] unmarks them all, \\[list-toggle-marks] swaps marked and
-unmarked. \\[buffers-save] saves the marked buffers, \\[list-delete-marked]
-kills them after asking (on a heading, every buffer of that project or client's
-group), \\[list-execute] kills those marked for deletion.
-\\[buffers-keep-client] makes the client whose group the cursor is in the
-persistent one. \\[revert-buffer] lists them again, as the list does by itself
-while it is shown, marks kept. The modal keys that move, select and copy work
-as in any support buffer; \\<normal>\\[start-selection] and \\[select-lines]
-select."
+unmarked. \\[buffer-wheel-toggle] puts the marked buffers on the buffer wheel or
+takes them off, the W column showing their places. \\[buffers-save] saves the
+marked buffers, \\[list-delete-marked] kills them after asking (on a heading,
+every buffer of that project or client's group), \\[list-execute] kills those
+marked for deletion. \\[buffers-keep-client] makes the client whose group the
+cursor is in the persistent one. \\[revert-buffer] lists them again, as the list
+does by itself while it is shown, marks kept. The modal keys that move, select
+and copy work as in any support buffer; \\<normal>\\[start-selection] and
+\\[select-lines] select."
   :lighter "Buffers" :interactive nil)
 
 (defvar *buffers-keymap* (mode-keymap 'buffers-mode)
@@ -55,10 +56,12 @@ read-only; none for any other."
             ((buffer-read-only-p buffer) :list-read-only))))
 
 (defparameter *buffers-columns*
-  '((" MR" :width 4) ("Name" :width 18) ("Size" :width 9 :right t :elide nil) ("Mode" :width 16) ("Filename/Process"))
+  '((" MR" :width 4) ("W" :width 2 :right t :elide nil) ("Name" :width 18) ("Size" :width 9 :right t :elide nil)
+    ("Mode" :width 16) ("Filename/Process"))
   "The columns of *Buffers*, as TABLE-HEADING-PIECES takes them: the marks (>
-marked or D, then * modified, % read-only), the name, the size, the major mode and the file
-\(or the picture shown), or the directory a list of one (rimu's) lists.")
+marked or D, then * modified, % read-only), the place on the buffer wheel, the
+name, the size, the major mode and the file \(or the picture shown), or the
+directory a list of one (rimu's) lists.")
 
 (defparameter *no-project* "No project"
   "The title of the buffer list's section for the buffers in no project.")
@@ -202,10 +205,13 @@ for the client that stays when its last buffer is closed (CLIENT-KEPT-P), else
 NIL."
   (and (client-p section) (client-kept-p *editor* section) "(persistent)"))
 
-(defun buffer-cells (b mark)
-  "The cells of the line of the buffer B, marked MARK, in the buffer list."
+(defun buffer-cells (b mark &optional (wheel (buffer-wheel)))
+  "The cells of the line of the buffer B, marked MARK, in the buffer list, its
+place on WHEEL, the buffer wheel as it stands, shown in :list-wheel."
   (list (format nil "~a~:[ ~;*~]~:[ ~;%~]" (list-mark-sign mark)
                 (tuatara.buffer:buffer-modified-p b) (buffer-read-only-p b))
+        (let ((place (position b wheel)))
+          (if place (cons (format nil "~d" (1+ place)) :list-wheel) ""))
         (cons (tuatara.buffer:buffer-name b) (buffer-name-face b mark))
         (format nil "~:d" (tuatara.buffer:buffer-size b))
         (tuatara.modes:mode-lighter (type-of (buffer-major-mode b)))
@@ -224,14 +230,16 @@ buffer killed meanwhile is dropped."
          (sections (buffer-sections buffers)))
     (render-table-list
      list-buffer *buffers-columns* sections
-     (lambda (b mark section) (declare (ignore section)) (buffer-cells b mark))
+     (let ((wheel (buffer-wheel)))
+       (lambda (b mark section) (declare (ignore section)) (buffer-cells b mark wheel)))
      :sections t
      :section-title (lambda (section) (buffer-section-title section sections))
      :section-note #'buffer-section-note
      :section-face (lambda (section) (and (ended-group-p (section-group section)) :list-dim))
      :after (cons (string #\Newline)
                   (table-row-pieces *buffers-columns*
-                                    (list "" (format nil "~[No buffers~;1 buffer~:;~:*~d buffers~]" (length buffers))
+                                    (list "" ""
+                                          (format nil "~[No buffers~;1 buffer~:;~:*~d buffers~]" (length buffers))
                                           (format nil "~:d" (reduce #'+ buffers :key #'tuatara.buffer:buffer-size))
                                           ""
                                           (if (client-groups-p)
@@ -247,12 +255,12 @@ buffer killed meanwhile is dropped."
      :refill (lambda (list-buffer) (buffers-render list-buffer :keep)))))
 
 (defun buffers-state (list-buffer)
-  "What *Buffers* LIST-BUFFER is made from: the buffer order and the buffers
-\(*BUFFER-ORDER*, TUATARA.BUFFER:*BUFFERS*) as they stand, each client with
-whether it ended and is kept, when the list shows a group for each, then each
-live buffer in its order, with its name, whether it is modified and
-read-only, its size, its mode, its file, the group it lists and its clients."
-  (list* *buffer-order* tuatara.buffer:*buffers*
+  "What *Buffers* LIST-BUFFER is made from: the buffer order, the buffers
+\(*BUFFER-ORDER*, TUATARA.BUFFER:*BUFFERS*) and the buffer wheel as they stand,
+each client with whether it ended and is kept, when the list shows a group for
+each, then each live buffer in its order, with its name, whether it is modified
+and read-only, its size, its mode, its file, the group it lists and its clients."
+  (list* *buffer-order* tuatara.buffer:*buffers* (buffer-wheel)
          (and (client-groups-p)
               (mapcar (lambda (client) (list client (client-ended client) (client-kept-p *editor* client)))
                       (editor-clients *editor*)))
@@ -266,10 +274,10 @@ read-only, its size, its mode, its file, the group it lists and its clients."
 (defun buffers-state-current-p (state)
   "True when STATE, as BUFFERS-STATE gave it, still holds: compared where it
 stands, nothing made. The buffers stand in the same order while the buffer
-order and the list of buffers are the very lists STATE holds, for each change
-to them makes a list anew."
-  (destructuring-bind (order buffers clients &rest rows) state
-    (and (eq order *buffer-order*) (eq buffers tuatara.buffer:*buffers*)
+order, the list of buffers and the wheel are the very lists STATE holds, for
+each change to them makes a list anew."
+  (destructuring-bind (order buffers wheel clients &rest rows) state
+    (and (eq order *buffer-order*) (eq buffers tuatara.buffer:*buffers*) (eq wheel (buffer-wheel))
          (if (client-groups-p)
              (let ((now (editor-clients *editor*)))
                (and (= (length now) (length clients))
@@ -313,7 +321,8 @@ of clients that ended, the last to end first, then the buffers every client is
 offered (*Messages*). A group whose buffers are in more than one project holds
 a section for each, folded on its own. A buffer opened from another group
 becomes this client's too. Each line shows a buffer's marks (> marked, D marked
-for deletion, * modified, % read-only), name, size, major mode and where it is,
+for deletion, * modified, % read-only), its place on the buffer wheel
+\(\\[buffer-wheel-next]), name, size, major mode and where it is,
 with the number of buffers, their size and files summed up at the end.
 \\<buffers-mode>\\[describe-bindings] lists the keys of the list."
   (let ((list (buffer-in-mode "*Buffers*" 'buffers-mode)))
@@ -414,6 +423,23 @@ nothing to choose."
           (t (setf *client-chosen-to-keep* section)
              (buffers-render list)
              (message "Client ~d stays when its last buffer is closed" (client-number section))))))
+
+(define-command buffer-wheel-toggle (:cursors :once)
+  "Put the marked buffers (>) on the buffer wheel (\\[buffer-wheel-next]), or with
+none marked the buffer on the current line; any of them already on it are taken
+off instead when every one of them is. The W column of the list shows the
+place of each on the wheel."
+  (act-on-list (current-buffer)
+               (lambda (list targets)
+                 (let ((off (every (lambda (b) (member b (buffer-wheel))) targets)))
+                   (setf (buffer-wheel)
+                         (if off
+                             (remove-if (lambda (b) (member b targets)) (buffer-wheel))
+                             (append (buffer-wheel) (remove-if (lambda (b) (member b (buffer-wheel))) targets))))
+                   (buffers-render list :keep)
+                   (message "~[~;1 buffer~:;~:*~d buffers~] ~:[put on~;taken off~] the buffer wheel"
+                            (length targets) off)))
+               "buffer"))
 
 (define-command buffers-save (:cursors :once)
   "Save the marked buffers (>) that have a file, or with none marked the
@@ -519,7 +545,12 @@ each has."
 (defun install-buffers ()
   "Bind the *Buffers* keys and the global entry points."
   (entry-list-keys 'buffers-mode "the buffer list (\\[buffer-manager])")
-  (define-keys *buffers-keymap* '(("s" buffers-save) ("C-c K" buffers-keep-client)))
-  (define-keys *global-keymap* '(("C-x C-b" buffer-manager) ("C-x p k" kill-project-buffers))))
+  (define-keys *buffers-keymap* '(("s" buffers-save) ("w" buffer-wheel-toggle) ("C-c K" buffers-keep-client)))
+  (define-keys *global-keymap* '(("C-x C-b" buffer-manager) ("C-x p k" kill-project-buffers)
+                                 ("C-x B" buffer-wheel-next) ("C-x C a" buffer-wheel-add)
+                                 ("C-x C d" buffer-wheel-remove)))
+  (define-repeat-keys '(("B" buffer-wheel-next)))
+  (pushnew 'buffer-wheels-forget tuatara.buffer:*kill-buffer-functions*))
 
-(commands-for-mode 'buffers-mode "the buffer list (\\[buffer-manager])" 'buffers-save 'buffers-keep-client)
+(commands-for-mode 'buffers-mode "the buffer list (\\[buffer-manager])" 'buffers-save 'buffer-wheel-toggle
+                   'buffers-keep-client)

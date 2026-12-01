@@ -61,6 +61,13 @@ checkpoints, so that a small text exercises all of the job's machinery."
   "STRING typed as keys: one token per character, SPC for a space."
   (format nil "~{~a~^ ~}" (map 'list (lambda (c) (if (char= c #\Space) "SPC" (string c))) string)))
 
+(defun replacing-keys (typed)
+  "The keys of r r replacing as TYPED says, pattern/replacement: with a % in
+front of it, with the whole buffer selected first."
+  (if (char= (char typed 0) #\%)
+      (format nil "% r r ~a RET" (key-string (subseq typed 1)))
+      (format nil "r r ~a RET" (key-string typed))))
+
 (define-test (rewrite same-as-in-memory)
   ;; in the background, in pieces of 40 octets, the result is the one made in memory, and a change
   (let ((text (with-output-to-string (o)
@@ -69,13 +76,13 @@ checkpoints, so that a small text exercises all of the job's machinery."
              (let ((in-memory (replaced-text keys text)))
                (false (string= text in-memory) "~a changes nothing" keys)
                (is string= in-memory (replaced-text keys text :background t) "~a" keys))))
-      ;; every match after a leading %, else the first on each line
+      ;; the whole buffer after a leading %, else the line at point
       (dolist (typed '("%o/0" "o/0" "%foo/qux" "%[0-9]+/<&>" "%(ba)(r|z)/\\2\\1" "^foo/X" "%\\d+$/N" "%o /_"))
-        (alike (format nil "r r ~a RET" (key-string typed)) text))
+        (alike (replacing-keys typed) text))
       ;; literal text, after M-r
-      (alike (format nil "r r ~a M-r RET" (key-string "%o./!")) "go. do.. o.")
+      (alike (format nil "% r r ~a M-r RET" (key-string "o./!")) "go. do.. o.")
       ;; a pattern that may cross lines, cut at line starts all the same
-      (alike (format nil "r r ~a RET" (key-string "%[^,]*,/;")) text))))
+      (alike (format nil "% r r ~a RET" (key-string "[^,]*,/;")) text))))
 
 (define-modal-test (rewrite seams-same-as-one-scan)
   ;; in pieces of 40 octets, a pattern whose matches run over line ends, and past a piece's
@@ -86,14 +93,14 @@ checkpoints, so that a small text exercises all of the job's machinery."
                                  (make-string (mod (* 7 i) 5) :initial-element #\Space))))))
     (dolist (typed '("%\\s+/_" "\\s+/_" "%\\n\\n+/|" "r\\s+b/-" "%\\D/k" "%r[\\s\\S]*?z/Q" "r[\\s\\S]*?z/Q"
                      "%a[\\s\\S]{0,90}?f/W" "% *\\n *\\n/=" "%$\\n^/+"))
-      (let ((keys (format nil "r r ~a RET" (key-string typed))))
+      (let ((keys (replacing-keys typed)))
         (let ((in-memory (replaced-text keys text)))
           (false (string= text in-memory) "~a changes nothing" typed)
           (is string= in-memory (replaced-text keys text :background t) "~a" typed))))
     ;; and on all but two cores: a pattern that may run over a line end is cut into pieces as any other
     (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.05))) (pieces nil))
       (with-background ()
-        (run-keys (list "r r % \\ D / k RET"
+        (run-keys (list "% r r \\ D / k RET"
                         (lambda ()
                           (let ((job (tuatara.runtime:running-job (tuatara.command:current-buffer)
                                                                   'tuatara.defaults::rewrite)))
@@ -110,7 +117,7 @@ checkpoints, so that a small text exercises all of the job's machinery."
                     ("%kea/\\L&" "kea kea kea k3a") ("%kea/\\U&!" "KEA! KEA! KEA! k3a")
                     ("%\\d/m" "kea KEA Kea kma")))
       (destructuring-bind (typed expected) case
-        (let ((keys (format nil "r r ~a RET" (key-string typed)))
+        (let ((keys (replacing-keys typed))
               (expected (format nil "~a~%" expected)))
           (is string= expected (replaced-text keys text) "~a in memory" typed)
           (is string= expected (replaced-text keys text :background t) "~a in the background" typed))))))
@@ -127,7 +134,7 @@ checkpoints, so that a small text exercises all of the job's machinery."
              (let ((tuatara.defaults::*rewrite-threshold* 0))
                (multiple-value-bind (f editor)
                    (run-keys (list (lambda () (setf consed (sb-ext:get-bytes-consed)))
-                                   (format nil "r r ~a RET" (key-string "%\\d/m"))
+                                   (format nil "% r r ~a RET" (key-string "\\d/m"))
                                    (lambda ()
                                      (loop while (tuatara.runtime:jobs-of (tuatara.command:current-buffer) :running t)
                                            do (sleep 0.02)))
@@ -153,7 +160,7 @@ checkpoints, so that a small text exercises all of the job's machinery."
              (let ((tuatara.defaults::*rewrite-threshold* 0))
                (multiple-value-bind (f editor)
                    (run-keys (list (lambda () (setf consed (sb-ext:get-bytes-consed)))
-                                   (format nil "r r ~a RET" (key-string "%x/h"))
+                                   (format nil "% r r ~a RET" (key-string "x/h"))
                                    (lambda ()
                                      (loop while (tuatara.runtime:jobs-of (tuatara.command:current-buffer) :running t)
                                            do (sleep 0.02)))
@@ -173,19 +180,19 @@ checkpoints, so that a small text exercises all of the job's machinery."
   (with-background ()
     (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2))))
       (multiple-value-bind (f editor)
-          (run-keys-in-turns '("r r % o / 0 RET M-x r e a d - o n l y - m o d e RET" "" "") :text "foo boo" :width 160)
+          (run-keys-in-turns '("% r r o / 0 RET M-x r e a d - o n l y - m o d e RET" "" "") :text "foo boo" :width 160)
         (is string= "foo boo" (session-text editor))
         (true (tuatara.frontend.fake:fake-frame-showing f "became read-only meanwhile"))
         (false (tuatara.frontend.fake:fake-frame-showing f "Error in")))
       ;; turned to the hex view: a replacement that would change the text's size is left out alike
       (multiple-value-bind (f editor)
-          (run-keys-in-turns '("r r % o / 0 0 RET M-x h e x - m o d e RET" "" "") :text "foo boo" :width 160)
+          (run-keys-in-turns '("% r r o / 0 0 RET M-x h e x - m o d e RET" "" "") :text "foo boo" :width 160)
         (is string= "foo boo" (session-text editor))
         (true (tuatara.frontend.fake:fake-frame-showing f "turned to the hex view, which only types over octets, meanwhile"))
         (false (tuatara.frontend.fake:fake-frame-showing f "Error in")))
       ;; one keeping its size is made there
       (multiple-value-bind (f editor)
-          (run-keys-in-turns '("r r % o / 0 RET M-x h e x - m o d e RET" "" "") :text "foo boo" :width 160)
+          (run-keys-in-turns '("% r r o / 0 RET M-x h e x - m o d e RET" "" "") :text "foo boo" :width 160)
         (is string= "f00 b00" (session-text editor))
         (false (tuatara.frontend.fake:fake-frame-showing f "Error in"))))))
 
@@ -253,7 +260,7 @@ FACE)) in a job's face, as (ROW START END FACE)."
            (lambda () (sleep (* 0.3 (sb-thread:with-mutex (lock) (incf started))))))
          (text (format nil "~{foo ~2,'0d~%~}" (loop for i below 12 collect i))))
     (with-background ()
-      (let* ((f (run-keys "r r % o / 0 RET" :text text :width 60 :height 16))
+      (let* ((f (run-keys "% r r o / 0 RET" :text text :width 60 :height 16))
              (spans (painted-job-spans f)))
         (true (find :job-queued spans :key #'fourth))
         ;; only the matches it will change, never whole lines: here the two o of each foo
@@ -277,15 +284,15 @@ FACE)) in a job's face, as (ROW START END FACE)."
                    (nreverse steps)))))
         ;; an insertion away from the matches
         (is equal '("Xf00 b00" "f00 b00" "foo boo" "f00 b00" "Xf00 b00")
-            (undone "r r % o / 0 RET i X C-g" "foo boo" 8))
+            (undone "% r r o / 0 RET i X C-g" "foo boo" 8))
         ;; an edit inside a match, kept as edited: undone, the match is as it was
         (is equal '("fo b00" "foo b00" "foo boo" "foo b00" "fo b00")
-            (undone "r r % o o / 0 0 RET l d" "foo boo" 8))
+            (undone "% r r o o / 0 0 RET l d" "foo boo" 8))
         ;; a large text: what is in sight changed at once, the rest in the background, an edit
         ;; at the end meanwhile; the replacement one step, under the edit
         (let* ((text (format nil "~{foo ~d~%~}" (loop for i below 2000 collect i)))
                (done (format nil "~{f00 ~d~%~}" (loop for i below 2000 collect i)))
-               (steps (undone "r r % o / 0 RET g e i Z C-g" text 10)))
+               (steps (undone "% r r o / 0 RET g e i Z C-g" text 10)))
           (is string= (concatenate 'string done "Z") (first steps))
           (is string= done (second steps))
           (is string= text (third steps))
@@ -295,9 +302,9 @@ FACE)) in a job's face, as (ROW START END FACE)."
   ;; several keys typed while a job runs, each its own edit, are made again by redo where they
   ;; were typed, in their order, after the job's change, and a queued job's after that: the
   ;; text the same keys make with no job in the background
-  (dolist (case '(("r r % o / 0 RET i X Y Z C-g" 2)
-                  ("r r % o / 0 RET g e i ! ? C-g i < > C-g" 3)
-                  ("r r % o / 0 RET r r % b / c RET i Q R S C-g" 3)))
+  (dolist (case '(("% r r o / 0 RET i X Y Z C-g" 2)
+                  ("% r r o / 0 RET g e i ! ? C-g i < > C-g" 3)
+                  ("% r r o / 0 RET % r r b / c RET i Q R S C-g" 3)))
     (destructuring-bind (keys steps) case
       (let ((done (session-text (nth-value 1 (run-keys keys :text "foo boo" :width 100 :height 8))))
             (b nil)
@@ -361,7 +368,7 @@ FACE)) in a job's face, as (ROW START END FACE)."
                                  (tuatara.defaults::queued-in b))
                        do (sleep 0.05))))
           (run-keys (list (lambda () (setf b (tuatara.command:current-buffer)))
-                          "r r % o / 0 RET" "r r % b / c RET" "i X C-g"
+                          "% r r o / 0 RET" "% r r b / c RET" "i X C-g"
                           (lambda () (loop while (tuatara.runtime:jobs-of b :running t) do (sleep 0.05)))
                           :tick :tick
                           (lambda () (settled))
@@ -380,7 +387,7 @@ FACE)) in a job's face, as (ROW START END FACE)."
         (text (format nil "~{foo ~d bar~%~}" (loop for i from 10 below 40 collect i))))
     (with-background ()
       (multiple-value-bind (f editor)
-          (run-keys (list "r r % \\ d / x RET" "g e i Z C-g" :tick) :text text :width 60 :height 12)
+          (run-keys (list "% r r \\ d / x RET" "g e i Z C-g" :tick) :text text :width 60 :height 12)
         (declare (ignore editor))
         (let ((spans (painted-job-spans f)))
           ;; lit, before the edit and after it, but only the two digits of each line, never the line
@@ -394,7 +401,7 @@ FACE)) in a job's face, as (ROW START END FACE)."
         (text (format nil "~{foo ~d bar ~d~%~}" (loop for i below 2000 append (list i (* 7 i)))))
         (spent nil))
     (with-background ()
-      (run-keys (list "r r % \\ d / x RET"
+      (run-keys (list "% r r \\ d / x RET"
                       (lambda ()
                         (let* ((b (tuatara.command:current-buffer))
                                (job (tuatara.runtime:running-job b 'tuatara.defaults::rewrite)))
@@ -423,7 +430,7 @@ FACE)) in a job's face, as (ROW START END FACE)."
          (b nil) (running nil) (spent nil))
     (unwind-protect
          (run-keys (list (lambda () (setf b (tuatara.command:current-buffer)))
-                         "r r % \\ d / x RET" :tick
+                         "% r r \\ d / x RET" :tick
                          (lambda () (setf spent (get-internal-real-time)))
                          "C-x / s ^ ( 5 | 1 9 9 9 9 5 ) , RET" :tick :tick
                          (lambda () (setf spent (- (get-internal-real-time) spent)
@@ -441,27 +448,27 @@ FACE)) in a job's face, as (ROW START END FACE)."
   (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2))))
     (with-background ()
       ;; an insertion away from the matches is carried over
-      (multiple-value-bind (f editor) (run-keys "r r % o / 0 RET i X C-g" :text "foo boo" :width 100)
+      (multiple-value-bind (f editor) (run-keys "% r r o / 0 RET i X C-g" :text "foo boo" :width 100)
         (true (tuatara.frontend.fake:fake-frame-showing f "Replacing"))
         (is string= "Xf00 b00" (session-text editor)))
       ;; an edit inside a match wins over the replacement of that match
-      (multiple-value-bind (f editor) (run-keys "r r % o o / 0 0 RET l d" :text "foo boo" :width 100)
+      (multiple-value-bind (f editor) (run-keys "% r r o o / 0 0 RET l d" :text "foo boo" :width 100)
         (true (tuatara.frontend.fake:fake-frame-showing f "1 kept as you edited them"))
         (is string= "fo b00" (session-text editor)))
       ;; stopping, after asking: nothing changes
-      (multiple-value-bind (f editor) (run-keys "r r % o / 0 RET M-x s t o p - j o b RET y RET"
+      (multiple-value-bind (f editor) (run-keys "% r r o / 0 RET M-x s t o p - j o b RET y RET"
                                                 :text "foo boo"
                                                 :width 100)
         (true (tuatara.frontend.fake:fake-frame-showing f "Stop replacing at"))
         (true (tuatara.frontend.fake:fake-frame-showing f "Stopped: nothing replaced"))
         (is string= "foo boo" (session-text editor)))
       ;; killing the buffer asks first
-      (multiple-value-bind (f editor) (run-keys "r r % o / 0 RET C-x k n RET" :text "foo boo" :width 120 :height 20)
+      (multiple-value-bind (f editor) (run-keys "% r r o / 0 RET C-x k n RET" :text "foo boo" :width 120 :height 20)
         (true (tuatara.frontend.fake:fake-frame-showing f "*scratch*: Replacing"))
         (true (tuatara.frontend.fake:fake-frame-showing f "Stop it, then kill the buffer?"))
         (is string= "f00 b00" (session-text editor)))
       ;; so does leaving the editor; answering no, the job goes on and completes
-      (multiple-value-bind (f editor) (run-keys "r r % o / 0 RET C-x C-c n RET" :text "foo boo" :width 120 :height 20)
+      (multiple-value-bind (f editor) (run-keys "% r r o / 0 RET C-x C-c n RET" :text "foo boo" :width 120 :height 20)
         (true (tuatara.frontend.fake:fake-frame-showing f "*scratch*: Replacing"))
         (true (tuatara.frontend.fake:fake-frame-showing f "Stop it, then exit?"))
         (is string= "f00 b00" (session-text editor))))))
@@ -470,7 +477,7 @@ FACE)) in a job's face, as (ROW START END FACE)."
   ;; a large replacement changes what is in sight on RET, the rest in the background, one undo for both
   (let ((text (format nil "~{foo ~d~%~}" (loop for i below 20000 collect i))))
     (with-background ()
-      (multiple-value-bind (f editor) (run-keys "r r % o / 0 RET" :text text :width 100 :height 10)
+      (multiple-value-bind (f editor) (run-keys "% r r o / 0 RET" :text text :width 100 :height 10)
         (let ((b (tuatara.display:window-buffer (tuatara.command:editor-window editor)))
               (done (format nil "~{f00 ~d~%~}" (loop for i below 20000 collect i))))
           (true (tuatara.frontend.fake:fake-frame-showing f "f00 3"))
@@ -481,22 +488,23 @@ FACE)) in a job's face, as (ROW START END FACE)."
     ;; stopped: what was replaced in sight stays, and the message says so
     (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2))))
       (with-background ()
-        (multiple-value-bind (f editor) (run-keys "r r % o / 0 RET M-x s t o p - j o b RET y RET"
+        (multiple-value-bind (f editor) (run-keys "% r r o / 0 RET M-x s t o p - j o b RET y RET"
                                                   :text text
                                                   :width 120
                                                   :height 10)
           (true (tuatara.frontend.fake:fake-frame-showing f "Stopped: " "replaced in sight, the rest left as it was"))
           (is string= "f00 0" (subseq (session-text editor) 0 5)))))
-    ;; the first match on each line only: the lines in sight are left to the job no second time
+    ;; at a cursor selecting the whole text: the lines in sight are left to the job no second time
     (with-background ()
-      (multiple-value-bind (f editor) (run-keys "% r r o / 0 RET" :text text :width 100 :height 10)
+      (multiple-value-bind (f editor)
+          (run-keys-in-turns (one-cursor-over-all "r r o / 0 RET" "") :text text :width 100 :height 10)
         (declare (ignore f))
-        (is string= (format nil "~{f0o ~d~%~}" (loop for i below 20000 collect i)) (session-text editor))))))
+        (is string= (format nil "~{f00 ~d~%~}" (loop for i below 20000 collect i)) (session-text editor))))))
 
 (define-modal-test (rewrite after)
   (with-background ()
     ;; one undo takes the whole replacement back, and point stays with its text
-    (multiple-value-bind (f editor) (run-keys "g e r r % o / 0 0 RET" :text "foo boo" :width 100)
+    (multiple-value-bind (f editor) (run-keys "g e r r o / 0 0 RET" :text "foo boo" :width 100)
       (declare (ignore f))
       (let ((b (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
         (is string= "f0000 b0000" (tuatara.buffer:buffer-string b))
@@ -545,7 +553,7 @@ FACE)) in a job's face, as (ROW START END FACE)."
         (tuatara.defaults::*rewrite-checkpoint* 2)
         (tuatara.defaults::*rewrite-threshold* 0)
         (tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.3))))
-    (multiple-value-bind (f editor) (run-keys-in-turns '("r r % a / b b b RET l m v j j c Q" "W E C-g")
+    (multiple-value-bind (f editor) (run-keys-in-turns '("% r r a / b b b RET l m v j j c Q" "W E C-g")
                                                        :text (format nil "aa x~%aa x~%aa x~%") :width 100)
       (is string= (format nil "bbbQWE x~%bbbQWE x~%bbbQWE x~%") (session-text editor))
       (false (tuatara.frontend.fake:fake-frame-showing f "an edit away from the places")))))
@@ -561,7 +569,7 @@ FACE)) in a job's face, as (ROW START END FACE)."
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (let ((b (tuatara.buffer:make-buffer "*scratch*" :text (format nil "aa x~%aa x~%aa x~%"))))
-      (tuatara.frontend.fake:fake-queue-keys f "r r % a / b RET")
+      (tuatara.frontend.fake:fake-queue-keys f "% r r a / b RET")
       (tuatara.frontend.fake:fake-queue-event
        f (lambda ()
            (sleep 0.1)
@@ -660,14 +668,14 @@ FACE)) in a job's face, as (ROW START END FACE)."
                (matcher (tuatara.defaults::make-pattern-matcher (first case) :regex t))
                (job (tuatara.defaults::%make-match-rewrite
                      :buffer b :base (tuatara.buffer:buffer-version b) :rope rope :low 0 :high size
-                     :words "" :what "" :all t
+                     :words "" :what ""
                      :mapper (tuatara.defaults::rewrite-mapper-for rope matcher t size)
                      :expand (tuatara.defaults::rewrite-expander (second case) t nil)
                      :pieces (tuatara.defaults::rewrite-pieces-for rope 0 size)
                      :checkpoint 5 :directory (uiop:ensure-directory-pathname tuatara-user:*cache-directory*)))
                (matches '()))
           (tuatara.defaults::rewrite-run job)
-          (tuatara.defaults::rewrite-walk job 0 0 0 0 (lambda (s e os oe) (push (list s e os oe) matches) nil))
+          (tuatara.defaults::rewrite-walk job 0 0 0 (lambda (s e os oe) (push (list s e os oe) matches) nil))
           (setf matches (nreverse matches))
           (true (rest matches) "~s found" (first case))
           (flet ((unmapped (out bias)
@@ -700,7 +708,7 @@ FACE)) in a job's face, as (ROW START END FACE)."
              (asked 0)
              (job (tuatara.defaults::%make-match-rewrite
                    :buffer b :base (tuatara.buffer:buffer-version b) :rope rope :low 0 :high size
-                   :words "" :what "" :all t
+                   :words "" :what ""
                    :mapper (lambda (function from to halt)
                              (setf asked (max asked (- to from)))
                              (funcall mapper function from to halt))
@@ -731,7 +739,7 @@ FACE)) in a job's face, as (ROW START END FACE)."
         (dotimes (i 3)
           (let ((job (tuatara.defaults::%make-match-rewrite
                       :buffer b :base (tuatara.buffer:buffer-version b) :rope rope :low 0 :high size
-                      :words "" :what "" :all t
+                      :words "" :what ""
                       :mapper (tuatara.defaults::rewrite-mapper-for rope matcher t size)
                       :expand (tuatara.defaults::rewrite-expander "X" t nil)
                       :pieces (tuatara.defaults::rewrite-pieces-for rope 0 size)

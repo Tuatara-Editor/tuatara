@@ -1062,7 +1062,9 @@ scale, a shift in rows, a picture's place or size), in BOX; anything else as 0."
 
 ;;; Faces, as the editor has them
 
-(defparameter *underlines* #(nil t :wave :dotted :box)
+;; Both ends are of one build, the other refused at its hello (TAKE-HELLO), so
+;; a way added at the end reaches no client that cannot read it.
+(defparameter *underlines* #(nil t :wave :dotted :box :bar)
   "The ways a face is underlined, by their numbers in a message.")
 
 (defun put-face (box names face)

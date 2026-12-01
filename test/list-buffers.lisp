@@ -127,17 +127,25 @@ is filled again only when the jobs have changed.")
              (is equal '((4 6 push-button)) buttons)))
       (tuatara.buffer:kill-buffer b))))
 
+(define-test (list-buffers obsolete-table-cell-is-list-table-column-text)
+  ;; the retired name still answers, as its new name does, in a column with a width and in one with none
+  (dolist (column (list (first tuatara.defaults::*buffers-columns*) (car (last tuatara.defaults::*buffers-columns*))
+                        (second tuatara.defaults::*buffers-columns*)))
+    (dolist (text '("" "short" "a-name-longer-than-any-column-could-hold-at-all"))
+      (is string= (tuatara.defaults::list-table-column-text column text) (tuatara.defaults::table-cell column text)))))
+
 (define-test (list-buffers table-columns)
   ;; the table helper lays out *Buffers*' and *Jobs*' titles and rows as they were written by hand
   (flet ((text (pieces) (tuatara.defaults::pieces-text pieces)))
-    (is string= (format nil " MR  ~18a ~9@a ~16a Filename/Process~% --  ~18a ~9@a ~16a ----------------~%"
+    (is string= (format nil " MR   W ~18a ~9@a ~16a Filename/Process~% --   - ~18a ~9@a ~16a ----------------~%"
                         "Name" "Size" "Mode" "----" "----" "----")
         (text (tuatara.defaults::table-heading-pieces tuatara.defaults::*buffers-columns*)))
     (is string= (format nil " M ~26a Job~% - ~26a ---~%" "State" "-----")
         (text (tuatara.defaults::table-heading-pieces tuatara.defaults::*jobs-columns*)))
-    (is string= (format nil "D*%  a-name-longer-t... ~9@a Fundamental      ~%" "12,345")
+    (is string= (format nil "D*%     a-name-longer-t... ~9@a Fundamental      ~%" "12,345")
         (text (tuatara.defaults::table-row-pieces tuatara.defaults::*buffers-columns*
                                                   (list "D*%"
+                                                        ""
                                                         "a-name-longer-than-the-column"
                                                         "12,345"
                                                         "Fundamental"
@@ -296,7 +304,7 @@ is filled again only when the jobs have changed.")
         (seen nil))
     (with-background ()
       (multiple-value-bind (f editor)
-          (run-keys (list "r r % a / b RET r r % b / c RET M-x j o b s - m a n a g e r RET"
+          (run-keys (list "% r r a / b RET % r r b / c RET M-x j o b s - m a n a g e r RET"
                           (lambda () (setf seen (search "Replacing" (session-text tuatara.command:*editor*))))
                           (lambda () (loop repeat 400
                                            until (search "No jobs in the background"

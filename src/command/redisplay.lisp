@@ -24,6 +24,33 @@ rest).
   each."
   :values (or (member nil) (integer 0 255) string keyword))
 
+(define-setting *split-cursor-shape* nil
+  "The shape of the cursors of a split other than the real one.
+- nil: the real cursor's in the state at hand (the standard): a block in
+  NORMAL state, a bar in INSERT state as standard.
+- :block: a block over the character.
+- :bar: a line before the character. A terminal has only the one cursor, so
+  there the others are drawn in their cells: on an empty cell a thin bar at its
+  left edge (U+258F) in the colour, on a character that character in the
+  colour, underlined; in a terminal of eight colours or fewer an underline.
+- :underline: a line under the character, in the colour where the terminal can
+  colour it, else in the text's.
+With no colours to show (the plain theme, a terminal of eight colours or
+fewer) they are drawn as the faces :split-cursor and :split-cursor-insert
+have them, in reverse video as standard."
+  :values (member nil :block :bar :underline))
+
+(define-setting *split-cursor-colour* nil
+  "The colour of the cursors of a split other than the real one.
+- nil: a softer shade of the real cursor's colour (*CURSOR-COLOUR*, or the
+  modal state's), as the other cursors' selections are a softer shade of the
+  real one's (the standard).
+- a name such as :red, a number from 0 to 255, or \"#rrggbb\": that colour,
+  as faces take colours.
+A block shows the character on it in the text or ground colour, whichever
+reads better."
+  :values (or (member nil) (integer 0 255) string keyword))
+
 (defvar *cursor-colour-functions* '()
   "Functions of the editor that may colour the cursor for the moment, the
 first to give a colour (as faces take colours) winning over the others: the
@@ -440,6 +467,11 @@ or NIL before it has one."
   "Have BUFFER's mode line call its major mode NAME (BUFFER-MODE-NAME)."
   (setf (tuatara.buffer:buffer-local buffer :mode-name) name))
 
+(defvar *mode-line-place-functions* '()
+  "Functions of (EDITOR WINDOW) giving the byte offset of WINDOW's buffer whose
+line and column its mode line shows in place of its point, or NIL: the real
+cursor while many cursors stand, for one. The first to answer is taken.")
+
 (defvar *mode-lines-kept* (make-hash-table :test 'eq :weakness :key)
   "Each window's mode line as DEFAULT-MODE-LINE last made it, (INPUTS TEXT
 SPANS): made again only when what it is made of, INPUTS, differs.")
@@ -450,10 +482,11 @@ It shows, in order, [-], [*] or [%] as the buffer is saved, changed or
 read-only (MODIFIED-INDICATOR). Then comes the buffer's name (cut in its
 middle when long, MODE-LINE-NAME). Then, while frames take turns on one
 display, the name of the frame (F2, FRAME-TAKING-TURNS-P). Then come the line
-and column of the window's point, digits grouped with commas (L100,000,001) so
-large numbers read at a glance. Then comes the major mode's name when the
-buffer has one (BUFFER-MODE-NAME), then what *MODE-LINE-FUNCTIONS* add, and
-last the buffer's directory in the :mode-line-directory face.
+and column of the window's point, or of the place *MODE-LINE-PLACE-FUNCTIONS*
+give, digits grouped with commas (L100,000,001) so large numbers read at a
+glance. Then comes the major mode's name when the buffer has one
+\(BUFFER-MODE-NAME), then what *MODE-LINE-FUNCTIONS* add, and last the
+buffer's directory in the :mode-line-directory face.
 What *MODE-LINE-LEAD-FUNCTIONS* give goes first, before [-], and what
 *MODE-LINE-NAME-FUNCTIONS* give just before the name.
 Returns the text and, as a second value, the spans of it in faces of their
@@ -462,7 +495,8 @@ differs from the last time for WINDOW."
   (flet ((call-all (functions buffer)
            (loop for f in functions collect (tuatara.runtime:call-hook-function f editor buffer))))
     (let* ((buffer (tuatara.display:window-buffer window))
-           (point (tuatara.display:window-point window))
+           (point (or (tuatara.runtime:run-hook-until-success *mode-line-place-functions* editor window)
+                      (tuatara.display:window-point window)))
            (frame (editor-frame editor))
            (file (tuatara.buffer:buffer-file buffer))
            (given (buffer-given-directory buffer))
@@ -679,8 +713,68 @@ over it. The result is NIL for a piece drawn as it is."
 (defvar *other-cursor-functions* '()
   "Functions of (EDITOR WINDOW ROWS) giving the byte offsets of cursors to draw
 in ROWS of WINDOW besides point, in any order: the cursors of a split, for one.
-Each is drawn in :split-cursor, or :split-cursor-insert while the real cursor
-is a bar.")
+Each is drawn in :split-cursor, or :split-cursor-insert while text is typed
+\(SPLIT-CURSOR-FACE).")
+
+(sb-ext:defglobal **split-cursor-inputs**
+    (vector (make-array 5 :initial-element '%none) (make-array 5 :initial-element '%none))
+  "For :split-cursor and :split-cursor-insert, what their look was last worked
+out from (FOLLOW-SPLIT-CURSOR-LOOK): the face generation, the shape, the real
+cursor's colour, *SPLIT-CURSOR-COLOUR* and whether colours are shown.")
+
+(defun colours-shown-p (editor)
+  "True when EDITOR shows colours enough for a shade: the theme in force has
+colours and a frontend of EDITOR shows more than eight."
+  (let ((theme (tuatara.display:find-theme tuatara.display:*current-theme*)))
+    (and (not (and theme (tuatara.display:theme-colourless theme)))
+         (some (lambda (frame) (> (tuatara.frontend:frontend-colour-count (frame-frontend frame)) 8))
+               (editor-frames editor)))))
+
+(defun split-cursor-attributes (face shape colour colours)
+  "The attributes, as TUATARA.DISPLAY:SET-FACE-ATTRIBUTES takes them, that
+draw FACE as a cursor of SHAPE in a softer shade of COLOUR, the real cursor's
+\(TUATARA.DISPLAY:CURSOR-COLOUR), or in *SPLIT-CURSOR-COLOUR*: a block as the
+ground with readable text on it, a bar or an underline as an underline in it.
+Without COLOURS, or with no colour to shade, those the theme in force gives
+FACE."
+  (let ((ink (and colours (or *split-cursor-colour*
+                              (tuatara.display:softer-shade (tuatara.display:cursor-colour colour))))))
+    (cond ((not (and ink (tuatara.display:colour-components ink)))
+           (loop for key in '(:fg :bg :reverse :underline :underline-colour)
+                 collect key
+                 collect (tuatara.display:face-attribute-in-theme face key tuatara.display:*current-theme*)))
+          ((member shape '(:bar :underline))
+           (list :fg nil :bg nil :reverse nil :underline (if (eq shape :bar) :bar t) :underline-colour ink))
+          (t (list :fg (tuatara.display:readable-text-colour ink) :bg ink :reverse nil :underline nil
+                   :underline-colour nil)))))
+
+(defun follow-split-cursor-look (face inputs shape colour colours)
+  "Give FACE the look of a cursor of SHAPE in a shade of COLOUR
+\(SPLIT-CURSOR-ATTRIBUTES), COLOURS true when colours are shown; INPUTS keeps
+what it was last worked out from, so that it is worked out again only when one
+of them, or a face, has changed. Left alone when you set FACE yourself."
+  (unless (and (eql (svref inputs 0) tuatara.display:*face-generation*) (eq (svref inputs 1) shape)
+               (equal (svref inputs 2) colour) (equal (svref inputs 3) *split-cursor-colour*)
+               (eq (svref inputs 4) colours))
+    (unless (assoc face tuatara.display:*user-face-settings*)
+      (let ((wanted (split-cursor-attributes face shape colour colours)))
+        (unless (loop for (key value) on wanted by #'cddr
+                      always (equal value (tuatara.display:face-attribute face key)))
+          (apply #'tuatara.display:set-face-attributes face wanted))))
+    (setf (svref inputs 0) tuatara.display:*face-generation* (svref inputs 1) shape (svref inputs 2) colour
+          (svref inputs 3) *split-cursor-colour* (svref inputs 4) colours)))
+
+(defun split-cursor-face (editor)
+  "The face the cursors of a split other than the real one are drawn in:
+:split-cursor, or :split-cursor-insert while text is typed, in the shape
+*SPLIT-CURSOR-SHAPE* says, else the real cursor's (CURSOR-LOOK), and in the
+colour *SPLIT-CURSOR-COLOUR* says, else a shade of the real cursor's
+\(FOLLOW-SPLIT-CURSOR-LOOK)."
+  (multiple-value-bind (shape colour typing) (cursor-look editor)
+    (let ((face (if typing :split-cursor-insert :split-cursor)))
+      (follow-split-cursor-look face (svref **split-cursor-inputs** (if typing 1 0))
+                                (or *split-cursor-shape* shape) colour (colours-shown-p editor))
+      face)))
 
 (defvar *point-marked-functions* '()
   "Functions of a buffer, true when it shows where point is in a look of its
@@ -715,7 +809,7 @@ for typing (ECHO-QUESTION-P). WINDOW's point is then drawn in :cursor-inactive."
   "The cursors to draw in ROWS of WINDOW besides the real one, as two
 values: the highlight ranges of those on a character, and for each row with
 one after the end of its text, (ROW . FACE). Those of *OTHER-CURSOR-FUNCTIONS*
-are in :split-cursor (:split-cursor-insert while text is typed); WINDOW's
+are in the face of SPLIT-CURSOR-FACE; WINDOW's
 point, while the cursor is elsewhere (CURSOR-ELSEWHERE-P), in :cursor-inactive,
 but in the hex view, which marks its octet itself, and in a buffer that marks
 point in its own way (*POINT-MARKED-FUNCTIONS*)."
@@ -727,7 +821,7 @@ point in its own way (*POINT-MARKED-FUNCTIONS*)."
     (when (and (or point *other-cursor-functions*) (plusp (length rows)))
       (let* ((from (tuatara.display:row-start (aref rows 0)))
              (to (tuatara.display:row-end (aref rows (1- (length rows)))))
-             (split-face (if (nth-value 2 (cursor-look editor)) :split-cursor-insert :split-cursor))
+             (split-face nil)
              (ranges '()) (ends '()))
         (flet ((place (p face)
                  (let ((r (and (<= from p to) (row-at rows p))))
@@ -741,7 +835,7 @@ point in its own way (*POINT-MARKED-FUNCTIONS*)."
                               (push (cons r face) ends))))))))
           (dolist (f *other-cursor-functions*)
             (dolist (p (tuatara.runtime:call-hook-function f editor window rows))
-              (place p split-face)))
+              (place p (or split-face (setf split-face (split-cursor-face editor))))))
           (when point (place point :cursor-inactive)))
         (values (nreverse ranges) ends)))))
 

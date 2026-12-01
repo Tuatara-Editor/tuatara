@@ -57,8 +57,8 @@ colour, or NIL for the text's."
 (defun draw-underline (f cr column columns y flags colour)
   "Underline COLUMNS cells from COLUMN on the row whose top is at Y, in
 COLOUR (three numbers from 0 to 1, NIL for the colour in use): wavy with
-:wave in FLAGS, dotted with :dotted, a box round the cells with :box, else a
-straight line."
+:wave in FLAGS, dotted with :dotted, a box round the cells with :box, a bar
+before them as the cursor's bar with :bar, else a straight line."
   (let* ((cw (cell-width f))
          (left (float (* column cw) 1d0))
          (right (float (* (+ column columns) cw) 1d0))
@@ -76,6 +76,9 @@ straight line."
           ((member :box flags)
            (cairo-rectangle cr (+ left 0.5d0) (+ y 0.5d0) (- right left 1d0) (float (1- (cell-height f)) 1d0))
            (cairo-stroke cr))
+          ((member :bar flags)
+           (cairo-rectangle cr left (float y 1d0) 2d0 (float (cell-height f) 1d0))
+           (cairo-fill cr))
           ((member :dotted flags)
            (loop for x from left by 3d0
                  while (< x right)

@@ -289,7 +289,7 @@ state, while typing. Nothing in a buffer modal editing stays out of."
     ("y" copy-selection-or-char) ("p" yank-over-selection) ("P" yank-rectangle) ("u" undo) ("U" redo) ("." repeat)
     ("v" start-selection) ("V" select-lines) ("%" select-whole-buffer) ("M" mark-run-toggle)
     ("m v" rectangle-mark-mode)
-    ("f" split-selection) ("t" add-cursor-below) ("T" add-cursor-above)
+    ("f" jump-to-match) ("s" split-selection) ("t" add-cursor-below) ("T" add-cursor-above)
     ("m l" bank-lines) ("m u" bank-release-line) ("m U" bank-release-section)
     ("m DEL" bank-clear) ("m <delete>" bank-clear)
     ("m I" select-sexp-inside) ("m A" select-sexp) ("C" toggle-comment-lines)
@@ -494,7 +494,7 @@ previous misspelt word.")
   "Bind under \\`C-z', in every state, the keys of NORMAL state
 \(*TUATARA-NORMAL-BINDINGS* and *TUATARA-SYNTAX-BINDINGS*) whose commands have
 no key of their own outside it (*NON-MODAL-KEYS-LEFT-OUT*): \\`C-z m f' selects
-the function around point as \\`m f' does, \\`C-z f' splits the selection. Also
+the function around point as \\`m f' does, \\`C-z s' splits the selection. Also
 bind the keys that go on with such a command by themselves
 \(*NON-MODAL-REPEAT-KEYS*)."
   (loop for (keys command) in (append *tuatara-normal-bindings* *tuatara-syntax-bindings*)

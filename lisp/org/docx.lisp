@@ -1260,7 +1260,7 @@ author and date first, the contents when #+OPTIONS: toc says so, then its
 text. Returns the octets of the .docx; as a second value where
 #+EXPORT_FILE_NAME says to write it, a full name ending in .docx, or NIL; as
 a third what else to say of it, a list of sentences."
-  (with-org-export-reading (expanded tree directory) (text file :enhanced t)
+  (with-org-export-reading (expanded tree directory) (text file :enhanced t :format :docx)
     (let ((*docx-base-size* *docx-base-size*)
           (*docx-character-ratio* *docx-character-ratio*)
           (*docx* (make-docx))

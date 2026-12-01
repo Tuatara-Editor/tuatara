@@ -106,8 +106,7 @@ JOB-MATCH-SHADING tells it."
                              (loop for (start . end) in stretches
                                    collect (cons (job-position-read job start :before)
                                                  (job-position-read job end :after)))
-                             stretches)
-                         (rewrite-all job) :low (rewrite-low job))
+                             stretches))
       (unless slow
         (values (loop for (start end) in ranges
                       for here-start = (if edited (job-position-now job start :after) start)
@@ -186,16 +185,12 @@ Complexity: O(log of the matches replaced) for each match."
                                (funcall function at (+ at (- e s)) m g))))))
                  (before from) (before to) halt)))))
 
-(defun changes-in-view (rope finder stretches all &key (low 0) keep)
+(defun changes-in-view (rope finder stretches &key keep)
   "What a job at matches changes within STRETCHES, (START . END) of ROPE's text
 shown, as (START END) ranges in order. They are the matches FINDER finds, a
 function of (FUNCTION FROM TO) calling FUNCTION with each match's start, end,
-text matched and groups from FROM below TO. Without ALL, only the first on
-each line is shown, looked for from a line start up to 4 KB above the stretch,
-so that a match of the lines above running into it hides the one it would
-hide when replacing, though not before LOW, where the replacement begins: a
-position, or a function of a stretch's start giving one. A match of no length
-is shown on the character after it. With KEEP, a
+text matched and groups from FROM below TO. A match of no length is shown on
+the character after it. With KEEP, a
 function of a match's start, end, text and groups, what it gives for each
 match in place of its range, the match not cut at the stretch's end. As a
 second value :SLOW, the ranges NIL, when the pattern is too slow on this text
@@ -206,28 +201,20 @@ split's, runs or waits."
       (tuatara.runtime:stoppable-work ((list nil) :slow tuatara.runtime:*slow-call-seconds*)
         (let ((out '()) (size (tuatara.text:rope-octet-length rope)))
           (loop for (start . end) in stretches
-                do (let* ((from (if all
-                                    start
-                                    (max (if (functionp low) (funcall low start) low)
-                                         (tuatara.text:rope-line-start
-                                          rope (max 0 (- start tuatara.syntax:+regex-overlap+))))))
-                          (gate (first-on-line-gate rope from all)))
-                     (funcall finder
-                              (lambda (a z m g)
-                                (when (and (funcall gate a z) (>= a start))
-                                  (push (if keep
-                                            (funcall keep a z m g)
-                                            (list a (if (< a z) (min z end) (min size (1+ a)))))
-                                        out)))
-                              from end)))
+                do (funcall finder
+                            (lambda (a z m g)
+                              (push (if keep
+                                        (funcall keep a z m g)
+                                        (list a (if (< a z) (min z end) (min size (1+ a)))))
+                                    out))
+                            start end))
           (nreverse out)))
     (if (eq cut :slow) (values nil :slow) (values ranges nil))))
 
-(defun matcher-shading (rope matcher stretches all &key (low 0) high block)
+(defun matcher-shading (rope matcher stretches &key high block)
   "What a job at the matches of MATCHER in ROPE changes within STRETCHES, (START
 . END) of the text shown, as (START END) ranges in order (CHANGES-IN-VIEW),
-the first on each line only without ALL, looked for from no further back
-than LOW, the pattern seeing the text up to HIGH, where the job ends (each
+the pattern seeing the text up to HIGH, where the job ends (each
 stretch's end unless given); the whole stretches when the pattern is too slow
 on this text to light the matches. With BLOCK, a large rectangle's scope
 \(BLOCK-SCOPE), the matches are those within its columns (BLOCK-MAPPER). Looks
@@ -241,27 +228,26 @@ at the text shown only, so that it may be asked for each frame."
                            (lambda (function from to)
                              (stretch-matches (lambda (a z m g) (funcall function a z m g) nil)
                                               rope matcher from to (and high (= to high)) nil nil (or high to))))
-                       stretches all :low low)
+                       stretches)
     (if slow (loop for (start . end) in stretches collect (list start end)) ranges)))
 
-(defun matches-shade (buffer line regex flags all &optional block)
+(defun matches-shade (buffer line regex flags &optional block)
   "A SHADE (QUEUE-IF-BUSY) for LINE's replacement waiting its turn in BUFFER:
 what it will change in the text shown, as the text stands now
-\(MATCHER-SHADING), every match with ALL, else the first on each line, with
-BLOCK, a large rectangle's scope (BLOCK-SCOPE), those within its columns;
-nothing for a count."
+\(MATCHER-SHADING), every match, with BLOCK, a large rectangle's scope
+\(BLOCK-SCOPE), those within its columns; nothing for a count."
   (let ((matcher (search-line-matcher line regex (and block t))))
     (lambda (positions from to)
       (destructuring-bind (low high &rest more) positions
         (declare (ignore more))
         (let ((start (max low from)) (end (min high to)))
           (when (and (< start end) (not (counting-flags-p flags)))
-            (matcher-shading (tuatara.buffer:buffer-text buffer) matcher (list (cons start end)) all
-                             :low low :high high :block block)))))))
+            (matcher-shading (tuatara.buffer:buffer-text buffer) matcher (list (cons start end))
+                             :high high :block block)))))))
 
-(defun start-rewrite (buffer line regex low high words flags all &key slow mapper joins report block)
+(defun start-rewrite (buffer line regex low high words flags &key slow mapper joins report block)
   "Start replacing, or with the n flag counting, LINE's matches between LOW
-and HIGH of BUFFER, every one with ALL and else the first on each line, in the
+and HIGH of BUFFER, every one, in the
 background (see this file's header), and say so, that the pattern is slow on
 this text first when SLOW is true; the matches a fold hides are replaced too,
 the folds kept. MAPPER, when given, a function of what the replacement needs
@@ -280,9 +266,9 @@ editor answering keys meanwhile."
   (when (queue-if-busy buffer (rewrite-description line words flags)
                        (list (cons low :before) (cons high :after))
                        (lambda (low high)
-                         (start-rewrite buffer line regex low high words flags all
+                         (start-rewrite buffer line regex low high words flags
                                         :slow slow :mapper mapper :joins joins :report report :block block))
-                       :shade (matches-shade buffer line regex flags all block)
+                       :shade (matches-shade buffer line regex flags block)
                        :counted (not (counting-flags-p flags)))
     (return-from start-rewrite :queued))
   (unless (counting-flags-p flags)
@@ -308,7 +294,7 @@ editor answering keys meanwhile."
                                    (t (rewrite-mapper-for rope matcher texts high)))
                      :joins (and joins since) :report report
                      :expand expand
-                     :all all :count-only count-only
+                     :count-only count-only
                      :pieces (rewrite-pieces-for rope low high)
                      :checkpoint *rewrite-checkpoint* :hook *rewrite-piece-hook*
                      :directory (unless count-only (tuatara.io:buffer-scratch-directory buffer)))))

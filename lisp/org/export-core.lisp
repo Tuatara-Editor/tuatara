@@ -49,6 +49,7 @@ them written, as a cons.")
   (expansions '()
               :documentation "How each round of macros expanded in ORG-EXPORT moved the text, the last first
 \(ORG-EXPORT-ORIGINAL-POSITION).")
+  (format :html :documentation "What ORG-EXPORT is written as: :LATEX, :DOCX or :HTML.")
   (enhanced nil :documentation "True when ORG-EXPORT applies Tuatara's own improvements on what Org writes.")
   (notes '()
          :documentation "What is said of the note of ORG-EXPORT after it is made, such as a picture not shown, the
@@ -860,25 +861,29 @@ PDF and the Word export alike."
   (when (org-export-enhanced *org-export*)
     (setf (org-export-settings *org-export*) (org-export-gather-settings tree))))
 
-(defmacro with-org-export-reading ((text tree directory) (source file &key enhanced lines latex) &body body)
+(defmacro with-org-export-reading ((text tree directory)
+                                   (source file &key enhanced lines ((:format export-format) :html))
+                                   &body body)
   "Run BODY with SOURCE, the text of an Org note from FILE (or NIL), read as
-every export reads it: *ORG-EXPORT* made for it (an ORG-LATEX when LATEX is
-true, to be written as LaTeX), ENHANCED or not, its macros expanded, what
+every export reads it: *ORG-EXPORT* made for it for FORMAT (:LATEX, :DOCX or
+:HTML; an ORG-LATEX for :LATEX), ENHANCED or not, its macros expanded, what
 redact and protect hide checked for (enhanced only; LINES as
 ORG-EXPORT-CHECK-HIDDEN takes them), parsed and taken in (ORG-EXPORT-TAKE-IN).
 TEXT is bound to the text as expanded, TREE to its parse and DIRECTORY to
 FILE's directory, or NIL."
   (let ((original (gensym "ORIGINAL")) (where (gensym "FILE")) (enhanced-p (gensym "ENHANCED"))
-        (parsed (gensym "PARSED")))
+        (parsed (gensym "PARSED")) (kind (gensym "FORMAT")))
     `(let* ((,original ,source)
+            (,kind ,export-format)
             (,where ,file)
             (,enhanced-p ,enhanced)
             (,directory (and ,where (tuatara.io:parent-path ,where)))
             (*org-list-allow-alphabetical* ,enhanced-p)
-            (*org-export* (let ((export (if ,latex
+            (*org-export* (let ((export (if (eq ,kind :latex)
                                             (make-org-latex ,original ,directory ,where)
                                             (make-org-export ,original ,directory ,where))))
-                            (setf (org-export-enhanced export) ,enhanced-p)
+                            (setf (org-export-enhanced export) ,enhanced-p
+                                  (org-export-format export) ,kind)
                             export))
             (,parsed nil)
             (,text (multiple-value-bind (expanded tree) (org-export-expand-macros ,original)

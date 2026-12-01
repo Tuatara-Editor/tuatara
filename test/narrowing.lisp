@@ -201,7 +201,7 @@ or :HUNG, so that each of several sessions in a test says how it ended."
       (is string= (format nil "foo~%bar two~%bar three~%foo~%") (session-text editor)))
     ;; a regular expression replaced everywhere: only in the part shown too
     (is string= (format nil "foo~%baz two~%baz three~%foo~%")
-        (session-text (nth-value 1 (narrowing-keys (list "C-n C-SPC C-n C-n C-x x n" "M-< r r % f o o / b a z RET")
+        (session-text (nth-value 1 (narrowing-keys (list "C-n C-SPC C-n C-n C-x x n" "M-< % r r f o o / b a z RET")
                                              :text text :width 80))))))
 
 (define-modal-test (narrowing jobs-keep-the-reach-they-began-with)
@@ -217,9 +217,9 @@ or :HUNG, so that each of several sessions in a test says how it ended."
                          :text text :width 100 :height 3)
                b)))
       (with-background ()
-        (let ((b (after "C-n C-SPC C-n C-n C-x x n M-< r r % f o o / b a z RET")))
+        (let ((b (after "C-n C-SPC C-n C-n C-x x n M-< % r r f o o / b a z RET")))
           (is string= (format nil "foo~%baz two~%baz three~%foo~%") (tuatara.buffer:buffer-string b)))
-        (let ((b (after "r r % f o o / b a z RET"
+        (let ((b (after "% r r f o o / b a z RET"
                         (lambda ()
                           (let ((b (tuatara.command:current-buffer))) (tuatara.buffer:narrow-buffer b 4 19))))))
           (is string= (format nil "baz~%baz two~%baz three~%baz~%") (tuatara.buffer:buffer-string b))

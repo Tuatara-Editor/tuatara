@@ -32,7 +32,7 @@ editing off."
     ;; a sample of each family, under the keys NORMAL state has them on
     (loop for (keys command) in '(("m f" select-function-inside) ("m W" select-symbol) ("m w" select-word)
                                   ("m l" bank-lines) ("m DEL" bank-clear) ("m i" select-inside-pair)
-                                  ("f" split-selection) ("t" add-cursor-below) ("T" add-cursor-above)
+                                  ("f" jump-to-match) ("s" split-selection) ("t" add-cursor-below) ("T" add-cursor-above)
                                   ("J" select-next-line) ("K" select-previous-line) ("V" select-lines)
                                   ("M" mark-run-toggle) ("S" jump-back) ("g q" fill-region)
                                   (">" indent-selection-or-line)

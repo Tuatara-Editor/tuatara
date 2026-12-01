@@ -24,10 +24,9 @@ DIRECTION is true when forward. REGEX is true when the pattern is a regular
 expression rather than literal text. ORIGIN is where point was when it
 started. REGION is the active region then as (START . END), or NIL. PRESET,
 for a prompt opened for replacing (\\[query-replace]), is a plist whose :FLAGS
-apply as though typed. Its :EVERY, true for \\[query-replace], replaces every
-match and reads no prefix, a - or % at the start being part of the pattern.
-Its :EVERY-AFTER-PERCENT, true for \\[replace-regexp], takes the scope from
-what is selected, as f does, flags refused. PRESET is NIL otherwise. MATCH is
+apply as though typed. Its :SELECTED-SCOPE, true for \\[replace-regexp],
+takes the scope from what is selected, as \\<normal>\\[split-selection]
+does, flags refused. PRESET is NIL otherwise. MATCH is
 the current (START . END) or NIL. FAILING is true when the last search found
 nothing. WRAPPED is true after continuing from the other end. STOPPED is the
 offset a search began from when the next key cut it short, or NIL. BACKGROUND,
@@ -192,20 +191,15 @@ nothing to count."
                     "tuatara pattern count" (editor-job-waker)))
              (values t (shown))))))
 
-(defun count-in-stretches (rope matcher stretches &key every stop)
-  "How many matches of MATCHER ROPE has in STRETCHES, (START . END) each: every
-one (COUNT-LINE-MATCHES), or without EVERY the first on each line
-\(COUNT-FIRST-PER-LINE); NIL once STOP answers true."
+(defun count-in-stretches (rope matcher stretches &key stop)
+  "How many matches of MATCHER ROPE has in STRETCHES, (START . END) each
+\(COUNT-LINE-MATCHES); NIL once STOP answers true."
   (loop for (start . end) in stretches
-        sum (multiple-value-bind (count status)
-                (if every
-                    (count-line-matches rope matcher start end :stop stop)
-                    (count-first-per-line rope matcher start end :stop stop))
+        sum (multiple-value-bind (count status) (count-line-matches rope matcher start end :stop stop)
               (if status (return nil) count))))
 
-(defun stretch-pattern-count (counter buffer stretches text regex &key every ends first-only)
+(defun stretch-pattern-count (counter buffer stretches text regex &key every ends)
   "STRETCH-COUNT of TEXT in STRETCHES of BUFFER as it is typed at a question,
-or with FIRST-ONLY the first match on each line of them (COUNT-IN-STRETCHES),
 kept up to date by COUNTER as PATTERN-COUNT-UPDATE counts: its two values,
 for READ-PATTERN's COUNT. REGEX tells whether TEXT is a regular expression.
 Nothing is counted for a pattern that cannot be used; a pattern is
@@ -216,17 +210,10 @@ compiled once, however often it is asked about."
                       (third (setf (pattern-count-filter counter)
                                    (list text regex (and (plusp (length text))
                                                          (make-search-filter text :regex regex)))))))))
-    (pattern-count-update counter (and filter (list text regex every first-only stretches
+    (pattern-count-update counter (and filter (list text regex every stretches
                                                     (tuatara.buffer:buffer-text buffer)))
                           (loop for (start . end) in stretches sum (- end start))
-                          (lambda (stop)
-                            (if first-only
-                                ;; SEARCH-FILTER is defined in a later file: called, not inlined
-                                (count-in-stretches (tuatara.buffer:buffer-text buffer)
-                                                    (locally (declare (notinline search-filter-matcher))
-                                                      (search-filter-matcher filter))
-                                                    stretches :stop stop)
-                                (stretch-count buffer stretches filter :every every :ends ends :stop stop))))))
+                          (lambda (stop) (stretch-count buffer stretches filter :every every :ends ends :stop stop)))))
 
 (defvar *search-in-loop* nil
   "True while the search's question reads keys, which takes in what a search
@@ -261,8 +248,7 @@ for replacing."
         (cdr (setf (search-state-parsed state)
                    (cons key (let ((string (search-state-string state)) (regex (search-state-regex state)))
                                (if (search-state-preset state)
-                                   (parse-search-line string regex
-                                                      :prefix (not (getf (search-state-preset state) :every)))
+                                   (parse-search-line string regex)
                                    (make-search-line :pattern string)))))))))
 
 (defconstant +search-light-reach+ (* 64 1024)
@@ -305,7 +291,7 @@ a match running more than some 4 KB past the rows' stretch."
   "Why STATE's string cannot be searched for or carried out yet, or NIL."
   (let ((line (search-line-of state)))
     (or (search-line-problem line)
-        (and (getf (search-state-preset state) :every-after-percent)
+        (and (getf (search-state-preset state) :selected-scope)
              (plusp (length (search-line-flags line)))
              "no flags here")
         (and (plusp (length (search-line-pattern line)))
@@ -328,22 +314,16 @@ replacing (\\[replace-regexp], \\[query-replace-regexp], \\[query-replace])."
 command that opened the prompt."
   (concatenate 'string (search-line-flags (search-line-of state)) (or (getf (search-state-preset state) :flags) "")))
 
-(defun search-every-p (state)
-  "True when STATE's replacement replaces every match in its scope, not only
-the first on each line: for a command that replaces every match (:EVERY,
-\\[query-replace]), or after - or % in front (PATTERN-PREFIX)."
-  (or (getf (search-state-preset state) :every)
-      (and (search-line-reach (search-line-of state)) t)))
-
 (defun search-scope (state)
   "Values: where the text a replacement applies to starts and ends, words for
 it, when it is made of several stretches, those, (START . END) in order, and
 when it is a large rectangle, its BLOCK-SCOPE, the rows then the lines between
 the start and the end.
-For \\[replace-regexp] and \\[query-replace-regexp] (:EVERY-AFTER-PERCENT)
-the whole buffer after a leading %, else what was selected as the prompt
-opened, as f takes it (SELECTED-RANGES: the cursors, a block, banked lines,
-the selection), else the line at point, its newline included. For the others
+For \\[replace-regexp] and \\[query-replace-regexp] (:SELECTED-SCOPE) what
+was selected as the prompt opened, as \\<normal>\\[split-selection] takes it
+\(SELECTED-RANGES: the cursors, a block, banked lines, the selection), else
+the line at point, its newline included, and from where the search began on
+when it asks at each match. For the others
 the region when one was active as the search began, else the whole buffer. Of
 a narrowed buffer the whole buffer is the part shown, and nothing reaches past
 it."
@@ -351,15 +331,15 @@ it."
          (whole (if (tuatara.buffer:buffer-narrowed-p b) "in the part shown" "in the buffer"))
          (region (search-region state))
          (preset (search-state-preset state)))
-    (flet ((line-scope ()
-             ;; the line the search began on
-             (multiple-value-bind (start end) (line-with-its-end b (search-place b (search-state-origin state)))
-               (values start end "on this line"))))
+    (flet ((line-scope (from-origin)
+             ;; the line the search began on, or the rest of it from there
+             (let ((origin (search-place b (search-state-origin state))))
+               (multiple-value-bind (start end) (line-with-its-end b origin)
+                 (values (if from-origin origin start) end "on this line")))))
       (multiple-value-bind (low high) (tuatara.buffer:buffer-bounds b)
-        (cond ((getf preset :every-after-percent)
+        (cond ((getf preset :selected-scope)
                (let ((selected (getf preset :selected)))
-                 (cond ((eq (search-line-reach (search-line-of state)) :buffer) (values low high whole))
-                       ((locally (declare (notinline block-scope-p)) (block-scope-p selected))
+                 (cond ((locally (declare (notinline block-scope-p)) (block-scope-p selected))
                         (destructuring-bind (top high) (mapcar #'car (scope-positions selected))
                           (values (search-place b top) (search-place b high)
                                   (format nil "in ~a" (getf preset :selected-words)) nil selected)))
@@ -367,10 +347,10 @@ it."
                         (values (search-place b (car (first selected))) (search-place b (cdr (car (last selected))))
                                 (format nil "in ~a" (getf preset :selected-words))
                                 (and (rest selected) selected)))
-                       (t (line-scope)))))
+                       (t (line-scope (asking-flags-p (search-flags state)))))))
               (region (values (search-place b (car region)) (search-place b (cdr region)) "in the region"))
               ((search-state-preset state) (values low high whole))
-              (t (line-scope)))))))
+              (t (line-scope nil)))))))
 
 (defun line-with-its-end (buffer position)
   "Two values: where the line of BUFFER holding POSITION starts, and where it
@@ -403,13 +383,12 @@ to when it is made of several (SEARCH-SCOPE); NIL for one."
   (and (search-replacing-p state) (nth-value 3 (search-scope state))))
 
 (defun search-block (state)
-  "The large rectangle STATE's replacement is limited to, a BLOCK-SCOPE, or
-NIL: one selected as the prompt opened, unless a leading % takes the buffer.
-Its rows are read only as the replacement comes to them: nothing in it is
-counted, lit or gone to while the pattern is typed."
+  "The large rectangle STATE's replacement is limited to, a BLOCK-SCOPE, or NIL:
+one selected as the prompt opened. Its rows are read only as the replacement
+comes to them: nothing in it is counted, lit or gone to while the pattern is
+typed."
   (let ((selected (getf (search-state-preset state) :selected)))
     (and (locally (declare (notinline block-scope-p)) (block-scope-p selected))
-         (not (eq (search-line-reach (search-line-of state)) :buffer))
          selected)))
 
 (defun search-keeps-region-p (state)
@@ -651,22 +630,20 @@ pauses (*TYPING-PAUSE*). True while one goes on, or the seconds still to wait."
 
 (defun update-replace-count (state)
   "Keep the count of the matches STATE's replacement replaces up to date
-\(PATTERN-COUNT-UPDATE): every match in its scope when it replaces every one
-\(SEARCH-EVERY-P), else the first on each line. True while it counts,
-or the seconds still to wait."
+\(PATTERN-COUNT-UPDATE): every match in its scope. True while it counts, or
+the seconds still to wait."
   (let ((counter (or (search-state-tally state) (setf (search-state-tally state) (make-pattern-count)))))
     (multiple-value-bind (low high words pieces block) (search-scope state)
       (declare (ignore words))
       (let* ((matcher (and (not block) (not (search-problem state))
                            (plusp (length (search-line-pattern (search-line-of state))))
                            (search-matcher state)))
-             (every (search-every-p state))
              (stretches (or pieces (list (cons low high))))
              (rope (tuatara.buffer:buffer-text (current-buffer))))
         (multiple-value-bind (going words)
-            (pattern-count-update counter (and matcher (list (search-key state) stretches every rope))
+            (pattern-count-update counter (and matcher (list (search-key state) stretches rope))
                                   (loop for (a . z) in stretches sum (- z a))
-                                  (lambda (stop) (count-in-stretches rope matcher stretches :every every :stop stop)))
+                                  (lambda (stop) (count-in-stretches rope matcher stretches :stop stop)))
           (setf (search-state-count-words state) words)
           going)))))
 
@@ -804,7 +781,7 @@ scope, then from the scope's other end."
 scope and the case flags. Typing into the replacement changes none of it."
   (let ((line (search-line-of state)))
     (list (search-line-pattern line) (search-state-regex state)
-          (and (search-replacing-p state) t) (search-line-reach line)
+          (and (search-replacing-p state) t)
           (search-line-fold line (search-state-regex state)))))
 
 (defvar *search-lit* nil
@@ -877,20 +854,17 @@ buffer, or take them away when they are lit, as \\[keyboard-quit] does."
                     (unless (eq (cdr *search-lit*) (current-buffer))
                       (tuatara.buffer:buffer-name (cdr *search-lit*)))))))
 
-(defun matches-in-view (state rope matcher stretches low high &key texts)
+(defun matches-in-view (state rope matcher stretches high &key texts)
   "STATE's matches of MATCHER in ROPE that start within STRETCHES, (START .
 END) in order, and end by HIGH, as lists (START END TEXT GROUPS), in order,
 TEXT and GROUPS only with TEXTS. For a replacement, only those it replaces
 \(CHANGES-IN-VIEW): within its pieces, each searched as the replacement
-searches it, and the first on each line unless it replaces every one, each
-stretch then looked through from its line's start, not before LOW or its
-piece's start. As a second value :SLOW, the matches NIL, when the pattern is
+searches it. As a second value :SLOW, the matches NIL, when the pattern is
 too slow on this text to find them in a moment. The one way the matches lit on
 screen and the replacements shown beside them are found."
   ;; a large rectangle's rows are read only as the replacement comes to them
   (when (search-block state) (return-from matches-in-view nil))
-  (let* ((all (or (not (search-replacing-p state)) (search-every-p state)))
-         (pieces (coerce (search-pieces state) 'simple-vector))
+  (let* ((pieces (coerce (search-pieces state) 'simple-vector))
          (n (length pieces)))
     (flet ((first-piece (position)
              ;; the index of the first piece ending after POSITION
@@ -909,15 +883,13 @@ screen and the replacements shown beside them are found."
                                              when (< (max start p-start) (min end p-end))
                                                collect (cons (max start p-start) (min end p-end))))
                            stretches)
-                       all
-                       :low (if (plusp n) (lambda (start) (car (svref pieces (first-piece start)))) low)
                        :keep #'list))))
 
 (defun search-ranges (state window rows &key current scope)
   "STATE's matches in ROWS of WINDOW as highlight ranges: with CURRENT its
 current match with :search-current, the others with :search-other. For a
-replacement, only the matches it will replace: those in its scope, and
-without - or % in front the first on each line; while its question is open
+replacement, only the matches it will replace: those in its scope; while its
+question is open
 \(REPLACE-GOING-P), with :replace-going, what takes their place shown beside
 them once the replacement is typed (SHOW-REPLACE-PREVIEW), the one asked at
 first still :search-current when each is asked at. With SCOPE, when the search
@@ -942,7 +914,7 @@ shown with :search-outside-scope."
                                      for start = (max low shown-start)
                                      for end = (min high shown-end)
                                      when (< start end) collect (cons start end))
-                               low high)
+                               high)
             ;; too slow on the lines shown: the current match alone is lit from now on
             (when (eq cut :slow) (setf (search-state-slow state) t))
             (dolist (m found)
@@ -994,7 +966,7 @@ A line break in it shows as ⏎."
     (multiple-value-bind (low high) (search-bounds state buffer)
       (let ((from (max low start)) (to (min high end)))
         (when (< from to)
-          (multiple-value-bind (found status) (matches-in-view state rope matcher (list (cons from to)) low high
+          (multiple-value-bind (found status) (matches-in-view state rope matcher (list (cons from to)) high
                                                                :texts (or regex (matcher-fold matcher)))
             (if (eq status :slow)
                 (progn (setf (search-state-slow state) t) '())
@@ -1188,7 +1160,7 @@ opened, or says it found nothing."
              ;; the edits move text under the last match; the preview of what is left stays lit
              (setf (search-state-match state) nil)
              (run-substitution (current-buffer) line (search-state-regex state) low high words
-                               (search-state-origin state) :flags (search-flags state) :all (search-every-p state)
+                               (search-state-origin state) :flags (search-flags state)
                                :pieces pieces :block block
                                :stop (search-stopper state "replacing"))))
           (t (search-remember state)
@@ -1283,23 +1255,21 @@ goes back to where it began; what was typed is kept in the history either way."
 
 (defun search-asked-keys (state)
   "How STATE's prompt reads what is typed, as PATTERN-AS-ASKED takes it: the
-keys PREFIX, PARSED and FLAGS, a prefix, a replacement and flags read when it
-was opened for replacing and reads them."
+keys PARSED and FLAGS, a replacement and flags read when it was opened for
+replacing and reads them."
   (let ((preset (search-state-preset state)))
-    (list :prefix (and preset (not (getf preset :every)))
-          :parsed (and preset t)
-          :flags (and preset (not (getf preset :every-after-percent))))))
+    (list :parsed (and preset t)
+          :flags (and preset (not (getf preset :selected-scope))))))
 
 (defun search-patterns-as-asked (state)
   "The patterns typed before as STATE's prompt reads them now
 \(PATTERNS-AS-ASKED): a regular expression or plain text as it stands, with a
-prefix and a replacement when it was opened for replacing and reads them."
+replacement when it was opened for replacing and reads it."
   (apply #'patterns-as-asked :regex (search-state-regex state) (search-asked-keys state)))
 
 (defun keep-searched-pattern (state)
   "Keep what was typed at STATE's prompt among the patterns typed before
-\(KEEP-TYPED-PATTERN), as its line was read: prefix, pattern, replacement and
-flags."
+\(KEEP-TYPED-PATTERN), as its line was read: pattern, replacement and flags."
   (when (plusp (length (search-state-string state)))
     (keep-typed-pattern (search-line-entry (search-line-of state) (search-state-regex state)))))
 
@@ -1316,11 +1286,10 @@ before it leave."
   "The most octets either side of point the symbol a search suggests is looked
 for over (SYMBOL-SEARCH-TEXT): one running further is not suggested, never cut.")
 
-(defun symbol-search-text (position regex &key (parsed t) prefix)
+(defun symbol-search-text (position regex &key (parsed t))
   "The symbol at POSITION in the current buffer, written for the search's
 prompt (SEARCH-QUOTE), whole symbols only when REGEX; PARSED true when the
-prompt reads a pattern and a replacement, PREFIX when it reads a prefix and
-the symbol goes at its start. NIL when there is no symbol there.
+prompt reads a pattern and a replacement. NIL when there is no symbol there.
 Looked for no further than *SYMBOL-SEARCH-REACH* octets either way
 \(WORD-BOUNDS-AT): one running further is never cut short, which would search
 for what is not there; NIL then, and said so."
@@ -1336,15 +1305,13 @@ for what is not there; NIL then, and said so."
              (message "The symbol at point runs past ~a either way: not suggested" (octets-words reach))
              nil)
             (t (search-quote (tuatara.buffer:buffer-string buffer :start start :end end) regex
-                             :whole t :parsed parsed :prefix prefix))))))
+                             :whole t :parsed parsed))))))
 
 (defun search-insert-symbol-text (state)
   "The symbol where STATE began, written for its prompt (SYMBOL-SEARCH-TEXT)
 to go after what is typed there."
   (symbol-search-text (search-state-origin state) (search-state-regex state)
-                      :parsed (search-replacing-p state)
-                      :prefix (and (getf (search-asked-keys state) :prefix)
-                                   (zerop (length (search-state-string state))))))
+                      :parsed (search-replacing-p state)))
 
 (defun search-start (forward regex &key preset filtering suggest)
   "Begin an incremental search from point in direction FORWARD, for a regular
@@ -1353,25 +1320,28 @@ for replacing (see SEARCH-STATE). With FILTERING, or in a list whose
 searches filter it (SET-SEARCH-FILTERING), what is typed narrows the list to
 the entries it matches instead (SEARCH-FILTER-REGEX). With SUGGEST and no
 region active, the symbol at point is offered as the pattern, selected, so
-that typing takes its place (SYMBOL-SEARCH-TEXT)."
+that typing takes its place (SYMBOL-SEARCH-TEXT). A search, neither replacing
+nor filtering, from cursors lets them go first, their selections too, and
+begins at the real one."
   (let* ((b (current-buffer))
-         (filtering (or filtering (and (not preset) (search-filters-list-p b :searches) b)))
-         (region (when (and (not filtering) (tuatara.buffer:buffer-mark-active-p b))
-                   (multiple-value-bind (start end) (tuatara.buffer:buffer-region b)
-                     (and start (cons start end)))))
-         (offered (and suggest (not region)
-                       (symbol-search-text (point) regex :parsed (and preset t)
-                                                         :prefix (and preset (not (getf preset :every)))))))
-    (if (getf preset :every-after-percent)
-        ;; what f would act on, kept for the scope: the cursors, a block, banked lines, the selection
-        (multiple-value-bind (ranges words) (selected-ranges (prefix-argument))
-          (search-loop (make-search-state (point) forward regex region
-                                          (list* :selected ranges :selected-words words preset)
-                                          filtering)
-                       (and (null ranges) offered)))
-        (search-loop (make-search-state (point) forward regex region preset filtering) offered))))
+         (filtering (or filtering (and (not preset) (search-filters-list-p b :searches) b))))
+    (unless (or preset filtering)
+      (let-cursors-go b))
+    (let* ((region (when (and (not filtering) (tuatara.buffer:buffer-mark-active-p b))
+                     (multiple-value-bind (start end) (tuatara.buffer:buffer-region b)
+                       (and start (cons start end)))))
+           (offered (and suggest (not region)
+                         (symbol-search-text (point) regex :parsed (and preset t)))))
+      (if (getf preset :selected-scope)
+          ;; what s acts on, kept for the scope: the cursors, a block, banked lines, the selection
+          (multiple-value-bind (ranges words) (selected-ranges (prefix-argument))
+            (search-loop (make-search-state (point) forward regex region
+                                            (list* :selected ranges :selected-words words preset)
+                                            filtering)
+                         (and (null ranges) offered)))
+          (search-loop (make-search-state (point) forward regex region preset filtering) offered)))))
 
-(define-command regex-search-forward ()
+(define-command regex-search-forward (:cursors :once)
   "Search forward as you type for a regular expression (Perl-compatible regular
 expression (PCRE) syntax); a pattern without upper-case letters ignores case,
 unless it names a case: [[:upper:]], [[:lower:]], \\p{Lu}, \\p{Ll} and \\p{Lt}
@@ -1416,21 +1386,23 @@ A match of more than 4 KB (4,096 characters of ASCII) that runs across lines
 and needs text further on, as BEGIN[\\s\\S]*?END around a large block, can be
 missed where the search starts far from it: going on to the next match, or
 replacing from the start. \\[regex-search-forward-thorough] finds every match
-of up to a megabyte."
+of up to a megabyte. From cursors, a search lets them go first, their
+selections too, and searches from the real one."
   (search-start t t))
 
-(define-command regex-search-backward ()
-  "Search backward as you type for a regular expression; keys, replacing and
-the limit on matches of more than 4 KB as in regex-search-forward.
+(define-command regex-search-backward (:cursors :once)
+  "Search backward as you type for a regular expression; keys, replacing, the
+limit on matches of more than 4 KB and the cursors let go as in
+regex-search-forward.
 \\[regex-search-backward-thorough] finds every match of up to a megabyte."
   (search-start nil t))
 
-(define-command literal-search-forward ()
-  "Search forward as you type for literal text: keys as in regex-search-forward,
-nothing typed special. \\[query-replace] replaces literal text."
+(define-command literal-search-forward (:cursors :once)
+  "Search forward as you type for literal text: keys and the cursors let go as
+in regex-search-forward, nothing typed special. \\[query-replace] replaces literal text."
   (search-start t nil))
 
-(define-command literal-search-backward ()
+(define-command literal-search-backward (:cursors :once)
   "Search backward as you type for literal text; see literal-search-forward."
   (search-start nil nil))
 
@@ -1493,60 +1465,57 @@ a longer one."
 replaces all the rest, \\`.' replaces and stops, \\`q' stops. Opens the search
 prompt set up for replacing, at every match in the region when one is active,
 else in the whole buffer: type the text, \\<search>\\[search-exit] (or /), the
-replacement, \\[search-exit]. Everything before the / is the text, a - or %
-at its start too. Flags after a second /: n counts, i and I ignore and heed case.
+replacement, \\[search-exit]. Everything before the / is the text. Flags
+after a second /: n counts, i and I ignore and heed case.
 \\[search-toggle-regex] switches to a regular expression. A match in folded
 text is asked at too: its fold is opened first, so that it is seen, and the
 other folds stay as they are."
-  (search-start t nil :preset '(:flags "c" :every t)))
+  (search-start t nil :preset '(:flags "c")))
 
 (define-command query-replace-regexp (:cursors :once)
   "Replace a regular expression as \\[replace-regexp] does, asking at each
 match: \\`y' replaces, \\`n' leaves it and goes to the next, \\`!' replaces all
-the rest, \\`.' replaces and stops, \\`q' stops. What is asked at follows the
-first character of the pattern: without a prefix the first match on the
-line at point, or on each selected line; with - in front, -pattern/replacement,
-every match on the line or in the selected text; with % in front, every match
-in the whole buffer, whatever is selected. \\- and \\% at the start
-stand for a - and a % themselves. No flags, a / in the pattern or the
-replacement written \\/; the word or symbol at point offered as the pattern,
-selected. & and \\1 in the replacement stand for the match and its first
-group. How many matches there are to ask at shows before the prompt as the
-pattern is typed. A match in folded text is asked at too, its fold opened
-first. Every match of up to a megabyte is found, however many lines it runs
-across, as \\[regex-search-forward-thorough] finds them: a search may miss a
-long match, a replacement does not."
-  (search-start t t :preset '(:flags "c" :every-after-percent t) :suggest t))
+the rest, \\`.' replaces and stops, \\`q' stops. It asks at every match on the
+line at point from point on, or in what is selected, as
+\\<normal>\\[split-selection] takes it: a rectangle's block, banked lines, the
+selection, each cursor's selection or line; \\[select-whole-buffer] first for
+the whole buffer. No flags, a / in the pattern or the replacement written
+\\/; the word or symbol at point offered as the pattern, selected. & and \\1
+in the replacement stand for the match and its first group. How many matches
+there are to ask at shows before the prompt as the pattern is typed. A match
+in folded text is asked at too, its fold opened first. Every match of up to
+a megabyte is found, however many lines it runs across, as
+\\[regex-search-forward-thorough] finds them: a search may miss a long match,
+a replacement does not."
+  (search-start t t :preset '(:flags "c" :selected-scope t) :suggest t))
 
 (define-command replace-regexp (:cursors :once)
   "Replace a regular expression, as one edit: pattern/replacement, typed on
 one line or in two parts, as \\<search>\\[search-exit] after the pattern types the /
-before the replacement. What is replaced follows the first character of the
-pattern, as \\<normal>\\[split-selection] takes it: without a prefix the first
-match on the line at point, its newline included (so \\n in the pattern joins
-it to the next), or on each selected line; with - in front,
--pattern/replacement, every match on the line or in the selected text; with
-% in front, %pattern/replacement, every match in the whole buffer, whatever is
-selected. \\- and \\% at the start stand for a - and a
-% themselves. It takes no flags, a / in the pattern or the replacement
-written \\/: \\[query-replace-regexp] asks at each match, and \\[query-replace]
-counts with text//n. & and \\1 in the replacement stand for the match and its
-first group. How many matches it replaces shows before the prompt as the
-pattern is typed.
+before the replacement. Every match is replaced on the line at point, its
+newline included (so \\n in the pattern joins it to the next), or in what is
+selected, as \\<normal>\\[split-selection] takes it: a rectangle's block,
+banked lines, the selection, each cursor's selection or line;
+\\[select-whole-buffer] first for the whole buffer. It takes no flags, a / in
+the pattern or the replacement written \\/: \\[query-replace-regexp] asks at
+each match, and \\[query-replace] counts with text//n. & and \\1 in the
+replacement stand for the match and its first group. How many matches it
+replaces shows before the prompt as the pattern is typed, and each is lit.
 On a word or symbol, with no region, it is offered as the pattern (as whole
 words), selected: \\<search>\\[search-exit] takes it, typing takes its place. The
 matches in folded text are replaced too, the folds kept folded. Every match
 of up to a megabyte is found, however many lines it runs across, as
 \\[regex-search-forward-thorough] finds them: a search may miss a long match,
 a replacement does not."
-  (search-start t t :preset '(:flags "" :every-after-percent t) :suggest t))
+  (search-start t t :preset '(:flags "" :selected-scope t) :suggest t))
 
 ;;; Thorough: every match of up to a megabyte found whole
 
-(defmacro define-thorough-command (name plain doc)
+(defmacro define-thorough-command (name plain doc &key cursors)
   "Define the command NAME, documented by DOC, as the command PLAIN with every
-match of up to a megabyte found whole (TUATARA.SYNTAX:*REGEX-THOROUGH*)."
-  `(define-command ,name ()
+match of up to a megabyte found whole (TUATARA.SYNTAX:*REGEX-THOROUGH*).
+CURSORS is as DEFINE-COMMAND takes it, PLAIN's."
+  `(define-command ,name (:cursors ,cursors)
      ,doc
      (let ((tuatara.syntax:*regex-thorough* t))
        (,plain))))
@@ -1560,13 +1529,15 @@ BEGIN[\\s\\S]*?END, say). A match of more than a megabyte is still cut short,
 or missed when it needs text further on. As quick as regex-search-forward for
 a pattern kept within a line or no longer than 4 KB; about twice as slow for
 one that may run on across lines without end. The prompt says thorough. In
-its place, in the init file: (bind-key \"C-s\" 'regex-search-forward-thorough).")
+its place, in the init file: (bind-key \"C-s\" 'regex-search-forward-thorough)."
+  :cursors :once)
 
 (define-thorough-command regex-search-backward-thorough regex-search-backward
   "Search backward as regex-search-backward does, finding every match of up to a
 megabyte whole however many lines it spans, with the cost and the limit of
 regex-search-forward-thorough: a match of more than a megabyte is still cut
-short, or missed when it needs text further on.")
+short, or missed when it needs text further on."
+  :cursors :once)
 
 (define-command-alias 'query-replace-regexp-thorough 'query-replace-regexp :obsolete "1.0")
 (define-command-alias 'replace-regexp-thorough 'replace-regexp :obsolete "1.0")

@@ -479,7 +479,7 @@ and the editor."
       (unwind-protect
            (with-lines-counted-slowly (:pause 1)
              (with-background ()
-               (multiple-value-bind (f editor) (run-keys "r r % l i n e / r o w RET" :file path :width 150)
+               (multiple-value-bind (f editor) (run-keys "% r r l i n e / r o w RET" :file path :width 150)
                  (true (tuatara.frontend.fake:fake-frame-showing f "Queued, first in line: Replacing"))
                  (false (tuatara.frontend.fake:fake-frame-showing f "Counting the lines of big.txt"))
                  (let ((text (session-text editor)))
@@ -1140,7 +1140,7 @@ then, its ends left out \(PAGES-HELD-INSIDE), and how many there are."
     (with-test-directory (dir)
       (with-large-file (path dir :lines 1600000)
         (let ((tuatara.defaults::*rewrite-threshold* 0))
-          (multiple-value-bind (held all) (run-until-jobs-end "C-x h r r % l i n e / w o r d RET" path)
+          (multiple-value-bind (held all) (run-until-jobs-end "C-x h r r l i n e / w o r d RET" path)
             ;; what the window and the editor itself read, the file's head and its end among them, and a
           ;; megabyte about each: a few megabytes at most
           (true (< held 2048) "~d of ~d pages held" held all)))))))

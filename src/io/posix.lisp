@@ -646,19 +646,25 @@ when it cannot be examined."
 (defconstant +f2fs-magic+ #xf2f52010 "The magic number of F2FS.")
 
 (defparameter *pseudo-file-systems*
-  '(#x9fa0 #x62656572 #x64626720 #x74726163 #x73636673 #x27e0eb #x63677270 #x62656570
-    #xde5e81e4 #x1cd1 #xcafe4a11 #x6165676c #x42494e4d #x19800202 #x6e736673)
-  "Magic numbers of file systems whose files the kernel makes up as they are read:
-proc, sysfs, debugfs, tracefs, securityfs, cgroup, cgroup2, configfs, efivarfs,
+  '((#x9fa0 "proc") (#x62656572 "sysfs") (#x64626720 "debugfs") (#x74726163 "tracefs") (#x73636673 "securityfs")
+    (#x27e0eb "cgroup") (#x63677270 "cgroup2") (#x62656570 "configfs") (#xde5e81e4 "efivarfs") (#x1cd1 "devpts")
+    (#xcafe4a11 "bpf") (#x6165676c "pstore") (#x42494e4d "binfmt_misc") (#x19800202 "mqueue") (#x6e736673 "nsfs"))
+  "File systems whose files the kernel makes up as they are read, each (MAGIC
+NAME ...), its magic number and the names the mount table gives it: proc,
+sysfs, debugfs, tracefs, securityfs, cgroup, cgroup2, configfs, efivarfs,
 devpts, bpf, pstore, binfmt_misc, mqueue, nsfs. Their sizes are not to be
 trusted, they cannot be mapped, and they are written in place.")
 
 (defparameter *remote-file-systems*
-  '(#x6969 #xfe534d42 #xff534d42 #x517b #x01021997 #x00c36400 #x5346414f #x73757245
-    #x65735546 #x01161970 #x7461636f #x47504653 #x0bd00bd0 #x19830326 #x6b414653)
-  "Magic numbers of file systems where another machine or a user-space process
-serves the files: NFS, SMB2, CIFS, SMB, 9p, Ceph, AFS, Coda, FUSE (sshfs, rclone
-and the rest), GFS2, OCFS2, GPFS, Lustre, fhgfs, kAFS. A mapping of their files
+  '((#x6969 "nfs" "nfs4") (#xfe534d42 "smb3") (#xff534d42 "cifs") (#x517b "smbfs") (#x01021997 "9p")
+    (#x00c36400 "ceph") (#x5346414f "afs") (#x73757245 "coda") (#x65735546 "fuse" "fuseblk") (#x01161970 "gfs2")
+    (#x7461636f "ocfs2") (#x47504653 "gpfs") (#x0bd00bd0 "lustre") (#x19830326 "fhgfs" "beegfs")
+    (#x6b414653 "afs") (#x0187 "autofs"))
+  "File systems where another machine or a user-space process serves the
+files, each (MAGIC NAME ...), its magic number and the names the mount table
+gives it: NFS, SMB2, CIFS, SMB, 9p, Ceph, AFS, Coda, FUSE (sshfs, rclone and
+the rest), GFS2, OCFS2, GPFS, Lustre, fhgfs, kAFS, and autofs, which mounts
+one of them when a path in it is first looked at. A mapping of their files
 is only as dependable as the server, so a large one is copied to the cache
 directory in the background, and its snapshots never go beside it.")
 
@@ -689,9 +695,69 @@ opened (O_PATH): a named pipe or a device there is not woken."
 (defun file-system-class (magic)
   "How files on the file system with MAGIC are handled: :PSEUDO, :REMOTE or :LOCAL."
   (cond ((null magic) :local)
-        ((member magic *pseudo-file-systems*) :pseudo)
-        ((member magic *remote-file-systems*) :remote)
+        ((assoc magic *pseudo-file-systems*) :pseudo)
+        ((assoc magic *remote-file-systems*) :remote)
         (t :local)))
+
+(defun mount-type-class (type)
+  "How files on a file system of TYPE are handled, TYPE as the mount table
+names it (ext4, nfs4, fuse.sshfs, the part after a dot left out): :PSEUDO,
+:REMOTE or :LOCAL, as FILE-SYSTEM-CLASS says for its magic number."
+  (let ((name (subseq type 0 (or (position #\. type) (length type)))))
+    (flet ((named-p (systems)
+             (some (lambda (system) (member name (rest system) :test #'string=)) systems)))
+      (cond ((named-p *pseudo-file-systems*) :pseudo)
+            ((named-p *remote-file-systems*) :remote)
+            (t :local)))))
+
+(defun mount-class-at (path mounts)
+  "The class of the file system holding PATH, a native name from the root
+with no . or .. in it, among MOUNTS, each (PLACE . CLASS) in the order they
+were mounted: that of the last mounted at the longest PLACE PATH is at or
+within; :LOCAL when there is none. Nothing on disk is looked at."
+  (let ((best :local) (longest -1) (end (length path)))
+    (loop for (place . class) in mounts
+          for n = (length place)
+          when (and (>= n longest)
+                    (or (string= place "/")
+                        (and (<= n end) (string= place path :end2 n)
+                             (or (= n end) (char= (char path n) #\/)))))
+            do (setf best class longest n))
+    best))
+
+(defun path-class-from-mounts (path mounts)
+  "The class of the file system holding the file at PATH, :PSEUDO, :REMOTE
+or :LOCAL as FILE-SYSTEM-CLASS has it, every symbolic link on the way
+followed, told from MOUNTS, the drives mounted, each (PLACE . CLASS) in the
+order they were mounted (MOUNT-CLASS-AT), without waiting on a remote file
+system: each part of PATH is looked at only when it lies on a local one, and
+a path reaching a remote one is :REMOTE without anything there looked at. A
+part not there ends the walk with the class of where it would be.
+Complexity: a look at each part of PATH and of the links it leads through,
+each against every mount."
+  (let ((rest (uiop:split-string (native path) :separator "/"))
+        (resolved "")
+        (links 0))
+    (unless (uiop:string-prefix-p "/" path)
+      (setf rest (append (uiop:split-string (sb-posix:getcwd) :separator "/") rest)))
+    (loop
+      (when (null rest)
+        (return (mount-class-at (if (string= resolved "") "/" resolved) mounts)))
+      (let ((part (pop rest)))
+        (cond ((or (string= part "") (string= part ".")))
+              ((string= part "..")
+               (setf resolved (subseq resolved 0 (or (position #\/ resolved :from-end t) 0))))
+              (t
+               (let* ((candidate (concatenate 'string resolved "/" part))
+                      (class (mount-class-at candidate mounts))
+                      (stamp (and (not (eq class :remote)) (path-stamp candidate :follow nil :failure nil))))
+                 (cond ((null stamp) (return class))
+                       ((eq (stamp-kind stamp) :symlink)
+                        (let ((target (and (< (incf links) 40) (symlink-target candidate))))
+                          (unless target (return class))
+                          (when (uiop:string-prefix-p "/" target) (setf resolved ""))
+                          (setf rest (append (uiop:split-string target :separator "/") rest))))
+                       (t (setf resolved candidate))))))))))
 
 (defun read-only-mount-p (fd)
   "True when the file open as file descriptor (FD) is on a file system mounted

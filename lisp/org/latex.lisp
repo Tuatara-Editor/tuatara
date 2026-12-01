@@ -1496,7 +1496,7 @@ whole, and, when the template is your own, the files it asks the note for by
 its {{{NAME:path}}} places (a logo, TEMPLATE-PICTURE-PATH); :LANGUAGE, the
 code of the language the note's #+LANGUAGE sets \(sv), or NIL, for the
 hyphenation patterns it needs to be looked for \(LATEX-LANGUAGE-PATTERNS-NOTE)."
-  (with-org-export-reading (expanded tree directory) (text file :enhanced enhanced :lines lines :latex t)
+  (with-org-export-reading (expanded tree directory) (text file :enhanced enhanced :lines lines :format :latex)
     (org-latex-written tree directory text file engine enhanced)))
 
 (defun org-latex-written (tree directory text file engine enhanced)

@@ -150,6 +150,80 @@ shown meanwhile."
 when there is one), so that doing it again comes back."
   (show-buffer (other-buffer (current-buffer))))
 
+;;; The buffer wheel
+
+(defvar *buffer-wheels* '()
+  "The buffer wheels, as (KEY . BUFFERS): the buffers put on a wheel
+\(\\[buffer-wheel-add]) in the order they were added. KEY is the client of an
+editor running in the background that has the wheel, or :LOCAL for the wheel of
+the one who started an editor of its own. Every change makes a new list, so a
+list taken earlier can be told from the alist as it is now by EQ.")
+
+(defun wheel-key (client)
+  "What names the wheel of CLIENT in *BUFFER-WHEELS*: CLIENT itself when it is
+one of an editor running in the background (a remote one), else :LOCAL."
+  (if (and client (client-remote client)) client :local))
+
+(defun buffer-wheel (&optional (client (current-client)))
+  "The buffers on the wheel of CLIENT, by default the client working in the
+current frame, in the order they were added. A client that is not one of an
+editor running in the background, or none, has the one wheel of the editor."
+  (cdr (assoc (wheel-key client) *buffer-wheels*)))
+
+(defun (setf buffer-wheel) (buffers &optional (client (current-client)))
+  "Make BUFFERS, a list, the wheel of CLIENT (BUFFER-WHEEL), as a new list of wheels."
+  (let ((key (wheel-key client)))
+    (setf *buffer-wheels* (if buffers
+                              (acons key buffers (remove key *buffer-wheels* :key #'car))
+                              (remove key *buffer-wheels* :key #'car)))
+    buffers))
+
+(defun buffer-wheel-take-off (buffer &optional (client (current-client)))
+  "Take BUFFER off the wheel of CLIENT when it is on it."
+  (when (member buffer (buffer-wheel client))
+    (setf (buffer-wheel client) (remove buffer (buffer-wheel client)))))
+
+(defun buffer-wheels-forget (buffer)
+  "Take BUFFER off every wheel; called as a buffer is killed."
+  (when (find-if (lambda (wheel) (member buffer (cdr wheel))) *buffer-wheels*)
+    (setf *buffer-wheels*
+          (loop for (key . buffers) in *buffer-wheels*
+                for rest = (remove buffer buffers)
+                when rest collect (cons key rest)))))
+
+(define-command buffer-wheel-next (:cursors :once)
+  "Show the next buffer on your wheel after this one, in the order they were
+put on it, going round to the first after the last. From a buffer that is not
+on the wheel, show the first. Right after it, \\`B' alone goes on to the next.
+\\[buffer-wheel-add] puts the buffer on the wheel and \\[buffer-wheel-remove]
+takes it off; in the buffer list, \\<buffers-mode>\\[buffer-wheel-toggle] does
+so for the buffer on the line."
+  (let* ((wheel (buffer-wheel))
+         (here (position (current-buffer) wheel)))
+    (if (null wheel)
+        (message "The buffer wheel is empty")
+        (show-buffer (nth (if here (mod (1+ here) (length wheel)) 0) wheel)))))
+
+(define-command buffer-wheel-add (:cursors :once)
+  "Put this buffer on the wheel, after the ones already on it, so that
+\\[buffer-wheel-next] reaches it. Each client of an editor running in the
+background has a wheel of its own. A buffer that a session can keep
+\(*KEEP-SESSION*) is on the wheel again when the session is opened again."
+  (let ((buffer (current-buffer)))
+    (if (member buffer (buffer-wheel))
+        (message "~a is on the buffer wheel already" (tuatara.buffer:buffer-name buffer))
+        (progn (setf (buffer-wheel) (append (buffer-wheel) (list buffer)))
+               (message "~a put on the buffer wheel, place ~d" (tuatara.buffer:buffer-name buffer)
+                        (length (buffer-wheel)))))))
+
+(define-command buffer-wheel-remove (:cursors :once)
+  "Take this buffer off the wheel."
+  (let ((buffer (current-buffer)))
+    (cond ((member buffer (buffer-wheel))
+           (buffer-wheel-take-off buffer)
+           (message "~a taken off the buffer wheel" (tuatara.buffer:buffer-name buffer)))
+          (t (message "~a is not on the buffer wheel" (tuatara.buffer:buffer-name buffer))))))
+
 (defvar *kill-buffer-query-functions* '()
   "Functions of a buffer asked before it is killed; each returns true to go
 ahead. A replacement running in the background asks here whether to stop.")

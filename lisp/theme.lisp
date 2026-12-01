@@ -111,6 +111,8 @@ files and buffers, and a rimu list's sizes column (\\<rimu-mode>\\[rimu-toggle-s
 (define-face :list-note "What is said of an entry beside it in a list: the first
 line of a rimu list's last commit messages, the first sentence of a face's
 description in \\[list-faces], the details under a finding in a report." :fg :bright-black)
+(define-face :list-wheel "The place of a buffer on the buffer wheel (\\[buffer-wheel-next]), in the buffer list."
+  :inherit :list-marked-other)
 (define-face :list-name "The name of a thing set apart in a list, above what it holds: a font's family over its variants
 in \\[font-list]." :fg :magenta :bold t)
 (define-face :list-label "The name of a field before its value, in a report or a message's details (Subject:, Verdict)."
@@ -156,8 +158,13 @@ selected, or the selected one while the minibuffer or a question in the echo
 area waits for typing, the cursor standing there. A box round the character
 in a window of its own, a line under it in a terminal."
   :underline :box)
-(define-face :split-cursor "The cursors of a split other than the real one, in NORMAL state." :reverse t)
-(define-face :split-cursor-insert "The cursors of a split other than the real one, in INSERT state."
+(define-face :split-cursor "The cursors of a split other than the real one, in NORMAL state:
+given the real cursor's shape and a softer shade of its colour while colours
+are shown (*SPLIT-CURSOR-SHAPE*, *SPLIT-CURSOR-COLOUR*), else drawn as the face
+is defined, in reverse video as standard. Set it yourself and it is left as you
+set it." :reverse t)
+(define-face :split-cursor-insert "The cursors of a split other than the real one, in INSERT state,
+as :split-cursor is in NORMAL state."
   :fg :white :bg :red)
 (define-face :job-queued
   "Text a job in the background (a replacement, a sort, a rectangle's change)

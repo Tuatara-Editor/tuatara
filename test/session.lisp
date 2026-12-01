@@ -282,6 +282,35 @@ A session file not of its own kind is left alone, nothing in it evaluated. Off, 
         (tuatara.command:*last-input-time* (- (get-internal-real-time) internal-time-units-per-second)))
     (false (tuatara.defaults::session-tick nil))))
 
+(define-test (session interval-below-one-second-acts-as-one)
+  ;; with the interval 0, two looks within a second at changed sessions write the session once
+  (let ((tuatara-user:*keep-session* t)
+        (tuatara-user:*keep-session-interval* 0)
+        (tuatara.defaults::*session-looked* nil)
+        (tuatara.defaults::*session-written* nil)
+        (tuatara.command:*last-input-time* (get-internal-real-time))
+        (writes 0)
+        (counter 0))
+    (sb-int:encapsulate 'tuatara.defaults::session-lines 'count-test
+                        (lambda (function &rest arguments)
+                          (declare (ignore function arguments))
+                          (list (format nil "look ~d" (incf counter)))))
+    (sb-int:encapsulate 'tuatara.defaults::session-writer 'count-test
+                        (lambda (function &rest arguments)
+                          (declare (ignore function arguments))
+                          (lambda () (incf writes))))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::session-tick nil)
+           (sleep 0.1)
+           (setf tuatara.command:*last-input-time* (get-internal-real-time))
+           (is eql 1 (tuatara.defaults::session-tick nil))
+           (sleep 0.2)
+           (is = 1 writes))
+      (sb-int:unencapsulate 'tuatara.defaults::session-lines 'count-test)
+      (sb-int:unencapsulate 'tuatara.defaults::session-writer 'count-test)
+      (setf tuatara.defaults::*session-written* nil))))
+
 (define-test (session scratch-buffers-kept-as-listed)
   ;; every scratch buffer listed is kept in the session as a scratch buffer, one added to the list too
   (let ((tuatara.defaults::*scratch-buffers*
@@ -294,3 +323,132 @@ A session file not of its own kind is left alone, nothing in it evaluated. Off, 
     (let ((buffer (tuatara.buffer:make-buffer "*not-scratch*")))
       (unwind-protect (false (tuatara.defaults::session-entry buffer))
         (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (session buffer-wheel-kept-and-opened-again)
+  (with-test-directory (dir)
+    (let ((one (namestring (merge-pathnames "one.txt" dir)))
+          (two (namestring (merge-pathnames "two.txt" dir)))
+          (tuatara-user:*keep-session* t)
+          (tuatara.defaults::*buffer-wheels* '())
+          (tuatara.defaults::*modal-editing* nil))
+      (alexandria:write-string-into-file "one" one)
+      (alexandria:write-string-into-file "two" two)
+      (ignore-errors (delete-file (tuatara.defaults::session-path)))
+      (forget-session-buffers)
+      ;; two.txt put on the wheel first, then one.txt, which is shown last
+      (session-start (format nil "C-x C-f C-a C-k ~a RET C-x C a C-x C-f C-a C-k ~a RET C-x C a"
+                             (rimu-typed two) (rimu-typed one)))
+      (let* ((kept (alexandria:read-file-into-string (tuatara.defaults::session-path)))
+             (lines (uiop:split-string kept :separator '(#\Newline)))
+             (first-wheel (position-if (lambda (line) (uiop:string-prefix-p "wheel " line)) lines)))
+        (true first-wheel "~a" kept)
+        (is equal (list (format nil "wheel file 0 ~a" two) (format nil "wheel file 0 ~a" one) "end" "")
+            (subseq lines first-wheel) "~a" kept)
+        ;; the wheel lines come after every frame, so a reader that stops at a line it does not know has them
+        (false (find-if (lambda (line) (or (uiop:string-prefix-p "frame" line) (uiop:string-prefix-p "window" line)))
+                        (subseq lines first-wheel))))
+      ;; started again without files: the same buffers on the wheel, in the same order
+      (forget-session-buffers)
+      (is equal '() (tuatara.defaults::buffer-wheel nil))
+      (session-start nil)
+      (is equal '("two.txt" "one.txt") (mapcar #'tuatara.buffer:buffer-name (tuatara.defaults::buffer-wheel nil))))))
+
+(define-test (session session-without-a-wheel-still-reads)
+  (with-test-directory (dir)
+    (let ((one (namestring (merge-pathnames "one.txt" dir)))
+          (tuatara-user:*keep-session* t)
+          (tuatara.defaults::*buffer-wheels* '())
+          (tuatara.defaults::*modal-editing* nil))
+      (alexandria:write-string-into-file "one" one)
+      (forget-session-buffers)
+      ;; a session as releases before the wheel wrote it
+      (alexandria:write-string-into-file (format nil "tuatara session 1~%frame~%window 1 0 file 0 ~a~%end~%" one)
+                                         (tuatara.defaults::session-path) :if-exists :supersede)
+      (multiple-value-bind (buffers tree others sections clients wheel) (tuatara.defaults::read-session)
+        (declare (ignore buffers others sections clients))
+        (true tree)
+        (is equal '() wheel))
+      (let ((editor (nth-value 1 (session-start nil))))
+        (is string= "one.txt" (tuatara.buffer:buffer-name
+                               (tuatara.display:window-buffer (tuatara.command:editor-window editor)))))
+      (is equal '() (tuatara.defaults::buffer-wheel nil))
+      ;; one with a wheel line for a file no longer there leaves it off, and one with an unreadable line is read
+      (alexandria:write-string-into-file
+       (format nil "tuatara session 1~%frame~%window 1 0 file 0 ~a~%wheel file 0 ~a~%wheel nonsense~%end~%" one
+               (namestring (merge-pathnames "gone.txt" dir)))
+       (tuatara.defaults::session-path) :if-exists :supersede)
+      (forget-session-buffers)
+      (session-start nil)
+      (is equal '() (tuatara.defaults::buffer-wheel nil)))))
+
+(defun kept-group-session-text (one two)
+  "A session file of an editor running in the background that holds two groups of clients that ended, with
+a wheel each, and one wheel of an editor of its own."
+  (format nil "tuatara session 1~%client 1 100 200 -~%buffer file 0 ~a~%buffer file 0 ~a~%client 2 150 250 -~%~
+               buffer file 0 ~a~%wheel file 0 ~a~%client-wheel 1 file 0 ~a~%client-wheel 1 file 0 ~a~%~
+               client-wheel 2 file 0 ~a~%end~%"
+          one two two one two one two))
+
+(define-test (session client-wheels-kept-and-come-back)
+  ;; each kept group has its wheel, written after the groups so that an older reader stops before it, read
+  ;; back with the group, and given to the client that takes the group up
+  (with-test-directory (dir)
+    (let ((one (namestring (merge-pathnames "one.txt" dir)))
+          (two (namestring (merge-pathnames "two.txt" dir)))
+          (tuatara-user:*keep-session* t)
+          (tuatara.defaults::*buffer-wheels* '())
+          (tuatara.defaults::*client-layouts* '())
+          (tuatara.defaults::*evidence-waiting* '())
+          (tuatara.defaults::*modal-editing* nil))
+      (alexandria:write-string-into-file "one" one)
+      (alexandria:write-string-into-file "two" two)
+      (forget-session-buffers)
+      (alexandria:write-string-into-file (kept-group-session-text one two) (tuatara.defaults::session-path)
+                                         :if-exists :supersede)
+      ;; read: the groups are as they were without the wheels, the wheels by the number of the group
+      (multiple-value-bind (buffers tree others sections clients wheel client-wheels) (tuatara.defaults::read-session)
+        (declare (ignore buffers tree others sections))
+        (is = 2 (length clients))
+        (is equal (list :file 0 two) (first (getf (second clients) :entries)))
+        (is equal (list (list :file 0 one)) wheel)
+        (is equal (list (list 1 (list :file 0 two) (list :file 0 one)) (list 2 (list :file 0 two))) client-wheels))
+      ;; opened again by the editor running in the background: each group's wheel with it, numbered as the groups are
+      (let ((groups '()) (taken nil))
+        (run-keys (list (lambda ()
+                          (let ((editor tuatara.command:*editor*))
+                            (tuatara.defaults::open-ended-groups editor)
+                            (setf groups (remove-if-not #'tuatara.command:client-remote
+                                                        (tuatara.command:editor-clients editor)))
+                            (let ((client (tuatara.command:make-client :number 9 :remote t)))
+                              (setf (tuatara.command:editor-clients editor)
+                                    (append (tuatara.command:editor-clients editor) (list client)))
+                              (tuatara.defaults::take-up-ended-group editor client (first groups))
+                              (setf taken client)))))
+                  :text "" :width 60)
+        (is = 2 (length groups))
+        (flet ((names (client) (mapcar #'tuatara.buffer:buffer-name (tuatara.defaults::buffer-wheel client))))
+          (is equal '() (names (first groups)))
+          (is equal '("two.txt") (names (second groups)))
+          (is equal '("two.txt" "one.txt") (names taken)))))))
+
+(define-test (session client-wheels-written-after-the-groups)
+  ;; the lines of a client's wheel come after every group and the editor's own wheel, so that a reader that stops
+  ;; at a line it does not know has everything else
+  (with-test-directory (dir)
+    (let ((one (namestring (merge-pathnames "one.txt" dir)))
+          (c2 (tuatara.command:make-client :number 2 :remote t))
+          (tuatara.defaults::*buffer-wheels* '())
+          (lines nil))
+      (alexandria:write-string-into-file "one" one)
+      (forget-session-buffers)
+      (let ((buffer (tuatara.io:visit-file one)))
+        (setf (tuatara.buffer:buffer-local buffer :clients) (list c2)
+              (tuatara.defaults::buffer-wheel c2) (list buffer)
+              (tuatara.defaults::buffer-wheel nil) (list buffer)))
+      (run-keys (list (as-daemon-client c2 '()) (lambda () (setf lines (tuatara.defaults::session-lines tuatara.command:*editor*))))
+                :text "" :width 60)
+      (let ((first-wheel (position-if (lambda (line) (uiop:string-prefix-p "wheel " line)) lines)))
+        (true first-wheel "~{~a~%~}" lines)
+        (is equal (list (format nil "wheel file 0 ~a" one) (format nil "client-wheel 2 file 0 ~a" one) "end")
+            (subseq lines first-wheel))
+        (true (< (position-if (lambda (line) (uiop:string-prefix-p "client 2" line)) lines) first-wheel))))))

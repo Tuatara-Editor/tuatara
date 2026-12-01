@@ -33,22 +33,22 @@ control, a few loose notes, and the log of what the echo area said.
 #+caption: Figure 7.1. The buffer list, a line for each buffer.
 #+name: fig-buffer-list
 #+begin_example
-   MR  Name                    Size Mode             Filename/Process
-   --  ----                    ---- ----             ----------------
+   MR   W Name                    Size Mode             Filename/Process
+   --  -- ----                    ---- ----             ----------------
 ▾ letters (3)
-  >*   council.txt              412 Text             ~/letters/council.txt
-       thanks.txt               190 Text             ~/letters/thanks.txt
-  D    old-draft.txt              0 Text             ~/letters/old-draft.txt
+  >*      council.txt              412 Text             ~/letters/council.txt
+          thanks.txt               190 Text             ~/letters/thanks.txt
+  D       old-draft.txt              0 Text             ~/letters/old-draft.txt
 
 ▾ No project (3)
-       shopping.txt              34 Text             ~/shopping.txt
-       notes.org              2,061 Org              ~/notes.org
-    %  *Messages*             1,210 Special
+          shopping.txt              34 Text             ~/shopping.txt
+          notes.org              2,061 Org              ~/notes.org
+    %     *Messages*             1,210 Special
 #+end_example
 
 Each buffer has one line, starting under the text of its section's heading,
 the titles of the columns above in line with it. The line gives the buffer's
-marks, its name, its size, its major mode (the kind of text it is, such as
+marks, its place on the buffer wheel (see below; the figure has none), its name, its size, its major mode (the kind of text it is, such as
 Text or Org) and the file it visits. The marks come first. A =>= means you
 marked the buffer for a command to act on. A =D= means you marked it for
 deletion. A =*= means it has changes that are not saved, and a =%= means it is
@@ -147,13 +147,13 @@ can skip this until chapter 18.
 
 *** Commands for the buffer list
 
-#+table: commands buffers-save buffers-keep-client list-visit list-visit-other list-next-entry list-previous-entry list-mark-entry list-mark-for-deletion list-unmark-entry list-unmark-all list-toggle-marks list-execute list-delete-marked list-toggle-fold list-toggle-all-folds
+#+table: commands buffers-save buffer-wheel-toggle buffers-keep-client list-visit list-visit-other list-next-entry list-previous-entry list-mark-entry list-mark-for-deletion list-unmark-entry list-unmark-all list-toggle-marks list-execute list-delete-marked list-toggle-fold list-toggle-all-folds
 
 *** Settings and faces
 
 #+table: settings *project-root-markers* *client-kept-without-buffers*
 
-#+table: faces :list-marked :list-deletion :list-dim :list-special
+#+table: faces :list-marked :list-deletion :list-dim :list-special :list-wheel
 
 ** Scratch buffers
 
@@ -193,6 +193,41 @@ A file name typed in a scratch buffer is taken from the directory in
 =*no-file-directory*=, which is your home directory unless you say otherwise.
 Saving a scratch buffer with ~C-x C-s~ asks where to put it, as for any new
 file.
+
+** The buffer wheel
+
+Some buffers you go back to all day: the file you are writing, its notes, the
+terminal. A buffer you put on the wheel is one of a few that one key cycles
+through, so you do not type a name each time. The wheel is a short list of
+buffers in the order you put them on it.
+
+Go to a buffer you want on the wheel and press ~C-x C a~. ~C-x C d~ takes the
+buffer you are in off it again. ~C-x B~ shows the next buffer on the wheel after
+the one you are in, and after the last it goes round to the first. From a
+buffer that is not on the wheel it shows the first. Right after ~C-x B~, ~B~
+alone goes on to the next, and so on until you press another key, so
+~C-x B B B~ moves three places. With nothing on the wheel, ~C-x B~ says so.
+
+The buffer list shows the wheel too. A column headed =W= holds a buffer's place
+on the wheel, 1 for the first, and nothing for a buffer that is not on it. In
+the list ~w~ puts the buffer on the cursor's line on the wheel, after those
+already there, or takes it off if it is on it. With buffers marked it acts on
+all of them. A buffer you kill leaves the wheel.
+
+When Tuatara runs in the background and several programs are attached to it
+(chapter 18), each of them has a wheel of its own. ~C-x B~, ~C-x C a~, ~C-x C d~
+and the list's key act on the wheel of the one you work in, and a buffer you
+kill leaves every wheel.
+
+If you keep the session (=*keep-session*=, below), the wheel is kept with it:
+the buffers the session opens again are on the wheel again, in the same order.
+In a background Tuatara each group of a client that ended keeps its wheel, which
+comes back with the group and goes to the client that takes the group up. A
+buffer the session does not keep, such as a help buffer, is not on the wheel the
+next time.
+
+
+#+table: commands buffer-wheel-next buffer-wheel-add buffer-wheel-remove
 
 ** Saving and killing buffers
 
@@ -374,8 +409,8 @@ Put this line in your init file, the file described in chapter 8:
 #+end_example
 
 The session is also written now and then while Tuatara runs, as often as
-=*keep-session-interval*= seconds when something has changed. If Tuatara
-crashes, you lose at most that long. The file that holds it is in Tuatara's
+=*keep-session-interval*= seconds when something has changed, and never more
+than once a second. If Tuatara crashes, you lose at most that long. The file that holds it is in Tuatara's
 state directory and only you can read it. A file or a directory listing you
 opened with care, because you do not trust it, is opened with the same care
 next time. A file that is no longer there is left out.

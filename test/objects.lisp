@@ -555,11 +555,11 @@ abc")
                        (session-text (nth-value 1 (run-keys (format nil "M-x s e t - i n p u t - m e t h o d RET ~{~a ~}RET ~a"
                                                                     (map 'list #'string method) keys)
                                                             :text text))))))
-    (is string= "fåoo x fåoo" (typed "swedish-postfix" "% f - o o RET i a a C-g" "foo x foo"))
-    (is string= "fooår x fooår" (typed "swedish-postfix" "% f - o o RET a a a r C-g" "foo x foo"))
-    (is string= "fä x fä" (typed "swedish-postfix" "% f - o o RET c a e C-g" "foo x foo"))
-    (is string= "fąoo x fąoo" (typed "polish-slash" "% f - o o RET i / a C-g" "foo x foo"))
-    (is string= "féoo x féoo" (typed "rfc1345" "% f - o o RET i & e ' C-g" "foo x foo"))
+    (is string= "fåoo x fåoo" (typed "swedish-postfix" "% s o o RET i a a C-g" "foo x foo"))
+    (is string= "fooår x fooår" (typed "swedish-postfix" "% s o o RET a a a r C-g" "foo x foo"))
+    (is string= "fä x fä" (typed "swedish-postfix" "% s o o RET c a e C-g" "foo x foo"))
+    (is string= "fąoo x fąoo" (typed "polish-slash" "% s o o RET i / a C-g" "foo x foo"))
+    (is string= "féoo x féoo" (typed "rfc1345" "% s o o RET i & e ' C-g" "foo x foo"))
     (is string= "åfoo|åfoo|" (typed "swedish-postfix" "t i a a C-g" (format nil "foo~%foo~%")))
     (is string= "ąfoo|ąfoo|" (typed "polish-slash" "t i / a C-g" (format nil "foo~%foo~%")))))
 
@@ -1327,7 +1327,7 @@ first."
       (refused "t V d")
       (refused "m v j l d")
       ;; a match the fold hides is no place at all, over the whole buffer too
-      (dolist (keys '("% f - b RET" "V f - b RET"))
+      (dolist (keys '("% s b RET" "V s b RET"))
         (multiple-value-bind (f editor) (run-keys-folded keys text folds)
           (is string= text (session-text editor) "~a leaves it alone" keys)
           (is string= "a..." (string-right-trim " "
@@ -1337,7 +1337,7 @@ first."
       (is string= (format nil "b~%d~%") (after "t V d d"))
       (is string= (format nil "~%~%~%d~%") (after "m v j l d d"))
       ;; what does not reach into a fold goes ahead, the fold kept
-      (multiple-value-bind (f editor) (run-keys-folded "% f - [ c d ] RET d" text folds)
+      (multiple-value-bind (f editor) (run-keys-folded "% s [ c d ] RET d" text folds)
         (is string= (format nil "a~%b~%~%~%") (session-text editor))
         (is string= "a..." (string-right-trim " " (tuatara.frontend.fake:fake-screen-line f 0))))))
   (let ((tuatara.defaults::*rewrite-threshold* 0))

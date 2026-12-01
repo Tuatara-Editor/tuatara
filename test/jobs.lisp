@@ -21,7 +21,7 @@ the jobs and drops those marked.")
   (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.2))))
     (with-background ()
       ;; a second replacement waits for the first, and works on its result
-      (multiple-value-bind (f editor) (run-keys "r r % a / b RET r r % b / c RET" :text "a a a" :width 150)
+      (multiple-value-bind (f editor) (run-keys "% r r a / b RET % r r b / c RET" :text "a a a" :width 150)
         (true (tuatara.frontend.fake:fake-frame-showing f "Queued, first in line: Replacing"))
         ;; the mode line: P lit, not what either does, nor how far or how many
         (true (processing-shown f "TUATARA["))
@@ -29,14 +29,14 @@ the jobs and drops those marked.")
         (false (tuatara.frontend.fake:fake-frame-showing f "TUATARA[" "Replacing"))
         (is string= "c c c" (session-text editor)))
       ;; what it will change is painted while it waits: its matches alone
-      (multiple-value-bind (f editor) (run-keys "r r % a / b RET r r % x / y RET" :text "a x a x" :width 150)
+      (multiple-value-bind (f editor) (run-keys "% r r a / b RET % r r x / y RET" :text "a x a x" :width 150)
         (let ((spans (waiting-spans f)))
           (true spans)
           (true (every (lambda (span) (= 1 (- (second span) (first span)))) spans)))
         (is string= "b y b y" (session-text editor)))
       ;; a sort waits for a replacement too, and sorts what it leaves
       (multiple-value-bind (f editor)
-          (run-keys "r r % 1 / 9 RET % M-x s o r t - l i n e s RET" :text (format nil "b1~%a2~%c1~%") :width 150)
+          (run-keys "% r r 1 / 9 RET % M-x s o r t - l i n e s RET" :text (format nil "b1~%a2~%c1~%") :width 150)
         (true (tuatara.frontend.fake:fake-frame-showing f "Queued, first in line: Sorting"))
         (is string= (format nil "a2~%b9~%c9~%") (session-text editor))))))
 
@@ -44,7 +44,7 @@ the jobs and drops those marked.")
   (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.3))))
     (with-background ()
       ;; a job says nothing in the mode line of another buffer
-      (let ((f (run-keys "r r % a / b RET C-x b o t h e r C-j" :text "a a a" :width 150)))
+      (let ((f (run-keys "% r r a / b RET C-x b o t h e r C-j" :text "a a a" :width 150)))
         (true (processing-shown f "TUATARA[" "*scratch*"))
         ;; faint in the other, in the same place
         (true (tuatara.frontend.fake:fake-frame-showing f "TUATARA[" " PD [-] other"))
@@ -80,12 +80,12 @@ the jobs and drops those marked.")
   (let ((list (tuatara.buffer:find-buffer "*Jobs*"))) (when list (tuatara.buffer:kill-buffer list)))
   (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.3))))
     (with-background ()
-      (let ((f (run-keys "r r % a / b RET M-x j o b s - m a n a g e r RET d C-p TAB x" :text "a a a" :width 150
+      (let ((f (run-keys "% r r a / b RET M-x j o b s - m a n a g e r RET d C-p TAB x" :text "a a a" :width 150
                                                                                        :height 12)))
         (true (tuatara.frontend.fake:fake-frame-showing-across-rows f "Stop the job *scratch*?"))
         (true (tuatara.frontend.fake:fake-frame-showing f "It is in a folded section.")))
       (let ((list (tuatara.buffer:find-buffer "*Jobs*"))) (when list (tuatara.buffer:kill-buffer list)))
-      (let ((f (run-keys "r r % a / b RET M-x j o b s - m a n a g e r RET" :text "a a a" :width 150 :height 12)))
+      (let ((f (run-keys "% r r a / b RET M-x j o b s - m a n a g e r RET" :text "a a a" :width 150 :height 12)))
         (true (tuatara.frontend.fake:fake-frame-showing f " M" "State"))))))
 
 (define-modal-test (jobs list-and-drop)
@@ -95,25 +95,25 @@ the jobs and drops those marked.")
     (with-background ()
       ;; the list shows the job running and the one waiting; d then x drops it, after asking
       (multiple-value-bind (f editor)
-          (run-keys "r r % a / b RET r r % b / c RET M-x j o b s - m a n a g e r RET j d x y RET q"
+          (run-keys "% r r a / b RET % r r b / c RET M-x j o b s - m a n a g e r RET j d x y RET q"
                     :text "a a a" :width 150 :height 12)
         (true (tuatara.frontend.fake:fake-frame-showing f "State" "Job"))
         (true (tuatara.frontend.fake:fake-frame-showing f "▾ *scratch* (2)"))
-        (true (tuatara.frontend.fake:fake-frame-showing f "Replacing" "Replacing a with b in the buffer"))
-        (true (tuatara.frontend.fake:fake-frame-showing f "waiting, first in line" "Replacing b with c in the buffer"))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Replacing" "Replacing a with b in the selection"))
+        (true (tuatara.frontend.fake:fake-frame-showing f "waiting, first in line" "Replacing b with c in the selection"))
         (true (tuatara.frontend.fake:fake-frame-showing f "Dropped 1 waiting job"))
         (is string= "b b b" (session-text editor)))
       ;; x acts on those marked for deletion only; D on those marked (m), as in every list
       (let ((list (tuatara.buffer:find-buffer "*Jobs*"))) (when list (tuatara.buffer:kill-buffer list)))
       (multiple-value-bind (f editor)
-          (run-keys "r r % a / b RET r r % b / c RET M-x j o b s - m a n a g e r RET j m x D y RET q"
+          (run-keys "% r r a / b RET % r r b / c RET M-x j o b s - m a n a g e r RET j m x D y RET q"
                     :text "a a a" :width 150 :height 12)
         (true (tuatara.frontend.fake:fake-frame-showing f "No jobs marked for deletion"))
         (true (tuatara.frontend.fake:fake-frame-showing f "Dropped 1 waiting job"))
         (is string= "b b b" (session-text editor)))
       ;; l on a job goes to its buffer, as in every manager
       (let ((list (tuatara.buffer:find-buffer "*Jobs*"))) (when list (tuatara.buffer:kill-buffer list)))
-      (let ((editor (nth-value 1 (run-keys "r r % a / b RET M-x j o b s - m a n a g e r RET l"
+      (let ((editor (nth-value 1 (run-keys "% r r a / b RET M-x j o b s - m a n a g e r RET l"
                                            :text "a a a" :width 150 :height 12))))
         (is string= "*scratch*" (tuatara.buffer:buffer-name (session-buffer editor))))
       ;; nothing in the background: the list says so
@@ -128,7 +128,7 @@ the jobs and drops those marked.")
   (let ((list (tuatara.buffer:find-buffer "*Jobs*"))) (when list (tuatara.buffer:kill-buffer list)))
   (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.3))))
     (with-background ()
-      (let ((f (run-keys "r r % a / b RET r r % b / c RET r r % c / d RET M-x j o b s - m a n a g e r RET j j m q"
+      (let ((f (run-keys "% r r a / b RET % r r b / c RET % r r c / d RET M-x j o b s - m a n a g e r RET j j m q"
                          :text "a a a" :width 150 :height 12)))
         (true (tuatara.frontend.fake:fake-frame-showing f "waiting, second in line" "Replacing c with d"))
         (false (tuatara.frontend.fake:fake-frame-showing f "third in line"))))))
@@ -142,7 +142,7 @@ the jobs and drops those marked.")
                                                                       (declare (ignore function arguments))
                                                                       nil))
       (unwind-protect
-           (let ((editor (nth-value 1 (run-keys (list "r r % a / X X X X RET"
+           (let ((editor (nth-value 1 (run-keys (list "% r r a / X X X X RET"
                                                       (lambda ()
                                                         (let ((b (session-buffer tuatara.command:*editor*)))
                                                           (tuatara.defaults::select-bounds b 3 5)
@@ -184,7 +184,7 @@ the jobs and drops those marked.")
   (let ((tuatara.defaults::*rewrite-piece-hook* (lambda () (sleep 0.3))))
     (with-background ()
       ;; one job, then one running and one waiting, the list shown before: m marks the first
-      (dolist (keys '("C-x h r r % a / b RET C-x j q C-x j m" "C-x h r r % a / b RET r r % b / c RET C-x j q C-x j m"))
+      (dolist (keys '("C-x h r r a / b RET C-x j q C-x j m" "C-x h r r a / b RET % r r b / c RET C-x j q C-x j m"))
         (let ((list (tuatara.buffer:find-buffer "*Jobs*"))) (when list (tuatara.buffer:kill-buffer list)))
         (true (tuatara.frontend.fake:fake-frame-showing (run-keys keys :text "a a a" :width 150 :height 12)
                                                         "1 marked"))))))

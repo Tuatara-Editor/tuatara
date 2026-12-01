@@ -2516,7 +2516,7 @@ Shut in.
     (is string= "en-GB" (language (format nil "#+language: \"><w:x/>~%Hello.~%")))))
 
 (define-test (latex-export png-written-once-in-place)
-  ;; a picture's PNG: its rows read back as they were, in blocks of 65,535 octets, written with no garbage for each pixel
+  ;; a picture's PNG: its rows read back as they were, and written compressed
   (flet ((picture (side)
            (let ((pixels (make-array (* side side 4) :element-type '(unsigned-byte 8))))
              (dotimes (i (length pixels)) (setf (aref pixels i) (mod (* i 7) 256)))
@@ -2534,15 +2534,18 @@ Shut in.
       (is = (tuatara.defaults::crc32 png idat (+ idat 4 length))
             (tuatara.text:octets-integer png (+ idat 4 length) 4 :big-endian t))
       (is = (+ idat 4 length 4 12) (length png)))
-    (flet ((consed (side)
-             (let ((image (picture side)))
-               (loop repeat 2
-                     minimize (let* ((before (sb-ext:get-bytes-consed))
-                                     (png (tuatara.defaults::png-octets image)))
-                                (- (sb-ext:get-bytes-consed) before (length png)))))))
-      ;; beyond the file itself, octets for each pixel more: several when the file was grown a octet at a time
-      (let ((per-pixel (/ (- (consed 600) (consed 300)) (- (* 600 600) (* 300 300)))))
-        (true (< per-pixel 1/2) "~,2f octets a pixel" per-pixel)))))
+    ;; the rows come back through the picture reader as they went in
+    (let* ((image (picture 40))
+           (back (tuatara:decode-picture (tuatara.defaults::png-octets image) :png 64 64)))
+      (true back)
+      (is = 40 (tuatara.frontend:image-width back))
+      (is = 4 (tuatara.frontend:image-channels back))
+      (true (equalp (tuatara.frontend:image-pixels image) (tuatara.frontend:image-pixels back))))
+    ;; a plain picture is written smaller than its rows stored as they are
+    (let* ((side 300)
+           (pixels (make-array (* side side 3) :element-type '(unsigned-byte 8) :initial-element 200))
+           (png (tuatara.defaults::png-octets (tuatara.frontend:make-image side side 3 pixels))))
+      (true (< (* 20 (length png)) (* side side 3)) "~d octets" (length png)))))
 
 (define-test (latex-export sixteen-bit-png-made-eight-bit)
   ;; a PNG of 16 bits a colour, which some PDF readers draw blank: made a PNG of 8 bits for the export; one of 8 taken as it is
@@ -2586,26 +2589,22 @@ Shut in.
     (is = 1 asked)))
 
 (define-test (latex-export png-made-whole)
-  ;; a picture made into PNG of more than one stored block, its rows across their edges: each
-  ;; row its filter octet then its pixels, the Adler-32 sum of them all at the end
+  ;; a picture made into PNG of more than 65,535 octets of rows: each row its filter octet then its pixels, the
+  ;; Adler-32 sum of them all at the end of the zlib data
   (let* ((width 301) (height 250) (channels 3)
          (pixels (let ((p (make-array (* width height channels) :element-type '(unsigned-byte 8))))
                    (dotimes (i (length p) p) (setf (aref p i) (mod (* i 7) 256)))))
          (png (tuatara.defaults::png-octets (tuatara.frontend:make-image width height channels pixels)))
-         (raw (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)))
-    ;; the zlib stream of IDAT after its two header octets: stored blocks, each five octets then its data
-    (let ((at (+ 8 25 8 2)))
-      (loop (let ((last (aref png at)) (length (logior (aref png (+ at 1)) (ash (aref png (+ at 2)) 8))))
-              (loop for i from (+ at 5) below (+ at 5 length) do (vector-push-extend (aref png i) raw))
-              (setf at (+ at 5 length))
-              (when (= last 1) (return))))
-      (let ((wanted (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)) (a 1) (b 0))
-        (dotimes (y height)
-          (vector-push-extend 0 wanted)
-          (dotimes (x (* width channels)) (vector-push-extend (aref pixels (+ (* y width channels) x)) wanted)))
-        (true (equalp raw wanted))
-        (loop for octet across wanted do (setf a (mod (+ a octet) 65521) b (mod (+ b a) 65521)))
-        (is = (logior (ash b 16) a) (tuatara.text:octets-integer png at 4 :big-endian t))))))
+         (idat (+ 8 25 8))
+         (end (+ idat (tuatara.text:octets-integer png (- idat 8) 4 :big-endian t)))
+         (wanted (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
+         (a 1) (b 0))
+    (dotimes (y height)
+      (vector-push-extend 0 wanted)
+      (dotimes (x (* width channels)) (vector-push-extend (aref pixels (+ (* y width channels) x)) wanted)))
+    (true (equalp wanted (tuatara.io:inflate png :start (+ idat 2) :end (- end 4))))
+    (loop for octet across wanted do (setf a (mod (+ a octet) 65521) b (mod (+ b a) 65521)))
+    (is = (logior (ash b 16) a) (tuatara.text:octets-integer png (- end 4) 4 :big-endian t))))
 
 (define-test (latex-export docx-picture-stored-once)
   ;; a picture shown twice is stored in the Word document once, each showing its own drawing

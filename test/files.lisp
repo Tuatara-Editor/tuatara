@@ -539,7 +539,7 @@ that BUFFER's mapping holds."
   ;; file; the copy goes to the cache directory, and saving works as anywhere
   (with-test-directory (dir)
     (let* ((path (put-file (merge-pathnames "shared.txt" dir) *lines-text*))
-           (tuatara.io::*remote-file-systems* (cons (directory-magic dir) tuatara.io::*remote-file-systems*))
+           (tuatara.io::*remote-file-systems* (cons (list (directory-magic dir)) tuatara.io::*remote-file-systems*))
            (tuatara.io:*memory-read-limit* 1024)
            (tuatara.io:*snapshot-free-margin* 0))
       (with-visited (b path)
@@ -550,6 +550,44 @@ that BUFFER's mapping holds."
         (tuatara.io:save-buffer-file b)
         (is string= (concatenate 'string "remote " *lines-text*) (file-text path)))
       (is equal '("shared.txt") (directory-names dir)))))
+
+(define-test (visiting-and-saving remote-told-without-looking)
+  ;; a path is told remote from the drives mounted and the links on its way, nothing on the remote drive looked at
+  (with-test-directory (dir)
+    (let* ((top (string-right-trim "/" (sb-ext:native-namestring (truename dir))))
+           (remote (concatenate 'string top "/remote"))
+           (mounts (list (cons "/" :local) (cons remote :remote)))
+           (looked '()))
+      (ensure-directories-exist (concatenate 'string remote "/"))
+      (ensure-directories-exist (concatenate 'string top "/x/"))
+      (sb-posix:symlink (concatenate 'string remote "/pic.png") (concatenate 'string top "/link.png"))
+      (sb-posix:symlink "remote" (concatenate 'string top "/near"))
+      (sb-int:encapsulate 'tuatara.io:path-stamp 'remote-told
+                          (lambda (function path &rest more)
+                            (push (tuatara.io:native path) looked)
+                            (apply function path more)))
+      (unwind-protect
+           (progn
+             (is eq :remote (tuatara.io:path-class-from-mounts (concatenate 'string remote "/pic.png") mounts))
+             (is eq :remote (tuatara.io:path-class-from-mounts (concatenate 'string top "/link.png") mounts))
+             (is eq :remote (tuatara.io:path-class-from-mounts (concatenate 'string top "/near/pic.png") mounts))
+             (is eq :remote (tuatara.io:path-class-from-mounts (concatenate 'string top "/x/../remote") mounts))
+             (is eq :local (tuatara.io:path-class-from-mounts (concatenate 'string top "/remote-not/pic.png") mounts)))
+        (sb-int:unencapsulate 'tuatara.io:path-stamp 'remote-told))
+      (false (find-if (lambda (path) (uiop:string-prefix-p (concatenate 'string remote "/") path)) looked))
+      ;; with no remote drive, the link leads to a local file
+      (is eq :local (tuatara.io:path-class-from-mounts (concatenate 'string top "/link.png") (list (cons "/" :local))))
+      (is equal '(:remote :remote :remote :local :pseudo :local)
+          (mapcar #'tuatara.io:mount-type-class '("nfs4" "fuse.sshfs" "cifs" "ext4" "proc" "fuse-not")))
+      ;; the type read from the mount table, after its optional fields
+      (let ((info (put-file (merge-pathnames "mountinfo" dir)
+                            (format nil "1 0 0:900 / / rw shared:1 - ext4 /dev/x rw~%2 1 0:901 / ~a rw - nfs4 h:/ rw~%"
+                                    remote))))
+        (let ((tuatara.defaults::*mounts-info-file* (namestring info))
+              (tuatara.defaults::*mount-classes* (cons 0 '())))
+          (is equal (list "ext4" "nfs4") (mapcar #'fourth (tuatara.defaults::mounts-shown)))
+          (is eq :remote (tuatara.defaults::path-mount-class (concatenate 'string top "/link.png")))
+          (is eq :local (tuatara.defaults::path-mount-class (concatenate 'string top "/near-not"))))))))
 
 (define-test (visiting-and-saving pseudo-and-special)
   ;; the files of /proc are read to their end, whatever size they report
@@ -1264,7 +1302,7 @@ one starts afresh."
            (path (put-file (merge-pathnames "rows.txt" dir) text)))
       (with-background ()
         (multiple-value-bind (f editor)
-            (run-keys (format nil "r r % ~a RET" (key-string "abc/xyz")) :file path :width 120)
+            (run-keys (format nil "% r r ~a RET" (key-string "abc/xyz")) :file path :width 120)
           (declare (ignore f))
           (let ((b (session-buffer editor)))
             (is string= (cl-ppcre:regex-replace-all "abc" text "xyz") (tuatara.buffer:buffer-string b))

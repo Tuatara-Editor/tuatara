@@ -672,7 +672,7 @@ sides in twentieths of a point, :MARGINS (TOP RIGHT BOTTOM LEFT)."
          (height (docx-page-number section "w:pgSz" "w:h"))
          (columns (or (docx-page-number section "w:cols" "w:num") 1)))
     (list :landscape (or (and (search "w:orient=\"landscape\"" section) t) (and width height (> width height)))
-          :columns (max 1 (min *export-most-columns* columns))
+          :columns (max 1 (min (export-most-columns :docx) columns))
           :size (and width height (list (min width height) (max width height)))
           :margins (mapcar (lambda (side) (docx-page-number section "w:pgMar" side))
                            '("w:top" "w:right" "w:bottom" "w:left")))))

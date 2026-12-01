@@ -389,7 +389,7 @@ it is a second value."
 priority first) to three values. They are the foreground colour, the
 background colour (each from the highest-priority face that sets one, or NIL)
 and the list of flags (:bold :italic :underline :reverse :dim) any of the
-faces turns on. The list has :wave, :dotted or :box too when the
+faces turns on. The list has :wave, :dotted, :box or :bar too when the
 highest-priority face underlining underlines so (RESOLVE-FACE-UNDERLINE-COLOUR
 gives its colour). The :default face always takes part with the lowest
 priority, so a theme's text colours and background reach everything."
@@ -401,7 +401,7 @@ priority, so a theme's text colours and background reach everything."
       (dolist (flag '(:bold :italic :underline :reverse :dim))
         (when (face-attribute name flag) (pushnew flag flags)))
       (unless underline (setf underline (face-attribute name :underline))))
-    (when (member underline '(:wave :dotted :box)) (push underline flags))
+    (when (member underline '(:wave :dotted :box :bar)) (push underline flags))
     (values fg bg (nreverse flags))))
 
 (defun spec-face-with (spec attribute)
@@ -515,6 +515,43 @@ green and blue, each 0 to 255, written #rrggbb; NIL when it is none."
 is no colour."
   (let ((a (colour-components from)) (b (colour-components to)))
     (and a b (colour-hex (mapcar (lambda (x y) (round (+ x (* fraction (- y x))))) a b)))))
+
+(defparameter *softer-shade-fraction* 2/5
+  "How far a softer shade of a colour (SOFTER-SHADE) stands from it towards the
+window's ground: 0 the colour itself, 1 the ground.")
+
+(defun softer-shade (colour)
+  "COLOUR, as faces take colours, in a softer shade: *SOFTER-SHADE-FRACTION*
+of the way towards the window's ground (the :default face's background),
+written #rrggbb; COLOUR itself when that ground is the terminal's own, not
+known; NIL when COLOUR is no colour."
+  (and (colour-components colour)
+       (or (mix-colours colour (face-attribute :default :bg) *softer-shade-fraction*) colour)))
+
+(defun colour-lightness (colour)
+  "How light COLOUR, as faces take colours, looks, from 0 for black to 1 for
+white (its relative luminance); NIL when it is no colour."
+  (let ((rgb (colour-components colour)))
+    (and rgb
+         (flet ((linear (component)
+                  (let ((c (/ component 255.0)))
+                    (if (<= c 0.04045) (/ c 12.92) (expt (/ (+ c 0.055) 1.055) 2.4)))))
+           (destructuring-bind (r g b) rgb
+             (+ (* 0.2126 (linear r)) (* 0.7152 (linear g)) (* 0.0722 (linear b))))))))
+
+(defun readable-text-colour (ground)
+  "Of the window's text and ground colours (the :default face's), the one
+that reads better on GROUND, as faces take colours: the one whose lightness
+\(COLOUR-LIGHTNESS) is further from GROUND's; the one known when only one is,
+NIL when neither is or GROUND is no colour."
+  (let ((light (colour-lightness ground))
+        (text (face-attribute :default :fg))
+        (paper (face-attribute :default :bg)))
+    (when light
+      (let ((a (colour-lightness text)) (b (colour-lightness paper)))
+        (cond ((and a b) (if (>= (abs (- a light)) (abs (- b light))) text paper))
+              (a text)
+              (b paper))))))
 
 (defun nearest-palette-index (colour count)
   "The index of the colour among the first COUNT colours of the xterm palette
