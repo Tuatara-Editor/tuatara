@@ -825,7 +825,8 @@ alone)."
                   (line (1+ (count #\Newline original :end (min position (length original)))))
                   (line (if lines (aref lines (min (1- (length lines)) (1- line))) line)))
              (refuse "{{{~a(...)}}} on line ~d is where Org reads no macros (a code or example block, a link's ~
-                     address, raw LaTeX): its text would be printed, not hidden; not exported" kind line)))))
+                     address, raw LaTeX): its text would be printed, not hidden; not exported"
+                     kind (user-count-number (1- line) :line))))))
      text :every-opening t)))
 
 (defun org-template-name ()

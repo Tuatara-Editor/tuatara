@@ -1434,7 +1434,8 @@ through, each problem with a place one of them."
                        (funcall put
                                 (format nil
                                         "  ~@[~a: ~]~a"
-                                        (and file (format nil "~a:~d" (tuatara.io:native-file-name file) line))
+                                        (and file (format nil "~a:~d" (tuatara.io:native-file-name file)
+                                                          (user-count-number (1- line) :line)))
                                         (getf problem :message))
                                 nil entry)
                        ;; the Org line it came from, as written

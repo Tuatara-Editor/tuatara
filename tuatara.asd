@@ -5,7 +5,7 @@
   :description "Tuatara: a text editor for the terminal and the desktop, written and extended in Common Lisp."
   :author "Michael A Jones <yardquit@pm.me>"
   :license "GPL-3.0-or-later"
-  :version "0.90.53"
+  :version "0.90.54"
   :depends-on ("tuatara/core")
   :in-order-to ((test-op (test-op "tuatara/tests"))))
 
@@ -21,7 +21,7 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                (:module "runtime"  :serial t :components
                         ((:file "package") (:file "records") (:file "host") (:file "resources") (:file "stopping")
                          (:file "debug") (:file "descriptors") (:file "refusals") (:file "pool") (:file "threads")
-                         (:file "locks") (:file "jobs") (:file "hooks") (:file "settings")))
+                         (:file "locks") (:file "jobs") (:file "hooks") (:file "settings") (:file "counts")))
                (:module "text"     :serial t :components
                         ((:file "package") (:file "utf8") (:file "mapping") (:file "rope") (:file "edits")
                          (:file "strings") (:file "octets") (:file "version") (:file "json") (:file "xml")
@@ -403,6 +403,7 @@ libraries are loaded when a window opens."
                (:file "kept-results")
                (:file "feature-packages")
                (:file "files-and-lists")
+               (:file "line-col-counts")
                (:file "package-runner")
                (:file "compile-warning-gate")
                (:file "bench-rope"))

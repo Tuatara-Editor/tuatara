@@ -80,7 +80,7 @@ BUFFER's narrowing is lifted for a change, the jump has it stay widened."
       ;; seen whatever the command says after it
       (say-with-command-messages "Widened ~a to show line ~:[…~;~:*~:d~]"
                                  (tuatara.buffer:buffer-name buffer)
-                                 (and line (1+ line))))))
+                                 (and line (user-count-number line :line))))))
 
 (defun goto-shown (buffer byte &key (open byte))
   "Put BUFFER's point at the octet BYTE, the fold that hides OPEN (BYTE unless
@@ -409,24 +409,26 @@ use to group digits (100,000,000); NIL when there is none."
   (parse-integer (remove-if (lambda (c) (find c ",_ ")) string) :junk-allowed t))
 
 (define-command goto-line ()
-  "Move point to the start of a line number read from the minibuffer
-\(1-based), the mark left where it was unless the region is active. Digits may
-be grouped as the mode line shows them: 100,000,000. In the hex view, go to an
-offset instead (0x for hex). While a large file's lines are still being
-counted, a line in its first 64 MB is found at once; one further in waits
-until the count has passed it, not for the whole file. A line outside the part
-shown of a narrowed buffer widens it, and that is said."
+  "Move point to the start of a line number read from the minibuffer, the
+first line numbered as *LINE-NUMBER-START* says (1 as standard), the mark left
+where it was unless the region is active; a number past the last line goes to
+the last, one below the first is refused. Digits may be grouped as the mode
+line shows them: 100,000,000. In the hex view, go to an offset instead (0x for
+hex). While a large file's lines are still being counted, a line in its first
+64 MB is found at once; one further in waits until the count has passed it,
+not for the whole file. A line outside the part shown of a narrowed buffer
+widens it, and that is said."
   (if (hex-view-here-p)
       (hex-goto-offset)
       (let ((n (parse-line-number (read-string "Go to line: ")))
             (b (current-buffer)))
         (if n
-            (progn
+            (let ((line (user-count-index n :line)))
               (unless (region-active-p b) (push-mark))
               (goto-shown b (or (and (not (tuatara.buffer:buffer-indexed-p b))
-                                     (or (tuatara.buffer:buffer-scan-line b (max 0 (1- n)))
-                                         (wait-for-counting b (max 0 (1- n)))))
-                                (tuatara.buffer:buffer-goto-line b (max 0 (1- n))))))
+                                     (or (tuatara.buffer:buffer-scan-line b line)
+                                         (wait-for-counting b line)))
+                                (tuatara.buffer:buffer-goto-line b line))))
             (message "Not a number")))))
 
 (defun scroll-by-count (window direction)

@@ -732,7 +732,7 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
     ;; G to the last line: 1,235 in the mode line; goto-line accepts grouped digits
     (multiple-value-bind (f editor) (run-keys "g e" :text text)
       (declare (ignore editor))
-      (true (tuatara.frontend.fake:fake-frame-showing f "L1,235 C0")))
+      (true (tuatara.frontend.fake:fake-frame-showing f "L1,235 C1")))
     (multiple-value-bind (f editor) (run-keys "M-g g 1 , 0 0 0 RET" :text text)
       (declare (ignore f))
       (is = 999
@@ -990,7 +990,7 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
                (let ((line (mode-line "" 60)))
                  (true (search "[-] a-very" line))
                  (true (search "…" line))
-                 (true (search "on.txt  L1 C0" line)))
+                 (true (search "on.txt  L1 C1" line)))
                ;; room enough: whole
                (let ((line (mode-line "" 150)))
                  (true (search long line))

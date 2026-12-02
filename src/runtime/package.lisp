@@ -3,11 +3,12 @@
 
 (defpackage #:tuatara.runtime
   (:use #:cl #:alexandria)
+  (:import-from #:tuatara-user #:*line-number-start* #:*column-number-start* #:*line-col-count-dwim*)
   (:documentation "What every part of the editor runs on: records, the host the core asks, where its
 own files are, C functions, threads and the pool of workers that runs pieces of work in
 parallel, the number of processors, work stopped at once, waiting with a time limit, locks,
-jobs in the background and their one runner, the running of hooks, settings, refusals and
-the reports of debug mode.")
+jobs in the background and their one runner, the running of hooks, settings, where the
+line and column numbers a person sees start, refusals and the reports of debug mode.")
   (:export #:define-record #:document-accessors #:one-line #:control-code-p #:host #:*host* #:host-wake #:jobs-of
            #:make-spares #:take-spare #:give-back-spare #:with-spare
            #:resource-directories #:own-variable #:foreign-library-p #:*source-tree*
@@ -35,6 +36,8 @@ the reports of debug mode.")
            #:define-setting #:seconds-in-words #:setting-values #:setting-values-words #:setting-value-fault
            #:set-setting #:setting-standard-value #:setting-in-force #:settings-snapshot #:put-back-misfit-settings
            #:settings-watch #:make-settings-watch #:settings-moved-p
+           ;; the line and column numbers a person sees and types
+           #:user-count-number #:user-count-index
            #:host-secret-buffer-p #:secret-buffer-p #:failure-words #:note-editor-busy
            #:start-hang-watch #:*hang-report-seconds* #:lock-fd #:unlock-fd #:open-rotated-log
            ;; work stopped at once

@@ -416,7 +416,7 @@ no place."
                   (rope (tuatara.buffer:buffer-text buffer))
                   (at (doc-byte doc server (tuatara.text:json-get range "start")))
                   (line (tuatara.text:byte->line rope at)))
-             (make-definition (format nil "~d: ~a" (1+ line) (shown-line-text rope line))
+             (make-definition (format nil "~d: ~a" (user-count-number line :line) (shown-line-text rope line))
                               (tuatara.buffer:buffer-name buffer)
                               (lambda ()
                                 (if (live-buffer-p buffer) (values buffer (min at (tuatara.buffer:buffer-size buffer)))
@@ -428,7 +428,7 @@ no place."
 identifier (URI) names, as a DEFINITION."
   (let ((path (uri-path uri))
         (line (tuatara.text:json-integer start "line")))
-    (make-definition (format nil "~d: ~a" (1+ line) (if path (location-line server path line) ""))
+    (make-definition (format nil "~d: ~a" (user-count-number line :line) (if path (location-line server path line) ""))
                      (if path (abbreviated-path path) uri)
                      (lambda ()
                        (multiple-value-bind (buffer at) (uri-place server uri start :visit t)

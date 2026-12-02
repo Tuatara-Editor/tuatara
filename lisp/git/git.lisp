@@ -1926,7 +1926,7 @@ line is first found in what is staged, past the changes not staged above it
                                            (if (eq how :stage)
                                                "No change at line ~d left to stage"
                                                "No change staged at line ~d"))
-                                       line)
+                                       (user-count-number (1- line) :line))
                               (git-refresh-repository top))
                             :buffer buffer))))))
 

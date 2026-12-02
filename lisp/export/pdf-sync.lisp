@@ -288,7 +288,8 @@ that makes the PDF again, named when there is no PDF or no SyncTeX file."
                            (cond ((null read) (message "The SyncTeX file of ~a could not be read: ~a" pdf-name why))
                                  ((not (live-buffer-p view)))
                                  ((null page)
-                                  (message "~a does not say where line ~d of ~a is" pdf-name line
+                                  (message "~a does not say where line ~d of ~a is" pdf-name
+                                           (user-count-number (1- line) :line)
                                            (tuatara.io:native-file-name tex)))
                                  (t (let ((marked (pdf-view-show-place view page left top right bottom)))
                                       (message "~a: page ~d~:[ (the page alone: pictures are not shown here)~;~]"
@@ -316,7 +317,8 @@ are not shown, the PDF's text is turned to the page."
        (let* ((pdf (replaced-type file "pdf"))
               (pdf-stamp (tuatara.io:path-stamp pdf))
               (stamp (tuatara.io:path-stamp file))
-              (asked (format nil "~a line ~d" (tuatara.io:native-file-name file) line)))
+              (asked (format nil "~a line ~d" (tuatara.io:native-file-name file)
+                             (user-count-number (1- line) :line))))
          (flet ((show (&optional job)
                   (declare (ignore job))
                   (show-line-in-pdf-at asked file line pdf 'latex-export-pdf-buffer)))
@@ -332,7 +334,8 @@ are not shown, the PDF's text is turned to the page."
                (t (flet ((show (&optional job)
                            ;; the export just made, when it was made again
                            (let ((kept (if job (org-pdf-source-of job) kept)))
-                             (show-line-in-pdf-at (format nil "~a line ~d" (tuatara.io:native-file-name file) line)
+                             (show-line-in-pdf-at (format nil "~a line ~d" (tuatara.io:native-file-name file)
+                                                          (user-count-number (1- line) :line))
                                                   (org-pdf-source-tex kept) (org-latex-line kept line)
                                                   (org-pdf-source-pdf kept) 'org-export-latex-pdf-buffer))))
                     (if (org-export-current-p kept buffer)
@@ -365,10 +368,12 @@ file beside the PDF, or the Org file it was exported from in this session."
                                 (values shown line))
                           (if source
                               (progn (show-file-line source at :other t)
-                                     (message "Page ~d: ~a line ~d" page (tuatara.io:native-file-name source) at))
+                                     (message "Page ~d: ~a line ~d" page (tuatara.io:native-file-name source)
+                                              (user-count-number (1- at) :line)))
                               (message "Page ~d comes from ~a line ~d, not opened: ~
 only files in the directory of ~a are"
-                                       page file line (tuatara.io:native-file-name tex)))))))))))))
+                                       page file (user-count-number (1- line) :line)
+                                       (tuatara.io:native-file-name tex)))))))))))))
 
 (define-command pdf-view-show-source ()
   "Show the line of the LaTeX file that made the part of the page shown, in

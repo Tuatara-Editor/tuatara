@@ -11,7 +11,7 @@
   (:import-from #:tuatara.io #:directory-name)
   (:import-from #:tuatara.runtime #:define-record #:reporting-errors #:handling-errors-reported
                 #:ignoring-errors-reported #:refusal #:refuse
-                #:define-setting)
+                #:define-setting #:user-count-number)
   (:import-from #:tuatara.git
                 #:git-failure-words #:git-hash-p #:git-network-environment #:run-git-program)
   (:import-from #:tuatara.defaults

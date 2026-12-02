@@ -7,7 +7,7 @@
 (uiop:define-package #:tuatara.export
     (:use #:cl #:tuatara.command #:tuatara.modes #:tuatara.dates #:tuatara-user)
   (:import-from #:tuatara.runtime #:define-record #:jobs-of #:ignoring-errors-reported #:refusal #:refuse
-                #:*secret-at-hand* #:define-setting #:bisect)
+                #:*secret-at-hand* #:define-setting #:bisect #:user-count-number)
   (:import-from #:tuatara.text #:name-char-p #:text-lines)
   (:import-from #:tuatara.defaults
                 #:buffer-in-mode #:*built-in-latex-templates* #:code-point-label

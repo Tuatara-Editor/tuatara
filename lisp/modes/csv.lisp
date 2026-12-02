@@ -667,23 +667,26 @@ one."
 
 (defmethod mode-line-extra ((mode csv-mode) buffer)
   "What the mode line says of the column point is in (CSV-COLUMN-WORDS),
-worked out once for the text, point, separator and header setting as they are."
+worked out once for the text, point, separator, header setting and
+*COLUMN-NUMBER-START* as they are."
   (let ((version (tuatara.buffer:buffer-version buffer))
         (point (tuatara.buffer:buffer-point buffer))
         (delimiter (csv-delimiter buffer))
         (header (list-header-p buffer))
+        (start (user-count-number 0 :column))
         (kept (tuatara.buffer:buffer-local buffer 'csv-mode-line)))
     (if (and kept (eq (first kept) version) (eql (second kept) point)
-             (eql (third kept) delimiter) (eq (fourth kept) header))
-        (fifth kept)
+             (eql (third kept) delimiter) (eq (fourth kept) header) (eql (fifth kept) start))
+        (sixth kept)
         (let ((words (csv-column-words buffer point)))
-          (setf (tuatara.buffer:buffer-local buffer 'csv-mode-line) (list version point delimiter header words))
+          (setf (tuatara.buffer:buffer-local buffer 'csv-mode-line) (list version point delimiter header start words))
           words))))
 
 (defun csv-column-words (buffer point)
-  "What the mode line of BUFFER says of the column POINT is in: col 2 price,
-the fields counted from the start of its record (CSV-RECORD-START); NIL on a
-record too long to read at every key."
+  "What the mode line of BUFFER says of the column POINT is in: col 3 price,
+the fields counted from the start of its record (CSV-RECORD-START), the first
+numbered as *COLUMN-NUMBER-START* says; NIL on a record too long to read at
+every key."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (line-start (tuatara.text:rope-line-start rope point))
          (record (csv-record-start buffer line-start)))
@@ -691,9 +694,8 @@ record too long to read at every key."
       (multiple-value-bind (r field) (csv-scan rope record point (csv-delimiter buffer) 0 nil :ranges nil)
         (declare (ignore r))
         (let ((header (and (list-header-p buffer) (csv-header-name buffer field))))
-          (format nil "col ~:d~@[ ~a~]" field (and header
-                                                   (plusp (length header))
-                                                   (tuatara.display:shorten-string header 24))))))))
+          (format nil "col ~:d~@[ ~a~]" (user-count-number field :column)
+                  (and header (plusp (length header)) (tuatara.display:shorten-string header 24))))))))
 
 (define-command csv-define-separator (:cursors :once)
   "Ask for the character that separates the fields of this buffer and show

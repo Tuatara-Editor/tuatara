@@ -299,7 +299,7 @@ the same octet of BUFFER."
                         (destructuring-bind (position needle inside name) f
                           (declare (ignore inside name))
                           (let* ((octet (tuatara.text:char->byte rope position))
-                                 (line (1+ (line-number octet)))
+                                 (line (user-count-number (line-number octet) :line))
                                  ;; one entry, the place, on both its lines
                                  (entry (list :place buffer octet)))
                             (funcall put (format nil "  ~a:~d  ~a" (tuatara.buffer:buffer-name buffer) line needle)

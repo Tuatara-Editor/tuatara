@@ -145,8 +145,8 @@ unused, so nothing is done until it is. Who signed a source's versions is
 still remembered: a package fetched from it again is checked against that
 signer."
   (if *init-file-stop*
-      (message "The init file was not read to its end (~d: ~a); nothing is deleted until it is"
-               (car *init-file-stop*) (cdr *init-file-stop*))
+      (message "The init file was not read to its end (line ~d: ~a); nothing is deleted until it is"
+               (user-count-number (1- (car *init-file-stop*)) :line) (cdr *init-file-stop*))
       (start-sweep-job (make-package-sweep :look nil)
                        (lambda (job)
                          (setf (package-sweep-directories job)

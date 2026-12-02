@@ -58,13 +58,13 @@ Figure 17.1 shows the screen with a letter above and a shell below.
  Thank you for the books. I will bring
  them on Saturday.
 
- TUATARA[N]  council.txt                 L3  C1  Text
+ TUATARA[N]  council.txt                 L3  C2  Text
  ~/letters$ ls
  council.txt  thanks.txt
  ~/letters$ wc -w council.txt
  41 council.txt
  ~/letters$ _
- TUATARA[I] P *terminal*  L5 C13  Terminal  ~/letters
+ TUATARA[I] P *terminal*  L5 C14  Terminal  ~/letters
 #+end_example
 
 The lower window is the terminal. Its mode line says =Terminal=, and

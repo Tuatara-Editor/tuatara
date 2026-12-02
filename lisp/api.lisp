@@ -200,7 +200,9 @@ next day."
     tuatara.runtime:job-program-started tuatara.runtime:running-job take-in-soon heap-budget
     ;; failures nothing can be done about, kept in the debug log, and failures said
     tuatara.runtime:ignoring-errors-reported tuatara.runtime:*secret-at-hand* tuatara.runtime:failure-words
-    tuatara.runtime:refuse
+    tuatara.runtime:refuse tuatara.runtime:refusal
+    ;; line and column numbers as a person sees and types them, from indexes counted from 0
+    tuatara.runtime:user-count-number tuatara.runtime:user-count-index
     ;; hooks, each a list a package adds its function to
     *post-self-insert-functions* tuatara.buffer:*kill-buffer-functions* *kill-buffer-query-functions*
     tuatara.command:*mode-line-functions* *health-decoder-functions* *preview-text-functions*

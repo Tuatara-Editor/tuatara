@@ -155,7 +155,8 @@ takes no settings."
 (defun org-export-note-at (node format &rest arguments)
   "Say, after the document is made, FORMAT with ARGUMENTS, of the :EXPORT:
 drawer NODE, naming its line."
-  (export-note "Line ~d, an :EXPORT: drawer: ~?" (1+ (count #\Newline *org-export-text* :end (org-node-begin node)))
+  (export-note "Line ~d, an :EXPORT: drawer: ~?"
+               (user-count-number (count #\Newline *org-export-text* :end (org-node-begin node)) :line)
                format arguments))
 
 (defun org-export-drawer-settings (drawer)

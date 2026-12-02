@@ -2,7 +2,7 @@
 ;; ARGUMENTS (REQUIRED OPTIONAL KEYS REST OTHER-KEYS); (:setting NAME); (:init NAME KIND ARGUMENTS), the init
 ;; file's functions and macros; (:keywords LOAD-PACKAGE KEYWORDS); (:flag OPTION), the command line's
 ;; options; (:command PACKAGE NAME).
-(:version "0.90.53")
+(:version "0.90.54")
 (:api "*BUFFERS-ASKED-ABOUT*" :variable)
 (:api "*BUILD*" :variable)
 (:api "*BUILT-AT*" :variable)
@@ -409,6 +409,7 @@
 (:api "REAL-PATH-OR-PARENT" :function (1 nil nil nil nil))
 (:api "REDRAW-TABLE-ROWS" :function (2 nil nil nil nil))
 (:api "REFILTER-SEARCH-FILTERS" :function (1 nil nil nil nil))
+(:api "REFUSAL" :name)
 (:api "REFUSE" :function (1 nil nil t nil))
 (:api "REMOTE-COPY-ORIGIN" :function (1 nil nil nil nil))
 (:api "REMOVE-FILE" :function (1 nil nil nil nil))
@@ -519,6 +520,8 @@
 (:api "UIOP:STRING-SUFFIX-P" :function (2 nil nil nil nil))
 (:api "UNIQUE-BUFFER-NAME" :function (1 nil nil nil nil))
 (:api "UNTRUSTED-PATH-P" :function (1 nil nil nil nil))
+(:api "USER-COUNT-INDEX" :function (2 nil ("BELOW" "FROM") nil nil))
+(:api "USER-COUNT-NUMBER" :function (2 nil nil nil nil))
 (:api "USER-PROGRAM-PATH" :function (1 nil ("SETTING") nil nil))
 (:api "UTC-TIME-WORDS" :function (1 nil nil nil nil))
 (:api "UTF-16-TEXT" :function (1 nil ("BIG-ENDIAN" "END" "START" "WHOLE") nil nil))
@@ -1986,6 +1989,7 @@
 (:setting "*CLIENT-KEPT-WITHOUT-BUFFERS*")
 (:setting "*CLIPBOARD-SIZE-LIMIT*")
 (:setting "*CODE-FILES-MAKE-DIRECTORIES*")
+(:setting "*COLUMN-NUMBER-START*")
 (:setting "*COMMENT-COLUMN*")
 (:setting "*COMPILE-COMMAND*")
 (:setting "*COMPILE-OUTPUT-LIMIT*")
@@ -2090,6 +2094,8 @@
 (:setting "*LATEX-SANS-FONT*")
 (:setting "*LEADER-KEY*")
 (:setting "*LIGHT-THEME*")
+(:setting "*LINE-COL-COUNT-DWIM*")
+(:setting "*LINE-NUMBER-START*")
 (:setting "*LINE-NUMBERS-DEFAULT*")
 (:setting "*LINE-NUMBERS-MODES*")
 (:setting "*LINE-RECORD-MODES*")

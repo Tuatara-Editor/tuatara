@@ -427,7 +427,8 @@ the corpus's root, only those of files in it, their paths from it."
         when (uiop:string-prefix-p inside path)
           collect (let* ((shown (string-left-trim '(#\Space #\Tab) text))
                          (long (> (length shown) 200)))
-                    (make-candidate (format nil "~a:~d: ~a" (subseq path (length inside)) line
+                    (make-candidate (format nil "~a:~d: ~a" (subseq path (length inside))
+                                            (user-count-number (1- line) :line)
                                             (if long (subseq shown 0 200) shown))
                                     :value (list (concatenate 'string (file-corpus-root corpus) path) line offset
                                                  (and (not long) shown))))))

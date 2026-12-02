@@ -776,6 +776,34 @@ are the same colour unless you set them apart.
 
 #+table: faces :current-line :current-column :soft-wrap-row :display-fill-column :invisible-character :current-line-number :raw-byte :right-to-left :stored-order
 
+** Where line and column numbers start
+
+Tuatara calls the first line of a buffer line 1 and the first column of a line
+column 1, as most editors do. If you would rather count from 0, as programs
+count inside, set =*line-number-start*= or =*column-number-start*= to 0. Each
+takes 0 or 1 and nothing else.
+
+Every number you see or type as a line or a column follows them: the =L= and
+=C= of the mode line and the =col= of a CSV file's, the numbers beside the
+lines, ~M-g g~ (modal: ~:~), a =+LINE:COLUMN= before a file on the command
+line, a CSV file's =$1= and the lines and columns that help, lists and
+messages name. Numbers another program writes, a compiler's errors or the
+lines of =grep -n=, are read as that program counts them, and shown to you as
+the settings say.
+
+A package or a command may count from 0 while you count from 1, as a CSV
+package does when its =$0= is the first column. =*line-col-count-dwim*= says
+what such a number below your first means. With =t=, the default, it is read
+as that package counts, so its =$0= is still the first column. With =nil= it is
+refused, and the echo area says why. A number from your first up is always
+read your way.
+
+#+begin_src lisp
+(setf *line-number-start* 0 *column-number-start* 0)
+#+end_src
+
+#+table: settings *line-number-start* *column-number-start* *line-col-count-dwim*
+
 ** The calendar
 
 ~C-x n a~ shows the calendar in a window below the one you are in: the month

@@ -42,8 +42,8 @@ a raw octet, that it is one, and its value."
 (defun cursor-position-text (buffer position)
   "What \\[what-cursor-position] says of octet POSITION in BUFFER: the character
 there and its codes, point as a count of characters from 1, of how many and as
-a share of them, the octet and the column; the counts shown as … while a large
-text's lines are still counted."
+a share of them, the octet and the column (from *COLUMN-NUMBER-START*); the
+counts shown as … while a large text's lines are still counted."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (indexed (tuatara.text:rope-indexed-p rope))
          (char (tuatara.buffer:buffer-char-at buffer position))
@@ -53,7 +53,7 @@ text's lines are still counted."
             (and char (format nil "~a ~a" (char-shown-as char) (char-codes-text char)))
             (and at (1+ at)) chars
             (and at (round (* 100 at) (max 1 chars)))
-            position (tuatara.buffer:buffer-column buffer position))))
+            position (user-count-number (tuatara.buffer:buffer-column buffer position) :column))))
 
 (define-command what-cursor-position (:cursors :once)
   "Say in the echo area which character is at point, with its code in decimal,
@@ -128,8 +128,8 @@ marked."
                         (and indexed (1+ (tuatara.text:byte->char rope position)))
                         (and indexed (tuatara.text:rope-chars rope))
                         position
-                        (and indexed (1+ (tuatara.text:byte->line rope position)))
-                        (tuatara.buffer:buffer-column buffer position))))
+                        (and indexed (user-count-number (tuatara.text:byte->line rope position) :line))
+                        (user-count-number (tuatara.buffer:buffer-column buffer position) :column))))
     (with-output-to-string (out)
       (cond ((null char)
              (format out "Point is at the end of the buffer.~%~%  position     ~a~%" place))

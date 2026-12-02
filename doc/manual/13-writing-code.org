@@ -211,8 +211,8 @@ shfmt for shell scripts. The section on language servers covers it.
    undo that.
 6. Try the tab setting. Press ~M-x~, type =indent-with-tabs-mode= and press ~RET~.
    Press ~g g~, ~j j~ to reach the =total= line, ~I~, type four blanks and
-   press ~C-g~. Press ~>~, then ~M-m~. The mode line says =C1=: the
-   indentation is one tab character. With spaces it says =C4=. Run the command
+   press ~C-g~. Press ~>~, then ~M-m~. The mode line says =C2=: the
+   indentation is one tab character. With spaces it says =C5=. Run the command
    again to switch back. Lines already in the right column are left as they
    are, which is why you spoil one first.
 #+end_try
@@ -795,8 +795,9 @@ form of the errors of GCC and Clang, of rustc and cargo, of Python, and the
 warnings in =:compile-warning= and notes in =:compile-note=. ~M-g n~
 (=next-place=) goes to the next place and ~M-g p~ (=previous-place=) to the one
 before, from any buffer. At the end of the list the echo area says there are no
-more. Tuatara counts columns from 0, while compilers usually count from 1, so a
-compiler's column 5 shows as column 4 in the mode line.
+more. A compiler's line and column are read as the compiler counts them, from
+1, and the mode line shows the place as =*line-number-start*= and
+=*column-number-start*= say.
 
 The same two keys go through any list of places made last: the lines found by a
 search of files (~M-s g~), the problems a language server found in a buffer, or

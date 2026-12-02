@@ -138,37 +138,47 @@ field the first record or the header has is offered, empty or not, up to
 (defun answered-field (answer offered keyed)
   "The field ANSWER names among OFFERED (as OFFERED-FIELDS gives them): a
 name (in any case when none is written so); for fields that go by their
-number, a number, or $ and a number ($0 the first); for KEYED fields, any
-other name as typed. NIL for the whole record (an empty answer, \"whole
-record\" or $*); :UNKNOWN for anything else."
+number, a number, or $ and a number, the first numbered as
+*COLUMN-NUMBER-START* says ($1 as standard), a number below it refused
+\(USER-COUNT-INDEX); for KEYED fields, any other name as typed. NIL for the
+whole record (an empty answer, \"whole record\" or $*); :UNKNOWN for anything
+else."
   (let ((answer (string-trim " " answer)))
     (cond ((or (string= answer "") (string-equal answer "whole record") (string= answer "$*")) nil)
           ((second (find answer offered :key #'first :test #'equal)))
           ((second (find answer offered :key #'first :test (lambda (a b) (and b (string-equal a b))))))
           (keyed answer)
           (t (let ((number (whole-number (string-left-trim "$" answer))))
-               (if (and number (>= number 0)) number :unknown))))))
+               (if number (user-count-index number :column) :unknown))))))
 
 (defun read-offered-field (offered keyed prompt
-                           &key (words (lambda (field) (if (integerp field) (format nil "$~d" field) field))))
+                           &key (words (lambda (field)
+                                         (if (integerp field)
+                                             (format nil "$~d" (user-count-number field :column))
+                                             field))))
   "Ask with PROMPT for one of OFFERED, fields as OFFERED-FIELDS gives them,
 offering the whole record first, then each by its name, or by its number
-from 0 when it has none, the first record's value beside it; with KEYED, any
-name typed is taken. Two values: the field, NIL for the whole record; and
-what WORDS, a function of the field, names it by (\"$2\"), NIL for the whole
-record. An error for no such field."
+\(from *COLUMN-NUMBER-START*) when it has none, the first record's value
+beside it; with KEYED, any name typed is taken. Two values: the field, NIL
+for the whole record; and what WORDS, a function of the field, names it by
+\(\"$2\"), NIL for the whole record. An error for no such field."
   (let* ((candidates (cons (make-candidate "whole record" :annotation "the line as it is")
                            (loop for (name field sample) in offered
                                  for shown = (and sample (tuatara.display:shorten-string sample 40 :one-line t))
                                  collect (if name
-                                             (make-candidate name :annotation (format nil "~:[~*~;$~d ~]~@[~a~]"
-                                                                                      (integerp field) field shown))
-                                             (make-candidate (format nil "$~d" field) :annotation (or shown ""))))))
+                                             (make-candidate name :annotation
+                                                             (format nil "~@[$~d ~]~@[~a~]"
+                                                                     (and (integerp field)
+                                                                          (user-count-number field :column))
+                                                                     shown))
+                                             (make-candidate (format nil "$~d" (user-count-number field :column))
+                                                             :annotation (or shown ""))))))
          (answer (completing-read prompt candidates :keep-order t))
          (field (answered-field answer offered keyed)))
     (when (eq field :unknown)
-      (refuse "No such column~@[: ~a~] (~:[~;a name, or ~]a number from 0)"
-              (and (not *secret-at-hand*) (string-trim " " answer)) (some #'first offered)))
+      (refuse "No such column~@[: ~a~] (~:[~;a name, or ~]a number from ~d)"
+              (and (not *secret-at-hand*) (string-trim " " answer)) (some #'first offered)
+              (user-count-number 0 :column)))
     (values field (and field (funcall words field)))))
 
 (defun read-record-field (buffer fields prompt)
@@ -179,12 +189,13 @@ words naming it, \"$2\" or its name."
 
 (defun read-list-column (list prompt)
   "Ask with PROMPT for a column of LIST, a table made by RENDER-TABLE-LIST,
-by its title (READ-OFFERED-FIELD): two values, its number from 0, NIL for
+by its title (READ-OFFERED-FIELD): two values, its index from 0, NIL for
 the whole line, and its title."
   (let ((offered (list-table-columns list)))
     (read-offered-field offered nil prompt
                         :words (lambda (column)
-                                 (or (first (find column offered :key #'second)) (format nil "$~d" column))))))
+                                 (or (first (find column offered :key #'second))
+                                     (format nil "$~d" (user-count-number column :column)))))))
 
 (defun filter-line-matcher (buffer)
   "What a filter of BUFFER's lines tries its pattern on: in a file of records

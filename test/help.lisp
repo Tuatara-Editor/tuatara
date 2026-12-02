@@ -140,14 +140,14 @@
   ;; C-x =: the character at point, its codes, and where point is
   (multiple-value-bind (f editor) (run-keys "C-x =" :text "héllo" :width 100)
     (declare (ignore editor))
-    (true (tuatara.frontend.fake:fake-frame-showing f "Char: h (104, #o150, #x68) point=1 of 5 (0%) octet=0 column=0")))
+    (true (tuatara.frontend.fake:fake-frame-showing f "Char: h (104, #o150, #x68) point=1 of 5 (0%) octet=0 column=1")))
   (multiple-value-bind (f editor) (run-keys "l C-x =" :text "héllo" :width 100)
     (declare (ignore editor))
     (true (tuatara.frontend.fake:fake-frame-showing f
-                                                    "Char: é (233, #o351, #xe9) point=2 of 5 (20%) octet=1 column=1")))
+                                                    "Char: é (233, #o351, #xe9) point=2 of 5 (20%) octet=1 column=2")))
   (multiple-value-bind (f editor) (run-keys "M-> C-x =" :text "héllo" :width 100)
     (declare (ignore editor))
-    (true (tuatara.frontend.fake:fake-frame-showing f "point=6 of 5 (100%) octet=6 column=5")))
+    (true (tuatara.frontend.fake:fake-frame-showing f "point=6 of 5 (100%) octet=6 column=6")))
   ;; C-u C-x =: all of it in *Help*
   (multiple-value-bind (f editor) (run-keys "l C-u C-x =" :text "héllo" :width 100 :height 30)
     (declare (ignore f editor))

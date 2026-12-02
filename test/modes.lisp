@@ -162,19 +162,19 @@ goes on. More."))
     (is equal '((0 1 :csv-column-0) (2 8 :csv-column-1) (9 12 :csv-column-2))
         (aref (tuatara.frontend.fake:fake-spans f) 1))
     ;; the mode line names the mode and the column at point with its header
-    (true (tuatara.frontend.fake:fake-frame-showing f "CSV" "col 0 id")))
+    (true (tuatara.frontend.fake:fake-frame-showing f "CSV" "col 1 id")))
   ;; moving to the third column of the second line shows its header
   (let ((f (csv-spans "j w w w w" (format nil "id,name,price~%1,\"a, b\",3.5~%"))))
-    (true (tuatara.frontend.fake:fake-frame-showing f "col 2 price")))
+    (true (tuatara.frontend.fake:fake-frame-showing f "col 3 price")))
   ;; a quoted field going on over a line break: the line after is still that record
   (let ((f (csv-spans "j j l l l l l l" (format nil "a,b,c~%\"multi~%line\",2,3~%"))))
-    (true (tuatara.frontend.fake:fake-frame-showing f "col 1 b"))
+    (true (tuatara.frontend.fake:fake-frame-showing f "col 2 b"))
     (is equal '((0 5 :csv-column-0) (6 7 :csv-column-1) (8 9 :csv-column-2))
         (aref (tuatara.frontend.fake:fake-spans f) 2)))
   ;; a byte-order mark the file begins with is no part of the first column's name
   (let ((f (csv-spans "j" (format nil "~aid,name~%1,a~%" (code-char #xfeff)))))
-    (true (tuatara.frontend.fake:fake-frame-showing f "col 0 id "))
-    (false (tuatara.frontend.fake:fake-frame-showing f (format nil "col 0 ~aid" (code-char #xfeff)))))
+    (true (tuatara.frontend.fake:fake-frame-showing f "col 1 id "))
+    (false (tuatara.frontend.fake:fake-frame-showing f (format nil "col 1 ~aid" (code-char #xfeff)))))
   ;; the header's names: quotes taken off, a doubled quote one, the byte-order mark no part of the first;
   ;; a quote opens a field only where it begins, the spaces after it left out
   (let ((b (tuatara.buffer:make-buffer "*csv-header*" :text (format nil "~aid,\"a, \"\"b\"\"\" ,c~c~%1,2,3~%" (code-char #xfeff) #\Return))))
@@ -388,7 +388,7 @@ the buffer killed."
            (let ((tuatara.defaults:*config-file* file))
              ;; bound in CSV buffers ...
              (let ((f (csv-spans "C-c e" (format nil "a,b~%c,d~%"))))
-               (true (tuatara.frontend.fake:fake-frame-showing f "L3 C0")))
+               (true (tuatara.frontend.fake:fake-frame-showing f "L3 C1")))
              ;; ... not elsewhere
              (multiple-value-bind (f editor) (run-keys "C-c e" :text "abc")
                (is = 0 (session-point editor))
@@ -540,10 +540,10 @@ the buffer killed."
   (flet ((last-screen-has (f text)
            (some (lambda (row) (search text row)) (tuatara.frontend.fake:fake-screen f))))
     (let ((f (csv-spans "C-e" (format nil "id,name,town~%1,a,b~%"))))
-      (true (last-screen-has f "col 2 town")))
+      (true (last-screen-has f "col 3 town")))
     (let ((f (csv-spans "C-e C-x / t" (format nil "id,name,town~%1,a,b~%"))))
-      (true (last-screen-has f "col 2"))
-      (false (last-screen-has f "col 2 town")))))
+      (true (last-screen-has f "col 3"))
+      (false (last-screen-has f "col 3 town")))))
 
 (define-test (modes org-line-starting-with-emphasis-is-prose)
   ;; a headline is stars and a blank; a line that opens with *bold* text is filled like any other

@@ -552,10 +552,11 @@ when its time ran out and :STOPPED for a key."
             nil (car hidden))))
 
 (defun split-where (rope position)
-  "Where POSITION of the text ROPE is, in words: on which line, or at which
-octet while the lines of a large text are still being counted."
+  "Where POSITION of the text ROPE is, in words: on which line (from
+*LINE-NUMBER-START*), or at which octet while the lines of a large text are
+still being counted."
   (if (tuatara.text:rope-indexed-p rope)
-      (format nil "on line ~:d" (1+ (tuatara.text:byte->line rope position)))
+      (format nil "on line ~:d" (user-count-number (tuatara.text:byte->line rope position) :line))
       (format nil "at octet ~:d" position)))
 
 (defun places-agree-p (buffer places)

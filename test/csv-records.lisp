@@ -201,7 +201,7 @@ newline outside double quotes, or the end."
       (list-records-after "C-x h M-x s o r t - f i e l d s RET C I T Y RET"
                           (format nil "NAME,CITY~%Zed,\"Nelson~%North\"~%Amy,Auckland~%Bob,Nelson~%")))
   (is string= (format nil "N,V~%a,9~%b,10~%c,\"100\"~%")
-      (list-records-after "C-x h M-x s o r t - n u m e r i c - f i e l d s RET 1 RET"
+      (list-records-after "C-x h M-x s o r t - n u m e r i c - f i e l d s RET 2 RET"
                           (format nil "N,V~%b,10~%c,\"100\"~%a,9~%")))
   (is string= (format nil "N,V~%c,\"100\"~%b,10~%a,9~%")
       (list-records-after "C-x h M-x s o r t - n u m e r i c - f i e l d s - r e v e r s e RET V RET"
@@ -230,7 +230,7 @@ newline outside double quotes, or the end."
     (with-records (f buffer path) ('("C-x / s c RET") :text text)
       (is equal '("n,x,y" "c,d,e") (records-shown buffer)))
     (with-records (f buffer path) ('() :text text)
-      (is string= "col 0 n" (tuatara.defaults::csv-column-words buffer (search "c,d" text))))
+      (is string= "col 1 n" (tuatara.defaults::csv-column-words buffer (search "c,d" text))))
     (let ((line (format nil "a,12\" pipe,b")))
       (is = 3 (tuatara.defaults::csv-field-spans line 0 (length line) 44
                                                  (make-array 0 :element-type 'fixnum)))

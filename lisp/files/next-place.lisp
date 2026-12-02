@@ -92,9 +92,11 @@ said. With POSITION NIL, only show BUFFER. Returns BUFFER."
 
 (defun show-start-places (places)
   "Put point on the line asked for in each of PLACES, the files the editor was
-started with, each (PATH LINE COLUMN) with COLUMN or NIL: a line past the end
-goes to the last line, and that is said, as is a file not shown as text. The
-file in the selected window is shown with the line in the middle."
+started with, each (PATH LINE COLUMN) with COLUMN or NIL, both numbered as
+*LINE-NUMBER-START* and *COLUMN-NUMBER-START* say: a line past the end goes
+to the last line, and that is said, as are a number below the first and a
+file not shown as text. The file in the selected window is shown with the line
+in the middle."
   (let ((notes '()))
     (loop for (path line column) in places
           for buffer = (buffer-visiting path)
@@ -102,12 +104,18 @@ file in the selected window is shown with the line in the middle."
                    ((not (and (tuatara.buffer:buffer-file buffer) (not (tuatara.display:hex-view-p buffer))))
                     (push (format nil "~a is not shown as text: line ~d not gone to" (abbreviated-path path) line)
                           notes))
-                   (t (multiple-value-bind (byte past) (line-place buffer line :column column)
-                        (goto-shown buffer byte)
-                        (when past
-                          (push (format nil "~a has no line ~:d: at its last line" (abbreviated-path path) line) notes))
-                        (when (eq buffer (tuatara.display:window-buffer (current-window)))
-                          (tuatara.display:window-recenter (current-window)))))))
+                   (t (handler-case
+                          (multiple-value-bind (byte past)
+                              (line-place buffer (1+ (user-count-index line :line))
+                                          :column (and column (1+ (user-count-index column :column))))
+                            (goto-shown buffer byte)
+                            (when past
+                              (push (format nil "~a has no line ~:d: at its last line" (abbreviated-path path) line)
+                                    notes))
+                            (when (eq buffer (tuatara.display:window-buffer (current-window)))
+                              (tuatara.display:window-recenter (current-window))))
+                        (refusal (refused)
+                          (push (format nil "~a: ~a" (abbreviated-path path) refused) notes))))))
     (when notes (message "~{~a~^; ~}" (nreverse notes)))))
 
 (defgeneric entry-place (mode entry)

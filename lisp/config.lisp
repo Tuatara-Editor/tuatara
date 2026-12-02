@@ -365,7 +365,7 @@ defined in FILE (NOTE-INIT-FILE-DEFINITION), where help shows them."
              (when (eq *init-file-outcome* :read)
                (setf *init-file-outcome* (cons :error (princ-to-string e))
                      *init-file-stop* (cons line (tuatara.text:one-line (princ-to-string e)))))
-             (message "Error in ~a, line ~d: ~a" (namestring file) line e)))
+             (message "Error in ~a, line ~d: ~a" (namestring file) (user-count-number (1- line) :line) e)))
       (let* ((path (namestring (truename file)))
              (stopped (map-text-forms text (lambda (form line)
                                              (let ((settings (settings-snapshot)))

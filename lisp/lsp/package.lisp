@@ -9,7 +9,7 @@
   (:import-from #:tuatara.buffer #:buffer-read-only-p)
   (:import-from #:tuatara.runtime #:define-record #:reporting-errors #:handling-errors-reported
                 #:ignoring-errors-reported #:refusal #:refuse
-                #:run-hook-until-success #:define-setting)
+                #:run-hook-until-success #:define-setting #:user-count-number)
   (:import-from #:tuatara.defaults #:point
                 #:*after-save-functions* #:*before-save-functions*
                 #:*outside-work-functions* #:*places-in-force* #:*save-path* #:*save-then*

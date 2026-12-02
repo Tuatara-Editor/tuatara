@@ -1168,12 +1168,12 @@ tiny pieces, a few lines each, so that a small text exercises it."
         (list-records-after (format nil "C-x / k C I T Y RET ~a RET" (typed-keys "^Napier, H"))
                             *list-records-sample*
                             :on-disk on-disk))
-    ;; by its number, from 0: the city, Auckland's records deleted, the header kept though it does not match
+    ;; by its number, from 1: the city, Auckland's records deleted, the header kept though it does not match
     (is string= (format nil "NAME,CITY,NOTE~%Bob,\"Napier, Hawke's Bay\",coffee~%Cat,Nelson,\"said \"\"hi\"\"\"~%")
-        (list-records-after "C-x / d 1 RET a u c k RET" *list-records-sample* :on-disk on-disk))
+        (list-records-after "C-x / d 2 RET a u c k RET" *list-records-sample* :on-disk on-disk))
     ;; a doubled quote read as one; a record short of the column does not match
     (is string= (format nil "NAME,CITY,NOTE~%Cat,Nelson,\"said \"\"hi\"\"\"~%")
-        (list-records-after (format nil "C-x / k $ 2 RET ~a RET" (typed-keys "\"hi\"$"))
+        (list-records-after (format nil "C-x / k $ 3 RET ~a RET" (typed-keys "\"hi\"$"))
                             *list-records-sample*
                             :on-disk on-disk))
     ;; the whole record
@@ -1190,11 +1190,11 @@ tiny pieces, a few lines each, so that a small text exercises it."
     ;; a log by the date its lines begin with, compared as a date, as written and in UTC
     (let ((log (format nil "2026-06-29T22:10:04+02:00 login aroha~%2026-06-30T23:30:00-05:00 login hemi~%2026-07-01T00:15:00+02:00 login aroha~%2026-07-01 08:00:00 +0200 backup~%")))
       (is string= (format nil "2026-07-01T00:15:00+02:00 login aroha~%2026-07-01 08:00:00 +0200 backup~%")
-          (list-records-after (format nil "C-x / k $ 0 RET ~a RET" (typed-keys "[[:date>=2026-07-01:]]")) log
+          (list-records-after (format nil "C-x / k $ 1 RET ~a RET" (typed-keys "[[:date>=2026-07-01:]]")) log
                               :on-disk on-disk :mode "log-mode"))
       (is string= (format nil "2026-06-29T22:10:04+02:00 login aroha~%2026-07-01T00:15:00+02:00 login aroha~%")
           (list-records-after (format nil
-                                      "C-x h M-x k e e p - l i n e s RET $ 0 RET ~a RET"
+                                      "C-x h M-x k e e p - l i n e s RET $ 1 RET ~a RET"
                                       (typed-keys "[[:dateutc<2026-07-01:]]")) log
                                       :on-disk on-disk :mode "log-mode"))))
   ;; no such column: said, nothing changed
@@ -1208,7 +1208,7 @@ tiny pieces, a few lines each, so that a small text exercises it."
     (is string= "a b c" (session-text editor))
     (true (tuatara.frontend.fake:fake-frame-showing f "Not a file of records (a CSV, a log): list-delete-records was not run")))
   ;; one step to undo
-  (is string= *list-records-sample* (list-records-after "C-x / d 1 RET a u c k RET u" *list-records-sample*)))
+  (is string= *list-records-sample* (list-records-after "C-x / d 2 RET a u c k RET u" *list-records-sample*)))
 
 (define-test (search-filters column-past-the-line-limit-said)
   ;; a record longer than the limit has its column tried on its start alone: a filter
@@ -1236,21 +1236,21 @@ tiny pieces, a few lines each, so that a small text exercises it."
   (with-records (f buffer path) ((list "C-x / f C I T Y RET ^ a u c k RET" :tick) :text *list-records-sample*)
     (is string= *list-records-sample* (tuatara.buffer:buffer-string buffer))
     (is equal '("NAME,CITY,NOTE" "Ann,Auckland,tea" "Dan,Auckland") (records-shown buffer))
-    (is equal '("$1: ^auck") (mapcar #'tuatara.defaults::search-filter-words (tuatara.defaults::search-filters buffer))))
+    (is equal '("$2: ^auck") (mapcar #'tuatara.defaults::search-filter-words (tuatara.defaults::search-filters buffer))))
   ;; hidden by a column; the next filter narrows what it leaves
   (with-records (f buffer path)
-    ((list "C-x / h 1 RET ^ a u c k RET" :tick "C-x / s c o f RET" :tick) :text *list-records-sample*)
+    ((list "C-x / h 2 RET ^ a u c k RET" :tick "C-x / s c o f RET" :tick) :text *list-records-sample*)
 (is string= *list-records-sample* (tuatara.buffer:buffer-string buffer))
 (is equal '("NAME,CITY,NOTE" "Bob,\"Napier, Hawke's Bay\",coffee") (records-shown buffer))
 (is equal
-'("not $1: ^auck" "cof")
+'("not $2: ^auck" "cof")
 (mapcar #'tuatara.defaults::search-filter-words (tuatara.defaults::search-filters buffer))))
   ;; a log: the whole line hidden; the filters taken away show every line again
   (with-records (f buffer path) ((list "C-x / h RET I N F O RET" :tick) :type "log"
                                  :text (format nil "10:00 ERROR disk~%10:01 INFO up~%10:02 ERROR net~%"))
     (is equal '("10:00 ERROR disk" "10:02 ERROR net") (records-shown buffer)))
   ;; a large file: worked out in the background on all but two cores, as C-x / s is
-  (with-records (f buffer path) ((list "C-x / h 1 RET 7 RET" :tick
+  (with-records (f buffer path) ((list "C-x / h 2 RET 7 RET" :tick
                                        (lambda ()
                                          (loop repeat 500
                                                while (tuatara.runtime:jobs-of (tuatara.command:current-buffer)
@@ -1281,19 +1281,19 @@ tiny pieces, a few lines each, so that a small text exercises it."
 (define-test (search-filters first-line-a-record)
   ;; C-x / t in a CSV: the first line filtered with the rest, deleted when it does not match
   (is string= (format nil "Ann,Auckland~%Dan,Auckland~%")
-      (list-records-after "C-x / t C-x / k 1 RET ^ a u c k RET" *headerless-records*))
+      (list-records-after "C-x / t C-x / k 2 RET ^ a u c k RET" *headerless-records*))
   (is string= (format nil "Eve,Wellington~%")
-      (list-records-after "C-x / t C-x / d $ 1 RET a u c k RET" *headerless-records*))
+      (list-records-after "C-x / t C-x / d $ 2 RET a u c k RET" *headerless-records*))
   ;; the columns offered by number, the first record's values beside them, never as names
   (multiple-value-bind (f editor) (run-keys "M-x c s v - m o d e RET C-x / t C-x / k E v e RET"
                                             :text *headerless-records*
                                             :width 100)
     (is string= *headerless-records* (session-text editor))
     (true (tuatara.frontend.fake:fake-frame-showing f "First line a record like the rest"))
-    (true (tuatara.frontend.fake:fake-frame-showing f "No such column: Eve (a number from 0)")))
+    (true (tuatara.frontend.fake:fake-frame-showing f "No such column: Eve (a number from 1)")))
   ;; hidden by filters like the rest; the same key again keeps it shown as the header
   (let ((before nil))
-    (with-records (f buffer path) ((list "C-x / t" "C-x / f 1 RET ^ a u c k RET" :tick
+    (with-records (f buffer path) ((list "C-x / t" "C-x / f 2 RET ^ a u c k RET" :tick
                                          (lambda () (setf before (records-shown (tuatara.command:current-buffer))))
                                          "C-x / t" :tick)
                                    :text *headerless-records*)
@@ -1302,11 +1302,11 @@ tiny pieces, a few lines each, so that a small text exercises it."
       (true (tuatara.frontend.fake:fake-frame-showing f "First line the header, always shown"))))
   ;; *csv-header* nil for every CSV buffer; its first line no name in the mode line
   (let ((tuatara-user::*csv-header* nil))
-    (multiple-value-bind (f editor) (run-keys "M-x c s v - m o d e RET C-x / k 1 RET W RET"
+    (multiple-value-bind (f editor) (run-keys "M-x c s v - m o d e RET C-x / k 2 RET W RET"
                                               :text *headerless-records*
                                               :width 100)
       (is string= (format nil "Eve,Wellington~%") (session-text editor))
-      (false (tuatara.frontend.fake:fake-frame-showing f "col 0 Eve")))))
+      (false (tuatara.frontend.fake:fake-frame-showing f "col 1 Eve")))))
 
 (define-test (search-filters first-line-a-header)
   ;; a log's first line is a record; C-x / t makes it a header, shown and kept whatever the pattern
@@ -1329,9 +1329,9 @@ tiny pieces, a few lines each, so that a small text exercises it."
   (list-records-after (format nil "~a ~a RET ~a RET" keys (typed-keys column) (typed-keys pattern)) text :mode mode))
 
 (define-test (search-filters columns-of-every-record-file)
-  ;; a log by its words, $1 the second; named by its header once C-x / t makes the first line one
+  ;; a log by its words, $2 the second; named by its header once C-x / t makes the first line one
   (let ((log (format nil "10:00 ERROR disk~%10:01 INFO up ERROR~%10:02 ERROR net~%")))
-    (is string= (format nil "10:00 ERROR disk~%10:02 ERROR net~%") (by-column "log-mode" log "$1" "^ERROR$"))
+    (is string= (format nil "10:00 ERROR disk~%10:02 ERROR net~%") (by-column "log-mode" log "$2" "^ERROR$"))
     (is string= (format nil "time level message~%10:01 INFO up ERROR~%")
         (list-records-after (format nil "C-x / t C-x / k l e v e l RET ~a RET" (typed-keys "^INFO$"))
                             (format nil "time level message~%~a" log) :mode "log-mode")))
@@ -1341,7 +1341,7 @@ tiny pieces, a few lines each, so that a small text exercises it."
                                             :width 100
                                             :height 14)
     (declare (ignore editor))
-    (true (tuatara.frontend.fake:fake-frame-showing f "$6 /bin/bash")))
+    (true (tuatara.frontend.fake:fake-frame-showing f "$7 /bin/bash")))
   (is string= (format nil "bob:x:1000:1000:Bob:/home/bob:/bin/zsh~%")
       (by-column "etc-passwd-generic-mode" (format nil "root:x:0:0:root:/root:/bin/bash~%bob:x:1000:1000:Bob:/home/bob:/bin/zsh~%") "shell" "zsh$"))
   ;; hosts by address and name, the other names by number
@@ -1349,7 +1349,7 @@ tiny pieces, a few lines each, so that a small text exercises it."
       (by-column "hosts-generic-mode"
                  (format nil "127.0.0.1 localhost~%10.0.0.2 nas nas.lan~%") "name" "^nas$" "C-x / d"))
   (is string= (format nil "10.0.0.2 nas nas.lan~%")
-      (by-column "hosts-generic-mode" (format nil "127.0.0.1 localhost~%10.0.0.2 nas nas.lan~%") "$2" "lan$"))
+      (by-column "hosts-generic-mode" (format nil "127.0.0.1 localhost~%10.0.0.2 nas nas.lan~%") "$3" "lan$"))
   ;; .env: export left out, quotes and a comment after them taken off
   (let ((env (format nil "export A=1~%B=\"two words\" # note~%C = 3 # three~%")))
     (is string= (format nil "B=\"two words\" # note~%") (by-column "dotenv-mode" env "value" "^two words$"))
@@ -2017,11 +2017,11 @@ JSON and the value looked up in what is read: the oracle of the JSON Lines filte
 
 (define-test (search-filters csv-filter-after-a-byte-order-mark)
   ;; a CSV that begins with a byte-order mark, as Excel writes one: its first field is quoted all the same,
-  ;; the header over two lines is one record, and a filter on column 0 keeps that header whole and finds the
-  ;; same records as in the file without the mark
+  ;; the header over two lines is one record, and a filter on the first column keeps that header whole and finds
+  ;; the same records as in the file without the mark
   (dolist (mark (list (string (code-char #xfeff)) ""))
     (let ((text (format nil "~a\"i,d~%no\",name~%1,Aroha~%2,Hemi~%" mark)))
-      (with-records (f buffer path) ((list "C-x / f $ 0 RET ^ 1 RET" :tick) :text text)
+      (with-records (f buffer path) ((list "C-x / f $ 1 RET ^ 1 RET" :tick) :text text)
         (is equal (list (format nil "~a\"i,d" mark) "no\",name" "1,Aroha") (records-shown buffer) "~s" mark)
         (is equal (list (format nil "i,d~%no") "name") (tuatara.defaults::csv-header-names buffer))
         (let ((rope (tuatara.buffer:buffer-text buffer)))

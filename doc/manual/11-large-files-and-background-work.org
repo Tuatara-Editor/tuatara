@@ -69,7 +69,7 @@ the buffer's name, you may see =L…= with three dots instead of a number. To th
 right, after the mode's name, it says =Counting lines= and a percentage:
 
 #+begin_example
- TUATARA[N] P [-] sales.csv  L… C0  CSV  Counting lines 40%
+ TUATARA[N] P [-] sales.csv  L… C1  CSV  Counting lines 40%
 #+end_example
 
 =L…= means "the count has not reached this line yet". It shows only for lines

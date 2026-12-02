@@ -332,7 +332,7 @@ brighter than the others. Here is a typical one.
 #+caption: Figure 1.2. A mode line. The sign P is lit: a job is running.
 #+begin_example
 Dear Hana, thank you for the lovely weekend.
- TUATARA[N] PD [-] letter.txt  L1 C0  Text  ~/letters/
+ TUATARA[N] PD [-] letter.txt  L1 C1  Text  ~/letters/
 #+end_example
 
 Read left to right, the parts are these.
@@ -422,8 +422,10 @@ The buffer's name follows. When it is long, it is cut in the middle and a
 mark stands for what is left out, down to 12 columns. =*mode-line-name-limit*=
 sets a shorter limit.
 
-After the name comes =L= and the line number, then =C= and the column, which
-counts from 0. A number above 999 has commas, as in =L100,000,001=. When Tuatara
+After the name comes =L= and the line number, then =C= and the column. Both
+count from 1: the first line is =L1= and the first column =C1=. Set
+=*line-number-start*= or =*column-number-start*= to 0 to count from 0 instead
+(chapter 20). A number above 999 has commas, as in =L100,000,001=. When Tuatara
 is still counting the lines of a very large file you see =L...= instead, and
 the number appears when the count is done. The same holds for a column on a
 line too long to measure at once.
@@ -472,9 +474,9 @@ show their =/ssh:pinetree:= path.
 
 #+begin_try Try it, with a letter
 1. Press ~C-x C-f~, type =~/letter.txt= and press ~RET~. Look at the mode line:
-   =[-]=, the name, =L1 C0=.
+   =[-]=, the name, =L1 C1=.
 2. Press ~i~, type =Dear Hana,= and press ~RET~. The mode line now says =[*]=,
-   and =TUATARA[I]=, and =L2 C0=.
+   and =TUATARA[I]=, and =L2 C1=.
 3. Press ~C-g~ to leave INSERT state, then ~C-x C-s~. The marker goes back to
    =[-]= and the echo area says that the file was written.
 4. Press ~C-x C-q~. The marker becomes =[%]=. Now ~C-x C-q~ again.
@@ -669,7 +671,7 @@ are coloured, one colour for each word.
 #+caption: Figure 1.3. Choosing a file. The prompt is above the choices.
 #+begin_example
 Mix the batter and let it rest.
- TUATARA[N] PD [-] pancakes.txt  L2 C0  Text  ~/notes/
+ TUATARA[N] PD [-] pancakes.txt  L2 C1  Text  ~/notes/
   2/3  Find file: ~/notes/sh
   shed-plan.txt
   shopping.txt

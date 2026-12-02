@@ -9,7 +9,7 @@
   (:import-from #:tuatara.io #:directory-name)
   (:import-from #:tuatara.runtime #:define-record #:reporting-errors #:handling-errors-reported
                 #:ignoring-errors-reported #:refusal #:refuse
-                #:define-setting)
+                #:define-setting #:user-count-number)
   (:import-from #:tuatara.defaults
                 #:*after-save-functions* #:ask-project-trust #:buffer-in-mode #:buffer-private-directory #:buffer-remote
                 #:call-answering-ssh #:check-not-saving #:column-text

@@ -36,7 +36,7 @@ A move never changes the text. If a move cannot go further, such as ~l~
 
 The mode line shows the line and the column of the cursor, =L3 C4=, and both
 count the way chapter 1 describes: the first line is 1 and the first column
-is 0.
+is 1.
 
 ** By character and by line
 
@@ -64,14 +64,14 @@ In the hex view, which shows the bytes of a file, ~h~ and ~l~ (non-modal: ~C-b~,
    these five lines, ending each but the last with ~RET~: =Scones=, =2 cups
    flour=, =4 tsp baking powder=, =1 cup milk=, =Mix well and bake for twelve
    minutes=. Press ~C-g~ to go back to NORMAL state.
-2. Press ~g g~ (non-modal: ~M-<~) to go to the top. The mode line says =L1 C0=.
-3. Press ~j j~. You are on line 3 (=L3 C0=). Press ~l l l~ and watch the column
-   go to 3. Press ~h~ (non-modal: ~C-b~) once to see it come back to 2.
+2. Press ~g g~ (non-modal: ~M-<~) to go to the top. The mode line says =L1 C1=.
+3. Press ~j j~. You are on line 3 (=L3 C1=). Press ~l l l~ and watch the column
+   go to 4. Press ~h~ (non-modal: ~C-b~) once to see it come back to 3.
 4. Press ~j j~ to go to the last line, then ~g l~ (non-modal: ~C-e~) for its
-   end. The column is 36, the length of that line.
+   end. The column is 37, one past the 36 characters of that line.
 5. Press ~k~ (non-modal: ~C-p~). The line above is shorter, so the cursor goes
-   to its end, at column 10. Press ~j~ (non-modal: ~C-n~). The cursor is back at
-   column 36.
+   to its end, at column 11. Press ~j~ (non-modal: ~C-n~). The cursor is back at
+   column 37.
 6. Press ~C-u 3 k~. The echo area shows =C-u 3-= while Tuatara waits for the
    key, then the cursor moves up three lines at once.
 #+end_try
@@ -173,7 +173,7 @@ count goes the other way.
    weekend. The cake was lovely. We got home at six.= and ~RET~ ~RET~. Then type
    =Please send the photos when you can. Dr. Taupo says hello.= Press ~C-g~.
 2. Press ~g g~ (non-modal: ~M-<~). Press ~M-}~. The cursor goes to the blank
-   line after the first paragraph (=L2 C0=). Press ~j~ (non-modal: ~C-n~) to go
+   line after the first paragraph (=L2 C1=). Press ~j~ (non-modal: ~C-n~) to go
    to the start of the second paragraph.
 3. Press ~M-e~. The cursor moves to just after =weekend.=. Press ~M-e~ again,
    and it goes after =lovely.=. Press ~M-a~ to go back to the start of that
@@ -223,6 +223,8 @@ you give a count.
 
 ~:~ asks for a line number in the minibuffer, and ~RET~ takes you to the start
 of that line. ~M-g g~ and ~M-g M-g~ do the same, and they work in both states.
+The first line is 1, or 0 when =*line-number-start*= says so (chapter 20); a
+number past the last line takes you to the last.
 You may group the digits as the mode line does, =100,000,000=. The mark is left
 where you were, unless a selection is showing.
 

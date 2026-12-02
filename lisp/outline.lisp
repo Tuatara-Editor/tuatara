@@ -365,11 +365,13 @@ in the question that only the first headings are listed."
          (start (tuatara.display:window-start window))
          (mark (tuatara.buffer:buffer-mark buffer))
          (active (tuatara.buffer:buffer-mark-active-p buffer))
-         (digits (length (princ-to-string (reduce #'max entries :key #'third))))
+         (digits (length (princ-to-string (user-count-number (1- (reduce #'max entries :key #'third)) :line))))
          (lowest (reduce #'min entries :key #'second))
          (candidates (loop for (position level number text spans) in entries
                            collect (make-candidate text :value (list position level)
-                                                        :columns (list (list (format nil "~vd" digits number)
+                                                        :columns (list (list (format nil "~vd" digits
+                                                                                     (user-count-number (1- number)
+                                                                                                        :line))
                                                                              :line-number)
                                                                        (list text spans)))))
          (depth (prefix-argument))

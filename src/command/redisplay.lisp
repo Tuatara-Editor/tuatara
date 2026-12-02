@@ -483,10 +483,11 @@ read-only (MODIFIED-INDICATOR). Then comes the buffer's name (cut in its
 middle when long, MODE-LINE-NAME). Then, while frames take turns on one
 display, the name of the frame (F2, FRAME-TAKING-TURNS-P). Then come the line
 and column of the window's point, or of the place *MODE-LINE-PLACE-FUNCTIONS*
-give, digits grouped with commas (L100,000,001) so large numbers read at a
-glance. Then comes the major mode's name when the buffer has one
-\(BUFFER-MODE-NAME), then what *MODE-LINE-FUNCTIONS* add, and last the
-buffer's directory in the :mode-line-directory face.
+give, counted from *LINE-NUMBER-START* and *COLUMN-NUMBER-START*, digits
+grouped with commas (L100,000,001) so large numbers read at a glance. Then
+comes the major mode's name when the buffer has one (BUFFER-MODE-NAME), then
+what *MODE-LINE-FUNCTIONS* add, and last the buffer's directory in the
+:mode-line-directory face.
 What *MODE-LINE-LEAD-FUNCTIONS* give goes first, before [-], and what
 *MODE-LINE-NAME-FUNCTIONS* give just before the name.
 Returns the text and, as a second value, the spans of it in faces of their
@@ -507,9 +508,11 @@ differs from the last time for WINDOW."
                          ;; not waited for: while a large file's lines are counted, the line where the count
                          ;; has passed it, else L…
                          (let ((line (tuatara.io:buffer-known-line-number buffer point)))
-                           (and line (1+ line)))
+                           (and line (tuatara.runtime:user-count-number line :line)))
                          ;; on a line too long to read back over while its lines are counted, C…
-                         (tuatara.buffer:buffer-column buffer point :most tuatara.display:*screen-column-reach*)
+                         (let ((column (tuatara.buffer:buffer-column buffer point
+                                                                     :most tuatara.display:*screen-column-reach*)))
+                           (and column (tuatara.runtime:user-count-number column :column)))
                          (buffer-mode-name buffer) (tuatara.buffer:buffer-name buffer) file given
                          (and (not file) (not given) (shown-default-directory))))
            (kept (gethash window *mode-lines-kept*)))

@@ -652,7 +652,7 @@ pinetree...= until it is made or has failed.
   This key is not known by any other names.
 
   Type yes or the fingerprint to accept, anything else refuses.
- TUATARA[N]  P  [-] *Question*  L1 C0  Help
+ TUATARA[N]  P  [-] *Question*  L1 C1  Help
  Accept this key (yes/no/fingerprint): █
 #+end_example
 

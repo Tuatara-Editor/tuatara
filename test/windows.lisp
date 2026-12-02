@@ -109,14 +109,14 @@ PLACE-BUFFERS call, made after the defaults."
   ;; the upper window moves; the lower one keeps its point, line and mode line
   (multiple-value-bind (f editor) (run-keys "C-x 2 j j l" :text *twenty-lines* :width 40 :height 12)
     (declare (ignore editor))
-    (true (search "L3 C1" (tuatara.frontend.fake:fake-screen-line f 5)))
-    (true (search "L1 C0" (tuatara.frontend.fake:fake-screen-line f 10)))
+    (true (search "L3 C2" (tuatara.frontend.fake:fake-screen-line f 5)))
+    (true (search "L1 C1" (tuatara.frontend.fake:fake-screen-line f 10)))
     (is equal '(2 . 1) (tuatara.frontend.fake:fake-cursor f)))
   ;; the focus moves down: the lower window's point is where it was, and moves alone
   (multiple-value-bind (f editor) (run-keys "C-x 2 j j l C-x o j" :text *twenty-lines* :width 40 :height 12)
     (is = 1 (selected-index editor))
-    (true (search "L3 C1" (tuatara.frontend.fake:fake-screen-line f 5)))
-    (true (search "L2 C0" (tuatara.frontend.fake:fake-screen-line f 10)))
+    (true (search "L3 C2" (tuatara.frontend.fake:fake-screen-line f 5)))
+    (true (search "L2 C1" (tuatara.frontend.fake:fake-screen-line f 10)))
     (is equal '(7 . 0) (tuatara.frontend.fake:fake-cursor f))
     (is = 7 (session-point editor)))
   ;; text typed in one window shows in the other, whose point follows its own text
@@ -124,7 +124,7 @@ PLACE-BUFFERS call, made after the defaults."
     (declare (ignore editor))
     (is string= "XXline 1" (tuatara.frontend.fake:fake-screen-line f 0))
     (is string= "XXline 1" (tuatara.frontend.fake:fake-screen-line f 6))
-    (true (search "L3 C0" (tuatara.frontend.fake:fake-screen-line f 10)))))
+    (true (search "L3 C1" (tuatara.frontend.fake:fake-screen-line f 10)))))
 
 (define-modal-test (windows other-window)
   (multiple-value-bind (f editor) (run-keys "C-x 2 C-x 2" :width 40 :height 20)

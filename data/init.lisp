@@ -563,6 +563,18 @@
   ;; Line numbers by major mode, before *line-numbers-default*.
   ;; (setf *line-numbers-modes* '((prog-mode . :relative) (org-mode . nil)))
 
+  ;; Lines numbered from 0 wherever a line number is shown or typed (the mode
+  ;; line, the gutter, goto-line, +LINE). Not set: 1.
+  ;; (setf *line-number-start* 0)
+
+  ;; Columns numbered from 0 wherever a column number is shown or typed (the
+  ;; mode line's C, +LINE:COLUMN, a CSV file's $0). Not set: 1.
+  ;; (setf *column-number-start* 0)
+
+  ;; A $0 from a command that counts from 0 refused, while columns count from
+  ;; 1, rather than read as that command's first column. Not set: t.
+  ;; (setf *line-col-count-dwim* nil)
+
   ;; The line point is on lit only where C-x T h says. Not set: t.
   ;; (setf *global-current-line-mode* nil)
 

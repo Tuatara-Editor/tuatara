@@ -50,7 +50,7 @@ Figure 6.1 shows the screen while a search is open.
  | [ki]ngfisher  <- other matches in sight, in :search-other      |
  |                                                                |
  +----------------------------------------------------------------+
- | TUATARA[N] PD [-] birds.txt L3 C0                              |
+ | TUATARA[N] PD [-] birds.txt L3 C1                              |
  +----------------------------------------------------------------+
  | 1/2    Regex search forward: ki                                |
  +----------------------------------------------------------------+

@@ -13,7 +13,7 @@
 
 ;;; Kinds and bounds
 
-(defconstant +protocol+ 9
+(defconstant +protocol+ 10
   "The number of the messages' format, said first both ways: a client and an
 editor of different numbers, or of different builds, do not talk.")
 
@@ -557,7 +557,7 @@ given as (NAME . VALUE), in the order of *DISPLAY-SETTINGS*."
 is. DIRECTORY is the directory it was started in, an absolute path. TERMINAL is
 the device of its terminal (/dev/pts/3), or NIL. ENVIRONMENT is its variables
 the editor keeps for it, each (NAME . VALUE). FILES is each (PATH LINE COLUMN),
-an absolute path and the line and column to go to, or NIL. SAFE and HEX are
+an absolute path and the line and column to go to as typed, or NIL. SAFE and HEX are
 true to open them so. STANDARD-INPUT is true when its standard input is passed
 with the attach to be read into a buffer (on the editor's side, the
 descriptor). DIFF is the two paths to compare, MERGE the four to merge, or
@@ -623,7 +623,7 @@ editor reads with is cut (REFUSE-UNSENDABLE-REQUEST says so before it is sent)."
   (put-number box (length (request-files request)) 2)
   (loop for (path line column) in (request-files request)
         do (put-text box path +most-path+)
-           (put-number box (or line 0) 4)
+           (put-number box (if line (1+ line) 0) 4)
            (put-number box (if column (1+ column) 0) 4))
   (dolist (paths (list (request-diff request) (request-merge request)))
     (put-number box (length paths) 1)
@@ -710,7 +710,7 @@ input."
          (files (loop repeat (take-count inbox 2 +most-files+ 13)
                       collect (let ((path (take-path inbox "a file")) (line (take-number inbox 4))
                                     (column (take-number inbox 4)))
-                                (list path (and (plusp line) line) (and (plusp column) (1- column))))))
+                                (list path (and (plusp line) (1- line)) (and (plusp column) (1- column))))))
          (diff (loop repeat (take-bounded inbox 1 0 2 "a count of files to compare")
                      collect (take-path inbox "a file to compare")))
          (merge (loop repeat (take-bounded inbox 1 0 4 "a count of files to merge")

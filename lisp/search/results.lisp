@@ -328,7 +328,7 @@ line the file has not is left out."
   "Keep among JOB's REFUSED that LINES, lines found each (NUMBER ...), were not written into the file at
 PATH, as listed, and WHY, a phrase; NIL."
   (dolist (line lines)
-    (push (format nil "~a:~d not written: ~a" (abbreviated-path path) (first line) why)
+    (push (format nil "~a:~d not written: ~a" (abbreviated-path path) (user-count-number (1- (first line)) :line) why)
           (write-back-job-refused job))))
 
 (defun write-back-thread (job)

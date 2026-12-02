@@ -24,7 +24,7 @@ available unqualified, and the public API of TUATARA is used.")
            #:message #:current-buffer
            ;; options an init file sets by these names, defined where they are used
            #:*messages-kept* #:*mode-line-name-limit* #:*sort-ignores-case* #:*reload-changed-files*
-           #:*line-numbers-default*
+           #:*line-numbers-default* #:*line-number-start* #:*column-number-start* #:*line-col-count-dwim*
            #:*indent-new-lines* #:*tab-width* #:*indent-with-tabs* #:*tab-width-modes* #:*indent-with-tabs-modes*
            #:*show-matching-bracket* #:*backtrace-on-error* #:*tab-key-action* #:*say-matching-bracket*
            #:*debug-mode* #:*debug-log-limit* #:*idle-collection-seconds* #:*csv-separator* #:*list-header-lock*

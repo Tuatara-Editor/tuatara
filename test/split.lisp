@@ -764,7 +764,7 @@ and that face's colours and underline as a list (:fg :bg :reverse :underline :un
   (let* ((text (format nil "~{line ~d~%~}" (loop for i from 1 to 200 collect i)))
          (f (run-keys "t t t l l C-v C-v" :text text :width 60 :height 10)))
     (let ((mode-line (tuatara.frontend.fake:fake-screen-line f 8)))
-      (true (search "L1 C2" mode-line) "~a" mode-line))
+      (true (search "L1 C3" mode-line) "~a" mode-line))
     (false (search "line 1 " (format nil "~a " (string-right-trim " " (tuatara.frontend.fake:fake-screen-line f 0)))))
     ;; the cursors type where they stood
     (is string= (format nil "liQne 1~%liQne 2~%liQne 3~%liQne 4~%line 5")

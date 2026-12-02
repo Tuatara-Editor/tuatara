@@ -5,7 +5,7 @@
 
 (define-display-toggle line-numbers "Line numbers"
   "Show absolute line numbers in the gutter of the current buffer, or none:
-each line its own number, from 1. In a buffer showing relative ones, absolute
+each line its own number, from *LINE-NUMBER-START*. In a buffer showing relative ones, absolute
 ones in their place."
   :command display-line-numbers-mode :lookup line-numbers-mode
   :global *line-numbers-default*
@@ -18,7 +18,7 @@ and \\[global-display-line-numbers-mode] switches it while the editor runs."
   :example "'((prog-mode . :relative) (org-mode . nil))"
   :values ((:absolute "absolute") (:relative "relative"))
   :values-doc "- nil: no line numbers.
-- :absolute: each line shows its own number, from 1.
+- :absolute: each line shows its own number, from *LINE-NUMBER-START*.
 - :relative: the current line shows its own number, the others their
   distance from it.")
 
@@ -70,7 +70,8 @@ numbers drawn stay near it, as the rows of a window do from frame to frame."
         when (< number below) return digits))
 
 (defun line-numbers-width (editor window)
-  "Gutter columns for line numbers in WINDOW: digits of the last line number, or 0 when off.
+  "Gutter columns for line numbers in WINDOW: digits of the last line number
+\(*LINE-NUMBER-START*), or 0 when off.
 The line after the text's last newline has no number, so it does not count.
 While a large file's lines are counted, the digits the count so far foresees,
 a tenth more to spare; 0 until it has counted any."
@@ -79,7 +80,8 @@ a tenth more to spare; 0 until it has counted any."
     (cond ((null (line-numbers-mode buffer)) 0)
           ((tuatara.buffer:buffer-indexed-p buffer)
            (let ((count (tuatara.buffer:buffer-line-count buffer)))
-             (digit-count (max 1 (if (past-text-line-p buffer (1- count)) (1- count) count)))))
+             (digit-count (user-count-number (max 0 (if (past-text-line-p buffer (1- count)) (- count 2) (1- count)))
+                                             :line))))
           (t (multiple-value-bind (lines reached) (tuatara.io:counted-lines buffer)
                (if (and lines (plusp reached))
                    (digit-count (max 1 (ceiling (* 11/10 (1+ lines) (tuatara.buffer:buffer-size buffer)) reached)))
@@ -111,9 +113,9 @@ FRAME is what LINE-NUMBERS-PREPARE worked out for the frame."
     (cond ((null line)
            (if wrap (values *soft-wrap-indicator* :wrap-indicator) (values "" :line-number)))
           ((eql line past) (values "~" :line-number))
-          ((eql line current) (values (number-string (1+ line)) :current-line-number))
+          ((eql line current) (values (number-string (user-count-number line :line)) :current-line-number))
           ((and current relative) (values (number-string (abs (- line current))) :line-number))
-          (t (values (number-string (1+ line)) :line-number)))))
+          (t (values (number-string (user-count-number line :line)) :line-number)))))
 
 (define-command display-relative-line-numbers-mode (:cursors :once)
   "Show relative line numbers in the gutter of the current buffer, or none:

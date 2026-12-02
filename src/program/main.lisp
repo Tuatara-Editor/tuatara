@@ -61,10 +61,10 @@ License, version 3 or later.
            "packages it names are loaded. A file that is not there ends the start with"
            "status 2; the usual init file is not used in its place."))
     (:flags (("+LINE[:COLUMN]"))
-     :text ("before a file: open it with the cursor on that line (from 1;"
-            "the last line when the file has fewer) and column (from 1;"
-            "the C in the mode line counts from 0), as in"
-            "tuatara +120:8 main.lisp +3 notes.org"))
+     :text ("before a file: open it with the cursor on that line (the last"
+            "line when the file has fewer) and column, each counted from 1, or"
+            "from 0 as *line-number-start* and *column-number-start* say, as the"
+            "mode line counts them; as in tuatara +120:8 main.lisp +3 notes.org"))
     (:flags (("--diff" "OLD NEW"))
      :text ("open the differences between the two files, or two directories, as"
             "M-x diff-files shows them, and exit when you quit; for git, as"

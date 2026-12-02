@@ -44,7 +44,7 @@ by hand. Lines in these modes are never wrapped, because a record cut in two
 would break the columns. A long record runs off the right edge of the window,
 and the window scrolls sideways as the cursor moves along it.
 
-*** Columns are counted from 0
+*** Columns are counted from 1
 
 Figure 16.1 shows the membership list of a tramping club. The cursor is on
 =Taupo=, in the second column.
@@ -58,19 +58,21 @@ Figure 16.1 shows the membership list of a tramping club. The cursor is on
  Mere Walker,Wanaka,2023
  Hemi Tane,Napier,2020
 
- column 0    column 1  column 2
+ column 1    column 2  column 3
 
- TUATARA[N] [-] members.csv  L3 C12  CSV  col 1 town
+ TUATARA[N] [-] members.csv  L3 C13  CSV  col 2 town
 #+end_example
 
 The mode line says =CSV=, then =col= and the number of the column, then that
-column's name. The number starts at 0: the first column is col 0, the second
-is col 1. The name comes from the first line of the file, which Tuatara takes
-as the header. Wherever this chapter asks you for a column, you can answer with
-the name or with the number, and the number is the one the mode line shows.
+column's name. The number starts at 1: the first column is col 1, the second
+is col 2. With =*column-number-start*= set to 0 they count from 0, and the mode
+line and every question follow it. The name comes from the first line of the
+file, which Tuatara takes as the header. Wherever this chapter asks you for a
+column, you can answer with the name or with the number, and the number is the
+one the mode line shows.
 
-There are eight colours. In a table with more than eight columns, column 8 has
-the colour of column 0 again, column 9 that of column 1, and so on. If you find
+There are eight colours. In a table with more than eight columns, column 9 has
+the colour of column 1 again, column 10 that of column 2, and so on. If you find
 the colours too much, ~M-x rotate-colouring~ goes on to a plainer style that
 colours only the separators and the quoted fields, and then to no colour at
 all. Chapter 13 describes these styles. To choose one for every CSV file, put
@@ -137,15 +139,15 @@ line the header once more. If none of your files has a header, set
    the five lines of figure 16.1, each ended with ~RET~. Press ~C-g~ and save
    with ~C-x C-s~.
 2. The fields took their colours as soon as you typed the first comma. Press
-   ~M-<~ (modal: ~g g~) to go to the top. The mode line says =col 0 name=.
+   ~M-<~ (modal: ~g g~) to go to the top. The mode line says =col 1 name=.
 3. Press ~j~ twice, then ~l~ until the cursor is on =Taupo=. The mode line
-   says =col 1 town=.
+   says =col 2 town=.
 4. Press ~C-c C-s~, type =semicolon= and press ~RET~. There are no semicolons
    in the file, so each line is now one field and has one colour.
 5. Press ~C-c C-s~ again, type =detect= and press ~RET~. The echo area says
    =Fields separated by comma= and the columns are back.
 6. Press ~C-x / t~. The echo area says the first line is a record like the
-   rest, and the mode line shows =col 1= with no name. Press ~C-x / t~ again
+   rest, and the mode line shows =col 2= with no name. Press ~C-x / t~ again
    to make it the header.
 #+end_try
 
@@ -177,7 +179,7 @@ You can name the column in several ways.
 | You type                    | The pattern is tried on                       |
 |-----------------------------+-----------------------------------------------|
 | a name, such as =town=      | The column the header gives that name.        |
-| =$1=                        | Column 1, the second one. =$0= is the first.  |
+| =$2=                        | Column 2, the second one. =$1= is the first.  |
 | =$*= or nothing at all      | The whole record, as ~C-x / s~ does.          |
 
 The pattern follows the rules of search in chapter 6. Small letters match
@@ -226,7 +228,7 @@ words, apart by spaces.
 3. Press ~C-x / f~ again, answer =joined= and then =2023=. Only Mere is left.
 4. Press ~C-x / l~. Both filters are listed. Press ~q~ to close the list.
 5. Press ~C-x / r~. All four members are back.
-6. Press ~C-x / h~, answer =$1= and then =napier=. Hemi is hidden and the
+6. Press ~C-x / h~, answer =$2= and then =napier=. Hemi is hidden and the
    other three are shown. Press ~C-x / r~ again.
 #+end_try
 

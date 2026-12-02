@@ -150,7 +150,7 @@ or :HUNG, so that each of several sessions in a test says how it ended."
       (narrowing-keys (list *narrow-to-two-and-three* "M-g g 3 RET") :text *narrowing-text* :width 60)
     (is = 8 (session-point editor))
     (true (tuatara.buffer:buffer-narrowed-p (session-buffer editor)))
-    (true (tuatara.frontend.fake:fake-frame-showing f "L3 C0")))
+    (true (tuatara.frontend.fake:fake-frame-showing f "L3 C1")))
   (dolist (case '(("M-g g 5 RET" 19 "line 5") ("M-> M-g g 1 RET" 0 "line 1")))
     (destructuring-bind (keys point line) case
       (multiple-value-bind (f editor)

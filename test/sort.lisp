@@ -148,14 +148,14 @@ are rewritten at once."
                  (sorted-text "M-x k e e p - l i n e s RET i n f o RET"
                               (format nil "INFO start~%ERROR disk~%info again")
                               :on-disk on-disk :here here)))
-    ;; in a CSV, on the column asked for, by name or number from 0, its value unquoted; the header stays
+    ;; in a CSV, on the column asked for by name or number (*column-number-start*), unquoted; the header stays
     (let ((csv (lines-text "id,name,city" "1,\"ann\",Oslo" "2,bob,\"Bergen, \"\"west\"\"\"" "3,annette,Oslo")))
       (loop for (on-disk here) in '((nil t) (nil nil) (t nil))
             do (is string= (lines-text "id,name,city" "1,\"ann\",Oslo")
                    (sorted-text "M-x c s v - m o d e RET C-x h M-x k e e p - l i n e s RET n a m e RET ^ a n n $ RET" csv
                                 :on-disk on-disk :here here))
                (is string= (lines-text "id,name,city" "1,\"ann\",Oslo" "3,annette,Oslo")
-                   (sorted-text "M-x c s v - m o d e RET C-x h M-x f l u s h - l i n e s RET $ 2 RET w e s t \" RET" csv
+                   (sorted-text "M-x c s v - m o d e RET C-x h M-x f l u s h - l i n e s RET $ 3 RET w e s t \" RET" csv
                                 :on-disk on-disk :here here))
                (is string= (lines-text "id,name,city" "2,bob,\"Bergen, \"\"west\"\"\"")
                    (sorted-text "M-x c s v - m o d e RET C-x h M-x f l u s h - l i n e s RET $ * RET O s l o RET" csv

@@ -279,18 +279,18 @@ became is in *Messages* (\\[view-echo-area-messages])."
       (loop for (name line inside outcome) in results
             do (log-message (format nil "package-scan: ~a, line ~d~
                                          ~:[~;, inside another form (a parenthesis left open before it?)~]: ~a"
-                                    name line inside outcome)))
+                                    name (user-count-number (1- line) :line) inside outcome)))
       (when stopped
         (log-message (format nil
                              "package-scan: ~a could not be read on from line ~d: ~a; packages after it are not seen"
-                             (abbreviated-path file) (car stopped) (cdr stopped))))
+                             (abbreviated-path file) (user-count-number (1- (car stopped)) :line) (cdr stopped))))
       (package-manager)
       (message "~[No packages~;1 package~:;~:*~d packages~] in ~a~[~:;, ~:*~d inside another form~]~[~:;, ~:*~d ~
                 failed~]~@[, read up to line ~d~]: \\[view-echo-area-messages] says each"
                (length results) (abbreviated-path file)
                (count-if #'third results)
                (count-if (lambda (r) (uiop:string-prefix-p "failed" (fourth r))) results)
-               (car stopped)))))
+               (and stopped (user-count-number (1- (car stopped)) :line))))))
 
 (defmethod list-entry-noun ((mode packages-mode))
   "A package."

@@ -1423,7 +1423,7 @@ entry file of a package of a source nothing names, kept in it."
     (let ((tuatara.defaults::*init-file-stop* (cons 12 "end of file")) (said nil))
       (auto-save-session
        (list "M-x p a c k a g e - r e m o v e - u n u s e d RET"
-             (list :until (lambda () (setf said (echo-says "The init file was not read to its end (12: end of file); nothing is deleted until it is")))))
+             (list :until (lambda () (setf said (echo-says "The init file was not read to its end (line 12: end of file); nothing is deleted until it is")))))
        :width 200)
       (true said)
       (true (probe-file gone)))))

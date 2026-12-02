@@ -463,21 +463,24 @@ more); \\[quit-window] closes."
 
 (defun file-diagnostic-piece (path server item)
   "The line of the list of diagnostics for ITEM, a Diagnostic SERVER sent of
-the file at PATH, not open: where the server says, as it counts."
+the file at PATH, not open: where the server says, its line and column as it
+counts them, numbered from *LINE-NUMBER-START* and *COLUMN-NUMBER-START*."
   (let ((d (json-diagnostic server item 0 0)))
     (list (format nil "  ~a:~d:~d  ~a~%" (abbreviated-path path)
-                  (1+ (or (tuatara.text:json-integer item "range" "start" "line") 0))
-                  (1+ (or (tuatara.text:json-integer item "range" "start" "character") 0))
+                  (user-count-number (or (tuatara.text:json-integer item "range" "start" "line") 0) :line)
+                  (user-count-number (or (tuatara.text:json-integer item "range" "start" "character") 0) :column)
                   (diagnostic-words d))
           (diagnostic-mark-face (diagnostic-severity d)))))
 
 (defun buffer-diagnostic-piece (buffer d)
-  "The line of the list of diagnostics for D, a DIAGNOSTIC of BUFFER."
+  "The line of the list of diagnostics for D, a DIAGNOSTIC of BUFFER, its line
+and its column in octets numbered from *LINE-NUMBER-START* and
+*COLUMN-NUMBER-START*."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (start (min (diagnostic-start d) (tuatara.text:rope-octet-length rope)))
          (line (tuatara.text:byte->line rope start)))
-    (list (format nil "  ~a:~d:~d  ~a~%" (tuatara.buffer:buffer-name buffer) (1+ line)
-                  (1+ (- start (tuatara.text:line->byte rope line))) (diagnostic-words d))
+    (list (format nil "  ~a:~d:~d  ~a~%" (tuatara.buffer:buffer-name buffer) (user-count-number line :line)
+                  (user-count-number (- start (tuatara.text:line->byte rope line)) :column) (diagnostic-words d))
           (diagnostic-mark-face (diagnostic-severity d)))))
 
 (defun diagnostics-list-key (list)

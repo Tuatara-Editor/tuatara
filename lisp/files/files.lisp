@@ -673,7 +673,7 @@ with LINE). Refused, saying so, while the file is still arriving
                      :message (lambda ()
                                 (if line
                                     (format nil "Counting the lines of ~a up to line ~:d: ~d%"
-                                            (tuatara.buffer:buffer-name buffer) (1+ line)
+                                            (tuatara.buffer:buffer-name buffer) (user-count-number line :line)
                                             (tuatara.runtime:running-percent
                                              (or (tuatara.io:counted-lines buffer) 0) line))
                                     (format nil "Counting the lines of ~a: ~d%"
