@@ -394,6 +394,13 @@ for none or one leading outside the document."
   (let ((relation (docx-relation-with-id relations id)))
     (and relation (not (getf relation :outside)) (getf relation :target))))
 
+(defun docx-relation-address (relations id)
+  "The address outside the document, a web address or a path, the relation ID
+among RELATIONS leads to, or NIL for none or one leading to a part of the
+document."
+  (let ((relation (docx-relation-with-id relations id)))
+    (and relation (getf relation :outside) (getf relation :target))))
+
 (defun docx-related-all (relations &rest kinds)
   "The relations among RELATIONS (DOCX-PART-RELATIONS) to parts of the
 document whose types end in one of KINDS (/comments, /notesSlide), in order."
@@ -860,8 +867,7 @@ whose fields are open (*DOCX-FIELDS-OPEN*); CHANGE as there."
           ((string= name "w:hyperlink")
            ;; a link within the document (its contents, a cross-reference) as its words
            (let* ((words (with-output-to-string (s) (docx-read-inline child s :change change)))
-                  (target (getf (docx-relation-with-id (docx-current-relations)
-                                                       (xml-attribute child "r:id")) :target)))
+                  (target (docx-relation-address (docx-current-relations) (xml-attribute child "r:id"))))
              (if (and target (plusp (length words)))
                  (write-string (org-safe-link target words) out)
                  (write-string words out))))
@@ -925,6 +931,18 @@ LIST the number of the list it is an item of, or NIL for text."
                         (list :item level (and format (not (member format '("bullet" "none") :test #'string=)))
                               id)))))))
 
+(defun docx-own-paragraphs (node)
+  "The paragraphs NODE, a table cell, holds itself, in order: its own, those in
+the content controls and custom XML around them and those of a table in it, not
+those of a text box in one of its paragraphs (those are read with that one)."
+  (loop for child in (xml-children node)
+        when (consp child)
+          append (let ((name (xml-name child)))
+                   (cond ((string= name "w:p") (list child))
+                         ((member name '("w:sdt" "w:sdtContent" "w:customXml" "w:tbl" "w:tr" "w:tc")
+                                  :test #'string=)
+                          (docx-own-paragraphs child))))))
+
 (defun docx-read-table (table out)
   "Write the table TABLE to OUT as an Org table, a rule under its first row."
   (org-write-table-rows
@@ -934,7 +952,7 @@ LIST the number of the list it is an item of, or NIL for text."
                                                (mapcar (lambda (p)
                                                          (string-trim " " (with-output-to-string (s)
                                                                             (docx-read-inline p s))))
-                                                       (xml-find-all cell "w:p")))))
+                                                       (docx-own-paragraphs cell)))))
                              ;; a cell spanning columns, empty ones after it, so that the columns line up;
                              ;; each cell takes room in the note, an empty one too
                              (let ((span (max 1 (min 63 (or (foreign-whole-number
@@ -1527,8 +1545,8 @@ DOCX-REACHING-FIELDS)."
            :more (with-output-to-string (s)
                    (let ((attached (and settings (first (xml-find-all settings "w:attachedTemplate")))))
                      (when attached
-                       (let ((target (getf (docx-relation-with-id (docx-part-relations settings-part)
-                                                                  (xml-attribute attached "r:id")) :target)))
+                       (let ((target (docx-relation-address (docx-part-relations settings-part)
+                                                            (xml-attribute attached "r:id"))))
                          (when target (format s "- Attached template :: ~a (not fetched)~%" (org-safe-line target))))))
                    ;; the part its program shows is elsewhere than usual: said, and what is under the usual name too
                    (let ((main (docx-main-part usual)))

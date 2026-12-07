@@ -915,3 +915,70 @@ cd")
       (declare (ignore seconds))
       (true same)
       (true (< bytes 65536) "~:d bytes consed" bytes))))
+
+(defun leaf-edges (rope)
+  "The offsets where one leaf of ROPE ends and the next begins."
+  (let ((edges '()) (at 0))
+    (tuatara.text::map-leaves (lambda (node)
+                                (incf at (tuatara.text::node-bytes node))
+                                (push at edges))
+                              rope)
+    (nreverse (rest edges))))
+
+(defun random-line-end-text (size)
+  "A random string of SIZE characters, each a, a carriage return or a newline."
+  (map 'string (lambda (k) (char (format nil "a~c~%" #\Return) k)) (loop repeat size collect (random 3))))
+
+(defun edits-beside-edges (string edges)
+  "A random batch of edits against STRING, of one-octet characters alone, each
+starting within two octets of one of EDGES: the edits as a simple-vector, and
+the string after them."
+  (let ((starts (sort (remove-duplicates (loop for edge in edges
+                                               when (zerop (random 2))
+                                                 collect (max 0 (min (length string) (+ edge (random 5) -2)))))
+                      #'<))
+        (edits '()) (pieces '()) (pos 0))
+    (loop for (start . rest) on starts
+          do (let* ((limit (- (if rest (car rest) (length string)) start))
+                    (del (random (1+ (min 3 limit))))
+                    (ins (elt (list "" (string #\Return) (string #\Newline) (format nil "~c~%" #\Return) "a")
+                              (random 5))))
+               (push (tuatara.text:make-edit start (+ start del) (and (plusp (length ins)) (to-octets ins))) edits)
+               (push (subseq string pos start) pieces)
+               (push ins pieces)
+               (setf pos (+ start del))))
+    (push (subseq string pos) pieces)
+    (values (coerce (nreverse edits) 'simple-vector) (apply #'concatenate 'string (nreverse pieces)))))
+
+(define-test (rope line-ends-across-leaves-match-oracle)
+  ;; edits beside the edges of leaves, where a carriage return ending one leaf may come to stand before a newline
+  ;; beginning the next, or be parted from it: the counts are those of the text, and no leaf starts with the
+  ;; newline of a carriage return ending the one before
+  (let ((*random-state* (sb-ext:seed-random-state 1907)))
+    (dotimes (round 400)
+      ;; leaves of a few octets, and leaves as large as an edit leaves them standing alone
+      (let* ((pieces (loop repeat (+ 2 (random 6))
+                           collect (random-line-end-text (if (evenp round)
+                                                             (1+ (random 12))
+                                                             (+ tuatara.text::+min-leaf+ (random 64))))))
+             (pieces (loop for (piece next) on pieces
+                           collect piece
+                           ;; the leaves made by hand keep a carriage return and its newline together
+                           do (when (and next (char= (char piece (1- (length piece))) #\Return)
+                                         (char= (char next 0) #\Newline))
+                                (setf (char next 0) #\a))))
+             (s (apply #'concatenate 'string pieces))
+             (octets (to-octets s))
+             (rope (tuatara.text::%make-rope
+                    (tuatara.text::build-tree
+                     (let ((at 0))
+                       (map 'vector (lambda (piece)
+                                      (prog1 (tuatara.text::make-leaf octets at (+ at (length piece)))
+                                        (incf at (length piece))))
+                            pieces))))))
+        (check-rope-matches rope s)
+        (dotimes (step 6)
+          (multiple-value-bind (edits expected) (edits-beside-edges s (leaf-edges rope))
+            (let ((new (tuatara.text:edits-batch rope edits)))
+              (check-rope-matches new expected)
+              (setf rope new s expected))))))))

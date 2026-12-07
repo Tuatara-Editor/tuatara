@@ -538,17 +538,26 @@ file may have taken."
 time and give it to the library, stepping aside while the editor wants a
 frame, and keep what the program asks of keys, the mouse and pastes
 \(SYNC-INPUT-STATE); wake the editor when something changed after quiet. Ends
-when the program's side of the pseudo-terminal is gone, or once the emulator
-is stopped (STOP-EMULATOR) and the read under way returns: a program outside
-the terminal's group that keeps it open (one run in a session of its own)
-keeps the reader waiting until it writes or ends."
-  (let ((held 0))
+when the program's side of the pseudo-terminal is gone, when the program has
+ended and nothing is left to read, though a program it started still holds
+the terminal (one left in the background, or run in a session of its own), or
+once the emulator is stopped (STOP-EMULATOR) and the read under way returns."
+  (let ((held 0)
+        (looked nil)
+        ;; a descriptor of the program that turns readable as it ends, waited on beside the terminal
+        (ending (let ((process (emulator-process emulator)))
+                  (and process (tuatara.io:open-pidfd (sb-ext:process-pid process))))))
     (unwind-protect
          (tuatara.io:with-foreign-memory (buffer (+ *terminal-read-size* (length *leaving-the-other-screen*)))
            (loop for octet across *leaving-the-other-screen* for at from *terminal-read-size*
                  do (setf (sb-sys:sap-ref-8 buffer at) octet))
            (loop
              (when (emulator-closed emulator) (return))
+             (when ending
+               (let ((ready (loop for ready = (tuatara.io:wait-for-fds (list fd ending) nil)
+                                  when (consp ready) return ready)))
+                 (when (and (member ending ready) (not (member fd ready)))
+                   (return))))
              (let ((got (loop (multiple-value-bind (got errno) (sb-unix:unix-read fd (sb-sys:sap+ buffer held)
                                                                                   (- *terminal-read-size* held))
                                 ;; a signal (a program the sandbox ran ending) is no end
@@ -561,6 +570,9 @@ keeps the reader waiting until it writes or ends."
                  (setf held (write-to-library emulator buffer (+ held got) (sb-sys:sap+ buffer *terminal-read-size*)))
                  (when (emulator-placements emulator) (keep-placements-within-bounds emulator))
                  (sync-input-state emulator))
+               ;; the program's session and group, known once it has written, for ending what it leaves
+               (unless (shiftf looked t)
+                 (emulator-program-group emulator))
                (setf (emulator-last-output emulator) (get-internal-real-time))
                (unless (emulator-to-compress emulator)
                  (setf (emulator-to-compress emulator) t)
@@ -569,6 +581,7 @@ keeps the reader waiting until it writes or ends."
                  (setf (emulator-changed emulator) t)
                  (when (emulator-wake emulator)
                    (ignoring-errors-reported ("waking the editor") (funcall (emulator-wake emulator))))))))
+      (when ending (tuatara.runtime:close-fd-quietly ending))
       (setf (emulator-closed emulator) t)
       (when (emulator-wake emulator)
         (ignoring-errors-reported ("waking the editor") (funcall (emulator-wake emulator)))))))
@@ -1629,19 +1642,18 @@ until one prints, never waking for nothing."
           (soonest nil)
           (now (get-internal-real-time)))
       (when after
-        (dolist (emulator (sb-ext:with-locked-hash-table (*emulators*)
-                            (loop for e being the hash-values of *emulators* collect e)))
-          (when (and (emulator-to-compress emulator) (not (emulator-closed emulator)))
-            (let ((left (- (* after internal-time-units-per-second) (- now (emulator-last-output emulator)))))
-              (if (plusp left)
-                  (setf soonest (min left (or soonest left)))
-                  (progn
-                    ;; set before, so that output meanwhile sets it again
-                    (setf (emulator-to-compress emulator) nil)
-                    (unless (compress-emulator emulator)
-                      (setf (emulator-to-compress emulator) t
-                            soonest (min (* after internal-time-units-per-second)
-                                         (or soonest (* after internal-time-units-per-second)))))))))))
+        (loop for (nil . emulator) in (tuatara.runtime:locked-table-entries *emulators*)
+              when (and (emulator-to-compress emulator) (not (emulator-closed emulator)))
+                do (let ((left (- (* after internal-time-units-per-second) (- now (emulator-last-output emulator)))))
+                     (if (plusp left)
+                         (setf soonest (min left (or soonest left)))
+                         (progn
+                           ;; set before, so that output meanwhile sets it again
+                           (setf (emulator-to-compress emulator) nil)
+                           (unless (compress-emulator emulator)
+                             (setf (emulator-to-compress emulator) t
+                                   soonest (min (* after internal-time-units-per-second)
+                                                (or soonest (* after internal-time-units-per-second))))))))))
       ;; a wake meanwhile is not lost: it set *COMPRESSOR-WOKEN*
       (sb-thread:with-mutex (*compressor-lock*)
         (unless *compressor-woken*
@@ -1675,9 +1687,14 @@ found: the program's group does not change while it runs."
   "End EMULATOR: its program and every program of its session told the
 terminal is gone (SIGHUP), killed when they have not ended in time, as a
 program no longer wanted is ended (TUATARA.IO:END-UNWANTED-PROGRAM), its
-threads ended, and the library's state let go of. With BACKGROUND, only the
-telling is done at once, the waiting and the rest on a thread of its own."
-  (let ((process (emulator-process emulator)))
+threads ended, and the library's state let go of. The programs of its
+session are told so though the program itself has ended. With BACKGROUND,
+only the telling is done at once, the waiting and the rest on a thread of its
+own."
+  (let* ((process (emulator-process emulator))
+         ;; the program leads its session (setsid), which outlives it while a program it left is in it; its
+         ;; number is kept once known (the reader looks for it as the program first writes)
+         (session (and process (or (emulator-group emulator) (sb-ext:process-pid process)))))
     (flet ((finish ()
              ;; the reader and the writer end before the pseudo-terminal is closed under them
              (sb-thread:with-mutex ((emulator-lock emulator))
@@ -1694,8 +1711,11 @@ telling is done at once, the waiting and the rest on a thread of its own."
                (sb-thread:with-mutex ((emulator-input-lock emulator))
                  (free-library-objects emulator)))
              (remhash (emulator-id emulator) *emulators*)))
-      (cond ((not (and process (sb-ext:process-alive-p process))) (finish))
-            (background (tuatara.io:end-unwanted-program process :close nil :signal sb-posix:sighup :then #'finish))
-            (t (tuatara.io:end-unwanted-program process :close nil :signal sb-posix:sighup :wait t)
+      (cond ((and (null process) background)
+             (tuatara.runtime:make-guarded-thread #'finish :name "tuatara terminal ending"))
+            ((null process) (finish))
+            (background (tuatara.io:end-unwanted-program process :close nil :signal sb-posix:sighup :session session
+                                                                 :then #'finish))
+            (t (tuatara.io:end-unwanted-program process :close nil :signal sb-posix:sighup :session session :wait t)
                (finish)))
       nil)))

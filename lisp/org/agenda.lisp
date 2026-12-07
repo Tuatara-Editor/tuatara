@@ -16,11 +16,6 @@
   (cl-ppcre:create-scanner (format nil "- State \"DONE\"[^[\\n]*(\\[~a\\])" (org-timestamp-body)))
   "A note of an entry's state becoming DONE, the time it was noted a group.")
 
-(defparameter *org-boxes-ticked-scanner*
-  (cl-ppcre:create-scanner "^[ \\t]+([0-9]+) of ([0-9]+) (?:checkboxes ticked|sub-tasks done)[ \\t]*$")
-  "The line under a note of DONE saying how many checkboxes were ticked or
-sub-tasks done then (*ORG-BOXES-TICKED-NOTE*), the two counts groups.")
-
 (defparameter *org-agenda-stamp-scanner*
   (let ((stamp (org-timestamp-body)))
     (cl-ppcre:create-scanner (format nil "(<~a>--<~a>)|<~a>|<~a>" stamp stamp stamp (org-rule-timestamp-body))))
@@ -261,7 +256,7 @@ agenda keeps them (ORG-AGENDA-FILES-KEPT), never opened for it."
         (dolist (tag (agenda-entry-tags entry)) (pushnew tag tags :test #'string=))))
     (nreverse tags)))
 
-(defparameter *org-priority-cookie-scanner* (cl-ppcre:create-scanner "\\[#([A-Z0-9])\\]")
+(defparameter *org-priority-cookie-scanner* (cl-ppcre:create-scanner "\\[#([A-Z])\\]")
   "A priority cookie in a heading, [#A], its letter a group.")
 
 (defun org-heading-priority-letter (heading)
@@ -628,12 +623,9 @@ keeps them; NIL when it cannot be read."
 (defun org-agenda-forget-files (paths)
   "Let go of what the agenda keeps of files that are not among PATHS, the
 agenda files now."
-  ;; other threads add to the table meanwhile: its keys are taken under its lock
-  (dolist (path (sb-ext:with-locked-hash-table (*org-agenda-file-cache*)
-                  (loop for path being the hash-keys of *org-agenda-file-cache*
-                        unless (member path paths :test #'string=)
-                          collect path)))
-    (remhash path *org-agenda-file-cache*)))
+  (loop for (path) in (locked-table-entries *org-agenda-file-cache*)
+        unless (member path paths :test #'string=)
+          do (remhash path *org-agenda-file-cache*)))
 
 (defparameter *org-agenda-at-once* (* 256 1024)
   "The most octets the agenda files may hold together for a week's agenda, or
@@ -723,6 +715,20 @@ and that directory; else :FILE, and NIL."
            (values :directory path))
           (t (values :file nil)))))
 
+(defun agenda-file-directory (file)
+  "The directories FILE, one of the agenda files as a setting names it, is
+found by, native names ending in /, as two values: the directory it lists files
+of (a directory, or the directory of a pattern), NIL for a plain file; and the
+directory to watch for its files made, changed or taken away (that one, or a
+plain file's own). Both NIL when FILE names no path."
+  (let ((path (agenda-file-native file)))
+    (when path
+      (multiple-value-bind (kind directory) (agenda-file-kind file path)
+        (declare (ignore kind))
+        (if directory
+            (let ((name (directory-name directory))) (values name name))
+            (values nil (nth-value 0 (tuatara.io:path-directory-and-name path))))))))
+
 (defvar *org-agenda-paths-kept* nil
   "The agenda files last worked out (ORG-AGENDA-FILE-PATHS): (FILES STAMPS
 PATHS), FILES the setting they came from and STAMPS the times of the directories
@@ -740,8 +746,7 @@ the snapshot's, looked at once when it was taken."
       (mapcar #'first *org-agenda-snapshot*)
       (let* ((files (if files-given files (org-agenda-files-in-force)))
              (stamps (loop for file in files
-                           for path = (agenda-file-native file)
-                           for directory = (and path (nth-value 1 (agenda-file-kind file path)))
+                           for directory = (agenda-file-directory file)
                            collect (and directory (let ((stamp (tuatara.io:path-stamp directory :failure nil)))
                                                     (and stamp (tuatara.io:stamp-mtime stamp))))))
              (kept *org-agenda-paths-kept*))
@@ -876,9 +881,11 @@ in the title are taken out of it unless *ORG-AGENDA-DATE-IN-TITLE*
 else the range's end where the time is one. DEADLINE-DAYS, of a deadline's
 line, the days to its deadline (ORG-AGENDA-DEADLINE-ITEM)."
   (multiple-value-bind (of-day range-end found)
-      (cond ((null time) nil)
-            ((and (stringp time) (org-agenda-stamp-time time)) (org-agenda-stamp-time time))
-            (search-heading (multiple-value-bind (value part) (org-agenda-time-of-day title) (values value nil part))))
+      (let ((stamp (and (stringp time) (multiple-value-list (org-agenda-stamp-time time)))))
+        (cond ((null time) nil)
+              ((first stamp) (values-list stamp))
+              (search-heading (multiple-value-bind (value part) (org-agenda-time-of-day title)
+                                (values value nil part)))))
     (let* ((title (if (and found (not keep-title))
                       (let ((at (search found title)))
                         (if at
@@ -1411,7 +1418,7 @@ ENTRIES-BY-FILE, when given, the entries of each file, read before."
                   (let ((items (append (org-agenda-deadlines dated day today)
                                        (and log (org-agenda-progress dated day))
                                        (org-agenda-repeats-done dated day)
-                                       (org-agenda-scheduled entries day today log)
+                                       (org-agenda-scheduled (if log entries dated) day today log)
                                        (org-agenda-blocks dated day)
                                        (org-agenda-timestamps dated day today)
                                        (org-agenda-rules dated day today))))

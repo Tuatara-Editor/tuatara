@@ -1468,7 +1468,7 @@
   :grammar "wren" :modes (wren-mode) :indent 2 :queries "wren" :injection-names "wren" :definitions :textobjects)
 
 (define-major-mode yuck-mode lisp-family-mode
-  "Yuck: the widgets of eww."
+  "Yuck: the widgets of eww. Only read and coloured here: nothing of it is evaluated."
   :lighter "Yuck"
   :comment (";" ";;")
   :extensions ("yuck"))

@@ -14,7 +14,7 @@
   (:documentation "Events, keymaps and key-sequence reading in precedence order, interactive calls,
 hooks, the minibuffer core, the modal state slot.")
   (:export #:escape-controls #:escape-format-tildes)
-  (:export #:buffer-override-keymap #:buffer-owned-keymap #:buffer-given-directory #:buffer-mode-name #:buffer-kind)
+  (:export #:buffer-owned-keymap #:buffer-given-directory #:buffer-mode-name #:buffer-kind)
   (:export #:keymap #:keymap-p #:make-keymap #:define-key #:define-keys #:label-keys #:lookup-key #:keymaps-lookup
            #:map-keymap-bindings #:keymap-parent #:keymap-entries #:keymap-name #:unbind-commands-if
            #:define-command #:define-command-alias #:key-only-command-p #:find-command #:command-symbol
@@ -23,7 +23,7 @@ hooks, the minibuffer core, the modal state slot.")
            #:quit #:keyboard-quit-signal #:editor #:editor-p #:make-editor #:*editor* #:current-buffer
            #:selected-window-buffer
            #:*current-buffer* #:with-buffer-current #:buffer-list #:host-command-refusal #:sandbox-outcome-words
-           #:host-run-command #:call-command #:once-at-cursors-p #:alias-target
+           #:sandbox-shown-paths #:host-run-command #:call-command #:once-at-cursors-p #:alias-target
            #:editor-host #:current-window
            #:repeat-hint #:message #:say-with-command-messages #:*messages-gathered* #:*exit-functions* #:*exit-code*
            #:cursor-look #:*cursor-colour-functions* #:echo #:*messages-kept* #:log-message #:add-to-log

@@ -224,11 +224,11 @@ them back however the editor ends next. How many were written."
 
 (defmethod tuatara.runtime:job-take-in ((job auto-save-job))
   "Note the copy written, or that it was not, saying why the first time it
-fails after one written; a buffer saved meanwhile has its copy deleted, the
-file holding all it has, and so has a buffer killed meanwhile with nothing
-to save, whose copy was deleted as it was killed."
+fails after one written. When the buffer has nothing to save, the copy the
+job wrote is deleted: the buffer was saved meanwhile, perhaps as another
+file, or killed, its copies deleted before this one was written."
   (let ((buffer (auto-save-job-buffer job)))
-    (when (and (not (live-buffer-p buffer)) (not (tuatara.buffer:buffer-modified-p buffer)))
+    (unless (tuatara.buffer:buffer-modified-p buffer)
       (delete-auto-save-copy (auto-save-job-copy job)))
     (when (and (live-buffer-p buffer) (eq (tuatara.buffer:buffer-local buffer 'auto-save-job) job))
       (setf (tuatara.buffer:buffer-local buffer 'auto-save-job) nil)
@@ -548,10 +548,9 @@ gone or hung up as well as \\[save-buffers-kill-editor] answered n, so that
   "Have buffers' changes not saved auto-saved (*AUTO-SAVE*), their copies
 deleted on a save, written as the editor stops however it stops, a file whose
 copy is newer said so when visited, and how many have newer copies said as the
-editor starts; bind the keys of their list,
-\\`P' showing the copy on the line beside it.
-The scratch buffers' text is kept with them when *SCRATCH-TEXT-KEPT* says so
-\(INSTALL-SCRATCH-TEXTS)."
+editor starts; bind the keys of their list, \\`P' showing the copy on the
+line beside it. The scratch buffers' text is kept with them when
+*SCRATCH-TEXT-KEPT* says so (INSTALL-SCRATCH-TEXTS)."
   (setf *auto-saves-counting* nil)
   (pushnew 'auto-save-tick *tick-functions*)
   (pushnew 'auto-save-at-exit *exit-functions*)

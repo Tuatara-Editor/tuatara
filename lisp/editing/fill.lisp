@@ -88,7 +88,8 @@ a table's line or a code fence).")
 (defgeneric mode-verbatim-line-p (mode buffer line)
   (:documentation "True when the line of BUFFER, in major mode MODE, starting at LINE is
 inside a block kept as written (an Org source or example block, a Markdown
-code fence), which is never filled.")
+code fence), which is never filled. Any true value will do; a mode may give
+what it needs to read on (MODE-VERBATIM-AFTER).")
   (:method (mode buffer line)
     (declare (ignore mode buffer line))
     nil))
@@ -137,38 +138,28 @@ returns true; that value, or NIL."
              (let ((value (funcall function (tuatara.buffer:buffer-line-text buffer p))))
                (when value (return value))))))
 
-(defun markdown-table-or-fence-p (text)
-  "True when TEXT, a line of Markdown, is a table's line (| first) or a code
-fence (MARKDOWN-FENCE-P)."
-  (or (markdown-fence-p text) (cl-ppcre:scan "^\\s*\\|" text)))
+(defun fill-characters (buffer)
+  "The characters a line's fill prefix in BUFFER is made of:
+*FILL-PREFIX-CHARACTERS* and the major mode's comment marker."
+  (let ((marker (mode-comment-syntax (buffer-major-mode buffer))))
+    (if marker (concatenate 'string *fill-prefix-characters* marker) *fill-prefix-characters*)))
 
-(defmethod mode-unfilled-line-p ((mode markdown-mode) text)
-  "True for a table row or a fence line of Markdown, which filling leaves as it
-is."
-  (markdown-table-or-fence-p text))
-
-(defun markdown-fence-p (text)
-  "True when TEXT, a line of Markdown, is a code fence (``` or ~~~)."
-  (cl-ppcre:scan "^\\s*(?:```|~~~)" text))
-
-(defmethod mode-verbatim-line-p ((mode markdown-mode) buffer line)
-  "True when LINE of BUFFER is inside a fenced block of Markdown (``` or ~~~)."
-  (let ((fences 0))
-    (lines-above buffer line (lambda (text) (when (markdown-fence-p text) (incf fences)) nil))
-    (oddp fences)))
-
-(defmethod mode-verbatim-after ((mode markdown-mode) text verbatim)
-  "A fence begins or ends a fenced block."
-  (if (markdown-fence-p text) (not verbatim) verbatim))
+(defun prefix-only-p (buffer text)
+  "True when TEXT, a line of BUFFER, is blank or made only of fill prefix
+characters (FILL-CHARACTERS), as a rule of hyphens or a quoting > alone is: it
+has no words to fill and ends a paragraph."
+  (let ((characters (fill-characters buffer)))
+    (not (find-if-not (lambda (c) (find c characters)) text))))
 
 (defun fill-separator-p (buffer text comments)
   "True when TEXT, a line of BUFFER, is not part of a paragraph of COMMENTS
-(comment lines when true, else lines of text): blank, no prose in its mode
+(comment lines when true, else lines of text): blank or made only of fill
+prefix characters (PREFIX-ONLY-P), no prose in its mode
 \(MODE-UNFILLED-LINE-P), a line of the other kind, or a comment with nothing
 after its marker (the signs ; # / - ! * and the mode's own comment marker
 count as a marker)."
   (let ((comment (comment-line-p buffer text)))
-    (or (blank-text-p text)
+    (or (prefix-only-p buffer text)
         (mode-unfilled-line-p (buffer-major-mode buffer) text)
         (not (eq (and comment t) (and comments t)))
         (and comment
@@ -280,7 +271,7 @@ mark. NIL when POSITION is in no string, or the major mode fills none
                     (line (tuatara.buffer:buffer-line-start buffer position)))
                 (flet ((blank (l)
                          (let ((end (min text-end (tuatara.buffer:buffer-line-end buffer l))))
-                           (blank-text-p (tuatara.buffer:buffer-string buffer :start l :end end)))))
+                           (prefix-only-p buffer (tuatara.buffer:buffer-string buffer :start l :end end)))))
                   (unless (blank line)
                     (multiple-value-bind (from to) (paragraph-lines buffer line second text-end #'blank)
                       (values from (min text-end (next-line-start buffer to)))))))))))))
@@ -375,7 +366,7 @@ else as PARAGRAPH-BOUNDS does; NIL when there is none."
 fill, filled to its fill column: the column is counted from the window's
 margin, so that in Org's indented view, which shows text under a headline
 further in, the lines end at the fill column as shown. NIL when filling
-leaves it as it is."
+leaves it as it is, or it has no words."
   (let* ((text (tuatara.buffer:buffer-string buffer :start start :end end))
          (ends-with-newline (and (plusp (length text))
                                  (member (char text (1- (length text))) '(#\Newline #\Return))))
@@ -383,21 +374,19 @@ leaves it as it is."
          (lines (cl-ppcre:split "\\r\\n|\\n|\\r" text :limit (1+ (length text))))
          (lines (if ends-with-newline (butlast lines) lines))
          (newline (tuatara.buffer:buffer-newline buffer))
-         (characters (let ((marker (mode-comment-syntax (buffer-major-mode buffer))))
-                       (if marker (concatenate 'string *fill-prefix-characters* marker) *fill-prefix-characters*)))
+         (filled-lines (let ((*tab-columns* (buffer-tab-width buffer)))
+                         ;; counted from the window's margin: less what the view shows before the lines
+                         (fill-lines lines
+                                     (max 1 (- (buffer-fill-column buffer)
+                                               (tuatara.display:line-prefix-columns buffer start)))
+                                     (fill-characters buffer)
+                                     :double-space (sentence-end-double-space-p buffer))))
          (filled (with-output-to-string (out)
-                   (loop for (line . more) on (let ((*tab-columns* (buffer-tab-width buffer)))
-                                                ;; counted from the window's margin: less what the view shows
-                                                ;; before the lines
-                                                (fill-lines lines
-                                                            (max 1 (- (buffer-fill-column buffer)
-                                                                      (tuatara.display:line-prefix-columns
-                                                                       buffer start)))
-                                                            characters
-                                                            :double-space (sentence-end-double-space-p buffer)))
+                   (loop for (line . more) on filled-lines
                          do (write-string line out)
                             (when (or more ends-with-newline) (write-string newline out))))))
-    (and (string/= text filled) filled)))
+    ;; text with no words to fill is left as it is, never taken away
+    (and filled-lines (string/= text filled) filled)))
 
 (defun words-before (buffer start position)
   "How many characters of BUFFER from START below POSITION are not blanks:
@@ -414,23 +403,17 @@ that are not blanks (WORDS-BEFORE): by the same word as before a fill."
              (setf p (tuatara.buffer:buffer-forward-char buffer p)))
     (goto p)))
 
-(defun fill-paragraph-at (buffer position &key (from 0) to)
-  "Fill the paragraph of BUFFER at POSITION (PARAGRAPH-TO-FILL) to its fill
-column (PARAGRAPH-FILLED), as one change, only the part of it from FROM to TO
-when they cut it; point stays by the same word. True when there was a
-paragraph."
-  (multiple-value-bind (start end) (paragraph-to-fill buffer position)
-    (when start
-      (setf start (max start from)
-            end (if to (min end to) end)))
-    (when (and start (< start end))
-      (let* ((point (point))
-             (inside (and (<= start point end) (words-before buffer start point)))
-             (filled (paragraph-filled buffer start end)))
-        (when filled
-          (tuatara.buffer:buffer-replace buffer start end filled)
-          (when inside (goto-after-words buffer start inside)))
-        t))))
+(defun fill-paragraph-at (buffer start end)
+  "Fill the paragraph of BUFFER from START to END, as PARAGRAPH-TO-FILL finds
+it, to its fill column (PARAGRAPH-FILLED), as one change; point stays by the
+same word."
+  (when (< start end)
+    (let* ((point (point))
+           (inside (and (<= start point end) (words-before buffer start point)))
+           (filled (paragraph-filled buffer start end)))
+      (when filled
+        (tuatara.buffer:buffer-replace buffer start end filled)
+        (when inside (goto-after-words buffer start inside))))))
 
 (defun keep-fill-column (buffer column)
   "Make COLUMN BUFFER's fill column from now on, while the editor runs, and say
@@ -494,11 +477,16 @@ string's summary is. Asks for the column first, the buffer's offered
 fill to that column. A column given either way is kept as the buffer's while
 the editor runs."
   (let ((b (current-buffer)) (p (point)))
-    (if (not (paragraph-to-fill b p))
-        (nothing-to-fill b)
-        (progn (check-writable b)
-               (ask-fill-column b)
-               (fill-paragraph-at b p)))))
+    (multiple-value-bind (start end) (paragraph-to-fill b p)
+      (if (not start)
+          (nothing-to-fill b)
+          (let ((version (tuatara.buffer:buffer-version b)))
+            (check-writable b)
+            (ask-fill-column b)
+            ;; found again only when the text changed while the column was asked for
+            (unless (eq version (tuatara.buffer:buffer-version b))
+              (multiple-value-setq (start end) (paragraph-to-fill b p)))
+            (when start (fill-paragraph-at b start end)))))))
 
 (defvar *fill-region-limit* (* 2 1024 1024)
   "The most octets \\[fill-region] fills, at once on the editor's thread: about a

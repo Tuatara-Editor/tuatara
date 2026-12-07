@@ -13,9 +13,9 @@
                 #:address-scheme #:centred-text #:choose-display #:current-column #:decode-picture #:display-fill-column
                 #:evidence-path-p #:evidence-visit-reason #:current-line #:kill-ring-save #:line-numbers #:modal-sync
                 #:mouse-set-point #:move-made-spans #:open-address #:picture-cell-pixels #:pieces-text
-                #:regex-search-forward #:say-or-insert #:set-made-text #:set-modal-state #:soft-wrap #:special-mode
-                #:spellcheck #:remote-link-agreed-p #:remote-name-p #:take-in-clipboard #:theme-terminal-colour
-                #:untrusted-path-p #:untrusted-reason #:uri-path #:visit-path)
+                #:regex-search-backward #:regex-search-forward #:say-or-insert #:set-made-text #:set-modal-state
+                #:soft-wrap #:special-mode #:spellcheck #:remote-link-agreed-p #:remote-name-p #:take-in-clipboard
+                #:theme-terminal-colour #:untrusted-path-p #:untrusted-reason #:uri-path #:visit-path)
   (:documentation "The terminal in a buffer: a program run on a pseudo-terminal, its screen
 kept by the terminal library and shown as the buffer's text, keys typed there
 sent to it. The rest of the editor starts it through its command and keymap,

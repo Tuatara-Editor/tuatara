@@ -391,6 +391,44 @@ a new session would."
            (true (tuatara.syntax:user-grammar-store :make t)))
       (ignore-errors (sb-posix:rmdir name)))))
 
+(define-test (grammars-on grammar-directories-found-once)
+  ;; the directories of grammars are looked for once, not again each time a shared helper is asked for while
+  ;; drawing; a setting changed, or the store made, is seen at once
+  (tuatara.syntax:user-grammar-store :make t)
+  (tuatara.syntax:grammar-directories)
+  (let ((looks 0))
+    (sb-int:encapsulate 'tuatara.syntax:user-grammar-store 'counted
+                        (lambda (function &rest arguments) (incf looks) (apply function arguments)))
+    (unwind-protect
+         (progn
+           (let ((first (tuatara.syntax:grammar-directories)))
+             (dotimes (i 3) (tuatara.syntax:grammar-directories))
+             (is = 0 looks "no looks at the file system once found")
+             (is eq first (tuatara.syntax:grammar-directories)))
+           (let ((tuatara.syntax:*grammar-directories* (list #p"/nonexistent/kea-grammars/")))
+             (is equal #p"/nonexistent/kea-grammars/" (first (tuatara.syntax:grammar-directories))))
+           (true (plusp looks) "looked for again once the setting changed"))
+      (sb-int:unencapsulate 'tuatara.syntax:user-grammar-store 'counted))))
+
+(define-test (grammars-on helper-program-never-from-the-store)
+  ;; a program of the parsing helper's name in the store of grammars turned on is not run
+  (let* ((store (tuatara.syntax:user-grammar-store :make t))
+         (planted (merge-pathnames tuatara.syntax::*helper-program* store)))
+    (unwind-protect
+         (progn
+           (alexandria:write-string-into-file "" planted :if-exists :supersede)
+           (false (tuatara.syntax:syntax-helper-program (list store)))
+           ;; nor when the store is reached by another name: a doubled slash, a link to it, a link to the program
+           (with-test-directory (dir)
+             (let ((linked (format nil "~astore-link" (namestring dir)))
+                   (program-link (merge-pathnames tuatara.syntax::*helper-program* dir)))
+               (sb-posix:symlink (string-right-trim "/" (namestring store)) linked)
+               (sb-posix:symlink (namestring planted) (namestring program-link))
+               (false (tuatara.syntax:syntax-helper-program (list (format nil "~a/" (namestring store)))))
+               (false (tuatara.syntax:syntax-helper-program (list (format nil "~a/" linked))))
+               (false (tuatara.syntax:syntax-helper-program (list dir))))))
+      (ignore-errors (delete-file planted)))))
+
 (define-test (grammars-on grammar-added-after-the-table)
   ;; a grammar you add after the table of grammars on was made is taken for yours once it is to be loaded, so that
   ;; whether it is on and whether it may load agree

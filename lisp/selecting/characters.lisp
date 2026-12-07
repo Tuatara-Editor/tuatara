@@ -95,10 +95,10 @@ names."
             (kept-character-names)))))
 
 (defun character-code-from (input)
-  "The character code INPUT gives: a Unicode name in any case, its words apart by spaces or _; hex digits (e9,
-1F600), U+ and hex digits, #x and hex, #o and octal, #10r and decimal. NIL
-when it gives none, a code past Unicode's, or one of the surrogate codes
-D800 to DFFF, which name no character."
+  "The character code INPUT gives: a Unicode name in any case, its words apart
+by spaces or _; hex digits (e9, 1F600), U+ and hex digits, #x and hex, #o
+and octal, #10r and decimal. NIL when it gives none, a code past Unicode's,
+or one of the surrogate codes D800 to DFFF, which name no character."
   (let* ((text (string-trim " " input))
          (code (or (let ((char (name-char (substitute #\_ #\Space text))))
                      (and char (> (length text) 1) (char-code char)))

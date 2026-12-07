@@ -9,12 +9,12 @@
 
 (in-package #:tuatara.defaults)
 
+;; the denote names keep the scheme the notes' own links carry, denote:query-filenames:
 (defun denote-files-scanner (query &key untrusted)
   "A scanner for QUERY as denote:query-filenames: links match names, ignoring case;
 QUERY that is no regular expression is matched as text. UNTRUSTED, for a
 QUERY from a note, matches as text one that could take for ever too
-\(TUATARA.SYNTAX:COMPILE-PATTERN). The scheme, denote:query-filenames:, is the one
-the notes' own links carry, so this name keeps it."
+\(TUATARA.SYNTAX:COMPILE-PATTERN)."
   (tuatara.syntax:compile-pattern query :case-fold t :or-text t :untrusted untrusted))
 
 (defun files-matching (scanner files)
@@ -94,7 +94,7 @@ one to visit, where a denote:query-filenames: link leads. The scheme is the
 one the notes' own links carry, so this name keeps it."
   (show-files-matching (denote-files-scanner query :untrusted t) query))
 
-(define-command match-formatted-files-link ()
+(define-command match-formatted-files-link (:cursors :once)
   "Insert a link to your files with formatted names whose names match a
 regular expression, asked for, the files it matches listed as it is typed:
 [[formatted-match:REGEX][LABEL]]. The text selected becomes the link, its
@@ -125,7 +125,7 @@ one the notes' own links carry, so this name keeps it."
         ((string-equal extension ".txt") (format nil "<denote:query-filenames:~a>" query))
         (t (org-link-text (format nil "denote:query-filenames:~a" query) label))))
 
-(define-command match-denote-files-link ()
+(define-command match-denote-files-link (:cursors :once)
   "Insert a link to your files with formatted names whose names match what is
 asked for, the files it matches listed as it is typed, as a denote: link,
 which other programs reading those links follow too,
@@ -135,9 +135,7 @@ written [[denote:query-filenames:TEXT][LABEL]]; in Markdown
 none, the label is asked for, TEXT offered. Following it (\\`RET' or
 \\[org-open-at-point] in Org) lists the files in *FORMATTED-FILE-DIRECTORY* and
 under it whose names match, ignoring case, to visit one. Brackets and
-parentheses in what is matched are refused, as these links cannot hold them.
-The scheme, denote:query-filenames:, is the one the notes' own links carry, so
-this name keeps it."
+parentheses in what is matched are refused, as these links cannot hold them."
   (let* ((buffer (current-buffer))
          (region (selected-region buffer))
          (query (read-formatted-files-query "match file names (Denote)" #'denote-files-matching))

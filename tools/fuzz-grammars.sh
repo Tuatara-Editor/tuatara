@@ -152,7 +152,7 @@ for name in "${names[@]}"; do
   lib="$PWD/build/tools/fuzz-lib/$name.so"
   # the fuzzer is run where the corpus is all it finds, so that it takes the
   # grammar compiled here rather than compiling it itself
-  cases="build/fuzz/cases/$name"
+  cases="$PWD/build/fuzz/cases/$name"
   mkdir -p "$cases/test"
   rm -rf "$cases/test/corpus"
   mkdir "$cases/test/corpus"

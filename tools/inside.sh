@@ -12,10 +12,12 @@
 # when the environment is not the account's own (OWN_ENVIRONMENT_P).
 inside() {
   local name="${TUATARA_CONTAINER:-tuatara}"
+  local outside=0
   if [ ! -e /run/.containerenv ] && command -v toolbox >/dev/null; then
     own_environment_p || return 1
+    outside=1
   fi
-  if [ ! -e /run/.containerenv ] && command -v toolbox >/dev/null && container_exists "$name"; then
+  if [ "$outside" = 1 ] && container_exists "$name"; then
     toolbox run --container "$name" "$@"
   else
     local program word
@@ -70,7 +72,8 @@ own_environment_p() {
 }
 # image_stale ROOT: true when ROOT/build/tuatara is not there, or older than a
 # source it is made from: tuatara.asd, the Lisp, C and pins of src/, lisp/ and
-# frontends/, and every file of syntax/ (the grammars' list, patches, rules
+# frontends/, the two files that make the image (tools/build-image.lisp and
+# .sh), and every file of syntax/ (the grammars' list, patches, rules
 # and syntax.c) and of data/ (what the program puts into itself when it is
 # built: the starter init file, templates, snippets, the stylesheet)
 image_stale() {
@@ -78,7 +81,8 @@ image_stale() {
   [ ! -x "$image" ] ||
     [ -n "$(find "$1/tuatara.asd" "$1/src" "$1/lisp" "$1/frontends" -newer "$image" \
               \( -name '*.lisp' -o -name '*.asd' -o -name '*.c' -o -name '*.pin' \) -print -quit)" ] ||
-    [ -n "$(find "$1/syntax" "$1/data" -type f -newer "$image" -print -quit)" ]
+    [ -n "$(find "$1/syntax" "$1/data" "$1/tools/build-image.lisp" "$1/tools/build-image.sh" -type f -newer "$image" \
+              -print -quit)" ]
 }
 # names_this_machine FILE...: true, and where (the octet each is found at,
 # with the text around it), when a FILE names this machine's home directory
@@ -165,10 +169,17 @@ tuatara_version() {
 # the tests fence themselves as they load. Ends with exit 1 and no form run
 # when the tuatara system loaded is not of this tree. The NAME=VALUE words are
 # put in the environment of the Lisp: a path reaches a FORM that way, read by
-# tuatara.this-tree:environment-directory, never written into its text.
+# tuatara.this-tree:environment-directory, never written into its text. The
+# compiled files go to ~/.cache/tuatara-tools, never the cache the editor and
+# the developer's own Lisp sessions use, unless a NAME=VALUE word gives
+# XDG_CACHE_HOME.
 in_tree() {
-  local environment=() args=() form
-  while [[ "${1:-}" == [A-Z_]*=* ]]; do environment+=("$1"); shift; done
+  local environment=() args=() form cached=0
+  while [[ "${1:-}" == [A-Z_]*=* ]]; do
+    [[ "$1" == XDG_CACHE_HOME=* ]] && cached=1
+    environment+=("$1"); shift
+  done
+  [ "$cached" = 1 ] || environment+=("XDG_CACHE_HOME=$HOME/.cache/tuatara-tools")
   local systems="$1"
   shift
   for form in "$@"; do args+=(--eval "$form"); done

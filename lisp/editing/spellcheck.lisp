@@ -280,10 +280,11 @@ the data or show as text."
     (return-from add-local-word :listed))
   (let* ((size (tuatara.buffer:buffer-size buffer))
          (from (max 0 (- size *local-words-reach*)))
-         (text (tuatara.buffer:buffer-string buffer :start from :end size))
-         (at (search "LocalWords:" text :from-end t))
-         (line-end (and at (tuatara.buffer:buffer-line-end
-                            buffer (+ from (tuatara.text:string-octet-length text :end at))))))
+         ;; read as octets, as LOCAL-WORDS does: FROM may fall inside a character
+         (at (search (tuatara.text:string-octets "LocalWords:")
+                     (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer) :start from :end size)
+                     :from-end t))
+         (line-end (and at (tuatara.buffer:buffer-line-end buffer (+ from at)))))
     (if (and line-end
              (<= (+ (tuatara.buffer:buffer-column buffer line-end) 1 (length word)) (buffer-fill-column buffer)))
         (tuatara.buffer:buffer-insert buffer line-end (format nil " ~a" word))

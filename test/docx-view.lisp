@@ -824,7 +824,19 @@ macros besides."
     (is = 5 (length (tuatara.text:xml-elements (siblings 5) "w:p")))
     (let ((tuatara.text:*xml-deepest* 20))
       (true (tuatara.text:xml-elements (nested 10) "w:p"))
-      (fail (tuatara.text:xml-elements (nested 50) "w:p")))
+      (fail (tuatara.text:xml-elements (nested 50) "w:p"))
+      ;; at the limit exactly: read by both, as one past it is refused by both
+      (true (tuatara.text:xml-elements (nested 20) "w:p"))
+      (true (tuatara.text:xml-parse (nested 20)))
+      (fail (tuatara.text:xml-elements (nested 21) "w:p"))
+      (fail (tuatara.text:xml-parse (nested 21))))
+    ;; a tag whose name runs on past the end asked about is not read on there
+    (let* ((xml (concatenate 'string "<w:p>x</w:p><w:p" (make-string (* 8 1024 1024) :initial-element #\p)))
+           (before (sb-ext:get-bytes-consed))
+           (found (mapcar #'first (tuatara.text:xml-top-elements xml 0 16)))
+           (made (- (sb-ext:get-bytes-consed) before)))
+      (is equal '("w:p") found)
+      (true (< made (* 1024 1024)) "~:d octets made" made))
     (let ((tuatara.text:*xml-most-elements* 10))
       (true (tuatara.text:xml-elements (siblings 10) "w:p"))
       (fail (tuatara.text:xml-elements (siblings 20) "w:p")))))
@@ -948,3 +960,10 @@ macros besides."
           (is = wide (length (tuatara.defaults::org-export-visible-text
                               (format nil "@@docx:redacted:~d@@" n)))
               "table measure, ~d" n))))))
+
+(define-test (docx-view ink-from-the-light-theme)
+  ;; the colour of Word's rules, borders and links is the light theme's text colour, not one written here
+  (let ((ink (tuatara.defaults::docx-ink)))
+    (is = 6 (length ink))
+    (true (every (lambda (c) (digit-char-p c 16)) ink))
+    (true (search (format nil "w:color=\"~a\"" ink) (tuatara.defaults::docx-table-borders '(:top))))))

@@ -238,13 +238,16 @@ where_now() {
       answer=$(https_get "https://gitlab.com/api/v4/projects/${path//\//%2F}")
       echo "$(gone_or "$(field "$answer" path_with_namespace)") $(field "$answer" archived)" ;;
     https://git.sr.ht/*)
-      # no API without a token: a repository moved answers with a redirect
+      # no API without a token: a repository moved answers with a redirect;
+      # one line, no line end, for shown to make nothing of it
       local code target
-      read -r code target < <(curl -s "${https_only[@]}" -o /dev/null \
-        -w '%{http_code} %{redirect_url}\n' "$url" || echo "000 -")
+      read -r code target < <({ curl -s "${https_only[@]}" -o /dev/null \
+        -w '%{http_code} %{redirect_url}' "$url" || printf '000 -'; } | shown --one-line; echo)
+      target="${target#https://git.sr.ht/}"; target="${target%/}"; target="${target%.git}"
       case "$code" in
         200) echo "$path ?" ;;
-        30*) echo "${target#https://git.sr.ht/} ?" ;;
+        30*)
+          if [ -n "$target" ]; then echo "$target ?"; else echo "! ? git.sr.ht answered $code, sending it nowhere"; fi ;;
         *) echo "- ?" ;;
       esac ;;
     https://tangled.org/*) tangled_where "$path" "$2" ;;

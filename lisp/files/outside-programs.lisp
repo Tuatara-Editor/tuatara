@@ -8,9 +8,10 @@
 (in-package #:tuatara.defaults)
 
 (defun program-health-words (what program missing &key (how "shut in"))
-  "What a program does here, as \\[check-health] says it: WHAT by PROGRAM,
-HOW (CSV timestamps converted by csvdt, shut in), or with PROGRAM NIL, WHAT
-by none: MISSING, what to do about it (install csvdt)."
+  "What a program does here, as \\[check-health] says it. With PROGRAM, WHAT
+by PROGRAM and HOW, as in \"CSV timestamps converted by csvdt, shut in\".
+With PROGRAM NIL, WHAT by none and MISSING, what to do about it, as in
+\"install csvdt\"."
   (if program
       (format nil "~a by ~a~@[, ~a~]" what program how)
       (format nil "~a by none: ~a" what missing)))

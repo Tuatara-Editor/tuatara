@@ -82,6 +82,8 @@ state, data or cache; PATH within it, a directory's ending in /; CLASS :KEPT,
     (tuatara.defaults::*trusted-servers*
      ("me@build.example" t ("github.com" "git@git.example") t t "Dropped" "2026-11-05")
      ("box" nil () nil nil nil "2026-11-04"))
+    (tuatara.defaults::*left-temporaries*
+     ("box" "/srv/notes/.report.org.3KQ9ZP0A1B2C7") ("me@build.example" ,(format nil "/odd/.a~cb.txt.Z9" #\Tab)))
     (tuatara.defaults::*grammar-answers*
      ("yaml" . t) ("nix" . nil))
     (tuatara.defaults::*saved-patterns*

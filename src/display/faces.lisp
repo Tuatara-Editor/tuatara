@@ -11,14 +11,15 @@
 (define-record (face (:constructor %make-face (name)) (:copier nil))
   "A named set of display attributes. FG and BG are colours: a keyword such as
 :red or :bright-blue, an integer 0-255, a string \"#rrggbb\", or NIL for
-unspecified. BOLD, ITALIC, UNDERLINE, REVERSE and DIM are true or NIL
-(unspecified). EXTEND true carries the face on past the end of a line it covers
-the newline of, to the window's edge. FONT is the name of a font without its
-size (\"DejaVu Sans Mono\") that a window of its own paints the text in, at its
-own size; a terminal shows its own. HEIGHT, more than 1 and at most 3 (5/4,
-3/2, 2), has a window of its own draw a line beginning in the face that many
-rows tall, its letters as many times as wide (a headline drawn large); NIL for
-one row. INHERIT names a face whose attributes fill in what this one leaves
+unspecified. BOLD, ITALIC, REVERSE and DIM are true or NIL (unspecified);
+UNDERLINE is T, :WAVE, :DOTTED, :BOX, :BAR or NIL (its slot says what each
+draws). EXTEND true carries the face on past the end of a line it covers the
+newline of, to the window's edge. FONT is the name of a font without its size
+\(\"DejaVu Sans Mono\") that a window of its own paints the text in, at its own
+size; a terminal shows its own. HEIGHT, more than 1 and at most 3 (5/4, 3/2,
+2), has a window of its own draw a line beginning in the face that many rows
+tall, its letters as many times as wide (a headline drawn large); NIL for one
+row. INHERIT names a face whose attributes fill in what this one leaves
 unspecified. DOC says what the face is used for. BASE is the attribute list
 its definition gave it, which a theme starts from."
   (name nil :read-only t :documentation "The name of FACE, a keyword.")
@@ -29,8 +30,9 @@ its definition gave it, which a theme starts from."
   (italic nil :documentation "True when FACE is italic.")
   (underline nil :documentation "T when FACE is underlined with a straight line,
 :WAVE with a wavy one, :DOTTED with a dotted one, :BOX with a box round each
-character (where a window of its own draws it; a terminal draws a straight
-line), NIL when not.")
+character, :BAR with a bar before each character as the cursor's bar (where a
+window of its own draws them; a terminal draws a straight line for :BOX and
+:BAR), NIL when not.")
   (underline-colour nil :documentation "The colour of FACE's underline, or NIL for its text's.")
   (reverse nil :documentation "True when FACE swaps foreground and background.")
   (dim nil :documentation "True when FACE is dimmed.")
@@ -98,6 +100,15 @@ to that time's; a second value is true when it was emptied."
   "The face called NAME, or NIL."
   (gethash name *faces*))
 
+(defun face-height-from (height)
+  "The height a face is given for HEIGHT (FACE): a real more than 1 as a
+fraction, at most 3, to the nearest 64th when its denominator would be more
+than 65535, which no client could be sent; NIL for anything else."
+  (when (realp height)
+    (let* ((fraction (rationalize height))
+           (fraction (min 3 (if (> (denominator fraction) 65535) (/ (round (* fraction 64)) 64) fraction))))
+      (and (> fraction 1) fraction))))
+
 (defun set-face-attributes (name &key (doc nil doc-p) (fg nil fg-p) (bg nil bg-p) (bold nil bold-p)
                                       (italic nil italic-p) (underline nil underline-p)
                                       (underline-colour nil underline-colour-p) (reverse nil reverse-p)
@@ -118,7 +129,7 @@ not given are left as they are. For themes and init files:
     (when dim-p (setf (face-dim face) dim))
     (when extend-p (setf (face-extend face) extend))
     (when font-p (setf (face-font face) font))
-    (when height-p (setf (face-height face) (and (realp height) (> height 1) (min (rationalize height) 3))))
+    (when height-p (setf (face-height face) (face-height-from height)))
     (when inherit-p (setf (face-inherit face) inherit))
     (unless *adding-face*
       (incf *face-generation*))

@@ -118,12 +118,15 @@ leave (which closes it itself).")
                           (:copier nil))
   "A menu open in a frame (OPEN-MENU): MENU itself; ARGUMENTS, those it has
 on, the newest first; OPENED, those it was opened with; REFUSED, its actions
-that cannot run here, each (ENTRY . WHY)."
+that cannot run here, each (ENTRY . WHY); PLAN, the panel's plan counted for
+its height, kept for the rows drawn next (MENU-PANEL-PLAN)."
   (menu nil :read-only t :documentation "The menu a MENU-STATE is of.")
   (arguments '() :documentation "The arguments a MENU-STATE's menu has on, the newest first.")
   (opened '() :read-only t :documentation "The arguments a MENU-STATE's menu was opened with.")
   (refused '() :read-only t
-           :documentation "The actions of a MENU-STATE's menu that cannot run here, each (ENTRY . WHY)."))
+           :documentation "The actions of a MENU-STATE's menu that cannot run here, each (ENTRY . WHY).")
+  (plan nil :documentation "The panel's plan of a MENU-STATE's menu kept from counting its height: the
+arguments, width and room it was made for, then its values."))
 
 (setf (documentation 'make-menu-state 'function)
       "Return the state of MENU opened with ARGUMENTS on (the newest first) and REFUSED actions.")
@@ -139,7 +142,7 @@ that what was set in the menu is not lost."
   (when (and *editor* (editor-menu *editor*))
     (setf *menu-stays* t)))
 
-(defun open-menu (menu &key arguments)
+(defun open-menu (menu &key arguments closed)
   "Open MENU: its keys before every other while its switches and options are
 typed, its entries in the panel, its arguments ARGUMENTS to begin with (none
 unless given, in the order given). The key of an entry it leaves out says so
@@ -148,7 +151,8 @@ menu opens, a switch's or an option's as its key is typed. An action that
 cannot run here as the menu opens (MENU-REFUSALS) is shown dimmed, and its
 key says why and keeps the menu open. A menu that holds
 \(MENU-HOLD) takes every other key too, and \\`C-g' (MENU-LEAVE). An action
-that cannot do what it was asked may keep the menu open (KEEP-MENU-OPEN)."
+that cannot do what it was asked may keep the menu open (KEEP-MENU-OPEN).
+CLOSED, a function, is called when the menu is closed, by whatever means."
   (let ((keymap (make-keymap :name (string-downcase (symbol-name (menu-name menu)))))
         (editor *editor*)
         (refused (menu-refusals menu)))
@@ -170,7 +174,9 @@ that cannot do what it was asked may keep the menu open (KEEP-MENU-OPEN)."
             *menu-stays* nil)
       (set-transient-map editor keymap
                          (lambda (command) (or (member command *menu-keeping-commands*) (shiftf *menu-stays* nil)))
-                         (lambda () (setf (editor-menu editor) nil))))))
+                         (lambda ()
+                           (setf (editor-menu editor) nil)
+                           (when closed (funcall closed)))))))
 
 (defun menu-refusals (menu)
   "The actions of MENU that cannot run here now, each (ENTRY . WHY), WHY what
@@ -260,7 +266,8 @@ on other than those it was opened with."
 (define-command menu-key-not-here (:interactive nil)
   "Say that the key just typed is not in the open menu, which stays open, and
 that \\`C-g' leaves it."
-  (message "~a is not in this menu: C-g leaves it" (tuatara.frontend:key-sequence-description *this-command-keys*)))
+  (message "~a is not in this menu: ~a leaves it" (tuatara.frontend:key-sequence-description *this-command-keys*)
+           (substitute-command-keys "\\`C-g'")))
 
 (define-command menu-leave ()
   "Leave the open menu, asked first when anything in it was changed; it stays
@@ -330,16 +337,28 @@ WIDTH; NIL for a menu with no summary."
        (mapcar (lambda (line) (list (subseq line 0 (min (length line) width)) nil '()))
                (funcall (menu-summary menu) (reverse arguments)))))
 
-(defun menu-panel-plan (editor width room)
+(defun menu-panel-plan (editor width room &key keep take)
   "How the panel lays out EDITOR's open menu WIDTH wide in at most ROOM rows,
 as four values. The first is the rows of its summary (MENU-SUMMARY-ROWS),
 which come last. The second is the groups with entries shown that fit under
 its title, each (TITLE ENTRIES CELLS COUNT) as MENU-SHOWN-GROUPS gives them,
 COUNT the rows their entries take (KEY-HINT-ROW-COUNT). The third is true when
 groups were left out for want of room, and the fourth is the width of a column,
-the same for every group, so that they line up."
+the same for every group, so that they line up. With KEEP the plan is kept in
+the menu's state, and with TAKE the one kept is given, once, when made for the
+same arguments, WIDTH and ROOM: the height counted and the rows drawn after it
+are of one plan, made once."
   (let* ((state (editor-menu editor))
-         (menu (menu-state-menu state))
+         (kept (shiftf (menu-state-plan state) nil)))
+    (if (and take kept (eq (first kept) (menu-state-arguments state)) (eql (second kept) width) (eql (third kept) room))
+        (values-list (cdddr kept))
+        (let ((plan (multiple-value-list (make-menu-panel-plan state width room))))
+          (when keep (setf (menu-state-plan state) (list* (menu-state-arguments state) width room plan)))
+          (values-list plan)))))
+
+(defun make-menu-panel-plan (state width room)
+  "MENU-PANEL-PLAN made anew for STATE, the menu open."
+  (let* ((menu (menu-state-menu state))
          (arguments (menu-state-arguments state))
          (summary (menu-summary-rows menu arguments width))
          (room (max 1 (- room (length summary))))
@@ -368,15 +387,15 @@ says that \\`C-h' lists them all."
          (menu (menu-state-menu state))
          (arguments (menu-state-arguments state))
          (refused (menu-state-refused state)))
-    (multiple-value-bind (summary planned left-out column) (menu-panel-plan editor width room)
+    (multiple-value-bind (summary planned left-out column) (menu-panel-plan editor width room :take t)
       (let ((room (max 1 (- room (length summary))))
             (unavailable (loop for (entry) in refused collect (menu-entry-key entry)))
             (rows (list (group-title-row (menu-title menu) width))))
         (loop for (title entries cells count) in planned
               do (setf rows (append rows (list (list title nil (list (list 0 (length title) :completion-group-title))))
-                                    (mapcar (lambda (row) (menu-row-arguments row entries arguments))
-                                            (key-hint-rows cells width count
-                                                           :column-width column :unavailable unavailable)))))
+                                    (multiple-value-bind (hint-rows starts)
+                                        (key-hint-rows cells width count :column-width column :unavailable unavailable)
+                                      (menu-rows-marked hint-rows entries starts arguments)))))
         ;; groups left out: the last row kept says where all of them are
         (when left-out
           (setf rows (append (subseq rows 0 (min (length rows) (1- room)))
@@ -385,8 +404,8 @@ says that \\`C-h' lists them all."
 
 (defun menu-panel-height (editor width room)
   "How many rows MENU-PANEL-ROWS gives for the same WIDTH and ROOM, counted
-without laying the entries out."
-  (multiple-value-bind (summary planned left-out) (menu-panel-plan editor width room)
+without laying the entries out; the plan is kept for them (MENU-PANEL-PLAN)."
+  (multiple-value-bind (summary planned left-out) (menu-panel-plan editor width room :keep t)
     (let ((room (max 1 (- room (length summary)))))
       (+ (if left-out room (min room (1+ (loop for (nil nil nil count) in planned sum (1+ count)))))
          (length summary)))))
@@ -400,18 +419,23 @@ entries (- before - f), so that the panel goes on showing the menu."
           (some (lambda (entry) (uiop:string-prefix-p typed (menu-entry-key entry)))
                 (menu-entries (menu-state-menu (editor-menu editor)) :all t))))))
 
-(defun menu-row-arguments (row entries arguments)
-  "ROW, a panel row of ENTRIES, with the arguments in it marked on or off as ARGUMENTS has them."
-  (destructuring-bind (string face spans) row
-    (let ((more '()))
-      (dolist (e entries)
-        (let ((argument (menu-entry-argument e)))
-          (when argument
-            (let* ((given (menu-given e arguments))
-                   (shown (format nil "(~a)" (or given argument)))
-                   (at (search (format nil "~a ~a" (menu-entry-label e) shown) string)))
-              (when at
-                (let ((start (+ at (length (menu-entry-label e)) 1)))
-                  (push (list start (+ start (length shown)) (if given :menu-argument-on :menu-argument-off))
-                        more)))))))
-      (list string face (flatten-spans (append spans more) (length string))))))
+(defun menu-rows-marked (rows entries starts arguments)
+  "ROWS, the panel rows KEY-HINT-ROWS laid ENTRIES out in, STARTS where it put
+each entry's cell, with the argument of each switch and option shown marked
+on or off as ARGUMENTS has them."
+  (let ((more (make-array (length rows) :initial-element '())))
+    (loop for e in entries
+          for at across starts
+          for argument = (menu-entry-argument e)
+          when (and at argument)
+            do (let* ((given (menu-given e arguments))
+                      ;; the cell is KEY LABEL (ARGUMENT)
+                      (start (+ (cdr at) (length (menu-entry-key e)) 1 (length (menu-entry-label e)) 1)))
+                 (push (list start (+ start 2 (length (or given argument)))
+                             (if given :menu-argument-on :menu-argument-off))
+                       (svref more (car at)))))
+    (loop for (string face spans) in rows
+          for extra across more
+          collect (if extra
+                      (list string face (flatten-spans (append spans extra) (length string)))
+                      (list string face spans)))))

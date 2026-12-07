@@ -417,6 +417,29 @@ reports not yet shown."
              "failures left out and never said"))
     (drain-debug-reports)))
 
+(define-test (debug-reports report-text-written-safe-for-a-terminal)
+  ;; a report naming a file with an escape sequence and a line end in its name moves no cursor and makes no line
+  ;; that reads as a report of its own: every line after a report's first begins with a tab
+  (flet ((line (text) (tuatara.runtime:debug-report-line (list tuatara.runtime::*debug-start* "editor" :file text))))
+    (let ((written (line (format nil "opened ~c[2Jx~c    12.000  editor     error      forged~ctab"
+                                 (code-char 27) #\Newline #\Tab))))
+      (false (find (code-char 27) written))
+      (true (search "^[[2Jx" written))
+      (true (search (format nil "~%~c    12.000" #\Tab) written))
+      (true (search (format nil "forged~ctab" #\Tab) written)))
+    (is string= (format nil "first~%~c    second" #\Tab) (subseq (line (format nil "first~%    second")) 36))
+    (is string= "plain" (subseq (line "plain") 36))
+    ;; nor does a line separator break the line, or a direction control turn the rest round
+    (is string= "a<2028>b<202E>c" (subseq (line (format nil "a~cb~cc" (code-char #x2028) (code-char #x202E))) 36))))
+
+(define-test (debug-reports one-line-keeps-the-order-written)
+  ;; text kept to one line for a file or a log has its line separators and direction controls written as their codes
+  (is string= "a<2029>b<2066><202E>c<200F>d"
+      (tuatara.runtime:one-line (format nil "a~cb~c~cc~cd" (code-char #x2029) (code-char #x2066)
+                                        (code-char #x202E) (code-char #x200F))))
+  (is string= "a <202E>b" (tuatara.runtime:one-line (format nil "a~%~c~cb" #\Tab (code-char #x202E))))
+  (is string= "Arabic عربي text" (tuatara.runtime:one-line (format nil "Arabic عربي~%text"))))
+
 (define-test (debug-reports report-times-keep-their-thousandths)
   ;; the time of a report is given to the thousandth of a second however long the session has run
   (let ((start tuatara.runtime::*debug-start*))

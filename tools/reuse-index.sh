@@ -10,8 +10,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/inside.sh
-# compiled into a cache of its own, as the tests are, never the one the editor
-# and the developer's own Lisp sessions use
-in_tree XDG_CACHE_HOME="$HOME/.cache/tuatara-reuse-index" :tuatara/tests \
+in_tree :tuatara/tests \
   '(tuatara.tests::write-reuse-index)' \
   '(format t "~&Wrote ~a~%" (namestring tuatara.tests::*reuse-index-file*))'

@@ -76,6 +76,23 @@ last defined or forgotten.")
   "The names of all major modes, sorted."
   (sort (hash-table-keys *modes*) #'string< :key #'symbol-name))
 
+(defun mode-named (name)
+  "The major mode NAME stands for, matched by name from any package: the mode
+of that name, or the one of that name with -mode after it, as org stands for
+org-mode. Signals an error when there is none, naming the few modes whose
+names are a letter or two from it (NAME-NEAR-P)."
+  (let ((modes (mode-names)))
+    (or (find (symbol-name name) modes :key #'symbol-name :test #'string=)
+        (find (concatenate 'string (symbol-name name) "-MODE") modes :key #'symbol-name :test #'string=)
+        (let* ((given (string-downcase (symbol-name name)))
+               (near (loop for mode in modes
+                           for text = (string-downcase (symbol-name mode))
+                           when (or (name-near-p given text)
+                                    (and (uiop:string-suffix-p text "-mode")
+                                         (name-near-p given (subseq text 0 (- (length text) 5)))))
+                             collect text)))
+          (refuse "No major mode called ~a~@[; perhaps ~{~a~^, ~}~]." given (subseq near 0 (min 3 (length near))))))))
+
 (defun mode-file-rules (name)
   "The rules that choose major mode NAME for a file, as four values, each a
 sorted list of strings: the extensions (without their dot), the whole file
@@ -143,20 +160,20 @@ replacing its auto-mode rules. Called by DEFINE-MAJOR-MODE."
 
 (defmacro define-major-mode (name parent doc &key lighter modal-class comment block-comment extensions file-names
                                                 interpreters patterns largest-file (interactive t))
-  "Define major mode NAME as a subclass of mode PARENT (NIL only for the root),
-documented by DOC. LIGHTER is the mode-line name (derived from NAME by
-default); MODAL-CLASS is :editing, :support or :excluded for modal editing (inherited
-when omitted). COMMENT is how the mode's language writes comments at the start
-of a line: the marker, \"#\", or a list of the marker and what commenting a
-line puts there, (\";\" \";;\"). BLOCK-COMMENT, for a language with no such
-comments, is a list of what begins a comment and what ends it, (\"<!--\"
-\"-->\"). Both are inherited when omitted. EXTENSIONS, FILE-NAMES,
+  "Define major mode NAME as a subclass of mode PARENT (NIL only for the
+root), documented by DOC. LIGHTER is the mode-line name (derived from NAME by
+default); MODAL-CLASS is :editing, :support or :excluded for modal editing
+\(inherited when omitted). COMMENT is how the mode's language writes comments
+at the start of a line: the marker, \"#\", or a list of the marker and what
+commenting a line puts there, (\";\" \";;\"). BLOCK-COMMENT, for a language
+with no such comments, is a list of what begins a comment and what ends it,
+\(\"<!--\" \"-->\"). Both are inherited when omitted. EXTENSIONS, FILE-NAMES,
 INTERPRETERS and PATTERNS (regexes on the path) select the mode for files.
 LARGEST-FILE, a number of octets or a variable holding one, is the largest
 file opened in the mode by itself: a larger one opens in the nearest parent
 mode without that limit (MODE-FOR-SIZE). Also defines the command NAME, which
-switches the current buffer to the mode, unless INTERACTIVE is NIL: a mode only
-for the buffer a command of its own makes, as the list of jobs is."
+switches the current buffer to the mode, unless INTERACTIVE is NIL: a mode
+only for the buffer a command of its own makes, as the list of jobs is."
   (check-type doc string "a docstring; every mode documents itself")
   `(progn
      (defclass ,name ,(if parent (list parent) '()) ()

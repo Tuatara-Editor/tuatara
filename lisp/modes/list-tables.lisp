@@ -26,8 +26,8 @@ its mark (*ITEM-MARK*) and its check box (*ITEM-CHECKBOX*), each there or not.")
 indentation, its list mark (*ITEM-MARK*) and its checkbox are passed: where
 the rows the line wraps into (\\[soft-wrap-mode]) line up. With CELLS, an
 indented line with no bullet that has a second cell, set apart from the first
-by two spaces or more, hangs under that cell, as a table's rows do. At most 30, so that a narrow window keeps room for
-its text."
+by two spaces or more, hangs under that cell, as a table's rows do. At most
+30, so that a narrow window keeps room for its text."
   (let* ((end (nth-value 1 (cl-ppcre:scan *item-head-scanner* head)))
          (indent (indentation-end head))
          (second-cell (and cells (plusp indent) (= end indent)
@@ -198,29 +198,6 @@ rows again."
                                                       columns cells marked-by table)))
                        ;; a line not as its row was drawn: the whole list made again
                        do (return (redraw-list list))))))))))
-
-(defun call-keeping-places (buffer change)
-  "Call CHANGE, a function of no arguments that makes lines of BUFFER again
-without adding or taking away any, and keep point and the point and first
-line of each window showing it on the line and column they were on, as far as
-the line now goes."
-  (let* ((windows (and *editor* (buffer-windows buffer)))
-         (own (remove-if-not #'tuatara.display:window-point-anchor windows)))
-    (flet ((place (position)
-             (let ((start (tuatara.buffer:buffer-line-start buffer position)))
-               (cons (tuatara.buffer:buffer-line-number buffer position) (- position start))))
-           (back (place)
-             (let ((start (tuatara.buffer:buffer-goto-line buffer (car place))))
-               (min (+ start (cdr place)) (tuatara.buffer:buffer-line-end buffer start)))))
-      (let ((point (place (tuatara.buffer:buffer-point buffer)))
-            (points (mapcar (lambda (window) (place (tuatara.display:window-point window))) own))
-            (starts (mapcar (lambda (window) (place (tuatara.display:window-start window))) windows)))
-        (funcall change)
-        (setf (tuatara.buffer:buffer-point buffer) (back point))
-        (loop for window in own for place in points
-              do (setf (tuatara.display:window-point window) (back place)))
-        (loop for window in windows for place in starts
-              do (setf (tuatara.display:window-start window) (back place)))))))
 
 (defun redraw-table-row (list line item section columns cells marked-by table)
   "Put the row of ITEM, in SECTION, made again from CELLS under COLUMNS, in

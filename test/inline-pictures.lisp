@@ -714,6 +714,56 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
     (tuatara.runtime:job-take-in job)
     (false (nth-value 1 (gethash key tuatara.export::*formula-images*)))))
 
+(define-test (inline-pictures failed-formula-drawn-again)
+  ;; a formula job that failed (a directory not made, an error) keeps none of its formulas as undrawable
+  (let* ((tuatara.export::*formula-images* (make-hash-table :test 'equal))
+         (tuatara.export::*formula-waiting* '())
+         (tuatara.export::*formula-job* nil)
+         (key (list "" "$x$" t 20 "#000000"))
+         (job (tuatara.export::make-formula-job nil (list key))))
+    (setf (gethash key tuatara.export::*formula-images*) :pending
+          (tuatara.runtime:job-status job) :failed)
+    (tuatara.runtime:job-take-in job)
+    (false (nth-value 1 (gethash key tuatara.export::*formula-images*)))))
+
+(define-test (inline-pictures preamble-kept-only-when-settled)
+  ;; a preamble's trial drawing that ran out of time says nothing of the preamble: it is tried again
+  (let ((tuatara.export::*formula-preambles-tried* (make-hash-table :test 'equal))
+        (outcome :timeout))
+    (sb-int:encapsulate 'tuatara.export::run-shut-in 'ended
+                        (lambda (f &rest arguments)
+                          (declare (ignore f arguments))
+                          (values nil "stopped" outcome)))
+    (unwind-protect
+         (let ((job (tuatara.export::make-formula-job nil '())))
+           (false (tuatara.export::formula-preamble-works-p job '("xelatex" . "/nowhere/xelatex") "\\usepackage{a}" 20))
+           (false (nth-value 1 (gethash "\\usepackage{a}" tuatara.export::*formula-preambles-tried*)))
+           (setf outcome :failed)
+           (false (tuatara.export::formula-preamble-works-p job '("xelatex" . "/nowhere/xelatex") "\\usepackage{a}" 20))
+           (true (nth-value 1 (gethash "\\usepackage{a}" tuatara.export::*formula-preambles-tried*))))
+      (sb-int:unencapsulate 'tuatara.export::run-shut-in 'ended))))
+
+(define-test (inline-pictures formulas-not-begun-where-none-can-be-drawn)
+  ;; nothing here to draw formulas: once found, no job is begun for each formula that comes into sight
+  (let ((tuatara.export::*formulas-undrawable* (cons tuatara-user:*latex-engines* (get-universal-time)))
+        (tuatara.export::*formula-images* (make-hash-table :test 'equal))
+        (tuatara.export::*formula-waiting* '())
+        (started 0))
+    (sb-int:encapsulate 'tuatara.export::start-formula-job 'counted
+                        (lambda (f &rest arguments) (incf started) (apply f arguments)))
+    (sb-int:encapsulate 'tuatara.export::formula-lookup-key 'known
+                        (lambda (f &rest arguments) (declare (ignore f arguments)) (list "" "$y$" t 20 nil)))
+    (unwind-protect
+         (progn
+           (false (tuatara.export::formula-entry nil nil))
+           (is = 0 started)
+           (is = 0 (hash-table-count tuatara.export::*formula-images*))
+           ;; past the time, or the programs set otherwise: tried again
+           (let ((tuatara-user:*latex-engines* (list "/nowhere/other")))
+             (false (tuatara.export::formulas-undrawable-p))))
+      (sb-int:unencapsulate 'tuatara.export::start-formula-job 'counted)
+      (sb-int:unencapsulate 'tuatara.export::formula-lookup-key 'known))))
+
 (define-test (inline-pictures formula-directories-apart)
   ;; each drawing of formulas has a directory of its own, deleted after: two sessions never write in one
   (let ((directories '()))
@@ -734,11 +784,33 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
 
 (define-test (inline-pictures failed-pictures-bounded)
   ;; pictures that could not be drawn, one for each width tried, are not kept without end
+  ;; past the most kept, those that failed longest ago are forgotten, the latest kept
   (let ((table (make-hash-table :test 'equal)))
     (dotimes (width 300)
-      (setf (gethash (list "/nowhere/kea.png" nil width 20) table) :failed))
+      (setf (gethash (list "/nowhere/kea.png" nil width 20) table) (1+ width)))
     (tuatara.defaults::forget-pictures-past (* 1024 1024) table)
-    (true (<= (hash-table-count table) tuatara.defaults::*inline-pictures-failed-kept*))))
+    (true (<= (hash-table-count table) tuatara.defaults::*inline-pictures-failed-kept*))
+    (true (gethash (list "/nowhere/kea.png" nil 299 20) table))
+    (false (gethash (list "/nowhere/kea.png" nil 0 20) table))))
+
+(define-test (inline-pictures failed-picture-shown-as-text)
+  ;; a picture whose file gives a size but cannot be drawn: its line is shown as written, not as blank rows
+  (let* ((tuatara.defaults::*inline-picture-images* (make-hash-table :test 'equal))
+         (tuatara.defaults::*inline-pictures-failed* (make-hash-table :test 'equal))
+         (tuatara.defaults::*inline-picture-sizes* (make-hash-table :test 'equal))
+         (stamp (list :stamp))
+         (key (list "/nowhere/kea.png" stamp 40 20))
+         (job (tuatara.defaults::make-inline-picture-job nil key "/nowhere/kea.png" 40 20)))
+    (setf (gethash "/nowhere/kea.png" tuatara.defaults::*inline-picture-sizes*)
+          (list (+ (get-internal-real-time) (* 60 internal-time-units-per-second)) stamp :png 40 20)
+          (gethash key tuatara.defaults::*inline-picture-images*) :pending
+          (tuatara.runtime:job-status job) :failed)
+    (true (tuatara.defaults::picture-source-size nil "/nowhere/kea.png"))
+    (tuatara.runtime:job-take-in job)
+    (false (tuatara.defaults::picture-source-size nil "/nowhere/kea.png"))
+    ;; the file changed: tried again
+    (setf (second (gethash "/nowhere/kea.png" tuatara.defaults::*inline-picture-sizes*)) (list :other))
+    (true (tuatara.defaults::picture-source-size nil "/nowhere/kea.png"))))
 
 (define-test (inline-pictures own-words-of-a-note-given-count-not)
   ;; a note's #+STARTUP: turns its pictures and formulas off, but on only as *org-startup-shows-pictures* allows

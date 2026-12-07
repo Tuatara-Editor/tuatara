@@ -32,6 +32,42 @@ why. With PREFIX, data standing for more gives its first LIMIT octets."
 
 ;;; Values
 
+(defvar *pdf-objects-found* nil
+  "While one PDF is read through (WITH-PDF-OBJECTS-FOUND), what PDF-FIND-OBJECT
+knows of it, a hash table. Under :WRITTEN is where each object is written, by
+\(NUMBER . GENERATION), the last first. Under :OBJECT-STREAMS are its object
+streams, and under :OBJECTS every object it writes. Under :PACKED is the
+object stream holding each object, by number. Under :ENTRIES and :TRAILER is
+what its cross-reference says (PDF-CROSS-REFERENCE). Under :DECODED are the
+object streams it names, decoded. Under :SCANNED it is true once an object
+was found by scanning the file instead. Under :ASKED it is how many objects
+were looked for. Each object found is there too, by (NUMBER . GENERATION).
+NIL elsewhere: each object is then looked for through the whole file.")
+
+(defparameter *pdf-walk-reach* (* 16 1024 1024)
+  "The most octets a string or a comment of a PDF is read through looking for
+its end, its closing bracket or its line end: a longer one ends there. While
+one PDF is read through (WITH-PDF-OBJECTS-FOUND), once its walks of strings,
+comments and streams looking for their end have read eight times the file's
+size and this besides, each one after reads 256 octets at most, so that
+objects written inside an unclosed string, a comment or a stream with no
+endstream, each walked to the end of the file, cost a time in step with the
+file's size, however many there are.")
+
+(defun pdf-walk-reach (octets i &optional (most *pdf-walk-reach*))
+  "Where a walk through OCTETS from I looking for where something ends may
+read to: MOST octets on, or 256 once the reading of the PDF has walked its
+share (NOTE-PDF-WALK)."
+  (let ((n (length octets))
+        (spent (if *pdf-objects-found* (gethash :walked *pdf-objects-found* 0) 0)))
+    (min n (+ i (if (> spent (+ (* 8 n) *pdf-walk-reach*)) 256 most)))))
+
+(defun note-pdf-walk (from to)
+  "Count the octets from FROM below TO, walked through looking for where
+something ends, against what the reading of the PDF may walk (PDF-WALK-REACH)."
+  (when *pdf-objects-found*
+    (incf (gethash :walked *pdf-objects-found* 0) (- to from))))
+
 (defun pdf-string-text (octets)
   "OCTETS, a PDF text string, as text: UTF-16 with its mark, UTF-8 with its,
 else each octet its character."
@@ -58,12 +94,25 @@ feed, carriage return or space."
 
 (defun pdf-skip-space (octets i)
   "Where in OCTETS the first thing from I that is neither white space nor a
-comment begins; the length of OCTETS when nothing does."
+comment begins; the length of OCTETS when nothing does. A comment is read to
+its line end, or as far as a walk may read (PDF-WALK-REACH)."
   (let ((n (length octets)))
     (loop while (< i n)
           do (let ((c (aref octets i)))
                (cond ((pdf-white-p c) (incf i))
-                     ((= c 37) (setf i (or (position-if (lambda (x) (member x '(10 13))) octets :start i) n)))
+                     ((= c 37)
+                      ;; to the first newline, then to a carriage return before it: no further than the line
+                      (let* ((reach (pdf-walk-reach octets i))
+                             (newline (or (tuatara.text:octets-search
+                                           (load-time-value (tuatara.text:string-octets (string #\Newline)))
+                                           octets :start i :end reach)
+                                          reach))
+                             (end (or (tuatara.text:octets-search
+                                       (load-time-value (tuatara.text:string-octets (string #\Return)))
+                                       octets :start i :end newline)
+                                      newline)))
+                        (note-pdf-walk i end)
+                        (setf i end)))
                      (t (return)))))
     i))
 
@@ -134,17 +183,22 @@ begins there, or it cannot be read to its >>."
 
 (defun pdf-hex-string-at (octets i &optional raw)
   "The <hex string> in OCTETS from I, as text (with RAW, as the octets it
-stands for), and where it ends. No more than 64 KB of it is read."
+stands for), and where it ends, or where reading it stops
+\(PDF-WALK-REACH). No more than 64 KB of it is read."
   (let* ((n (length octets))
-         (close (or (position 62 octets :start i) n))
+         (reach (pdf-walk-reach octets i))
+         (close (or (position 62 octets :start i :end reach) reach))
          (string (pdf-ascii-hex-decoded (subseq octets (1+ i) (min close (+ i 1 131072))) 65536)))
+    (note-pdf-walk i close)
     (values (if raw string (pdf-string-text string)) (min n (1+ close)))))
 
 (defun pdf-literal-string-at (octets i &optional raw)
   "The (literal string) in OCTETS from I, its escapes and balanced brackets
 read, as text (with RAW, as its octets), and where it ends, past its closing
-bracket however long it is. No more than 64 KB of it is kept."
-  (let ((n (length octets)) (out (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
+bracket, or where reading it stops (PDF-WALK-REACH). No more than 64 KB of
+it is kept."
+  (let ((n (pdf-walk-reach octets i))
+        (out (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
         (level 1)
         (j (1+ i)))
     (flet ((keep (octet) (when (< (length out) 65536) (vector-push-extend octet out))))
@@ -175,6 +229,7 @@ bracket however long it is. No more than 64 KB of it is kept."
                        (t (keep x)))
                  (incf j))))
     ;; a backslash as the last octet of all takes J one past the end
+    (note-pdf-walk i (min j n))
     (values (if raw (coerce out '(simple-array (unsigned-byte 8) (*))) (pdf-string-text out)) (min j n))))
 
 (defparameter *pdf-item-limit* 1000
@@ -379,9 +434,19 @@ when no NUMBER GENERATION stands before P."
               (when (or (< i 0) (pdf-white-p (aref octets i)) (pdf-delimiter-p (aref octets i)))
                 (values start (pdf-integer-at octets start) (pdf-integer-at octets generation-start))))))))))
 
-(defun pdf-endstream-from (octets start)
-  "Where the first endstream at or after START in OCTETS is, or NIL."
-  (tuatara.text:octets-search (load-time-value (tuatara.text:string-octets "endstream")) octets :start start))
+(defun pdf-endstream-from (octets start &optional (end (length octets)))
+  "Where the first endstream at or after START and before END in OCTETS is, or
+NIL."
+  (tuatara.text:octets-search (load-time-value (tuatara.text:string-octets "endstream")) octets :start start :end end))
+
+(defun pdf-endstream-within-reach (octets start)
+  "Where the first endstream at or after START in OCTETS is, or NIL, looked
+for as far as a walk may read (PDF-WALK-REACH): to the end of the file until
+the reading of the PDF has walked its share."
+  (let* ((reach (pdf-walk-reach octets start (length octets)))
+         (found (pdf-endstream-from octets start reach)))
+    (note-pdf-walk start (or found reach))
+    found))
 
 (defun pdf-indirect-object-at (octets at &key endstream-from only)
   "The object written in OCTETS from AT (its number: NUMBER GENERATION obj), as
@@ -389,7 +454,7 @@ a PDF-INDIRECT with where its stream lies; NIL when none begins there, or with
 ONLY, a number, when the one there has another number, its value then not read.
 A stream's length is the one its dictionary gives when endstream follows it
 there, else as far as endstream, found by ENDSTREAM-FROM, a function of where to
-look from, when given (else PDF-ENDSTREAM-FROM); its end is confirmed when that
+look from, when given (else PDF-ENDSTREAM-WITHIN-REACH); its end is confirmed when that
 /Length, written there or in an object written just after the stream, reaches an
 endstream."
   (let ((n (length octets)))
@@ -411,9 +476,10 @@ endstream."
                                      (tuatara.text:octets-at-p octets "endstream"
                                                                (pdf-skip-space octets (+ data length)))
                                      (+ data length)))
-                         (close (or (and exact (pdf-skip-space octets exact)) (if endstream-from
-                                                                                   (funcall endstream-from data)
-                                                                                   (pdf-endstream-from octets data))))
+                         (close (or (and exact (pdf-skip-space octets exact))
+                                    (if endstream-from
+                                        (funcall endstream-from data)
+                                        (pdf-endstream-within-reach octets data))))
                          (data-end (or exact
                                        (and close (let ((e close))
                                                     (when (and (> e data) (= (aref octets (1- e)) 10)) (decf e))
@@ -1181,18 +1247,6 @@ does not say where its objects are, NIL, NIL and why, in words."
               ((and data (null why)) (values nil nil "it does not say where its objects are"))
               (t (values nil nil (or why "it could not be decoded"))))))))
 
-(defvar *pdf-objects-found* nil
-  "While one PDF is read through (WITH-PDF-OBJECTS-FOUND), what PDF-FIND-OBJECT
-knows of it, a hash table. Under :WRITTEN is where each object is written, by
-\(NUMBER . GENERATION), the last first. Under :OBJECT-STREAMS are its object
-streams, and under :OBJECTS every object it writes. Under :PACKED is the
-object stream holding each object, by number. Under :ENTRIES and :TRAILER is
-what its cross-reference says (PDF-CROSS-REFERENCE). Under :DECODED are the
-object streams it names, decoded. Under :SCANNED it is true once an object
-was found by scanning the file instead. Under :ASKED it is how many objects
-were looked for. Each object found is there too, by (NUMBER . GENERATION).
-NIL elsewhere: each object is then looked for through the whole file.")
-
 (defparameter *pdf-most-objects-found* 200
   "The most objects of one PDF looked for while it is read through
 \(WITH-PDF-OBJECTS-FOUND): a reference past them is not followed, so that a
@@ -1670,12 +1724,14 @@ TURN) for each: MEDIA, the page's media box, and CROP, the part of it shown
 \(LEFT BOTTOM RIGHT TOP) in points; TURN, the degrees it is turned clockwise
 when shown, 0, 90, 180 or 270. Each is read from the page, or the page tree
 above it when the page leaves it out (MAP-PDF-PAGES, at most MOST pages); a
-page of no media box is left out. NIL when the PDF's page tree cannot be
-read, or no page has a media box."
-  (let ((pages (make-array 0 :adjustable t :fill-pointer 0)))
+page of no media box takes the page's before it, the first a US Letter page,
+as PDF readers take it, so that the Nth page is always the Nth entry. NIL
+when the PDF's page tree cannot be read, or has no page."
+  (let ((pages (make-array 0 :adjustable t :fill-pointer 0))
+        (last-media '(0 0 612 792)))
     (map-pdf-pages (lambda (node media crop turn)
                      (declare (ignore node))
-                     (when media
+                     (let ((media (if media (setf last-media media) last-media)))
                        (vector-push-extend
                         (list media
                               (if crop

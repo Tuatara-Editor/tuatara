@@ -780,10 +780,10 @@ Kept for the next time (WINDOW-LAID-OUT). The second and third values say
 which of the rows of the last layout are used again: COUNT of them from the
 one at FROM. Complexity: that of laying out the rows the window moved by,
 where rows are used again."
-  (let* ((state (layout-state window))
+  (let* ((keep (layout-kept-p window))
+         (state (and keep (layout-state window)))
          (start (window-start window))
          (height (window-height window))
-         (keep (layout-kept-p window))
          (kept (window-laid-out window))
          (old (and kept keep (equal state (first kept)) (third kept)))
          (old-start (second kept))
@@ -810,25 +810,35 @@ where rows are used again."
                      (t
                       (let* ((before (window-layout-rows window start height :end (1- old-start) :spares t))
                              (last (and (plusp (length before)) (aref before (1- (length before))))))
-                        (when (and last (= (row-end last) old-start) (not (row-last-p last)))
-                          (let ((room (- height (rows-height before))))
-                            (setf at (length before)
-                                  count (loop for row across old
-                                              while (<= (row-scale row) room)
-                                              do (decf room (row-scale row))
-                                              count t))
-                            (concatenate 'simple-vector before (subseq old 0 count))))))))
-             (rows (or rows (progn (setf count 0) (window-layout-rows window start height :spares t))))
-             (bases (make-array (length rows) :initial-element nil)))
-        (dotimes (i (length rows))
-          (setf (aref bases i)
-                (if (and (<= at i) (< i (+ at count)))
-                    (let ((base (aref (fourth kept) (+ from (- i at)))))
-                      (restore-row (aref rows i) base)
-                      base)
-                    (row-base (aref rows i)))))
-        ;; a layout that may not be used again is not kept either: what made it so may be gone next time
-        (setf (window-laid-out window) (and keep (list state start rows bases)))
+                        (cond ((and last (= (row-end last) old-start) (not (row-last-p last)))
+                               (let ((room (- height (rows-height before))))
+                                 (setf at (length before)
+                                       count (loop for row across old
+                                                   while (<= (row-scale row) room)
+                                                   do (decf room (row-scale row))
+                                                   count t))
+                                 (concatenate 'simple-vector before (subseq old 0 count))))
+                              ;; the window filled before the old start, no row running past it: the layout
+                              ;; itself, not laid out again
+                              ((and last (>= (rows-height before) height) (<= (row-end last) old-start))
+                               before)
+                              (t
+                               (loop for row across before do (vector-push-extend row (window-spare-rows window)))
+                               nil))))))
+             (rows (or rows (progn (setf count 0) (window-layout-rows window start height :spares t)))))
+        ;; a layout that may not be used again is not kept either, nor its faces copied: what made it so may be
+        ;; gone next time
+        (setf (window-laid-out window)
+              (and keep
+                   (let ((bases (make-array (length rows) :initial-element nil)))
+                     (dotimes (i (length rows))
+                       (setf (aref bases i)
+                             (if (and (<= at i) (< i (+ at count)))
+                                 (let ((base (aref (fourth kept) (+ from (- i at)))))
+                                   (restore-row (aref rows i) base)
+                                   base)
+                                 (row-base (aref rows i)))))
+                     (list state start rows bases))))
         (values rows from count)))))
 
 (defun window-point-position (window)
@@ -1050,12 +1060,12 @@ O(*SCREEN-COLUMN-REACH*) at most for the columns of point's line."
                      (return))))))))
 
 (defun window-page-sideways (window direction)
-  "Show the next screenful of point's line in WINDOW, its lines being cut off at
-the edge, DIRECTION 1 on or -1 back: the window scrolled sideways by the room
-the line has (LINE-ROOM) less one column, the last of the screenful before
-kept in view, and point at the first character then shown. Returns true when it moved; NIL,
-with nothing changed, where the window wraps lines, shows octets, or has
-nothing more of the line that way."
+  "Show the next screenful of point's line in WINDOW, its lines being cut off
+at the edge, DIRECTION 1 on or -1 back: the window scrolled sideways by the
+room the line has (LINE-ROOM) less one column, the last of the screenful
+before kept in view, and point at the first character then shown. Returns true
+when it moved; NIL, with nothing changed, where the window wraps lines, shows
+octets, or has nothing more of the line that way."
   (let ((buffer (window-buffer window)))
     (unless (or (window-wraps-p window) (hex-view-p buffer))
       (let* ((rope (tuatara.buffer:buffer-text buffer))
@@ -1123,9 +1133,11 @@ asked for."
     (setf (window-start window) (min (window-start window) (tuatara.text:rope-octet-length rope)))
     ;; a line's start, or where lines wrap, a row's, unless nothing has changed since it was one
     (if (window-wraps-p window)
-        (unless (equal (window-row-start-seen window) (row-start-state window))
-          (setf (window-start window) (window-row-start window (window-start window))
-                (window-row-start-seen window) (row-start-state window)))
+        (let ((state (row-start-state window)))
+          (unless (equal (window-row-start-seen window) state)
+            (setf (window-start window) (window-row-start window (window-start window))
+                  (car state) (window-start window)
+                  (window-row-start-seen window) state)))
         (setf (window-start window) (window-row-start window (window-start window))))
     (when (< point (window-start window))
       (setf (window-start window) (if (or *scroll-recenter* (plusp margin))

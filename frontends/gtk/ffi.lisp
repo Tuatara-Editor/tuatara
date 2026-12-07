@@ -65,7 +65,7 @@ window makes, loaded when a window is opened.")
            #:g-object-get-int #:widget-theme-colour
            #:cairo-set-line-width #:cairo-paint #:cairo-image-surface-create #:cairo-create #:cairo-destroy
            #:cairo-surface-destroy #:cairo-surface-set-device-scale #:cairo-surface-flush #:cairo-surface-write-to-png
-           #:cairo-image-surface-get-data #:cairo-image-surface-get-stride
+           #:cairo-image-surface-get-data #:cairo-image-surface-get-stride #:cairo-surface-status
            #:cairo-scale #:cairo-set-source-surface #:cairo-surface-mark-dirty #:gtk-widget-get-scale-factor))
 
 (in-package #:tuatara.gtk)
@@ -540,11 +540,11 @@ icon themes' directories are (hicolor/48x48/apps/NAME.png)."
   "A new content provider offering BYTES as MIME-TYPE, holding a reference to them."
   (mime-type :string) (bytes :pointer))
 
-(define-c-function ("gdk_clipboard_set_content" gdk-clipboard-set-content) :bool
+(define-c-function ("gdk_clipboard_set_content" gdk-clipboard-set-content) :boolean
   "Make PROVIDER what CLIPBOARD holds, holding a reference to it; false when it could not be."
   (clipboard :pointer) (provider :pointer))
 
-(define-c-function ("gdk_clipboard_is_local" gdk-clipboard-is-local) :bool
+(define-c-function ("gdk_clipboard_is_local" gdk-clipboard-is-local) :boolean
   "True when what CLIPBOARD holds was put there by this program."
   (clipboard :pointer))
 
@@ -807,6 +807,11 @@ of properties, of which there may be more."
 (define-c-function ("cairo_image_surface_create" cairo-image-surface-create) :pointer
   "A picture in memory, WIDTH by HEIGHT, its pixels in FORMAT (0: 32 bits a pixel)."
   (format :int) (width :int) (height :int))
+
+(define-c-function ("cairo_surface_status" cairo-surface-status) :int
+  "0 when SURFACE is usable, else the number of what went wrong in making it (a side over 32,767 pixels, no
+memory)."
+  (surface :pointer))
 
 (define-c-function ("cairo_create" cairo-create) :pointer
   "A new context drawing on SURFACE."

@@ -62,6 +62,20 @@ the same way over its prompt; the boxes are laid over the screen's rows.")
       (tuatara.command::popup-list-box popup 60)
       (is = (* 2 once) asked))))
 
+(define-test (in-text-completion no-documentation-asked-once)
+  ;; a candidate with no documentation is asked for it once, unless it may come later
+  (dolist (later '(nil t))
+    (let* ((asked 0)
+           (popup (tuatara.command::%make-popup :minibuffer 0 "" '() nil
+                                                (lambda (candidate) (declare (ignore candidate))
+                                                  (incf asked) (values nil later))
+                                                nil)))
+      (setf (tuatara.command::popup-candidates popup)
+            (map 'simple-vector #'tuatara.command:make-candidate '("one" "two"))
+            (tuatara.command::popup-index popup) 0)
+      (dotimes (i 3) (tuatara.command::popup-documentation-box popup 60))
+      (is = (if later 3 1) asked "said later: ~a" later))))
+
 (define-test (in-text-completion lisp-names)
   (let ((user (find-package :tuatara-user)))
     (flet ((names (word context) (mapcar #'tuatara.command:candidate-string

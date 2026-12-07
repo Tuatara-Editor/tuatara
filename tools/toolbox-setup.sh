@@ -52,7 +52,7 @@ toolbox run --container "$name" bash -c '
   printf "sbcl: "; sbcl --version 2>/dev/null || echo MISSING
   # the tree-sitter grammars whose scanners are C++ (YAML, Vue...) need it
   printf "c++: "; if command -v c++ >/dev/null; then c++ --version | head -1; else echo MISSING; fi
-  for p in bwrap bsdtar magick pdftoppm weasyprint csvdt; do
+  for p in bwrap bsdtar magick pdftoppm weasyprint csvdt readpst 7z soffice wl-copy xclip; do
     printf "%-10s %s\n" "$p" "$(command -v "$p" || echo MISSING)"
   done
   for l in libgtk-4.so.1 libncursesw.so.6 libenchant-2.so.2; do

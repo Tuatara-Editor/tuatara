@@ -298,7 +298,7 @@ chose there, else TUATARA-USER, the init file's."
   "True when HEAD, a symbol's name, is that of a form that defines a name:
 DEFUN, DEFVAR, DEFINE-COMMAND and the like (*DEFINITION-HEAD-NAMES*)."
   (or (member head *definition-head-names* :test #'string=)
-      (and (> (length head) 7) (string= "DEFINE-" head :end2 7))))
+      (and (> (length head) 7) (uiop:string-prefix-p "DEFINE-" head))))
 
 (defvar *evaluation-stoppable* nil
   "True on an evaluation's thread while \\`C-g' may stop it there (RUN-EVALUATION):
@@ -332,7 +332,8 @@ init file, (FILE LINE HEAD FUNCTION): where, the name of the defining form
 (defun note-init-file-definition (form file line)
   "Remember that FORM, read from the init file FILE at LINE, defined the
 function its name now has, when it is a definition of one."
-  (let ((name (and (not (and (consp (second form)) (eq (first (second form)) 'setf)))
+  (let ((name (and (consp form) (consp (rest form))
+                   (not (and (consp (second form)) (eq (first (second form)) 'setf)))
                    (definition-form-name form))))
     (when (and name (fboundp name))
       (setf (gethash name *init-file-definitions*) (list file line (first form) (fdefinition name))))))
@@ -428,6 +429,47 @@ they are done, as it ends, or when it has ended, nothing is done."
                                              (throw 'stop-evaluation :stopped))))
     (sb-thread:interrupt-thread-error () nil)))
 
+(defun evaluation-outcome (text box state input io)
+  "Evaluate the forms of TEXT (EVALUATE-FORMS) in the package in BOX's car, as
+RUN-EVALUATION does on the thread it makes, with STATE its state: a stop asked
+before the forms began stops them, and \\`C-g' may stop them meanwhile. Three
+values: the outcome, (:VALUES values count), (:ERROR condition) or :STOPPED;
+how many warnings were signalled; and the calls under way at an error when
+*BACKTRACE-ON-ERROR* or debugging is on (CAPTURE-BACKTRACE). Every serious
+condition and a call to the debugger give :ERROR, an end of file on INPUT or
+IO, the input its reading finds, said as such."
+  (let ((warnings 0) (trace nil))
+    (flet ((note-trace ()
+             ;; the calls under way, before they are unwound
+             (when (or *backtrace-on-error* tuatara.runtime:*debug-on*)
+               (setf trace (capture-backtrace :stop 'evaluate-forms))))
+           (give-up (condition hook)
+             (declare (ignore hook))
+             (throw 'stop-evaluation (list :error condition))))
+      (values
+       (catch 'stop-evaluation
+         (let ((*evaluation-stoppable* t)
+               (sb-ext:*invoke-debugger-hook* (lambda (condition hook) (note-trace) (give-up condition hook)))
+               (*debugger-hook* (lambda (condition hook) (note-trace) (give-up condition hook))))
+           ;; a stop asked before the forms began
+           (when (third state)
+             (throw 'stop-evaluation :stopped))
+           (handler-case
+               (handler-bind ((warning (lambda (w) (declare (ignore w)) (incf warnings)))
+                              (error (lambda (e) (declare (ignore e)) (note-trace))))
+                 (multiple-value-bind (values count) (evaluate-forms text (car box) box)
+                   (list :values values count)))
+             ;; the empty input run dry: say what that means here
+             (end-of-file (e)
+               (list :error (if (member (stream-error-stream e) (list input io))
+                                (make-condition 'simple-error
+                                                :format-control
+                                                "end of file: code evaluated in the editor has no input to read")
+                                e)))
+             (serious-condition (e) (list :error e)))))
+       warnings
+       trace))))
+
 (defun run-evaluation (text buffer &key typed current)
   "Evaluate the forms of TEXT (EVALUATE-FORMS), or the list of forms already
 read that TEXT may be instead, for BUFFER on a thread of its
@@ -462,53 +504,19 @@ buffer; else the one shown in the selected window."
                          (input (make-string-input-stream ""))
                          (io (make-two-way-stream input output))
                          (*standard-output* output) (*error-output* output) (*trace-output* output)
-                         (*standard-input* input) (*terminal-io* io) (*query-io* io) (*debug-io* io)
-                         (warnings 0)
-                         (trace nil)
-                         (outcome
-                           (flet ((note-trace ()
-                                    ;; the calls under way, before they are unwound
-                                    (when (or *backtrace-on-error* tuatara.runtime:*debug-on*)
-                                      (setf trace (capture-backtrace :stop 'evaluate-forms))))
-                                  (give-up (condition hook)
-                                    (declare (ignore hook))
-                                    (throw 'stop-evaluation (list :error condition))))
-                             (catch 'stop-evaluation
-                               (let ((*evaluation-stoppable* t)
-                                     (sb-ext:*invoke-debugger-hook* (lambda (condition hook)
-                                                                      (note-trace)
-                                                                      (give-up condition hook)))
-                                     (*debugger-hook* (lambda (condition hook)
-                                                        (note-trace)
-                                                        (give-up condition hook))))
-                                 ;; a stop asked before the forms began
-                                 (when (third state)
-                                   (throw 'stop-evaluation :stopped))
-                                 (handler-case
-                                     (handler-bind ((warning (lambda (w) (declare (ignore w)) (incf warnings)))
-                                                    (error (lambda (e) (declare (ignore e)) (note-trace))))
-                                       (multiple-value-bind (values count) (evaluate-forms text (car box) box)
-                                         (list :values values count)))
-                                   ;; the empty input run dry: say what that means here
-                                   (end-of-file (e)
-                                     (list :error (if (member (stream-error-stream e) (list input io))
-                                                      (make-condition
-                                                       'simple-error
-                                                       :format-control
-                                                       "end of file: code evaluated in the editor has no input to read")
-                                                      e)))
-                                   (serious-condition (e) (list :error e))))))))
-                    ;; OUTCOME: (:values values count), (:error condition) or :stopped
-                    (destructuring-bind (kind &optional got count) (if (consp outcome) outcome (list outcome))
-                      (when (eq kind :error)
-                        (tuatara.runtime:debug-report :error "evaluating Lisp: ~a~{~%    ~a~}" got trace))
-                      (setf result (make-evaluation :kind kind
-                                                    :values (and (eq kind :values) got)
-                                                    :count (or count 0)
-                                                    :condition (and (eq kind :error) got)
-                                                    :output (get-output-stream-string output)
-                                                    :warnings warnings :package (car box)
-                                                    :backtrace (and (eq kind :error) trace)))))
+                         (*standard-input* input) (*terminal-io* io) (*query-io* io) (*debug-io* io))
+                    (multiple-value-bind (outcome warnings trace) (evaluation-outcome text box state input io)
+                      ;; OUTCOME: (:values values count), (:error condition) or :stopped
+                      (destructuring-bind (kind &optional got count) (if (consp outcome) outcome (list outcome))
+                        (when (eq kind :error)
+                          (tuatara.runtime:debug-report :error "evaluating Lisp: ~a~{~%    ~a~}" got trace))
+                        (setf result (make-evaluation :kind kind
+                                                      :values (and (eq kind :values) got)
+                                                      :count (or count 0)
+                                                      :condition (and (eq kind :error) got)
+                                                      :output (get-output-stream-string output)
+                                                      :warnings warnings :package (car box)
+                                                      :backtrace (and (eq kind :error) trace))))))
                 (evaluation-thread-ended state editor)))
             :name "tuatara evaluation")))
     (unless (wait-interruptibly thread :message "Evaluating..." :grace *evaluation-grace*

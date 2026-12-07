@@ -134,33 +134,49 @@ of *DOCX-BASE-SIZE* (132 at 11 points in Courier New)."
                         (tuatara.text:octets-integer octets (+ at 8) 4 :big-endian t)
                         (tuatara.text:octets-integer octets (+ at 12) 4 :big-endian t)))))
 
+(defun font-file-ratio (file)
+  "The width of a character of the font in FILE as a part of its size when it
+is monospaced: nine in ten of its glyphs that width. NIL otherwise."
+  (ignoring-errors-reported ("measuring the font ~a" file)
+    (let* ((octets (tuatara.io:file-octets file))
+           (tables (font-file-tables octets)))
+      (flet ((table (tag) (second (assoc tag tables :test #'string=))))
+        (let ((head (table "head")) (hhea (table "hhea")) (hmtx (table "hmtx")))
+          (when (and head hhea hmtx)
+            (let* ((units (tuatara.text:octets-integer octets (+ head 18) 2 :big-endian t))
+                   (metrics (tuatara.text:octets-integer octets (+ hhea 34) 2 :big-endian t))
+                   (widths (loop for i below metrics
+                                 collect (tuatara.text:octets-integer octets (+ hmtx (* 4 i)) 2 :big-endian t)))
+                   (counts (make-hash-table)))
+              (dolist (w widths) (when (plusp w) (incf (gethash w counts 0))))
+              (let ((common 0) (most 0))
+                (maphash (lambda (w n) (when (> n most) (setf common w most n))) counts)
+                (and (plusp units) (>= (* 10 most) (* 9 (count-if #'plusp widths)))
+                     (/ common units))))))))))
+
+(sb-ext:defglobal **font-ratios-kept** (make-hash-table :test 'equal :synchronized t)
+  "What FONT-FILE-RATIO found of each font file looked at, as (MODIFIED . RATIO),
+so that a font of tens of megabytes is read once, not at each export.")
+
 (defun font-character-ratio (family)
   "The width of a character of the font FAMILY as a part of its size, when it
 is installed here (fontconfig finds it by that name) and monospaced: nine in
-ten of its glyphs that width. NIL otherwise."
+ten of its glyphs that width. NIL otherwise. A font file is read again only
+when it changed."
   (let* ((found (fontconfig-match family "%{family}|%{file}"))
          (bar (and found (position #\| found))))
     (when (and bar (member family (mapcar (lambda (name) (string-trim " " name))
                                           (uiop:split-string (subseq found 0 bar) :separator '(#\,)))
                            :test #'string-equal))
-      (ignoring-errors-reported ("measuring the font ~a" family)
-                                (let* ((octets (tuatara.io:file-octets (subseq found (1+ bar))))
-                                       (tables (font-file-tables octets)))
-                                  (flet ((table (tag) (second (assoc tag tables :test #'string=))))
-                                    (let ((head (table "head")) (hhea (table "hhea")) (hmtx (table "hmtx")))
-                                      (when (and head hhea hmtx)
-                                        (let* ((units (tuatara.text:octets-integer octets (+ head 18) 2 :big-endian t))
-                                               (metrics (tuatara.text:octets-integer octets (+ hhea 34) 2
-                                                                                     :big-endian t))
-                                               (widths (loop for i below metrics
-                                                             collect (tuatara.text:octets-integer
-                                                                      octets (+ hmtx (* 4 i)) 2 :big-endian t)))
-                                               (counts (make-hash-table)))
-                                          (dolist (w widths) (when (plusp w) (incf (gethash w counts 0))))
-                                          (let ((common 0) (most 0))
-                                            (maphash (lambda (w n) (when (> n most) (setf common w most n))) counts)
-                                            (and (plusp units) (>= (* 10 most) (* 9 (count-if #'plusp widths)))
-                                                 (/ common units))))))))))))
+      (let* ((file (subseq found (1+ bar)))
+             (stamp (tuatara.io:path-stamp file :failure nil))
+             (modified (and stamp (tuatara.io:stamp-mtime stamp)))
+             (kept (gethash file **font-ratios-kept**)))
+        (if (and kept modified (equal (car kept) modified))
+            (cdr kept)
+            (let ((ratio (font-file-ratio file)))
+              (when modified (setf (gethash file **font-ratios-kept**) (cons modified ratio)))
+              ratio))))))
 
 (defparameter *docx-column-gap* 360
   "The space between the columns of a section of columns, in twentieths of a point (0.635 cm).")
@@ -265,10 +281,18 @@ it, as their own and the rest as text."
   (let ((*org-export-text* string))
     (docx-objects (org-parse-line string))))
 
+(defun docx-ink ()
+  "The colour of the lines, rules and links a Word document draws on its white
+page, as RRGGBB: the light theme's text colour (*LIGHT-THEME*), Word's own
+automatic colour when that has none."
+  (let ((hex (tuatara.display:colour-hex
+              (tuatara.display:face-attribute-in-theme :default :fg tuatara-user:*light-theme*))))
+    (if hex (string-upcase (subseq hex 1)) "auto")))
+
 (defun docx-redaction (n)
   "A black bar as wide as N characters, as many letters n black on black, as
 the PDF measures its box, holding none of what it hides."
-  (docx-run (make-string n :initial-element #\n) (list* :colour "000000" :shade "000000" *docx-run*)))
+  (docx-run (make-string n :initial-element #\n) (list* :colour (docx-ink) :shade (docx-ink) *docx-run*)))
 
 (defvar *docx-paragraph-style* nil
   "The style of the paragraphs being written, or NIL for the normal one.")
@@ -376,12 +400,6 @@ else as its words (ORG-EXPORT-LINK-KIND)."
 
 ;;; Pictures
 
-(defun docx-picture-size (path)
-  "The width and height of the picture at PATH in pixels, as its first octets
-give them (TUATARA.IO:OCTETS-PICTURE-SIZE), or NIL."
-  (let ((head (tuatara.io:file-head path)))
-    (and head (tuatara.io:octets-picture-size head))))
-
 (defun docx-length (value)
   "VALUE, a length as a setting gives it (5cm, 30mm, 2in, 22em, 12pt), in
 twentieths of a point; a share (30%) of the text's width; NIL for neither."
@@ -422,7 +440,7 @@ it, as the PDF export's does."
                                           (tuatara.io:native-file-name full)))))))
     (if (null picture)
         (docx-run (tuatara.io:native-file-name full))
-        (multiple-value-bind (pw ph) (docx-picture-size picture)
+        (multiple-value-bind (pw ph) (tuatara.io:file-picture-size picture)
           (let* ((sized (and pw ph (plusp pw) (plusp ph)))
                  (pw (if sized pw 400)) (ph (if sized ph 300))
                  (natural (* pw 15))    ; a pixel at 96 to the inch, in twentieths of a point
@@ -716,11 +734,11 @@ STANDARD are as ORG-EXPORT-TABLE-SHAPE found them."
   "The borders of a table printing LINES (TABLE-LINES) as Word's XML, the
 outer lines thicker, as the PDF's top and bottom rules are."
   (format nil "<w:tblBorders>~{<w:~a w:val=~:[\"nil\"~;\"single\" w:sz=\"~d\" w:space=\"0\" ~
-w:color=\"000000\"~]/>~}</w:tblBorders>"
+w:color=\"~a\"~]/>~}</w:tblBorders>"
           (loop for (side line size) in '(("top" :top 12) ("left" :left 6) ("bottom" :bottom 12) ("right" :right 6)
                                           ("insideH" :rows 6) ("insideV" :columns 6))
                 for on = (member line lines)
-                collect side collect on when on collect size)))
+                collect side collect on when on collect size and collect (docx-ink))))
 
 (defun docx-table-width (node)
   "The width the width setting of the table NODE gives it, in twentieths of a
@@ -808,8 +826,8 @@ With the template's table style, the style's unless the drawer gives lines."
                        (loop for i below columns
                              for cell = (pop cells)
                              do (format out "<w:tc><w:tcPr><w:tcW w:w=\"~d\" w:type=\"dxa\"/>~:[~;<w:tcBorders>~
-<w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"000000\"/></w:tcBorders>~]</w:tcPr>~a</w:tc>"
-                                        (aref widths i) ruled
+<w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"~a\"/></w:tcBorders>~]</w:tcPr>~a</w:tc>"
+                                        (aref widths i) ruled (docx-ink)
                                         (docx-paragraph (if cell
                                                             (let ((*docx-run* (append (and in-header (not table-style)
                                                                                            (list :bold t))
@@ -995,10 +1013,8 @@ written already as part of another."
                           (*docx-at-foot* signature))
                      (docx-elements node out)
                      (when signature (write-string (docx-page-break) out))))
-    (horizontal-rule (write-string #.(concatenate 'string "<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" "
-                                                  "w:sz=\"6\" w:space=\"1\" w:color=\"000000\"/>"
-                                                  "</w:pBdr></w:pPr></w:p>")
-                                   out))
+    (horizontal-rule (format out "<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" ~
+w:color=\"~a\"/></w:pBdr></w:pPr></w:p>" (docx-ink)))
     (drawer (when (org-export-drawer-printed-p node) (docx-elements node out)))
     ;; what is never written: properties, planning, clocks, comments, LaTeX of its own, footnotes' definitions (at their
     ;; references)
@@ -1100,7 +1116,7 @@ w:after=\"120\"/><w:outlineLvl w:val=\"~d\"/>"
                      :rpr "<w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/>")
           (paragraph "Footer" "footer" :ppr "<w:jc w:val=\"right\"/><w:spacing w:after=\"0\"/>")
           (character-style "VerbatimChar" "Verbatim Char" (font mono))
-          (character-style "Hyperlink" "Hyperlink" "<w:color w:val=\"000000\"/>")
+          (character-style "Hyperlink" "Hyperlink" (format nil "<w:color w:val=\"~a\"/>" (docx-ink)))
           (character-style "FootnoteReference" "footnote reference" "<w:vertAlign w:val=\"superscript\"/>"))
         (format s "</w:styles>")))))
 

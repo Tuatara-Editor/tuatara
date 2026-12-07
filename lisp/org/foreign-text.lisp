@@ -19,9 +19,15 @@ it reads them as those words and never as markup that writes into an export as
 it is. A zero-width space goes after each backslash (no LaTeX command, \\=\\(
 \\=\\) or \\=\\[ \\=\\] formula, \\begin{...} environment) and between the @s of
 @@ (no @@latex:...@@ snippet), the [s of [[ (no link) and the first two {s of
-{{{ (no macro call), and after the [ of [fn: (no footnote reference). Each $
-as \\dollar{}, which shows as $ (no $...$ formula)."
-  (cl-ppcre:regex-replace-all "\\\\|\\$|@(?=@)|\\[(?=\\[|fn:)|\\{(?=\\{\\{)" text
+{{{ (no macro call), and after the [ of [fn: (no footnote reference). One
+goes after an @, a [ or a { that a zero-width space follows too, so that
+ORG-SAFE-LINE-WORDS gives back the words' own. Each $ as \\dollar{}, which
+shows as $ (no $...$ formula)."
+  (cl-ppcre:regex-replace-all (load-time-value
+                               (cl-ppcre:create-scanner
+                                (format nil "\\\\|\\$|@(?=@|~a)|\\[(?=\\[|fn:|~:*~a)|\\{(?=\\{\\{|~:*~a)"
+                                        *org-zero-width-space*)))
+                              text
                               (lambda (match)
                                 (if (string= match "$")
                                     "\\dollar{}"
@@ -48,9 +54,12 @@ program reading the note."
 
 (defun org-safe-line-words (text)
   "The words TEXT, a line ORG-SAFE-LINE made, said before they were kept from
-markup: the zero-width space after each backslash, between @@, [[ and {{{ and
-after the [ of [fn: taken out, and each \\dollar{} a $ again."
-  (cl-ppcre:regex-replace-all (format nil "\\\\dollar\\{\\}|(?<=[\\\\@\\[{])~a" *org-zero-width-space*) text
+markup: the first zero-width space after each backslash, @, [ and {, the one
+ORG-ESCAPED-WORDS set there, taken out, and each \\dollar{} a $ again."
+  (cl-ppcre:regex-replace-all (load-time-value
+                               (cl-ppcre:create-scanner
+                                (format nil "\\\\dollar\\{\\}|(?<=[\\\\@\\[{])~a" *org-zero-width-space*)))
+                              text
                               (lambda (match) (if (string= match "\\dollar{}") "$" ""))
                               :simple-calls t))
 
@@ -65,10 +74,13 @@ every number read stays within the range of a float it is worked into."
 (defun org-guarded-lines (text)
   "TEXT with a zero-width space set before what begins each of its lines when
 Org would read the line as a heading, a keyword (#+, after spaces too), a
-comment (# and a space), a table, a drawer's line, a footnote or a diary entry.
+comment (# and a space), a table, a drawer's line, a fixed-width line (: and a
+space), a horizontal rule (five dashes or more), a footnote or a diary entry.
 Text a file holds stays text in the note, whatever it says, and reads as it
 did."
-  (cl-ppcre:regex-replace-all "(?m)^([ \\t]*)(\\*+\\s|#\\+|#(?=[ \\t]|$)|\\||:[-\\w]*:|\\[fn:|%%\\()" text
+  (cl-ppcre:regex-replace-all (concatenate 'string "(?m)^([ \\t]*)(\\*+\\s|#\\+|#(?=[ \\t]|$)|\\||:[-\\w]*:|"
+                                           ":(?=[ \\t]|$)|-{5,}(?=[ \\t]*$)|\\[fn:|%%\\()")
+                              text
                               (format nil "\\1~a\\2" *org-zero-width-space*)))
 
 (defun org-heading-word-guarded-p (word)

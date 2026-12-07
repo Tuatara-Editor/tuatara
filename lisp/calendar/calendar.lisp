@@ -1,8 +1,8 @@
-;;;; lisp/calendar/calendar.lisp --- The calendar: three months at a time, moved by day, week, month and year.
+;;;; lisp/calendar/calendar.lisp --- The calendar: months side by side, moved by day, week, month and year.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; *Calendar* shows the month point is in with the one before and the one
-;;;; after, and point on a day moves by days, weeks, months and years, the
+;;;; *Calendar* shows the month point is in with those around it
+;;;; (*CALENDAR-MONTHS*), and point on a day moves by days, weeks, months and years, the
 ;;;; months scrolling as it goes. Today is marked, and the days other parts of
 ;;;; the editor name (*CALENDAR-MARK-FUNCTIONS*: the days with agenda entries)
 ;;;; are marked as they are worked out in the background. Days are numbered as
@@ -152,7 +152,7 @@ characters."
 ;;; The buffer
 
 (define-major-mode calendar-mode special-mode
-  "The calendar (\\[calendar]): three months, point on a day.
+  "The calendar (\\[calendar]): the months around point's (*CALENDAR-MONTHS*), point on a day.
 \\<calendar-mode>\\[calendar-forward-day] and \\[calendar-backward-day] move a
 day, \\[calendar-forward-week] and \\[calendar-backward-week] a week,
 \\[calendar-forward-month] and \\[calendar-backward-month] a month,
@@ -162,7 +162,7 @@ day, \\[calendar-forward-week] and \\[calendar-backward-week] a week,
 \\[calendar-beginning-of-year] and \\[calendar-end-of-year] to the week's,
 month's or year's ends; \\[calendar-scroll-left] and \\[calendar-scroll-right]
 scroll a month, \\[calendar-next-months] and
-\\[calendar-previous-months] three. \\[calendar-goto-today] goes to
+\\[calendar-previous-months] a screenful. \\[calendar-goto-today] goes to
 today, \\[calendar-goto-date] a date asked for, \\[calendar-other-month] a month
 asked for; \\[calendar-print-day-of-year] and \\[calendar-iso-print-date] say
 which day of the year and which ISO week it is. \\[calendar-mark-days] and
@@ -188,6 +188,19 @@ which day of the year and which ISO week it is. \\[calendar-mark-days] and
   "The places of the days BUFFER shows: a vector of (DAY START END), octets."
   (tuatara.buffer:buffer-local buffer 'calendar-days #()))
 
+(defun calendar-octet-places (text)
+  "A function of a character place in TEXT giving its octet place: the
+octets of each character are counted once, and only when there is a character
+of more than one octet (in a month's name)."
+  (if (every (lambda (c) (< (char-code c) 128)) text)
+      #'identity
+      (let ((places (make-array (1+ (length text)) :element-type 'fixnum)) (at 0))
+        (dotimes (i (length text))
+          (setf (aref places i) at)
+          (incf at (tuatara.text:char-octet-length (char text i))))
+        (setf (aref places (length text)) at)
+        (lambda (chars) (aref places chars)))))
+
 (defun calendar-render (buffer year month)
   "Show the months around MONTH of YEAR in BUFFER, a calendar, laid out for
 the width of the window it is shown in (the selected one when none shows it)."
@@ -196,7 +209,7 @@ the width of the window it is shown in (the selected one when none shows it)."
                                                 (editor-window *editor*))))
                                 (and window (tuatara.display:window-width window)))))
         (multiple-value-call #'values (calendar-layout year month) (calendar-month-count)))
-    (let* ((octets (lambda (chars) (tuatara.text:string-octet-length text :end chars)))
+    (let* ((octets (calendar-octet-places text))
            (days (map 'vector (lambda (place) (destructuring-bind (day start end) place
                                                 (list day (funcall octets start) (funcall octets end))))
                       places)))
@@ -231,12 +244,14 @@ it is now, its days marked again, point on the same day (\\[revert-buffer])."
   (find day (calendar-days-of buffer) :key #'first))
 
 (defun calendar-date-at (buffer)
-  "The day point is on in the calendar BUFFER, or the nearest before it; NIL before the first."
+  "The day point is on in the calendar BUFFER, or the nearest before it in the
+text; NIL before the first."
   (let ((point (tuatara.buffer:buffer-point buffer))
-        (best nil))
+        (best nil)
+        (best-end -1))
     (loop for (day start end) across (calendar-days-of buffer)
           when (<= start point end) do (return-from calendar-date-at day)
-          when (<= end point) do (setf best day))
+          when (< best-end end point) do (setf best day best-end end))
     best))
 
 (defun calendar-cursor-date ()
@@ -615,18 +630,19 @@ others are worked out for it since, or marks were taken off meanwhile."
 (define-command calendar-open-day (:cursors :once)
   "Open what the day at point is marked for: its agenda, its journal entry,
 whichever it has (*CALENDAR-DAY-OPENERS*); with more than one, asked which, each
-by the key that opens it alone."
+by the key that opens it alone, or by its number when it has none."
   (let* ((day (calendar-cursor-date))
          (marked (tuatara.buffer:buffer-local (current-buffer) 'calendar-marked))
          (openers (loop for opener in (reverse *calendar-day-openers*)
                         when (member (first opener) (and marked (gethash day marked))) collect opener)))
     (cond ((null marked)
-           (message (substitute-command-keys
-                     "No days are marked yet: \\<calendar-mode>\\[calendar-mark-days] marks them")))
+           (message "No days are marked yet: \\<calendar-mode>\\[calendar-mark-days] marks them"))
           ((null openers) (message "Nothing is marked on ~a" (calendar-date-words day)))
           ((null (rest openers)) (funcall (second (first openers))))
           (t (let* ((keymaps (list (mode-keymap 'calendar-mode)))
-                    (keys (loop for (nil command) in openers collect (first (where-is command keymaps))))
+                    ;; an opener with no key of its own answered by its number
+                    (keys (loop for (nil command) in openers for n from 1
+                                collect (or (first (where-is command keymaps)) (princ-to-string n))))
                     (key (read-key-choice (format nil "Open on ~a:" (calendar-date-words day))
                                           (loop for k in keys for (nil nil what) in openers
                                                 collect (cons k what)))))

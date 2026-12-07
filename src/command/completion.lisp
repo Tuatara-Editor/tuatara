@@ -1,11 +1,11 @@
 ;;;; src/command/completion.lisp --- Matching in any order, candidate sorting, key-hint entries.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; Matching: the input is split into
-;;;; space-separated components that must all match somewhere in a candidate,
-;;;; in any order; each component matches as a substring, an initialism or,
-;;;; failing those, a flex subsequence. Pure functions; the minibuffer's
-;;;; question is in minibuffer.lisp and its panel in panel.lisp.
+;;;; Matching: the input is split into space-separated components that must
+;;;; all match somewhere in a candidate, in any order; each component matches
+;;;; as a substring, an initialism or, failing those, a flex subsequence. Pure
+;;;; functions; the minibuffer's question is in minibuffer.lisp and its panel
+;;;; in panel.lisp.
 
 (in-package #:tuatara.command)
 

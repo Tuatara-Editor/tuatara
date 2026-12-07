@@ -225,10 +225,11 @@ fail comes first."
         (format nil "~{~a~^~%~}" (remove "" (mapcar (lambda (line) (string-trim " " line)) lines) :test #'string=))
         said)))
 
-(defun archive-failure-words (program kind outcome said password)
+(defun archive-failure-words (program kind outcome said password &optional (seconds *archive-seconds*))
   "Why PROGRAM (:TAR, :7ZZ, :BSDTAR) reading or unpacking an archive of KIND,
 an entry of *ARCHIVE-KINDS*, did not end well, as a sentence, from OUTCOME and
-what was SAID, as TUATARA.IO:SANDBOX-RUN gives them. With PASSWORD given, a
+what was SAID, as TUATARA.IO:SANDBOX-RUN gives them, SECONDS the time it was
+given (*ARCHIVE-SECONDS* unless said). With PASSWORD given, a
 wrong one is said to be wrong; one that slips past the one-byte check of the
 old zip encryption and fails only in unpacking is said to be wrong or the
 archive damaged, since the two cannot be told apart. An archive locked with a
@@ -237,9 +238,9 @@ for it. An archive holding what the program cannot read is said so too. The
 second value is true when the archive was found locked and no password given."
   (let ((words (archive-said-words said))
         (kind-words (getf (rest kind) :words))
-        (label (string-downcase (program-path program))))
+        (label (tuatara.io:native-file-name (program-path program))))
     (cond ((not (eq outcome :failed))
-           (sandbox-outcome-words outcome words :label label :seconds-setting '*archive-seconds*))
+           (sandbox-outcome-words outcome words :label label :seconds-setting '*archive-seconds* :seconds seconds))
           ((or (search "Couldn't read passphrase" words) (search "Wrong password" words)
                (and (eq program :7zz) (search "E_FAIL" words)))
            (if password "the password is not right" (values "it is locked with a password" t)))
@@ -303,7 +304,7 @@ end well (ARCHIVE-FAILURE-WORDS)."
                               :environment (archive-environment) :directory start
                               :secret (and (not (eq program :tar)) (or password "")))
     (unless (eq outcome :done)
-      (multiple-value-bind (words locked) (archive-failure-words program kind outcome said password)
+      (multiple-value-bind (words locked) (archive-failure-words program kind outcome said password seconds)
         (error 'archive-program-failed :format-control "~a" :format-arguments (list words)
                                        :outcome outcome :locked locked)))
     (and output-limit output-kept (tuatara.text:octets-string output))))
@@ -487,6 +488,27 @@ it wrote in a 7z one."
         ((notevery (lambda (char) (char<= #\Space char #\~)) password)
          "a password takes only letters, digits, spaces and signs of plain ASCII, which every program reads alike")))
 
+(defun paths-outermost (paths)
+  "PATHS, in their order, without those within a directory also among them
+\(TUATARA.IO:PATH-WITHIN-P), and each path given twice once: one in a
+directory given goes in with the directory. Complexity: O(n log n) in the
+number of PATHS."
+  (let ((keyed (stable-sort (loop for path in paths
+                                  for i from 0
+                                  for clean = (tuatara.io:clean-path path :strict t)
+                                  collect (cons (tuatara.io:slash-ended (string-right-trim "/" (or clean path))) i))
+                            #'string< :key #'car))
+        (dropped (make-array (length paths) :element-type 'bit :initial-element 0))
+        (top nil))
+    ;; sorted, the paths within a directory come right after it
+    (dolist (entry keyed)
+      (if (and top (uiop:string-prefix-p top (car entry)))
+          (setf (sbit dropped (cdr entry)) 1)
+          (setf top (car entry))))
+    (loop for path in paths
+          for i from 0
+          when (zerop (sbit dropped i)) collect path)))
+
 (defun write-archive (paths archive &key cancel replace password)
   "Pack PATHS, files and directories with all in them, links as links, into
 the archive ARCHIVE, of the kind its name ends as (*ARCHIVE-KINDS*, those
@@ -507,11 +529,7 @@ whose name or text is no UTF-8 is refused there."
                            (archive-made-endings))))
          (refusal (and password (archive-password-refusal kind password)))
          (program (if refusal (refuse "~a" refusal) (archive-program kind :making t :locked (and password t))))
-         ;; one in a directory also given goes in with the directory, once
-         (paths (remove-if (lambda (path)
-                             (some (lambda (other) (and (string/= path other) (tuatara.io:path-within-p path other)))
-                                   paths))
-                           paths))
+         (paths (paths-outermost paths))
          (root (paths-common-directory paths))
          (shown (multiple-value-list (archive-shown paths)))
          (passing (tuatara.io:slash-ended
@@ -762,10 +780,10 @@ second. bsdtar's are as it writes them, times to the minute (the year for one
 more than half a year away), followed by the format it read last. A character
 that cannot be shown, or that would turn the direction a line is drawn in, is
 written as its code. Nothing is unpacked; the program, shut in, sees only a
-sealed copy of the archive (CALL-WITH-ARCHIVE-COPY). Stopped when CANCEL's car turns true; an error
-saying why when it cannot be read, is locked with a password 7-Zip needs, is
-read as another format than it is, or the list is longer than
-*ARCHIVE-LISTING-LIMIT*."
+sealed copy of the archive (CALL-WITH-ARCHIVE-COPY). Stopped when CANCEL's
+car turns true; an error saying why when it cannot be read, is locked with a
+password 7-Zip needs, is read as another format than it is, or the list is
+longer than *ARCHIVE-LISTING-LIMIT*."
   (call-with-archive-copy
    archive
    (lambda (copy)

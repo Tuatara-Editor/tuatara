@@ -19,12 +19,11 @@
 (define-record (place (:constructor %make-place (start end)) (:copier nil))
   "A stretch of text a split holds, between the anchors START (which stays
 before text put in at it) and END (which goes after it). A place is where its
-cursor is and what the cursor selects. AT-END puts the cursor
-at the end rather than the start. ANCHORED says the cursor selects from the
-other end. LINE says that it selects its whole line. OFFSET says how far into
-that line it stands. MEMORY holds what the selecting keys left there to grow on
-the next press. MARK is the anchor of the cursor's mark while the cursors are
-typed at, or NIL."
+cursor is and what the cursor selects. AT-END puts the cursor at the end rather
+than the start. ANCHORED says the cursor selects from the other end. LINE says
+that it selects its whole line. OFFSET says how far into that line it stands.
+MEMORY holds what the selecting keys left there to grow on the next press. MARK
+is the anchor of the cursor's mark while the cursors are typed at, or NIL."
   (start nil :documentation "The anchor where PLACE begins.")
   (end nil :documentation "The anchor where PLACE ends.")
   (at-end nil :documentation "True when PLACE's cursor is at its end rather than its start.")
@@ -64,25 +63,25 @@ typed at, or NIL."
 
 (define-record (split (:constructor make-split (buffer column)) (:copier nil))
   "The cursors in force: their BUFFER and PLACES (a vector, in buffer order),
-one for each cursor, where it is and what it selects. PRIMARY is the place
-that is point's, and TEXT is its text (as last seen), which the others follow.
-PHASE is :SELECT while the cursors stand or :EDIT while typing at them. DID is
-what the verb did, for the report. SCOPE is what was searched, named for the
+one for each cursor, where it is and what it selects. PRIMARY is the place that
+is point's, and TEXT is its text (as last seen), which the others follow. PHASE
+is :SELECT while the cursors stand or :EDIT while typing at them. DID is what
+the verb did, for the report. SCOPE is what was searched, named for the
 reminder. AGREE is true when every place held the same text. TICK is the
-buffer's content number when the split was made. SINCE is the undo stack as
-the typing began. BOUNDS is the primary place's start and end as the last
-change left them. EDGES is the deletions a command made just past the primary
-place. STRAYED is true when a command changed text away from the places.
-VIRTUAL, for cursors past their limit, holds what it needs to write at the
-places it does not hold, those out of sight (a ROWS-VIRTUAL). No cursor is
-made at a match that a fold hides any of; HIDDEN counts those left alone, for
-what the split says. LEFT counts the places the typing left as they were when it ended, the
-text beside them not what was deleted beside the others. REMINDER is what the
-echo area last said while it lasts, with what that depends on (SPLIT-HINT).
-COLUMN is where new cursors go, ORDER lists the cursors added after the
-first, newest first, LAST is the command the cursors last ran, RUNNING is
-true in a mark run, whose steps are HISTORY and REDO, and REPEAT is what
-\\<*cursor-keymap*>\\[cursors-repeat] runs again."
+buffer's content number when the split was made. SINCE is the undo stack as the
+typing began. BOUNDS is the primary place's start and end as the last change
+left them. EDGES is the deletions a command made just past the primary place.
+STRAYED is true when a command changed text away from the places. VIRTUAL, for
+cursors past their limit, holds what it needs to write at the places it does not
+hold, those out of sight (a ROWS-VIRTUAL). No cursor is made at a match that a
+fold hides any of; HIDDEN counts those left alone, for what the split says. LEFT
+counts the places the typing left as they were when it ended, the text beside
+them not what was deleted beside the others. REMINDER is what the echo area last
+said while it lasts, with what that depends on (SPLIT-HINT). COLUMN is where new
+cursors go, ORDER lists the cursors added after the first, newest first, LAST is
+the command the cursors last ran, RUNNING is true in a mark run, whose steps are
+HISTORY and REDO, and REPEAT is what \\<*cursor-keymap*>\\[cursors-repeat] runs
+again."
   (buffer nil :documentation "The buffer SPLIT holds places in.")
   (places #() :documentation "SPLIT's places, a vector in buffer order.")
   (primary nil :documentation "The place of SPLIT that point is in, whose text the others follow.")
@@ -115,20 +114,6 @@ places it does not hold (a ROWS-VIRTUAL), or NIL.")
 back in the cursors' mark run, for \\[mark-run-step-forward].")
   (repeat nil :documentation "What \\<*cursor-keymap*>\\[cursors-repeat] runs again at
 SPLIT's cursors."))
-
-(define-record (block-scope (:constructor make-block-scope (top high left right wide crlf tab-width)) (:copier nil))
-  "A rectangle's rows as a split searches them, read as they come rather than
-gathered first: the lines starting from TOP below HIGH, between the columns
-LEFT and RIGHT on the screen (a tab TAB-WIDTH columns at most), or with WIDE
-their whole lines; carriage return and line feed (CRLF) when lines end with a
-carriage return and a newline."
-  (top 0 :documentation "The start of the first line of BLOCK-SCOPE.")
-  (high 0 :documentation "Where BLOCK-SCOPE ends: the lines read start below it.")
-  (left 0 :documentation "The column on the screen where BLOCK-SCOPE starts.")
-  (right 0 :documentation "The column on the screen where BLOCK-SCOPE ends.")
-  (wide nil :documentation "True when BLOCK-SCOPE takes whole lines.")
-  (crlf nil :documentation "True when a carriage return before a newline ends the lines of BLOCK-SCOPE.")
-  (tab-width 8 :documentation "The most columns a tab takes on the screen in BLOCK-SCOPE."))
 
 (define-record (rows-virtual (:conc-name virtual-) (:constructor make-rows-virtual) (:copier nil))
   "The cursors past a split's limit, what it needs to write on the lines it
@@ -204,12 +189,12 @@ text's."
   "True while the split writes its places itself, which are not its reader's changes.")
 
 (define-record (split-typing (:constructor make-split-typing (original)) (:copier nil))
-  "The typing under way at the cursors of a split: the primary place's
-ORIGINAL text as it began, the deletions just past its
-edges since then (EDGES, oldest first, each (SIDE . TEXT)), and the places
-written as it goes (LIVE, a set); the others are written once it ends. COVERED
-is where in the split's places, the vector PLACES, those looked at in sight so
-far are: (FROM . TO) runs of their indices, in order (PLACES-COME-INTO-SIGHT)."
+  "The typing under way at the cursors of a split: the primary place's ORIGINAL
+text as it began, the deletions just past its edges since then (EDGES, oldest
+first, each (SIDE . TEXT)), and the places written as it goes (LIVE, a set); the
+others are written once it ends. COVERED is where in the split's places, the
+vector PLACES, those looked at in sight so far are: (FROM . TO) runs of their
+indices, in order (PLACES-COME-INTO-SIGHT)."
   (original "" :documentation "The primary place's text as the typing of SPLIT-TYPING began.")
   (edges '()
          :documentation "The deletions just past the edges of the primary place since SPLIT-TYPING began, oldest
@@ -417,14 +402,13 @@ newline included, as a replacement takes it (LINE-WITH-ITS-END)."
 (defun selected-ranges (wide)
   "What is selected in the current buffer, as the stretches a split or a
 replacement acts on, (START . END) in order, and what they are called: the
-cursors' selections, or their lines, a line once however many cursors are on
-it, each line with its line end as the line at point is taken
-\(LINE-WITH-ITS-END), an empty one too, and none run on into the next; a
-rectangle's block, or with WIDE its
-rows' whole lines (for a rectangle over more than *REWRITE-THRESHOLD*, a
-BLOCK-SCOPE in place of the list, its rows read as the search comes to them);
-banked lines with a selection made at the time; the selection. NIL when
-nothing is."
+cursors' selections, or their lines, a line once however many cursors are on it,
+each line with its line end as the line at point is taken (LINE-WITH-ITS-END),
+an empty one too, and none run on into the next; a rectangle's block, or with
+WIDE its rows' whole lines (for a rectangle over more than *REWRITE-THRESHOLD*,
+a BLOCK-SCOPE in place of the list, its rows read as the search comes to them);
+banked lines with a selection made at the time; the selection. NIL when nothing
+is."
   (let ((b (current-buffer)))
     (cond ((split-here-p b)
            (let* ((places (coerce (split-places *split*) 'list))
@@ -459,15 +443,13 @@ nothing is."
                   (lines (span-line-count b banked)))
              (multiple-value-bind (start end) (selection-range)
                (values (tuatara.text:merge-ranges
-                        (sort (append (mapcar (lambda (span)
-                                                (cons (car span)
-                                                      (if (member (buffer-char-before b (cdr span))
-                                                                  '(#\Newline #\Return))
-                                                          (tuatara.buffer:buffer-forward-char b (cdr span) -1)
-                                                          (cdr span))))
-                                              banked)
-                                      (and start (< start end) (list (cons start end))))
-                              #'< :key #'car))
+                        (append (mapcar (lambda (span)
+                                          (cons (car span)
+                                                (if (member (buffer-char-before b (cdr span)) '(#\Newline #\Return))
+                                                    (tuatara.buffer:buffer-forward-char b (cdr span) -1)
+                                                    (cdr span))))
+                                        banked)
+                                (and start (< start end) (list (cons start end)))))
                        (format nil "~d banked line~:p~:[~; and the selection~]" lines (and start (< start end)))))))
           (t (multiple-value-bind (start end) (selection-range)
                (and start (< start end)
@@ -590,12 +572,12 @@ one that jumps to a match or splits the selection."
 (defun split-keep-p (command)
   "True while the split stays after COMMAND: one of its own, one that changes
 nothing, or \\<normal>\\[jump-to-match] and \\[split-selection], which leave the
-cursors where nothing matches; and for cursors in sight, any command but one that took you to
-another buffer, came from the mouse (CURSORS-TAKING-COMMANDS) or narrowed the
-buffer so that some cursors are no longer shown; for cursors past their limit,
-a command named at the minibuffer that they answer as its keys
-\(PAST-LIMIT-NAMED-P). Never once the split is gone: its keys then go after
-the command."
+cursors where nothing matches; and for cursors in sight, any command but one
+that took you to another buffer, came from the mouse (CURSORS-TAKING-COMMANDS)
+or narrowed the buffer so that some cursors are no longer shown; for cursors
+past their limit, a command named at the minibuffer that they answer as its keys
+\(PAST-LIMIT-NAMED-P). Never once the split is gone: its keys then go after the
+command."
   (and *split*
        (or (split-own-command-p command)
            (and (cursors-taking-commands :select) (not (places-hidden-p *split*)))
@@ -777,12 +759,12 @@ with \\<normal>\\[start-selection] or \\[select-lines], or at the cursors with
 
 (defun jump-targets (buffer)
   "Where \\<normal>\\[jump-to-match] looks in BUFFER, as four values: a list of
-\(FROM . SCOPE), one for each cursor of the split there, else one for point,
-FROM where it stands and SCOPE what it looks in (SCOPE-STRETCHES); the
-stretches of them all, for the count before the question; what they are
-called; and a list of where the match at each FROM ends, or NIL each. Right
-after a jump that is still where it left them (JUMP-STATE), the scopes it
-looked in and the ends of the matches it went to; else, while a selection is being grown
+\(FROM . SCOPE), one for each cursor of the split there, else one for point, FROM
+where it stands and SCOPE what it looks in (SCOPE-STRETCHES); the stretches of
+them all, for the count before the question; what they are called; and a list of
+where the match at each FROM ends, or NIL each. Right after a jump that is still
+where it left them (JUMP-STATE), the scopes it looked in and the ends of the
+matches it went to; else, while a selection is being grown
 \(GROWING-SELECTION-P), each cursor's line, or the line at point; else at the
 cursors each one's selection, or its line, its newline included; else what is
 selected (SELECTED-RANGES), or the line at point."
@@ -795,7 +777,7 @@ selected (SELECTED-RANGES), or the line at point."
                                              (list (point)))
                                 collect (cons p (list (multiple-value-call #'cons (line-with-its-end buffer p)))))))
              (values targets
-                     (tuatara.text:merge-ranges (sort (mapcar #'second targets) #'< :key #'car))
+                     (tuatara.text:merge-ranges (mapcar #'second targets))
                      (if (split-here-p buffer) "on the cursors' lines" "on this line"))))
           ((split-here-p buffer)
            (let ((targets (loop for place across (split-places *split*)
@@ -805,7 +787,7 @@ selected (SELECTED-RANGES), or the line at point."
                                                             (place-bounds buffer place)
                                                             (line-with-its-end buffer p))))))))
              (values targets
-                     (tuatara.text:merge-ranges (sort (mapcar #'second targets) #'< :key #'car))
+                     (tuatara.text:merge-ranges (mapcar #'second targets))
                      (if (cursors-selecting-p *split*) "in the cursors' selections" "on the cursors' lines"))))
           (t (multiple-value-bind (ranges words) (split-ranges)
                (values (list (cons (point) ranges))
@@ -967,36 +949,34 @@ reaches the matches folds hide, which \\[split-selection] leaves out."
 (define-command split-selection ()
   "Put a cursor at every match of a regexp on the line at point or in what is
 selected, each selecting its match, the cursor at its end (with
-*SPLIT-SELECTS-MATCHES* false, at its start, selecting nothing). Every key
-the cursors answer works at them all, \\<*cursor-keymap*>\\[cursors-insert]
+*SPLIT-SELECTS-MATCHES* false, at its start, selecting nothing). Every key the
+cursors answer works at them all, \\<*cursor-keymap*>\\[cursors-insert]
 \\[cursors-append] \\[cursors-change] \\[cursors-delete] among them, any
-delimiter wraps the matches (or the character under a cursor selecting
-nothing), \\[cursors-quit] lets go of the selections and again of the
-cursors. What is typed at one cursor appears at all of them, and the writing
-is one change for undo.
-The selection says what is searched: a rectangle's block, banked lines with
-any selection made at the time, the selection, each cursor's selection or
-line, or else the line at point, its newline included; \\<normal>\\[select-whole-buffer]
-first for the whole buffer. As the regexp is typed, how many matches will be
-held shows before the prompt. Only what is shown is acted on: a match that a
-fold hides any of gets no cursor, and the echo says how many were (a folded
-headline's line selected is the line shown, not what its fold hides). Case is
-ignored when the regexp has no capital letter. Matches that touch are
-refused. No more matches are held than *CURSORS-LIMIT*: one more is refused,
-the selection left as it was and the pattern kept, so that
+delimiter wraps the matches (or the character under a cursor selecting nothing),
+\\[cursors-quit] lets go of the selections and again of the cursors. What is
+typed at one cursor appears at all of them, and the writing is one change for
+undo. The selection says what is searched: a rectangle's block, banked lines
+with any selection made at the time, the selection, each cursor's selection or
+line, or else the line at point, its newline included;
+\\<normal>\\[select-whole-buffer] first for the whole buffer. As the regexp is
+typed, how many matches will be held shows before the prompt. Only what is shown
+is acted on: a match that a fold hides any of gets no cursor, and the echo says
+how many were (a folded headline's line selected is the line shown, not what its
+fold hides). Case is ignored when the regexp has no capital letter. Matches that
+touch are refused. No more matches are held than *CURSORS-LIMIT*: one more is
+refused, the selection left as it was and the pattern kept, so that
 \\[replace-regexp], then the pattern brought back, replaces them all; from
-cursors, the cursors stay as they are. From cursors past their limit nothing
-is searched.
-A key the cursors do not answer ends them, doing its own job, as moving to
-another line does. A large text is searched in the background, on all but two
-cores at once, the mode line saying how far it has got (\\[stop-job] stops it);
-the cursors stand when the search ends, the real one at the first match at or after point,
-unless the text has changed or another buffer is shown by then, or a selection
-or other cursors were made meanwhile, which it leaves alone. From the cursors,
-the matches held take the cursors' place. A match of more than 4 KB (4,096 characters of ASCII)
-that runs across lines and needs text further on, as BEGIN[\\s\\S]*?END around
-a large block, can be missed; \\[split-selection-thorough] finds every match of
-up to a megabyte."
+cursors, the cursors stay as they are. From cursors past their limit nothing is
+searched. A key the cursors do not answer ends them, doing its own job, as
+moving to another line does. A large text is searched in the background, on all
+but two cores at once, the mode line saying how far it has got (\\[stop-job]
+stops it); the cursors stand when the search ends, the real one at the first
+match at or after point, unless the text has changed or another buffer is shown
+by then, or a selection or other cursors were made meanwhile, which it leaves
+alone. From the cursors, the matches held take the cursors' place. A match of
+more than 4 KB (4,096 characters of ASCII) that runs across lines and needs text
+further on, as BEGIN[\\s\\S]*?END around a large block, can be missed;
+\\[split-selection-thorough] finds every match of up to a megabyte."
   (let* ((b (current-buffer)) (counter (make-pattern-count)))
     (multiple-value-bind (scope words) (split-ranges)
       (let ((regexp (multiple-value-call #'split-regexp
@@ -1015,13 +995,13 @@ up to a megabyte."
 (define-thorough-command split-selection-thorough split-selection
   "Put a cursor at every match of a regexp, as \\<normal>\\[split-selection]
 does, finding every match of up to a megabyte (about a million characters of
-ASCII) whole however many lines it spans, where \\[split-selection] may miss one of
-more than 4 KB that runs across lines and needs text further on. A match of
+ASCII) whole however many lines it spans, where \\[split-selection] may miss one
+of more than 4 KB that runs across lines and needs text further on. A match of
 more than a megabyte is still cut short, or missed when it needs text further
 on. As quick as \\[split-selection] for a pattern kept within a line or no
 longer than 4 KB; about twice as slow for one that may run on across lines
-without end. In its place, in the init file:
-(bind-key \"s\" 'split-selection-thorough :map :normal).")
+without end. In its place, in the init file: (bind-key \"s\"
+'split-selection-thorough :map :normal).")
 
 ;;; Past the limit: the places in sight held, the others written in the background
 
@@ -1404,7 +1384,7 @@ nothing changes."
 characters, a carriage return and the newline after it one step where
 BUFFER's lines end with both."
   (if (buffer-crlf-p buffer)
-      (- (length text) (search-count (coerce '(#\Return #\Newline) 'string) text))
+      (- (length text) (search-count (load-time-value (coerce '(#\Return #\Newline) 'simple-string) t) text))
       (length text)))
 
 (defun place-edit (buffer place diff previous-end)
@@ -1614,7 +1594,6 @@ same way."
   "After every command while a split lasts: copy what was typed at the place
 point is in onto the others, end the split when the typing is over or went
 astray, and keep its reminder up."
-  (declare (ignore editor))
   (let ((split *split*))
     (when split
       (let ((b (split-buffer split)))
@@ -1623,7 +1602,7 @@ astray, and keep its reminder up."
           (virtual-fill split))
         (cond ((not (live-buffer-p b)) (setf *split* nil *split-typing* nil))
               ((not (eq (split-phase split) :edit))
-               (when (and (null (editor-message *editor*)) (eq (current-buffer) b))
+               (when (and (null (editor-message editor)) (eq (current-buffer) b))
                  (echo "~a" (split-hint split))))
               ((not (eq (modal-state b) :insert))
                ;; the typing is over

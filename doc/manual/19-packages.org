@@ -589,8 +589,9 @@ Its manual is at
 *** csv-columns
 
 csv-columns rearranges the columns of every record the way awk's =print=
-does. ~C-c r a~ asks for the columns, counted from 0, so that =$0,$2,$1= swaps
-the second and third. It needs nothing installed. A large file is done in the
+does. ~C-c r a~ asks for the columns, numbered as =*column-number-start*=
+says, from 1 by default, so that =$1,$3,$2= swaps the second and third. It
+needs nothing installed. A large file is done in the
 background, and each run is one step to undo.
 Its manual is at
 [[https://tuatara-editor.github.io/tuatara-csv-columns/][tuatara-editor.github.io/tuatara-csv-columns]].

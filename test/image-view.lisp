@@ -117,6 +117,12 @@ editor."
         'tuatara.runtime:refusal))
   ;; pixels that are no vector of octets are refused too: a frontend hands them to C as octets
   (fail (tuatara.frontend:make-image 2 1 3 (make-array 6 :initial-element 0)) 'tuatara.runtime:refusal)
+  ;; nor a side longer than a window can draw, however many octets come with it
+  (fail (tuatara.frontend:make-image 40000 1 3 (make-array 120000 :element-type '(unsigned-byte 8)))
+      'tuatara.runtime:refusal)
+  (fail (tuatara.frontend:make-image 1 40000 3 (make-array 120000 :element-type '(unsigned-byte 8)))
+      'tuatara.runtime:refusal)
+  (true (tuatara.frontend:make-image 32767 1 3 (make-array 98301 :element-type '(unsigned-byte 8))))
   (flet ((jpeg (height width)
            (coerce (list #xFF #xD8 #xFF #xC0 0 11 8 (ash height -8) (logand height 255) (ash width -8)
                          (logand width 255) 1 1 #x11 0 #xFF #xD9)
@@ -173,6 +179,25 @@ editor."
         (declare (ignore editor))
         (true (tuatara.frontend.fake:fake-images f))
         (true (tuatara.frontend.fake:fake-frame-showing f "Camera raw, Fujifilm RAF"))))))
+
+(define-test (image-view picture-asked-before-a-failed-read)
+  ;; a link's picture asked for while the pictures are unread, then the drawing failing: the failure said
+  (let* ((buffer (tuatara.buffer:make-buffer "kea.tif"))
+         (view (tuatara.defaults::make-image-view "/nowhere/kea.tif" :tiff "TIFF image"))
+         (job (tuatara.defaults::make-image-draw-job buffer view "/nowhere/kea.tif"))
+         (shown nil))
+    (setf (tuatara.buffer:buffer-local buffer 'tuatara.defaults::image-view) view
+          (tuatara.defaults::image-view-job view) job
+          (tuatara.defaults::image-view-wanted view) 1
+          (tuatara.runtime:job-status job) :failed)
+    (sb-int:encapsulate 'tuatara.defaults::image-view-show 'noted
+                        (lambda (f buffer view result) (declare (ignore f buffer view)) (setf shown result)))
+    (unwind-protect
+         (progn
+           (tuatara.runtime:job-take-in job)
+           (true (search "not shown" (car (first (cdr shown)))) "~s" shown))
+      (sb-int:unencapsulate 'tuatara.defaults::image-view-show 'noted)
+      (tuatara.buffer:kill-buffer buffer))))
 
 (define-test (image-view why-not)
   ;; nothing to draw it with: its octets, and why

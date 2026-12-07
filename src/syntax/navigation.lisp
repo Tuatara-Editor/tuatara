@@ -123,6 +123,11 @@ digit."
   "How far on from a comment passed over, in octets, the comments that follow
 it are found at once, so that a run of them is passed over in one request.")
 
+(defconstant +expression-asks-most+ 256
+  "The most places a move over an expression asks the parser about before it
+stops where it has got to: a long run of separators is passed over a key at
+a time, never in one wait.")
+
 (defun expression-end (syntax position)
   "Where the expression after POSITION in SYNTAX's text ends: the octet after
 it; NIL when a closing bracket comes first, POSITION being at the end of the
@@ -130,20 +135,24 @@ expression around it; :UNBALANCED when an opening bracket comes first whose
 partner is not found; :TEXT when POSITION is inside a string or comment, whose
 text has no expressions, only words. Comments and punctuation between
 expressions are passed over, the comments after one passed over found in one
-request (+COMMENTS-REACH+ octets on)."
+request (+COMMENTS-REACH+ octets on); after +EXPRESSION-ASKS-MOST+ places
+asked about, where it has got to."
   (let* ((rope (syntax-rope syntax))
          (size (tuatara.text:rope-octet-length rope))
          (p position)
          ;; the comments found after P, and how far on they were looked for
          (comments '())
-         (comments-to -1))
+         (comments-to -1)
+         (asks 0))
     (loop
       (setf p (tuatara.text:rope-skip-octets rope p *separating-octets*))
       (when (>= p size) (return size))
       (loop while (and comments (<= (cdr (first comments)) p)) do (pop comments))
       (if (and comments (= (car (first comments)) p))
           (setf p (cdr (pop comments)))
-          (let* ((chain (node-ancestry syntax p (tuatara.text:rope-next-boundary rope p)))
+          (let* ((chain (if (> (incf asks) +expression-asks-most+)
+                            (return p)
+                            (node-ancestry syntax p (tuatara.text:rope-next-boundary rope p))))
                  (leaf (first chain))
                  (above (butlast (rest chain)))  ; the root is never an expression
                  (comment (find-if #'comment-node-p chain))
@@ -185,12 +194,14 @@ of the expression around it; :UNBALANCED when a closing bracket comes first
 whose partner is not found; :TEXT when POSITION is inside a string or
 comment. Comments and punctuation between expressions are passed over, the
 comments before one passed over found in one request (+COMMENTS-REACH+
-octets back), and marks put before an expression (a quote) go with it."
+octets back), and marks put before an expression (a quote) go with it; after
++EXPRESSION-ASKS-MOST+ places asked about, where it has got to."
   (let* ((rope (syntax-rope syntax))
          (p position)
          ;; the comments found before P, the last first, and how far back they were looked for
          (comments '())
-         (comments-from most-positive-fixnum))
+         (comments-from most-positive-fixnum)
+         (asks 0))
     (loop
       (let ((from p))
         (setf p (tuatara.text:rope-skip-octets rope p *separating-octets* :backward t))
@@ -199,7 +210,9 @@ octets back), and marks put before an expression (a quote) go with it."
         (if (and comments (= (cdr (first comments)) p))
             (setf p (car (pop comments)))
             (let* ((before (tuatara.text:rope-previous-boundary rope p))
-                   (chain (node-ancestry syntax before p))
+                   (chain (if (> (incf asks) +expression-asks-most+)
+                              (return p)
+                              (node-ancestry syntax before p)))
                    (leaf (first chain))
                    (above (butlast (rest chain)))
                    (comment (find-if #'comment-node-p chain))

@@ -68,8 +68,8 @@ for, its octets as git writes them."
       (when path
         (start-git-job "Saving the changes"
                        (lambda (job)
-                         (let ((octets (git-job-octets job top (list "diff" "--no-color" "--no-ext-diff" "--binary"
-                                                                     (git-head-or-empty job top)))))
+                         (let ((octets (git-job-octets job top (append (list "diff" "--binary") *git-patch-options*
+                                                                       (list (git-head-or-empty job top))))))
                            (and (plusp (length octets))
                                 (progn (tuatara.io:write-new-file path octets :mode #o600) t))))
                        (lambda (saved)

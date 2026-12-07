@@ -175,30 +175,33 @@ or AT is in no block."
         (directory (if org-file (tuatara.io:parent-path org-file) default))
         (base (and org-file (tuatara.io:native-file-stem org-file)))
         (*org-file-properties-kept* (cons tree (make-hash-table :test 'equal))))
-    (org-walk-tree tree
-                   (lambda (node)
-                     (when (and (eq (org-node-type node) 'src-block) (not (org-commented-p node)))
-                       (let* ((arguments (org-block-header-arguments tree node))
-                              (target (org-tangle-file-name (cdr (assoc "tangle" arguments :test #'string=))
-                                                            (or (org-property node :language) "") base)))
-                         (when target
-                           (let* ((path (tuatara.io:clean-path
-                                         (tuatara.io:native (tuatara.io:expand-path target :directory directory))))
-                                  (file (or (gethash path by-path)
-                                            (setf (gethash path by-path)
-                                                  (car (push (make-code-file :path path :text nil) files))))))
-                             (when (eq node own-block)
-                               (setf own path))
-                             (code-file-add-block file (org-block-tangled-code node arguments names) arguments)))))))
+    (flet ((target-path (node arguments)
+             (let ((target (org-tangle-file-name (cdr (assoc "tangle" arguments :test #'string=))
+                                                 (or (org-property node :language) "") base)))
+               (and target (tuatara.io:clean-path
+                            (tuatara.io:native (tuatara.io:expand-path target :directory directory)))))))
+      ;; the code of a block is worked out only for a file wanted: the one of the block at AT, or all
+      (when (and own-block (not (org-commented-p own-block)))
+        (setf own (target-path own-block (org-block-header-arguments tree own-block))))
+      (unless (and at (null own))
+        (org-walk-tree tree
+                       (lambda (node)
+                         (when (and (eq (org-node-type node) 'src-block) (not (org-commented-p node)))
+                           (let* ((arguments (org-block-header-arguments tree node))
+                                  (path (target-path node arguments)))
+                             (when (and path (or (null at) (equal path own)))
+                               (let ((file (or (gethash path by-path)
+                                               (setf (gethash path by-path)
+                                                     (car (push (make-code-file :path path :text nil) files))))))
+                                 (code-file-add-block file (org-block-tangled-code node arguments names)
+                                                      arguments)))))))))
     ;; each file's text joined once, its pieces let go
     (dolist (file files)
       (setf (code-file-text file) (with-output-to-string (out)
                                     (dolist (piece (reverse (code-file-pieces file)))
                                       (write-string piece out)))
             (code-file-pieces file) nil))
-    (if at
-        (remove-if-not (lambda (file) (equal (code-file-path file) own)) files)
-        (nreverse files))))
+    (nreverse files)))
 
 (defun code-file-place (file)
   "Where writing FILE (a CODE-FILE) lands, as CHECK-CODE-FILE found it: the

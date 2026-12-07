@@ -211,9 +211,6 @@ directory."
 (defvar *evidence-lock* (sb-thread:make-mutex :name "tuatara evidence directories")
   "Held while *EVIDENCE-DIRECTORIES* is read anew.")
 
-(defparameter *mounts-info-file* "/proc/self/mountinfo"
-  "Where the drives mounted, and the directory of each shown at each place, are read from.")
-
 (defvar *mounts-changed* nil
   "True once the drives mounted are known to have changed and the rules not yet
 read again for it (NOTE-MOUNTS-CHANGED).")
@@ -303,12 +300,6 @@ from. Returns VALUE."
     (when (= since (evidence-rules-forgotten rules))
       (setf (gethash key table) value)))
   value)
-
-(defconstant +pollpri+ 2
-  "The event poll gives a file of the drives mounted when they change.")
-
-(defconstant +pollerr+ 8
-  "The event poll gives with +POLLPRI+ for a file of the drives mounted that changed.")
 
 (defun wait-for-mounts (fd ready-p)
   "Wait, asleep, until the system says the drives mounted changed, told by the
@@ -543,83 +534,6 @@ were more) or :ANYWHERE."
                  :max-depth depth :no-pseudo t :follow-links t :limit *evidence-link-search-directories*)
           (setf how :capped))))
     (values found how)))
-
-(defun mounts-shown ()
-  "The drives mounted, in the order they were mounted, each (DEVICE ROOT PLACE
-TYPE): the device's numbers, the directory of it shown, where it is shown,
-their escapes read (MOUNT-FIELD), and the type of its file system as the
-system names it (ext4, nfs4, fuse.sshfs), or NIL when the line gives none."
-  (with-open-file (in *mounts-info-file* :if-does-not-exist nil)
-    (and in
-         (loop for line = (read-line in nil)
-               while line
-               for fields = (uiop:split-string line :separator " ")
-               for dash = (position "-" fields :start (min 6 (length fields)) :test #'string=)
-               when (>= (length fields) 5)
-                 collect (list (third fields) (mount-field (fourth fields)) (mount-field (fifth fields))
-                               (and dash (nth (1+ dash) fields)))))))
-
-(defvar *mount-classes* (cons 0 '())
-  "The drives mounted as PATH-MOUNT-CLASS last read them, (READ MOUNTS
-ANSWERED . ANSWERS): READ, the internal real time they were read at (0
-before they are); MOUNTS, each (PLACE . CLASS), as
-TUATARA.IO:PATH-CLASS-FROM-MOUNTS takes them; ANSWERS, a table of the class
-told for each path since ANSWERED, an internal real time.")
-
-(defvar *mounts-watch* nil
-  "The file of the drives mounted kept open to be told when they change
-\(MOUNTS-CHANGED-P), as (FD . NAME), NAME the file's, or NIL before it is
-opened.")
-
-(defparameter *mount-classes-kept* 5
-  "How many seconds the class told for a path (PATH-MOUNT-CLASS) stands
-before it is told again, the links on its way looked at anew.")
-
-(defun mounts-changed-p ()
-  "True when the drives mounted may have changed since this was last asked:
-the system marks the file of them, kept open (*MOUNTS-WATCH*), when a drive
-is mounted or taken away, and asking clears the mark; true as well when the
-file is opened anew, or could not be opened (for *MOUNTS-INFO-FILE* naming
-another file, as a test has it). Nothing is read."
-  (let ((watch *mounts-watch*))
-    (if (and watch (equal (cdr watch) *mounts-info-file*))
-        (or (null (car watch))
-            (logtest (logior +pollpri+ +pollerr+) (tuatara.io:poll-fd (car watch) +pollpri+ 0)))
-        (progn
-          (when (car watch)
-            (tuatara.runtime:close-fd-quietly (car watch) "~a" (cdr watch)))
-          (setf *mounts-watch*
-                (cons (ignoring-errors-reported ("opening ~a" *mounts-info-file*)
-                        (tuatara.io:open-for-reading *mounts-info-file* nil :accept '(:regular)))
-                      *mounts-info-file*))
-          t))))
-
-(defun path-mount-class (path)
-  "How files on the file system holding the file at PATH are handled,
-:PSEUDO, :REMOTE or :LOCAL, as TUATARA.IO:FILE-SYSTEM-CLASS has it, links
-followed: told at once, nothing on a remote file system looked at, so that a
-drive whose server does not answer never holds the caller up
-\(TUATARA.IO:PATH-CLASS-FROM-MOUNTS). The drives mounted (*MOUNTS-INFO-FILE*)
-are read again only when they change (MOUNTS-CHANGED-P); a path's class
-stands *MOUNT-CLASSES-KEPT* seconds.
-Complexity: a look at each part of PATH, each against every mount, then
-constant while the class stands."
-  (let ((kept *mount-classes*)
-        (now (get-internal-real-time)))
-    (cond ((or (zerop (car kept)) (mounts-changed-p))
-           (setf kept (setf *mount-classes*
-                            (list* now
-                                   (loop for (nil nil place type)
-                                           in (ignoring-errors-reported ("reading the drives mounted") (mounts-shown))
-                                         collect (cons (if (string= place "/") place (string-right-trim "/" place))
-                                                       (if type (tuatara.io:mount-type-class type) :local)))
-                                   now (make-hash-table :test 'equal)))))
-          ((> (- now (third kept)) (* *mount-classes-kept* internal-time-units-per-second))
-           (setf (third kept) now
-                 (cdddr kept) (make-hash-table :test 'equal))))
-    (let ((answers (cdddr kept)))
-      (or (gethash path answers)
-          (setf (gethash path answers) (tuatara.io:path-class-from-mounts path (second kept)))))))
 
 (defvar *mounts* :unread
   "The drives mounted (MOUNTS-SHOWN) while one directory is looked at: read
@@ -1005,13 +919,20 @@ through in the background."
 
 ;;; Buffers of evidence
 
+(defvar *evidence-answers-came* nil
+  "True when an answer of BUFFER-EVIDENCE worked out in the background has
+come since EVIDENCE-TICK last looked at the buffers.")
+
 (defun buffer-evidence (buffer)
   "The evidence directory BUFFER's file is in, or NIL, worked out once for each
 file it visits and reading of *EVIDENCE-DIRECTORIES* (EVIDENCE-PATH-P): what the
 mode line asks on every redisplay; a buffer saved as a file elsewhere is
 told of its new one. :UNKNOWN when it could not be told, said once: the file
-is then shown and kept as evidence. NIL at once when the setting names no
-directory."
+is then shown and kept as evidence. On the editor's thread, a file on a
+drive of another machine (PATH-MOUNT-CLASS) is looked at in the background,
+so that a server not answering never holds the editor up: :LOOKING
+meanwhile, which counts as evidence too. NIL at once when the setting names
+no directory."
   (when *evidence-directories*
     (let ((file (tuatara.buffer:buffer-file buffer))
           (kept (tuatara.buffer:buffer-local buffer :evidence)))
@@ -1022,14 +943,28 @@ directory."
             ;; the generation read before the answer is worked out, so that rules coming in meanwhile have it
             ;; worked out again
             (let* ((generation (car *evidence-generation*))
-                   (directory (handler-case (evidence-path-p (tuatara.io:native file) :follow t)
-                               (error (e)
-                                 (say-writing-once
-                                  (format nil "Whether ~a is evidence cannot be told, so it counts as evidence: ~a"
-                                          (abbreviated-path file) e))
-                                 :unknown))))
-              (setf (tuatara.buffer:buffer-local buffer :evidence) (list* generation file directory))
-              directory))))))
+                   (native (tuatara.io:native file)))
+              (flet ((answer ()
+                       (handler-case (evidence-path-p native :follow t)
+                         (error (e)
+                           (say-writing-once
+                            (format nil "Whether ~a is evidence cannot be told, so it counts as evidence: ~a"
+                                    (abbreviated-path file) e))
+                           :unknown))))
+                (if (and (tuatara.command:on-editor-thread-p) (eq (path-mount-class native) :remote))
+                    (let ((kept (list* generation file :looking))
+                          (editor *editor*))
+                      (setf (tuatara.buffer:buffer-local buffer :evidence) kept)
+                      (tuatara.runtime:make-guarded-thread
+                       (lambda ()
+                         (setf (cddr kept) (answer)
+                               *evidence-answers-came* t)
+                         (when editor (wake-editor editor)))
+                       :name "tuatara evidence of a file")
+                      :looking)
+                    (let ((directory (answer)))
+                      (setf (tuatara.buffer:buffer-local buffer :evidence) (list* generation file directory))
+                      directory)))))))))
 
 (defun evidence-mode-line (editor buffer)
   "Mode line function, just before the buffer's name: Evidence, in
@@ -1155,20 +1090,24 @@ looked at for files that became evidence.")
 (defun evidence-tick (editor)
   "Tick function: once *EVIDENCE-DIRECTORIES* has changed, say what is wrong with
 its entries; once it or the rules read from it have changed (a drive mounted,
-a link learnt), make each buffer whose file is evidence now, opened before,
+a link learnt), or an answer worked out in the background has come
+\(BUFFER-EVIDENCE), make each buffer whose file is evidence now, opened before,
 read-only, saying so; nothing is written there in any case. The setting is
 taken as changed unless it is the very value seen last, its entries as they
 were then: one changed in place is noticed too."
   (declare (ignore editor))
-  (let ((value *evidence-directories*) (seen *evidence-directories-seen*))
+  (let ((value *evidence-directories*) (seen *evidence-directories-seen*) (came (shiftf *evidence-answers-came* nil)))
     (unless (and (eq value (car seen)) (equal value (cdr seen)))
       (setf *evidence-directories-seen* (cons value (copy-tree value)))
       (dolist (words (evidence-problems-words)) (message "~a" words)))
-    (unless (and (eq seen *evidence-directories-seen*) (eql *evidence-generation-seen* (car *evidence-generation*)))
+    (unless (and (eq seen *evidence-directories-seen*) (eql *evidence-generation-seen* (car *evidence-generation*))
+                 (not came))
       (setf *evidence-generation-seen* (car *evidence-generation*))
       (dolist (buffer (copy-list tuatara.buffer:*buffers*))
         (let ((directory (buffer-evidence buffer)))
-          (when (and directory (not (tuatara.io:safe-visit-p buffer)) (not (buffer-read-only-p buffer)))
+          ;; a file still being looked at is told of when its answer comes
+          (when (and directory (not (eq directory :looking))
+                     (not (tuatara.io:safe-visit-p buffer)) (not (buffer-read-only-p buffer)))
             (setf (buffer-read-only-p buffer) t)
             (message "~a is in ~a now: read-only, and nothing is written there"
                      (tuatara.buffer:buffer-name buffer)
@@ -1177,10 +1116,15 @@ were then: one changed in place is noticed too."
                          "an evidence directory")))))))
   nil)
 
+(defun evidence-buffer-p (buffer)
+  "True when BUFFER's file is evidence, or has another name that is or may be
+\(BUFFER-EVIDENCE, EVIDENCE-ELSEWHERE-P)."
+  (and (or (buffer-evidence buffer) (evidence-elsewhere-p buffer)) t))
+
 (defun end-safe-visit-words (buffer)
   "What is said of ending BUFFER's safe visit: how to (\\[end-safe-visit]), or
 that a file of evidence stays opened safely."
-  (if (or (buffer-evidence buffer) (evidence-elsewhere-p buffer))
+  (if (evidence-buffer-p buffer)
       "it stays so, being evidence"
       (substitute-command-keys "\\[end-safe-visit] opens it as usual")))
 
@@ -1213,15 +1157,19 @@ it is."
   "The log written beside copies taken out of an evidence directory into DIRECTORY
 at TIME (a universal time): what each was, where from, its size and the
 SHA-256 of the original and of the copy, each of COPIES being (FROM TO SIZE
-ORIGINAL-SUM COPY-SUM EVIDENCE-DIRECTORY ENTRY)."
+ORIGINAL-SUM COPY-SUM EVIDENCE-DIRECTORY ENTRY). Names are written as a list
+shows them (ESCAPE-CONTROLS), so that each line of the log is one line
+whatever a name in evidence holds."
   (let ((*print-pretty* nil))
     (with-output-to-string (s)
       (format s "Copied out of evidence by ~a~%" (tuatara:version-line))
-      (format s "When: ~a~%Into: ~a~%Files: ~d~%" (tuatara.dates:format-time "%F %T %z" time) directory (length copies))
+      (format s "When: ~a~%Into: ~a~%Files: ~d~%" (tuatara.dates:format-time "%F %T %z" time)
+              (escape-controls directory) (length copies))
       (loop for (from to size original copy evidence entry) in copies
-            do (format s "~%File: ~a~%  From: ~a~%  Evidence directory: ~a (*evidence-directories*: ~s)~%  ~
+            do (format s "~%File: ~a~%  From: ~a~%  Evidence directory: ~a (*evidence-directories*: ~a)~%  ~
                            Size: ~:d octets~%  SHA-256 of the original: ~a~%  SHA-256 of the copy:     ~a~%"
-                       (tuatara.io:native-file-name to) from evidence entry size original copy)))))
+                       (escape-controls (tuatara.io:native-file-name to)) (escape-controls from)
+                       (escape-controls evidence) (escape-controls (prin1-to-string entry)) size original copy)))))
 
 (defun write-copies-log (copies directory time)
   "Write the log of COPIES (COPIES-LOG-TEXT) in DIRECTORY, a new file read-only
@@ -1304,7 +1252,7 @@ rimu list, or the one on the line; else the file at point or BUFFER's own
       (let ((path (shown-file buffer :at-point t)))
         (and path (list path)))))
 
-(define-command copy-from-evidence ()
+(define-command copy-from-evidence (:cursors :once)
   "Copy files out of an evidence directory (*EVIDENCE-DIRECTORIES*) to a directory
 asked for, which may not be in one: in a rimu list the marked files, or the
 one on the line; elsewhere the file at point or the buffer's file, each of

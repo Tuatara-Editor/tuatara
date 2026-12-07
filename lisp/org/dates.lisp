@@ -486,7 +486,7 @@ and (or FORM ...), the days any of them takes, of these."
 
 (defun org-rule-text-p (text)
   "True when TEXT begins as a timestamp by rule does, <%%(."
-  (and (> (length text) 4) (string= "<%%(" text :end2 4)))
+  (uiop:string-prefix-p "<%%(" text))
 
 (defun org-read-rule (text)
   "TEXT, a timestamp by rule (<%%(diary-float t 1 1) 10:00>), read as an

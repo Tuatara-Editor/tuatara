@@ -892,6 +892,14 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
   (is string= "two lines"
       (tuatara.defaults::org-safe-line-words (tuatara.defaults::org-safe-line (format nil "two~%lines")))))
 
+(define-test (org-internals safe-line-keeps-zero-width-spaces-held)
+  ;; a zero-width space the words hold after \ @ [ or { is read back, alone or before what is guarded
+  (let ((zero (string (code-char #x200B))))
+    (dolist (words (list (format nil "[~a[" zero) (format nil "@~a@" zero) (format nil "{~a{{" zero)
+                         (format nil "\\~ainput" zero) (format nil "[~afn:1]" zero) (format nil "[~a~a[" zero zero)
+                         (format nil "a[~a" zero) (format nil "{~a{~a{{{" zero zero) "[[@@{{{{\\\\"))
+      (is string= words (tuatara.defaults::org-safe-line-words (tuatara.defaults::org-safe-line words))))))
+
 (define-test (org-internals parse-positions-and-octets)
   ;; a parse turns its characters into the buffer's octets and back, the carriage returns before
   ;; newlines it left out and characters of several octets counted in; after an edit, the text then
@@ -1229,3 +1237,48 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
   (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 18 1 10 2026)))
     (is string= (format nil "* T~%CLOCK: [2026-10-01 Thu 09:00]--[2026-10-01 Thu 10:00 ] =>  1:00~%")
         (org-text-after "j C-c C-c" (format nil "* T~%CLOCK: [2026-10-01 Thu 09:00]--[2026-10-01 Thu 10:00 ]~%")))))
+
+(define-test (org-internals table-measures-links-as-the-buffer-shows-them)
+  ;; a table's column is as wide as its link is shown: whole in a buffer with literal links, a label otherwise
+  (let* ((cell "[[https://example.org/long/path][x]]")
+         (model (tuatara.defaults::make-org-table-model :indent "" :rows (list (list cell) (list "y"))
+                                                        :row -1 :field 0 :offset 0 :newline t)))
+    (is string= (format nil "| ~a |~%| y |~%" cell) (tuatara.defaults::org-table-render model t) "labels")
+    (is string= (format nil "| ~a |~%| ~a |~%" cell (format nil "~va" (length cell) "y"))
+        (tuatara.defaults::org-table-render model nil) "literal")
+    ;; the buffer's own choice decides, not the setting: C-c C-c in a note with literal links
+    (let ((tuatara.defaults::*org-link-descriptive* t))
+      (is string= (format nil "#+STARTUP: literallinks~%| ~a |~%| y~va |~%" cell (1- (length cell)) "")
+          (remove #\@ (org-table-after "C-c C-c" (format nil "#+STARTUP: literallinks~%| ~a |~%| y@ |~%" cell)))
+          "buffer"))))
+
+(define-test (org-internals boxes-ticked-note-read-as-written)
+  ;; the agenda reads back the note a repeating task writes, both wordings
+  (dolist (subtasks '(nil t))
+    (let ((note (tuatara.defaults::org-boxes-ticked-note 2 5 subtasks)))
+      (is equal '("2" "5")
+          (coerce (nth-value 1 (cl-ppcre:scan-to-strings tuatara.defaults::*org-boxes-ticked-scanner* note)) 'list)
+          "~a" note))))
+
+(define-test (org-internals priority-cookie-takes-letters-only)
+  (is string= "A" (tuatara.defaults::org-heading-priority-letter "Task [#A] now"))
+  (is string= "B" (tuatara.defaults::org-heading-priority-letter "Task [#1] now"))
+  (is = 0 (tuatara.defaults::org-heading-priority "Task [#C]")))
+
+(define-test (org-internals block-closed-by-its-own-end)
+  ;; inside a source block a #+begin_quote line is code, and only #+end_src ends it; the lines of a buffer and
+  ;; of a note read alike
+  (let ((lines '("#+begin_src sh" "#+begin_quote" "code" "#+end_example" "more" "#+end_src" "prose" "* Head")))
+    (is equal '(nil t t t t t nil nil) (tuatara.defaults::org-verbatim-lines lines))
+    (let* ((text (format nil "~{~a~%~}" lines))
+           (b (tuatara.buffer:make-buffer "*blocks*" :text text)))
+      (unwind-protect
+           (progn
+             (tuatara.defaults::set-major-mode b 'tuatara.defaults::org-mode)
+             (is equal '(nil t t t t t nil nil)
+                 (loop for line in lines
+                       for start = 0 then (+ start (length previous) 1)
+                       for previous = line
+                       collect (and (tuatara.defaults::mode-verbatim-line-p
+                                     (tuatara.defaults::buffer-major-mode b) b start) t))))
+        (tuatara.buffer:kill-buffer b)))))

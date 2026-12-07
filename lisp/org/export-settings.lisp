@@ -446,19 +446,42 @@ as a LaTeX length, or a share of one of LaTeX's widths as written
   "The page NODE's :EXPORT: drawer gives it: :LANDSCAPE, or NIL as standard."
   (and node (string-equal (or (org-export-setting node "page") "") "landscape") :landscape))
 
+(defvar *org-page-run-kept* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "For each parent whose children were looked at (ORG-PAGE-RUN-SIBLINGS), its
+children of the kinds of *ORG-PAGE-RUN-TYPES* as a vector, and a table of the
+place of each in it.")
+
+(defun org-page-run-siblings (parent)
+  "The children of PARENT of the kinds of *ORG-PAGE-RUN-TYPES* as a vector, and
+a table of each one's place in it, made once for each parent. Complexity:
+O(the children), once."
+  (let ((kept (gethash parent *org-page-run-kept*)))
+    (if kept
+        (values (car kept) (cdr kept))
+        (let* ((siblings (coerce (remove-if-not (lambda (n) (member (org-node-type n) *org-page-run-types*))
+                                                (org-node-children parent))
+                                 'simple-vector))
+               (places (make-hash-table :test 'eq :size (length siblings))))
+          (dotimes (i (length siblings))
+            (setf (gethash (svref siblings i) places) i))
+          (setf (gethash parent *org-page-run-kept*) (cons siblings places))
+          (values siblings places)))))
+
 (defun org-page-run (node)
   "NODE's page (ORG-PAGE-SETTING), and as second and third values whether a
 run of pages so begins and ends with it: elements side by side with the same
-page share them, the drawers and keywords between not counting."
+page share them, the drawers and keywords between not counting. Complexity:
+O(1) once its parent's children were looked at."
   (let ((page (org-page-setting node)))
     (if (null page)
         (values nil nil nil)
-        (let* ((siblings (remove-if-not (lambda (n) (member (org-node-type n) *org-page-run-types*))
-                                        (and (org-node-parent node) (org-node-children (org-node-parent node)))))
-               (at (position node siblings)))
-          (values page
-                  (or (null at) (zerop at) (not (eq page (org-page-setting (nth (1- at) siblings)))))
-                  (or (null at) (not (eq page (org-page-setting (nth (1+ at) siblings))))))))))
+        (multiple-value-bind (siblings places)
+            (if (org-node-parent node) (org-page-run-siblings (org-node-parent node)) (values #() (make-hash-table)))
+          (let ((at (gethash node places)))
+            (values page
+                    (or (null at) (zerop at) (not (eq page (org-page-setting (svref siblings (1- at))))))
+                    (or (null at) (>= (1+ at) (length siblings))
+                        (not (eq page (org-page-setting (svref siblings (1+ at))))))))))))
 
 (defvar *org-latex-turned* nil
   "True while what is written is on pages turned sideways already: a page

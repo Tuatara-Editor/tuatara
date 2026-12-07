@@ -64,8 +64,9 @@ BUFFER, as for those marked ONLY-MARK (a character such as #\\>) when given,
 and refresh the count of marks the mode line shows. The list's lines are not
 drawn again; read the directory again or call RIMU-UPDATE for that."
   (dolist (path paths)
-    (when (or (null only-mark) (eql (gethash path (rimu-marks buffer)) only-mark))
-      (rimu-put-mark buffer path nil))))
+    (let ((key (rimu-path-mark-key path)))
+      (when (or (null only-mark) (eql (gethash key (rimu-marks buffer)) only-mark))
+        (rimu-put-mark buffer key nil)))))
 
 (defun rimu-clear-marks (buffer)
   "Take every mark off the files of the rimu list BUFFER."
@@ -106,7 +107,7 @@ whole list it is narrowed from shows the mark too (RIMU-LAY-OUT-AGAIN)."
         (rimu-put-mark buffer key mark))
       (rimu-show-mark buffer line mark)
       (when (list-filters-on-p buffer)
-        (setf (tuatara.buffer:buffer-local buffer 'rimu-lay-out-again) t))
+        (rimu-flag-list buffer 'rimu-lay-out-again))
       t)))
 
 (defun rimu-mark-and-go-on (mark)
@@ -377,7 +378,9 @@ before it began, as words. DONE is how many are through. FAILED is sentences
 of what could not be done. REPLACED is how many names there went to the trash
 first. DONE-PAIRS are the pairs done. LOCKED are the pairs of archives to
 extract that wait for their passwords. THEN is a function of no arguments
-called once it is taken in, or NIL. It stops between files."
+called once it is taken in, or NIL. REFUSED says why it did nothing, when one
+of its files would be written in an evidence directory. It stops between
+files."
   (verb nil :documentation "The verb of RIMU-OPERATION, one of *RIMU-VERBS*.")
   (pairs nil :documentation "The files RIMU-OPERATION works on, each (FROM . TO), with TO NIL for a deletion.")
   (left nil :documentation "What was left alone before RIMU-OPERATION began, as words.")
@@ -386,7 +389,9 @@ called once it is taken in, or NIL. It stops between files."
   (failed '() :documentation "The sentences saying what RIMU-OPERATION could not do.")
   (replaced 0 :documentation "How many names RIMU-OPERATION replaced after sending them to the trash first.")
   (done-pairs '() :documentation "The pairs RIMU-OPERATION has done.")
-  (locked '() :documentation "The pairs of archives to extract that wait for their passwords."))
+  (locked '() :documentation "The pairs of archives to extract that wait for their passwords.")
+  (refused nil
+           :documentation "Why RIMU-OPERATION did nothing, as it would write in an evidence directory, or NIL."))
 
 (defparameter *rimu-verbs*
   '((:copy "copy" "Copy" "Copying" "Copied")
@@ -396,7 +401,8 @@ called once it is taken in, or NIL. It stops between files."
     (:archive "archive" "Archive" "Archiving" "Archived")
     (:extract "extract" "Extract" "Extracting" "Extracted")
     (:trash "move to the trash" "Move to the trash" "Moving to the trash" "Moved to the trash")
-    (:delete "delete" "Delete" "Deleting" "Deleted for good"))
+    (:delete "delete" "Delete" "Deleting" "Deleted for good")
+    (:restore "put back" "Put back" "Putting back" "Put back"))
   "What rimu does to files in the background, each with the words said of it:
 the verb, the verb to ask with, what it is doing and what it did.")
 
@@ -444,14 +450,6 @@ away for a copy, a move or an archive, what is extracted so far kept."
   "False: other work on the list need not wait for an operation on its files."
   nil)
 
-(defmethod tuatara.runtime:job-stop ((job rimu-operation))
-  "It is waited for a moment, the copy under way taken away."
-  (call-next-method)
-  (let ((thread (rimu-operation-thread job)))
-    (when (and thread (not (eq thread sb-thread:*current-thread*)))
-      (ignoring-errors-reported ("waiting for ~a to stop" (sb-thread:thread-name thread))
-        (sb-thread:join-thread thread :timeout 5 :default nil)))))
-
 (defun rimu-work (verb pair cancel &key password)
   "Do VERB to PAIR, (FROM . TO), stopping between files when CANCEL's car
 turns true; an archive locked is extracted with PASSWORD (ARCHIVE-LOCKED
@@ -492,7 +490,12 @@ untrusted wherever it is."
                       (mapcar (lambda (name) (format nil "~a (in ~a)" name (tuatara.io:native-file-name from)))
                               (nth-value 1 (extract-archive from to :cancel cancel :password password)))))
           (:trash (tuatara.io:trash-path from))
-          (:delete (tuatara.io:delete-tree from :cancel cancel)))
+          (:delete (tuatara.io:delete-tree from :cancel cancel))
+          ;; out of the trash, the directories above it made again when they are gone
+          (:restore (let ((above (tuatara.io:parent-path to)))
+                      (unless (tuatara.io:path-stamp above)
+                        (tuatara.io:ensure-directories above))
+                      (tuatara.io:move-path from to :cancel cancel :skipped #'skip))))
         nil))))
 
 (defun rimu-same-file-p (a b)
@@ -520,6 +523,15 @@ with PASSWORD when it is given: all of them in one step, or none."
         (push (format nil "~a: ~a" (tuatara.io:native-file-name archive) e) (rimu-operation-failed operation))
         (setf (rimu-operation-done operation) 1)))))
 
+(defun rimu-evidence-refusal (verb pairs)
+  "Why VERB may not be done to PAIRS, (FROM . TO) each, as one of them would
+write in an evidence directory (*EVIDENCE-DIRECTORIES*): the words of the
+first such, or NIL."
+  (loop for (from . to) in pairs
+        thereis (or (and (member verb '(:move :trash :delete :hardlink :restore))
+                         (evidence-refusal (rimu-verb-words verb :verb) from))
+                    (and to (evidence-refusal (rimu-verb-words verb :verb) to)))))
+
 (defun rimu-start-operation (verb pairs list &key replace left then along passwords before)
   "Do VERB to each of PAIRS, (FROM . TO), as a job of LIST, a rimu list or the
 list of the trash (TUATARA.RUNTIME:START-JOB-THREAD), :archive to all of them
@@ -534,16 +546,9 @@ wiped once the job is over, and let go of (LET-GO-OF-SECRET). An archive
 found locked without one waits, and its password is asked for once the job
 is taken in (RIMU-ASK-PASSWORDS). BEFORE, a function of PAIRS, is called first
 on the job's thread, for what looks at the disk: it gives the pairs to work
-on, REPLACE, and more of what was left alone, words. Nothing is begun when one
-of them would write in an evidence directory (*EVIDENCE-DIRECTORIES*): that is
-said, and NIL returned."
-  (let ((refusal (loop for (from . to) in pairs
-                       thereis (or (and (member verb '(:move :trash :delete :hardlink))
-                                        (evidence-refusal (rimu-verb-words verb :verb) from))
-                                   (and to (evidence-refusal (rimu-verb-words verb :verb) to))))))
-    (when refusal
-      (message "~a: nothing done" refusal)
-      (return-from rimu-start-operation nil)))
+on, REPLACE, and more of what was left alone, words. Nothing is done when one
+of them would write in an evidence directory (*EVIDENCE-DIRECTORIES*), as
+looked at first on the job's thread: that is said when it is taken in."
   (when (member verb '(:move :trash :delete))
     (check-not-saving (mapcar #'car pairs)))
   (let ((operation (make-rimu-operation verb pairs list left then)))
@@ -552,41 +557,44 @@ said, and NIL returned."
                  (let ((*secret-at-hand* (or *secret-at-hand* (and passwords t)))
                        (pairs pairs)
                        (replace replace))
-                   (when before
+                   (setf (rimu-operation-refused operation) (rimu-evidence-refusal verb pairs))
+                   (when (and before (not (rimu-operation-refused operation)))
                      (multiple-value-bind (kept replacing more-left) (funcall before pairs)
                        (setf pairs kept
                              replace replacing
                              (rimu-operation-pairs operation) kept
                              (rimu-operation-left operation) (append (rimu-operation-left operation) more-left))))
                    (unwind-protect
-                       (if (eq verb :archive)
+                       (cond
+                         ((rimu-operation-refused operation))
+                         ((eq verb :archive)
                            (rimu-archive-work operation pairs replace
-                                              (cdr (assoc (cdr (first pairs)) passwords :test #'string=)))
-                           (dolist (pair pairs)
-                             (when (car (rimu-operation-cancel operation)) (return))
-                             (handling-errors-reported ("~(~a~) ~a" verb (car pair))
-                                 (progn (when (and (cdr pair) (rimu-same-file-p (car pair) (cdr pair)))
-                                          (refuse "it is there already, the very same file"))
-                                        (when (and replace (cdr pair) (tuatara.io:path-stamp (cdr pair) :follow nil))
-                                          (tuatara.io:trash-path (cdr pair))
-                                          (incf (rimu-operation-replaced operation)))
-                                        (let ((kept (rimu-work verb pair (rimu-operation-cancel operation)
-                                                               :password (cdr (assoc (car pair) passwords
-                                                                                     :test #'string=)))))
-                                          (when kept
-                                            (setf (rimu-operation-left operation)
-                                                  (append (rimu-operation-left operation) kept))))
-                                        (let ((with (and along (funcall along (car pair)))))
-                                          (when (and with (tuatara.io:path-stamp with :follow nil))
-                                            (tuatara.io:remove-file with)))
-                                        (push pair (rimu-operation-done-pairs operation)))
-                               (archive-locked () (push pair (rimu-operation-locked operation)))
-                               (serious-condition (e)
-                                 (push (format nil "~a: ~a" (tuatara.io:native-file-name (car pair)) e)
-                                       (rimu-operation-failed operation))))
-                             (incf (rimu-operation-done operation))
-                             (let ((wake (rimu-operation-wake operation)))
-                               (when wake (ignoring-errors-reported ("waking the editor") (funcall wake))))))
+                                              (cdr (assoc (cdr (first pairs)) passwords :test #'string=))))
+                         (t (dolist (pair pairs)
+                              (when (car (rimu-operation-cancel operation)) (return))
+                              (handling-errors-reported ("~(~a~) ~a" verb (car pair))
+                                  (progn (when (and (cdr pair) (rimu-same-file-p (car pair) (cdr pair)))
+                                           (refuse "it is there already, the very same file"))
+                                         (when (and replace (cdr pair) (tuatara.io:path-stamp (cdr pair) :follow nil))
+                                           (tuatara.io:trash-path (cdr pair))
+                                           (incf (rimu-operation-replaced operation)))
+                                         (let ((kept (rimu-work verb pair (rimu-operation-cancel operation)
+                                                                :password (cdr (assoc (car pair) passwords
+                                                                                      :test #'string=)))))
+                                           (when kept
+                                             (setf (rimu-operation-left operation)
+                                                   (append (rimu-operation-left operation) kept))))
+                                         (let ((with (and along (funcall along (car pair)))))
+                                           (when (and with (tuatara.io:path-stamp with :follow nil))
+                                             (tuatara.io:remove-file with)))
+                                         (push pair (rimu-operation-done-pairs operation)))
+                                (archive-locked () (push pair (rimu-operation-locked operation)))
+                                (serious-condition (e)
+                                  (push (format nil "~a: ~a" (tuatara.io:native-file-name (car pair)) e)
+                                        (rimu-operation-failed operation))))
+                              (incf (rimu-operation-done operation))
+                              (let ((wake (rimu-operation-wake operation)))
+                                (when wake (ignoring-errors-reported ("waking the editor") (funcall wake)))))))
                      (when passwords
                        (dolist (password passwords) (wipe-string (cdr password)))
                        (let-go-of-secret)))))
@@ -617,7 +625,11 @@ moved or taken away, those of the directories under them too."
 
 (defmethod tuatara.runtime:job-take-in ((operation rimu-operation))
   "Take in OPERATION, over: say how it went, follow the files moved, forget the
-marks of what went, and read the lists touched again."
+marks of what went, and read the lists touched again; or say why it did
+nothing, as it would have written in an evidence directory."
+  (when (rimu-operation-refused operation)
+    (message "~a: nothing done" (rimu-operation-refused operation))
+    (return-from tuatara.runtime:job-take-in))
   (let* ((pairs (rimu-operation-pairs operation))
          ;; only what was done is followed and forgotten: a move that failed leaves its buffers and marks
          (done (rimu-operation-done-pairs operation))
@@ -640,7 +652,8 @@ marks of what went, and read the lists touched again."
         (when elsewhere (rimu-update list :wait nil))))
     ;; whole trees were written, moved or taken away: sizes kept while that went on, under them too, no longer hold
     (rimu-refresh-lists (append (mapcar #'car pairs) (remove nil (mapcar #'cdr pairs))) :below t)
-    (when (or (member (rimu-operation-verb operation) '(:trash :delete)) (plusp (rimu-operation-replaced operation)))
+    (when (or (member (rimu-operation-verb operation) '(:trash :delete :restore))
+              (plusp (rimu-operation-replaced operation)))
       (trash-changed))
     (when (rimu-operation-then operation)
       (funcall (rimu-operation-then operation)))

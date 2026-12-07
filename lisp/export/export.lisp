@@ -123,10 +123,10 @@ directories (TEX-LIVE-PROGRAM); NIL when there is none. PATH may be NIL."
       (tuatara.io:find-program name)
       (tex-live-program name)))
 
-(defun kpsewhich-for (engine)
-  "The kpsewhich of the TeX the LaTeX program ENGINE (a name of *LATEX-ENGINES*)
-belongs to (TEX-PROGRAM-BESIDE); NIL when there is none."
-  (tex-program-beside (cdr (assoc engine (latex-engines-found) :test #'string-equal)) "kpsewhich"))
+(defun kpsewhich-for (path)
+  "The kpsewhich of the TeX the LaTeX program at PATH (as LATEX-ENGINES-FOUND
+gives it) belongs to (TEX-PROGRAM-BESIDE); NIL when there is none."
+  (tex-program-beside path "kpsewhich"))
 
 (defun hyphenation-files-found (kpsewhich patterns)
   "The names among PATTERNS, endings of hyphenation files (loadhyph-NAME.tex),
@@ -153,7 +153,8 @@ the job asking is stopped; where there is no sandbox it is not asked."
 so that words of the PDF are not broken at the line ends in it; NIL when they
 are there or cannot be asked."
   (let* ((row (export-language code))
-         (found (and row (hyphenation-files-found (kpsewhich-for engine) (list (fifth row))))))
+         (path (cdr (assoc engine (latex-engines-found) :test #'string-equal)))
+         (found (and row (hyphenation-files-found (kpsewhich-for path) (list (fifth row))))))
     (when (and row (listp found) (null found))
       (format nil "TeX Live has no hyphenation patterns for ~a, so its words are not broken at line ends: ~
                    install ~a (tlmgr install ~:*~a, or your system's TeX Live language packages)"
@@ -162,9 +163,9 @@ are there or cannot be asked."
 (defun latex-language-words ()
   "Which languages' hyphenation patterns are installed for the PDFs of Org and
 LaTeX, as M-x check-health says it; NIL when TeX Live cannot be asked."
-  (let* ((engine (first (first (latex-engines-found))))
+  (let* ((engine (first (latex-engines-found)))
          (rows (remove-duplicates *export-languages* :key #'fifth :test #'string= :from-end t))
-         (found (and engine (hyphenation-files-found (kpsewhich-for engine) (mapcar #'fifth rows)))))
+         (found (and engine (hyphenation-files-found (kpsewhich-for (cdr engine)) (mapcar #'fifth rows)))))
     (when (listp found)
       (flet ((names (present)
                (format nil "~{~a~^, ~}"
@@ -322,7 +323,7 @@ through a shell. Returns its exit code. JOB stopping ends it."
   (unwind-protect
        (apply #'tuatara.io:call-with-program (cons program arguments)
               (lambda (process)
-                (sb-ext:process-wait process)
+                (tuatara.io:wait-for-program process)
                 (tuatara.runtime:job-check-stop)
                 (sb-ext:process-exit-code process))
               :job job :directory directory
@@ -458,13 +459,13 @@ read."
              (tuatara.text:lenient-string (tuatara.io:file-octets path :limit (* 64 1024 1024) :follow nil))))
       (and (eq :regular (tuatara.io:path-kind path))
            (ignoring-errors-reported ("reading ~a" path)
-                                     (tuatara.io:file-text path :limit (* 64 1024 1024))))))
+             (tuatara.io:file-text path :limit (* 64 1024 1024))))))
 
 (defun included-picture-names (text)
   "The names TEXT, LaTeX, includes pictures by (\\includegraphics), in order."
   (let ((names '()))
     (cl-ppcre:do-register-groups (name) ("\\\\includegraphics\\s*(?:\\[[^\\]]*\\])?\\s*\\{([^}\\n]+)\\}" text)
-                                 (push name names))
+      (push name names))
     (nreverse names)))
 
 (defun latex-picture-files (tex trusted)
@@ -479,7 +480,7 @@ shown, however it writes its name."
   (flet ((native (name)
            (and (or (uiop:string-prefix-p "/" name) (uiop:string-prefix-p "~/" name))
                 (ignoring-errors-reported ("expanding ~a" name)
-                                          (tuatara.io:native (tuatara.io:expand-path name))))))
+                  (tuatara.io:native (tuatara.io:expand-path name))))))
     (let ((text (export-file-text tex))
           (own (remove nil (mapcar #'native (mapcan #'included-picture-names trusted))))
           (files '()))
@@ -577,9 +578,10 @@ or index) with ARGUMENTS for JOB, making a PDF of TEX in DIRECTORY, shut in
 LATEX-SANDBOX-PLACES gives, which it is unless given), read only but for
 DIRECTORY and TeX's own cache, has no network, and is held to
 *LATEX-SANDBOX-SECONDS*, *LATEX-SANDBOX-MEMORY* and *LATEX-SANDBOX-FILE-LIMIT*;
-what it prints is let go. Returns two values: true when it ended well, with an
-exit code among ENDED-WELL, and else how it ended, as a sentence naming it
-\(SANDBOX-OUTCOME-WORDS). JOB stopping ends it. SCRATCH, a directory of the
+what it prints is let go. Returns three values: true when it ended well, with
+an exit code among ENDED-WELL, else how it ended, as a sentence naming it
+\(SANDBOX-OUTCOME-WORDS), and how it ended as TUATARA.IO:SANDBOX-RUN gives it
+\(:DONE, :TIMEOUT, :CANCELLED and the rest). JOB stopping ends it. SCRATCH, a directory of the
 editor's own, it may write in too and finds again on its next run, its
 temporary directory (SCRATCH-ENVIRONMENT). With LANDLOCK, it is held by
 Landlock to those places in place of bwrap (TUATARA.IO:SANDBOX-RUN-STATUS),
@@ -598,7 +600,8 @@ which is less than the sandbox."
     (tuatara.runtime:job-check-stop)
     (values (eq outcome :done)
             (sandbox-outcome-words outcome said :label (tuatara.io:native-file-name path)
-                                   :seconds-setting '*latex-sandbox-seconds*))))
+                                   :seconds-setting '*latex-sandbox-seconds*)
+            outcome)))
 
 (defun run-unconfined (job path arguments directory environment &key (ended-well '(0)))
   "Run the TeX program at PATH with ARGUMENTS for JOB in DIRECTORY, with
@@ -800,17 +803,17 @@ octets, from the first line that begins within them; an empty string when
 there is none, or it is not a file of its own (BUILD-FILE-P)."
   (or (and (build-file-p log)
            (ignoring-errors-reported ("reading ~a" log)
-                                     (tuatara.io:call-with-file
-                                      log
-                                      (lambda (fd path size)
-                                        (let* ((from (max 0 (- size *latex-log-tail*)))
-                                               (octets (make-array (- size from) :element-type '(unsigned-byte 8)))
-                                               (read (tuatara.io:read-fd-at fd octets from :path path))
-                                               (text (tuatara.text:lenient-string octets :end read)))
-                                          (if (plusp from)
-                                              (subseq text (1+ (or (position #\Newline text) (1- (length text)))))
-                                              text)))
-                                      :follow nil)))
+             (tuatara.io:call-with-file
+              log
+              (lambda (fd path size)
+                (let* ((from (max 0 (- size *latex-log-tail*)))
+                       (octets (make-array (- size from) :element-type '(unsigned-byte 8)))
+                       (read (tuatara.io:read-fd-at fd octets from :path path))
+                       (text (tuatara.text:lenient-string octets :end read)))
+                  (if (plusp from)
+                      (subseq text (1+ (or (position #\Newline text) (1- (length text)))))
+                      text)))
+              :follow nil)))
       ""))
 
 (defun latex-errors (log)
@@ -840,10 +843,15 @@ say it stopped (Emergency stop)."
                         (push (list :file nil :line at :message (string-left-trim "! " line) :context context)
                               found))))))
     ;; what only says that it stopped, after an error said already
-    (last (remove-if (lambda (problem)
-                       (cl-ppcre:scan "^\\s*(?:==> Fatal error occurred|Emergency stop)" (getf problem :message)))
-                     (nreverse found))
-          *latex-error-lines*)))
+    (first-problems (remove-if (lambda (problem)
+                                 (cl-ppcre:scan "^\\s*(?:==> Fatal error occurred|Emergency stop)"
+                                                (getf problem :message)))
+                               (nreverse found)))))
+
+(defun first-problems (problems)
+  "The first *LATEX-ERROR-LINES* of PROBLEMS, a list in the order met: the
+first is the cause, those after it often follow from it."
+  (subseq problems 0 (min (length problems) *latex-error-lines*)))
 
 (defun rerun-asked-p (log)
   "True when LOG, a LaTeX program's log, says it should be run again."
@@ -966,10 +974,10 @@ true for one that keeps files of its own between runs (biber unpacks itself)."
          (names (regex text &optional (type "bib"))
            (let ((names '()))
              (cl-ppcre:do-register-groups (list) (regex text)
-                                          (dolist (name (uiop:split-string list :separator ","))
-                                            (let ((name (string-trim " " name)))
-                                              (when (plusp (length name))
-                                                (push (cons (with-type name type) type) names)))))
+               (dolist (name (uiop:split-string list :separator ","))
+                 (let ((name (string-trim " " name)))
+                   (when (plusp (length name))
+                     (push (cons (with-type name type) type) names)))))
              (nreverse names))))
     (let ((bcf (export-file-text (file "bcf") :build t))
           (bibtex (bibtex-lines directory (file "aux")))
@@ -1011,7 +1019,7 @@ LaTeX file, from which a name is taken) or DIRECTORIES."
                       ;; biber says each bibliography it reads by its full name, then reads a copy of it made in
                       ;; a directory of its own: its errors name the copy, taken back to the last read of that name
                       (cl-ppcre:register-groups-bind (source) ("Found BibTeX data source '([^']+)'" line)
-                                                     (push source sources))
+                        (push source sources))
                       (let ((at (search "ERROR - " line)))
                         (when at
                           (let ((message (cl-ppcre:regex-replace-all "\\S*/([^/\\s]+\\.bib)_[0-9]+\\.utf8"
@@ -1039,7 +1047,7 @@ LaTeX file, from which a name is taken) or DIRECTORIES."
                                    (and (< (1+ i) (length lines))
                                         (let ((next (string-trim " -" (aref lines (1+ i)))))
                                           (and (plusp (length next)) next)))))))))
-    (last (nreverse found) *latex-error-lines*)))
+    (first-problems (nreverse found))))
 
 (defun recorded-sums (record)
   "What RECORD, the file kept beside a PDF's working directory, says each program
@@ -1126,7 +1134,7 @@ itself be a link to another program that reads its name): so that it, its
 directory and the directories of TeX kpsewhich names agree. PATH as it is when its
 directory is not there."
   (let ((directory (ignoring-errors-reported ("finding where ~a is" path)
-                                             (tuatara.io:real-path (tuatara.io:parent-path path)))))
+                     (tuatara.io:real-path (tuatara.io:parent-path path)))))
     (if directory (tuatara.io:path-join directory (tuatara.io:native-file-name path)) path)))
 
 (defun latex-run-mode (job tex)
@@ -1215,10 +1223,10 @@ Landlock or, after a yes, with your rights, as LATEX-RUN-MODE decides."
           (if (or made (not had-files))
               (values made why failures)
               (progn (dolist (entry (ignoring-errors-reported ("listing ~a" directory)
-                                                              (tuatara.io:directory-entries directory)))
+                                      (tuatara.io:directory-entries directory)))
                        (let ((path (tuatara.io:path-join directory (first entry))))
                          (ignoring-errors-reported ("deleting ~a" path)
-                                                   (tuatara.io:delete-tree path))))
+                           (tuatara.io:delete-tree path))))
                      (attempt))))))))
 
 (defun put-pdf (made target)
@@ -1685,8 +1693,7 @@ and as a second value the words saying why (EVIDENCE-REFUSAL)."
   (let* ((file (tuatara.io:native (tuatara.io:expand-path (tuatara.buffer:buffer-file buffer))))
          (named (and (eq (export-kind buffer) :org)
                      (ignoring-errors-reported ("naming the export of ~a" file)
-                                               (org-export-file-name (or text (tuatara.buffer:buffer-text buffer))
-                                                                     file))))
+                       (org-export-file-name (or text (tuatara.buffer:buffer-text buffer)) file))))
          (kept (export-kept-places))
          ;; links followed: a directory in the note's that is a link to elsewhere is elsewhere
          (outside (and named (notevery (lambda (type)
@@ -1749,9 +1756,9 @@ directories (install TeX Live, or give their paths in *latex-engines*)"
 (defun export-scope-part (buffer kind)
   "The part of BUFFER, a file of KIND, exported alone: for an Org note, the
 lines the selection is on, or with \\[universal-argument] the subtree at point
-\(ORG-EXPORT-PART). Four values: the scope, :SELECTION, :SUBTREE or NIL for
-the whole file, and the part's text, origins and words as ORG-EXPORT-PART
-gives them, but for the file's lines, given as a list."
+\(ORG-EXPORT-PART). Five values: the scope, :SELECTION, :SUBTREE or NIL for
+the whole file, then the part's text, its origins, the file's lines as a
+list and its words, as ORG-EXPORT-PART gives them."
   (let ((scope (and (eq kind :org)
                     (cond ((region-active-p buffer) :selection)
                           ((prefix-argument) :subtree)))))
@@ -1995,8 +2002,6 @@ before it was written is asked about first (EXPORT-ASKED-AGAIN)."
 (define-record (html-export (:include note-export) (:constructor make-html-export (buffer text file then))
                             (:copier nil))
   "An Org note being written as a web page (NOTE-EXPORT).")
-
-(setf (documentation 'html-export-p 'function) "True when OBJECT is an HTML-EXPORT.")
 
 (tuatara.runtime:define-job-words html-export
     :doing "Writing the web page"

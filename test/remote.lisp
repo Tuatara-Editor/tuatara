@@ -215,6 +215,26 @@ its number, size, channels, pixels and place: lists EQUAL compares."
     ;; rows painted as before went as such, not again in full
     (true (plusp (length (tuatara.frontend::remote-kept-calls remote))))))
 
+(define-test (remote rows-of-a-frame-never-ended-sent-again)
+  ;; a frame that fails half painted is never sent: the next one may not say "as before" of its rows
+  (let ((f (make-instance 'tuatara.frontend::remote-frontend :fd -1 :queue (tuatara.frontend:make-event-queue))))
+    (flet ((frame (text end)
+             (tuatara.frontend:frontend-begin-frame f)
+             (tuatara.frontend:frontend-put-row f 3 text)
+             (when end
+               (tuatara.frontend:frontend-end-frame f)
+               ;; taken by the sending thread
+               (setf (tuatara.frontend::outbox-fill (tuatara.frontend::remote-unsent f)) 0
+                     (tuatara.frontend::remote-frame-start f) -1
+                     (tuatara.frontend::remote-frame-end f) -1))))
+      (frame "one" t)
+      (frame "two" nil)
+      (frame "two" t)
+      ;; the row written out (call 1), not painted as before (call 2): the client still shows "one"
+      (is = 1 (aref (tuatara.frontend::outbox-octets (tuatara.frontend::remote-painting f)) 0))
+      (frame "two" t)
+      (is = 2 (aref (tuatara.frontend::outbox-octets (tuatara.frontend::remote-painting f)) 0)))))
+
 (define-test (remote faces-taken-as-sent)
   ;; every face sent and taken again is left as it is; one the client lacks is made as sent
   (let ((names (tuatara.frontend::make-face-names)) (box (tuatara.frontend::make-outbox))
@@ -557,6 +577,20 @@ anywhere: every copy of it passed was closed. IN is closed after."
           (false (find #\Esc refused)))
         (true (pipe-ended-p in))
         (sb-posix:close mine) (sb-posix:close theirs)))))
+
+(define-test (remote descriptors-passed-to-a-status-asker-closed)
+  ;; asking an editor how it stands closes a descriptor the other end passed with what it said
+  (multiple-value-bind (in out) (sb-posix:pipe)
+    (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
+      (let ((box (tuatara.frontend::make-outbox)))
+        (tuatara.frontend::put-hello box)
+        (push (cons 0 out) (tuatara.frontend::outbox-descriptors box))
+        (tuatara.frontend::send-outbox theirs box 5))
+      (sb-posix:close theirs)
+      (true (handler-case (progn (tuatara.frontend:ask-editor-status mine 5) nil)
+              (tuatara.frontend:remote-refused () t)))
+      (true (pipe-ended-p in))
+      (sb-posix:close mine))))
 
 (define-test (remote answers-of-the-kind-asked)
   ;; an answer that is not of the kind its question asks for ends the connection; none is taken from it

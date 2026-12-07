@@ -39,8 +39,12 @@ screen high. If you were looking at =~/letters/council.txt=, the shell starts in
 
 Each =M-x terminal= opens another terminal, with a name of its own:
 =*terminal*=, =*terminal*<2>=, and so on. When the program ends, for example
-when you type =exit=, the buffer and its window go with it. Killing the
-buffer with =C-x k= ends the program too, without asking.
+when you type =exit=, the buffer and its window go with it, and the echo area
+says how it ended. The buffer goes when the shell ends, also while a program the
+shell left running in the background (a job, or one started with =nohup=) still
+holds the terminal. That program is told that the terminal is gone, as a closed
+terminal window tells it. Killing the buffer
+with =C-x k= ends the program too, without asking.
 
 A terminal opened from a file you opened safely (chapter 12), or from a
 directory you listed as safe or as evidence, starts in your home directory

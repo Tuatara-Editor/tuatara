@@ -153,7 +153,7 @@ def docstring(text, start):
 
 def added_definitions(base, head):
     """A list of (file, name, docstring) for each definition the changes add in a Lisp file of the tree."""
-    command = ["git", "diff", "-U0", "--no-color", base] + ([head] if head else []) + ["--", "*.lisp"]
+    command = ["git", "diff", "-U0", "--no-color", "--end-of-options", base] + ([head] if head else []) + ["--", "*.lisp"]
     diff = run(*command)
     lines = {}
     path = None
@@ -169,7 +169,7 @@ def added_definitions(base, head):
     for path, added in lines.items():
         if path.startswith(("test/", "tools/", ".project/")):
             continue
-        text = run("git", "show", f"{head}:{path}") if head else read_text(path)
+        text = run("git", "show", "--end-of-options", f"{head}:{path}") if head else read_text(path)
         for line in added:
             match = re.match(r"\((" + "|".join(DEFINERS) + r")\s+(\(setf\s+\S+?\)|[^\s()]+)", line)
             if not match:
@@ -590,14 +590,14 @@ def report_pass_through(packages):
     exported = {e["name"] for e in read_index()}
     found = pass_throughs(packages)
     def kept(name):
-        """True when NAME is exported or documented in the reuse index."""
-        return name in exported or ":" in name
+        """True when NAME is exported, as the reuse index lists it."""
+        return name in exported
     internal = [f for f in found if not kept(f[1])]
     api = [f for f in found if kept(f[1])]
     print(f"{len(internal)} functions that only call another with their own arguments")
     for path, name, target in internal:
         print(f"  {name}  {path}  calls {target}")
-    print(f"{len(api)} more are exported or documented in the reuse index, an interface kept on purpose")
+    print(f"{len(api)} more are exported in the reuse index, an interface kept on purpose")
     for path, name, target in api:
         print(f"  {name}  {path}  calls {target}")
 
@@ -607,9 +607,9 @@ USAGE = ("usage: tools/possible-copies.sh [--meaning] BASE [HEAD] | --bodies [--
          "| --alike-meaning [--packages] [--threshold COSINE] [--top N]")
 
 
-def report_added(base, head, meaning):
+def report_added(base, head, with_meaning):
     """Print, under each definition the changes from BASE to HEAD (the working tree when None) add, the entries of
-    the reuse index nearest to it by words, and with MEANING those of the whole tree nearest by meaning."""
+    the reuse index nearest to it by words, and with WITH_MEANING those of the whole tree nearest by meaning."""
     entries = read_index()
     frequency = {}
     for entry in entries:
@@ -618,9 +618,9 @@ def report_added(base, head, meaning):
     scale = RAREST / math.log(len(entries))
     weight = {t: scale * math.log(len(entries) / n) for t, n in frequency.items()}
     added = added_definitions(base, head)
-    if meaning and not added:
+    if with_meaning and not added:
         print(f"no definitions added since {base}")
-    corpus = meaning_corpus() if meaning and added else []
+    corpus = meaning_corpus() if with_meaning and added else []
     meant = by_meaning(corpus, [f"{name}: {doc}" for _, name, doc in added], MEANING_SHOWN) if corpus else None
     for number, (path, name, doc) in enumerate(added):
         terms = sentence_words(doc) | name_parts(name)

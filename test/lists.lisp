@@ -454,6 +454,19 @@ struct S {
   (let ((text (format nil "% one two~%%~%% three four~%")))
     (is string= text (session-text (nth-value 1 (session-in :latex-mode text "C-u 7 0 M-q" :point 3))))))
 
+(define-test (lists fill-keeps-lines-of-prefix-characters-alone)
+  ;; a rule of hyphens, a quoting > alone or *** has no words: it ends a paragraph and is never taken away
+  (let ((tuatara-user:*fill-ask-column* nil))
+    (dolist (text (list (format nil "Title~%---~%") (format nil "---~%") (format nil "> one~%>~%> two~%")
+                        (format nil "some words~%***~%more words~%")))
+      (is string= text (session-text (nth-value 1 (session-in :text-mode text "C-u 7 0 M-q"))) "~s" text)
+      (is string= text (session-text (nth-value 1 (session-in :text-mode text
+                                                              "C-x h C-u 7 0 M-x f i l l - r e g i o n RET")))
+          "~s" text))
+    ;; nor in a documentation string, where a heading is underlined
+    (let ((text (format nil "(defun f ()~%  \"Summary.~%Parameters~%----------~%x one\"~%  (body))")))
+      (is string= text (session-text (nth-value 1 (session-in :lisp-mode text "C-u 7 0 M-q" :point 30)))))))
+
 (define-test (lists fill-region-fills-strings)
   ;; fill-region fills the paragraphs of a documentation string as fill-paragraph does, the
   ;; code about it left as it is; a string's last paragraph ends before its closing quote mark,
@@ -805,3 +818,14 @@ struct S {
     (is string= (format nil "(package-source \"mine\" \"https://x\"~%  :signers '(\"a\"))")
         (indented (format nil "(package-source \"mine\" \"https://x\"~%:signers '(\"a\"))")))
     (is string= (format nil "(load-package \"keys\"~%  :config)") (indented (format nil "(load-package \"keys\"~%:config)")))))
+
+(define-test (lists pieces-made-again-as-given)
+  ;; a list made by a function of pieces is made again with what it was given first, and takes no entries
+  (let ((b (tuatara.buffer:make-buffer "*pieces made again*")))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::render-pieces b (lambda () (list "one" (string #\Newline) "two")) :key 'given-key)
+           (funcall (tuatara.buffer:buffer-local b :refill) b)
+           (is eq 'given-key (tuatara.buffer:buffer-local b 'tuatara.defaults::list-key))
+           (fail (tuatara.defaults::render-pieces b (lambda () (list "one")) :entries '(1))))
+      (tuatara.buffer:kill-buffer b))))

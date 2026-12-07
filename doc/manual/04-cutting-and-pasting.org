@@ -47,7 +47,9 @@ A cut that is too large for the system clipboard (see =*clipboard-size-limit*=
 below) stays where it is in the buffer instead of being copied, and the echo
 area says so when you copy it. It stays good after you kill the buffer it came
 from. Text from an encrypted file never goes on the clipboard, and it leaves
-the ring when its buffer is closed.
+the ring when its buffer is closed. A cut kept off the clipboard is still the
+one ~C-y~ pastes; what another program copied before it goes on the ring under
+it, for ~M-y~.
 
 A cut that would take part of the text a folded heading hides shows the fold
 instead. Press the same key again to cut.

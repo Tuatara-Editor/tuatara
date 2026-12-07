@@ -576,13 +576,13 @@ that follow: typed ahead, they would find the list as it was."
     (let ((paths (loop for name in '("a.txt" "b.txt" "c.txt")
                        collect (tuatara.io:native (put-file (namestring (here dir name)) name))))
           (listings 0) (told '()) (this-thread sb-thread:*current-thread*))
-      (sb-int:encapsulate 'tuatara.io:directory-entries 'counted
+      (sb-int:encapsulate 'tuatara.io:directory-names 'counted
                           (lambda (function &rest arguments)
                             (when (eq sb-thread:*current-thread* this-thread) (incf listings))
                             (apply function arguments)))
       (unwind-protect (tuatara.defaults::rename-paths-formatted paths (lambda (path) (declare (ignore path))
                                                                          (values "same" nil)))
-        (sb-int:unencapsulate 'tuatara.io:directory-entries 'counted))
+        (sb-int:unencapsulate 'tuatara.io:directory-names 'counted))
       (is = 1 listings)
       (is = 3 (count-if (lambda (name) (search "--same" name)) (mapcar #'file-namestring (uiop:directory-files dir))))
       (let ((more (loop for name in '("d.txt" "e.txt")
@@ -639,6 +639,15 @@ that follow: typed ahead, they would find the list as it was."
              (is equal (tuatara.io:expand-path (namestring (here dir "a.txt"))) (tuatara.buffer:buffer-file visiting)))
         (sb-posix:chmod (namestring (here dir "shut/")) #o700)
         (tuatara.buffer:kill-buffer visiting)))
+    ;; a mode the file system will not set fails the copy as every other step does, saying so
+    (sb-int:encapsulate 'tuatara.io::%fchmod 'refused (lambda (function fd mode) (declare (ignore function fd mode)) -1))
+    (unwind-protect
+         (true (search "set the mode of"
+                       (handler-case (progn (tuatara.io:copy-path-tree (namestring (here dir "a.txt"))
+                                                                       (namestring (here dir "a3.txt")))
+                                            "copied")
+                         (tuatara.io:file-system-error (e) (princ-to-string e)))))
+      (sb-int:unencapsulate 'tuatara.io::%fchmod 'refused))
     ;; a copy stopped part of the way: not counted whole
     (false (tuatara.io:copy-path-tree (namestring (here dir "a.txt")) (namestring (here dir "a2.txt")) :cancel (list t)))
     ;; stopped half-way (on tmpfs, where a copy goes piece by piece rather than shared at once):
@@ -797,6 +806,23 @@ that follow: typed ahead, they would find the list as it was."
           (uiop:delete-directory-tree (pathname own)
                                       :validate (lambda (p) (search "tuatara-test-trash-" (namestring p)))
                                       :if-does-not-exist :ignore)))))
+  ;; a drive's .Trash-UID whose files/ is a link to a directory of yours: the trash is not used, and the
+  ;; mode of the directory it leads to is left as it was
+  (with-operations-tree (dir)
+    (let* ((top (namestring (ensure-directories-exist (here dir "stick/"))))
+           (trash (format nil "~a.Trash-~d/" top (sb-posix:getuid)))
+           (shared (namestring (ensure-directories-exist (here dir "home/shared/")))))
+      (ensure-directories-exist trash)
+      (sb-posix:chmod shared #o755)
+      (sb-posix:symlink (string-right-trim "/" shared) (format nil "~afiles" trash))
+      (fail (tuatara.io::drive-trash (format nil "~ax.txt" top) top) 'tuatara.io:file-system-error)
+      (is = #o755 (logand #o777 (sb-posix:stat-mode (sb-posix:stat shared))))
+      ;; and made private through the link by nothing else
+      (tuatara.io:ensure-private-directory (format nil "~afiles/" trash))
+      (is = #o755 (logand #o777 (sb-posix:stat-mode (sb-posix:stat shared))))
+      (sb-posix:chmod (string-right-trim "/" trash) #o755)
+      (tuatara.io:ensure-private-directory trash)
+      (is = #o700 (logand #o777 (sb-posix:stat-mode (sb-posix:stat trash))))))
   ;; where a drive's thing was: within the drive, its . and .. taken as written
   (true (tuatara.io:path-within-p "/run/media/u/USB/a/b" "/run/media/u/USB/"))
   (false (tuatara.io:path-within-p "/run/media/u/USB/../../../home/u/.bashrc" "/run/media/u/USB/"))
@@ -822,7 +848,12 @@ that follow: typed ahead, they would find the list as it was."
         (anew :text (format nil "title: Old~%Body.~%tags: mine~%")))
     ;; Markdown's keywords a line each, replaced with the new ones
     (is string= (format nil "---~%title: \"New\"~%tags: [\"a\", \"b\"]~%date: x~%---~%Body.~%")
-        (anew :markdown (format nil "---~%title: \"Old\"~%tags:~%  - old~%  - older~%date: x~%---~%Body.~%"))))
+        (anew :markdown (format nil "---~%title: \"Old\"~%tags:~%  - old~%  - older~%date: x~%---~%Body.~%")))
+    ;; a header with no title's line has the title and the keywords put at its top
+    (is string= (format nil "#+title: New~%#+filetags: :a:b:~%#+startup: overview~%~%Body.~%")
+        (anew :org (format nil "#+startup: overview~%~%Body.~%")))
+    (is string= (format nil "---~%title: \"New\"~%tags: [\"a\", \"b\"]~%date: x~%---~%Body.~%")
+        (anew :markdown (format nil "---~%date: x~%---~%Body.~%"))))
   ;; a file that is not all text: renamed, its octets untouched, and said
   (with-operations-tree (dir)
     (let ((octets (concatenate '(vector (unsigned-byte 8)) (tuatara.text:string-octets (format nil "#+title: Old~%"))
@@ -2096,14 +2127,14 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
       (true (tuatara.frontend.fake:fake-frame-showing f "b.txt")))
     ;; answered no: left in the trash
     (let ((f (ops-session dir "g t R n" :width 300)))
-      (false (tuatara.frontend.fake:fake-frame-showing f "Put back:"))
+      (false (tuatara.frontend.fake:fake-frame-showing f "Put back 1 file"))
       (false (probe-file (here dir "b.txt")))
       (true (probe-file (here dir "data/Trash/info/b.txt.trashinfo"))))
     (let ((f (ops-session dir "g t R" :width 300)))
       (true (tuatara.frontend.fake:fake-frame-showing f "Put back the thing"))
       (false (probe-file (here dir "b.txt"))))
     (let ((f (ops-session dir "g t R y" :width 300)))
-      (true (tuatara.frontend.fake:fake-frame-showing f "Put back:"))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Put back 1 file"))
       (is string= "beta" (alexandria:read-file-into-string (here dir "b.txt")))
       (false (probe-file (here dir "data/Trash/info/b.txt.trashinfo"))))
     ;; taken: another name asked for
@@ -2163,7 +2194,7 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
       (ops-session dir "g f b . t x t RET D y")
       (alexandria:write-string-into-file "new beta" (here dir "b.txt"))
       (let ((f (ops-session dir (format nil "g t R y C-a C-k ~a C-j" (rimu-typed target)) :width 300)))
-        (true (tuatara.frontend.fake:fake-frame-showing f "Put back:")))
+        (true (tuatara.frontend.fake:fake-frame-showing f "Put back 1 file")))
       (is string= "beta" (file-text (sb-ext:parse-native-namestring target))))))
 
 (define-test (rimu-operations trash-refresh)
@@ -2174,7 +2205,7 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
       (let ((name (if (string= keys "r") "a.txt" "sub")))
         (let ((f (ops-session dir (list "g t" (lambda () (tuatara.io:trash-path (namestring (here dir name)))) keys))))
           (true (tuatara.frontend.fake:fake-frame-showing f (if (string= keys "r") "2 things in the trash" "3 things in the trash")))
-          (false (tuatara.frontend.fake:fake-frame-showing f "Put back:"))
+          (false (tuatara.frontend.fake:fake-frame-showing f "Put back 1 file"))
           (false (probe-file (here dir "b.txt"))))))))
 
 (define-test (rimu-operations typed-line-selected)
@@ -2656,3 +2687,59 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
       (true (and thread (not (eq thread editor-thread))))
       (true (probe-file (here dir "a3.txt")))
       (rename-file (here dir "a3.txt") (here dir "a.txt")))))
+
+(define-test (rimu-operations keywords-taken-off-only-when-confirmed)
+  ;; no keywords given for files renamed with other keywords asks before it takes theirs off; no renames none
+  (with-test-directory (dir)
+    (let ((file (namestring (put-file (merge-pathnames "20260101T101010--old__a_b.txt" dir) "x")))
+          (asked 0))
+      (with-functions-replaced ((tuatara.defaults::rename-formatted-targets (lambda () (list file)))
+                                (tuatara.defaults::read-keywords (lambda (&rest arguments)
+                                                                   (declare (ignore arguments))
+                                                                   nil))
+                                (tuatara.command:y-or-n-p* (lambda (&rest arguments)
+                                                             (declare (ignore arguments))
+                                                             (incf asked) nil)))
+        (tuatara.defaults::rename-formatted-keywords))
+      (is = 1 asked)
+      (true (probe-file file)))))
+
+(define-test (rimu-operations stopped-without-waiting)
+  ;; stopping an operation asks it to stop and returns at once, though its work is in the middle of one file
+  (let* ((job (tuatara.defaults::make-rimu-operation :copy (list (cons "/nonexistent/a" "/nonexistent/b")) nil nil))
+         (release (list nil)))
+    (tuatara.runtime:start-job-thread job (lambda (job)
+                                            (declare (ignore job))
+                                            (loop repeat 100 until (car release) do (sleep 0.05))))
+    (let ((start (get-internal-real-time)))
+      (tuatara.runtime:job-stop job)
+      (true (< (- (get-internal-real-time) start) (* 1/2 internal-time-units-per-second))))
+    (setf (car release) t)
+    (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 5)
+    (setf tuatara.runtime:*jobs* (remove job tuatara.runtime:*jobs*))))
+
+(define-test (rimu-operations put-back-in-the-background)
+  ;; things are put back from the trash off the editor's thread
+  (with-operations-tree (dir)
+    (ops-session dir "g f b . t x t RET D y")
+    (let* ((editor-thread nil)
+           (thread (thread-of-call 'tuatara.io:move-path
+                                   (lambda ()
+                                     (setf editor-thread sb-thread:*current-thread*)
+                                     (ops-session dir "g t R y" :width 300)))))
+      (true thread)
+      (true (and thread (not (eq thread editor-thread))))
+      (is string= "beta" (alexandria:read-file-into-string (here dir "b.txt"))))))
+
+(define-test (rimu-operations evidence-looked-at-in-the-background)
+  ;; whether an operation would write in an evidence directory is found on the job's thread, not the editor's
+  (let ((job nil))
+    (let ((thread (thread-of-call 'tuatara.defaults::evidence-refusal
+                                  (lambda ()
+                                    (setf job (tuatara.defaults::rimu-start-operation
+                                               :copy (list (cons "/nonexistent/a" "/nonexistent/b")) nil))))))
+      (true thread)
+      (false (eq thread sb-thread:*current-thread*)))
+    (when job
+      (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 5)
+      (setf tuatara.runtime:*jobs* (remove job tuatara.runtime:*jobs*)))))

@@ -1162,12 +1162,14 @@ box as a visit there makes it."
               (unwind-protect
                    (progn
                      (true (tuatara.io:safe-visit-p list))
-                     (false (tuatara.defaults::rimu-start-operation
-                             :delete (list (list (concatenate 'string remote "seized.txt"))) list))
-                     (false (tuatara.defaults::rimu-start-operation
+                     (true (operation-refusal
+                            (tuatara.defaults::rimu-start-operation
+                             :delete (list (list (concatenate 'string remote "seized.txt"))) list)))
+                     (true (operation-refusal
+                            (tuatara.defaults::rimu-start-operation
                              :copy (list (cons (namestring (merge-pathnames "ssh.log" dir))
                                                (concatenate 'string remote "new.txt")))
-                             list))
+                             list)))
                      (is string= "kept" (file-text (merge-pathnames "seized.txt" dir)))
                      (false (probe-file (merge-pathnames "new.txt" dir))))
                 (tuatara.buffer:kill-buffer list))))))))
@@ -1852,6 +1854,56 @@ box as a visit there makes it."
               (sb-posix:close fd)))
           (true (probe-file target) "a part is left there")
           (true (car partly) "said to be partly written")))))
+
+;; a new file a write left there, the connection gone, is taken away the next time any session connects; a link,
+;; a directory or a file another machine's line names is left as it is, and a line naming a file as no write names
+;; one is never read
+(define-test (remote-files left-file-taken-away-in-a-later-session)
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-fresh-state
+        (with-stand-in-sftp (dir log)
+          (let* ((there (namestring dir))
+                 (list tuatara.defaults::*left-temporaries*))
+            (flet ((there (name) (concatenate 'string there name)))
+              (put-file (there "kept.txt") "as it was")
+              (put-file (there ".kept.txt.3KQ9ZP0A1B2C7") "half a write")
+              (put-file (there "target.txt") "not to go")
+              (sb-posix:symlink (there "target.txt") (there ".link.txt.ABC1"))
+              (ensure-directories-exist (there ".dir.txt.ABC2/"))
+              (put-file (there ".named.txt") "named as no write names one")
+              (put-file (there ".other.txt.ABC3") "on another machine")
+              (put-file (tuatara.defaults::state-list-path list)
+                        (format nil "# tuatara remote-left 1~%~{box~c~a~%~}elsewhere~c~a~%"
+                                (loop for name in '(".kept.txt.3KQ9ZP0A1B2C7" ".link.txt.ABC1" ".dir.txt.ABC2"
+                                                    ".named.txt")
+                                      append (list #\Tab (there name)))
+                                #\Tab (there ".other.txt.ABC3")))
+              (is equal (list (list "box" (there ".kept.txt.3KQ9ZP0A1B2C7")) (list "box" (there ".link.txt.ABC1"))
+                              (list "box" (there ".dir.txt.ABC2")) (list "elsewhere" (there ".other.txt.ABC3")))
+                  (tuatara.defaults::state-list-entries list) "the line naming no left file not read")
+              (true (tuatara.defaults::remote-attributes "box" there) "connected")
+              (false (probe-file (there ".kept.txt.3KQ9ZP0A1B2C7")) "the left file taken away")
+              (is string= "as it was" (file-text (there "kept.txt")))
+              (true (sb-posix:lstat (there ".link.txt.ABC1")) "a link left as it is")
+              (is string= "not to go" (file-text (there "target.txt")))
+              (true (uiop:directory-exists-p (there ".dir.txt.ABC2/")) "a directory left as it is")
+              (true (probe-file (there ".named.txt")) "a file no line names left")
+              (true (probe-file (there ".other.txt.ABC3")) "another machine's file left")
+              (is equal (list (list "elsewhere" (there ".other.txt.ABC3"))) (tuatara.defaults::state-list-entries list)
+                  "only another machine's file still listed")))))))
+
+;; a new file a write left there that cannot be taken away now, the work stopped, is kept for a later session
+(define-test (remote-files left-file-kept-for-a-later-session)
+  (with-fresh-state
+    (let ((link (tuatara.defaults::make-sftp-link "box"))
+          (job (tuatara.defaults::make-remote-write-job nil nil nil nil)))
+      (setf (car (tuatara.runtime:job-cancel job)) t)
+      (let ((tuatara.runtime:*job* job))
+        (tuatara.defaults::sftp-take-away-new link "/srv/notes/.report.org.3KQ9ZP0A1B2C7" nil))
+      (is equal '("/srv/notes/.report.org.3KQ9ZP0A1B2C7") (tuatara.defaults::sftp-link-left link))
+      (is equal '(("box" "/srv/notes/.report.org.3KQ9ZP0A1B2C7"))
+          (tuatara.defaults::state-list-entries tuatara.defaults::*left-temporaries*)))))
 
 ;;; What ssh asks, in the minibuffer
 

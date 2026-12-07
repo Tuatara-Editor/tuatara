@@ -323,6 +323,8 @@ if two:
     other_thread = threading.Thread(target=interfering, daemon=True)
     other_thread.start()
 for _ in range(rounds):
+    if stopping.is_set():
+        break
     try:
         op, body = made_request()
         # the tree a parse begins from and those given with texts, for the second connection

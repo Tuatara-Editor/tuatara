@@ -75,12 +75,6 @@ that combine with the character before them (ZERO-WIDTH-CODE-P): joiners,
 variation selectors, the word joiner, the byte-order mark, skin tones and the
 vowels and finals of a Hangul syllable written as jamo.")
 
-(defparameter *direction-controls*
-  '((#x061C . #x061C) (#x200E . #x200F) (#x202A . #x202E) (#x2066 . #x2069))
-  "Code point ranges of the invisible characters that change the direction text
-is drawn in. They are shown as a stand-in of one column of their own, so that
-none can make a file name, buffer name or message read in another order.")
-
 (defparameter *invisible-characters*
   '((#x00AD . #x00AD) (#x061C . #x061C) (#x115F . #x1160) (#x17B4 . #x17B5) (#x180E . #x180E)
     (#x200B . #x200F) (#x202A . #x202E) (#x2060 . #x2064) (#x2066 . #x206F) (#x2800 . #x2800) (#x3164 . #x3164)
@@ -95,10 +89,6 @@ buffer is set to show them, each is shown in its text as its code, <FEFF>
 for the byte-order mark, so that none can hide, or make two names that
 differ look alike.")
 
-(defun in-ranges-p (code ranges)
-  "True when CODE falls in one of RANGES, a list of (LOW . HIGH) conses."
-  (loop for (low . high) in ranges thereis (<= low code high)))
-
 (defun char-columns (char &optional invisible)
   "Number of columns CHAR occupies in the grid: 0 for combining marks, 2 for wide
 characters, 2 for control characters shown as ^X, 4 for a raw byte shown as
@@ -111,12 +101,6 @@ Tabs are handled by the layout engine, not here."
   "True when the character of CODE draws nothing of its own and joins no
 letter (*INVISIBLE-CHARACTERS*)."
   (and (>= code #xAD) (in-ranges-p code *invisible-characters*)))
-
-(defun line-separator-code-p (code)
-  "True when CODE is the line separator U+2028 or the paragraph separator
-U+2029, which end a line where they are drawn: they are shown as their code
-everywhere, <2028>, as a control character is."
-  (<= #x2028 code #x2029))
 
 (defun hiding-code-p (code)
   "True when the character of CODE is one that could hide, reorder or move to
@@ -209,12 +193,6 @@ leaves those characters out instead."
 it: its control and invisible characters written out (ESCAPE-CONTROLS), and
 each octet that is not UTF-8 as \\xNN, in the four columns it takes."
   (values (escape-controls (escape-controls text) nil :raw-bytes)))
-
-(defun invisible-code-display (code)
-  "The text the character of CODE, one that draws nothing, is shown as while
-its buffer shows such characters: its code in hexadecimal between angle
-brackets, four digits at least, as <FEFF> or <E0020>."
-  (format nil "<~4,'0X>" code))
 
 (defun invisible-code-columns (code)
   "The columns INVISIBLE-CODE-DISPLAY's text for CODE takes: its hexadecimal
@@ -343,10 +321,13 @@ joined to the one before it in a grapheme cluster takes no columns of its own."
 WIDTH giving each character's own (CHAR-COLUMNS unless given) and a grapheme
 cluster the columns of its first character (STRING-COLUMNS): where text is
 cut to fit a width, never inside a cluster. The columns those characters
-take are the second value."
+take are the second value. Complexity: O(the characters that fit)."
+  ;; printable ASCII up to the cut and the character after it, which could join the last one kept: one column
+  ;; each, and nothing past them looked at
   (when (and (eq width #'char-columns) (simple-string-p string)
-             (every (lambda (char) (char<= #\Space char #\~)) (the simple-string string)))
-    (let ((kept (min (length string) columns)))
+             (loop for i of-type fixnum from 0 below (min (length string) (1+ (max columns 0)))
+                   always (char<= #\Space (schar string i) #\~)))
+    (let ((kept (max 0 (min (length string) columns))))
       (return-from chars-in-columns (values kept kept))))
   (let ((used 0))
     (declare (type fixnum used))
@@ -370,14 +351,14 @@ STRING-COLUMNS); STRING itself when it takes that many or more."
   "STRING and its SPANS, lists (START END FACE) over its characters, cut to
 take at most COLUMNS columns, WIDTH giving each character's own (CHAR-COLUMNS
 unless given; STRING-COLUMNS). ELLIPSIS (… unless given) ends a cut string:
-with WORDS just after the last word that ends before it, when one does,
-rather than inside a word. With MIDDLE the ellipsis stands for what is cut from the
-middle, a third of it kept before and the rest after (the start of a path,
-and its last directories and its name). Returns the string and the spans,
-STRING itself when it fits."
+with WORDS just after the last word that ends before it, when one does, rather
+than inside a word. With MIDDLE the ellipsis stands for what is cut from the
+middle, a third of it kept before and the rest after (the start of a path, and
+its last directories and its name). Returns the string and the spans, STRING
+itself when it fits."
   (flet ((columns-of (&key (start 0) (end (length string))) (string-columns string :start start :end end :width width))
          (fitting (columns) (chars-in-columns string columns :width width)))
-    (cond ((<= (columns-of) columns) (values string spans))
+    (cond ((= (fitting columns) (length string)) (values string spans))
           ((not (plusp columns)) (values "" '()))
           (middle
            (let* ((mark (string-columns ellipsis :width width))
@@ -423,20 +404,6 @@ ONE-LINE, put on one line first (TUATARA.TEXT:ONE-LINE)."
       (dotimes (octet 256 texts)
         (setf (svref texts octet) (concatenate 'string "\\x" (string-upcase (svref tuatara.text:*hex-pairs* octet))))))
   "The text \\xNN of each octet, by its value, made once.")
-
-(sb-ext:define-load-time-global **control-displays**
-    (let ((texts (make-array 160 :initial-element nil)))
-      (dotimes (code 160 texts)
-        (setf (svref texts code)
-              (cond ((< code 32) (coerce (list #\^ (code-char (+ code 64))) 'string))
-                    ((= code 127) "^?")
-                    ((>= code 128) (svref **octet-escapes** code))))))
-  "The text each control character is shown as, by its code below 160, made once.")
-
-(defun control-char-display (char)
-  "The text a control character is shown as: ^A for code 1, ^? for 127, \\x85 for C1 controls.
-The text is shared: it must not be changed."
-  (svref **control-displays** (char-code char)))
 
 (defun raw-byte-display (code)
   "The text the character of CODE, a raw byte's (an octet that is not UTF-8,

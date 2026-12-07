@@ -10,9 +10,10 @@
 ;;;; *OPEN-EXTERNALLY-KINDS* names, told by the file's first octets, and only
 ;;;; when its name does not say it is something else (a program named .jpg is
 ;;;; refused), opened from a private copy; and a question comes first, unless
-;;;; *OPEN-EXTERNALLY-ASK* is NIL, whose third answer trusts that one file. The program runs in a session of its own, so
-;;;; that it stays when the editor or its terminal goes.
-;;;; The program is chosen by the file's kind, never by its name alone.
+;;;; *OPEN-EXTERNALLY-ASK* is NIL, whose third answer trusts that one file.
+;;;; The program runs in a session of its own, so that it stays when the
+;;;; editor or its terminal goes. The program is chosen by the file's kind,
+;;;; never by its name alone.
 
 (in-package #:tuatara.defaults)
 
@@ -217,9 +218,10 @@ you alone: opened/ in the cache directory."
   (private-cache-directory "opened/"))
 
 (defun private-copy-path (name)
-  "Where a private copy of a file called NAME goes: in a new directory of its own
-in OPENED-COPIES-DIRECTORY (NEW-PRIVATE-DIRECTORY), gone a day later, NAME taken as it is, so it
-must be a file's name alone. The directory is made; the copy is not."
+  "Where a private copy of a file called NAME goes: in a new directory of its
+own in OPENED-COPIES-DIRECTORY (NEW-PRIVATE-DIRECTORY), gone a day later,
+NAME taken as it is, so it must be a file's name alone. The directory is
+made; the copy is not."
   (tuatara.io:path-join (new-private-directory (opened-copies-directory) :hold nil) name))
 
 (defun attachment-file-name (name &optional (fallback "attachment"))
@@ -254,7 +256,7 @@ process."
   (let ((process (tuatara.io:start-program (cons program arguments) :session (if on-exit :wait t))))
     (tuatara.runtime:make-guarded-thread (lambda ()
                                            (ignoring-errors-reported ("waiting for ~a" label)
-                                             (sb-ext:process-wait process)
+                                             (tuatara.io:wait-for-program process)
                                              (let ((code (sb-ext:process-exit-code process)))
                                                (sb-ext:process-close process)
                                                (when on-exit (funcall on-exit code)))))
@@ -270,29 +272,36 @@ EXECUTE, an evidence file trusted this once whatever its kind, the copy's
 SHA-256 is written to the debug log with the file's path. Returns what to say
 of it, LABEL naming the program."
   (handling-errors-reported ("opening ~a outside Tuatara" native)
-      (let* ((copy (private-copy-path name))
-             (place (tuatara.io:parent-path copy)))
+      (progn
         ;; the content copied into a new file of its own: a link is followed to its file, never made again
         (unless (eq :regular (tuatara.io:path-kind native))
           (return-from open-copy-externally (format nil "~a is not a plain file: not opened" name)))
-        (unless (tuatara.io:copy-regular-file native copy)
-          (return-from open-copy-externally (format nil "~a could not be copied whole: not opened" name)))
-        (sb-posix:chmod copy #o400)
-        (unless (eq kind (nth-value 1 (file-kind copy)))
-          (ignoring-errors-reported ("deleting ~a" place) (tuatara.io:delete-tree place))
-          (return-from open-copy-externally (format nil "~a changed after it was looked at: not opened" name)))
-        (let ((sum (and execute (file-sha256 copy))))
-          (when (and execute (null sum))
-            (return-from open-copy-externally (format nil "~a could not be read whole: not opened" name)))
-          ;; a session of its own (setsid): the program stays when the editor or its terminal goes
-          (start-detached program (append arguments (list copy)) :label "opened file")
-          (if execute
-              (tuatara.runtime:debug-report :file "trusted this once and opened outside Tuatara: ~a (~a) as its ~
-                                                     copy ~a, SHA-256 ~a, with ~a"
-                                            native (or words "of no kind told") copy sum program)
-              (tuatara.runtime:debug-report :file "opened outside Tuatara: ~a (~a) as its copy ~a, with ~a"
-                                            native words copy program))
-          (format nil "Opened ~a in ~a (a copy of it, read only~@[, SHA-256 ~a~])" name label sum)))
+        (let* ((copy (private-copy-path name))
+               (place (tuatara.io:parent-path copy))
+               (opened nil))
+          ;; the private directory goes again whenever the file is not opened from it
+          (unwind-protect
+               (progn
+                 (unless (tuatara.io:copy-regular-file native copy)
+                   (return-from open-copy-externally (format nil "~a could not be copied whole: not opened" name)))
+                 (sb-posix:chmod copy #o400)
+                 (unless (eq kind (nth-value 1 (file-kind copy)))
+                   (return-from open-copy-externally (format nil "~a changed after it was looked at: not opened" name)))
+                 (let ((sum (and execute (file-sha256 copy))))
+                   (when (and execute (null sum))
+                     (return-from open-copy-externally (format nil "~a could not be read whole: not opened" name)))
+                   ;; a session of its own (setsid): the program stays when the editor or its terminal goes
+                   (start-detached program (append arguments (list copy)) :label "opened file")
+                   (setf opened t)
+                   (if execute
+                       (tuatara.runtime:debug-report :file "trusted this once and opened outside Tuatara: ~a (~a) as ~
+                                                            its copy ~a, SHA-256 ~a, with ~a"
+                                                     native (or words "of no kind told") copy sum program)
+                       (tuatara.runtime:debug-report :file "opened outside Tuatara: ~a (~a) as its copy ~a, with ~a"
+                                                     native words copy program))
+                   (format nil "Opened ~a in ~a (a copy of it, read only~@[, SHA-256 ~a~])" name label sum)))
+            (unless opened
+              (ignoring-errors-reported ("deleting ~a" place) (tuatara.io:delete-tree place))))))
     (error (e) (format nil "~a not opened: ~a" name e))))
 
 (defun open-in-place-externally (native name kind words program
@@ -447,18 +456,6 @@ while one is under way, each waking the editor as it ends (*TICK-FUNCTIONS*)."
       (message "~a" (cdr opening))))
   (and *openings* :waiting))
 
-(defun shown-file-argument (prompt &key copy)
-  "The file a command works on, its native name: the one the current buffer
-shows (SHOWN-FILE), else, or with \\[universal-argument], one asked for with
-PROMPT. With COPY, the copy here of a file on another machine the buffer
-visits, for a command that reads only what the file holds. A file on another
-machine is refused otherwise, saying so: the command works on files here."
-  (let* ((shown (and (not (prefix nil)) (shown-file (current-buffer) :copy copy)))
-         (path (or shown (read-path prompt))))
-    (when (remote-name-p path)
-      (refuse "~a is on another machine: this works on files here" (escape-controls path)))
-    (tuatara.io:native (tuatara.io:expand-path path))))
-
 (define-command open-externally (:cursors :once)
   "Open the file shown, in the desktop's own program for its kind (xdg-open),
 or the one *OPEN-EXTERNALLY-PROGRAMS* gives its Multipurpose Internet Mail
@@ -468,10 +465,9 @@ PDF. That program is not shut in the sandbox. A trusted file is opened where it
 is, whatever its kind, without asking, unless it is a program. An untrusted
 file, in an evidence directory or one of *UNTRUSTED-DIRECTORIES* (your
 downloads), or a program, is opened after asking (*OPEN-EXTERNALLY-ASK*), from
-a copy, read only, and
-only a picture, a PDF, a sound or a video (*OPEN-EXTERNALLY-KINDS*), by its
-contents and with a name that agrees; answered e, the file itself, whatever
-its kind, which may run what it holds."
+a copy, read only, and only a picture, a PDF, a sound or a video
+\(*OPEN-EXTERNALLY-KINDS*), by its contents and with a name that agrees;
+answered e, the file itself, whatever its kind, which may run what it holds."
   (let ((path (shown-file (current-buffer) :copy t)))
     (if (null path)
         (message "~a shows no file" (tuatara.buffer:buffer-name (current-buffer)))
@@ -492,22 +488,30 @@ its kind, which may run what it holds."
   (define-key (symbol-value '*pdf-view-keymap*) "O" 'open-externally)
   (pushnew 'openings-tick *tick-functions*))
 
-(defun mail-address-without-attachments (address)
-  "ADDRESS, a mailto: address, without the files it asks the mail program to
-attach (attach=, attachment=, in any case, %XX written or not), for a link from a file
-not trusted could name any file of yours. As it is when it asks for none."
+(defparameter *mail-address-fields* '("to" "cc" "bcc" "subject" "body" "in-reply-to")
+  "The fields of a mailto: address that are handed to the mail program; any
+other, attach= or a program's own insert= among them, is left out.")
+
+(defun mail-address-kept-safe (address)
+  "ADDRESS, a mailto: address, with only the fields *MAIL-ADDRESS-FIELDS* names
+\(in any case, %XX written or not), for a link from a file not trusted could
+have the mail program attach or take in any file of yours (attach=, insert=). A
+part of the query is left out when, its %XX read, any piece of it between & and
+; gives a value to a name not in that list, as a mail program that reads the
+escapes before it splits the query would take it. Any other address is given
+back as it is."
   (let ((query (position #\? address)))
     (if (or (null query) (not (uiop:string-prefix-p "mailto:" (string-downcase address))))
         address
-        (let ((kept (remove-if (lambda (part)
-                                 ;; the name as the mail program reads it: %61ttach is attach
-                                 (member (string-trim '(#\Space #\Tab)
-                                                      (string-downcase
-                                                       (tuatara.io:percent-decoded
-                                                        (subseq part 0 (or (position #\= part) (length part))))))
-                                         '("attach" "attachment") :test #'string=))
-                               (uiop:split-string (subseq address (1+ query)) :separator "&"))))
-          (format nil "~a~@[?~{~a~^&~}~]" (subseq address 0 query) kept)))))
+        (flet ((allowed-p (part)
+                 (every (lambda (piece)
+                          (let ((equals (position #\= piece)))
+                            (or (null equals)
+                                (member (string-trim '(#\Space #\Tab) (string-downcase (subseq piece 0 equals)))
+                                        *mail-address-fields* :test #'string=))))
+                        (uiop:split-string (tuatara.io:percent-decoded part) :separator "&;"))))
+          (let ((kept (remove-if-not #'allowed-p (uiop:split-string (subseq address (1+ query)) :separator "&"))))
+            (format nil "~a~@[?~{~a~^&~}~]" (subseq address 0 query) kept))))))
 
 (defparameter *open-address-schemes* '("http" "https" "ftp" "mailto")
   "The kinds of address, by the scheme they begin with, that OPEN-ADDRESS hands
@@ -534,20 +538,20 @@ empty string when it has none."
 
 (defun open-address (address)
   "Hand ADDRESS, a web or mail address, to the desktop's program after asking
-\(a link followed in Org or a terminal),
-or to the one *OPEN-EXTERNALLY-PROGRAMS* gives its scheme
-(x-scheme-handler/https, x-scheme-handler/mailto). An address of any other
-kind (*OPEN-ADDRESS-SCHEMES*) is refused, and that is said."
+\(a link followed in Org or a terminal), or to the one
+*OPEN-EXTERNALLY-PROGRAMS* gives its scheme (x-scheme-handler/https,
+x-scheme-handler/mailto). An address of any other kind
+\(*OPEN-ADDRESS-SCHEMES*) is refused, and that is said."
   (let* ((asked address)
-         (address (mail-address-without-attachments address))
+         (address (mail-address-kept-safe address))
          (type (format nil "x-scheme-handler/~a" (address-scheme address))))
     (multiple-value-bind (program arguments given label) (and (open-address-p address) (external-opener type))
       (cond ((not (open-address-p address))
              (message "Links of the kind ~a are not opened: ~a" (address-scheme address) address))
             ((null program) (message "~a" (opener-missing given type)))
             ((not (yes-or-no-p* (format nil "Open ~a in ~a?" (address-shown address) label)
-                                :details (format nil "~a~%~%It opens outside Tuatara.~:[~%The files it asked to ~
-                                                      attach are left out.~;~]~%"
+                                :details (format nil "~a~%~%It opens outside Tuatara.~:[~%What it asked for beyond ~
+                                                      the address, subject and body is left out.~;~]~%"
                                                  address (string= address asked))))
              (message "Not opened"))
             (t (start-detached program (append arguments (list address)) :label "open address")

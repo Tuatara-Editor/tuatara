@@ -424,14 +424,28 @@ and zooms kept for the next time."
                (true (tuatara.frontend.fake:fake-frame-showing f "Pages dark"))
                (false (= 255 (aref (tuatara.frontend:image-pixels image) 0)))))
         (setf tuatara.defaults::*pdf-view-dark-pages* dark))
-      ;; a dark page is made again when the theme's colours change, not kept from before
+      ;; a dark page is made again when the theme's colours change, not kept from before, and in the
+      ;; background: the page shown as it was until it comes
       (let* ((image (tuatara.frontend:make-image 1 1 3 (coerce '(255 255 255) '(simple-array (unsigned-byte 8) (*)))))
              (entry (tuatara.defaults::make-pdf-page-picture 1 1 image nil nil))
              (tuatara.defaults::*pdf-view-dark-pages* t)
-             (first (tuatara.defaults::pdf-view-shown-image entry)))
-        (is eq first (tuatara.defaults::pdf-view-shown-image entry))
-        (incf tuatara.display:*face-generation*)
-        (false (eq first (tuatara.defaults::pdf-view-shown-image entry))))
+             (later '()))
+        (sb-int:encapsulate 'tuatara.defaults::pdf-picture-later 'held
+                            (lambda (f buffer make put) (declare (ignore f buffer)) (push (cons make put) later)))
+        (unwind-protect
+             (flet ((made () (loop for (make . put) in (shiftf later '()) do (funcall put (funcall make)))))
+               (is eq image (tuatara.defaults::pdf-view-shown-image nil entry))
+               (is eq image (tuatara.defaults::pdf-view-shown-image nil entry))
+               (is = 1 (length later))
+               (made)
+               (let ((first (tuatara.defaults::pdf-view-shown-image nil entry)))
+                 (false (eq first image))
+                 (is eq first (tuatara.defaults::pdf-view-shown-image nil entry))
+                 (incf tuatara.display:*face-generation*)
+                 (is eq first (tuatara.defaults::pdf-view-shown-image nil entry))
+                 (made)
+                 (false (eq first (tuatara.defaults::pdf-view-shown-image nil entry)))))
+          (sb-int:unencapsulate 'tuatara.defaults::pdf-picture-later 'held)))
       ;; the colours turned about: white the ground, black the ink, grey between, alpha kept
       (let ((dark (tuatara.defaults::dark-image
                    (tuatara.frontend:make-image 3 1 4

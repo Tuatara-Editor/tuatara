@@ -13,11 +13,11 @@
   "A key press. BASE is a character or a keyword naming a special key (:up,
 :down, :left, :right, :home, :end, :page-up, :page-down, :backspace, :delete,
 :insert, :enter, :tab, :escape, :f1 ... :f12), a turn of the mouse wheel
-(:wheel-up, :wheel-down), or what the first mouse button did (:down-mouse-1
+\(:wheel-up, :wheel-down), or what the first mouse button did (:down-mouse-1
 pressed, :drag-mouse-1 moved while held, :up-mouse-1 let go, :mouse-2 the
 second button pressed, :double-mouse-1 and :triple-mouse-1 pressed twice or
-three times at once). CTRL, META and SHIFT are the
-modifiers; COLUMN and ROW, the cell of the screen a mouse key happened at."
+three times at once). CTRL, META and SHIFT are the modifiers; COLUMN and ROW,
+the cell of the screen a mouse key happened at."
   (base #\Nul :type (or character keyword) :read-only t :documentation "The character or special-key keyword of KEY.")
   (ctrl nil :type boolean :read-only t :documentation "True when Control is held in KEY.")
   (meta nil :type boolean :read-only t :documentation "True when Meta (Alt) is held in KEY.")
@@ -34,6 +34,11 @@ buttons did."
   (and (member (key-base key) '(:wheel-up :wheel-down :down-mouse-1 :drag-mouse-1 :up-mouse-1 :mouse-2
                                 :double-mouse-1 :triple-mouse-1))
        t))
+
+(defun typable-code-p (code)
+  "True when CODE is that of a character typing puts in text: not a control
+character (TUATARA.TEXT:CONTROL-CODE-P), nor half of a UTF-16 pair."
+  (not (or (tuatara.text:control-code-p code) (<= #xD800 code #xDFFF))))
 
 (define-setting tuatara-user:*mouse* t
   "Whether the mouse works in Tuatara, in its window and in a terminal.
@@ -617,15 +622,20 @@ unless given)."
 (sb-ext:defglobal **image-count** (list 0)
   "How many pictures have been made this session: the last one's ID.")
 
+(defconstant +most-picture-side+ 32767
+  "The most pixels either way of a picture: as many as cairo, which draws the
+window's pictures, takes.")
+
 (defun make-image (width height channels pixels)
   "A picture of WIDTH by HEIGHT pixels of CHANNELS octets each (3 or 4), from
 PIXELS, a simple vector of octets, row after row from the top left, with an
-ID of its own. Refused when CHANNELS is neither, or PIXELS is no such vector
-or holds fewer octets than that, so that no frontend reads past them, as
-those handing them to C do."
+ID of its own. Refused when CHANNELS is neither, when a side is longer than
++MOST-PICTURE-SIDE+, so that every frontend can draw it, or when PIXELS is no
+such vector or holds fewer octets than that, so that no frontend reads past
+them, as those handing them to C do."
   (unless (member channels '(3 4))
     (tuatara.runtime:refuse "A picture of ~a octets a pixel came: not shown" channels))
-  (unless (and (typep width '(integer 0)) (typep height '(integer 0)))
+  (unless (and (typep width `(integer 0 ,+most-picture-side+)) (typep height `(integer 0 ,+most-picture-side+)))
     (tuatara.runtime:refuse "A picture of ~s by ~s pixels came: not shown" width height))
   (unless (typep pixels '(simple-array (unsigned-byte 8) (*)))
     (tuatara.runtime:refuse "A picture whose pixels are not octets came: not shown"))

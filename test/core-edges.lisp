@@ -107,6 +107,23 @@ ended)."
   (is equalp (octets-given 97 98 99) (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99) :size 0 :limit 100))
   (fail (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99) :size 0 :limit 2) tuatara.io:zip-error))
 
+(define-test (core-edges inflate-stored-block-after-short-codes)
+  ;; zlib's streams for 33 to 40 letters a, Huffman codes only, flushed, then xyz: a Huffman block whose codes are a
+  ;; bit long, ending at each of the eight places in an octet, followed by an empty stored block
+  (loop for k from 33
+        for hex in '("04c18100000000009056ff1300000000100000ffffaba8ac0200"
+                     "04c18100000000009056ff130000000020000000ffffaba8ac0200"
+                     "04c18100000000009056ff130000000040000000ffffaba8ac0200"
+                     "04c18100000000009056ff130000000080000000ffffaba8ac0200"
+                     "04c18100000000009056ff130000000000010000ffffaba8ac0200"
+                     "04c18100000000009056ff130000000000020000ffffaba8ac0200"
+                     "04c18100000000009056ff130000000000040000ffffaba8ac0200"
+                     "04c18100000000009056ff130000000000080000ffffaba8ac0200")
+        do (let ((packed (apply #'octets-given (loop for i from 0 below (length hex) by 2
+                                                     collect (parse-integer hex :start i :end (+ i 2) :radix 16)))))
+             (is equalp (map 'tuatara.text:octets #'char-code (concatenate 'string (make-string k :initial-element #\a) "xyz"))
+                 (tuatara.io:inflate packed) "~d letters" k))))
+
 (define-test (core-edges inflate-reads-codes-quickly)
   ;; packed text is unpacked at more than 27 MB a second, short codes looked up and long ones read bit by bit
   (let* ((n (* 4 1024 1024))
@@ -698,6 +715,40 @@ three runs of CALLS calls."
                                        10))
       (setf tuatara.io::**sandbox-state** kept))))
 
+(define-test (core-edges sandbox-trial-with-no-thread)
+  ;; with no thread to be had for the trial, the sandbox is not known yet and nothing is signalled on the editor's
+  ;; thread; the trial is made when next asked
+  (let ((kept tuatara.io::**sandbox-state**))
+    (unwind-protect
+         (progn
+           (setf tuatara.io::**sandbox-state** nil)
+           (when (tuatara.io::sandbox-program)
+             (tuatara.runtime:wait-until (lambda () (null (car tuatara.io::**sandbox-trial**))) 10)
+             (sb-int:encapsulate 'tuatara.runtime:make-guarded-thread 'none
+                                 (lambda (original &rest arguments)
+                                   (declare (ignore original arguments))
+                                   (error "Could not create new OS thread.")))
+             (unwind-protect (is eq :unknown (tuatara.io:sandbox-status-now))
+               (sb-int:unencapsulate 'tuatara.runtime:make-guarded-thread 'none))
+             (false (car tuatara.io::**sandbox-trial**))
+             (true (member (tuatara.io:sandbox-status-now) '(:unknown :ready :missing :broken)))
+             (tuatara.runtime:wait-until (lambda () (null (car tuatara.io::**sandbox-trial**))) 10)))
+      (setf tuatara.io::**sandbox-state** kept))))
+
+(define-test (core-edges integer-too-large-for-its-octets-refused)
+  ;; a number written in fewer octets than it needs is refused, never cut to its low octets; a negative one in
+  ;; range is written as two's complement
+  (let ((octets (tuatara.text:make-octets 8)))
+    (fail (tuatara.text:octets-put-integer octets (expt 2 32) 4 :at 0))
+    (fail (tuatara.text:octets-put-integer octets 256 1 :at 0))
+    (fail (tuatara.text:octets-put-integer octets -129 1 :at 0))
+    (is equalp (tuatara.text:make-octets 8) octets)
+    (tuatara.text:octets-put-integer octets (1- (expt 2 32)) 4 :at 0)
+    (tuatara.text:octets-put-integer octets -1 2 :at 4 :big-endian t)
+    (is equalp #(255 255 255 255 255 255 0 0) octets)
+    (tuatara.text:octets-put-integer octets -128 1 :at 6)
+    (is = 128 (aref octets 6))))
+
 (define-test (core-edges processors-counted-once)
   ;; each batch of work run in parallel asks how many processors there are: the system is asked once
   (tuatara.runtime:cpu-count)
@@ -765,6 +816,21 @@ three runs of CALLS calls."
       (is = #o600 (logand (sb-posix:stat-mode (sb-posix:stat kept)) #o777))
       (tuatara.io:replace-file new "made" :mode #o640)
       (is = (logandc2 #o640 (tuatara.io::umask-bits)) (logand (sb-posix:stat-mode (sb-posix:stat new)) #o777)))))
+
+(define-test (core-edges permissions-refused-said-in-words)
+  ;; a file system that will not take the permissions asked for says so as any refusal does: the refusal
+  ;; made here as the permissions are worked out, the system's own call being out of reach of a test
+  (with-test-directory (dir)
+    (let* ((path (tuatara.io:path-join (namestring dir) "made"))
+           (said (handler-case (progn (tuatara.io:write-text-file
+                                       (tuatara.text:string->rope "made") path
+                                       :expected nil
+                                       :mode (lambda (mode)
+                                               (declare (ignore mode))
+                                               (error 'sb-posix:syscall-error :errno sb-posix:eperm :name "fchmod")))
+                                      nil)
+                   (tuatara.io:file-system-error (e) (princ-to-string e)))))
+      (true (search "permissions" said) "said: ~a" said))))
 
 (define-test (core-edges directory-renamed-without-walking-it)
   ;; a directory is renamed on the host's word for what it holds, none of its directories opened; on a refusal
@@ -942,7 +1008,7 @@ parts 0.6 seconds apart; NIL when a part cannot be written."
     (loop for (from to) on (append (list 0) cuts (list (length octets)))
           while to
           do (unless (= from 0) (sleep 0.6))
-             (unless (eq t (tuatara.syntax::transfer fd (sb-sys:sap+ (sb-sys:vector-sap octets) from) (- to from)
+             (unless (eq t (tuatara.io:foreign-transfer fd (sb-sys:sap+ (sb-sys:vector-sap octets) from) (- to from)
                                                      :write nil))
                (return nil))
           finally (return t))))
@@ -1066,6 +1132,24 @@ true when the helper answered in time."
         (within-seconds 1 (lambda () (tuatara.text:xml-top-elements paragraphs 8 (- (length paragraphs) 9))))
       (true ended "not found within a second")
       (is = 20000 (length found)))))
+
+(define-test (core-edges zip-stored-entry-sizes-checked-first)
+  ;; a stored entry whose packed size is not its size is refused before its octets are copied; a name
+  ;; longer than an archive holds is said to be that
+  (let* ((big (make-array (* 32 1024 1024) :element-type '(unsigned-byte 8) :initial-element 7))
+         (octets (tuatara.io:zip-octets (list (cons "big.bin" big))))
+         (entry (copy-list (first (tuatara.io:zip-entries octets)))))
+    (setf (getf entry :size) 10)
+    (let* ((before (sb-ext:get-bytes-consed))
+           (refused (handler-case (progn (tuatara.io:zip-entry-octets octets entry) nil)
+                      (tuatara.defaults::zip-error () t))))
+      (true refused)
+      (let ((made (- (sb-ext:get-bytes-consed) before)))
+        (true (< made (* 8 1024 1024)) "~:d octets made" made))))
+  (let ((said (handler-case (progn (tuatara.io:zip-octets (list (cons (make-string 70000 :initial-element #\a) "x")))
+                                   nil)
+                (error (e) (princ-to-string e)))))
+    (true (search "a name of 70,000 octets" said))))
 
 (define-test (core-edges zip-entry-held-to-its-size)
   ;; a deflated entry that unpacks to more than its size says is refused, never unpacked past it

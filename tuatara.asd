@@ -5,7 +5,7 @@
   :description "Tuatara: a text editor for the terminal and the desktop, written and extended in Common Lisp."
   :author "Michael A Jones <yardquit@pm.me>"
   :license "GPL-3.0-or-later"
-  :version "0.90.54"
+  :version "0.90.55"
   :depends-on ("tuatara/core")
   :in-order-to ((test-op (test-op "tuatara/tests"))))
 
@@ -19,9 +19,10 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
   :components ((:file "package")
                (:file "version")
                (:module "runtime"  :serial t :components
-                        ((:file "package") (:file "records") (:file "host") (:file "resources") (:file "stopping")
-                         (:file "debug") (:file "descriptors") (:file "refusals") (:file "pool") (:file "threads")
-                         (:file "locks") (:file "jobs") (:file "hooks") (:file "settings") (:file "counts")))
+                        ((:file "package") (:file "text") (:file "records") (:file "host") (:file "resources")
+                         (:file "stopping") (:file "debug") (:file "descriptors") (:file "refusals") (:file "pool")
+                         (:file "threads") (:file "locks") (:file "jobs") (:file "hooks") (:file "settings")
+                         (:file "counts")))
                (:module "text"     :serial t :components
                         ((:file "package") (:file "utf8") (:file "mapping") (:file "rope") (:file "edits")
                          (:file "strings") (:file "octets") (:file "version") (:file "json") (:file "xml")
@@ -101,10 +102,10 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "files") (:file "trust") (:file "grammars") (:file "hash")
                          (:file "private-directories") (:file "cache") (:file "outside-programs") (:file "external")
                          (:file "own-programs") (:file "glob") (:file "gitignore") (:file "listing") (:file "walk")
-                         (:file "evidence") (:file "formatted") (:file "paths-in-text") (:file "rename-formatted")
-                         (:file "recent") (:file "auto-save") (:file "session") (:file "wipe") (:file "archives")
-                         (:file "differences") (:file "merging") (:file "places") (:file "file-places")
-                         (:file "bookmarks") (:file "file-local") (:file "next-place")))
+                         (:file "mounts") (:file "evidence") (:file "formatted") (:file "paths-in-text")
+                         (:file "rename-formatted") (:file "recent") (:file "auto-save") (:file "session")
+                         (:file "wipe") (:file "archives") (:file "differences") (:file "merging") (:file "places")
+                         (:file "file-places") (:file "bookmarks") (:file "file-local") (:file "next-place")))
                (:module "viewers" :serial t :components
                         ((:file "hex") (:file "decode") (:file "inner-pictures") (:file "pdf-view") (:file "image-view")
                          (:file "inline-pictures") (:file "office-view") (:file "pdf-reader") (:file "synctex")
@@ -130,7 +131,8 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "latex-templates") (:static-file "org-html-css" :pathname "../../data/org-html.css")
                          (:file "html")))
                (:module "formatted-links" :pathname "files" :components ((:file "formatted-links")))
-               (:module "markdown-links" :pathname "modes" :components ((:file "markdown-links")))
+               (:module "markdown" :pathname "modes" :serial t
+                        :components ((:file "markdown") (:file "markdown-links")))
                (:module "prose" :pathname "editing" :components ((:file "prose")))
                (:module "journal" :serial t :components ((:file "journal")))
                (:file "mode-line-signs")
@@ -316,6 +318,7 @@ libraries are loaded when a window opens."
                (:file "org-blocks")
                (:file "org-internals")
                (:file "org-odd-input")
+               (:file "org-file-lines")
                (:file "org-parts")
                (:file "calendar")
                (:file "rimu-operations")

@@ -286,6 +286,10 @@ given to another tree, is never let go for it."
 (defconstant +most-children+ 4096
   "The most children of one node looked at.")
 
+(defconstant +most-children-in-all+ 65536
+  "The most children of all the nodes of one request looked at
+\(NODE-CHILDREN-MANY): many more than the lines shown hold.")
+
 (defun node-child-ranges (tree start end symbol &key named (from start) (to end))
   "The octets each child of the node of TREE from START below END of type
 SYMBOL starts and ends at, as a list of (START . END): its named children
@@ -316,8 +320,8 @@ children alone else 0, and the octets the children must end after and start
 before. Two values: a fixnum vector of the children's starts and ends, two
 numbers each, and a fixnum vector giving for each node where its children
 start in the first, and at COUNT where the last ones end; NIL when the
-helper did not answer, or answered with children outside their nodes, which
-ends it."
+helper did not answer, or answered with more than +MOST-CHILDREN-IN-ALL+
+children, or with children outside their nodes, which ends it."
   (declare (type (simple-array fixnum (*)) nodes) (type fixnum count))
   (when (<= 1 count +most-children+)
     (with-call (call helper +op-children-many+)
@@ -333,7 +337,7 @@ ends it."
                                  (return (reply-malformed helper)))
                                (incf at (+ 4 (* 8 n)))
                             sum n)))
-          (when total
+          (when (and total (<= total +most-children-in-all+))
             (let ((pairs (make-array (* 2 total) :element-type 'fixnum)) (at 0) (k 0))
               (dotimes (i count)
                 (let ((n (max 0 (sb-sys:signed-sap-ref-32 sap at)))
@@ -585,8 +589,9 @@ letter and its members as written inside a set of a regular expression.")
 #lua-match? reads it: its classes (%a, %d and the rest, %A for the
 characters not in %a), %x quoting the character x, - a repeat taking as
 little as it can, ^ and $ anchors only at its ends, and its sets. NIL for a
-pattern using %b or %f, or a class turned round inside a set, which no
-regular expression here stands for, or one not ended."
+pattern using %b, %f or a capture matched again (%1 to %9), or a class
+turned round inside a set, which no regular expression here stands for, or
+one not ended."
   (let ((n (length pattern)) (i 0))
     (flet ((quoted (c out)
              (unless (alphanumericp c) (write-char #\\ out))
@@ -597,7 +602,7 @@ regular expression here stands for, or one not ended."
               do (let ((c (char pattern i)))
                    (cond ((char= c #\%)
                           (let ((d (and (< (1+ i) n) (char pattern (1+ i)))))
-                            (cond ((or (null d) (find d "bf")) (return-from lua-pattern-regex nil))
+                            (cond ((or (null d) (find d "bf") (digit-char-p d)) (return-from lua-pattern-regex nil))
                                   ((class d) (format out (if (upper-case-p d) "[^~a]" "[~a]") (class d)))
                                   (t (quoted d out)))
                             (incf i 2)))
@@ -782,7 +787,7 @@ SOURCE is not a query."
                              (t (part))))))
              (part ()
                ;; one thing inside a pattern, its suffixes after it
-               (let ((c (next)))
+               (let ((c (or (next) (fail))))
                  (cond ((char= c #\()
                         (advance) (skip)
                         (if (member (next) '(#\# #\.))
@@ -796,7 +801,7 @@ SOURCE is not a query."
                        (t (fail)))))
              (pattern ()
                ;; one pattern at the top, its captures and quantifiers after it
-               (let ((c (next)))
+               (let ((c (or (next) (fail))))
                  (cond ((char= c #\() (part))
                        ((char= c #\[) (part))
                        ((char= c #\") (string-literal))

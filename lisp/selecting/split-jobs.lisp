@@ -148,16 +148,16 @@ replacement asks at each match in it (BLOCK-NEXT-MATCH).")
 (defun block-next-match (buffer matcher block low high &key stop)
   "A NEXT-MATCH for QUERY-REPLACE-LOOP over the rows of BLOCK, a BLOCK-SCOPE,
 the lines of BUFFER from LOW below HIGH: from an offset, the next match within
-the block's columns, each told where it stands after the replacements made
-since (ASKED-WHERE-IT-STANDS). The rows are
-read as the asking comes to them, about *BLOCK-ASKING-OCTETS* at a time, never
-the block ahead: a row's part is matched as text of its own, so the rows are
-not walked as one stretch is (PIECES-NEXT-MATCH). STOP is asked now and then
-while rows are read, and :STOPPED is the answer then. As a second value, a
-function of an offset giving four values for \\`!': the matches left on the
-rows read, told where they stand now; where the rows not yet read begin (NIL
-when all are read) and where the block ends, both as they stood when the
-asking began; and how far the answers have moved them since."
+the block's columns, each told where it stands after the replacements made since
+\(ASKED-WHERE-IT-STANDS). The rows are read as the asking comes to them, about
+*BLOCK-ASKING-OCTETS* at a time, never the block ahead: a row's part is matched
+as text of its own, so the rows are not walked as one stretch is
+\(PIECES-NEXT-MATCH). STOP is asked now and then while rows are read, and
+:STOPPED is the answer then. As a second value, a function of an offset giving
+four values for \\`!': the matches left on the rows read, told where they stand
+now; where the rows not yet read begin (NIL when all are read) and where the
+block ends, both as they stood when the asking began; and how far the answers
+have moved them since."
   (let ((rope (tuatara.buffer:buffer-text buffer))
         (row low)
         (queue '()))
@@ -211,14 +211,13 @@ come to. True when the count reached LIMIT."
 
 (define-record (search-rewrite (:include rewrite) (:constructor %make-search-rewrite) (:copier nil))
   "A REWRITE that writes nothing: a split's search for the matches of MATCHER
-over SCOPE (START-SPLIT-SEARCH), its pieces those of GROUPS (SCOPE-GROUPS).
-Each piece's
-matches are kept at its place (INDEX) in FOUND. The matches FOLDS hide any of,
-when FOLDS is not NIL, are counted in the car of HIDDEN, the others in the car
-of COUNT. LIMIT is one more than may be held: the search stops when the count
-reaches it. With COUNT-ON, for a pattern whose matches may run over a line's
-end, a piece alone may count matches one scan of the scope does not find, so
-the search goes on to the end and the count is judged once the pieces are
+over SCOPE (START-SPLIT-SEARCH), its pieces those of GROUPS (SCOPE-GROUPS). Each
+piece's matches are kept at its place (INDEX) in FOUND. The matches FOLDS hide
+any of, when FOLDS is not NIL, are counted in the car of HIDDEN, the others in
+the car of COUNT. LIMIT is one more than may be held: the search stops when the
+count reaches it. With COUNT-ON, for a pattern whose matches may run over a
+line's end, a piece alone may count matches one scan of the scope does not find,
+so the search goes on to the end and the count is judged once the pieces are
 joined (MEND-SEAMS)."
   (matcher nil :documentation "The MATCHER JOB finds the matches of.")
   (scope nil :documentation "What JOB searches: a list of (START . END) stretches or a BLOCK-SCOPE.")
@@ -348,16 +347,16 @@ command is asked whether it keeps it, as the one that set it would not be."
 (defun start-split-search (buffer regexp scope words)
   "Search SCOPE of BUFFER (a list of (START . END) stretches or a BLOCK-SCOPE),
 named WORDS, for every match of REGEXP in the background, cut into pieces
-searched on all but two cores at once, and hold the matches as a split when it ends
-\(SPLIT-SEARCH-TAKE-IN). One more match than may be held (PLACE-LIMIT) is a
-refusal: for a pattern kept within a line the search stops as it finds that
-one; for one whose matches may run over a line's end it goes on to the end,
-the count judged once its pieces are joined. A match that a fold hides any of
-as the search starts is left out. Cursors standing in BUFFER stay while it
-searches, and take its matches only when they still stand as they stood; a
-selection is let go meanwhile, and made active again by a refusal. Returns
-the job, or :QUEUED when another job runs or waits in BUFFER: it then waits
-its turn, SCOPE followed meanwhile."
+searched on all but two cores at once, and hold the matches as a split when it
+ends (SPLIT-SEARCH-TAKE-IN). One more match than may be held (PLACE-LIMIT) is a
+refusal: for a pattern kept within a line the search stops as it finds that one;
+for one whose matches may run over a line's end it goes on to the end, the count
+judged once its pieces are joined. A match that a fold hides any of as the
+search starts is left out. Cursors standing in BUFFER stay while it searches,
+and take its matches only when they still stand as they stood; a selection is
+let go meanwhile, and made active again by a refusal. Returns the job, or
+:QUEUED when another job runs or waits in BUFFER: it then waits its turn, SCOPE
+followed meanwhile."
   (when (queue-if-busy buffer (job-words :search :doing (format nil "~a for ~a" words regexp)) (scope-positions scope)
                        (lambda (&rest positions)
                          (start-split-search buffer regexp (scope-at scope positions) words))
@@ -474,10 +473,10 @@ of their line breaks, :BACK-BREAKS and :FORWARD-BREAKS."
 
 (defun start-virtual-job (split &key typing kind)
   "Write at the places of SPLIT past its limit that it does not hold, in the
-background, what was done at those it holds: what TYPING (a SPLIT-TYPING)
-typed there, or KIND :DELETE, :WRAP or :UNWRAP.
-The places held are left as they are, and the change joins theirs for undo
-when nothing comes between. Says so; returns the job, :QUEUED or NIL."
+background, what was done at those it holds: what TYPING (a SPLIT-TYPING) typed
+there, or KIND :DELETE, :WRAP or :UNWRAP. The places held are left as they are,
+and the change joins theirs for undo when nothing comes between. Says so;
+returns the job, :QUEUED or NIL."
   (let* ((b (split-buffer split))
          (virtual (split-virtual split))
          (typed (and typing (virtual-typed typing)))

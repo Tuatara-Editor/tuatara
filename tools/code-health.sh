@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
 # tools/code-health.sh --- One plain-text report of facts about the code, to start a review from.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-# Writes, section by section with the counts first: definitions whose bodies
-# are alike (the package repositories in ../tuatara-packages/*/ included),
-# functions and macros nothing calls, functions and files over the size
-# limits, lines past the column limits and names taken from another package
-# with two colons (the package repositories included), functions that only
-# call another with their own arguments, whether the reuse index is current,
-# the places that join, sort, reverse or delete from in place a list a cache
-# keeps and gives again, the definitions this tree adds to main with
-# the entries of the index nearest to them, the questions asked at a prompt
-# built from more than 80 columns of text or saying more than its keys after
-# its question mark, with no details beside it (the package repositories
-# included) and, when the local embedding model
-# is there (tools/meaning.py), the pairs of definitions alike by meaning. The
-# editor's code is loaded once, for the sections that need it.
+# Writes, section by section with the counts first, the package repositories
+# in ../tuatara-packages/*/ included where marked (+):
+#   - definitions whose bodies are alike (+);
+#   - functions and macros nothing calls;
+#   - functions and files over the size limits;
+#   - lines past the column limits and names taken from another package with
+#     two colons (+);
+#   - functions that only call another with their own arguments;
+#   - whether the reuse index is current;
+#   - the places that join, sort, reverse or delete from in place a list a
+#     cache keeps and gives again;
+#   - the definitions this tree adds to main, with the entries of the index
+#     nearest to them;
+#   - the questions asked at a prompt built from more than 80 columns of text
+#     or saying more than its keys after its question mark, with no details
+#     beside it (+);
+#   - when the local embedding model is there (tools/meaning.py), the pairs of
+#     definitions alike by meaning.
+# The editor's code is loaded once, for the sections that need it.
 # Usage: tools/code-health.sh [REPORT-FILE]
 #   Without REPORT-FILE the report goes to standard output.
 set -euo pipefail
@@ -23,9 +28,11 @@ cd "$(dirname "$0")/.."
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 # one system load for the sections that need the code
-in_tree :tuatara/tests \
+in_tree CODE_HEALTH_WORK="$work" :tuatara/tests \
   "(flet ((section (name function)
-                   (with-open-file (out (format nil \"$work/~a\" name) :direction :output :if-exists :supersede)
+                   (with-open-file (out (merge-pathnames name (tuatara.this-tree:environment-directory
+                                                               \"CODE_HEALTH_WORK\"))
+                                        :direction :output :if-exists :supersede)
                      (funcall function out))))
             (section \"3-dead\" 'tuatara.tests::dead-code-report)
             (section \"4-sizes\" 'tuatara.tests::sizes-report)

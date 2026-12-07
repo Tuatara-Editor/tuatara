@@ -98,7 +98,7 @@ the blame kept selected."
   "Run git with ARGUMENTS and then the path of the file at hand (GIT-FILE-HERE)
 for its repository, DOING said meanwhile and DONE, a format given the path, once done."
   (with-git-file (top path)
-    (git-run doing top (append arguments (list "--" path)) (format nil done (escape-controls path)))))
+    (git-run doing top (append arguments (list "--" path)) (format nil done path))))
 
 (define-command git-stage-file (:cursors :once)
   "Stage the file you are in (as saved), or the one on point's line of a status."
@@ -108,7 +108,7 @@ for its repository, DOING said meanwhile and DONE, a format given the path, once
   "Unstage the file you are in, or the one on point's line of a status, in a
 repository with no commit yet too."
   (with-git-file (top path)
-    (git-unstage-paths top (list path) (format nil "Unstaged ~a" (escape-controls path)))))
+    (git-unstage-paths top (list path) (format nil "Unstaged ~a" path))))
 
 (define-command git-diff-file (:cursors :once)
   "Show the changes of the file you are in not yet committed, staged or not."
@@ -122,9 +122,9 @@ repository with no commit yet too."
   "Delete the file you are in, or the one on point's line of a status, from
 the files and from git, after asking; the deletion is staged."
   (with-git-file (top path)
-    (when (yes-or-no-p* (format nil "Delete ~a from git and the files?" (escape-controls path))
+    (when (yes-or-no-p* (format nil "Delete ~a from git and the files?" path)
                         :details "Its changes not committed are lost.")
-      (git-run "Deleting a file" top (list "rm" "-f" "--" path) (format nil "Deleted ~a" (escape-controls path))
+      (git-run "Deleting a file" top (list "rm" "-f" "--" path) (format nil "Deleted ~a" path)
                :then (lambda (text)
                        (declare (ignore text))
                        (paths-changed (list (concatenate 'string top path))))))))
@@ -135,7 +135,7 @@ path asked for within the repository (into a directory there, when it names
 one); the rename is staged, and the buffers visiting the file follow it."
   (with-git-file (top path)
     (let ((to (string-trim '(#\Space)
-                           (read-string (format nil "Rename ~a to: " (escape-controls path))
+                           (read-string (format nil "Rename ~a to: " path)
                                         :initial path))))
       (if (git-inside-path-p to)
           (let* ((from (concatenate 'string top path))
@@ -147,15 +147,12 @@ one); the rename is staged, and the buffers visiting the file follow it."
             (handling-errors-reported ("renaming ~a" path)
                 (progn (check-not-saving (list from))
                        (git-run "Renaming a file" top (list "mv" "--" path to)
-                                (format nil
-                                        "Renamed ~a to ~a"
-                                        (escape-controls path)
-                                        (escape-controls to))
+                                (format nil "Renamed ~a to ~a" path to)
                                 :then (lambda (text)
                                         (declare (ignore text))
                                         (rename-path-following from there :on-disk nil))))
               (error (e) (message "Not renamed: ~a" e))))
-          (message "Not a path within the repository: ~a" (escape-controls to))))))
+          (message "Not a path within the repository: ~a" to)))))
 
 (define-menu git-file-menu (:title "This file" :show git-menu-shows-p :note git-menu-note)
   "Open the menu of the file you are in (or the one on point's line of a

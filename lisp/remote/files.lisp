@@ -1186,12 +1186,14 @@ soon while any is arriving."
                (arrived (arrival-arrived arrival)))
           (setf arriving t)
           (when (and windows (eq (remote-read-job-role job) :waiting))
-            ;; the words change a few times a second at most, as the figures do
-            (let ((text (remote-waiting-text job)))
-              (unless (equal text (tuatara.buffer:buffer-local buffer :arrived-drawn))
-                (setf (tuatara.buffer:buffer-local buffer :arrived-drawn) text)
-                (set-made-text buffer text)
-                (incf tuatara.command:*display-generation*)))
+            ;; the words made only when a piece came (a new ARRIVED), drawn when the figures they show changed
+            (unless (eq arrived (tuatara.buffer:buffer-local buffer :arrived-seen))
+              (setf (tuatara.buffer:buffer-local buffer :arrived-seen) arrived)
+              (let ((text (remote-waiting-text job)))
+                (unless (equal text (tuatara.buffer:buffer-local buffer :arrived-drawn))
+                  (setf (tuatara.buffer:buffer-local buffer :arrived-drawn) text)
+                  (set-made-text buffer text)
+                  (incf tuatara.command:*display-generation*))))
             (setf windows nil))
           (when windows
             (setf (arrival-wanted arrival)

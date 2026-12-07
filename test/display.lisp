@@ -489,6 +489,18 @@
     ;; a byte-order mark takes no column
     (is = 0 (tuatara.display:char-columns (code-char #xFEFF)))
     (is equal '(0 0) (at (format nil "~cbom" (code-char #xFEFF)) 0)))
+  ;; a flag put on the next row when it does not fit: its first half takes the columns there, the second none
+  (let* ((rope (tuatara.text:string->rope (format nil "aaaa~c~c~%" (code-char #x1F1F8) (code-char #x1F1EA))))
+         (rows (tuatara.display:layout rope 0 5 3 :wrap t)))
+    (is equal '(4 4) (coerce (tuatara.display::row-bytes (aref rows 1)) 'list)))
+  ;; a prefix of wide characters takes their columns, as the window counts them
+  (let ((row (aref (tuatara.display:layout (tuatara.text:string->rope (format nil "abc~%")) 0 20 2
+                                           :prefix (lambda (start continuation)
+                                                     (declare (ignore start continuation))
+                                                     (values "日本" nil)))
+                   0)))
+    (is = 7 (tuatara.display::row-columns row))
+    (is = 7 (length (tuatara.display::row-bytes row))))
   ;; in a session, point on the mark shows the cursor on the letter rather than on the bottom row
   (let ((f (run-keys (list (lambda ()
                              (setf (tuatara.buffer:buffer-point (tuatara.buffer:find-buffer "*scratch*")) 2)) :tick)
@@ -802,6 +814,38 @@
         (false (search "line 3" (tuatara.display:row-string (aref first 2))))
         (true (search "line 3" (tuatara.display:row-string (aref (tuatara.display::window-layout w) 3))))))))
 
+(define-test (display layout-not-kept-copies-nothing)
+  ;; a window whose layout may not be used again (a line prefix) neither copies its rows' faces nor makes what
+  ;; would tell the next layout whether it is alike: none of it is kept
+  (with-test-buffer (b "*not-kept*" :text (format nil "~{line ~a~%~}" (loop for i below 40 collect i)))
+    (setf (tuatara.buffer:buffer-local b :line-prefix-function) (lambda (&rest args) (declare (ignore args)) "> "))
+    (let ((w (tuatara.display:make-window b :width 30 :height 8)) (bases 0) (states 0))
+      (sb-int:encapsulate 'tuatara.display::row-base 'counted (lambda (f row) (incf bases) (funcall f row)))
+      (sb-int:encapsulate 'tuatara.display::layout-state 'counted (lambda (f window) (incf states) (funcall f window)))
+      (unwind-protect
+           (progn (tuatara.display::window-layout w)
+                  (tuatara.display::window-layout w))
+        (sb-int:unencapsulate 'tuatara.display::row-base 'counted)
+        (sb-int:unencapsulate 'tuatara.display::layout-state 'counted))
+      (false (tuatara.display::window-laid-out w))
+      (is = 0 bases)
+      (is = 0 states))))
+
+(define-test (display layout-back-by-a-screen-once)
+  ;; a window moved back by more than its height lays its rows out once, as a fresh layout has them
+  (with-test-buffer (b "*back*" :text (format nil "~{line ~a~%~}" (loop for i below 100 collect i)))
+    (let ((w (tuatara.display:make-window b :width 30 :height 8)) (layouts 0))
+      (setf (tuatara.display:window-start w) (tuatara.buffer:buffer-goto-line b 50))
+      (tuatara.display::window-layout w)
+      (setf (tuatara.display:window-start w) (tuatara.buffer:buffer-goto-line b 20))
+      (sb-int:encapsulate 'tuatara.display::window-layout-rows 'counted
+                          (lambda (f &rest arguments) (incf layouts) (apply f arguments)))
+      (let ((rows (unwind-protect (tuatara.display::window-layout w)
+                    (sb-int:unencapsulate 'tuatara.display::window-layout-rows 'counted))))
+        (is = 1 layouts)
+        (is equal (loop for i from 20 below 28 collect (format nil "line ~a" i))
+            (map 'list #'tuatara.display:row-string rows))))))
+
 (define-test (display hidden-lines-carried-in-one-copy)
   ;; an edit after the lines search filters hide carries their bounds on in one copy
   (let ((count 100000))
@@ -851,6 +895,87 @@
           (edit once)
           (is equalp (tuatara.display:hidden-bounds stepped) (tuatara.display:hidden-bounds once))
           (is eq (tuatara.display:hidden-touched-p stepped) (tuatara.display:hidden-touched-p once)))))))
+
+(defun hide-lines-but (buffer runs &optional (header 0))
+  "Hide the lines of BUFFER outside RUNS, the start and end of each stretch of lines shown in turn, and its first
+HEADER lines, as search filters hide them."
+  (multiple-value-bind (bounds leading)
+      (tuatara.defaults::hidden-lines-bounds (tuatara.buffer:buffer-text buffer) (coerce runs '(simple-array fixnum (*)))
+                                             (tuatara.buffer:buffer-crlf-p buffer) header)
+    (tuatara.display:hide-ranges buffer bounds :leading leading)))
+
+(define-test (display lines-hidden-at-the-start)
+  ;; the first lines hidden are left out whole, the first line shown kept whole; it may be typed on, and point
+  ;; leaves the lines hidden for it
+  (with-test-buffer (b "*hidden-first*" :text (format nil "aaa~%bbb~%ccc~%"))
+    (hide-lines-but b '(4 12))
+    (is equal '((4 . 12)) (tuatara.display:shown-parts b 0 12))
+    (let ((rope (tuatara.buffer:buffer-text b)))
+      (false (tuatara.display:hidden-edit-p 4 4 0 4 rope t (tuatara.text:string-octets "x")))
+      (true (tuatara.display:hidden-edit-p 0 0 0 4 rope t (tuatara.text:string-octets "x")))
+      (true (tuatara.display:hidden-edit-p 3 4 0 4 rope t)))
+    (setf (tuatara.buffer:buffer-point b) 4)
+    (tuatara.display:point-out-of-folds b 8)
+    (is = 4 (tuatara.buffer:buffer-point b))
+    (setf (tuatara.buffer:buffer-point b) 0)
+    (tuatara.display:point-out-of-folds b 8)
+    (is = 4 (tuatara.buffer:buffer-point b))))
+
+(define-test (display empty-first-line-shown-before-all-hidden)
+  ;; an empty first line shown, every line after it hidden, the text ending with no line end: the stretch from 0
+  ;; to the end is told from one hiding every line, the empty line shown and typed on
+  (with-test-buffer (b "*empty-first-shown*" :text (format nil "~%foo~%bar"))
+    (hide-lines-but b '() 1)
+    (is equalp #(0 8) (tuatara.display:hidden-bounds b))
+    (is equal '((0 . 1)) (tuatara.display:shown-parts b 0 8))
+    (false (tuatara.display:hidden-leading-p b))
+    (tuatara.buffer:buffer-insert b 0 "x")
+    (is equal '((0 . 2)) (tuatara.display:shown-parts b 0 9)))
+  ;; with none shown, the same stretch hides every line
+  (with-test-buffer (b "*none-shown*" :text (format nil "~%foo~%bar"))
+    (hide-lines-but b '())
+    (is equalp #(0 8) (tuatara.display:hidden-bounds b))
+    (is equal '() (tuatara.display:shown-parts b 0 8))
+    (true (tuatara.display:hidden-leading-p b))))
+
+(define-test (display lines-hidden-with-crlf-kept-whole)
+  ;; with a carriage return and a newline ending each line, the parts shown and point never part the two
+  (let ((crlf (coerce '(#\Return #\Newline) 'string)))
+    (with-test-buffer (b "*hidden-crlf*" :text (format nil "x~aa~ab~ac~a" crlf crlf crlf crlf))
+      (setf (tuatara.buffer:buffer-line-ending b) :crlf)
+      (hide-lines-but b '(0 6 9 12))
+      (is equalp #(4 7) (tuatara.display:hidden-bounds b))
+      (is equal '((3 . 6) (9 . 12)) (tuatara.display:shown-parts b 3 12))
+      (dolist (at '(7 8))
+        (setf (tuatara.buffer:buffer-point b) at)
+        (tuatara.display:point-out-of-folds b 3)
+        (is = 9 (tuatara.buffer:buffer-point b) "from ~d" at))
+      (let ((rope (tuatara.buffer:buffer-text b)))
+        (true (tuatara.display:hidden-edit-p 8 9 4 7 rope nil))
+        (false (tuatara.display:hidden-edit-p 3 6 4 7 rope nil)))
+      ;; the line shown before the one hidden killed whole: the stretch starts at the carriage return before it
+      (tuatara.buffer:buffer-delete b 3 6)
+      (is equalp #(1 4) (tuatara.display:hidden-bounds b))
+      (false (tuatara.display:hidden-touched-p b))
+      (is equal '((0 . 3) (6 . 9)) (tuatara.display:shown-parts b 0 9)))))
+
+(define-test (display first-line-killed-before-lines-hidden)
+  ;; the first line killed whole with lines hidden after it leaves them hidden at the start of the text, made
+  ;; one with the next lines hidden when the one line shown between goes too
+  (with-test-buffer (b "*first-killed*" :text (format nil "a~%b~%c~%"))
+    (hide-lines-but b '(0 2 4 6))
+    (false (tuatara.display:hidden-edit-p 0 2 1 3 (tuatara.buffer:buffer-text b) nil))
+    (tuatara.buffer:buffer-delete b 0 2)
+    (is equalp #(0 2) (tuatara.display:hidden-bounds b))
+    (false (tuatara.display:hidden-touched-p b))
+    (is equal '((2 . 4)) (tuatara.display:shown-parts b 0 4)))
+  (with-test-buffer (b "*between-killed*" :text (format nil "a~%B~%c~%D~%"))
+    (hide-lines-but b '(2 4 6 8))
+    (is equalp #(0 2 3 5) (tuatara.display:hidden-bounds b))
+    (tuatara.buffer:buffer-delete b 2 4)
+    (false (tuatara.display:hidden-touched-p b))
+    (is equalp #(0 4) (tuatara.display:hidden-bounds b))
+    (is equal '((4 . 6)) (tuatara.display:shown-parts b 0 6))))
 
 (define-test (display screen-column-found-near-the-line-start)
   ;; a column near a line's start is found as fast however long the line goes on after it
@@ -1330,8 +1455,8 @@ for each, its layout and colours left out."
 (define-test (display rows-shown-as-before-not-made-again)
   ;; typing on one line: the screen rows that show what they showed are not
   ;; made again, so a taller window makes no more garbage for each key; the
-  ;; middle of three runs, as what other threads make meanwhile is counted
-  ;; too, in what is measured or in what is taken from it
+  ;; middle of three runs, each counted once the threads its session started
+  ;; are quiet (TYPING-GARBAGE-PER-KEY)
   (let ((text (with-output-to-string (s)
                 (dotimes (i 300) (format s "Line ~d of a plain text, long enough to fill a row of the window.~%" i))))
         (made-elsewhere '(tuatara.command::lay-out-window tuatara.command::window-highlights-for

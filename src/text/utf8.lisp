@@ -376,10 +376,10 @@ are its newlines alone."
 
 (defun summarise-sap (sap start end)
   "Scan the octets at SAP from offset START, which must start a character,
-below END, and return six values: characters (a raw byte is one), UTF-16
-code units (a raw byte is one), line ends (LINE-END-OCTET-P, a carriage
-return at END - 1 ending one), raw bytes, carriage returns, and newlines. Words of
-eight ASCII octets go at once, two at a time where no carriage return is.
+below END, and return six values: characters (a raw byte is one), UTF-16 code
+units (a raw byte is one), line ends (LINE-END-OCTET-P, a carriage return at
+END - 1 ending one), raw bytes, carriage returns, and newlines. Words of eight
+ASCII octets go at once, two at a time where no carriage return is.
 Complexity: O(END - START)."
   (declare (type sb-sys:system-area-pointer sap) (type fixnum start end) (optimize speed (safety 0)))
   (let ((chars 0) (utf16 0) (lines 0) (invalid 0) (state 0) (pending 0) (i start) (crs 0) (lfs 0)
@@ -557,12 +557,12 @@ byte's character as its one octet, any other lone surrogate as U+FFFD's three."
 without making them (CHAR-OCTET-LENGTH)."
   (loop for i from start below end sum (char-octet-length (char string i))))
 
-(defun string-octet-char-index (string octet)
+(defun string-octet-char-index (string octet &key (start 0))
   "The index in STRING of the character its octet OCTET, counted as
-STRING-OCTET-LENGTH counts them, begins: how many characters come before it;
-the length of STRING for an octet at or past its end. O(OCTET), without making
-the octets."
-  (let ((at 0) (index 0) (length (length string)))
+STRING-OCTET-LENGTH counts them from the character START, begins: how many
+characters come before it; the length of STRING for an octet at or past its
+end. O(OCTET), without making the octets."
+  (let ((at 0) (index start) (length (length string)))
     (loop while (and (< index length) (< at octet))
           do (incf at (char-octet-length (char string index)))
              (incf index))
@@ -612,9 +612,8 @@ to, as U+FFFD."
   (if (not (find-if (lambda (c) (<= #xD800 (char-code c) #xDFFF)) string :start start :end end))
       (sb-ext:string-to-octets string :external-format :utf-8 :start start :end end)
       (multiple-value-bind (out at)
-          (put-string-octets string (make-array (* 4 (- end start))
-                                                :element-type
-                                                '(unsigned-byte 8)) 0 :start start :end end)
+          (put-string-octets string (make-array (* 4 (- end start)) :element-type '(unsigned-byte 8)) 0
+                             :start start :end end)
         (subseq out 0 at))))
 
 ;;; Hashes of octets

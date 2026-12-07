@@ -363,15 +363,64 @@ LINE-END, its line's end, at the latest."
   (or (position-if-not #'space-or-tab-char-p text :start (min line-end (+ begin level)) :end line-end)
       line-end))
 
+(defparameter *org-laid-out-blocks* '("src" "example" "export" "comment")
+  "The Org blocks whose contents are not prose; a quote, verse or centred
+block is, and so is one of a name of your own (#+begin_note).")
+
+(defun laid-out-block-p (name)
+  "True when NAME, the name of a block as #+begin_NAME writes it in lower case,
+is of a block whose contents are not prose (*ORG-LAID-OUT-BLOCKS*)."
+  (and name (member name *org-laid-out-blocks* :test #'string=) t))
+
+(defparameter *org-block-line-scanner* (cl-ppcre:create-scanner "(?im)^(?:\\*+ |[ \\t]*#\\+(begin|end)_(\\S+))")
+  "Finds a headline or a #+begin_ or #+end_ line of Org; its two groups are
+which of the two and the block's name.")
+
+(defun org-block-open-after (kind name open)
+  "The block of lines kept as written that is open after a line of Org, OPEN
+being the one open before it, as the name of the block in lower case, or NIL.
+KIND is NIL for a headline, which closes it, else \"begin\" or \"end\" and NAME
+the block's name. Only a #+begin_ of a block whose contents are not prose
+\(*ORG-LAID-OUT-BLOCKS*) opens one, and only the #+end_ of the same name closes
+it: what is between, as a #+begin_quote line in source code, is its text."
+  (cond ((null kind) nil)
+        (open (if (and (string-equal kind "end") (string= name open)) nil open))
+        ((and (string-equal kind "begin") (laid-out-block-p name)) name)))
+
+(defun org-verbatim-after (text open)
+  "The block kept as written that is open after TEXT, a line of Org, OPEN
+being the one open before it (ORG-BLOCK-OPEN-AFTER); OPEN when the line is
+neither a headline nor a #+begin_ or #+end_ line."
+  (multiple-value-bind (start end group-starts group-ends) (cl-ppcre:scan *org-block-line-scanner* text)
+    (declare (ignore end))
+    (if (and start (zerop start))
+        (org-block-open-after (and (aref group-starts 0) (subseq text (aref group-starts 0) (aref group-ends 0)))
+                              (and (aref group-starts 1)
+                                   (string-downcase (subseq text (aref group-starts 1) (aref group-ends 1))))
+                              open)
+        open)))
+
+(defmethod mode-verbatim-after ((mode org-mode) text verbatim)
+  "The block open after TEXT (ORG-VERBATIM-AFTER), VERBATIM the one open before."
+  (org-verbatim-after text verbatim))
+
+(defmethod mode-verbatim-line-p ((mode org-mode) buffer line)
+  "The block whose contents are not prose that LINE is inside, as its name; the
+lines above it read on from the headline above, or as far back as
+LINES-ABOVE goes."
+  (let ((texts '()) (open nil))
+    (lines-above buffer line (lambda (text) (push text texts) (cl-ppcre:scan *org-headline-line-scanner* text)))
+    (dolist (text texts open)
+      (setf open (org-verbatim-after text open)))))
+
 (defun org-verbatim-lines (lines)
   "For each of LINES, lines of Org, whether it is inside a block whose contents
 are not prose (*ORG-LAID-OUT-BLOCKS*), a source or example block, as a list
 in their order. A headline ends such a block, as it does in Org."
-  (let ((verbatim nil))
+  (let ((open nil))
     (mapcar (lambda (line)
-              (prog1 verbatim
-                (setf verbatim (and (not (cl-ppcre:scan *org-headline-line-scanner* line))
-                                    (org-verbatim-after line verbatim)))))
+              (prog1 (and open t)
+                (setf open (org-verbatim-after line open))))
             lines)))
 
 (defun org-boxes-cleared (lines)
@@ -419,10 +468,20 @@ two values. The lines of source and example blocks are not read."
             when (= indent least) count ticked into done and count t into total
             finally (return (values done total))))))
 
-(defparameter *org-boxes-ticked-note* "  ~d of ~d ~:[checkboxes ticked~;sub-tasks done~]"
+(defparameter *org-boxes-ticked-words* '("checkboxes ticked" "sub-tasks done")
+  "What the note of a repeating task done says was counted: its checkboxes
+ticked, or its sub-tasks done.")
+
+(defun org-boxes-ticked-note (done total subtasks)
   "The line under the note of a repeating task done that says how many of its
-checkboxes were ticked then, or of its sub-tasks done, before they were
-opened again for the next time.")
+checkboxes were ticked then (DONE of TOTAL), or with SUBTASKS of its
+sub-tasks done, before they were opened again for the next time."
+  (format nil "  ~d of ~d ~a" done total (elt *org-boxes-ticked-words* (if subtasks 1 0))))
+
+(defparameter *org-boxes-ticked-scanner*
+  (cl-ppcre:create-scanner (format nil "^[ \\t]+([0-9]+) of ([0-9]+) (?:~{~a~^|~})[ \\t]*$"
+                                   (mapcar #'cl-ppcre:quote-meta-chars *org-boxes-ticked-words*)))
+  "Reads the line ORG-BOXES-TICKED-NOTE writes, the two counts groups.")
 
 (defun org-subtasks-reopened (lines done-keywords first-todo)
   "LINES, those of the sub-headlines of a repeating task and what is under
@@ -480,7 +539,7 @@ of state, how many were ticked or done under it when its headline counts them."
         ((and *org-log-repeat* (plusp (second counts)) (org-cookies-of headline text))
          ;; a note's own words go on the lines after its \\, as Org writes them
          (list (concatenate 'string (org-state-note done old now) " \\\\")
-               (format nil *org-boxes-ticked-note* (first counts) (second counts) (third counts))))
+               (org-boxes-ticked-note (first counts) (second counts) (third counts))))
         (*org-log-repeat* (list (org-state-note done old now)))))
 
 (defun org-repeat-message (rule done-for cancelled cancelling-time first-todo boxes-cleared reopened)

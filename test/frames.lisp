@@ -227,6 +227,43 @@ in INDEX's turn."
       (true (plusp reads))
       (is equal '() errors))))
 
+(defclass faltering-fake-frontend (tuatara.frontend.fake:fake-frontend)
+  ((fails :initarg :fails :reader faltering-fails
+          :documentation "Which of :SIZE and :STOP signals an error.")
+   (stop-asked :initform nil :accessor faltering-stop-asked
+               :documentation "True once it was asked to stop."))
+  (:documentation "A fake terminal whose size cannot be read, as of a client gone the moment it came, or that
+fails as it is stopped, as a display already gone may."))
+
+(defmethod tuatara.frontend:frontend-size ((f faltering-fake-frontend))
+  (if (eq (faltering-fails f) :size) (error "The client has gone") (call-next-method)))
+
+(defmethod tuatara.frontend:frontend-stop ((f faltering-fake-frontend))
+  (setf (faltering-stop-asked f) t)
+  (when (eq (faltering-fails f) :stop) (error "The display has gone")))
+
+(define-test (frames frontend-stopped-when-its-frame-cannot-open)
+  ;; a frontend started for a frame that then fails to open is not left running
+  (with-frames (editor (first)) '((0 "C-n"))
+    (let ((f (make-instance 'faltering-fake-frontend :fails :size)))
+      (fail (tuatara.command::add-frame editor f))
+      (true (faltering-stop-asked f))
+      (is equal (list first) (tuatara.command::editor-frames editor)))))
+
+(define-test (frames every-frontend-stopped-when-one-fails)
+  ;; as the editor ends, a frontend failing to stop leaves the others still to be stopped
+  (let* ((first (make-instance 'faltering-fake-frontend :fails :stop))
+         (second (make-instance 'faltering-fake-frontend :fails :stop
+                                                         :source (tuatara.frontend.fake::fake-source first))))
+    (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
+      (when scratch (tuatara.buffer:kill-buffer scratch)))
+    (without-grammar-questions
+      (tuatara.command:run-editor first :setup #'tuatara.defaults:install-defaults
+                                        :buffer (tuatara.buffer:make-buffer "*scratch*" :text "")
+                                        :start (lambda (editor) (tuatara.command::add-frame editor second))))
+    (true (faltering-stop-asked first))
+    (true (faltering-stop-asked second))))
+
 (define-test (frames last-frame-stays)
   ;; the only frame is never taken away
   (with-frames (editor (first)) '((0 "C-n"))

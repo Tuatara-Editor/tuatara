@@ -118,9 +118,52 @@ key, what is shown below it then kept in *PACKAGE-QUESTION-DETAILS*."
       (ensure-directories-exist left)
       (let ((long-ago (- (sb-posix:time) (* 8 24 3600))))
         (sb-posix:utimes left long-ago long-ago))
+      (let ((tuatara.packages::*package-cache-looked-at* nil))
+        (tuatara.packages::package-cache))
+      ;; deleted in the background
+      (true (tuatara.runtime:wait-until (lambda () (not (probe-file left))) 10))
+      (true (probe-file used)))))
+
+(define-test (packages old-versions-deleted-in-the-background)
+  ;; a version no longer wanted is gone from where it was at once, and deleted on a thread of its own
+  (let* ((where "https://example.org/prune-test.git")
+         (directory (tuatara.packages::package-directory-for where "prunepkg"
+                                                             "0123456789abcdef0123456789abcdef01234567"))
+         (threads '()))
+    (ensure-directories-exist (merge-pathnames "kept.lisp" (tuatara.io:directory-pathname directory)))
+    (alexandria:write-string-into-file "" (tuatara.io:path-join directory "kept.lisp") :if-exists :supersede)
+    (sb-int:encapsulate 'tuatara.io:delete-tree 'which-thread
+                        (lambda (function &rest arguments)
+                          (push sb-thread:*current-thread* threads)
+                          (apply function arguments)))
+    (unwind-protect
+         (progn
+           (tuatara.packages::prune-package-versions "prunepkg" where)
+           (false (tuatara.io:path-kind (string-right-trim "/" directory)))
+           (true (tuatara.runtime:wait-until
+                  (lambda ()
+                    (null (tuatara.packages::own-entries (tuatara.packages::package-kept-directory where "prunepkg")
+                                                         :directory)))
+                  10)))
+      (sb-int:unencapsulate 'tuatara.io:delete-tree 'which-thread)
+      (ignore-errors (tuatara.io:delete-tree (tuatara.packages::package-kept-directory where "prunepkg"))))
+    (true threads)
+    (false (member sb-thread:*current-thread* threads))))
+
+(define-test (packages own-compiled-marked-used)
+  ;; the packages compiled for this Tuatara are marked as used each session it asks for them, so that another
+  ;; Tuatara sharing the cache keeps them while this one is used, though it compiles nothing
+  (with-test-directory (dir)
+    (let* ((tuatara-user:*cache-directory* (namestring dir))
+           (tuatara.packages::*tuatara-identity* "sources-4")
+           (tuatara.packages::*package-cache-looked-at* nil)
+           (here (format nil "~a~a/sources-4/" (tuatara.packages::packages-compiled-directory)
+                         (tuatara.io:percent-encoded (lisp-implementation-version) :safe "._-")))
+           (long-ago (- (sb-posix:time) (* 8 24 3600))))
+      (ensure-directories-exist here)
+      (sb-posix:utimes here long-ago long-ago)
       (tuatara.packages::package-cache)
-      (true (probe-file used))
-      (false (probe-file left)))))
+      (true (> (sb-posix:stat-mtime (sb-posix:stat here)) (- (sb-posix:time) 3600))))))
 
 (define-test (packages newest-tag-by-date)
   ;; no version asked for: the tag made last, though its name sorts first; only its directory kept
@@ -641,6 +684,46 @@ after."
       (false (find-if (lambda (argument) (search "QUICKLOAD" (string-upcase argument))) command))
       (true (find-if (lambda (argument) (search "asdf:load-system" argument)) command))
       (true (search "tools/lisp-archives.sh fetch" (first said))))))
+
+(define-test (packages compiler-core-made-in-a-directory-made)
+  ;; the core is saved into the directory of compiled packages though nothing has made that directory yet
+  (with-test-directory (dir)
+    (let ((cache (namestring (merge-pathnames "not-made-yet/" dir))) (there nil))
+      (sb-int:encapsulate 'tuatara.packages::package-cache 'directory-made
+                          (lambda (function) (declare (ignore function)) cache))
+      (sb-int:encapsulate 'tuatara.io:program-output 'directory-made
+                          (lambda (function arguments &rest keys)
+                            (declare (ignore function arguments keys))
+                            (setf there (and (probe-file cache) t))
+                            (values "stopped here" nil)))
+      (sb-int:encapsulate 'tuatara.command:defer-action 'directory-made
+                          (lambda (function action &rest keys) (declare (ignore function action keys)) nil))
+      (unwind-protect (false (tuatara.packages::compiler-core))
+        (dolist (name '(tuatara.packages::package-cache tuatara.io:program-output tuatara.command:defer-action))
+          (sb-int:unencapsulate name 'directory-made)))
+      (true there))))
+
+(define-test (packages let-go-when-no-job-starts)
+  ;; a loading or a sweep whose job cannot be started holds nothing: the package is not left in hand, nor a load
+  ;; of the directory left waiting for a sweep that never runs
+  (let ((tuatara.packages::*packages-in-hand* '())
+        (tuatara.packages::*sweeping-directory* nil))
+    (sb-int:encapsulate 'tuatara.runtime:start-job-thread 'no-thread
+                        (lambda (function &rest arguments)
+                          (declare (ignore function arguments))
+                          (error "no thread could be made")))
+    (sb-int:encapsulate 'tuatara.packages::still-to-delete-p 'no-thread
+                        (lambda (function entry) (declare (ignore function entry)) t))
+    (unwind-protect
+         (progn
+           (ignore-errors (tuatara.packages::start-package-load "heldpkg" "/nonexistent/" (lambda ()) nil
+                                                                (lambda (&rest arguments)
+                                                                  (declare (ignore arguments)))))
+           (ignore-errors (tuatara.packages::sweep-next (list (list "/nonexistent/swept/" "swept" 0)) 0 0)))
+      (dolist (name '(tuatara.runtime:start-job-thread tuatara.packages::still-to-delete-p))
+        (sb-int:unencapsulate name 'no-thread)))
+    (false (assoc "heldpkg" tuatara.packages::*packages-in-hand* :test #'string=))
+    (false tuatara.packages::*sweeping-directory*)))
 
 (define-test (packages scanned-from-the-init-file)
   ;; package-scan: each load-package with :source loaded by itself, one left inside another
@@ -1997,3 +2080,13 @@ restart, or fallen back. Returns the fake frame and the two commits."
                (is equal (tuatara.io:path-join where "launch.sh") (symbol-value (find-symbol "*LAUNCHER*" :starpkg)))
                (true (symbol-value (find-symbol "*MORE*" :starpkg))))
           (when (find-package '#:starpkg) (delete-package '#:starpkg)))))))
+
+(define-test (packages listed-under-pattern-characters)
+  ;; what is in a directory whose path holds [ ] * ? is listed as it is: a package's README is found there
+  (with-test-directory (dir)
+    (let ((where (tuatara.io:slash-ended (tuatara.io:path-join (tuatara.io:native dir) "rd[1]*?"))))
+      (ensure-directories-exist (tuatara.io:directory-pathname (tuatara.io:path-join where "sub")))
+      (alexandria:write-string-into-file "* About"
+                                         (uiop:parse-native-namestring (tuatara.io:path-join where "README.org"))
+                                         :if-exists :supersede)
+      (true (tuatara.packages::package-readme where)))))

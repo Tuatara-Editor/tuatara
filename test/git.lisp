@@ -220,6 +220,30 @@ jobs' too, set back after."
           (tuatara.buffer:kill-buffer buffer)))
       (kill-buffers-visiting dir))))
 
+(define-test (git branch-spun-off)
+  ;; the commits a branch has that its upstream has not go to a new branch checked out; the branch goes back to
+  ;; its upstream, it is said so and the status is read again
+  (with-test-directory (dir)
+    (let ((repo (merge-pathnames "spin/" dir))
+          (remote (native-in dir "remote.git")))
+      (ensure-directories-exist repo)
+      (scratch-repository repo)
+      (git-output dir "init" "-q" "--bare" "-b" "main" remote)
+      (git-output repo "remote" "add" "origin" remote)
+      (git-output repo "push" "-q" "-u" "origin" "main")
+      (put-file (merge-pathnames "a.txt" repo) (format nil "one~%two~%"))
+      (git-output repo "commit" "-q" "-am" "Second")
+      (let ((f (git-session repo "a.txt"
+                            (list "M-x g i t - b r a n c h - s p i n - o f f RET" (list :until (asking "Spin off"))
+                                  "w o r k RET" (list :until (asking-said "spun off"))
+                                  (list :until (lambda () (equal "work" (tuatara.git::git-state-branch
+                                                                         (git-state-here)))))))))
+        (true (tuatara.frontend.fake:fake-frame-showing f "On work, its work spun off from main, which went back"))
+        (is equal "work" (tuatara.git::git-state-branch (git-state-here)))
+        (is string= (git-output repo "rev-parse" "origin/main") (git-output repo "rev-parse" "main"))
+        (is string= (format nil "Second~%") (git-output repo "log" "-1" "--format=%s" "work")))
+      (kill-buffers-visiting dir))))
+
 (defun git-status-here ()
   "The status buffer the test running made, when there is one."
   (find-if (lambda (b) (typep (tuatara.modes:buffer-major-mode b) 'tuatara.git::git-status-mode))
@@ -1641,6 +1665,23 @@ beside it."
       (false tick)
       (true (find-if (lambda (directory) (uiop:string-suffix-p directory "/.git/")) watched)))))
 
+(define-test (git status-being-read-waits-for-its-end)
+  ;; a status changed on disk while it is being read is looked at again when the reading ends, which wakes the
+  ;; editor, not once a second with a redisplay each time
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((tick :unset))
+      (git-session dir "a.txt"
+                   (list (list :until
+                               (lambda () (tuatara.buffer:buffer-local (git-status-here) 'tuatara.git:git-stamps)))
+                         (lambda ()
+                           (let ((status (git-status-here)))
+                             (setf (tuatara.buffer:buffer-local status 'tuatara.git::git-disk-changed) t
+                                   (tuatara.buffer:buffer-local status 'tuatara.git::git-reading) t)
+                             (unwind-protect (setf tick (tuatara.git::git-watch-tick tuatara.command:*editor*))
+                               (setf (tuatara.buffer:buffer-local status 'tuatara.git::git-reading) nil))))))
+      (is eq :waiting tick))))
+
 (define-test (git shown-text-closes-with-q)
   ;; a commit shown in a buffer of its own is read in SUPPORT state, and closes
   ;; with q
@@ -1875,6 +1916,29 @@ beside it."
                (tuatara.git::git-ignore-pattern (tuatara.io:native dir)
                                                 (concatenate 'string (tuatara.io:native dir) "sub/")))
         (sb-int:unencapsulate 'tuatara.git::git-file-here 'ignore-test)))))
+
+(define-test (git ignore-file-made-a-link-meanwhile)
+  ;; a file of patterns swapped for a link once it was found a file of its own is not read through the link
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((file (native-in dir ".gitignore")))
+      (put-file (merge-pathnames "elsewhere.txt" dir) "private words")
+      (sb-posix:symlink (native-in dir "elsewhere.txt") file)
+      (sb-int:encapsulate 'tuatara.io:path-kind 'swapped (lambda (f path &rest keys)
+                                                          (if (equal path file) :regular (apply f path keys))))
+      (unwind-protect (ignore-errors (tuatara.git::git-write-ignore-pattern file "/x"))
+        (sb-int:unencapsulate 'tuatara.io:path-kind 'swapped))
+      ;; the link is left, not made a file holding what it named
+      (false (eq :regular (tuatara.io:path-kind file :follow nil)))
+      (is string= "private words" (tuatara.io:file-text (native-in dir "elsewhere.txt"))))))
+
+(define-test (git output-paths-of-clone-and-submodule)
+  ;; clone and submodule add with no directory given write where git runs, which is checked as such
+  (flet ((paths (&rest words) (tuatara.git::git-output-paths words)))
+    (is equal '(".") (paths "clone" "https://example.invalid/a.git"))
+    (is equal '("b") (paths "clone" "https://example.invalid/a.git" "b"))
+    (is equal '(".") (paths "submodule" "add" "https://example.invalid/a.git"))
+    (is equal '("lib") (paths "submodule" "add" "https://example.invalid/a.git" "lib"))))
 
 (define-test (git conflict-staged-whole)
   ;; a hunk of a file in conflict is not made a patch: said plainly that the
@@ -3001,6 +3065,26 @@ on the PATH and the system's are both of VERSION."
   (let ((tuatara.git::*git-versions* (git-versions-of '(2 43 0))))
     (true (member "--no-lazy-fetch" (tuatara.git::git-safety (list "log")) :test #'string=))
     (false (member "--no-lazy-fetch" (tuatara.git::git-safety (list "log") :lazy-fetch t) :test #'string=))))
+
+(define-test (git diff-prefixes-of-its-own)
+  ;; a global setting that changes the a/ and b/ of a diff neither hides a file's changes nor breaks staging a hunk
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((top (tuatara.git:repository-top (namestring dir)))
+          (job (tuatara.git::make-git-job nil "Reading" nil nil t))
+          (settings (native-in dir "gitconfig")))
+      (dolist (setting '("mnemonicPrefix = true" "noprefix = true"))
+        (put-file settings (format nil "[diff]~%	~a~%" setting))
+        (git-output dir "reset" "-q")
+        (put-file (merge-pathnames "a.txt" dir) (format nil "one~%two~%"))
+        (with-environment-variable ("GIT_CONFIG_GLOBAL" settings)
+          (destructuring-bind (header &rest hunks)
+              (cdr (first (tuatara.git::git-read-diffs job top (list (list (list :unstaged "a.txt") "a.txt")))))
+            (true hunks "~a: no changes read" setting)
+            (true (nth-value 1 (tuatara.git::run-git top (tuatara.git::git-apply-arguments :stage)
+                                                     :input (tuatara.git::git-patch header hunks)))
+                  "~a: not staged" setting)
+            (is string= (format nil "a.txt~%") (git-output dir "diff" "--cached" "--name-only"))))))))
 
 (define-test (git name-not-utf-8-kept)
   ;; a file whose name is not UTF-8 is read from git with its octets kept, given back to git on its standard input

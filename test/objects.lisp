@@ -515,8 +515,11 @@ abc")
     (is string= "&e" (text-of "SPC i . SPC i - i & e C-g" ""))
     (true (search "No input method is on" (echo (run-keys "SPC i -" :text ""))))
     ;; the chart
-    (let ((f (run-keys "M-x l i s t - d i g r a p h s RET" :text "" :height 20)))
-      (true (tuatara.frontend.fake:fake-frame-showing f "Digraphs")))
+    (let ((f (run-keys "M-x l i s t - d i g r a p h s RET" :text "" :height 60)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Digraphs"))
+      ;; the common digraphs with the characters they type
+      (true (tuatara.frontend.fake:fake-frame-showing f "&'6                   ‘")))
+    (true (every #'tuatara.defaults::digraph-char tuatara.defaults::*common-digraphs*))
     (is = 1893 (length tuatara.defaults::*digraph-table*))))
 
 (define-test (objects digraph-chart-groups)

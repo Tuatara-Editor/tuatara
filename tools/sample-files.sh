@@ -22,7 +22,8 @@ printf '%b' 'Plain ASCII line\n' \
   'Emoji: 😀 🎉 👍\n' \
   'Combining: e\xcc\x81 (e + U+0301)\n' \
   'Tab:\tafter a tab\n' > "$dir/utf8.txt"
-# A CSV saved as Latin-1 by an older program: é and ü are single octets, not UTF-8
+# A CSV saved as Latin-1 by an older program: é and ü are single octets, not UTF-8; the last row is UTF-8, as in a
+# file edited by two programs
 printf 'name,city\nJos\xe9,M\xfcnchen\nFran\xe7ois,Qu\xe9bec\nZo\xc3\xab,Wellington\n' > "$dir/latin1.csv"
 # A Windows CSV: every line ends with a carriage return and a newline
 printf 'id,name,amount\r\n1,Aroha,12.50\r\n2,Tama,7.25\r\n3,Mere,19.99\r\n' > "$dir/crlf.csv"

@@ -68,11 +68,6 @@ looked at again just before they are changed, each trash once."
                                      (tuatara.io:drive-trash-sound-p (trashed-trash thing) (trashed-top thing)))))))
                    things)))
 
-(defun mount-field (raw)
-  "RAW, a field of /proc/self/mounts, its \\NNN (a space, a tab, a line feed, a
-backslash, in octal) made the characters again."
-  (tuatara.text:escaped-codes-decoded raw "\\\\([0-7]{3})" 8))
-
 (defparameter *mounts-file* "/proc/self/mounts"
   "The list of the drives mounted, as the system gives it, where the trashes of
 the drives are found (TRASH-DIRECTORIES).")
@@ -84,20 +79,16 @@ tops), each with the top the paths in it are counted from (NIL for your own),
 as a list of \(DIRECTORY . TOP)."
   (let ((uid (sb-posix:getuid))
         (found (list (cons (tuatara.io:home-trash) nil))))
-    (with-open-file (in *mounts-file* :if-does-not-exist nil)
-      (when in
-        (loop for line = (read-line in nil)
-              while line
-              do (let* ((fields (uiop:split-string line :separator " "))
-                        (top (and (second fields)
-                                  (let ((raw (second fields)))
-                                    (concatenate 'string (string-right-trim "/" (mount-field raw)) "/")))))
-                   (when top
-                     (dolist (trash (list (format nil "~a.Trash/~d/" top uid) (format nil "~a.Trash-~d/" top uid)))
-                       (when (and (not (string= trash (tuatara.io:home-trash)))
-                                  (tuatara.io:path-stamp (tuatara.io:path-join trash "info/") :failure nil)
-                                  (tuatara.io:drive-trash-sound-p trash top))
-                         (pushnew (cons trash top) found :key #'car :test #'string=))))))))
+    (dolist (line (mount-table-lines *mounts-file*))
+      (let* ((fields (uiop:split-string line :separator " "))
+             (top (and (second fields)
+                       (concatenate 'string (string-right-trim "/" (mount-field (second fields))) "/"))))
+        (when top
+          (dolist (trash (list (format nil "~a.Trash/~d/" top uid) (format nil "~a.Trash-~d/" top uid)))
+            (when (and (not (string= trash (tuatara.io:home-trash)))
+                       (tuatara.io:path-stamp (tuatara.io:path-join trash "info/") :failure nil)
+                       (tuatara.io:drive-trash-sound-p trash top))
+              (pushnew (cons trash top) found :key #'car :test #'string=))))))
     ;; one trash seen through two mounts (a bind mount) listed once
     (let ((seen '()))
       (remove-if (lambda (entry)
@@ -315,25 +306,14 @@ character (a null (NUL) among them)."
                               (tuatara.io:really-within-p (tuatara.io:nearest-directory path) top))))
            "its .trashinfo's path leads out of its drive"))))
 
-(defun trash-restore-thing (thing)
-  "Put THING back where it was: another name asked for when that one is
-taken; the directories above it made again when they are gone. Returns where
-it went, or NIL (said why)."
-  (let* ((target (trashed-path thing))
-         (target (if (tuatara.io:path-stamp target :follow nil)
-                     (read-native-path (format nil "~a is taken; put it back as: " (abbreviated-path target))
-                                       :initial (abbreviated-path target) :writing t)
-                     target)))
-    (when target
-      (handling-errors-reported ("putting back ~a" target)
-          (let ((above (tuatara.io:parent-path target)))
-            (unless (tuatara.io:path-stamp above)
-              (tuatara.io:ensure-directories above))
-            (tuatara.io:rename-path (trashed-files-path thing) target)
-            (ignoring-errors-reported ("removing ~a" (trashed-info-path thing))
-                                      (tuatara.io:remove-file (trashed-info-path thing)))
-            target)
-        (error (e) (message "~a not put back: ~a" (tuatara.io:native-file-name (trashed-path thing)) e) nil)))))
+(defun trash-restore-target (thing)
+  "Where THING is to be put back: where it was, or, that name being taken,
+another name asked for; NIL when none is given."
+  (let ((target (trashed-path thing)))
+    (if (tuatara.io:path-stamp target :follow nil)
+        (read-native-path (format nil "~a is taken; put it back as: " (abbreviated-path target))
+                          :initial (abbreviated-path target) :writing t)
+        target)))
 
 (defun trash-restore-question (things refused)
   "Ask whether to put THINGS back, answered by one key (Y-OR-N-P*), true for
@@ -355,9 +335,11 @@ left in the trash (TRASH-RESTORE-REFUSAL)."
           refused))
 
 (defun trash-restore-marked (list keys)
-  "Put the things KEYS mark in LIST back where they were, after asking
-\(TRASH-RESTORE-THING), those whose .trashinfo names no place they may go
-\(TRASH-RESTORE-REFUSAL) left in the trash, and why said; LIST read again after."
+  "Put the things KEYS mark in LIST back where they were, after asking, another
+name asked for each whose name is taken (TRASH-RESTORE-TARGET), in the
+background (RIMU-START-OPERATION), each with its .trashinfo taken away; those
+whose .trashinfo names no place they may go (TRASH-RESTORE-REFUSAL) left in
+the trash, and why said; LIST read again after."
   (let* ((things (trash-things-of list keys))
          (refused (loop for thing in things
                         for why = (trash-restore-refusal thing)
@@ -368,14 +350,20 @@ left in the trash (TRASH-RESTORE-REFUSAL)."
           ((null things)
            (message "Not put back: ~{~a~^; ~}" (trash-refused-words refused)))
           ((trash-restore-question things refused)
-           (let ((back (remove nil (mapcar #'trash-restore-thing things))))
-             (rimu-refresh-lists back :below t)
-             (trash-changed)
-             (unmark-list list)
-             (rimu-trash-read list :wait t)
-             (when back
-               (message "Put back: ~{~a~^, ~}~@[; left in the trash: ~{~a~^; ~}~]"
-                        (mapcar #'abbreviated-path back) (trash-refused-words refused))))))))
+           (let* ((infos (make-hash-table :test 'equal))
+                  (pairs (loop for thing in things
+                               for target = (trash-restore-target thing)
+                               when target
+                                 collect (cons (trashed-files-path thing) target)
+                                 and do (setf (gethash (trashed-files-path thing) infos) (trashed-info-path thing)))))
+             (when pairs
+               (rimu-start-operation :restore pairs list
+                                     :left (trash-refused-words refused)
+                                     :along (lambda (path) (gethash path infos))
+                                     :then (lambda ()
+                                             (when (live-buffer-p list)
+                                               (unmark-list list)
+                                               (rimu-trash-read list))))))))))
 
 (defun trash-delete-things (things list)
   "Delete THINGS, in the trash, for good, each with its .trashinfo, in the

@@ -4,8 +4,9 @@
 (in-package #:tuatara.command)
 
 (defun make-editor (frontend)
-  "Return an editor painting through FRONTEND with the minibuffer keys
-installed, its one who started it its first client, on its own screen."
+  "Return an editor painting through FRONTEND, the minibuffer keys installed.
+Whoever started it is its first client, and its first frame is that
+client's."
   (let ((editor (%make-editor frontend))
         (client (make-client)))
     (setf (frame-client (editor-frame editor)) client
@@ -585,12 +586,14 @@ Returns the editor."
              ;; between sessions is written
              (let ((clients (editor-clients editor)))
                (dolist (client (append (rest clients) (list (first clients))))
-                 (end-client editor client))
+                 (call-guarded 'end-client #'end-client editor client))
                (setf *exit-code* (client-exit-code (first clients))))
              (dolist (f *exit-functions*) (call-guarded f f editor))))
       (when (and *running-editor* (eq (car *running-editor*) editor))
         (setf *running-editor* nil))
       (take-in-thread-messages editor)
+      ;; one that fails to stop leaves the others to stop, the terminal among them
       (dolist (frontend (editor-frontends editor))
-        (tuatara.frontend:frontend-stop frontend)))
+        (tuatara.runtime:ignoring-errors-reported ("stopping a frontend")
+          (tuatara.frontend:frontend-stop frontend))))
     editor))

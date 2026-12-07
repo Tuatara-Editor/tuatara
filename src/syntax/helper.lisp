@@ -40,10 +40,18 @@ turned on, one is copied into USER-GRAMMAR-STORE."
   "Why the directory of grammars you added and turned on cannot be used, in
 words, or NIL (USER-GRAMMAR-STORE).")
 
+(sb-ext:defglobal **directories-found** nil
+  "What GRAMMAR-DIRECTORIES last found, (WHAT-IT-DEPENDS-ON . DIRECTORIES).")
+
 (defun store-refused-why ()
   "Why the directory of grammars you added and turned on cannot be used, in
 words, as USER-GRAMMAR-STORE last found; NIL when it can."
   **store-refused**)
+
+(defun grammar-store-directory ()
+  "The directory USER-GRAMMAR-STORE keeps grammars in, whether or not it is
+there or may be used."
+  (merge-pathnames "grammar-store/" (tuatara.io:state-directory)))
 
 (defun user-grammar-store (&key make)
   "The directory the grammars you added and turned on are kept in, as they were
@@ -53,12 +61,13 @@ a grammar is turned on, so that looking for grammars writes nothing. NIL, with
 why in **STORE-REFUSED**, when what is there is a link, no directory, or
 someone else's, or when there is none and MAKE is false; a directory of yours
 others may read or write is made yours alone."
-  (let* ((directory (merge-pathnames "grammar-store/" (tuatara.io:state-directory)))
+  (let* ((directory (grammar-store-directory))
          (name (string-right-trim "/" (uiop:native-namestring directory)))
          (stamp (tuatara.io:path-stamp name :follow nil :failure nil)))
     (when (and (null stamp) (not make))
       (return-from user-grammar-store nil))
     (unless stamp
+      (setf **directories-found** nil)
       (handler-case (sb-posix:mkdir name #o700) (sb-posix:syscall-error () nil))
       (setf stamp (tuatara.io:path-stamp name :follow nil :failure nil)))
     (let ((why (cond ((null stamp) "it cannot be made")
@@ -76,14 +85,24 @@ others may read or write is made yours alone."
 source tree's build/grammars/."
   (or *grammar-directories* (tuatara.runtime:resource-directories "grammars/" "build/grammars/")))
 
-(defun grammar-directories ()
+(defun grammar-directories (&key fresh)
   "The directories searched, in order, for the program that parses and the
 grammars: Tuatara's own (OWN-GRAMMAR-DIRECTORIES), then the copies of the
 grammars you added and turned on (USER-GRAMMAR-STORE), never taken in place
-of one of Tuatara's."
-  (let ((own (own-grammar-directories))
-        (store (user-grammar-store)))
-    (if (or (null store) (member store own :test #'equal)) own (append own (list store)))))
+of one of Tuatara's. Looked for again with FRESH, as a helper is started, or
+when the settings and environment variables they come from change, or the
+store is made; else the same list as before, found without touching the
+file system."
+  (let ((found **directories-found**)
+        (depends (list *grammar-directories* tuatara-user:*state-directory* tuatara.runtime:*source-tree*
+                       (tuatara.runtime:own-variable "XDG_STATE_HOME") (tuatara.runtime:own-variable "HOME"))))
+    (if (and found (not fresh) (equal (car found) depends))
+        (cdr found)
+        (let* ((own (own-grammar-directories))
+               (store (user-grammar-store))
+               (directories (if (or (null store) (member store own :test #'equal)) own (append own (list store)))))
+          (setf **directories-found** (cons depends directories))
+          directories))))
 
 (defun foreign-string (pointer &optional length)
   "The UTF-8 text of LENGTH octets at the foreign POINTER, as a string; without
@@ -267,42 +286,6 @@ LATE), which reads it when the connection is given back."
   (open nil :documentation "True while the connection's request is out and its reply not read whole; a
 function reading on a reply come late."))
 
-(defun foreign-grow (sap room wanted)
-  "Foreign memory of at least WANTED octets holding what SAP's ROOM octets
-held (SAP freed), and its room, as two values."
-  (let* ((new (max wanted (* 2 room) 4096))
-         (got (tuatara.io:%realloc sap new)))
-    (when (null-pointer-p got)
-      (error 'storage-condition))
-    (values got new)))
-
-(defun milliseconds-to (deadline)
-  "The milliseconds until DEADLINE (an internal real time), 0 once it has passed."
-  (max 0 (ceiling (- deadline (get-internal-real-time)) (floor internal-time-units-per-second 1000))))
-
-(defun transfer (fd sap size direction deadline)
-  "Read (DIRECTION :READ) or write (:WRITE) SIZE octets at SAP over file
-descriptor (FD) by DEADLINE, an internal real time (NIL for none): T when
-done, :ENDED when FD ended or failed first, :LATE when the deadline came
-first, with the octets moved by then as a second value. FD may be one that
-does not wait (O_NONBLOCK)."
-  (let ((done 0))
-    (loop while (< done size)
-          do (let ((moved (if (eq direction :read)
-                              (tuatara.io:%read fd (sb-sys:sap+ sap done) (- size done))
-                              (tuatara.io:%send fd (sb-sys:sap+ sap done) (- size done) 16384)))) ; MSG_NOSIGNAL
-               (cond ((plusp moved) (incf done moved))
-                     ((zerop moved) (return-from transfer :ended))
-                     (t (let ((errno (sb-alien:get-errno)))
-                          (cond ((= errno sb-posix:eintr))
-                                ((= errno sb-posix:eagain)
-                                 (when (and deadline (tuatara.runtime:deadline-passed-p deadline))
-                                   (return-from transfer (values :late done)))
-                                 (poll-fd fd (if (eq direction :read) 1 4)
-                                          (if deadline (milliseconds-to deadline) 1000)))
-                                (t (return-from transfer :ended))))))))
-    t))
-
 (defun send-descriptor (fd descriptor)
   "Ask the helper over its first connection file descriptor (FD) to take the
 socket DESCRIPTOR as a new connection (+OP-CONNECT+); NIL when it cannot be
@@ -347,7 +330,7 @@ its connections."
   (tuatara.runtime:ignoring-errors-reported ("closing a connection to the syntax helper")
     (sb-posix:close (call-fd call)))
   (dolist (sap (list (call-out call) (call-in call) (call-header call) (call-text call)))
-    (tuatara.io:%free sap)))
+    (foreign-free sap)))
 
 (defconstant +kept-room+ (* 1024 1024)
   "The most octets of memory a connection keeps for its requests and replies
@@ -362,11 +345,11 @@ after."
   (when (functionp (call-open call))
     (return-from give-back-call (read-late-reply call)))
   (when (> (call-in-room call) +kept-room+)
-    (tuatara.io:%free (call-in call))
+    (foreign-free (call-in call))
     (multiple-value-bind (in room) (foreign-grow (null-pointer) 0 4096)
       (setf (call-in call) in (call-in-room call) room (call-in-size call) 0)))
   (when (> (call-out-room call) +kept-room+)
-    (tuatara.io:%free (call-out call))
+    (foreign-free (call-out call))
     (multiple-value-bind (out room) (foreign-grow (null-pointer) 0 4096)
       (setf (call-out call) out (call-out-room call) room (call-out-size call) 0)))
   (let ((helper (call-helper call)))
@@ -414,19 +397,29 @@ can be made for is ended, as one that did not answer."
         (sb-sys:sap-ref-32 (call-out call) 8) op)
   call)
 
-(defun call-u32 (call value)
-  "Add the 32-bit number VALUE to CALL's request."
-  (call-room call 4)
-  (setf (sb-sys:sap-ref-32 (call-out call) (call-out-size call)) (ldb (byte 32 0) value))
-  (incf (call-out-size call) 4)
+(defun call-number (call value octets)
+  "Add VALUE to CALL's request as a number of OCTETS octets, 4 or 8, a negative
+one as two's complement. An error, nothing added, when it does not fit in
+them: an offset in a text larger than the parsing program reads is refused,
+never cut to its low bits."
+  (unless (tuatara.text:fits-octets-p value octets)
+    (error "~d does not fit in ~d octets" value octets))
+  (call-room call octets)
+  (let ((sap (call-out call)) (at (call-out-size call)))
+    (ecase octets
+      (4 (setf (sb-sys:sap-ref-32 sap at) (ldb (byte 32 0) value)))
+      (8 (setf (sb-sys:sap-ref-64 sap at) (ldb (byte 64 0) value)))))
+  (incf (call-out-size call) octets)
   call)
 
+(declaim (inline call-u32 call-u64))
+(defun call-u32 (call value)
+  "Add the 32-bit number VALUE to CALL's request (CALL-NUMBER)."
+  (call-number call value 4))
+
 (defun call-u64 (call value)
-  "Add the 64-bit number VALUE to CALL's request."
-  (call-room call 8)
-  (setf (sb-sys:sap-ref-64 (call-out call) (call-out-size call)) (ldb (byte 64 0) value))
-  (incf (call-out-size call) 8)
-  call)
+  "Add the 64-bit number VALUE to CALL's request (CALL-NUMBER)."
+  (call-number call value 8))
 
 (defun call-octets (call octets &key pad)
   "Add OCTETS (an octet vector) to CALL's request, with PAD, made up to a
@@ -531,7 +524,7 @@ none past its end, by DEADLINE; as TRANSFER says."
         (setf (parse-input-failed input) t size 0)))
     (setf (sb-sys:sap-ref-32 out 0) size (sb-sys:sap-ref-32 out 4) id (sb-sys:sap-ref-32 out 8) 0)
     (incf (parse-input-given input) size)
-    (transfer (call-fd call) out (+ 12 size) :write deadline)))
+    (foreign-transfer (call-fd call) out (+ 12 size) :write deadline)))
 
 (defun op-reply-most (op)
   "The most octets a reply to a request asking OP may hold. Asked for every
@@ -557,17 +550,16 @@ reply is longer than MOST octets (unless given, the most for what it asked,
 OP-REPLY-MOST); ended as LATE when late (:HUNG unless given: :SLOW for work
 that may honestly take that long). With LATE :DROP, for a reply no one needs,
 the helper is not ended for being late, the connection is closed and :LATE
-given. LATE may instead be a function of CALL,
-for a request that asks no text: the helper is then not ended for being late,
-and :LATE is given. Its reply, when it comes within *SYNTAX-HELPER-WAIT* more
-seconds, is read on a thread of its own once CALL is given back, and when it
-went well the function is called with CALL holding it, and may ask more on
-CALL; a helper that does not answer by then, or with +LATE-READERS-MOST+
-replies come late read on already, is ended as :HUNG. A reply is
-taken in as it comes, the room for it growing with what came, not with what
-its header says. CANCEL, a function of no arguments, is called now and then
-while waiting, to say a parse is to stop; INPUT is the text a parse asked
-reads."
+given. LATE may instead be a function of CALL, for a request that asks no
+text: the helper is then not ended for being late, and :LATE is given. Its
+reply, when it comes within *SYNTAX-HELPER-WAIT* more seconds, is read on a
+thread of its own once CALL is given back, and when it went well the function
+is called with CALL holding it, and may ask more on CALL; a helper that does
+not answer by then, or with +LATE-READERS-MOST+ replies come late read on
+already, is ended as :HUNG. A reply is taken in as it comes, the room for it
+growing with what came, not with what its header says. CANCEL, a function of
+no arguments, is called now and then while waiting, to say a parse is to stop;
+INPUT is the text a parse reads (a PARSE-INPUT), given as it asks."
   (let* ((helper (call-helper call))
          (sap (call-out call))
          (deadline (tuatara.runtime:deadline-in (or seconds *syntax-helper-wait*)))
@@ -576,7 +568,7 @@ reads."
           (sb-sys:sap-ref-32 sap 4) 1
           (helper-used helper) (get-internal-real-time)
           (call-open call) t)
-    (case (transfer (call-fd call) sap (call-out-size call) :write deadline)
+    (case (foreign-transfer (call-fd call) sap (call-out-size call) :write deadline)
       ;; a request not sent whole is never answered: the connection is closed when given back
       (:late (if (or (functionp late) (eq late :drop))
                  (setf (call-status call) :late)
@@ -628,11 +620,11 @@ reply read late is read on."
               ((and (zerop header-got) (tuatara.runtime:deadline-passed-p deadline)) (late 0 0))
               ;; woken every few milliseconds only to ask CANCEL; a helper ended shuts the connection
               ((and (zerop header-got)
-                    (zerop (poll-fd fd 1 (if cancel (min 5 (milliseconds-to deadline)) (milliseconds-to deadline)))))
+                    (zerop (poll-fd fd +pollin+ (min (if cancel 5 1000) (milliseconds-left deadline)))))
                (when cancel (funcall cancel)))
               (t
                (multiple-value-bind (result done)
-                   (transfer fd (sb-sys:sap+ header header-got) (- 12 header-got) :read deadline)
+                   (foreign-transfer fd (sb-sys:sap+ header header-got) (- 12 header-got) :read deadline)
                  (case result
                    (:late (late (+ header-got done) 0))
                    (:ended (dead :crashed))))
@@ -647,7 +639,7 @@ reply read late is read on."
                        (unless (and input (= size 8) (= status +op-read+)
                                     (= id (logior +top-bit+ (parse-input-number input))))
                          (dead :broken))
-                       (moved (transfer fd (call-in call) 8 :read deadline))
+                       (moved (foreign-transfer fd (call-in call) 8 :read deadline))
                        (let ((number (sb-sys:sap-ref-32 (call-in call) 0))
                              (byte (sb-sys:sap-ref-32 (call-in call) 4)))
                          (unless (and (= number (parse-input-number input))
@@ -669,7 +661,7 @@ reply read late is read on."
                                         (foreign-grow (call-in call) (call-in-room call) (+ got part))
                                       (setf (call-in call) in (call-in-room call) room)))
                                   (multiple-value-bind (result done)
-                                      (transfer fd (sb-sys:sap+ (call-in call) got) part :read deadline)
+                                      (foreign-transfer fd (sb-sys:sap+ (call-in call) got) part :read deadline)
                                     (case result
                                       ;; the header kept: read on from the octets of the body that came
                                       (:late (late 12 (+ got done)))
@@ -700,7 +692,7 @@ NIL then. A reply that cannot be right (REPLY-OVERRUN) leaves BODY with NIL."
       ;; a helper not reading its first connection is not waited for
       (let ((result (sb-thread:with-mutex ((helper-write-lock helper))
                       (and (helper-alive helper)
-                           (transfer (helper-fd helper) sap 16 :write (tuatara.runtime:deadline-in 0.1))))))
+                           (foreign-transfer (helper-fd helper) sap 16 :write (tuatara.runtime:deadline-in 0.1))))))
         (case result
           (:late (end-helper helper :hung) nil)
           (:ended (end-helper helper :crashed) nil)
@@ -710,17 +702,36 @@ NIL then. A reply that cannot be right (REPLY-OVERRUN) leaves BODY with NIL."
 
 (defun syntax-helper-program (&optional (directories (grammar-directories)))
   "The path of the program that parses for the editor, in the first of
-DIRECTORIES that has it, as that directory is written, or NIL: without it, no
-text is parsed. Shut in, it is run where its directory is shown."
-  (loop for directory in directories
-        for path = (merge-pathnames *helper-program* directory)
-        when (probe-file path) return path))
+DIRECTORIES that has it, where it really is (every link followed), or NIL:
+without it, no text is parsed. Never taken from the store of grammars you
+turned on (USER-GRAMMAR-STORE), whose files come from elsewhere, however the
+store is reached: by another spelling of its name, through a link to it, or by
+a link in place of the program that leads into it. The path given is the one
+checked, so that a link put in the program's place afterwards is not followed.
+Shut in, it is run where its directory is shown (SHUT-IN-HELPER-PROGRAM)."
+  (flet ((directory-identity (path)
+           (let ((stamp (and path (tuatara.io:path-stamp path :failure nil))))
+             (and stamp (cons (tuatara.io:stamp-dev stamp) (tuatara.io:stamp-ino stamp))))))
+    (let ((store (directory-identity (uiop:native-namestring (grammar-store-directory)))))
+      (loop for directory in directories
+            for real = (tuatara.io:real-path (merge-pathnames *helper-program* directory))
+            when (and real
+                      (or (null store)
+                          (not (equal store (directory-identity (tuatara.io:parent-path real))))))
+              return (uiop:parse-native-namestring real)))))
 
-(defun shut-in-helper-program (program)
-  "Where PROGRAM, found by SYNTAX-HELPER-PROGRAM, is run shut in: at the place
-the sandbox shows its directory (TUATARA.IO:REAL-PLACE), which a link to a
-directory under /tmp, the sandbox's own there, leaves as written."
-  (tuatara.io:real-place (uiop:native-namestring program)))
+(defun shut-in-helper-program (program directories)
+  "Where PROGRAM, found by SYNTAX-HELPER-PROGRAM in one of DIRECTORIES, is run
+shut in: within the place the sandbox shows the directory it really is in
+\(TUATARA.IO:REAL-PLACE), which a link to a directory under /tmp, the
+sandbox's own there, leaves as written."
+  (let ((native (uiop:native-namestring program)))
+    (multiple-value-bind (in name) (tuatara.io:path-directory-and-name native)
+      (let ((directory (find-if (lambda (directory) (equal (tuatara.io:real-path directory) (string-right-trim "/" in)))
+                                directories)))
+        (if directory
+            (tuatara.io:path-join (tuatara.io:real-place (uiop:native-namestring directory)) name)
+            (tuatara.io:real-place native))))))
 
 (defparameter *syntax-helper-descriptors* 256
   "The most files a program parsing for the editor may have open: its
@@ -775,7 +786,7 @@ holds already."
                    (unwind-protect
                         (if (eq :ready (tuatara.io:sandbox-status))
                             (progn (setf how :shut-in)
-                                   (tuatara.io:sandbox-start (shut-in-helper-program program) places stream
+                                   (tuatara.io:sandbox-start (shut-in-helper-program program places) places stream
                                                              :memory memory :directories places
                                                              :processes processes :descriptors descriptors
                                                              :ended (lambda ()
@@ -888,11 +899,12 @@ buffer's text is its own. Three different texts are three, by design."
              (if file (text-key :file file) (text-key :text (tuatara.buffer:buffer-text holder)))))
           (t holder))))
 
-(defun end-helper (helper why &key (wait t))
+(defun end-helper (helper why &key (wait (waiting-allowed-p)))
   "Mark HELPER as ended, WHY being :CRASHED, :HUNG, :SLOW, :BROKEN or
 :STOPPED: its process is ended, its end waited for here, or in another
-thread unless WAIT; the calls waiting for it find it gone, and the next
-helper wanted in its place is started afresh."
+thread unless WAIT, which is true unless this thread must not wait (the
+editor's own, WAITING-ALLOWED-P); the calls waiting for it find it gone, and
+the next helper wanted in its place is started afresh."
   (let ((first (sb-thread:with-mutex ((helper-write-lock helper))
                  (when (helper-alive helper)
                    (setf (helper-alive helper) nil
@@ -985,7 +997,8 @@ started in the background, the editor woken once it is."
             (sb-thread:with-mutex ((cdr (assoc kind **kept-locks**)))
               ;; started meanwhile by another thread
               (or (known-kept-helper key)
-                  (let ((helper (start-helper (cdr key) kind)))
+                  (let* ((key (cons kind (grammar-directories :fresh t)))
+                         (helper (start-helper (cdr key) kind)))
                     (when helper
                       (let ((old (sb-thread:with-mutex (**helpers-lock**)
                                    (prog1 (loop for (k . h) in **kept-helpers**
@@ -997,9 +1010,8 @@ started in the background, the editor woken once it is."
                     helper)))
             (let ((cell (assoc kind **kept-starting**)))
               (unless (shiftf (cdr cell) t)
-                (start-in-background (lambda ()
-                                       (unwind-protect (kept-helper kind)
-                                         (setf (cdr cell) nil)))))
+                (start-in-background (lambda () (kept-helper kind))
+                                     (lambda () (setf (cdr cell) nil))))
               nil)))))
 
 (defvar *helper* :none
@@ -1057,7 +1069,7 @@ takes more than a moment."
   "The work of START-OWN-HELPER, room made: the start, AT-ONCE within
 TUATARA.IO:HOLDING-STARTER; a helper started for a buffer killed meanwhile
 ended, ended in the background AT-ONCE."
-  (let ((helper (start-helper (grammar-directories) :own :at-once at-once :held at-once)))
+  (let ((helper (start-helper (grammar-directories :fresh t) :own :at-once at-once :held at-once)))
     (cond ((not (helper-p helper)) helper)
           (t (setf (helper-kept helper) kept
                    (helper-buffer helper) buffer)
@@ -1078,13 +1090,13 @@ ended, ended in the background AT-ONCE."
        t))
 
 (defun buffer-helper (buffer)
-  "The helper to parse BUFFER's text: the shared one when
-HOST-TRUSTED-TEXT-P says so (a file of a project you trust), its
-own helper ended then; else its own, the one it has running or one started
-now, one at a time for a buffer whatever thread asks. NIL when none can be
-had (no sandbox). Starting a helper takes a moment: see BUFFER-HELPER-SOON
-for a thread that must not wait. What went wrong in its text is kept with
-the buffer (FAULTED-NAMES), whichever helper parses it."
+  "The helper to parse BUFFER's text: the shared one when HOST-TRUSTED-TEXT-P
+says so (a file of a project you trust), its own helper ended then; else its
+own, the one it has running or one started now, one at a time for a buffer
+whatever thread asks. NIL when none can be had (no sandbox). Starting a helper
+takes a moment: see BUFFER-HELPER-SOON for a thread that must not wait. What
+went wrong in its text is kept with the buffer (FAULTED-NAMES), whichever
+helper parses it."
   (let ((own (tuatara.buffer:buffer-local buffer :syntax-helper)))
     (cond ((buffer-text-trusted-p buffer)
            (when (and own (helper-alive own)) (forget-buffer-helper buffer))
@@ -1115,9 +1127,9 @@ the text shown uncoloured meanwhile."
                   (and (helper-p started) started))))
           (t (unless (tuatara.buffer:buffer-local buffer :syntax-helper-starting)
                (setf (tuatara.buffer:buffer-local buffer :syntax-helper-starting) t)
-               (start-in-background (lambda ()
-                                      (unwind-protect (buffer-helper buffer)
-                                        (setf (tuatara.buffer:buffer-local buffer :syntax-helper-starting) nil)))))
+               (start-in-background
+                (lambda () (buffer-helper buffer))
+                (lambda () (setf (tuatara.buffer:buffer-local buffer :syntax-helper-starting) nil))))
              nil))))
 
 (defparameter *helper-setting-names*
@@ -1132,19 +1144,25 @@ thread a parse runs in as they are where it was asked for.")
 for work on another thread."
   (tuatara.runtime:carry-settings *helper-setting-names* #'funcall))
 
-(defun start-in-background (function)
-  "Call FUNCTION, which starts a helper, in a thread of its own, then wake the
-editor (HOST-WAKE) to show what it now parses."
-  (tuatara.runtime:make-guarded-thread
-   (tuatara.runtime:carry-settings *helper-setting-names*
-                                   (lambda ()
-                                     (tuatara.runtime:ignoring-errors-reported
-                                         ("starting a syntax helper in the background")
-                                       (funcall function))
-                                     (tuatara.runtime:ignoring-errors-reported
-                                         ("waking the editor after a helper started")
-                                       (tuatara.runtime:host-wake tuatara.runtime:*host*))))
-   :name "syntax helper starting in the background"))
+(defun start-in-background (function done)
+  "Call FUNCTION, which starts a helper, in a thread of its own, then DONE, a
+function of no arguments, whatever became of it, then wake the editor
+\(HOST-WAKE) to show what it now parses. With no thread to be had, DONE is
+called at once, so that a start may be asked for again."
+  (unless (tuatara.runtime:ignoring-errors-reported ("starting a thread for a syntax helper")
+            (tuatara.runtime:make-guarded-thread
+             (tuatara.runtime:carry-settings *helper-setting-names*
+                                             (lambda ()
+                                               (unwind-protect
+                                                    (tuatara.runtime:ignoring-errors-reported
+                                                        ("starting a syntax helper in the background")
+                                                      (funcall function))
+                                                 (funcall done))
+                                               (tuatara.runtime:ignoring-errors-reported
+                                                   ("waking the editor after a helper started")
+                                                 (tuatara.runtime:host-wake tuatara.runtime:*host*))))
+             :name "syntax helper starting in the background"))
+    (funcall done)))
 
 (defgeneric host-buffer-shown-p (host buffer)
   (:documentation "True while BUFFER's text is shown, asked from any thread: a helper of a buffer

@@ -257,10 +257,11 @@ buffer killed meanwhile is dropped."
 (defun buffers-state (list-buffer)
   "What *Buffers* LIST-BUFFER is made from: the buffer order, the buffers
 \(*BUFFER-ORDER*, TUATARA.BUFFER:*BUFFERS*) and the buffer wheel as they stand,
-each client with whether it ended and is kept, when the list shows a group for
-each, then each live buffer in its order, with its name, whether it is modified
+the client the list is drawn for and each client with whether it ended and is
+kept, when the list shows a group for each, then each live buffer in its order, with its name, whether it is modified
 and read-only, its size, its mode, its file, the group it lists and its clients."
   (list* *buffer-order* tuatara.buffer:*buffers* (buffer-wheel)
+         (and (client-groups-p) (current-client))
          (and (client-groups-p)
               (mapcar (lambda (client) (list client (client-ended client) (client-kept-p *editor* client)))
                       (editor-clients *editor*)))
@@ -276,11 +277,12 @@ and read-only, its size, its mode, its file, the group it lists and its clients.
 stands, nothing made. The buffers stand in the same order while the buffer
 order, the list of buffers and the wheel are the very lists STATE holds, for
 each change to them makes a list anew."
-  (destructuring-bind (order buffers wheel clients &rest rows) state
+  (destructuring-bind (order buffers wheel current clients &rest rows) state
     (and (eq order *buffer-order*) (eq buffers tuatara.buffer:*buffers*) (eq wheel (buffer-wheel))
          (if (client-groups-p)
              (let ((now (editor-clients *editor*)))
-               (and (= (length now) (length clients))
+               (and (eq current (current-client))
+                    (= (length now) (length clients))
                     (loop for client in now
                           for (was ended kept) in clients
                           always (and (eq client was) (eq ended (client-ended client))
@@ -477,7 +479,8 @@ killed together: *Messages* and the scratch buffers are among them."
                        (remove except (if (or (client-p root) (consp root))
                                           (section-members sections root)
                                           (project-buffers root))))))
-    (cond (none (message "The buffers in no project are not killed together: mark them (m), then D"))
+    (cond (none (message "~a" (format-with-keys nil "The buffers in no project are not killed together: mark them ~
+                                                  (\\[list-mark-entry]), then \\[list-delete-marked]")))
           ((null targets) (message "No buffer on this line"))
           (t (multiple-value-bind (question details)
                  (list-question "Kill" "buffer" targets

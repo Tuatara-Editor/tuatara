@@ -76,7 +76,8 @@ none; a drawing given up for another picture is let go."
         (cond ((consp wanted)
                (when (image-view-step-from buffer view (cdr wanted))
                  (return-from tuatara.runtime:job-take-in)))
-              ((and wanted (plusp wanted))
+              ;; the pictures unread still when the drawing failed: the failure said, not the picture asked for
+              ((and wanted (plusp wanted) (listp (image-view-pictures view)))
                (if (< wanted (length (image-view-pictures view)))
                    (return-from tuatara.runtime:job-take-in (image-view-start buffer view wanted))
                    (message "~a keeps no picture ~d" (tuatara.io:native-file-name (image-view-path view))

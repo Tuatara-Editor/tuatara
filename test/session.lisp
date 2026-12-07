@@ -288,6 +288,7 @@ A session file not of its own kind is left alone, nothing in it evaluated. Off, 
         (tuatara-user:*keep-session-interval* 0)
         (tuatara.defaults::*session-looked* nil)
         (tuatara.defaults::*session-written* nil)
+        (tuatara.defaults::*session-time* nil)
         (tuatara.command:*last-input-time* (get-internal-real-time))
         (writes 0)
         (counter 0))
@@ -310,6 +311,34 @@ A session file not of its own kind is left alone, nothing in it evaluated. Off, 
       (sb-int:unencapsulate 'tuatara.defaults::session-lines 'count-test)
       (sb-int:unencapsulate 'tuatara.defaults::session-writer 'count-test)
       (setf tuatara.defaults::*session-written* nil))))
+
+(define-test (session time-alone-not-written-again)
+  ;; a session whose only change is the time going on, as the end of a client still running, is not written again
+  (let ((tuatara-user:*keep-session* t)
+        (tuatara.defaults::*session-looked* nil)
+        (tuatara.defaults::*session-written* nil)
+        (tuatara.defaults::*session-time* nil)
+        (tuatara.command:*last-input-time* (get-internal-real-time))
+        (writes 0))
+    (sb-int:encapsulate 'tuatara.defaults::session-lines 'time-test
+                        (lambda (function editor &optional (now (get-universal-time)))
+                          (declare (ignore function editor))
+                          (list (format nil "client 1 0 ~d -" now))))
+    (sb-int:encapsulate 'tuatara.defaults::session-writer 'time-test
+                        (lambda (function &rest arguments)
+                          (declare (ignore function arguments))
+                          (lambda () (incf writes))))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::session-tick nil)
+           (sleep 1.1)
+           (setf tuatara.defaults::*session-looked* nil
+                 tuatara.command:*last-input-time* (get-internal-real-time))
+           (tuatara.defaults::session-tick nil)
+           (sleep 0.2)
+           (is = 1 writes))
+      (sb-int:unencapsulate 'tuatara.defaults::session-lines 'time-test)
+      (sb-int:unencapsulate 'tuatara.defaults::session-writer 'time-test))))
 
 (define-test (session scratch-buffers-kept-as-listed)
   ;; every scratch buffer listed is kept in the session as a scratch buffer, one added to the list too

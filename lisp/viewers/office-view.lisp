@@ -59,12 +59,32 @@ text.
      :container :zip
      :kinds (:pptx)
      :read pptx-read-note)
-    (:kind :doc :words "Word document of before 2007" :names ("doc" "dot") :container :ole :kinds (:ole))
-    (:kind :xls :words "Excel workbook of before 2007" :names ("xls" "xlt") :container :ole :kinds (:ole))
-    (:kind :ppt :words "PowerPoint presentation of before 2007" :names ("ppt" "pot" "pps") :container :ole
+    (:kind :doc
+     :words "Word document of before 2007"
+     :names ("doc" "dot")
+     :container :ole
      :kinds (:ole))
-    (:kind :odt :words "OpenDocument text" :names ("odt" "ott") :container :zip :kinds (:odt) :read odf-read-note)
-    (:kind :ods :words "OpenDocument spreadsheet" :names ("ods" "ots") :container :zip :kinds (:ods)
+    (:kind :xls
+     :words "Excel workbook of before 2007"
+     :names ("xls" "xlt")
+     :container :ole
+     :kinds (:ole))
+    (:kind :ppt
+     :words "PowerPoint presentation of before 2007"
+     :names ("ppt" "pot" "pps")
+     :container :ole
+     :kinds (:ole))
+    (:kind :odt
+     :words "OpenDocument text"
+     :names ("odt" "ott")
+     :container :zip
+     :kinds (:odt)
+     :read odf-read-note)
+    (:kind :ods
+     :words "OpenDocument spreadsheet"
+     :names ("ods" "ots")
+     :container :zip
+     :kinds (:ods)
      :read odf-read-note)
     (:kind :odp
      :words "OpenDocument presentation"
@@ -249,6 +269,14 @@ judged (PAGES' :VIEWED-STAMP, else FILE-VIEW-STAMP)."
                                 :same-as same-as)))
                        :name "tuatara office reading")))))
 
+(defun office-reading-saved (buffer)
+  "After-save function: a buffer of an Office document read as text, saved
+as a file of its own, holds that copy from now on, no longer the document;
+\\`T' types again, no longer showing its pages."
+  (when (and (tuatara.buffer:buffer-local buffer 'office-pages) (tuatara.buffer:buffer-file buffer))
+    (setf (tuatara.buffer:buffer-local buffer 'office-pages) nil
+          (buffer-owned-keymap buffer 'office-reading) nil)))
+
 (define-command office-view-pages ()
   "Show the pages of the Office document read as text here, in its place."
   (let ((pages (tuatara.buffer:buffer-local (current-buffer) 'office-pages)))
@@ -303,7 +331,9 @@ show."
                nil)))))
 
 (defun install-office-view ()
-  "Have Office documents visited shown as their pages or read as text, and bind \\`T' in their text."
+  "Have Office documents visited shown as their pages or read as text, and bind \\`T' in their text, until
+it is saved as a file of its own."
   (define-key *office-reading-keymap* "T" 'office-view-pages)
+  (pushnew 'office-reading-saved *after-save-functions*)
   (pushnew 'office-view-visit *file-views*)
   (pushnew 'office-view-visit *sandboxed-file-views*))

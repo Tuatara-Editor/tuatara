@@ -6,7 +6,8 @@
 ;;;; loaded. Its answers are methods beside what they come from: the wake in
 ;;;; editor.lisp, a hook's failure said in editor.lisp, a job tied to its
 ;;;; frame in frames.lisp. The words commands show for how a program run shut
-;;;; in went (SANDBOX-OUTCOME-WORDS) are here too.
+;;;; in went (SANDBOX-OUTCOME-WORDS) are here too, with what such a program is
+;;;; shown of the paths it works on (SANDBOX-SHOWN-PATHS).
 
 (in-package #:tuatara.command)
 
@@ -21,20 +22,22 @@
   (tuatara.io:buffer-plaintext-p buffer))
 
 (defun sandbox-outcome-words (outcome said &key (label "the program")
-                                                   (seconds-setting 'tuatara-user:*sandbox-seconds*))
+                                                   (seconds-setting 'tuatara-user:*sandbox-seconds*)
+                                                   (seconds (symbol-value seconds-setting)))
   "Why a program run shut in (SANDBOX-RUN) gave nothing, as a sentence
 beginning with LABEL, from how it went, OUTCOME, and what it SAID, as
 SANDBOX-RUN gives them. For :UNAVAILABLE, there is no sandbox here, and SAID
-says why. For :TIMEOUT, it was stopped after the seconds SECONDS-SETTING (a
-setting's symbol) holds; for :CANCELLED, you stopped it. For :TOO-MUCH, it
+says why. For :TIMEOUT, it was stopped after SECONDS, the seconds
+SECONDS-SETTING (a setting's symbol) holds unless given, the setting named
+when they are its; for :CANCELLED, you stopped it. For :TOO-MUCH, it
 printed more than it may; for :FILE-LIMIT, it wrote a file larger than it
 may. For any other OUTCOME it failed, and the first line of SAID is given.
 NIL for :DONE."
   (case outcome
     (:done nil)
     (:unavailable (format nil "~a runs only shut in the sandbox, and there is none here: ~a" label said))
-    (:timeout (format nil "~a was stopped after ~d seconds (~(~a~))"
-                      label (symbol-value seconds-setting) seconds-setting))
+    (:timeout (format nil "~a was stopped after ~d seconds~@[ (~(~a~))~]"
+                      label seconds (and (eql seconds (symbol-value seconds-setting)) seconds-setting)))
     (:cancelled (format nil "~a was stopped" label))
     (:too-much (format nil "~a printed more than it may" label))
     (:file-limit (format nil "~a was stopped: it wrote a file larger than it may" label))
@@ -42,3 +45,9 @@ NIL for :DONE."
          (format nil "~a failed~@[: ~a~]" label
                  (and (plusp (length line))
                       (escape-controls (subseq line 0 (min 300 (length line))))))))))
+
+(defun sandbox-shown-paths (paths)
+  "What a program shut in the sandbox comparing or merging the files or
+directories PATHS is shown of them: each alone, read only, but /dev/null,
+which the sandbox has of its own."
+  (remove-duplicates (remove "/dev/null" paths :test #'string=) :test #'string=))

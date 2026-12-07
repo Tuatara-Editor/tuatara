@@ -69,7 +69,8 @@ explains the safe visit.
 A /client/ is one screen showing the daemon, with a frame of its own and
 buffers of its own. When you close a client, its buffers stay in the daemon.
 Another client can take them up. A client started while the daemon is still
-starting waits for it and says so.
+starting waits for it and says so. One that is greeted while the daemon stops
+is told =The daemon is stopping=.
 
 *** Names for several daemons
 
@@ -226,7 +227,10 @@ choose.
 
 The buffers of encrypted files are an exception. They close with their client,
 and what was copied from them goes too, so that their text does not outlive
-the person who opened them.
+the person who opened them. One with changes not saved is asked about first:
+~s~ saves it, ~l~ closes it without saving, ~C-g~ keeps the client. When the
+save is refused, the client stays; when it goes on in the background, the
+client closes once it is done.
 
 *** Commands and settings for clients
 

@@ -87,10 +87,11 @@ of two lists of three numbers from 0 to 1, or NIL; kept by GTK's thread.")
 
 (define-record (frame (:constructor make-frame (rows)) (:copier nil))
   "What the window shows: ROWS, a vector with each row's (STRING FACE SPANS
-SCALES OVER PARTS) or NIL, the cursor at CURSOR-ROW and CURSOR-COLUMN, CURSOR-SHAPE :block, :bar
-or :underline, in CURSOR-COLOUR (as faces take colours; NIL for the text's),
-and IMAGES, the pictures over the rows, each (IMAGE ROW COLUMN COLUMNS ROWS
-OFFSET), as TUATARA.FRONTEND:FRONTEND-PUT-IMAGE takes them."
+SCALES OVER PARTS) or NIL, the cursor at CURSOR-ROW and CURSOR-COLUMN,
+CURSOR-SHAPE :block, :bar or :underline, in CURSOR-COLOUR (as faces take
+colours; NIL for the text's), and IMAGES, the pictures over the rows, each
+\(IMAGE ROW COLUMN COLUMNS ROWS OFFSET), as TUATARA.FRONTEND:FRONTEND-PUT-IMAGE
+takes them."
   (rows #() :type simple-vector :documentation "The rows of FRAME, each (STRING FACE SPANS SCALES OVER PARTS) or NIL.")
   (cursor-row 0 :documentation "The row FRAME's cursor is on.")
   (cursor-column 0 :documentation "The column FRAME's cursor is at.")
@@ -137,8 +138,8 @@ asked for and not yet made.")
    (clipboard-out :initform nil :accessor gtk-clipboard-out :documentation "Text on its way to the clipboard.")
    (primary-out :initform nil :accessor gtk-primary-out :documentation "Text on its way to the primary selection.")
    (clipboard-in :initform nil :accessor gtk-clipboard-in :documentation "The text of the clipboard or
-primary selection as last read for a paste: :WAITING while the read is under way, :NONE when it held no
-text, NIL when no read is wanted.")
+primary selection as last read for a paste: the read's number (READ-CLIPBOARD-NOW) while it is under way,
+:NONE when it held no text, NIL when no read is wanted.")
    (scroll :initform 0d0 :accessor gtk-scroll :documentation "Wheel movement not yet turned into whole turns.")
    (pointer :initform nil :accessor gtk-pointer :documentation "Where the pointer last was over the
 window, (X . Y) in pixels, or NIL.")
@@ -281,7 +282,7 @@ from F's window: naming the frame F shows."
   "Define a function for GTK to call, whose C function pointer (CALLBACK NAME)
 is given to GTK. NAME-AND-OPTIONS is its name, or a list of its name and
 :FAILED FORM. RETURN-TYPE and each of ARGUMENTS, (ARGUMENT TYPE), are of the
-types TUATARA.IO:C-TYPE knows: a :string argument is read as text, a :boolean
+types TUATARA.RUNTIME:C-TYPE knows: a :string argument is read as text, a :boolean
 result given as GLib's truth value. An error in BODY is reported on the error
 output and answered with the value of FORM (NIL by default) rather than
 taking the editor down with GTK's thread, never unwinding through GTK."
@@ -454,19 +455,18 @@ with FONT the full name that chooses each at SIZE (Pango units), sorted by name.
     (pango-font-family-list-faces family
                                   (sb-alien:alien-sap (sb-alien:addr faces))
                                   (sb-alien:alien-sap (sb-alien:addr found)))
-    (let ((array faces))
-      (unwind-protect
-           (sort (loop for i below found
-                       for face = (sb-sys:sap-ref-sap array (* sb-vm:n-word-bytes i))
-                       unless (pango-font-face-is-synthesized face)
-                         collect (let ((description (pango-font-face-describe face)))
-                                   (unwind-protect
-                                        (progn (pango-font-description-set-size description size)
-                                               (list (pango-font-face-get-face-name face)
-                                                     (pango-font-description-to-string description)))
-                                     (pango-font-description-free description))))
-                 #'string-lessp :key #'first)
-        (g-free array)))))
+    (unwind-protect
+         (sort (loop for i below found
+                     for face = (sb-sys:sap-ref-sap faces (* sb-vm:n-word-bytes i))
+                     unless (pango-font-face-is-synthesized face)
+                       collect (let ((description (pango-font-face-describe face)))
+                                 (unwind-protect
+                                      (progn (pango-font-description-set-size description size)
+                                             (list (pango-font-face-get-face-name face)
+                                                   (pango-font-description-to-string description)))
+                                   (pango-font-description-free description))))
+               #'string-lessp :key #'first)
+      (g-free faces))))
 
 (defmethod tuatara.frontend:frontend-font-faces ((f gtk-frontend))
   (let ((size (with-gtk-float-traps (load-gtk-libraries) (font-size-in-use))) (all '()))
@@ -556,7 +556,8 @@ those the desktop's theme names for windows, else GTK's own. On GTK's thread."
         (queue-push (frontend-queue f) (tuatara.frontend:make-event :tick))))))
 
 (define-callback on-desktop-font-changed :void ((settings :pointer) (key :pointer) (data :pointer))
-  (declare (ignore settings key))
+  (declare (ignore key))
+  (desktop-font-changed settings)
   (let ((f (data-window data)))
     (when f (follow-font-setting f))))
 
@@ -602,6 +603,11 @@ waiting."
            (not (plusp (tuatara.runtime:seconds-left deadline)))))
      :message "Waiting for the clipboard..." :grace 1/5)))
 
+(defvar *clipboard-reads* (list 0)
+  "A list holding the number of the last read of a clipboard for a paste
+(READ-CLIPBOARD-NOW), by which an answer that comes after its read gave up is
+told from the answer to the next.")
+
 (defun read-clipboard-now (f primary)
   "The text of F's clipboard, or with PRIMARY its primary selection: as kept
 when it is watched (the clipboard, TUATARA.COMMAND:WAIT-FOR-CLIPBOARD-TEXT);
@@ -611,12 +617,13 @@ then on; NIL when there is none or \\`C-g' gave up on waiting for it."
     (when kept
       (multiple-value-bind (text watched) (tuatara.command:wait-for-clipboard-text kept)
         (when watched (return-from read-clipboard-now text)))))
-  (sb-thread:with-mutex ((gtk-lock f))
-    (setf (gtk-clipboard-in f) :waiting)
-    (g-idle-add (if primary (callback on-read-primary) (callback on-read-clipboard)) (window-data f)))
-  ;; a clipboard that does not answer within a second counts as none
-  (let ((answered (wait-for-clipboard f (lambda () (not (eq (gtk-clipboard-in f) :waiting))))))
-    (let ((text (sb-thread:with-mutex ((gtk-lock f)) (shiftf (gtk-clipboard-in f) nil))))
+  (let ((read (1+ (sb-ext:atomic-incf (car *clipboard-reads*)))))
+    (sb-thread:with-mutex ((gtk-lock f))
+      (setf (gtk-clipboard-in f) read)
+      (g-idle-add (if primary (callback on-read-primary) (callback on-read-clipboard)) (sb-sys:int-sap read)))
+    ;; a clipboard that does not answer within a second counts as none
+    (let* ((answered (wait-for-clipboard f (lambda () (not (eql (gtk-clipboard-in f) read)))))
+           (text (sb-thread:with-mutex ((gtk-lock f)) (shiftf (gtk-clipboard-in f) nil))))
       ;; the first paste starts the watch, as the terminal does: what is copied is kept only for an editor that pastes
       (when (and answered (not primary) (not *clipboard-kept*))
         (setf *clipboard-kept* (tuatara.frontend:make-clipboard-kept))

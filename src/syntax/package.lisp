@@ -3,19 +3,20 @@
 
 (defpackage #:tuatara.syntax
   (:use #:cl #:alexandria)
-  (:import-from #:tuatara.io #:sap-octets #:with-foreign-memory #:poll-fd #:socket-pair #:send-with-descriptors)
-  (:import-from #:tuatara.runtime #:define-record #:define-setting #:null-pointer #:null-pointer-p)
+  (:import-from #:tuatara.io #:sap-octets #:with-foreign-memory #:poll-fd #:socket-pair #:send-with-descriptors
+                #:foreign-grow #:foreign-free #:foreign-transfer #:+pollin+)
+  (:import-from #:tuatara.runtime #:define-record #:define-setting #:null-pointer #:null-pointer-p #:milliseconds-left)
   (:import-from #:tuatara.text #:*fold-table* #:needle-at-p #:scan-chunk #:scan-chunk-backward #:+near-octets+)
   (:import-from #:tuatara-user #:*syntax-helper-unconfined*)
   (:documentation "The search and regex interface, the tree-sitter binding, parsing in the
 background, colouring and moving by syntax.")
-  (:export #:url-pattern #:search-forward #:search-backward #:case-fold-p #:*serial-window* #:*parallel-piece*
+  (:export #:url-scanner #:search-forward #:search-backward #:case-fold-p #:*serial-window* #:*parallel-piece*
            #:by-pattern-p #:named-pattern-p #:own-named-pattern-p #:forget-own-named-pattern
            #:compile-regex #:compile-pattern #:compile-pattern-or-why #:*regex-thorough* #:regex-search-forward
            #:regex-search-backward
            #:regex-search-all #:regex-within-line-p #:regex-line-alone-p #:regex-reach #:fold-class
            #:literal-pattern-p #:regex-special-char-p #:regex-case-fold-p #:map-regex-matches #:matched-text
-           #:map-slice-matches #:make-decoder
+           #:regex-fixed-place-finder #:map-slice-matches #:make-decoder
            #:with-decoder #:*regex-longest-match* #:+regex-overlap+
            #:map-literal-matches #:collect-matches #:join-pieces #:bracket-end #:pattern-refused #:pattern-refused-words
            #:pattern-group-count

@@ -1236,6 +1236,16 @@ stands around takes it off).")
       (declare (ignore f))
       (is string= (format nil "* Tasks [0/1]~%- [ ] b~%") (session-text editor)))))
 
+(define-test (simple zap-to-char-follows-the-mode)
+  ;; M-z up to the words of an Org checkbox item leaves point where the kill was once the cookie above
+  ;; is counted again, one character narrower
+  (let ((text (format nil "* T [1/10]~%- [X] a~%- [ ] b~%~{- [ ] ~a~%~}" (loop for i from 1 to 8 collect i))))
+    (multiple-value-bind (f editor) (run-keys "C-n C-n M-z b" :file (records-file text :type "org") :width 60)
+      (declare (ignore f))
+      (is string= (format nil "* T [1/9]~%- [X] a~%b~%~{- [ ] ~a~%~}" (loop for i from 1 to 8 collect i))
+          (session-text editor))
+      (is = 18 (session-point editor)))))
+
 (define-test (simple yank-refused-leaves-the-mark)
   ;; a yank the read-only buffer refuses leaves the mark and the mark ring as they were
   (multiple-value-bind (f editor) (run-keys "C-SPC C-f C-f M-w C-e C-x C-q C-y" :text "abcdef" :width 60)

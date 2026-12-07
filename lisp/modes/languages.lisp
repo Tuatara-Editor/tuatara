@@ -857,8 +857,8 @@ memory, or that memory ran short, and it was given up."
                 grammar buffer
                 (and (plusp (tuatara.syntax:parsers-let-go)) (not (shiftf *memory-low-said* t)))))
       (t
-       (message "The ~a grammar took too long to read ~a (over ~,0f seconds): its colours are off in that buffer."
-                grammar buffer (tuatara.syntax:parse-time-limit bytes))))))
+       (message "The ~a grammar took too long to read ~a (over ~a): its colours are off in that buffer."
+                grammar buffer (tuatara.dates:duration-words (tuatara.syntax:parse-time-limit bytes)))))))
 
 (defmethod tuatara.syntax:host-must-not-wait-p ((host defaults-host))
   "True on the thread of the editor running (ON-EDITOR-THREAD-P)."

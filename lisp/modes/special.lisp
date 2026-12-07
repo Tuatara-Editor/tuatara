@@ -274,10 +274,12 @@ lines leave out (NIL) skipped; as a second value, a vector of the line (from
   "Make PIECES (as PIECES-TEXT joins them, the keys marked in them shown with
 KEYS) the text of BUFFER, read-only (SET-MADE-TEXT, with KEY and REFILL), and
 put point back. PIECES may be a function of no arguments making them: it is
-called, and called again when the text is made again (\\[revert-buffer]), unless
-REFILL says otherwise. REDRAW, a function of BUFFER, draws it again from what
-it holds, when its marks or folds change, where making it again (REFILL) would
-read the disk (REDRAW-LIST). ENTRIES, a list or a vector, are what the lines
+called, and called again when the text is made again (\\[revert-buffer]), with
+the same FIRST-LINE, KEYS, KEY, REDRAW and MARK-KEY, unless REFILL says
+otherwise; such PIECES take no ENTRIES, which would not be made again.
+REDRAW, a function of BUFFER, draws it again from what it holds, when its
+marks or folds change, where making it again (REFILL) would read the disk
+\(REDRAW-LIST). ENTRIES, a list or a vector, are what the lines
 from line FIRST-LINE on show, one each, for LIST-ENTRY-AT; MARK-KEY, a
 function of an entry, gives what a mark on it is kept by (ENTRY-MARK-KEY), NIL
 for an entry that takes none. POINT :keep keeps point on the entry it was on
@@ -292,13 +294,48 @@ start of that line, one of the entries' lines when there are ENTRIES. Each
 window showing BUFFER keeps its own point so too, and shows it from the same
 line as before. Returns BUFFER."
   (when (functionp pieces)
+    (when entries-p
+      (error "RENDER-PIECES takes no ENTRIES with a function of pieces"))
     (let ((make pieces))
       (setf pieces (funcall make))
-      (unless refill (setf refill (lambda (buffer) (render-pieces buffer make :keys keys))))))
+      (unless refill
+        (setf refill (lambda (buffer)
+                       (apply #'render-pieces buffer make :keys keys :first-line first-line :redraw redraw
+                              :mark-key mark-key (and key-p (list :key key))))))))
   (multiple-value-bind (text spans buttons) (pieces-text pieces :keys keys)
     (apply #'show-list-text buffer text spans buttons :point point :first-line first-line :refill refill
            :redraw redraw :mark-key mark-key
            (append (and entries-p (list :entries entries)) (and key-p (list :key key))))))
+
+(defun call-keeping-places (buffer change &key place back (start-place place) (start-back back))
+  "Call CHANGE, a function of no arguments that makes BUFFER's text again, and
+put point, and the point and first line of each window showing BUFFER, back
+where they were. PLACE, a function of a position before the change, says
+where it is, and BACK, a function of what PLACE said, gives the position
+after; START-PLACE and START-BACK do so for the windows' first lines, PLACE and
+BACK unless given. By default a position is kept on its line and column, as
+far as the line now goes: right when CHANGE adds and takes away no lines."
+  (let* ((windows (and *editor* (buffer-windows buffer)))
+         (own (remove-if-not #'tuatara.display:window-point-anchor windows)))
+    (flet ((line-and-column (position)
+             (let ((start (tuatara.buffer:buffer-line-start buffer position)))
+               (cons (tuatara.buffer:buffer-line-number buffer position) (- position start))))
+           (on-line-and-column (place)
+             (let ((start (tuatara.buffer:buffer-goto-line buffer (car place))))
+               (min (+ start (cdr place)) (tuatara.buffer:buffer-line-end buffer start)))))
+      (let* ((place (or place #'line-and-column))
+             (back (or back #'on-line-and-column))
+             (start-place (or start-place place))
+             (start-back (or start-back back))
+             (point (funcall place (tuatara.buffer:buffer-point buffer)))
+             (points (mapcar (lambda (window) (funcall place (tuatara.display:window-point window))) own))
+             (starts (mapcar (lambda (window) (funcall start-place (tuatara.display:window-start window))) windows)))
+        (funcall change)
+        (setf (tuatara.buffer:buffer-point buffer) (funcall back point))
+        (loop for window in own for at in points
+              do (setf (tuatara.display:window-point window) (funcall back at)))
+        (loop for window in windows for at in starts
+              do (setf (tuatara.display:window-start window) (funcall start-back at)))))))
 
 (defun show-list-text (buffer text spans buttons &key (point :keep) (entries nil entries-p) (first-line 0)
                                                     (key nil key-p) refill redraw mark-key (capture t))
@@ -312,10 +349,8 @@ list being narrowed again. Returns BUFFER."
       (filter-list-text buffer text spans buttons entries first-line capture))
     ;; kept as a vector, so that the entry on a line is found at once
     (setf entries (coerce entries 'simple-vector)))
-  (let* ((old-entries (tuatara.buffer:buffer-local buffer 'list-entries :none))
-         (old-first (tuatara.buffer:buffer-local buffer 'list-first-line 0))
-         (windows (and *editor* (buffer-windows buffer)))
-         (own-points (remove-if-not #'tuatara.display:window-point-anchor windows)))
+  (let ((old-entries (tuatara.buffer:buffer-local buffer 'list-entries :none))
+        (old-first (tuatara.buffer:buffer-local buffer 'list-first-line 0)))
     (labels ((line-of (position)
                (ignoring-errors-reported ("finding the line of ~d in ~a" position (tuatara.buffer:buffer-name buffer))
                  (tuatara.buffer:buffer-line-number buffer position)))
@@ -336,43 +371,38 @@ list being narrowed again. Returns BUFFER."
                                        (position entry entries :test #'equal))))))))
              (on-entry-p (line)
                (or (eq old-entries :none) (null line)
-                   (and (<= old-first line) (< line (+ old-first (length old-entries)))))))
-      (let ((point-place (place (tuatara.buffer:buffer-point buffer)))
-            (window-places (mapcar (lambda (window) (place (tuatara.display:window-point window))) own-points))
-            (start-lines (mapcar (lambda (window) (line-of (tuatara.display:window-start window))) windows)))
-        (apply #'set-made-text buffer text :spans spans :buttons buttons :refill refill (and key-p (list :key key)))
-        (when entries-p
-          (setf (tuatara.buffer:buffer-local buffer 'list-entries) entries
-                (tuatara.buffer:buffer-local buffer 'list-first-line) first-line))
-        (when mark-key
-          (setf (tuatara.buffer:buffer-local buffer 'list-mark-key) mark-key))
-        (when redraw
-          (setf (tuatara.buffer:buffer-local buffer 'list-redraw) redraw))
-        (labels ((among-entries (line) (max first-line (min line (+ first-line (max 0 (1- (length entries)))))))
-                 (within-text (line) (min line (max 0 (1- (tuatara.buffer:buffer-line-count buffer)))))
-                 (at-column (line column)
-                   (let ((start (tuatara.buffer:buffer-goto-line buffer line)))
-                     (min (+ start column) (tuatara.buffer:buffer-line-end buffer start))))
-                 (put-back (place)
-                   (destructuring-bind (line column found) place
-                     (cond ((eq point :start) 0)
-                           ((eq point :button) (let ((first (first buttons))) (if first (first first) 0)))
-                           ((eq point :first-entry)
-                            (let ((index (position-if (lambda (entry) (and entry (not (list-heading-p buffer entry))))
-                                                      entries)))
-                              (tuatara.buffer:buffer-goto-line buffer (within-text (+ first-line (or index 0))))))
-                           ((integerp point)
-                            (tuatara.buffer:buffer-goto-line buffer
-                                                             (if entries-p (among-entries point) (within-text point))))
-                           (found (at-column (+ first-line found) column))
-                           ((and entries-p (on-entry-p line)) (at-column (among-entries (or line first-line)) column))
-                           (t (at-column (within-text (or line 0)) column))))))
-          (setf (tuatara.buffer:buffer-point buffer) (put-back point-place))
-          (loop for window in own-points
-                for place in window-places
-                do (setf (tuatara.display:window-point window) (put-back place)))
-          (loop for window in windows
-                for line in start-lines
-                do (setf (tuatara.display:window-start window)
-                         (tuatara.buffer:buffer-goto-line buffer (within-text (or line 0))))))))
+                   (and (<= old-first line) (< line (+ old-first (length old-entries))))))
+             (among-entries (line) (max first-line (min line (+ first-line (max 0 (1- (length entries)))))))
+             (within-text (line) (min line (max 0 (1- (tuatara.buffer:buffer-line-count buffer)))))
+             (at-column (line column)
+               (let ((start (tuatara.buffer:buffer-goto-line buffer line)))
+                 (min (+ start column) (tuatara.buffer:buffer-line-end buffer start))))
+             (put-back (place)
+               (destructuring-bind (line column found) place
+                 (cond ((eq point :start) 0)
+                       ((eq point :button) (let ((first (first buttons))) (if first (first first) 0)))
+                       ((eq point :first-entry)
+                        (let ((index (position-if (lambda (entry) (and entry (not (list-heading-p buffer entry))))
+                                                  entries)))
+                          (tuatara.buffer:buffer-goto-line buffer (within-text (+ first-line (or index 0))))))
+                       ((integerp point)
+                        (tuatara.buffer:buffer-goto-line buffer
+                                                         (if entries-p (among-entries point) (within-text point))))
+                       (found (at-column (+ first-line found) column))
+                       ((and entries-p (on-entry-p line)) (at-column (among-entries (or line first-line)) column))
+                       (t (at-column (within-text (or line 0)) column))))))
+      (call-keeping-places
+       buffer
+       (lambda ()
+         (apply #'set-made-text buffer text :spans spans :buttons buttons :refill refill (and key-p (list :key key)))
+         (when entries-p
+           (setf (tuatara.buffer:buffer-local buffer 'list-entries) entries
+                 (tuatara.buffer:buffer-local buffer 'list-first-line) first-line))
+         (when mark-key
+           (setf (tuatara.buffer:buffer-local buffer 'list-mark-key) mark-key))
+         (when redraw
+           (setf (tuatara.buffer:buffer-local buffer 'list-redraw) redraw)))
+       :place #'place :back #'put-back
+       :start-place #'line-of
+       :start-back (lambda (line) (tuatara.buffer:buffer-goto-line buffer (within-text (or line 0))))))
     buffer))

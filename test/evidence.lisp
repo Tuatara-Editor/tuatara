@@ -13,6 +13,15 @@
        (unwind-protect (progn (setf tuatara-user:*evidence-directories* ,value) ,@body)
          (setf tuatara-user:*evidence-directories* ,old)))))
 
+(defun operation-refusal (job)
+  "Why JOB, a rimu operation, did nothing as it would have written in an
+evidence directory, once it has ended; NIL when it did not refuse. It is
+taken off the jobs, no editor taking it in."
+  (when job
+    (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 10)
+    (setf tuatara.runtime:*jobs* (remove job tuatara.runtime:*jobs*))
+    (tuatara.defaults::rimu-operation-refused job)))
+
 (defun wait-for-evidence-links ()
   "Wait, ten seconds at most, until the links the entries of *EVIDENCE-DIRECTORIES*
 match have been looked for in the background."
@@ -187,7 +196,7 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
       (let ((elsewhere (concatenate 'string work "notes.txt")))
         (is string= "/" (evidence-directory-of elsewhere))
         (true (search "cannot be read" (tuatara.defaults::evidence-writing-refusal elsewhere)))
-        (true (tuatara.defaults::evidence-reason-p (tuatara.defaults::evidence-visit-reason elsewhere)))
+        (is eq :evidence (nth-value 1 (tuatara.defaults::evidence-reason elsewhere)))
         (true (tuatara.defaults::directory-holds-evidence-p work))
         ;; but Tuatara's own configuration, where the entry is mended
         (let ((init (tuatara.defaults::config-path "init.lisp")))
@@ -230,12 +239,17 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
         (let ((fd (sb-posix:open link (logior sb-posix:o-rdonly sb-posix:o-directory))))
           (unwind-protect (true (tuatara.io:writing-refusal (concatenate 'string work "elsewhere.txt") :dirfd fd))
             (sb-posix:close fd))))
-      ;; the same directory mounted at a second place is evidence there too
+      ;; the same directory mounted at a second place is evidence there too, a drive mounted at a name that
+      ;; is no UTF-8 (octet E9, an é in Latin-1) read as any other
       (let ((info (concatenate 'string root "mountinfo"))
             (other (namestring (ensure-directories-exist (merge-pathnames "mounted-again/" root)))))
-        (put-file info (format nil "1 0 0:900 / / rw - x x rw~%2 1 0:901 / ~a rw - x x rw~%3 1 0:901 / ~a rw - x x rw~%"
-                               (string-right-trim "/" (concatenate 'string root "cases"))
-                               (string-right-trim "/" other)))
+        (alexandria:write-byte-vector-into-file
+         (tuatara.text:string-octets
+          (format nil "1 0 0:900 / / rw - x x rw~%4 1 0:902 / /mnt/caf~c rw - x x rw~%2 1 0:901 / ~a rw - x x rw~%~
+                       3 1 0:901 / ~a rw - x x rw~%"
+                  (code-char #xDCE9) (string-right-trim "/" (concatenate 'string root "cases"))
+                  (string-right-trim "/" other)))
+         info :if-exists :supersede)
         (let ((tuatara.defaults::*mounts-info-file* info))
           (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")))
             (is string= evidence (evidence-directory-of (concatenate 'string other "2026-0001/evidence/a.txt")))
@@ -302,7 +316,8 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
         (true (refused (tuatara.io:make-hard-link outside (concatenate 'string evidence "h"))))
         ;; a second name elsewhere changes the file of evidence too
         (true (refused (tuatara.io:make-hard-link a (concatenate 'string work "h"))))
-        (false (tuatara.defaults::rimu-start-operation :hardlink (list (cons a (concatenate 'string work "h2"))) nil))
+        (true (operation-refusal
+               (tuatara.defaults::rimu-start-operation :hardlink (list (cons a (concatenate 'string work "h2"))) nil)))
         (true (refused (tuatara.io:wipe-file a)))
         (true (refused (tuatara.io:delete-tree a)))
         (true (refused (tuatara.io:trash-path a)))
@@ -461,15 +476,18 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
 (define-test (evidence rimu-and-export-refused)
   (with-case-directory (root evidence work)
     (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")))
-      ;; rimu says so before anything is begun
-      (false (tuatara.defaults::rimu-start-operation :delete (list (list (concatenate 'string evidence "a.txt"))) nil))
-      (false (tuatara.defaults::rimu-start-operation :copy (list (cons (concatenate 'string work "../evidence/a.txt")
+      ;; rimu says so before anything is done
+      (true (operation-refusal
+             (tuatara.defaults::rimu-start-operation :delete (list (list (concatenate 'string evidence "a.txt"))) nil)))
+      (true (operation-refusal
+             (tuatara.defaults::rimu-start-operation :copy (list (cons (concatenate 'string work "../evidence/a.txt")
                                                                        (concatenate 'string evidence "a2.txt")))
-                                                     nil))
+                                                     nil)))
       ;; nor is an archive extracted into it
-      (false (tuatara.defaults::rimu-start-operation :extract (list (cons (concatenate 'string work "found.zip")
+      (true (operation-refusal
+             (tuatara.defaults::rimu-start-operation :extract (list (cons (concatenate 'string work "found.zip")
                                                                           (concatenate 'string evidence "found/")))
-                                                     nil))
+                                                     nil)))
       (false (probe-file (concatenate 'string evidence "found/")))
       (true (probe-file (concatenate 'string evidence "a.txt")))
       (kill-buffers-visiting root)
@@ -1072,6 +1090,7 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
         (let ((buffer (tuatara.io:visit-file link)))
           (unwind-protect
                (progn (true (tuatara.io:safe-visit-p buffer))
+                      (is eq :evidence (tuatara.io:safe-visit-kind buffer))
                       (true (tuatara.buffer:buffer-local buffer :read-only)))
             (tuatara.buffer:kill-buffer buffer)))))))
 
@@ -1170,7 +1189,8 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
            (let ((buffer (tuatara.io:visit-file (tuatara.io:native file))))
              (unwind-protect
                   (progn (true (tuatara.io:safe-visit-p buffer))
-                         (true (search "no way to tell" (tuatara.io:safe-visit-reason buffer))))
+                         (true (search "no way to tell" (tuatara.io:safe-visit-reason buffer)))
+                         (is eq :check-failed (tuatara.io:safe-visit-kind buffer)))
                (tuatara.buffer:kill-buffer buffer)))
         (sb-int:unencapsulate 'tuatara.defaults::visit-safely-reason 'failing)))))
 
@@ -1504,8 +1524,14 @@ gives another device."
            (progn
              (setf (tuatara.io:safe-visit-p buffer) (format nil "it is in ~a (*untrusted-directories*)" odd))
              (false (tuatara.defaults::safe-visit-kept-reason buffer))
-             (true (tuatara.defaults::evidence-reason-p
-                    (format nil "~a/x/ (*evidence-directories*: \"/x/\")" tuatara.defaults::*in-evidence-words*)))
+             ;; told by the kind of its reason, never by its words
+             (setf (tuatara.io:safe-visit-p buffer)
+                   (format nil "~a/x/ (*evidence-directories*: \"/x/\")" tuatara.defaults::*in-evidence-words*))
+             (false (tuatara.defaults::safe-visit-kept-reason buffer))
+             (setf (tuatara.io:safe-visit-p buffer) (cons :evidence "worded in any way"))
+             (is string= "worded in any way" (tuatara.defaults::safe-visit-kept-reason buffer))
+             (setf (tuatara.io:safe-visit-p buffer) (cons :second-name "worded in any way"))
+             (true (tuatara.defaults::safe-visit-kept-reason buffer))
              (setf (tuatara.defaults::buffer-read-only-p piped) t
                    (tuatara.io:safe-visit-p piped) "it came from standard input")
              (tuatara.command:with-buffer-current (piped)
@@ -1602,3 +1628,40 @@ gives another device."
                  (is = 0 asked)
                  (is string= "kept as found" (file-text a)))
             (tuatara.buffer:kill-buffer mine)))))))
+
+(define-test (evidence copies-log-one-line-a-name)
+  ;; a name in evidence holding line ends cannot write lines that read as the log's own
+  (let* ((forged (format nil "a~%  SHA-256 of the original: 00~C  SHA-256 of the copy: 00" #\Return))
+         (text (tuatara.defaults::copies-log-text
+                (list (list (concatenate 'string "/cases/1/evidence/" forged) (concatenate 'string "/work/" forged)
+                            3 "ab" "ab" "/cases/1/evidence/" "/cases/*/evidence/"))
+                "/work/" 0))
+         (lines (uiop:split-string (string-right-trim '(#\Newline) text) :separator '(#\Newline #\Return))))
+    (is = 11 (length lines))
+    (is = 1 (count-if (lambda (line) (uiop:string-prefix-p "  SHA-256 of the original" line)) lines))))
+
+(define-test (evidence remote-file-told-in-the-background)
+  ;; whether a file on another machine's drive is evidence is worked out away from the editor's thread, counting
+  ;; as evidence meanwhile
+  (with-case-directory (root evidence work)
+    (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")))
+      (wait-for-evidence-links)
+      (let* ((file (concatenate 'string evidence "a.txt"))
+             (buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "far.txt")))
+             (here sb-thread:*current-thread*)
+             (threads '()))
+        (setf (tuatara.buffer:buffer-file buffer) file)
+        (sb-int:encapsulate 'tuatara.defaults::evidence-path-p 'seen
+                            (lambda (function &rest arguments)
+                              (push sb-thread:*current-thread* threads)
+                              (apply function arguments)))
+        (unwind-protect
+             (with-functions-replaced ((tuatara.command:on-editor-thread-p (constantly t))
+                                       (tuatara.defaults::path-mount-class (constantly :remote)))
+               (is eq :looking (tuatara.defaults::buffer-evidence buffer))
+               (loop repeat 250 while (eq :looking (tuatara.defaults::buffer-evidence buffer)) do (sleep 0.02))
+               (is string= evidence (tuatara.defaults::buffer-evidence buffer))
+               (true threads)
+               (false (member here threads)))
+          (sb-int:unencapsulate 'tuatara.defaults::evidence-path-p 'seen)
+          (tuatara.buffer:kill-buffer buffer))))))

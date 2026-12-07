@@ -298,7 +298,7 @@ label offered. With \\[universal-argument], a link to a file."
         (destructuring-bind (link parse) on-link
           (multiple-value-bind (answer parse places)
               (org-ask-keeping-places
-               parse (list (cons (org-node-begin link) (- (org-node-end link) (org-node-post-blank link))))
+               parse (list (cons (org-node-begin link) (org-node-written-end link)))
                (lambda ()
                  (let ((target (read-string "Link: " :initial (org-property link :raw-link)))
                        (old-label (if (org-node-contents-begin link)
@@ -313,7 +313,7 @@ label offered. With \\[universal-argument], a link to a file."
                 (cond (problem (message "Link not changed: ~a" problem))
                       ((not (and link (= (org-node-begin link) begin) (eq (org-property link :format) 'bracket)))
                        (refuse "The link is no longer there: not changed"))
-                      (t (org-replace-chars parse begin (- (org-node-end link) (org-node-post-blank link))
+                      (t (org-replace-chars parse begin (org-node-written-end link)
                                             (org-link-text target label)
                                             :point (+ begin (length (org-link-text target label))))))))))
         (let ((region (selected-region buffer)))

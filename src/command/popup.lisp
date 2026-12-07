@@ -440,18 +440,22 @@ them. Each row (STRING SPANS)."
 (defun documentation-lines (popup candidate width)
   "The lines of the box beside POPUP's list showing CANDIDATE's documentation
 at most WIDTH columns wide (BOXED-LINES), and the box's width, kept for the
-next time; NIL when there is none (yet: it may come later, asked of a language
-server, and is asked again then)."
+next time; NIL when there is none. None is kept too, unless the DOCUMENT
+function said it may come later (asked of a language server): it is asked
+again then."
   (let ((shown (popup-shown popup)))
     (if (and shown (eq (first shown) candidate) (= (second shown) width))
         (values (third shown) (fourth shown))
-        (let ((text (tuatara.runtime:ignoring-errors-reported ("documenting a candidate")
-                      (funcall (popup-document popup) candidate))))
-          (when (and text (plusp (length (string-trim '(#\Space #\Newline) text))))
-            (multiple-value-bind (lines box-width)
-                (boxed-lines (list (list (string-trim '(#\Newline) text))) width *popup-documentation-limits*)
-              (setf (popup-shown popup) (list candidate width lines box-width))
-              (values lines box-width)))))))
+        (multiple-value-bind (text later)
+            (tuatara.runtime:ignoring-errors-reported ("documenting a candidate")
+              (funcall (popup-document popup) candidate))
+          (if (and text (plusp (length (string-trim '(#\Space #\Newline) text))))
+              (multiple-value-bind (lines box-width)
+                  (boxed-lines (list (list (string-trim '(#\Newline) text))) width *popup-documentation-limits*)
+                (setf (popup-shown popup) (list candidate width lines box-width))
+                (values lines box-width))
+              (progn (unless later (setf (popup-shown popup) (list candidate width nil nil)))
+                     nil))))))
 
 (defun popup-documentation-box (popup room-columns)
   "The rows of the box beside POPUP's list that shows its chosen candidate's

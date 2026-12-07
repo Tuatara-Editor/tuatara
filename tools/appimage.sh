@@ -2,35 +2,37 @@
 # tools/appimage.sh --- Make Tuatara into one AppImage.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Make build/Tuatara-x86_64.AppImage: one file that runs Tuatara on another
-# computer, in its terminal or in a window of its own, nothing installed. It
-# holds Tuatara as tools/release.sh lays it out (the program, grammars, the
-# terminal library, the grammars' rules, icons) and the libraries of its window
-# and terminal versions (GTK 4 and what it needs, ncurses, OpenSSL's crypto),
-# taken from Ubuntu 26.04 in a podman container, so that it runs where glibc is
-# 2.43 or later, and its window follows the desktop's light or dark style, which
-# GTK 4.20 and later learn from the desktop; tools/distro-packages.sh makes
-# Fedora, Ubuntu and Arch packages of the same. The libraries every system has
-# its own of (glibc, the graphics drivers, fontconfig and the rest of AppImage's
-# exclude list) are the computer's. Spelling uses the computer's enchant and
-# dictionaries; the programs Tuatara runs (bwrap for the sandbox, ImageMagick,
-# poppler's tools, git, TeX, LibreOffice) are the computer's too, each feature
-# saying so when its program is not there. appimagetool, the AppImage runtime it
-# puts at the front of the file (what runs first when the AppImage is started)
-# and the exclude list are fetched once into build/appimage-tools/, each a
-# pinned version checked against its SHA-256 before it is used; the container is
-# made from the Ubuntu image pinned in tools/containers.sh and brought up to
-# date with apt-get upgrade at every build; the package and exact version of
-# every library taken, with the image's digest and the build tools' hashes, are
-# written to the manifest build/Tuatara-x86_64.AppImage.libraries.txt, which is
-# also inside the AppImage (tuatara/licenses/bundled-libraries.txt, with each
-# library package's copyright file in tuatara/licenses/libraries/) and a release
-# file, so that a library can be checked against advisories. The source package
-# of every library, at exactly the version bundled, is fetched there too
-# (tools/library-sources.sh, apt checking it against Ubuntu's signed index and
-# it against its .dsc) and packed, sorted and with fixed times and owners, into
-# build/release/Tuatara-x86_64.AppImage.library-sources.tar.zst, the release
-# file the manifest names, so that the release carries the libraries' sources
-# itself.
+# computer, in its terminal or in a window of its own, nothing installed.
+# tools/distro-packages.sh makes Fedora, Ubuntu and Arch packages of the same.
+#   - It holds Tuatara as tools/release.sh lays it out (the program, grammars,
+#     the terminal library, the grammars' rules, icons) and the libraries of
+#     its window and terminal versions (GTK 4 and what it needs, ncurses,
+#     OpenSSL's crypto), taken from Ubuntu 26.04 in a podman container. It runs
+#     where glibc is 2.43 or later, and its window follows the desktop's light
+#     or dark style, which GTK 4.20 and later learn from the desktop.
+#   - The libraries every system has its own of (glibc, the graphics drivers,
+#     fontconfig and the rest of AppImage's exclude list) are the computer's.
+#     So are enchant and its dictionaries for spelling, and the programs
+#     Tuatara runs (bwrap for the sandbox, ImageMagick, poppler's tools, git,
+#     TeX, LibreOffice); each feature says so when its program is not there.
+#   - appimagetool, the AppImage runtime it puts at the front of the file (what
+#     runs first when the AppImage is started) and the exclude list are fetched
+#     once into build/appimage-tools/, each a pinned version checked against
+#     its SHA-256 before it is used.
+#   - The container is made from the Ubuntu image pinned in tools/containers.sh
+#     and brought up to date with apt-get upgrade at every build.
+#   - The package and exact version of every library taken, with the image's
+#     digest and the build tools' hashes, are written to the manifest
+#     build/Tuatara-x86_64.AppImage.libraries.txt, a release file that is also
+#     inside the AppImage (tuatara/licenses/bundled-libraries.txt, with each
+#     library package's copyright file in tuatara/licenses/libraries/), so
+#     that a library can be checked against advisories.
+#   - The source package of every library, at exactly the version bundled, is
+#     fetched there too (tools/library-sources.sh, apt checking it against
+#     Ubuntu's signed index and it against its .dsc) and packed, sorted and
+#     with fixed times and owners, into
+#     build/release/Tuatara-x86_64.AppImage.library-sources.tar.zst, the
+#     release file the manifest names.
 # Usage: tools/appimage.sh
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -117,7 +119,6 @@ tar -C "$root/build/appimage" --sort=name --mtime="@$(git log -1 --format=%ct)" 
   echo "# file	package	version	sha256 of the file"
   cat "$tools_dir/lib.tsv"
 } > "$manifest"
-mkdir -p "$appdir/tuatara/licenses"
 cp "$manifest" "$appdir/tuatara/licenses/bundled-libraries.txt"
 
 # how it starts: the libraries it brings first, the environment as it was given

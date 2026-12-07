@@ -269,7 +269,7 @@ was asked: an answer to a question no longer standing is let go."
         (funcall (later-start answer)
                  (lambda (&rest values)
                    (when (and (eq buffer (current-buffer))
-                              (eq version (tuatara.buffer:buffer-version buffer))
+                              (eql version (tuatara.buffer:buffer-version buffer))
                               (eql point (tuatara.buffer:buffer-point buffer)))
                      (apply then values)))))
       (apply then answer more)))
@@ -432,7 +432,8 @@ END moving on with what is typed at it. In the minibuffer, START is the index
 of the word's first character and END the text after the word, which stays as
 it is. TABLE is the candidates, a list of CANDIDATE. ANNOTATE is a function of
 a candidate returning what is said beside it, or NIL. DOCUMENT is one
-returning its documentation, shown in the box beside the list, or NIL.
+returning its documentation, shown in the box beside the list, or NIL, then
+with a second value true when it may come later and is to be asked for again.
 CONSTITUENT is a function of a character, true for those a word is made of.
 KEEP-ORDER true lists the matches in TABLE's order, not the best first. AUTO
 is true for a list that opened by itself as the word was typed, with none
@@ -441,8 +442,8 @@ one (-1 for none) and SCROLL the first shown. SEPARATOR is true once
 \\<popup>\\[popup-insert-separator] put a space in the word, which then goes on
 past spaces. INPUT-SEEN is the word the candidates were matched against. SHOWN
 is the documentation last shown, as (CANDIDATE ROOM LINES WIDTH ROWS), ROWS
-the box made of it once drawn, and
-LIST-KEPT the list last drawn, with what it was drawn from."
+the box made of it once drawn, and LIST-KEPT the list last drawn, with what it
+was drawn from."
   (target nil :read-only t :documentation "The buffer the completed word is in, or :MINIBUFFER.")
   (start nil :read-only t :documentation "Where the completed word starts: an anchor in a
 buffer, an index in the minibuffer.")
@@ -612,26 +613,6 @@ showing its end goes on showing it."
   "The messages said while a secret was at hand (TUATARA.RUNTIME:*SECRET-AT-HAND*),
 shown but never kept in *Messages* (LOG-MESSAGE).")
 
-(defun log-message (text)
-  "Add TEXT, a message just shown, to the *Messages* buffer (made when there is
-none): a line of its own, or the last line counted up when it says the same
-(\"Saved [2 times]\"). The buffer keeps *MESSAGES-KEPT* lines (ADD-TO-LOG).
-A message said while a secret is, or was, at hand is not kept: its words may
-hold the secret."
-  (when (and *messages-kept* (plusp (length text))
-             (not tuatara.runtime:*secret-at-hand*) (not (gethash text *secret-messages*)))
-    (add-to-log (messages-buffer) *messages-kept*
-                (lambda (buffer)
-                  (let* ((size (tuatara.buffer:buffer-size buffer))
-                         (last-start (if (zerop size) 0 (tuatara.buffer:buffer-line-start buffer (1- size))))
-                         (last (and (plusp size)
-                                    (tuatara.buffer:buffer-string buffer :start last-start :end (1- size)))))
-                    (multiple-value-bind (said count) (if last (message-repeats last) (values nil 0))
-                      (if (and last (string= said text))
-                          (tuatara.buffer:buffer-replace buffer last-start (1- size)
-                                                         (format nil "~a [~d times]" text (1+ count)))
-                          (tuatara.buffer:buffer-insert buffer size (format nil "~a~%" text)))))))))
-
 (defvar *messages-gathered* nil
   "While work runs on a thread away from the editor's: a list cell whose first
 element gathers the messages it says, the newest first, for the editor to
@@ -652,13 +633,21 @@ editor's thread to show and keep (TAKE-IN-THREAD-MESSAGES).")
 the newest first, each with the frame it is for (THREAD-FRAME), as (FRAME .
 FUNCTION), for the editor's thread to run (TAKE-IN-THREAD-MESSAGES).")
 
+(defvar *logs-from-threads* '()
+  "The texts given to LOG-MESSAGE on other threads while an editor runs, the
+newest first, each with the frame it was said in, as (FRAME . TEXT), for the
+editor's thread to keep in *Messages* without showing them
+\(TAKE-IN-THREAD-MESSAGES).")
+
 (defvar *messages-from-threads-lock* (sb-thread:make-mutex :name "messages from threads")
-  "Held while *MESSAGES-FROM-THREADS* or *ACTIONS-FROM-THREADS* is changed.")
+  "Held while *MESSAGES-FROM-THREADS*, *ACTIONS-FROM-THREADS* or *LOGS-FROM-THREADS* is changed.")
 
 (defun away-from-editor-p ()
-  "True on a thread other than the one the running editor's session runs on."
+  "True on a thread other than the one the running editor's session runs on:
+the running editor and its thread then, as (EDITOR . THREAD); NIL on that
+thread and while no editor runs."
   (let ((running *running-editor*))
-    (and running (not (eq (cdr running) sb-thread:*current-thread*)))))
+    (and running (not (eq (cdr running) sb-thread:*current-thread*)) running)))
 
 (defun on-editor-thread-p ()
   "True on the thread the running editor's session runs on; NIL on any other,
@@ -667,9 +656,8 @@ and while no editor runs."
 
 (defmethod tuatara.runtime:host-wake ((host editor-host))
   "Wake the running editor (WAKE-EDITOR) from another thread."
-  (let ((running *running-editor*))
-    (when (and running (not (eq (cdr running) sb-thread:*current-thread*)))
-      (wake-editor (car running)))))
+  (let ((running (away-from-editor-p)))
+    (when running (wake-editor (car running)))))
 
 (defun thread-frame ()
   "The frame what is said or handed on from this thread is for: on the thread
@@ -679,7 +667,7 @@ elsewhere, for the frame you are in."
     (and job (tuatara.runtime:job-frame job))))
 
 (defmacro hand-to-editor-thread (item place)
-  "Push ITEM onto PLACE, *MESSAGES-FROM-THREADS* or *ACTIONS-FROM-THREADS*,
+  "Push ITEM onto PLACE, *MESSAGES-FROM-THREADS*, *ACTIONS-FROM-THREADS* or *LOGS-FROM-THREADS*,
 with the frame it is for (THREAD-FRAME), under *MESSAGES-FROM-THREADS-LOCK*,
 and wake the running editor to take it in."
   `(let ((entry (cons (thread-frame) ,item)))
@@ -688,6 +676,31 @@ and wake the running editor to take it in."
      (let ((running *running-editor*))
        (when running
          (wake-editor (car running))))))
+
+(defun log-message (text)
+  "Add TEXT, a message just shown, to the *Messages* buffer (made when there is
+none): a line of its own, or the last line counted up when it says the same
+(\"Saved [2 times]\"). The buffer keeps *MESSAGES-KEPT* lines (ADD-TO-LOG).
+A message said while a secret is, or was, at hand is not kept: its words may
+hold the secret. Called on a thread other than the running editor's, TEXT is
+handed to the editor's thread, which keeps it when it is next woken
+\(TAKE-IN-THREAD-MESSAGES)."
+  (when (and *messages-kept* (plusp (length text))
+             (not tuatara.runtime:*secret-at-hand*) (not (gethash text *secret-messages*)))
+    (when (away-from-editor-p)
+      (hand-to-editor-thread text *logs-from-threads*)
+      (return-from log-message nil))
+    (add-to-log (messages-buffer) *messages-kept*
+                (lambda (buffer)
+                  (let* ((size (tuatara.buffer:buffer-size buffer))
+                         (last-start (if (zerop size) 0 (tuatara.buffer:buffer-line-start buffer (1- size))))
+                         (last (and (plusp size)
+                                    (tuatara.buffer:buffer-string buffer :start last-start :end (1- size)))))
+                    (multiple-value-bind (said count) (if last (message-repeats last) (values nil 0))
+                      (if (and last (string= said text))
+                          (tuatara.buffer:buffer-replace buffer last-start (1- size)
+                                                         (format nil "~a [~d times]" text (1+ count)))
+                          (tuatara.buffer:buffer-insert buffer size (format nil "~a~%" text)))))))))
 
 (defun frame-or-current (editor frame)
   "FRAME while it is one of EDITOR's frames, else the frame EDITOR works in:
@@ -702,13 +715,16 @@ Each message shows in the frame it is for while that frame is open, else in the
 frame you are in, but only in *Messages* while a question of one key waits in
 that frame, the question staying in view; each function waits among the things
 to be done in that frame likewise (FRAME-DEFERRED), to run with it the one
-worked in. True
-when there was anything to take in."
-  (when (or *messages-from-threads* *actions-from-threads*)
-    (let (texts actions)
+worked in. The texts only to be kept (*LOGS-FROM-THREADS*) go into *Messages*
+first. True when there was anything to take in."
+  (when (or *messages-from-threads* *actions-from-threads* *logs-from-threads*)
+    (let (texts actions logs)
       (sb-thread:with-mutex (*messages-from-threads-lock*)
         (setf texts (shiftf *messages-from-threads* '())
-              actions (shiftf *actions-from-threads* '())))
+              actions (shiftf *actions-from-threads* '())
+              logs (shiftf *logs-from-threads* '())))
+      (loop for (nil . text) in (reverse logs)
+            do (tuatara.runtime:ignoring-errors-reported ("keeping a message in *Messages*") (log-message text)))
       (loop for (frame . text) in (reverse texts)
             do (let ((shown (frame-or-current editor frame)))
                  (unless (frame-key-question-p shown)

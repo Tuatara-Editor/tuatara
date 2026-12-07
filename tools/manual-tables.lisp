@@ -284,6 +284,14 @@ the chapters on either side, put under the title lines and at the end."
             (write-line line out)))
       (format out "~%~a~%" links))))
 
+(defun expand-chapters (dir out chapters tables)
+  "Copy each of CHAPTERS, as OUTLINE-CHAPTERS lists them and that have a file, from DIR to OUT with
+EXPAND-CHAPTER, each linked to the one before it and the one after it in the list."
+  (loop for (previous chapter next) on (cons nil (remove nil chapters :key #'third))
+        while chapter
+        do (expand-chapter (merge-pathnames (third chapter) dir) (merge-pathnames (third chapter) out) tables
+                           (nav-line previous next))))
+
 (defun name-tokens (text)
   "The names TEXT mentions: each run of letters, digits and the characters - * :
 + ., also without its trailing - : or ."
@@ -345,17 +353,13 @@ commands, settings and faces."
                        (when refused (error "The package ~a was not loaded: ~a" *manual-package* refused))))
                    (list (cons "commands" (command-rows)) (cons "settings" (or settings (setting-rows)))
                          (cons "faces" (face-rows)) (cons "options" (if package '() (option-rows))))))
-         (chapters (outline-chapters dir)))
+         (chapters (outline-chapters dir))
+         (written (remove nil chapters :key #'third)))
     (dolist (kind '("commands" "settings" "faces"))
       (let ((spec (find kind *kinds* :key #'first :test #'string=)))
         (write-file (merge-pathnames (format nil "~a.org" kind) out) (third spec)
                     (mapcar (lambda (row) (cells (fourth spec) row))
                             (cdr (assoc kind tables :test #'string=))))))
-    (loop for (previous chapter next) on (cons nil chapters)
-          while chapter
-          do (when (third chapter)
-               (expand-chapter (merge-pathnames (third chapter) dir) (merge-pathnames (third chapter) out) tables
-                               (nav-line previous next))))
+    (expand-chapters dir out written tables)
     (report-missing (remove "options" tables :key #'car :test #'string=)
-                    (mapcar (lambda (chapter) (merge-pathnames (third chapter) dir))
-                            (remove nil chapters :key #'third)))))
+                    (mapcar (lambda (chapter) (merge-pathnames (third chapter) dir)) written))))

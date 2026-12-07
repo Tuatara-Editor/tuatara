@@ -615,3 +615,14 @@ second when that row does not go on from it."
                (fmakunbound symbol)
                (unintern symbol :tuatara-user))))
       (sb-int:unencapsulate 'tuatara.defaults::documentation-field 'counted))))
+
+(define-test (help native-paths-read-as-written)
+  ;; a directory or source file whose name holds * [ or ? is looked at as it is named, never as a pattern
+  (with-test-directory (dir)
+    (let ((odd (concatenate 'string (namestring dir) "grammars[1]*")))
+      (tuatara.io:make-directory odd)
+      (let ((words (tuatara.defaults::directory-words (list odd (concatenate 'string odd "/")))))
+        (false (search "not there" words) "~a" words)
+        (false (search ", " words) "~a" words))
+      (true (search "not there" (tuatara.defaults::directory-words (list (concatenate 'string odd "/none?")))))
+      (is string= "/no/such/s*rc/lisp/x.lisp" (tuatara.defaults::source-file-here "/no/such/s*rc/lisp/x.lisp")))))

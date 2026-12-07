@@ -244,12 +244,12 @@ License, version 3 or later.
      :why ("Use it to set the heap for one run; $TUATARA_HEAP_MB does for every run."
            "That variable says what raising or lowering it does.")))
   "The options, in the order --help lists them, each a property list. :FLAGS,
-the ways of writing it, each (FLAG) or (FLAG ARGUMENT); :TEXT, what it does,
-as lines; :WHY, as lines, for an option with a choice: why someone would take
-it, what that gets past and what to expect, the cost included (an empty line
-starts a new paragraph; --help leaves it out, the manual page has it). :ONLY,
-:APPIMAGE for an option only the AppImage's launcher takes, or :RUNTIME for
-one the program's runtime takes out of the command line before Tuatara sees it. The
+the ways of writing it, each (FLAG) or (FLAG ARGUMENT); :TEXT, what it does, as
+lines; :WHY, as lines, for an option with a choice: why someone would take it,
+what that gets past and what to expect, the cost included (an empty line starts
+a new paragraph; --help leaves it out, the manual page has it). :ONLY,
+:APPIMAGE for an option only the AppImage's launcher takes, or :RUNTIME for one
+the program's runtime takes out of the command line before Tuatara sees it. The
 manual page is made from this table too.")
 
 (defparameter *environment-help*
@@ -335,8 +335,8 @@ manual page is made from this table too.")
            ""
            "Raise it for work held in memory. With *cursors-limit*"
            "raised, a split or many cursors plan 768 bytes a place out of a quarter"
-           "of the free heap: about 700,000 places at 2 GB and 5 million at 16 GB"
-           "(from the code). A bigger heap costs memory only as it is used, but it"
+           "of the free heap: about 700,000 places at 2 GB and 5 million at 16 GB."
+           "A bigger heap costs memory only as it is used, but it"
            "lets live data grow, and a full collection copies live data while the"
            "editor stands still, for longer the more data is live. Collections come"
            "after each 256 MB of new data whatever the heap, so the size does not"
@@ -380,9 +380,9 @@ each flag with its argument, separated by commas."
 
 (defun usage-text ()
   "What --help shows: the ways of starting Tuatara, *USAGE-INTRODUCTION* and
-each of *OPTION-HELP* with its label, its text
-beside it when the label is short, else below it, then where the init file
-is. The text is written as it is (it is no format control: ~/ starts one)."
+each of *OPTION-HELP* with its label, its text beside it when the label is
+short, else below it, then where the init file is. The text is written as it is
+\(it is no format control: ~/ starts one)."
   (with-output-to-string (out)
     (loop for form in *usage-forms*
           for head = "Usage: " then "       "
@@ -445,7 +445,8 @@ ROOT. NIL when none is set, or they cannot be read."
 (defun wanted-heap-mb (&key (setting (tuatara.runtime:own-variable "TUATARA_HEAP_MB")) (memory (memory-kb)))
   "The heap Tuatara wants, in megabytes: SETTING ($TUATARA_HEAP_MB) when it is
 a number, else half of MEMORY (kilobytes, the machine's), from 2 GB to 16 GB,
-so that work held in memory has room while the heap cannot outgrow the memory. NIL when neither is known."
+so that work held in memory has room while the heap cannot outgrow the memory.
+NIL when neither is known."
   (or (let ((mb (tuatara.text:whole-number setting))) (and mb (plusp mb) mb))
       (and memory (max 2048 (min 16384 (floor memory 2048))))))
 
@@ -607,8 +608,11 @@ name of a file in the directory: how to write it as a file."
 
 (defun value-words (value)
   "VALUE, an option's value as READ-OPTIONS holds it, as written on the command
-line: a list of names (those of --diff or --merge) with spaces between them."
-  (format nil "~:[~a~;~{~a~^ ~}~]" (listp value) value))
+line: a list of names (those of --diff or --merge) with spaces between them,
+T (--daemons with no host) as \"this machine\"."
+  (cond ((eq value t) "this machine")
+        ((listp value) (format nil "~{~a~^ ~}" value))
+        (t (format nil "~a" value))))
 
 (defun read-options (arguments &key (directory (uiop:getcwd)))
   "The options of ARGUMENTS, the program's (strings), as a plist: :GUI,
@@ -638,7 +642,12 @@ one value given twice with two values is refused."
                  (when (and before (not (equal before value)))
                    (fail "~a is given twice, as ~a and as ~a: give it once" option (value-words before)
                          (value-words value)))
-                 (setf (getf options key) value))))
+                 (setf (getf options key) value)))
+             (with-others-p (key &rest allowed)
+               ;; KEY given with a file or an option other than ALLOWED
+               (and (getf options key)
+                    (or named (loop for (other) on options by #'cddr
+                                    thereis (not (or (eq other key) (member other allowed))))))))
       (loop
         (let ((argument (pop arguments)))
           (cond ((null argument) (return))
@@ -658,7 +667,7 @@ one value given twice with two values is refused."
                  (let* ((host (and (> (length argument) 10) (string-right-trim ":" (subseq argument 10))))
                         (why (and host (tuatara.defaults:host-refusal host))))
                    (when why (fail "~a" why))
-                   (setf (getf options :daemons) (or host t))))
+                   (given-once :daemons (or host t) "--daemons")))
                 ((or (member argument *named-options* :test #'string=) (option-and-value argument *named-options*))
                  (multiple-value-bind (option name) (option-and-value argument *named-options*)
                    (let ((option (or option argument)))
@@ -668,7 +677,7 @@ one value given twice with two values is refused."
                        (let ((name (or daemon (and (not host) name) tuatara.defaults:*daemon-default-name*)))
                          (unless (tuatara.defaults:daemon-name-p name)
                            (fail "~a cannot name a daemon: letters, digits, - and _, at most 40" name))
-                         (when host (setf (getf options :host) host))
+                         (when host (given-once :host host option))
                          (given-once (intern (string-upcase (subseq option 2)) :keyword) name option))))))
                 ((string= argument "--start") (given :start))
                 ((string= argument "--fallback") (given :fallback))
@@ -719,6 +728,10 @@ one value given twice with two values is refused."
              (fail "--diff and --merge are not given together"))
             ((and (getf options :tutor) named)
              (fail "--tutor takes no files, not ~a" (first-name named)))
+            ((and (or (getf options :safe) (getf options :hex))
+                  (or (getf options :diff) (getf options :merge) (getf options :tutor)))
+             (fail "~:[--hex~;--safe~] holds for the files opened, not for --diff, --merge or --tutor"
+                   (getf options :safe)))
             ((> (count-if (lambda (key) (getf options key)) '(:daemon :client :stop :daemon-socket)) 1)
              (fail "--daemon, --client, --stop and --daemon-socket are given one at a time"))
             ((and (getf options :bare) (or (getf options :daemon) (getf options :client) (getf options :stop)))
@@ -733,24 +746,18 @@ one value given twice with two values is refused."
             ((and (getf options :host) (getf options :fallback))
              (fail "--fallback goes with a daemon on this machine: with a host, the files named are ~
                     that machine's"))
-            ((and (getf options :daemon-socket)
-                  (or named (loop for (key) on options by #'cddr
-                                  thereis (not (member key '(:daemon-socket :start))))))
+            ((with-others-p :daemon-socket :start)
              (fail "--daemon-socket takes nothing but --start"))
-            ((and (getf options :receive-file)
-                  (or named (loop for (key) on options by #'cddr thereis (not (eq key :receive-file)))))
+            ((with-others-p :receive-file)
              (fail "--receive-file takes nothing else"))
-            ((and (getf options :daemons)
-                  (or named (loop for (key) on options by #'cddr thereis (not (eq key :daemons)))))
+            ((with-others-p :daemons)
              (fail "--daemons takes nothing else"))
             ((and (getf options :fallback) (not (getf options :client)))
              (fail "--fallback goes with --client"))
             ((and (getf options :fallback) (getf options :start))
              (fail "--start and --fallback are given one at a time: with no daemon running, --start starts one, ~
                     --fallback an editor of its own"))
-            ((and (getf options :generate-autostart)
-                  (or named (loop for (key) on options by #'cddr
-                                  thereis (not (member key '(:generate-autostart :daemon))))))
+            ((with-others-p :generate-autostart :daemon)
              (fail "--generate-autostart takes nothing but --daemon=NAME, for a daemon of that name"))
             ((and (or (getf options :stop) (getf options :daemon))
                   (or named (getf options :diff) (getf options :merge) (getf options :tutor) (getf options :frames)
@@ -834,6 +841,12 @@ the error output. The exit code: 0 when written, 1 when not."
 written out, to be put on the terminal."
   (values (tuatara.display:escape-controls text)))
 
+(defun say-why (why &optional (stream *error-output*))
+  "Say WHY, words or a condition (a refusal, a failure), on STREAM after
+\"tuatara: \", its control characters written out (SHOWN)."
+  (format stream "tuatara: ~a~%" (shown (princ-to-string why)))
+  (finish-output stream))
+
 (defun named-here (name)
   "The file NAME as the system names it, from where Tuatara was started."
   (tuatara.io:native (tuatara.io:expand-path name :directory (uiop:getcwd))))
@@ -905,23 +918,22 @@ frames in all, the files spread over them
 
 (defun main (arguments)
   "Run Tuatara in this terminal on the files named in ARGUMENTS (strings), or
-in the scratch buffers when there are none, as its options say
-\(READ-OPTIONS). --version, --help and --generate-config do what they say
-instead. --diff OLD NEW shows what differs between two files. -c names the
-init file. +LINE[:COLUMN] before a file opens it there. -- before the files
-lets a file's name start with a dash or a plus.
-With --gui, or when started with no terminal on a desktop, Tuatara opens a
-window of its own (RUN-INSTANCE). --daemon starts an editor in the background
-\(START-DAEMON). --client shows one in this terminal, or a window with --gui,
-here or on another machine. --stop stops one (RUN-CLIENT). --daemons lists
-those running, here or on another machine (LIST-DAEMONS,
-LIST-DAEMONS-THERE). --daemon-socket says where one listens
-\(REPORT-DAEMON-SOCKET). --receive-file takes a file
-dropped on such a client's window (RECEIVE-DROPPED-FILE). --client --fallback
-starts an editor of its own when none runs. --generate-autostart writes the
-entry that starts the daemon with the desktop (GENERATE-AUTOSTART).
-Returns the exit code: 0, or what the session left (*EXIT-CODE*); 2 for
-options it cannot take, said on standard error with a line pointing at --help."
+in the scratch buffers when there are none, as its options say (READ-OPTIONS).
+--version, --help and --generate-config do what they say instead. --diff OLD
+NEW shows what differs between two files. -c names the init file.
++LINE[:COLUMN] before a file opens it there. -- before the files lets a file's
+name start with a dash or a plus. With --gui, or when started with no terminal
+on a desktop, Tuatara opens a window of its own (RUN-INSTANCE). --daemon starts
+an editor in the background (START-DAEMON). --client shows one in this
+terminal, or a window with --gui, here or on another machine. --stop stops one
+\(RUN-CLIENT). --daemons lists those running, here or on another machine
+\(LIST-DAEMONS, LIST-DAEMONS-THERE). --daemon-socket says where one listens
+\(REPORT-DAEMON-SOCKET). --receive-file takes a file dropped on such a client's
+window (RECEIVE-DROPPED-FILE). --client --fallback starts an editor of its own
+when none runs. --generate-autostart writes the entry that starts the daemon
+with the desktop (GENERATE-AUTOSTART). Returns the exit code: 0, or what the
+session left (*EXIT-CODE*); 2 for options it cannot take, said on standard
+error with a line pointing at --help."
   (let* ((options (read-options arguments))
          (config (getf options :config))
          ;; named from where Tuatara was started, as the files are

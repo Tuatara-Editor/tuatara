@@ -121,25 +121,25 @@ for $, \\b, \\B and lookaheads too, or NIL when they would be the same
                         (if literal (* (if case-fold 7 8) (tuatara.text:string-octet-length literal)) 0)))
                 (setf literal nil prefix-p shape-prefix-p)
                 (setf shape nil))
-          (setf (gethash scanner **regex-traits**)
-                (let ((line-bound (and (not flags) (not (crosses-lines-p tree)))))
-                  (make-regex-traits :needle (and literal (needle-octets literal case-fold)) :fold case-fold
-                                     :shape shape :plain plain :guarded (fourth scanners)
-                                     :taken (and (fourth scanners) (ascii-taken tree case-fold))
-                                     :variants (and (or literal shape) (fold-variants (second folded)))
-                                     :narrow narrow
-                                     :prefix (and (or literal shape) prefix-p)
-                                     :line-bound line-bound
-                                     ;; a filter may read the lines around its own
-                                     :alone (and line-bound (not filtered) (line-alone-p tree))
-                                     :end-anchored (end-anchored-p tree)
-                                     ;; a character more than the lookbehinds reach: the first of a window, taken
-                                     ;; for the text's (\A), is never one they land on but at the text's start
-                                     :context (max +regex-context+ (+ 4 (lookbehind-octets (third scanners))))
-                                     :reach (let ((most (and thorough (not line-bound) (tree-max-octets tree))))
-                                              (cond ((or (not thorough) line-bound) +regex-overlap+)
-                                                    (most (min *regex-longest-match* (max +regex-overlap+ most)))
-                                                    (t *regex-longest-match*))))))))))
+            (setf (gethash scanner **regex-traits**)
+                  (let ((line-bound (and (not flags) (not (crosses-lines-p tree)))))
+                    (make-regex-traits :needle (and literal (needle-octets literal case-fold)) :fold case-fold
+                                       :shape shape :plain plain :guarded (fourth scanners)
+                                       :taken (and (fourth scanners) (ascii-taken (first folded) case-fold))
+                                       :variants (and (or literal shape) (fold-variants (second folded)))
+                                       :narrow narrow
+                                       :prefix (and (or literal shape) prefix-p)
+                                       :line-bound line-bound
+                                       ;; a filter may read the lines around its own
+                                       :alone (and line-bound (not filtered) (line-alone-p tree))
+                                       :end-anchored (end-anchored-p tree)
+                                       ;; a character more than the lookbehinds reach: the first of a window, taken
+                                       ;; for the text's (\A), is never one they land on but at the text's start
+                                       :context (max +regex-context+ (+ 4 (lookbehind-octets (third scanners))))
+                                       :reach (let ((most (and thorough (not line-bound) (tree-max-octets tree))))
+                                                (cond ((or (not thorough) line-bound) +regex-overlap+)
+                                                      (most (min *regex-longest-match* (max +regex-overlap+ most)))
+                                                      (t *regex-longest-match*))))))))))
     scanner))
 
 (defun pattern-group-count (pattern)

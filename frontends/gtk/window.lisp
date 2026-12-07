@@ -53,9 +53,9 @@ columns changed."
 (defun scale-fonts (f steps)
   "Make F's fonts STEPS steps from the size they started at, each 1.2 times
 the last, and set its cell size from them."
-  (let ((old (gtk-fonts f)))
-    (setf (gtk-fonts f) (make-fonts (font-name) (expt 1.2d0 steps))
-          (gtk-font-in-use f) (font-name))
+  (let ((old (gtk-fonts f)) (font (font-name)))
+    (setf (gtk-fonts f) (make-fonts font (expt 1.2d0 steps))
+          (gtk-font-in-use f) font)
     (loop for font across old do (pango-font-description-free font)))
   (measure-font f))
 
@@ -168,9 +168,10 @@ GTK's thread alone.")
 
 (defun put-clipboard-text (clipboard text)
   "Put TEXT on CLIPBOARD, a GdkClipboard, as UTF-8 text, every character of
-it, a null (NUL) among them, and keep it for reading back."
-  (let* ((text (tuatara.display:displayable text :controls nil))
-         (octets (sb-ext:string-to-octets text :external-format :utf-8))
+it, a null (NUL) among them, and keep it for reading back as it is: other
+programs get each raw octet's character as U+FFFD (TUATARA.DISPLAY:DISPLAYABLE),
+a paste in this program the text put."
+  (let* ((octets (sb-ext:string-to-octets (tuatara.display:displayable text :controls nil) :external-format :utf-8))
          (provider (tuatara.io:with-octets-sap (sap octets)
                      (let ((bytes (g-bytes-new sap (length octets))))
                        (prog1 (gdk-content-provider-new-for-bytes "text/plain;charset=utf-8" bytes)
@@ -218,12 +219,14 @@ the clipboard is its own (PUT-CLIPBOARD-TEXT)."
     (if put (cdr put) text)))
 
 (define-callback on-clipboard-read :void ((source :pointer) (result :pointer) (data :pointer))
-  (let ((f (data-window data))
+  ;; DATA is the read's number: the window waiting for that read takes the text, and none once the read gave up
+  (let ((read (sb-sys:sap-int data))
         (text (clipboard-text-read source result)))
-    (when f
-      (sb-thread:with-mutex ((gtk-lock f))
-        (setf (gtk-clipboard-in f) (or text :none))
-        (sb-thread:condition-broadcast (gtk-changed f))))))
+    (loop for (nil . f) in (tuatara.runtime:locked-table-entries *windows*)
+          do (sb-thread:with-mutex ((gtk-lock f))
+               (when (eql (gtk-clipboard-in f) read)
+                 (setf (gtk-clipboard-in f) (or text :none))
+                 (sb-thread:condition-broadcast (gtk-changed f)))))))
 
 (define-callback on-clipboard-kept :void ((source :pointer) (result :pointer) (data :pointer))
   (declare (ignore data))
@@ -281,8 +284,9 @@ changes."
   "Open F's window, on GTK's thread: a drawing area sized to the font's cells,
 taking keys through an input method, the wheel, the first mouse button, files
 dropped on it and the focus."
-  (setf (gtk-fonts f) (make-fonts (font-name))
-        (gtk-font-in-use f) (font-name))
+  (let ((font (font-name)))
+    (setf (gtk-fonts f) (make-fonts font)
+          (gtk-font-in-use f) font))
   (measure-font f)
   (let ((data (window-data f))
         (window (gtk-window-new))
@@ -461,8 +465,8 @@ the painting of the frame that shows it."
   (declare (ignore clock))
   (let ((f (data-window data)))
     (when f
-      (let ((measured (sb-thread:with-mutex ((gtk-lock f)) (gtk-measured f))))
-        (when measured (vector-push-extend (measure-clock) (aref measured 2)))))))
+      (sb-thread:with-mutex ((gtk-lock f))
+        (when (gtk-measured f) (vector-push-extend (measure-clock) (aref (gtk-measured f) 2)))))))
 
 (define-callback on-measure-frames :boolean ((data :pointer))
   (let ((f (data-window data)))

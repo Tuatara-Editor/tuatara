@@ -270,6 +270,21 @@ questions asked, the first first; what would be shown below them is kept in
            (tuatara.runtime:forget-job job))
       (tuatara.buffer:kill-buffer b))))
 
+(define-test (job-runner background-result-with-no-thread)
+  ;; work for a result in the background whose thread cannot be made fails at once, the editor woken, rather than
+  ;; signalling in the middle of the command that asked for it
+  (let ((woken 0) cell)
+    (sb-int:encapsulate 'tuatara.runtime:make-guarded-thread 'none
+                        (lambda (original &rest arguments)
+                          (declare (ignore original arguments))
+                          (error "Could not create new OS thread.")))
+    (unwind-protect
+         (setf cell (tuatara.runtime:start-background-result (lambda () 1) "no thread" (lambda () (incf woken))))
+      (sb-int:unencapsulate 'tuatara.runtime:make-guarded-thread 'none))
+    (is eq :error (first (car cell)))
+    (true (search "Could not create" (second (car cell))))
+    (is = 1 woken)))
+
 (define-test (job-runner taking-in-makes-nothing-for-running-jobs)
   ;; looking for jobs to take in, while many run, makes nothing for each of them
   (let ((b (tuatara.buffer:make-buffer "job-runner taking in" :text "abc")))
@@ -392,3 +407,15 @@ questions asked, the first first; what would be shown below them is kept in
                                                         (tuatara.defaults::visit-entry mode list (third jobs) nil))))))))
                (tuatara.buffer:kill-buffer list))))
       (tuatara.buffer:kill-buffer new))))
+
+(define-test (job-runner queued-job-of-killed-buffer-let-go)
+  ;; a job waiting in a buffer killed meanwhile leaves the queue as any other does, its undo place let go
+  (let* ((b (tuatara.buffer:make-buffer "job-runner killed queue" :text "text"))
+         (place (tuatara.buffer:make-undo-place b))
+         (job (tuatara.defaults::make-queued-job b "Sorting" (lambda (&rest offsets) offsets) '()
+                                                 (constantly '()) nil place))
+         (tuatara.defaults::*job-queue* (list job)))
+    (tuatara.buffer:kill-buffer b)
+    (tuatara.defaults::job-queue-tick nil)
+    (false tuatara.defaults::*job-queue*)
+    (false (member place (tuatara.buffer:buffer-local b 'tuatara.buffer::undo-places)))))

@@ -80,48 +80,166 @@ C-m.
 ;; setlocale comes from the C library already linked into the SBCL runtime;
 ;; "libc.so" on Linux is a linker script, not a loadable object.
 
-(define-c-function ("setlocale" %setlocale) :string (category :int) (locale :string))
-(define-c-function ("newterm" %newterm) :pointer (type :string) (out :pointer) (in :pointer))
-(define-c-function ("set_term" %set-term) :pointer (screen :pointer))
-(define-c-function ("delscreen" %delscreen) :void (screen :pointer))
-(define-c-function ("setupterm" %setupterm) :int (term :string) (fd :int) (error :pointer))
-(define-c-function ("tigetnum" %tigetnum) :int (name :string))
-(define-c-function ("del_curterm" %del-curterm) :int (terminal :pointer))
-(define-c-function ("tigetstr" %tigetstr) :pointer (name :string))
-(define-c-function ("define_key" %define-key) :int (definition :string) (code :int))
-(define-c-function ("key_defined" %key-defined) :int (definition :string))
-(define-c-function ("endwin" %endwin) :int)
-(define-c-function ("resizeterm" %resizeterm) :int (rows :int) (columns :int))
-(define-c-function ("raw" %raw) :int)
-(define-c-function ("noecho" %noecho) :int)
-(define-c-function ("nonl" %nonl) :int)
-(define-c-function ("keypad" %keypad) :int (window :pointer) (enable :bool))
-(define-c-function ("nodelay" %nodelay) :int (window :pointer) (enable :bool))
-(define-c-function ("wtimeout" %wtimeout) :void (window :pointer) (delay :int))
-(define-c-function ("set_escdelay" %set-escdelay) :int (ms :int))
-(define-c-function ("wget_wch" %wget-wch) :int (window :pointer) (wch :pointer))
-(define-c-function ("werase" %werase) :int (window :pointer))
-(define-c-function ("wmove" %wmove) :int (window :pointer) (y :int) (x :int))
-(define-c-function ("waddstr" %waddstr) :int (window :pointer) (string :string))
-(define-c-function ("waddstr" %waddstr-octets) :int (window :pointer) (octets :pointer))
-(define-c-function ("wclrtoeol" %wclrtoeol) :int (window :pointer))
-(define-c-function ("wrefresh" %wrefresh) :int (window :pointer))
-(define-c-function ("clearok" %clearok) :int (window :pointer) (enable :bool))
-(define-c-function ("ttyname" %ttyname) :string (fd :int))
-(define-c-function ("wredrawln" %wredrawln) :int (window :pointer) (start :int) (count :int))
-(define-c-function ("wattr_set" %wattr-set) :int (window :pointer) (attrs :uint32) (pair :short) (opts :pointer))
-(define-c-function ("curs_set" %curs-set) :int (visibility :int))
-(define-c-function ("getmaxx" %getmaxx) :int (window :pointer))
-(define-c-function ("getmaxy" %getmaxy) :int (window :pointer))
-(define-c-function ("start_color" %start-color) :int)
-(define-c-function ("use_default_colors" %use-default-colors) :int)
-(define-c-function ("has_colors" %has-colors) :bool)
-(define-c-function ("init_pair" %init-pair) :int (pair :short) (fg :short) (bg :short))
-(define-c-function ("init_extended_pair" %init-extended-pair) :int (pair :int) (fg :int) (bg :int))
-(define-c-function ("wbkgd" %wbkgd) :int (window :pointer) (ch :uint32))
-(define-c-function ("getcurx" %getcurx) :int (window :pointer))
-(define-c-function ("keyname" %keyname) :string (code :int))
-(define-c-function ("typeahead" %typeahead) :int (fd :int))
+(define-c-function ("setlocale" %setlocale) :string
+  "Set the C library's locale of CATEGORY to LOCALE (\"\" for the environment's); the locale now in force."
+  (category :int) (locale :string))
+
+(define-c-function ("newterm" %newterm) :pointer
+  "Start ncurses on the terminal of type TYPE, writing to the C file OUT and reading from IN; the screen."
+  (type :string) (out :pointer) (in :pointer))
+
+(define-c-function ("set_term" %set-term) :pointer
+  "Make SCREEN the one ncurses draws on; the screen before it."
+  (screen :pointer))
+
+(define-c-function ("delscreen" %delscreen) :void
+  "Let go of SCREEN, once ended (endwin)."
+  (screen :pointer))
+
+(define-c-function ("setupterm" %setupterm) :int
+  "Load the installed description of terminal type TERM for FD; 0 when done, its reason at ERROR."
+  (term :string) (fd :int) (error :pointer))
+
+(define-c-function ("tigetnum" %tigetnum) :int
+  "The number capability NAME of the terminal description in force, -1 or -2 when it has none."
+  (name :string))
+
+(define-c-function ("del_curterm" %del-curterm) :int
+  "Let go of TERMINAL, a terminal description loaded by setupterm."
+  (terminal :pointer))
+
+(define-c-function ("tigetstr" %tigetstr) :pointer
+  "The string capability NAME of the terminal description in force, or a null or -1 pointer for none."
+  (name :string))
+
+(define-c-function ("define_key" %define-key) :int
+  "Have ncurses read DEFINITION, a sequence the terminal sends, as the key CODE."
+  (definition :string) (code :int))
+
+(define-c-function ("key_defined" %key-defined) :int
+  "The key code ncurses reads DEFINITION as, 0 for none."
+  (definition :string))
+
+(define-c-function ("endwin" %endwin) :int
+  "Give the terminal back as it was before ncurses started.")
+
+(define-c-function ("resizeterm" %resizeterm) :int
+  "Tell ncurses the terminal is now ROWS by COLUMNS."
+  (rows :int) (columns :int))
+
+(define-c-function ("raw" %raw) :int
+  "Read keys at once, with no line editing and no signals from the keyboard.")
+
+(define-c-function ("noecho" %noecho) :int
+  "Show nothing of what is typed.")
+
+(define-c-function ("nonl" %nonl) :int
+  "Leave the return key as it is, never turned into a newline.")
+
+(define-c-function ("keypad" %keypad) :int
+  "With ENABLE, have WINDOW read a special key's sequence as one key code."
+  (window :pointer) (enable :bool))
+
+(define-c-function ("nodelay" %nodelay) :int
+  "With ENABLE, have reading WINDOW give no key at once rather than wait."
+  (window :pointer) (enable :bool))
+
+(define-c-function ("wtimeout" %wtimeout) :void
+  "Have reading WINDOW wait DELAY milliseconds at most (-1: as long as it takes)."
+  (window :pointer) (delay :int))
+
+(define-c-function ("set_escdelay" %set-escdelay) :int
+  "Wait MS milliseconds after an escape for the rest of a sequence."
+  (ms :int))
+
+(define-c-function ("wget_wch" %wget-wch) :int
+  "Read a character or key code from WINDOW into WCH; OK, KEY_CODE_YES or ERR."
+  (window :pointer) (wch :pointer))
+
+(define-c-function ("werase" %werase) :int
+  "Blank all of WINDOW."
+  (window :pointer))
+
+(define-c-function ("wmove" %wmove) :int
+  "Move WINDOW's cursor to row Y and column X, from 0."
+  (window :pointer) (y :int) (x :int))
+
+(define-c-function ("waddstr" %waddstr) :int
+  "Write STRING at WINDOW's cursor."
+  (window :pointer) (string :string))
+
+(define-c-function ("waddstr" %waddstr-octets) :int
+  "Write OCTETS, UTF-8 ended by a null (NUL), at WINDOW's cursor."
+  (window :pointer) (octets :pointer))
+
+(define-c-function ("wclrtoeol" %wclrtoeol) :int
+  "Blank WINDOW from its cursor to the end of the row."
+  (window :pointer))
+
+(define-c-function ("wrefresh" %wrefresh) :int
+  "Show what was written to WINDOW on the terminal."
+  (window :pointer))
+
+(define-c-function ("clearok" %clearok) :int
+  "With ENABLE, have the next refresh of WINDOW draw the whole screen afresh."
+  (window :pointer) (enable :bool))
+
+(define-c-function ("ttyname" %ttyname) :string
+  "The path of the terminal open as FD, or NIL when it is none."
+  (fd :int))
+
+(define-c-function ("wredrawln" %wredrawln) :int
+  "Have the next refresh draw COUNT rows of WINDOW from START afresh."
+  (window :pointer) (start :int) (count :int))
+
+(define-c-function ("wattr_set" %wattr-set) :int
+  "Write on WINDOW in ATTRS and the colour pair PAIR, or with OPTS pointing at an int, the pair it holds."
+  (window :pointer) (attrs :uint32) (pair :short) (opts :pointer))
+
+(define-c-function ("curs_set" %curs-set) :int
+  "Show the cursor (VISIBILITY 1 or 2) or hide it (0)."
+  (visibility :int))
+
+(define-c-function ("getmaxx" %getmaxx) :int
+  "How many columns WINDOW has."
+  (window :pointer))
+
+(define-c-function ("getmaxy" %getmaxy) :int
+  "How many rows WINDOW has."
+  (window :pointer))
+
+(define-c-function ("start_color" %start-color) :int
+  "Start ncurses's colours.")
+
+(define-c-function ("use_default_colors" %use-default-colors) :int
+  "Let colour -1 stand for the terminal's own text and ground colours.")
+
+(define-c-function ("has_colors" %has-colors) :bool
+  "True when the terminal shows colours.")
+
+(define-c-function ("init_pair" %init-pair) :int
+  "Make PAIR the colours FG on BG, each a palette number or -1."
+  (pair :short) (fg :short) (bg :short))
+
+(define-c-function ("init_extended_pair" %init-extended-pair) :int
+  "Make PAIR, of ncurses's extended pairs, the colours FG on BG, 24-bit values with direct colour."
+  (pair :int) (fg :int) (bg :int))
+
+(define-c-function ("wbkgd" %wbkgd) :int
+  "Give WINDOW the ground CH, a character with attributes and a colour pair."
+  (window :pointer) (ch :uint32))
+
+(define-c-function ("getcurx" %getcurx) :int
+  "The column of WINDOW's cursor, from 0."
+  (window :pointer))
+
+(define-c-function ("keyname" %keyname) :string
+  "The name ncurses gives the key CODE, such as kUP5."
+  (code :int))
+
+(define-c-function ("typeahead" %typeahead) :int
+  "Have ncurses look for typed keys on FD while drawing, or never with -1."
+  (fd :int))
 
 (defmacro c-variable (name type)
   "The value of the C library's variable NAME, of the alien TYPE."
@@ -219,10 +337,12 @@ FG and BG may be colours of 24 bits, which only ncurses's extended pairs take."
 
 (defun direct-colour-number (r g b)
   "The colour number of R, G and B (0-255) for a terminal started with 24-bit
-colour (xterm-direct256): the 24-bit value, except that values below 256, which
-that terminal takes for its own palette, become 256 (#000100, no colour the eye
-tells from its neighbours)."
-  (max 256 (+ (ash r 16) (ash g 8) b)))
+colour (xterm-direct256): the 24-bit value, except that a value below 256,
+which that terminal takes for its own palette, is given the least green
+(#0000ff becomes #0001ff, black #000100): no colour the eye tells from the
+one asked for."
+  (let ((value (+ (ash r 16) (ash g 8) b)))
+    (if (< value 256) (logior value #x100) value)))
 
 (defun call-with-terminal-description (term function)
   "What FUNCTION, called with no arguments, returns while the installed
@@ -299,10 +419,10 @@ NIL), else NIL where NO_COLOR is set (not empty), else :AUTO."
 with TERM. The type is xterm-direct256 (xterm-256color with 24-bit colour,
 whose numbers below 256 stay the palette's). It is chosen when WANTED is
 :24-BIT, or :AUTO and the terminal says it shows 24-bit colour (COLORTERM
-truecolor or 24bit) and is no Linux console, whose colours are its own. It is
-chosen only when TERM-COLOURS, the colours of TERM's description, are 8 or
-more or there is no description of it installed, and that description is
-installed."
+truecolor or 24bit) and is no Linux console, whose colours are its own, and
+TERM-COLOURS, the colours of TERM's description, are 8 or more or there is no
+description of it installed. Either way only when xterm-direct256's own
+description is installed."
   (and (case wanted
          (:24-bit t)
          (:auto (and (member colorterm '("truecolor" "24bit") :test #'string-equal)
@@ -844,18 +964,17 @@ text (TUI-PADDING), which is what the editor has to lay out."
 
 (defmethod tuatara.frontend:frontend-settings-changed ((f tui-frontend))
   (when (tui-window f)
-    (kitty-flags-follow-setting))
-  ;; other colours asked for: the screen started again for them, and drawn whole
-  (when (and (tui-window f) (not (eql (wanted-colours) *colours-wanted*)))
-    (%endwin)
-    (start-screen f)
-    (setf *shown-cursor-shape* nil *shown-cursor-colour* nil *shown-frame* nil)
-    (%clearok (tui-window f) t)
-    (queue-resize f))
-  (when (and (tui-window f) (not (eq (mouse-wanted-p) (tui-mouse f))))
-    (setf (tui-mouse f) (mouse-wanted-p))
-    (tell-terminal-mouse (tui-mouse f)))
-  (when (tui-window f)
+    (kitty-flags-follow-setting)
+    ;; other colours asked for: the screen started again for them, and drawn whole
+    (unless (eql (wanted-colours) *colours-wanted*)
+      (%endwin)
+      (start-screen f)
+      (setf *shown-cursor-shape* nil *shown-cursor-colour* nil *shown-frame* nil)
+      (%clearok (tui-window f) t)
+      (queue-resize f))
+    (unless (eq (mouse-wanted-p) (tui-mouse f))
+      (setf (tui-mouse f) (mouse-wanted-p))
+      (tell-terminal-mouse (tui-mouse f)))
     (let ((sides (multiple-value-list (tuatara.frontend:padding-sides *tui-padding*))))
       (unless (equal sides (tui-padding f))
         (setf (tui-padding f) sides)
@@ -872,7 +991,9 @@ handed back (GIVE-BACK-KEYS) come first."
 
 (defun char-key (code &key meta)
   "The KEY for a character CODE from the terminal, decoding control characters:
-13 is the return key, 10 C-j, 28 to 31 C-\\, C-], C-^ and C-_ (what C-/ sends)."
+13 is the return key, 10 C-j, 28 to 31 C-\\, C-], C-^ and C-_ (what C-/ sends).
+NIL for any other character typing does not put in text
+\(TUATARA.FRONTEND:TYPABLE-CODE-P), such as an 8-bit control (C1) character."
   (cond ((= code 27) (tuatara.frontend:make-key :escape :meta meta))
         ((= code 13) (tuatara.frontend:make-key :enter :meta meta))
         ((= code 9) (tuatara.frontend:make-key :tab :meta meta))
@@ -880,6 +1001,7 @@ handed back (GIVE-BACK-KEYS) come first."
         ((= code 0) (tuatara.frontend:make-key #\Space :ctrl t :meta meta))
         ((< code 27) (tuatara.frontend:make-key (code-char (+ code 96)) :ctrl t :meta meta))
         ((< code 32) (tuatara.frontend:make-key (code-char (+ code 64)) :ctrl t :meta meta))
+        ((not (tuatara.frontend:typable-code-p code)) nil)
         (meta (tuatara.frontend:make-key (code-char code) :meta t))
         (t (plain-key (code-char code)))))
 
@@ -905,7 +1027,7 @@ octets so far, is true."
     (loop
       (let ((left (tuatara.runtime:seconds-left deadline)))
         (when (or (<= left 0) (funcall done octets)) (return octets))
-        (let ((ready (tuatara.io:wait-for-fds (list 0) left)))
+        (let ((ready (tuatara.io:wait-for-fds '(0) left)))
           (when (and (consp ready) (member 0 ready))
             (multiple-value-bind (n errno)
                 (tuatara.io:with-octets-sap (sap buffer) (sb-unix:unix-read 0 sap (length buffer)))
@@ -1130,12 +1252,12 @@ letter. CODE and BASE are -1 when not given."
 (defun kitty-key (parameters)
   "The KEY a CSI u sequence of the kitty keyboard protocol stands for, its
 PARAMETERS the text between CSI and u
-\(code[:shifted[:base]];modifiers[:event][;text]); NIL for a key of no use
-here (a lock key alone, a key let go, AltGr, a code past the last
-character). A key with Shift is what it types with Shift (M-> rather than
-M-S-.), as the window frontend has it (by a US keyboard when the terminal
-does not say); Shift stays only on keys that type nothing. A key that types text with neither Control nor Meta is the
-character it types, or a string when it types more than one. Under
+\(code[:shifted[:base]];modifiers[:event][;text]); NIL for a key of no use here
+\(a lock key alone, a key let go, AltGr, a code past the last character). A key
+with Shift is what it types with Shift (M-> rather than M-S-.), as the window
+frontend has it (by a US keyboard when the terminal does not say); Shift stays
+only on keys that type nothing. A key that types text with neither Control nor
+Meta is the character it types, or a string when it types more than one. Under
 *ALTGR-AS-META*, a letter key pressed with AltGr is Meta with the letter
 \(ALTGR-LETTER). An ordinary key makes nothing but a key of its own with a
 modifier."
@@ -1159,12 +1281,13 @@ modifier."
               ((keywordp special) (tuatara.frontend:make-key special :ctrl ctrl :meta meta :shift shift))
               ((or (< code 32) (and (null special) (<= 57344 code 63743))) nil)
               ((and (>= text 32) (not ctrl) (not meta))
-               (if (> (csi-subfields 2) 1)
-                   (let ((codes (loop for i below (csi-subfields 2)
-                                      for c = (csi-number 2 i)
-                                      when (>= c 32) collect c)))
-                     (map 'string #'code-char codes))
-                   (plain-key (code-char text))))
+               ;; what typing puts in text alone, a control character in the text field nothing
+               (let ((codes (loop for i below (csi-subfields 2)
+                                  for c = (csi-number 2 i)
+                                  when (tuatara.frontend:typable-code-p c) collect c)))
+                 (cond ((null codes) nil)
+                       ((rest codes) (map 'string #'code-char codes))
+                       (t (plain-key (code-char (first codes)))))))
               (t (let ((char (or special (code-char code))))
                    (cond ((and shift (>= shifted-code 32))
                           (tuatara.frontend:make-key (code-char shifted-code) :ctrl ctrl :meta meta))
@@ -1264,7 +1387,7 @@ the next read: nothing is made for them."
                       (cond ((= status 0) (return value))
                             ((= status +key-code-yes+) (return nil))
                             (t (let ((left (tuatara.runtime:seconds-left deadline)))
-                                 (unless (and (plusp left) (consp (tuatara.io:wait-for-fds (list 0) left)))
+                                 (unless (and (plusp left) (consp (tuatara.io:wait-for-fds '(0) left)))
                                    (return nil)))))))))
            (setf (fill-pointer parameters) 0)
            (loop for value = (or (shiftf first nil) (next))
@@ -1340,11 +1463,11 @@ the text; any that only began like it are."
 
 (defun read-paste (f window)
   "Read the text pasted into F's terminal, whose start has been read from
-WINDOW, up to its end (*PASTE-END*): every character as itself, never as a
-key, at most *PASTE-LIMIT* of them kept (saying so when more came). It ends early when nothing more
-comes for *PASTE-PAUSE-SECONDS* or after *PASTE-MOST-SECONDS*, so that a
-paste that never ends cannot hold the editor. A resize meanwhile waits in
-F's pending events. Returns the :PASTE event."
+WINDOW, up to its end (*PASTE-END*): every character as itself, never as a key,
+at most *PASTE-LIMIT* of them kept (saying so when more came). It ends early
+when nothing more comes for *PASTE-PAUSE-SECONDS* or after
+*PASTE-MOST-SECONDS*, so that a paste that never ends cannot hold the editor. A
+resize meanwhile waits in F's pending events. Returns the :PASTE event."
   (let ((paste (make-paste))
         (most (tuatara.runtime:deadline-in *paste-most-seconds*))
         (pause (tuatara.runtime:deadline-in *paste-pause-seconds*)))
@@ -1361,7 +1484,7 @@ F's pending events. Returns the :PASTE event."
                     (when (= value +key-resize+)
                       (queue-resize f)))
                    (t (let ((left (min (tuatara.runtime:seconds-left pause) (tuatara.runtime:seconds-left most))))
-                        (unless (and (plusp left) (consp (tuatara.io:wait-for-fds (list 0) left)))
+                        (unless (and (plusp left) (consp (tuatara.io:wait-for-fds '(0) left)))
                           (return)))))))
       (%nodelay window nil)
       (%keypad window t))
@@ -1380,7 +1503,7 @@ for a character not there yet: the rest of a key's sequence that comes in a
 second part."
   (multiple-value-bind (status value) (read-wide-char window)
     (if (and (/= status 0) (/= status +key-code-yes+)
-             (consp (tuatara.io:wait-for-fds (list 0) seconds)))
+             (consp (tuatara.io:wait-for-fds '(0) seconds)))
         (read-wide-char window)
         (values status value))))
 
@@ -1438,7 +1561,7 @@ sequence of no use here \(KEY-EVENT)."
                       (or (= status-after 0) (= status-after +key-code-yes+)))
              (let ((after (wide-char-event f window status-after value-after)))
                (when after (setf (tui-pending f) (append (tui-pending f) (list after))))))
-           (tuatara.frontend:make-event :key :key (char-key value :meta t)))
+           (key-event f (char-key value :meta t)))
           (t (tuatara.frontend:make-event :key :key (tuatara.frontend:make-key :escape))))))
 
 (defun skip-terminal-string (window)
@@ -1472,7 +1595,7 @@ sequence of no use here, such as a key let go."
                (t (key-event f (ncurses-key value)))))
         ((/= status 0) (tuatara.frontend:make-event :quit))
         ((= value 27) (read-escape-sequence f window))
-        (t (tuatara.frontend:make-event :key :key (char-key value)))))
+        (t (key-event f (char-key value)))))
 
 (defun next-event (f seconds)
   "The next event from the terminal of F, waiting SECONDS at most (NIL: as long
@@ -1487,10 +1610,13 @@ key let go) is no event: the wait goes on, once the keys handed back
   (let ((pending (pop (tui-pending f))))
     (when pending (return-from next-event pending)))
   (decide-kitty-keyboard)
-  (let ((window (tui-window f))
-        (wake (tui-wake f))
-        (deadline (and seconds (tuatara.runtime:deadline-in seconds)))
-        (empty 0))                     ; times in a row the terminal said it had input, and nothing was read
+  (let* ((window (tui-window f))
+         (wake (tui-wake f))
+         ;; the terminal and the wake pipe, waited on together; on the stack, as nothing keeps it
+         (fds (list 0 (car wake)))
+         (deadline (and seconds (tuatara.runtime:deadline-in seconds)))
+         (empty 0))                    ; times in a row the terminal said it had input, and nothing was read
+    (declare (dynamic-extent fds))
     (loop
       (when (car **terminal-hung-up**)
         (return (tuatara.frontend:make-event :quit)))
@@ -1507,7 +1633,7 @@ key let go) is no event: the wait goes on, once the keys handed back
       (let* ((left (and deadline (tuatara.runtime:seconds-left deadline)))
              (ready (cond (*keys-given-back* :given-back)
                           ((and left (<= left 0)) '())
-                          (t (tuatara.io:wait-for-fds (list 0 (car wake)) left)))))
+                          (t (tuatara.io:wait-for-fds fds left)))))
         (cond ((and (consp ready) (member (car wake) ready))
                (tuatara.io:drain-wake-pipe wake)
                ;; a resize alone is no event: ncurses is told of it at the top of the loop
@@ -1644,6 +1770,10 @@ changes.")
   "The clipboard watched in the background (CLIPBOARD-WATCH), once the first
 paste has asked for it, under Wayland; NIL when it is not.")
 
+(defun wl-paste-p (program)
+  "True when PROGRAM, a path, is wl-paste, the clipboard's program under Wayland."
+  (string= (file-namestring program) "wl-paste"))
+
 (defun start-clipboard-watch ()
   "Watch the clipboard in the background, under Wayland with wl-paste: a
 CLIPBOARD-WATCH, or NIL when it cannot be watched here (xclip and xsel
@@ -1651,7 +1781,7 @@ cannot say when it changes)."
   (let* ((programs (clipboard-programs))
          (read (second programs))
          (echo (tuatara.io:find-program "echo")))
-    (when (and read echo (search "wl-paste" (first read)))
+    (when (and read echo (wl-paste-p (first read)))
       (let ((process (tuatara.runtime:ignoring-errors-reported ("starting ~a to watch the clipboard" (first read))
                        (tuatara.io:start-program (list (first read) "--watch" echo "changed")
                                                  :output :stream :external-format :utf-8))))
@@ -1804,7 +1934,7 @@ or NIL when the clipboard has every text given."
       (multiple-value-bind (text ok)
           (clipboard-program-output
            ;; the clipboard's program, asked for the primary selection
-           (if (string= (file-namestring (first read)) "wl-paste")
+           (if (wl-paste-p (first read))
                (list* (first read) "--primary" (rest read))
                (substitute "--primary" "--clipboard" (substitute "primary" "clipboard" read :test #'equal)
                            :test #'equal)))
@@ -2017,14 +2147,19 @@ pieces of 4096 digits of base 64."
                             (tuatara.text:base64-string pixels :start start :end end)))
     (finish-output *standard-output*)))
 
+(defun picture-cells (count room)
+  "COUNT cells, the columns or rows a picture takes, kept to ROOM and to the
+most kitty's marks can number (TUATARA.FRONTEND:*KITTY-MARKS*), 1 at least."
+  (max 1 (min room (length tuatara.frontend:*kitty-marks*) count)))
+
 (defun image-cells (image columns rows width height)
   "The columns and rows IMAGE takes shown in COLUMNS by ROWS cells of WIDTH by
 HEIGHT pixels: as large as fits, its proportions kept, never larger than it is."
   (let* ((w (tuatara.frontend:image-width image))
          (h (tuatara.frontend:image-height image))
          (scale (tuatara.frontend:image-fit-scale image (* columns width) (* rows height))))
-    (values (max 1 (min columns 297 (ceiling (* w scale) width)))
-            (max 1 (min rows 297 (ceiling (* h scale) height))))))
+    (values (picture-cells (ceiling (* w scale) width) columns)
+            (picture-cells (ceiling (* h scale) height) rows))))
 
 (defparameter *kitty-image-colours* 16
   "How many colours the cells of pictures are written in, each taking one of
@@ -2059,8 +2194,8 @@ from its column FROM: the first marked with its row, its column and, when not
       (multiple-value-bind (across down)
           (if offset
               ;; at its own size: all its cells placed, the part from the offset on shown
-              (values (max 1 (min 297 (ceiling (tuatara.frontend:image-width image) width)))
-                      (max 1 (min 297 (ceiling (tuatara.frontend:image-height image) height))))
+              (values (picture-cells (ceiling (tuatara.frontend:image-width image) width) most-positive-fixnum)
+                      (picture-cells (ceiling (tuatara.frontend:image-height image) height) most-positive-fixnum))
               (image-cells image columns rows width height))
         (let* ((images (tui-images f))
                ;; a picture has a number for each size it is shown at: two windows of

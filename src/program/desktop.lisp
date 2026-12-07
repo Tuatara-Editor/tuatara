@@ -48,25 +48,34 @@ which no Exec line can hold."
   "The text of the desktop entry of KIND (*DESKTOP-TEMPLATES*) starting
 PROGRAM, tuatara as the PATH finds it or a path, quoted as the Exec line wants
 it (EXEC-ARGUMENT); for a daemon, the one NAME names when given."
-  (let ((exec (if (string= program "tuatara") program (exec-argument program)))
-        (text (cdr (assoc kind *desktop-templates*))))
-    (loop for (key . value) in `(("@EXEC@" . ,exec) ("@NAME@" . ,(if name (format nil "=~a" name) ""))
-                                 ("@TITLE@" . ,(if name (format nil " (~a)" name) "")))
-          do (setf text (cl-ppcre:regex-replace-all key text (list value))))
-    text))
+  (let ((values `(("EXEC" . ,(if (string= program "tuatara") program (exec-argument program)))
+                  ("NAME" . ,(if name (format nil "=~a" name) ""))
+                  ("TITLE" . ,(if name (format nil " (~a)" name) "")))))
+    ;; in one pass, so that no value is searched for the keys after it
+    (cl-ppcre:regex-replace-all "@(EXEC|NAME|TITLE)@" (cdr (assoc kind *desktop-templates*))
+                                (lambda (match key)
+                                  (declare (ignore match))
+                                  (cdr (assoc key values :test #'string=)))
+                                :simple-calls t)))
 
 (defun write-application-entries (directory program)
   "Write the application entries, Tuatara's and \"Tuatara (client)\", into
 DIRECTORY (made when it is not there), each starting PROGRAM (DESKTOP-ENTRY),
-over the ones there; the paths written. What
-tools/install-desktop.sh and the packages' scripts have the program do,
-asked by TUATARA_DESKTOP_ENTRIES naming DIRECTORY in its environment."
+over the ones there; the paths written. What tools/install-desktop.sh and the
+packages' scripts have the program do, asked by TUATARA_DESKTOP_ENTRIES naming
+DIRECTORY in its environment."
   (let ((directory (tuatara.io:slash-ended directory)))
     (tuatara.io:ensure-directories directory)
     (loop for kind in '(:application :client)
           for path = (tuatara.io:path-join directory (cdr (assoc kind *desktop-entry-files*)))
           do (tuatara.io:replace-file path (desktop-entry kind :program program) :mode #o600 :follow-links t)
           collect path)))
+
+(defun real-path-or-nil (path)
+  "The real path of PATH, links followed (TUATARA.IO:REAL-PATH), or NIL when
+PATH is NIL or cannot be followed, which is reported to the debug log."
+  (and path (tuatara.runtime:ignoring-errors-reported ("finding ~a" path)
+              (tuatara.io:real-path path))))
 
 (defun desktop-entries-refusal (directory arguments &key (self tuatara.io:*saved-program*))
   "Why the request to write desktop entries into DIRECTORY for ARGUMENTS is not
@@ -76,30 +85,30 @@ tuatara, or named from the root and be this program SELF (the AppImage's path
 when it runs from one) or the launcher tools/tuatara-tui.sh of the checkout
 SELF was built in, so that no file named on the command line becomes a
 program the desktop runs."
-  (flet ((real (path) (and path (tuatara.runtime:ignoring-errors-reported ("finding ~a" path)
-                                  (tuatara.io:real-path path)))))
-    (let* ((program (first arguments))
-           (real-program (and program (real program)))
-           (launcher (and self (uiop:string-suffix-p self "/build/tuatara")
-                          (concatenate 'string (subseq self 0 (- (length self) (length "build/tuatara")))
-                                       "tools/tuatara-tui.sh"))))
-      (cond ((not (and directory (plusp (length directory)) (char= (char directory 0) #\/)))
-             "the directory is not named from the root")
-            ((and program (string/= program "tuatara") (not (uiop:string-prefix-p "/" program)))
-             (format nil "~a is not named from the root" program))
-            ((not (or (equal program "tuatara")
-                      (and real-program (member real-program (list (real self) (real launcher)) :test #'equal))))
-             (format nil "~a is not this program" (or program "no program")))
-            ((rest arguments)
-             "a word follows the program")))))
+  (let* ((program (first arguments))
+         (real-program (real-path-or-nil program))
+         (launcher (and self (uiop:string-suffix-p self "/build/tuatara")
+                        (concatenate 'string (subseq self 0 (- (length self) (length "build/tuatara")))
+                                     "tools/tuatara-tui.sh"))))
+    (cond ((not (and directory (plusp (length directory)) (char= (char directory 0) #\/)))
+           "the directory is not named from the root")
+          ((and program (string/= program "tuatara") (not (uiop:string-prefix-p "/" program)))
+           (format nil "~a is not named from the root" program))
+          ((not (or (equal program "tuatara")
+                    (and real-program
+                         (member real-program (list (real-path-or-nil self) (real-path-or-nil launcher))
+                                 :test #'equal))))
+           (format nil "~a is not this program" (or program "no program")))
+          ((rest arguments)
+           "a word follows the program"))))
 
 (defun desktop-entries-child (arguments)
-  "Write the application entries as the environment asks, TUATARA_DESKTOP_ENTRIES
-naming the directory (WRITE-APPLICATION-ENTRIES), ARGUMENTS the program the
-entries start; each path written said
-on the standard output. The exit code: 0 when written, 1 when not, why said
-on the error output. A request not taken (DESKTOP-ENTRIES-REFUSAL) is said on
-the error output and NIL returned: the program starts as it would without it."
+  "Write the application entries as the environment asks,
+TUATARA_DESKTOP_ENTRIES naming the directory (WRITE-APPLICATION-ENTRIES),
+ARGUMENTS the program the entries start; each path written said on the standard
+output. The exit code: 0 when written, 1 when not, why said on the error
+output. A request not taken (DESKTOP-ENTRIES-REFUSAL) is said on the error
+output and NIL returned: the program starts as it would without it."
   (let* ((directory (tuatara.runtime:own-variable "TUATARA_DESKTOP_ENTRIES"))
          (why (desktop-entries-refusal directory arguments)))
     (sb-posix:unsetenv "TUATARA_DESKTOP_ENTRIES")
@@ -119,11 +128,9 @@ the error output and NIL returned: the program starts as it would without it."
   "How the daemon's autostart entry names this program, SELF: tuatara when
 FOUND, the tuatara the PATH finds, is this program, else SELF's own path, the
 AppImage's when it runs from one."
-  (flet ((real (path) (and path (tuatara.runtime:ignoring-errors-reported ("finding ~a" path)
-                                  (tuatara.io:real-path path)))))
-    (if (and found self (equal (real found) (real self)))
-        "tuatara"
-        (or self "tuatara"))))
+  (if (and found self (equal (real-path-or-nil found) (real-path-or-nil self)))
+      "tuatara"
+      (or self "tuatara")))
 
 (defun autostart-path (name)
   "Where the autostart entry of the daemon NAME is written: tuatara-daemon.desktop,

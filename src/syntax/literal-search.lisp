@@ -25,7 +25,7 @@ chunk edge.")
                 (#x53 #x73 #x17F)               ; S s and the long s
                 (#xB5 #x39C #x3BC)              ; the micro sign and mu
                 (#xC5 #xE5 #x212B)              ; A with ring and the Angstrom sign
-                (#xDF #x1E9E)                   ; the sharp s and its capital
+                (#xDF #x1E9E #x1DF95)           ; the sharp s, its capital and the long s with descender s
                 ;; DZ, LJ, NJ: three cases
                 (#x1C4 #x1C5 #x1C6) (#x1C7 #x1C8 #x1C9) (#x1CA #x1CB #x1CC) (#x1F1 #x1F2 #x1F3)
                 (#x345 #x399 #x3B9 #x1FBE)      ; iota, the one written under and the one beside
@@ -41,13 +41,30 @@ chunk edge.")
                 (#x412 #x432 #x1C80) (#x414 #x434 #x1C81) (#x41E #x43E #x1C82) (#x421 #x441 #x1C83)
                 (#x422 #x442 #x1C84 #x1C85) (#x42A #x44A #x1C86) (#x462 #x463 #x1C87) ; Cyrillic letters of old print
                 (#x1C88 #xA64A #xA64B)
-                (#x1E60 #x1E61 #x1E9B)))        ; s with dot above and the long one
+                (#x1E60 #x1E61 #x1E9B)          ; s with dot above and the long one
+                (#x390 #x1FD3) (#x3B0 #x1FE3)   ; iota and upsilon with dialytika and tonos or oxia
+                (#x1FB3 #x1FBC) (#x1FC3 #x1FCC) (#x1FF3 #x1FFC) ; alpha, eta, omega with ypogegrammeni
+                (#xFB05 #xFB06)                 ; the ligatures of long s t and s t
+                ;; Latin and Cyrillic letters of Unicode 16 and 17
+                (#x1C89 #x1C8A) (#x264 #xA7CB) (#xA7CC #xA7CD) (#xA7CE #xA7CF) (#xA7D2 #xA7D3) (#xA7D4 #xA7D5)
+                (#xA7DA #xA7DB) (#x19B #xA7DC) (#x277 #xA7DD) (#x27C #xA7E2) (#xAB4B #xAB6C) (#xAB4C #xAB6D)
+                (#x1DF40 #x1DF41) (#x1DF48 #x1DF49) (#x1DF4A #x1DF4B) (#x1DF4D #x1DF4E) (#x1DF51 #x1DF52)
+                (#x1DF68 #x1DF69) (#x1DF6A #x1DF6B) (#x1DF6C #x1DF6D) (#x1DF6E #x1DF6F) (#x1DF72 #x1DF73)
+                (#x1DF74 #x1DF75) (#x1DF76 #x1DF77) (#x1DF78 #x1DF79) (#x1DF7A #x1DF7B) (#x1DF7C #x1DF7D)
+                (#x1DF7E #x1DF7F)))
+        ;; Greek capitals with prosgegrammeni and their small letters with ypogegrammeni
+        (dolist (capitals '(#x1F88 #x1F98 #x1FA8))
+          (dotimes (k 8) (fold-together (list (- (+ capitals k) 8) (+ capitals k)))))
+        ;; Garay and Beria Erfe, of Unicode 16 and 17
+        (dotimes (k 22) (fold-together (list (+ #x10D50 k) (+ #x10D70 k))))
+        (dotimes (k 25) (fold-together (list (+ #x16EA0 k) (+ #x16EBB k))))
         ;; Roman numerals and circled letters: two cases that are no letters' cases
         (dotimes (k 16) (fold-together (list (+ #x2160 k) (+ #x2170 k))))
         (dotimes (k 26) (fold-together (list (+ #x24B6 k) (+ #x24D0 k)))))
       table)
-  "The characters that Unicode simple case folding (CaseFolding.txt, statuses C
-and S) folds together where comparing the two cases of a letter does not:
+  "The characters that Unicode simple case folding (CaseFolding.txt of Unicode
+18.0, statuses C and S) folds together where comparing the two cases of a
+letter as this Lisp knows them does not:
 each to the string of all it folds with, itself among them. The capital I
 with dot above folds with nothing, as that folding has it.")
 
@@ -279,18 +296,16 @@ when there is none. CASE-FOLD ignores case (the default when STRING has no
 upper-case letter): ASCII case on the octets, and for a STRING with letters
 past ASCII, case of every letter, through the pattern of its text; by Unicode
 simple case folding, so that s finds the long s and k the Kelvin sign too
-\(FOLD-CLASS), a stretch of text holding such a character searched through
-the pattern. A newline
-in STRING matches a line end of either kind, and a raw byte only a byte on
-its own (BY-PATTERN-P). STRING may instead be a vector of octets, found as
-exactly those octets wherever they are, case kept whatever CASE-FOLD
-says. The first
-*SERIAL-WINDOW* octets are scanned on the calling thread; beyond that the
-range is cut into pieces of *PARALLEL-PIECE* octets run in order on THREADS
-threads (DIRECTIONAL-SEARCH), so a rare needle costs O(distance / THREADS).
-STOP, when given, is asked every megabyte or so (+HALT-CHUNKS+); when it
-answers true the search gives up and returns NIL and :STOPPED.
-Complexity: O(distance scanned)."
+\(FOLD-CLASS), a stretch of text holding such a character searched through the
+pattern. A newline in STRING matches a line end of either kind, and a raw byte
+only a byte on its own (BY-PATTERN-P). STRING may instead be a vector of
+octets, found as exactly those octets wherever they are, case kept whatever
+CASE-FOLD says. The first *SERIAL-WINDOW* octets are scanned on the calling
+thread; beyond that the range is cut into pieces of *PARALLEL-PIECE* octets
+run in order on THREADS threads (DIRECTIONAL-SEARCH), so a rare needle costs
+O(distance / THREADS). STOP, when given, is asked every megabyte or so
+\(+HALT-CHUNKS+); when it answers true the search gives up and returns NIL and
+:STOPPED. Complexity: O(distance scanned)."
   (declare (type fixnum start end))
   (unless (stringp string) (setf case-fold nil))
   (when (and (stringp string) (by-pattern-p string case-fold))

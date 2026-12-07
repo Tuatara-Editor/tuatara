@@ -17,9 +17,8 @@
 clone lacks, no file-system monitor, no signatures checked and no pager; and
 the files named taken as they are, never as patterns (a file called * is
 that file alone), but in the commands *GIT-OWN-PATHSPECS* names.
-Obsolete as a name to bind since 0.90.51, and to be taken out of what
-tuatara.git exports at 1.0: RUN-GIT-PROGRAM's LAZY-FETCH lets git fetch what
-a partial clone lacks.")
+Obsolete as a name to bind since 0.90.51, and going at 1.0: use
+RUN-GIT-PROGRAM's LAZY-FETCH to let git fetch what a partial clone lacks.")
 
 (defparameter *git-english* (list "LC_ALL=C")
   "What git is given where the words it prints are looked for (a refused
@@ -166,8 +165,8 @@ GIT_COMMON_DIR)."
 elsewhere than in the repository: --output and --output-directory, -o of
 format-patch and archive, config's --file or -f, the bundle bundle create
 makes, the directory worktree add, move and remove name, the directory clone,
-init and submodule add make. As written: relative ones are from where git
-runs."
+init and submodule add make (where git runs, ., when none is named, as git
+then makes one there). As written: relative ones are from where git runs."
   (destructuring-bind (&optional command &rest more) words
     (let ((plain (remove-if (lambda (word) (uiop:string-prefix-p "-" word)) more)))
       (append (git-option-value "--output" more)
@@ -180,9 +179,9 @@ runs."
               (and (equal command "bundle") (equal (first plain) "create") (list (second plain)))
               (and (equal command "worktree") (member (first plain) '("add" "move" "remove") :test #'string=)
                    (rest plain))
-              (and (equal command "clone") (rest plain) (last plain))
+              (and (equal command "clone") (if (rest plain) (last plain) (list ".")))
               (and (equal command "init") (or plain (list ".")))
-              (and (equal command "submodule") (equal (first plain) "add") (cddr plain))))))
+              (and (equal command "submodule") (equal (first plain) "add") (or (cddr plain) (list ".")))))))
 
 (defun git-writes-work-tree-p (arguments)
   "True when git run with ARGUMENTS may write in the repository's working files.
@@ -340,7 +339,9 @@ NIL, and no process at all, when DIRECTORY is in no repository
 \(REPOSITORY-TOP) or git is not found (FIND-PROGRAM).
 
 With LINE, a function, each line git prints is given to it as text as it
-comes, in place of the octets, until it returns true, which counts as success.
+comes, in place of the octets, an octet that is not UTF-8 kept as its raw
+byte's character (TUATARA.TEXT:OCTETS-STRING), until it returns true, which
+counts as success.
 CANCEL, a cons, stops git when its car turns true; on the thread of a job,
 stopping the job ends git at once. The process is ended however it stops.
 ENVIRONMENT, NAME=VALUE strings, is added to git's. With ERRORS, what git says
@@ -527,18 +528,21 @@ started, which could hold its output open."
                       (write-sequence (tuatara.text:string-octets input) in))
                     (ignoring-errors-reported ("closing git's input") (close in))))
                 (if line
+                    ;; read as Latin-1, a character for each octet, made text as OCTETS-STRING makes it
                     (loop (multiple-value-bind (text cut) (tuatara.io:read-line-bounded stream limit)
                             (cond ((null text) (return))
                                   (cut (setf too-large t) (return))
                                   ((and cancel (car cancel)) (setf cancelled t) (return))
-                                  ((funcall line text) (setf stopped t) (return)))))
+                                  ((funcall line (tuatara.text:octets-string
+                                                  (sb-ext:string-to-octets text :external-format :latin-1)))
+                                   (setf stopped t) (return)))))
                     (setf (values octets too-large cancelled)
                           (tuatara.io:read-stream-octets stream :limit limit :cancel cancel)))
                 ;; read to its end: git is done, and how it ended is known once it is waited for, the timer
                 ;; still set for one that shut its output and went on
                 (unless (or stopped cancelled too-large)
                   ;; ended by the timer, or by the job stopped, it is waited for no longer
-                  (sb-ext:process-wait process)
+                  (tuatara.io:wait-for-program process)
                   (when (and cancel (car cancel) (not (eql 0 (sb-ext:process-exit-code process))))
                     (setf cancelled t))))
            (when timer (sb-ext:unschedule-timer timer)))
@@ -552,7 +556,7 @@ started, which could hold its output open."
                                          (eql 0 (sb-ext:process-exit-code process)))))))
            (git-run-result octets ok too-large said :line line :cancelled cancelled))))
      :job tuatara.runtime:*job* :input (and input :stream) :output :stream :error (and errors :stream)
-     :environment environment)))
+     :environment environment :external-format (if line :latin-1 '(:utf-8 :replacement #\?)))))
 
 (defun run-git-shut-in (command environment places &key cancel line errors input seconds limit timed-out held)
   "Run git, COMMAND as GIT-PROGRAM-WORDS makes it (the git the sandbox has
@@ -601,7 +605,7 @@ comes, and git is ended once it returns true."
                                      (setf piece-length 0 start (1+ end))
                                      (when (funcall line text) (setf stopped t))))))))
              (piece-text ()
-               (tuatara.text:lenient-string piece :end piece-length))
+               (tuatara.text:octets-string piece :end piece-length))
              (run (fd)
                (tuatara.io:sandbox-run (first command) (rest command)
                                        :input fd :seconds seconds

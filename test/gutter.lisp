@@ -276,7 +276,9 @@ background, are in; return the frontend and the editor."
              (tuatara.buffer::ensure-indexed b)
              (setf (tuatara.buffer:buffer-local b 'tuatara.defaults::vc-tracked) t
                    (tuatara.buffer:buffer-local b 'tuatara.defaults::vc-marks)
-                   (tuatara.defaults::hunk-marks b '((1 0 3 2) (5 1 10 0) (8 1 20 1))))
+                   (tuatara.defaults::span-marks (tuatara.buffer:buffer-version b)
+                                                 (tuatara.defaults::hunk-spans (tuatara.buffer:buffer-text b)
+                                                                               '((1 0 3 2) (5 1 10 0) (8 1 20 1)))))
              (push #'tuatara.defaults::vc-note-edit (tuatara.buffer:buffer-change-functions b))
              (is equal '(nil nil :added :added nil) (mapcar #'kind '(0 1 2 3 4)))
              (is eq :deleted (kind 10))
@@ -303,6 +305,34 @@ background, are in; return the frontend and the editor."
              (is = 5005 (marks))
              (is equal '(:changed :added :changed :changed) (mapcar #'kind '(1 2 6 7))))
         (tuatara.buffer:kill-buffer b)))))
+
+(define-test (gutter vc-marks-taken-in-after-edits)
+  ;; marks worked out from a text edited since are put where those lines are now, the lines edited since marked as
+  ;; edits mark them, and the look is not started again
+  (let ((b (tuatara.buffer:make-buffer "vc-taken-after-edits" :text (format nil "a~%b~%c~%d~%")))
+        (started 0))
+    (unwind-protect
+         (progn
+           (tuatara.buffer::ensure-indexed b)
+           (setf (tuatara.buffer:buffer-local b 'tuatara.defaults::vc-tracked) t)
+           (let* ((job (tuatara.defaults::make-vc-job b nil))
+                  (version (tuatara.buffer:buffer-version b)))
+             (setf (tuatara.defaults::vc-job-version job) version
+                   (tuatara.defaults::vc-job-rope job) (tuatara.buffer:buffer-text b)
+                   (tuatara.defaults::vc-job-result job)
+                   (list t (tuatara.defaults::hunk-spans (tuatara.buffer:buffer-text b) '((2 1 2 1))))
+                   (tuatara.runtime:job-status job) :done
+                   (tuatara.buffer:buffer-local b 'tuatara.defaults::vc-refresh) job)
+             ;; a line typed at the top while the look ran
+             (tuatara.buffer:buffer-insert b 0 (format nil "new~%"))
+             (sb-int:encapsulate 'tuatara.defaults::vc-start-refresh 'counted
+                                 (lambda (function buffer) (declare (ignore function buffer)) (incf started)))
+             (unwind-protect (tuatara.runtime:job-take-in job)
+               (sb-int:unencapsulate 'tuatara.defaults::vc-start-refresh 'counted)))
+           (is = 0 started)
+           (is equal '(:changed :changed :changed nil nil)
+               (loop for line below 5 collect (tuatara.defaults::vc-mark-at b line))))
+      (tuatara.buffer:kill-buffer b))))
 
 (define-test (gutter line-numbers-reuse-their-strings)
   ;; a number is the same string each time it is drawn, and the width is the digits of the last number

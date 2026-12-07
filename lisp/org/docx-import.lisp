@@ -275,9 +275,9 @@ made the same label with {{{label}}} for its value."
                paragraph)
               ((and front (equal style "Title")) (whole "title" "Title" :text))
               ((and front (equal style "Subtitle")) (whole "subtitle" "Subtitle" :text))
-              ((cl-ppcre:scan *template-placeholder* text)
+              ((cl-ppcre:scan *template-placeholder-scanner* text)
                (let ((replaced (cl-ppcre:regex-replace-all
-                                *template-placeholder* text
+                                *template-placeholder-scanner* text
                                 (lambda (match a b c)
                                   (let ((key (template-field-key (or a b c))))
                                     (template-field key :text :label match)
@@ -349,7 +349,7 @@ after it along the row the same (Subject: | ... | Date: | ...)."
                                (pxml (and paragraph (subseq cell-xml (car paragraph) (cdr paragraph))))
                                (ppr (and pxml (xml-element pxml "w:pPr")))
                                (tcpr (xml-element cell-xml "w:tcPr"))
-                               (placeholder (cl-ppcre:scan (format nil "^(?:~a)$" *template-placeholder*) value)))
+                               (placeholder (cl-ppcre:scan *template-placeholder-whole-scanner* value)))
                           (template-field key (if (template-date-label-p label) :date :text)
                                           :example (and (plusp (length value)) (not placeholder) value)
                                           :label label)
@@ -886,8 +886,8 @@ of what the import leaves out, its main part a document's, not one with macros."
 (defun docx-import-parts (entries document)
   "The parts of the Word half of a template made from the document being
 imported, ENTRIES the names of its parts, as a list of conses of a name and
-contents: DOCUMENT as
-its word/document.xml, its headers' and footers' fields made places, every part
+contents: DOCUMENT as its word/document.xml, its headers' and footers' fields
+made places, every part
 kept as it is but those the import changes or leaves out (macros, comments,
 footnotes' text, the attached template, tracking, protection, mail merge,
 embedded objects and controls, a part named as the template's design file),
@@ -1048,8 +1048,9 @@ an error when it cannot be read; writes over nothing that exists."
               (cl-ppcre:do-register-groups (element type id)
                 ("<w:(header|footer)Reference w:type=\"(\\w+)\" r:id=\"([^\"]+)\"" (or section ""))
                 (let* ((target (docx-relation-target rels id))
-                       (part (and target (cdr (assoc target parts :test #'string=)))))
-                  (when (stringp part)
+                       (part (and target (cdr (assoc target parts :test #'string-equal)))))
+                  ;; an even page's header has no place in the LaTeX half: only the default and first page's
+                  (when (and (stringp part) (member type '("default" "first") :test #'string=))
                     (push (cons (intern (format nil "~:[~;FIRST-~]~:@(~a~)" (string= type "first") element) :keyword)
                                 part) headers)))))
             ;; written once all is made: the Word half, the LaTeX half, the pictures and the note

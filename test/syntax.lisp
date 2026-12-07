@@ -507,7 +507,7 @@ what stopped the walk (NIL at a bracket)."
   "Write the one OCTET to FD; NIL when it cannot be written."
   (let ((one (make-array 1 :element-type '(unsigned-byte 8) :initial-element octet)))
     (sb-sys:with-pinned-objects (one)
-      (eq t (tuatara.syntax::transfer fd (sb-sys:vector-sap one) 1 :write nil)))))
+      (eq t (tuatara.io:foreign-transfer fd (sb-sys:vector-sap one) 1 :write nil)))))
 
 (defun octets-u32 (octets at)
   "The little-endian 32-bit number of OCTETS at AT."
@@ -526,18 +526,18 @@ what stopped the walk (NIL at a bracket)."
     (put-octets-u32 all 0 (length octets)) (put-octets-u32 all 4 id) (put-octets-u32 all 8 how)
     (replace all octets :start1 12)
     (sb-sys:with-pinned-objects (all)
-      (eq t (tuatara.syntax::transfer fd (sb-sys:vector-sap all) (length all) :write nil)))))
+      (eq t (tuatara.io:foreign-transfer fd (sb-sys:vector-sap all) (length all) :write nil)))))
 
 (defun fake-receive (fd)
   "The next message on FD, as its header's three numbers and its body's
 octets, four values; NIL when FD has ended."
   (let ((header (make-array 12 :element-type '(unsigned-byte 8))))
     (when (sb-sys:with-pinned-objects (header)
-            (eq t (tuatara.syntax::transfer fd (sb-sys:vector-sap header) 12 :read nil)))
+            (eq t (tuatara.io:foreign-transfer fd (sb-sys:vector-sap header) 12 :read nil)))
       (let ((body (make-array (octets-u32 header 0) :element-type '(unsigned-byte 8))))
         (when (or (zerop (length body))
                   (sb-sys:with-pinned-objects (body)
-                    (eq t (tuatara.syntax::transfer fd (sb-sys:vector-sap body) (length body) :read nil))))
+                    (eq t (tuatara.io:foreign-transfer fd (sb-sys:vector-sap body) (length body) :read nil))))
           (values (octets-u32 header 0) (octets-u32 header 4) (octets-u32 header 8) body))))))
 
 (defun words (&rest numbers)
@@ -722,6 +722,34 @@ should not, drawn with the random state RANDOM."
                                  (0 0) (1 1) (2 (random 8 random)) (3 (random 64 random))
                                  (4 #xffffffff) (t (random (expt 2 32) random))))))
 
+(define-test (syntax children-of-many-nodes-held-in-all)
+  ;; children asked for many nodes at once are taken up to a bound over them all, not just each one's
+  (let* ((text (format nil "fn main() {~{~a~}}" (make-list 5000 :initial-element " x;")))
+         (buffer (tuatara.buffer:make-buffer "*many children*" :text text))
+         (syntax (let ((syntax (tuatara.syntax:attach-syntax buffer (tuatara.syntax:find-grammar "rust"))))
+                   (parse-done syntax)
+                   syntax)))
+    (unwind-protect
+         (let* ((tree (tuatara.syntax:syntax-tree syntax))
+                (block (find-if (lambda (node) (> (- (tuatara.syntax:tree-node-end node)
+                                                     (tuatara.syntax:tree-node-start node))
+                                                  10000))
+                                (tuatara.syntax::node-ancestry syntax 20 21)))
+                (bytes (length text)))
+           (true block)
+           (flet ((asked (count)
+                    (let ((nodes (make-array (* 7 count) :element-type 'fixnum)))
+                      (dotimes (i count)
+                        (replace nodes (list (tuatara.syntax::tree-number tree) (tuatara.syntax:tree-node-start block)
+                                             (tuatara.syntax:tree-node-end block) (tuatara.syntax:tree-node-symbol block)
+                                             0 0 bytes)
+                                 :start1 (* 7 i)))
+                      (tuatara.syntax::node-children-many (tuatara.syntax::tree-helper tree) nodes count))))
+             ;; each block gives its first 4,096 children: 16 of them are taken, 17 pass the bound
+             (is = (* 2 16 4096) (length (asked 16)))
+             (false (asked 17))))
+      (tuatara.buffer:kill-buffer buffer))))
+
 (define-test (syntax garbled-replies-end-the-helper)
   ;; a reply that cannot be right ends its helper, and what was asked gives
   ;; nothing: never an error, never something outside the text
@@ -813,7 +841,7 @@ should not, drawn with the random state RANDOM."
                    (:id (fake-send fd 7 0 reply))
                    (:huge (let ((all (words #x7fffffff 1 0)))
                             (sb-sys:with-pinned-objects (all)
-                              (tuatara.syntax::transfer fd (sb-sys:vector-sap all) 12 :write nil))))))
+                              (tuatara.io:foreign-transfer fd (sb-sys:vector-sap all) 12 :write nil))))))
                (lambda (helper)
                  (handler-case (funcall ask helper (tuatara.syntax::%make-tree helper 1))
                    (error (e) (incf errors) (format t "~&~a~%" e)))
@@ -1400,8 +1428,40 @@ has, ended after."
     (false (regex "%bxy"))
     (false (regex "%f[%w]"))
     (false (regex "[%S]"))
+    (false (regex "(.)%1"))
     (true (cl-ppcre:scan (regex "^%u%l+$") "Kea"))
     (false (cl-ppcre:scan (regex "^%u%l+$") "kea"))))
+
+(define-test (syntax expression-moves-ask-a-bounded-number-of-places)
+  ;; a long run of punctuation passed over is asked about a bounded number of places per move,
+  ;; each a round trip to the parser on the editor's thread: the move stops where it has got to
+  (let* ((text (format nil "fn main() { x~{~a~} }" (make-list 1000 :initial-element " ;")))
+         (buffer (tuatara.buffer:make-buffer "*punctuation*" :text text))
+         (syntax (let ((syntax (tuatara.syntax:attach-syntax buffer (tuatara.syntax:find-grammar "rust"))))
+                   (parse-done syntax)
+                   syntax))
+         (asks 0))
+    (sb-int:encapsulate 'tuatara.syntax::node-ancestry 'punctuation
+                        (lambda (function syntax start end)
+                          (declare (ignore function syntax end))
+                          (incf asks)
+                          (list (tuatara.syntax::make-tree-node start (1+ start) ";" nil 0)
+                                (tuatara.syntax::make-tree-node 0 (length text) "source_file" t 1))))
+    (unwind-protect
+         ;; 256 places and the one that stops it
+         (let ((most 257))
+           (true (integerp (tuatara.syntax:expression-end syntax 13)))
+           (true (<= asks most) "~d places asked about going forward" asks)
+           (setf asks 0)
+           (true (integerp (tuatara.syntax:expression-start syntax (- (length text) 2))))
+           (true (<= asks most) "~d places asked about going back" asks))
+      (sb-int:unencapsulate 'tuatara.syntax::node-ancestry 'punctuation)
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax rules-cut-short-refused-as-rules)
+  ;; rules ending after a field's colon or an anchor's dot are refused as rules, never a bare error
+  (dolist (source '("name:" "(a) ." "(a" "(a b:"))
+    (fail (tuatara.syntax::read-query-source source) 'tuatara.syntax::query-source-error)))
 
 (define-test (syntax unreadable-rules-leave-helper-alone)
   ;; rules the helper compiles but the editor's own reader cannot read are refused

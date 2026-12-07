@@ -509,16 +509,29 @@
 
 (define-test (org links-to-programs-kept-safe)
   ;; a mail link never has the mail program attach a file; numbers in matches read without the Lisp reader
-  (is string= "mailto:a@b" (tuatara.defaults::mail-address-without-attachments "mailto:a@b?attach=~/.ssh/id_rsa"))
+  (is string= "mailto:a@b" (tuatara.defaults::mail-address-kept-safe "mailto:a@b?attach=~/.ssh/id_rsa"))
   (is string= "mailto:a@b?subject=Hi&cc=c@d"
-      (tuatara.defaults::mail-address-without-attachments "mailto:a@b?subject=Hi&Attachment=/etc/passwd&cc=c@d"))
-  (is string= "mailto:a@b?subject=Hi" (tuatara.defaults::mail-address-without-attachments "mailto:a@b?subject=Hi"))
-  (is string= "https://x.org/?attach=1" (tuatara.defaults::mail-address-without-attachments "https://x.org/?attach=1"))
+      (tuatara.defaults::mail-address-kept-safe "mailto:a@b?subject=Hi&Attachment=/etc/passwd&cc=c@d"))
+  (is string= "mailto:a@b?subject=Hi" (tuatara.defaults::mail-address-kept-safe "mailto:a@b?subject=Hi"))
+  (is string= "https://x.org/?attach=1" (tuatara.defaults::mail-address-kept-safe "https://x.org/?attach=1"))
   ;; a name written in %XX, in any case, is the name the mail program reads
-  (is string= "mailto:a@b" (tuatara.defaults::mail-address-without-attachments "mailto:a@b?%61ttach=~/.ssh/id_rsa"))
+  (is string= "mailto:a@b" (tuatara.defaults::mail-address-kept-safe "mailto:a@b?%61ttach=~/.ssh/id_rsa"))
   (is string= "mailto:a@b?subject=Hi"
-      (tuatara.defaults::mail-address-without-attachments "mailto:a@b?subject=Hi&%41TTACH%4dent=/etc/passwd&att%61ch=x"))
-  (is string= "mailto:a@b?%73ubject=Hi" (tuatara.defaults::mail-address-without-attachments "mailto:a@b?%73ubject=Hi"))
+      (tuatara.defaults::mail-address-kept-safe "mailto:a@b?subject=Hi&%41TTACH%4dent=/etc/passwd&att%61ch=x"))
+  (is string= "mailto:a@b?%73ubject=Hi" (tuatara.defaults::mail-address-kept-safe "mailto:a@b?%73ubject=Hi"))
+  ;; nor an = or a & written in %XX, nor a ; between the parts
+  (is string= "mailto:a@b" (tuatara.defaults::mail-address-kept-safe "mailto:a@b?attach%3D/home/u/.ssh/key"))
+  (is string= "mailto:a@b?cc=c@d"
+      (tuatara.defaults::mail-address-kept-safe "mailto:a@b?subject=x%26attach%3D/etc/passwd&cc=c@d"))
+  (is string= "mailto:a@b"
+      (tuatara.defaults::mail-address-kept-safe "mailto:a@b?subject=x;attach=/etc/passwd"))
+  (is string= "mailto:a@b?subject=Q%26A"
+      (tuatara.defaults::mail-address-kept-safe "mailto:a@b?subject=Q%26A"))
+  ;; only the fields known to be harmless pass: not a program's insert= nor a name never heard of
+  (is string= "mailto:a@b?Subject=Hi&in-reply-to=%3Cm@x%3E&body=b"
+      (tuatara.defaults::mail-address-kept-safe
+       "mailto:a@b?Subject=Hi&insert=/home/u/.ssh/id_ed25519&in-reply-to=%3Cm@x%3E&body=b&x-made-up=1"))
+  (is string= "mailto:a@b" (tuatara.defaults::mail-address-kept-safe "mailto:a@b?%69nsert=/etc/passwd"))
   (true (tuatara.defaults::org-match-compare ">" "10" "9"))
   (true (tuatara.defaults::org-match-compare "=" "1.5" "1.50"))
   (false (tuatara.defaults::org-match-compare ">" "abc" "9"))

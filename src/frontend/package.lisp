@@ -8,7 +8,7 @@
 glyph-row output, cursor shape, clipboard, pictures, keys and their
 descriptions.")
   (:export #:key #:key-p #:make-key #:key-base #:key-ctrl #:key-meta #:key-shift #:key-column #:key-row #:key-spec
-           #:key-sequence-description #:mouse-key-p
+           #:key-sequence-description #:mouse-key-p #:typable-code-p
            #:parse-key #:parse-key-sequence #:key-description #:spec-key
            #:event #:event-p #:input-event-p #:make-event #:event-kind #:event-key #:event-width #:event-height
            #:event-files #:event-column #:event-row #:event-text #:event-frame #:dropped-name-p #:events-held

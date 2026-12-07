@@ -569,7 +569,7 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
             (run-keys "" :text ""))
           (true (search "*export-trusted-directories*, which is gone: *untrusted-directories* decides" (said))
                 "~a" (said))
-          (true (search "*safe-directories*, which is gone: its directories are added to *untrusted-directories*"
+          (true (search "*safe-directories*, which is gone: its entries are added to *untrusted-directories*"
                         (said))
                 "~a" (said))
           (is equal '(:downloads "~/Evidence/") tuatara-user:*untrusted-directories*)
@@ -902,3 +902,14 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
         (makunbound 'tuatara-user::*init-test-mark*)
         (let ((deep (find-symbol "INIT-TEST-DEEP" :tuatara-user)))
           (when deep (fmakunbound deep) (unintern deep :tuatara-user)))))))
+
+(define-test (config init-file-atoms-at-top-level)
+  ;; a string, a number or a dotted pair at the top of the init file evaluates as itself, no error said
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "init.lisp" dir)))
+      (alexandria:write-string-into-file (format nil "\"Keys\"~%5~%:mark~%'(a . b)~%") file)
+      (let ((tuatara.defaults::*init-file-outcome* :read) (*package* (find-package :tuatara-user)))
+        (with-messages-said (said)
+          (tuatara.defaults::read-init-file file)
+          (false (search "Error in" (said)) "~a" (said)))
+        (is eq :read tuatara.defaults::*init-file-outcome*)))))

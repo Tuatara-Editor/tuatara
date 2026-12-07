@@ -149,6 +149,23 @@ the SESSIONS, from /proc; BUFFER is read into (PROCESS-GROUP-AND-SESSION)."
   (let ((fd (%pidfd-open 434 pid 0)))  ; pidfd_open
     (if (>= fd 0) fd (values nil (sb-alien:get-errno)))))
 
+(defun wait-for-program (process)
+  "Wait until PROCESS, a program started, has ended and been reaped, and
+return it. Any number of threads may wait for one program at once, or end it
+meanwhile: SB-EXT:PROCESS-WAIT may not, a second thread waiting so closing
+the pipe the first waits on. Waited for on a descriptor of the process
+\(pidfd), or where none can be had by looking every 50 ms."
+  ;; the descriptor opened before the look, so that it holds this process and no later one given its number
+  (let ((pidfd (open-pidfd (sb-ext:process-pid process))))
+    (unwind-protect
+         (loop while (sb-ext:process-alive-p process)
+               ;; the descriptor is ready once the program has ended; ready and the program still not reaped (a
+               ;; signal came first, or it was closed unreaped), looked at again after a pause, never in a spin
+               do (when pidfd (wait-for-fds (list pidfd) nil))
+                  (when (sb-ext:process-alive-p process) (sleep 1/20)))
+      (when pidfd (sb-posix:close pidfd))))
+  process)
+
 (defun signal-process-if (pid test signal)
   "Send SIGNAL to the process with process id (PID) when TEST, a function of
 no arguments looking at it in /proc, is true, the process held by a

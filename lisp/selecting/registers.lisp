@@ -4,9 +4,9 @@
 ;;;; A register is a short-lived bookmark or kill: one character names it, it
 ;;;; lasts as long as the editor runs, and it keeps one of four things. A place
 ;;;; is an anchor in its buffer (so it follows the text through edits) with the
-;;;; file place a bookmark keeps (so it is found again once
-;;;; the buffer is closed). Text is a kill, a block the rectangle store's own
-;;;; kind of value, a number a whole number.
+;;;; file place a bookmark keeps (so it is found again once the buffer is
+;;;; closed). Text is a kill, a block the rectangle store's own kind of value, a
+;;;; number a whole number.
 
 (in-package #:tuatara.defaults)
 
@@ -86,12 +86,8 @@ it keeps instead, or that it keeps nothing."
 region's text as :TEXT. Two values, the kind and the value; NIL, said why,
 when there is nothing to keep."
   (if (rectangle-live-p buffer)
-      (let ((before *killed-rectangle*))
-        (unwind-protect
-             (progn (copy-selected-rectangle)
-                    (unless (eq before *killed-rectangle*)
-                      (values :block *killed-rectangle*)))
-          (setf *killed-rectangle* before)))
+      (let ((block (copy-selected-rectangle :store nil)))
+        (and block (values :block block)))
       (multiple-value-bind (start end) (tuatara.buffer:buffer-region buffer)
         (cond ((and start (< start end))
                (multiple-value-prog1 (values :text (region-text buffer start end))

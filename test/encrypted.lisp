@@ -1246,6 +1246,55 @@ nothing more."
         (true (search "no answer within 1 second:" (or words "")) "~a" words))
       (true (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second))))))
 
+(define-test (encrypted status-names-read-as-utf-8)
+  ;; a signer's name gpg writes in UTF-8 on its status pipe is read as written, an octet not UTF-8 as ?
+  (with-test-directory (dir)
+    (let ((tuatara.defaults::*gpg-program*
+            (put-program (merge-pathnames "gpg" dir)
+                         (format nil "#!/bin/sh~%[ \"$1\" = --dump-options ] && exit 0~%fd=~%~
+                                      while [ $# -gt 0 ]; do [ \"$1\" = --status-fd ] && fd=$2; shift; done~%~
+                                      eval \"printf '[GNUPG:] GOODSIG 42C0A0291C34DD19 \\303\\205sa Berg\\\\n~
+                                      [GNUPG:] BADSIG 1C34DD1942C0A029 Bo \\377\\\\n' >&$fd\"~%"))))
+      (let ((statuses (nth-value 1 (tuatara.defaults::gpg-run (list "--verify") :asker :agent :seconds 10))))
+        (is equal '("GOODSIG 42C0A0291C34DD19 Åsa Berg" "BADSIG 1C34DD1942C0A029 Bo ?") statuses)))))
+
+(define-test (encrypted placeholder-never-saved)
+  ;; while an encrypted file's buffer shows only what stands in for its text, no save writes those words
+  (with-test-directory (dir)
+    (let* ((path (namestring (merge-pathnames "kiwi.txt.gpg" dir)))
+           (buffer (tuatara.buffer:make-buffer "kiwi.txt.gpg" :file path))
+           (tuatara.runtime:*host* (make-instance 'tuatara.defaults::defaults-host)))
+      (put-file path "encrypted octets")
+      (setf (tuatara.buffer:buffer-local buffer :encrypted) (list :keys '("42C0A0291C34DD19")))
+      (tuatara.defaults::encrypted-placeholder buffer (format nil "kiwi.txt.gpg needs its passphrase.~%"))
+      (flet ((refused (function)
+               (handler-case (progn (funcall function) nil)
+                 (tuatara.runtime:refusal (condition) (princ-to-string condition)))))
+        (is string= "kiwi.txt.gpg is not decrypted: nothing to save"
+            (refused (lambda () (tuatara.io:host-save-transform tuatara.runtime:*host* buffer path))))
+        (is string= "kiwi.txt.gpg is not decrypted: nothing to save"
+            (refused (lambda () (tuatara.defaults::encryption-before-save buffer)))))
+      (is string= "encrypted octets" (alexandria:read-file-into-string path))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (encrypted save-passphrase-let-go)
+  ;; the passphrase a save's transform holds is wiped when the save stops before the text is encrypted
+  (let* ((passphrase (copy-seq "kiwi passphrase"))
+         (buffer (tuatara.buffer:make-buffer "kiwi.txt.gpg"))
+         (tuatara.runtime:*host* (make-instance 'tuatara.defaults::defaults-host)))
+    (setf (tuatara.buffer:buffer-local buffer :encrypted) (list :symmetric t))
+    (sb-int:encapsulate 'tuatara.defaults::gpg-passphrase-for 'given (lambda (f &rest arguments)
+                                                                     (declare (ignore f arguments))
+                                                                     passphrase))
+    (unwind-protect
+         (let ((transform (let ((tuatara-user:*gpg-passphrase-from* :minibuffer))
+                            (tuatara.io:host-save-transform tuatara.runtime:*host* buffer "/nowhere/kiwi.txt.gpg"))))
+           (false (every (lambda (c) (char= c #\Nul)) passphrase))
+           (funcall transform nil)
+           (true (every (lambda (c) (char= c #\Nul)) passphrase)))
+      (sb-int:unencapsulate 'tuatara.defaults::gpg-passphrase-for 'given)
+      (tuatara.buffer:kill-buffer buffer))))
+
 (define-test (encrypted key-deletion-failure-said)
   ;; keys gpg would not delete are not said to be deleted
   (with-test-directory (dir)
@@ -1259,6 +1308,51 @@ nothing more."
                                              (list nil))
         (is = 0 deleted)
         (true (search "Kea: gpg: key is in use" (or why "")) "~a" why)))))
+
+(define-test (encrypted keys-named-without-fingerprint)
+  ;; a key gpg listed no fingerprint for: named by its ID, never NIL; not deleted, gpg not run, and said why
+  (is string= "EF01" (tuatara.defaults::gpg-key-name '(:id "EF01")))
+  (is string= "D647" (tuatara.defaults::gpg-key-name '(:id "EF01" :fingerprint "D647")))
+  (with-test-directory (dir)
+    (let ((tuatara.defaults::*gpg-program* (fake-gpg dir)))
+      (multiple-value-bind (deleted why)
+          (tuatara.defaults::delete-gpg-keys (list (list :id "EF01" :name "Tui")) (list nil))
+        (is = 0 deleted)
+        (is string= "Tui: gpg listed no fingerprint for it" why)
+        (false (probe-file (merge-pathnames "arguments" dir)))))))
+
+(define-test (encrypted keys-inserted-only-where-writable)
+  ;; keys exported in the background are not put in a buffer made read-only meanwhile
+  (let ((target (tuatara.buffer:make-buffer "keys-target")))
+    (unwind-protect
+         (progn
+           (setf (tuatara.buffer:buffer-read-only-p target) t)
+           (tuatara.defaults::insert-exported-keys target '((:id "EF01")) (tuatara.text:string-octets "KEY"))
+           (is = 0 (tuatara.buffer:buffer-size target)))
+      (tuatara.buffer:kill-buffer target))))
+
+(define-test (encrypted signature-file-checked-as-it-is)
+  ;; FILE.asc beside FILE is checked against it only when it is a detached signature: a signed message or a
+  ;; key armoured under that name is checked by its own
+  (with-test-directory (dir)
+    (let ((data (namestring (merge-pathnames "notes" dir)))
+          (asc (namestring (merge-pathnames "notes.asc" dir))))
+      (put-file data "text")
+      (put-file asc (format nil "-----BEGIN PGP MESSAGE-----~%~%owGbwMvMwCE~%-----END PGP MESSAGE-----~%"))
+      (multiple-value-bind (signature signed) (tuatara.defaults::signature-to-verify asc)
+        (is string= asc signature)
+        (false signed))
+      (put-file asc (format nil "-----BEGIN PGP SIGNATURE-----~%~%iQEz~%-----END PGP SIGNATURE-----~%"))
+      (multiple-value-bind (signature signed) (tuatara.defaults::signature-to-verify asc)
+        (is string= asc signature)
+        (is string= data signed)))))
+
+(define-test (encrypted decrypted-targets-never-shared)
+  ;; two files decrypted to one name: the first alone is decrypted, the other left out and said
+  (with-test-directory (dir)
+    (let ((a (namestring (merge-pathnames "a.gpg" dir)))
+          (b (namestring (merge-pathnames "a.asc" dir))))
+      (is equal (list a) (tuatara.defaults::gpg-free-targets (list a b) #'tuatara.defaults::decrypted-name)))))
 
 (define-test (encrypted symmetric-block-asks-its-passphrase)
   ;; a block made with a passphrase asks for that passphrase, not your key's

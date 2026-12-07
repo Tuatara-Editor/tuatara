@@ -30,26 +30,28 @@ grammar_cxxflags=(-O2 -fPIC -fno-strict-aliasing -DNDEBUG -fvisibility=hidden)
 sanitize_flags=(-g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined)
 grammar_sanitize_flags=("${sanitize_flags[@]}" -fno-sanitize=nonnull-attribute,alignment)
 
+# mode_flags MODE FLAG...: the FLAGs, one to a line, as compile_grammar's MODE (--assertions, --sanitize or
+# none) wants them: -DNDEBUG dropped in the first two, and -O2 put in place of the sanitizer flags in the second
+mode_flags() {
+  local mode="$1" flag
+  shift
+  for flag in "$@"; do
+    case "$mode:$flag" in
+      --assertions:-DNDEBUG|--sanitize:-DNDEBUG) ;;
+      --sanitize:-O2) printf '%s\n' "${grammar_sanitize_flags[@]}" ;;
+      *) printf '%s\n' "$flag" ;;
+    esac
+  done
+}
+
 # compile_grammar SRC LIB [--assertions|--sanitize]: compile the grammar whose
 # parser.c (and scanner.c or scanner.cc) are in the directory SRC into the
 # shared library LIB; with --assertions, its assertions are kept, and with
 # --sanitize they are kept and the sanitizers watch the code, as fuzzing wants
 compile_grammar() {
-  local src="$1" lib="$2" mode="${3:-}" cflags=() cxxflags=() link=() flag
-  for flag in "${grammar_cflags[@]}"; do
-    case "$mode:$flag" in
-      --assertions:-DNDEBUG|--sanitize:-DNDEBUG) ;;
-      --sanitize:-O2) cflags+=("${grammar_sanitize_flags[@]}") ;;
-      *) cflags+=("$flag") ;;
-    esac
-  done
-  for flag in "${grammar_cxxflags[@]}"; do
-    case "$mode:$flag" in
-      --assertions:-DNDEBUG|--sanitize:-DNDEBUG) ;;
-      --sanitize:-O2) cxxflags+=("${grammar_sanitize_flags[@]}") ;;
-      *) cxxflags+=("$flag") ;;
-    esac
-  done
+  local src="$1" lib="$2" mode="${3:-}" cflags=() cxxflags=() link=()
+  mapfile -t cflags < <(mode_flags "$mode" "${grammar_cflags[@]}")
+  mapfile -t cxxflags < <(mode_flags "$mode" "${grammar_cxxflags[@]}")
   [ "$mode" = --sanitize ] && link=(-fsanitize=address,undefined)
   if [ -f "$src/scanner.cc" ]; then
     cc "${cflags[@]}" -I"$src" -c "$src/parser.c" -o "$lib.parser.o"
@@ -276,10 +278,13 @@ prepare_grammar() {
 # run_shut_in READABLE WRITABLE COMMAND...: COMMAND run in bubblewrap, as
 # fuzzing runs a grammar's code: no network, no environment but HOME, PATH
 # and the sanitizers' options, the system's programs and READABLE to read,
-# and nothing but WRITABLE (made first) to write
+# and nothing but WRITABLE (made first) to write; a relative READABLE or
+# WRITABLE is taken from the current directory
 run_shut_in() {
   local readable="$1" writable="$2"
   shift 2
+  case "$readable" in /*) ;; *) readable="$PWD/$readable" ;; esac
+  case "$writable" in /*) ;; *) writable="$PWD/$writable" ;; esac
   mkdir -p "$writable"
   bwrap --unshare-all --die-with-parent --new-session --clearenv \
         --setenv HOME /tmp --setenv PATH /usr/bin \

@@ -195,7 +195,7 @@ next day."
     tuatara.runtime:job-buffer tuatara.runtime:job-running-p tuatara.runtime:job-ending-words
     tuatara.runtime:running-percent tuatara.runtime:jobs-of tuatara.runtime:make-guarded-thread
     tuatara.runtime:thread-result tuatara.runtime:deadline-in tuatara.runtime:deadline-passed-p
-    tuatara.runtime:job-take-in
+    tuatara.runtime:job-take-in tuatara.runtime:wait-until
     tuatara.runtime:job-percent tuatara.runtime:job-state-words tuatara.runtime:job-status
     tuatara.runtime:job-program-started tuatara.runtime:running-job take-in-soon heap-budget
     ;; failures nothing can be done about, kept in the debug log, and failures said

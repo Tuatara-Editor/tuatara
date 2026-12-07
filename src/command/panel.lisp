@@ -39,6 +39,8 @@ and its mode line, nor fewer than one."
 them: when QUERY goes on from the one COMPLETION filtered ALL for last, and
 FRESH is false (ALL has not had more come into it since), only those that
 matched it are looked at again, for whatever matches QUERY matched that one.
+ALL is told apart from the list filtered last by its identity: a table
+whose list grows in place says so by FRESH (COMPLETION-STALE).
 Complexity: O(those matching the query before)."
   (destructuring-bind (&optional before before-query matching) (completion-narrowed completion)
     (multiple-value-bind (candidates matched)
@@ -74,7 +76,7 @@ SELECT function names."
                               (default-first
                                completion input
                                (if (or (completion-filter completion) (not (functionp table)))
-                                   (narrowed-candidates completion all query history same)
+                                   (narrowed-candidates completion all query history (completion-stale completion))
                                    (coerce all 'simple-vector))))))
             (setf (completion-candidates completion) candidates
                   (completion-index completion)
@@ -281,14 +283,17 @@ all fit (as standard, the key that lists them all, *PREFIX-HELP-KEY*). It
 comes after the last row's entries, or on a row of its own when it is too long
 for that. The keys get :key-hint-key, prefix names (starting with +)
 :key-hint-prefix, commands :key-hint-command, and those of the keys
-UNAVAILABLE, whose commands cannot run here, :key-hint-unavailable."
+UNAVAILABLE, whose commands cannot run here, :key-hint-unavailable. A second
+value gives where each entry's cell begins, a vector of (ROW . COLUMN) in the
+order of ENTRIES, NIL for one left out."
   (multiple-value-bind (columns column-width) (key-hint-columns entries width column-width)
     (let* ((entries (coerce entries 'simple-vector))
            (cells (map 'simple-vector (lambda (e) (format nil "~a ~a" (car e) (cdr e))) entries))
            (rows-needed (ceiling (length cells) columns)))
       (labels ((lay-out (rows)
                  (let ((shown (min (length cells) (* rows columns)))
-                       (result '()))
+                       (result '())
+                       (starts (make-array (length cells) :initial-element nil)))
                    (dotimes (r rows)
                      (let ((line (make-string-output-stream)) (spans '()) (pos 0))
                        (loop for c from 0 below columns
@@ -296,6 +301,7 @@ UNAVAILABLE, whose commands cannot run here, :key-hint-unavailable."
                              when (< i shown)
                                do (destructuring-bind (key . name) (svref entries i)
                                     (let ((cell (svref cells i)))
+                                      (setf (svref starts i) (cons r pos))
                                       (push (list pos (+ pos (length key)) :key-hint-key) spans)
                                       (push (list (+ pos (length key) 1) (+ pos (length cell))
                                                   (cond ((member key unavailable :test #'string=) :key-hint-unavailable)
@@ -311,13 +317,17 @@ UNAVAILABLE, whose commands cannot run here, :key-hint-unavailable."
                                           (incf pos pad))))))
                        (push (list (string-right-trim " " (get-output-stream-string line)) nil (nreverse spans))
                              result)))
-                   (values (nreverse result) (< shown (length cells))))))
-        (multiple-value-bind (rows cut) (lay-out (min rows-needed max-rows))
+                   (values (nreverse result) (< shown (length cells)) starts))))
+        (multiple-value-bind (rows cut starts) (lay-out (min rows-needed max-rows))
           (let ((last (first (car (last rows)))))
-            (cond ((or (not cut) (null rows)) rows)
+            (cond ((or (not cut) (null rows)) (values rows starts))
                   ((or (<= (+ (length last) 2 (length note)) width) (< max-rows 2))
-                   (append (butlast rows) (list (cons (format nil "~a  ~a" last note) (rest (car (last rows)))))))
-                  (t (append (lay-out (1- max-rows)) (list (list note nil '())))))))))))
+                   (values (append (butlast rows)
+                                   (list (cons (format nil "~a  ~a" last note) (rest (car (last rows))))))
+                           starts))
+                  (t (multiple-value-bind (rows cut starts) (lay-out (1- max-rows))
+                       (declare (ignore cut))
+                       (values (append rows (list (list note nil '()))) starts))))))))))
 
 (define-setting *prompt-above-candidates* t
   "Whether the prompt of a completing read is shown above its candidates.
@@ -642,27 +652,28 @@ list of (TITLE ENTRIES MAX-ROWS COLUMN-WIDTH), each entry (KEY . NAME). What
 acts on what the cursor is on comes first under its title, then the rest
 \(KEY-HINT-FOCUS); else all of them, with no title. MAX-ROWS of the first is
 what its rows may take, of the rest what the first leaves; COLUMN-WIDTH is
-shared by both, or NIL."
-  (let ((entries (key-hint-entries editor))
-        (room (key-hint-room editor)))
-    (multiple-value-bind (title chosen rest) (key-hint-focus editor entries)
-      (if chosen
-          (let ((column (key-hint-column-width chosen rest)))
-            (list (list title chosen (- room 2) column) (list nil rest (- room 2) column)))
-          (list (list nil entries (1- room) nil))))))
+shared by both, or NIL. The keys whose commands cannot run here are a second
+value (KEY-HINT-ENTRIES)."
+  (multiple-value-bind (entries unavailable) (key-hint-entries editor)
+    (let ((room (key-hint-room editor)))
+      (multiple-value-bind (title chosen rest) (key-hint-focus editor entries)
+        (values (if chosen
+                    (let ((column (key-hint-column-width chosen rest)))
+                      (list (list title chosen (- room 2) column) (list nil rest (- room 2) column)))
+                    (list (list nil entries (1- room) nil)))
+                unavailable)))))
 
 (defun key-hint-panel-rows (editor width)
   "The panel rows of the key hints for the keys EDITOR has pending, WIDTH
 wide (KEY-HINT-PARTS), the keys whose commands cannot run here dimmed
 \(KEY-HINTS-UNAVAILABLE)."
-  (let ((parts (key-hint-parts editor))
-        (unavailable (nth-value 1 (key-hint-entries editor)))
-        (rows '()))
-    (loop for (title entries max-rows column) in parts
-          do (when title (setf rows (append rows (list (group-title-row title width)))))
-             (setf rows (append rows (key-hint-rows entries width (max 0 (- max-rows (max 0 (1- (length rows)))))
-                                                    :column-width column :unavailable unavailable))))
-    rows))
+  (multiple-value-bind (parts unavailable) (key-hint-parts editor)
+    (let ((rows '()))
+      (loop for (title entries max-rows column) in parts
+            do (when title (setf rows (append rows (list (group-title-row title width)))))
+               (setf rows (append rows (key-hint-rows entries width (max 0 (- max-rows (max 0 (1- (length rows)))))
+                                                      :column-width column :unavailable unavailable))))
+      rows)))
 
 (defun key-hint-panel-height (editor width)
   "How many rows KEY-HINT-PANEL-ROWS gives, counted without making them."
@@ -674,13 +685,16 @@ wide (KEY-HINT-PARTS), the keys whose commands cannot run here dimmed
     rows))
 
 (defun panel-rows (editor)
-  "The rows of the bottom panel as a list of (STRING FACE SPANS), and the
-index of the minibuffer or echo row among them.
+  "The rows of the bottom panel as a list of (STRING FACE SPANS), the
+index of the minibuffer or echo row among them, and the column of that row
+the cursor stands at while it is there: at the minibuffer's point, or after
+the text of the echo row (its last column when that text takes the whole
+row).
 While the minibuffer reads, they are the prompt row (its prompt in
 :minibuffer-prompt) and the candidates of a completing read, the selected one
 in :completion-selected. The candidates are above or below the prompt as
 *PROMPT-ABOVE-CANDIDATES* says, as many rows as the most it has shown for the
-question (COMPLETION-TALLEST), at most CANDIDATE-ROOM. After the text typed
+question (COMPLETION-TALLEST), at most PANEL-ROOM. After the text typed
 comes what a key in it said, in brackets.
 Otherwise they are the menu open (OPEN-MENU), while no key of it is half
 typed; the key hints under a pending prefix key; else the echo row."
@@ -700,30 +714,34 @@ typed; the key hints under a pending prefix key; else the echo row."
                                   (append (make-list blank :initial-element (list "" nil nil)) rows)))
                             rows))
                   (head '())
+                  (column 0)
                   (prompt-row (multiple-value-bind (rows last) (prompt-pieces editor)
                                 (setf head (mapcar (lambda (text)
                                                      (list text nil (list (list 0 (length text) :minibuffer-prompt))))
                                                    rows))
-                                (minibuffer-prompt-row editor completion last))))
+                                (multiple-value-bind (row at) (minibuffer-prompt-row editor completion last)
+                                  (setf column at)
+                                  row))))
              (if *prompt-above-candidates*
-                 (values (append head (list prompt-row) rows) (length head))
-                 (values (append rows head (list prompt-row)) (+ (length rows) (length head))))))
-          ((and (editor-menu editor) (menu-keys-pending-p editor))
-           (let ((rows (menu-panel-rows editor width (1- (panel-room editor 0 t)))))
-             (values (append rows (list (echo-row editor)))
-                     (length rows))))
-          ((and (editor-key-hints editor) (editor-pending editor))
-           (let ((rows (key-hint-panel-rows editor width)))
-             (values (append rows (list (echo-row editor)))
-                     (length rows))))
-          (t (multiple-value-bind (rows last starts) (key-question-pieces editor)
-               (declare (ignore last))
-               ;; the start of a long question of one key, its keys coloured as on the echo row
-               (let* ((spans (and rows (text-spans (editor-message editor))))
-                      (head (loop for row in rows
-                                  for start in starts
-                                  collect (list row nil (spans-within spans start (+ start (length row)))))))
-                 (values (append head (list (echo-row editor))) (length head))))))))
+                 (values (append head (list prompt-row) rows) (length head) column)
+                 (values (append rows head (list prompt-row)) (+ (length rows) (length head)) column))))
+          (t (flet ((with-echo-row (rows)
+                      ;; ROWS over the echo row, the cursor after the echo row's text
+                      (let ((echo (echo-row editor)))
+                        (values (append rows (list echo)) (length rows)
+                                (min (panel-columns (first echo)) (1- width))))))
+               (cond ((and (editor-menu editor) (menu-keys-pending-p editor))
+                      (with-echo-row (menu-panel-rows editor width (1- (panel-room editor 0 t)))))
+                     ((and (editor-key-hints editor) (editor-pending editor))
+                      (with-echo-row (key-hint-panel-rows editor width)))
+                     (t (multiple-value-bind (rows last starts) (key-question-pieces editor)
+                          (declare (ignore last))
+                          ;; the start of a long question of one key, its keys coloured as on the echo row
+                          (let ((spans (and rows (text-spans (editor-message editor)))))
+                            (with-echo-row
+                              (loop for row in rows
+                                    for start in starts
+                                    collect (list row nil (spans-within spans start (+ start (length row)))))))))))))))
 
 (defun minibuffer-prompt-row (editor completion prompt)
   "The panel row of EDITOR's minibuffer, as (STRING FACE SPANS): PROMPT, what
@@ -731,34 +749,37 @@ of the prompt stays on it (PROMPT-PIECES), in :minibuffer-prompt, the text
 typed, the text a question offers selected in :region, what the next deletion
 deletes in :minibuffer-deletion-mark, the line typed in :completion-selected
 while it is selected over COMPLETION's candidates, and what a key said, in
-brackets."
-  (multiple-value-bind (whole typed hidden) (minibuffer-row editor prompt)
-    (let* ((prompt-start (max 0 (- (length (completion-count-prefix editor)) hidden)))
+brackets. The column of it the cursor stands at, at the minibuffer's point,
+is a second value."
+  (multiple-value-bind (whole typed hidden counted) (minibuffer-row editor prompt)
+    (let* ((prompt-start (max 0 (- counted hidden)))
            (prompt-end (max 0 (- typed hidden)))
            (row (subseq whole hidden))
            (said (editor-message editor)))
-      (list (if said (concatenate 'string row " [" said "]") row)
-            nil
-            (append
-             (and (< prompt-start prompt-end)
-                  (list (list prompt-start prompt-end :minibuffer-prompt)))
-             ;; the text a question offers, selected: typing takes its place
-             (and *minibuffer-initial-selected* (< prompt-end (length row))
-                  (list (list prompt-end (length row) :region)))
-             ;; what the next deletion deletes, its text coloured
-             (let ((start (and *minibuffer-deletion-mark*
-                               (max prompt-end (- (+ typed *minibuffer-deletion-mark*) hidden)))))
-               (and start (< start (length row))
-                    (list (list start (length row) :minibuffer-deletion-mark))))
-             ;; the line typed selected, over candidates: what RET takes, painted as they are
-             (and completion (completion-paint-input completion) (= (completion-index completion) -1)
-                  (plusp (length (completion-candidates completion)))
-                  (< prompt-end (length row))
-                  (list (list prompt-end (length row) :completion-selected)))
-             ;; the keys in what a key said, coloured as in the echo area
-             (let ((offset (+ (length row) 2)))
-               (loop for (start end face) in (text-spans said)
-                     collect (list (+ start offset) (+ end offset) face))))))))
+      (values
+       (list (if said (concatenate 'string row " [" said "]") row)
+             nil
+             (append
+              (and (< prompt-start prompt-end)
+                   (list (list prompt-start prompt-end :minibuffer-prompt)))
+              ;; the text a question offers, selected: typing takes its place
+              (and *minibuffer-initial-selected* (< prompt-end (length row))
+                   (list (list prompt-end (length row) :region)))
+              ;; what the next deletion deletes, its text coloured
+              (let ((start (and *minibuffer-deletion-mark*
+                                (max prompt-end (- (+ typed *minibuffer-deletion-mark*) hidden)))))
+                (and start (< start (length row))
+                     (list (list start (length row) :minibuffer-deletion-mark))))
+              ;; the line typed selected, over candidates: what RET takes, painted as they are
+              (and completion (completion-paint-input completion) (= (completion-index completion) -1)
+                   (plusp (length (completion-candidates completion)))
+                   (< prompt-end (length row))
+                   (list (list prompt-end (length row) :completion-selected)))
+              ;; the keys in what a key said, coloured as in the echo area
+              (let ((offset (+ (length row) 2)))
+                (loop for (start end face) in (text-spans said)
+                      collect (list (+ start offset) (+ end offset) face)))))
+       (panel-columns row :end (max 0 (min (length row) (- (+ typed (editor-minibuffer-point editor)) hidden))))))))
 
 (defun panel-height (editor)
   "How many rows the bottom panel takes now, as many as PANEL-ROWS gives,
@@ -808,9 +829,11 @@ completing read (*SHOW-COMPLETION-COUNT*), what another question counts
 (defun minibuffer-row-text (editor &optional (prompt (nth-value 1 (prompt-pieces editor))))
   "The minibuffer's row whole, before any of it is scrolled off its left: the
 candidate count, PROMPT, what of the prompt stays on the row (PROMPT-PIECES),
-and the text typed as it is shown; and where in it the text typed begins."
-  (let ((head (concatenate 'string (completion-count-prefix editor) prompt)))
-    (values (concatenate 'string head (minibuffer-shown-text editor)) (length head))))
+and the text typed as it is shown; where in it the text typed begins; and
+how long the candidate count is (COMPLETION-COUNT-PREFIX)."
+  (let* ((counted (completion-count-prefix editor))
+         (head (concatenate 'string counted prompt)))
+    (values (concatenate 'string head (minibuffer-shown-text editor)) (length head) (length counted))))
 
 (defun scrolled-off (row index room)
   "How many characters of ROW, a row of the panel, are scrolled off its
@@ -829,13 +852,14 @@ wide characters counting their two columns (PANEL-COLUMNS)."
     hidden))
 
 (defun minibuffer-row (editor &optional (prompt (nth-value 1 (prompt-pieces editor))))
-  "The minibuffer's row as three values: the row whole (MINIBUFFER-ROW-TEXT,
+  "The minibuffer's row as four values: the row whole (MINIBUFFER-ROW-TEXT,
 PROMPT what of the prompt stays on it), where in it the text typed begins,
-and how many of its characters are scrolled off its left, so that the cursor
+how many of its characters are scrolled off its left, so that the cursor
 stays on the screen when the row takes more columns than it has
-\(SCROLLED-OFF)."
-  (multiple-value-bind (row typed) (minibuffer-row-text editor prompt)
-    (values row typed (scrolled-off row (+ typed (editor-minibuffer-point editor)) (1- (editor-width editor))))))
+\(SCROLLED-OFF), and how long the candidate count before the prompt is."
+  (multiple-value-bind (row typed counted) (minibuffer-row-text editor prompt)
+    (values row typed (scrolled-off row (+ typed (editor-minibuffer-point editor)) (1- (editor-width editor)))
+            counted)))
 
 (defun echo-question-p (editor)
   "True while a question in the echo area waits for a key, the cursor
@@ -862,12 +886,6 @@ whole, as any message."
               (loop for (start end face) in spans
                     when (> end hidden)
                       collect (list (max 0 (- start hidden)) (- end hidden) face))))))
-
-(defun echo-cursor-column (editor)
-  "The column of the echo row the cursor stands at while a question there
-waits for a key: after the text shown (ECHO-ROW), or its last column when
-that text takes the whole row."
-  (min (panel-columns (first (echo-row editor))) (1- (editor-width editor))))
 
 (defun minibuffer-column (editor index)
   "The column on the minibuffer's row where the character INDEX of the text

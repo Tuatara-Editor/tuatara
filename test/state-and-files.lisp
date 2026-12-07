@@ -67,6 +67,21 @@ nothing read yet."
         (true (member (concatenate 'string (tuatara.io:real-path (namestring dir)) "/link/")
                       (tuatara.defaults::state-list-entries tuatara.defaults::*from-outside*) :test #'string=))))))
 
+(define-test (state-and-files origin-mark-an-address)
+  ;; the mark of where a file came from is a file: address with its characters encoded, read by other programs
+  ;; as the place it names
+  (with-fresh-state
+    (with-test-directory (dir)
+      (let ((made (namestring (put-file (merge-pathnames "made.txt" dir) "words")))
+            (written '()))
+        (sb-int:encapsulate 'tuatara.io:set-path-xattr 'seen
+                            (lambda (function path name value)
+                              (push value written)
+                              (funcall function path name value)))
+        (unwind-protect (tuatara.defaults::mark-from-outside made "/tmp/a#b c")
+          (sb-int:unencapsulate 'tuatara.io:set-path-xattr 'seen))
+        (is equal '("file:///tmp/a%23b%20c") written)))))
+
 (define-test (state-and-files evidence-never-marked)
   ;; a hard link to an evidence file, and the file moved out, by other means than Tuatara's (whose own refuse),
   ;; keep its extended attributes and times as they were: no mark is written on evidence; they stay untrusted,
@@ -296,8 +311,23 @@ file of text; their native names, as two values."
                     (index (tuatara.defaults::make-directory-index root)))
                (index-now index (tuatara.defaults::read-directory-index index :all (* 1024 1024) 4096))
                (is equal '("plain.txt") (index-texts index))
-               (true (gethash "late-zero.txt" (tuatara.defaults::directory-index-not-text index)))))
+               (true (gethash "late-zero.txt" (tuatara.defaults::directory-index-not-text index)))
+               ;; and forgets it once it is gone from disk
+               (delete-file (merge-pathnames "late-zero.txt" dir))
+               (index-now index (tuatara.defaults::read-directory-index index :all (* 1024 1024) 4096))
+               (false (gethash "late-zero.txt" (tuatara.defaults::directory-index-not-text index)))))
         (kill-buffers-visiting dir)))))
+
+(define-test (state-and-files index-tree-forgets-in-one-pass)
+  ;; the directories gone from one directory, and all under them, are taken out of the tree together
+  (let ((tree (make-hash-table :test 'equal)))
+    (dolist (path '("/r/" "/r/a/" "/r/a/x/" "/r/ab/" "/r/b/" "/r/b/y/z/" "/r/c/"))
+      (setf (gethash path tree) t))
+    (tuatara.defaults::index-tree-forget tree '("/r/a/" "/r/b/"))
+    (is equal '("/r/" "/r/ab/" "/r/c/")
+        (sort (loop for path being the hash-keys of tree collect path) #'string<))
+    (tuatara.defaults::index-tree-forget tree '())
+    (is = 3 (hash-table-count tree))))
 
 (define-test (state-and-files walks-alike)
   ;; the walks list each directory once, as the index lists it: hidden names, backups and
@@ -666,7 +696,10 @@ file of text; their native names, as two values."
     (true (< (- (thread-cpu-time) start) (/ internal-time-units-per-second 4))))
   ;; git's stars: * and ? within a directory's name, ** across directories, **/ none too
   (dolist (case '(("**/x" "x" t) ("**/x" "a/b/x" t) ("a/**/b" "a/b" t) ("a/**/b" "a/x/y/b" t) ("a/*" "a/b/c" nil)
-                  ("a/*" "a/b" t) ("a/**" "a/b/c" t) ("a?b" "a/b" nil) ("*.o" "lib/x.o" nil) ("**.o" "lib/x.o" t)))
+                  ("a/*" "a/b" t) ("a/**" "a/b/c" t) ("a?b" "a/b" nil) ("*.o" "lib/x.o" nil) ("**.o" "lib/x.o" t)
+                  ;; **/ takes whole directories only, never the start of a name
+                  ("**/b" "xb" nil) ("a/**/b" "a/xb" nil) ("/c/**/evidence" "/c/xevidence" nil) ("**/foo" "barfoo" nil)
+                  ("**/foo" "x/barfoo" nil) ("a/**/**/b" "a/x/b" t) ("**/a/**/b" "za/b" nil)))
     (destructuring-bind (glob path expected) case
       (is eq expected (tuatara.defaults::glob-match glob path) "glob-match ~s ~s" glob path)))
   (let ((rules (list (cons (tuatara.defaults::gitignore-rule "/build/*.o") "/top/")

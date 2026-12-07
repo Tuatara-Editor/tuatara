@@ -53,10 +53,7 @@ list reading the first ones passes over."
 (defun state-fields-line (fields)
   "The line of a list kept between sessions holding FIELDS, strings written as
 they are, parted by tabs, as STATE-LINE-FIELDS reads them back."
-  (with-output-to-string (out)
-    (loop for (field . more) on fields
-          do (write-string field out)
-             (when more (write-char #\Tab out)))))
+  (joined-text fields (string #\Tab)))
 
 (defun state-line-path (line &optional (start 0))
   "The path LINE, a line of a list kept between sessions, writes from START to

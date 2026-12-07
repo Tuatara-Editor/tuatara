@@ -708,3 +708,35 @@ said of it."
              (false read)
              (true (search "survey.tex is not made a template" (said)) "~a" (said)))
         (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (template-import docx-header-in-another-case-and-even-page)
+  ;; a header whose relation names its part in another case is read; the one of even pages is not the default's
+  (with-test-directory (dir)
+    (let ((path (namestring (merge-pathnames "cases.docx" dir)))
+          (tex (namestring (merge-pathnames "cases.tex" dir))))
+      (with-open-file (out path :direction :output :element-type '(unsigned-byte 8))
+        (write-sequence
+         (tuatara.defaults::zip-octets
+          (append
+           (mapcar (lambda (part)
+                     (cond ((string= (car part) "word/_rels/document.xml.rels")
+                            (cons (car part)
+                                  (cl-ppcre:regex-replace
+                                   "</Relationships>"
+                                   (cl-ppcre:regex-replace "Target=\"header1.xml\"" (cdr part) "Target=\"Header1.xml\"")
+                                   "<Relationship Id=\"rId8\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header2.xml\"/></Relationships>")))
+                           ((string= (car part) "word/document.xml")
+                            (cons (car part)
+                                  (cl-ppcre:regex-replace "<w:headerReference w:type=\"default\" r:id=\"rId4\"/>" (cdr part)
+                                                          "<w:headerReference w:type=\"default\" r:id=\"rId4\"/><w:headerReference w:type=\"even\" r:id=\"rId8\"/>")))
+                           (t part)))
+                   (docx-report-parts))
+           (list (cons "word/header2.xml"
+                       (format nil "<w:hdr ~a><w:p><w:r><w:t>Even words</w:t></w:r></w:p></w:hdr>" *docx-report-w*)))))
+         out))
+      (let ((tuatara.defaults::*note-templates-directory* (namestring (merge-pathnames "nt/" dir))))
+        (tuatara.defaults::docx-import path "cases" :directory (namestring (merge-pathnames "cases/" dir))
+                                                    :tex tex :note (namestring (merge-pathnames "note.org" dir))))
+      (let ((latex (alexandria:read-file-into-string tex)))
+        (true (search "\\fancyhead[R]{Survey" latex))
+        (false (search "Even words" latex))))))

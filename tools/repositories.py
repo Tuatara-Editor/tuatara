@@ -54,10 +54,9 @@ def report_roots(argv):
 def report(argv, files, find, total):
     """Print a report over the repositories the command line ARGV names (REPORT_ROOTS) and return its exit status,
     2 when one is not a directory or its files cannot be listed, else 0. For each repository FILES gives the
-    relative paths of its files to read,
-    and FIND, given a file's path (the repository's joined to it) and its text, the rows found in it, each a
-    string. Each row is printed as REPOSITORY/PATH:ROW, or with --summary each file's count, then the count of all
-    of them followed by TOTAL, the words that say what was counted."""
+    relative paths of its files to read, and FIND, given a file's path (the repository's joined to it) and its
+    text, the rows found in it, each a string. Each row is printed as REPOSITORY/PATH:ROW, or with --summary
+    each file's count, then the count of all of them followed by TOTAL, the words that say what was counted."""
     count = 0
     for root in report_roots(argv):
         if not root.is_dir():

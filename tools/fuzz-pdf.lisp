@@ -36,20 +36,11 @@
         (vector (loop for o across part do (vector-push-extend o out)))))))
 
 (defun zlib-stored (data)
-  "DATA as zlib data of stored deflate blocks, with its Adler-32."
-  (let ((parts (list (octets #x78 #x01))) (a 1) (b 0))
-    (loop for o across data do (setf a (mod (+ a o) 65521) b (mod (+ b a) 65521)))
-    (loop for start from 0 by 65535
-          for end = (min (length data) (+ start 65535))
-          for last = (= end (length data))
-          do (let ((n (- end start)))
-               (push (octets (if last 1 0) (logand n 255) (ash n -8)
-                             (logand (lognot n) 255) (logand (ash (lognot n) -8) 255)
-                             (subseq data start end))
-                     parts))
-          until last)
-    (push (octets (ldb (byte 8 24) b) (ldb (byte 8 16) b) (ldb (byte 8 8) a) (ldb (byte 8 0) a)) parts)
-    (apply #'octets (nreverse parts))))
+  "DATA, at most 65535 octets, as zlib data of one stored deflate block: the path of INFLATE without code tables."
+  (let* ((n (length data))
+         (whole (tuatara.io:zlib-deflate data))
+         (sum (subseq whole (- (length whole) 4))))
+    (octets #x78 #x01 1 (logand n 255) (ash n -8) (logand (lognot n) 255) (logand (ash (lognot n) -8) 255) data sum)))
 
 (defun ascii-hex (data)
   "DATA in ASCII hex, ending with >."
@@ -160,11 +151,11 @@ filter, two saves, an object stream, predictors and pictures."
                     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
                     (concatenate 'string "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"
                                  " /Contents [4 0 R 5 0 R 6 0 R 7 0 R] /Resources << /Font << /F1 8 0 R >> >> >>")
-                    (stream-object "/Filter /FlateDecode" (zlib-stored *content*))
+                    (stream-object "/Filter /FlateDecode" (tuatara.io:zlib-deflate *content*))
                     (stream-object "/Filter [/AHx /RL]" (ascii-hex (run-length *content*)))
                     (stream-object "/Filter /A85" (ascii-85 *content*))
                     (stream-object "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 8 >>"
-                                   (zlib-stored (png-up-rows *content* 8)))
+                                   (tuatara.io:zlib-deflate (png-up-rows *content* 8)))
                     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
                     (concatenate 'string "<< /Title (Seed \\(page\\)) /Author <FEFF00410042>"
                                  " /CreationDate (D:20240301120000+13'00') /JS (no) >>"))))
@@ -184,12 +175,13 @@ filter, two saves, an object stream, predictors and pictures."
                               "<< /Type /Pages /Kids [] /Count 0 >>"
                               (stream-object (format nil "/Type /ObjStm /N 2 /First ~d /Filter /FlateDecode"
                                                      (length header))
-                                             (zlib-stored (octets header packed)))
+                                             (tuatara.io:zlib-deflate (octets header packed)))
                               (stream-object "/Filter /LZWDecode /DecodeParms << /EarlyChange 0 >>"
                                              (octets #x80 #x0B #x60 #x50 #x22 #x0C #x0C #x85 #x01))
                               (stream-object "/Filter /DCTDecode /Width 1 /Height 1" (octets 255 216 255 217))
                               (stream-object "/F (elsewhere.dat)" (octets "x"))
                               (stream-object "/Filter /Crypt /DecodeParms << /Name /Identity >>" (octets "plain"))
+                              (stream-object "/Filter /FlateDecode" (zlib-stored (octets "stored")))
                               "<< /Title (Packed) /Producer (Kea \\(fuzz\\)) >>")
                         :trailer "/Root 1 0 R /Info 10 0 R"))))))
 

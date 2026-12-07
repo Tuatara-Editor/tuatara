@@ -1711,6 +1711,27 @@ and the editor."
       (let ((commits (tuatara.git::rimu-git-commits directory (list "a.txt" (format nil "caf~ae.txt" (code-char #xe9))))))
         (is = 2 (and commits (hash-table-count commits)))))))
 
+(define-test (rimu git-column-name-not-utf-8)
+  ;; a file whose name is not UTF-8 has its commit found, in a repository trusted or not, and another whose name
+  ;; has ? where that octet is is not given it
+  (with-test-directory (dir)
+    (let ((directory (tuatara.io:native dir))
+          (name (format nil "a~cb" (code-char #xDCFF))))
+      (scratch-repository dir :trusted nil)
+      (uiop:run-program (list "sh" "-c" "printf x > \"$(printf 'a\\377b')\" && git add . && git commit -q -m Odd")
+                        :directory directory)
+      (put-file (sb-ext:parse-native-namestring (native-in dir "a?b")) "y")
+      (git-output dir "add" "a?b")
+      (git-output dir "commit" "-q" "-m" "Plain")
+      (unwind-protect
+           (dolist (trusted '(nil t))
+             (when trusted (trust-test-repository dir))
+             (let ((commits (tuatara.git::rimu-git-commits directory (list name "a?b"))))
+               (true (and commits (search "Odd" (format nil "~a" (gethash name commits)))) "trusted ~a" trusted)
+               (true (and commits (search "Plain" (format nil "~a" (gethash "a?b" commits)))) "trusted ~a" trusted)))
+        ;; taken away here: the test directory's own cleaning reads names as UTF-8
+        (uiop:run-program (list "sh" "-c" "rm -f \"$(printf 'a\\377b')\"") :directory directory)))))
+
 (define-test (rimu plain-lists)
   ;; a preview's list is no plain list of its directory, a found list neither
   (with-test-directory (dir)

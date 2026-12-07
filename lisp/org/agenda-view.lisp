@@ -48,7 +48,7 @@ stand in one column."
   "CATEGORY and a colon, *ORG-AGENDA-CATEGORY-WIDTH* columns wide: filled out
 with spaces, or cut short with … when longer (TUATARA.DISPLAY:FIT-COLUMNS),
 wide characters counted as the columns they take."
-  (let* ((width (max 3 *org-agenda-category-width*))
+  (let* ((width *org-agenda-category-width*)
          (shown (concatenate 'string (values (tuatara.display:fit-columns (princ-to-string category) '() (1- width)))
                              ":")))
     (concatenate 'string shown (spaces (- width (tuatara.display:string-columns shown))))))
@@ -586,9 +586,8 @@ KEY as ORG-AGENDA-SOURCES-KEY gave it.")
   "ORG-AGENDA-SOURCES-KEY for the agenda BUFFER shown, asked after every key:
 the files on disk looked at again only after *ORG-AGENDA-FILES-LOOKED-SECONDS*,
 or once their directories changed, or the agenda files did; the versions of
-the buffers visiting them read each time, so that an edit is followed at once.
-A key other than the one BUFFER was drawn from is looked for again at once, so
-that a change is never told from what was kept."
+the buffers visiting them read each time. A key other than the one BUFFER was
+drawn from is looked for again at once."
   (let ((kept *org-agenda-shown-sources*)
         (files (org-agenda-files-in-force))
         (drawn (and buffer (tuatara.buffer:buffer-local buffer 'list-key)))
@@ -774,9 +773,8 @@ asked for, not at every tick."
             ;; an agenda never drawn says so in place of being worked out
             (unless (tuatara.buffer:buffer-local buffer 'org-agenda-drawn-view)
               (org-agenda-apply buffer nil words '() #() nil 0))
-            ;; worked out again once its files change, not at every tick; another view asked for
-            ;; meanwhile at once
-            ;; (as they are now when it failed before it looked at them)
+            ;; drawn again once its files change, not at every tick, the files as they are now when it
+            ;; failed before it looked at them; at once when another view was asked for meanwhile
             (setf (tuatara.buffer:buffer-local buffer 'list-key) (or sources (org-agenda-sources-key)))
             (message "~a" words)
             (unless (equal view (org-agenda-view buffer))
@@ -868,13 +866,8 @@ setting changes."
     (if (and kept (equal (car kept) files))
         (cdr kept)
         (let ((directories (loop for file in files
-                                 for path = (agenda-file-native file)
-                                 when path
-                                   collect (multiple-value-bind (kind directory) (agenda-file-kind file path)
-                                             (case kind
-                                               (:directory (directory-name directory))
-                                               (:pattern directory)
-                                               (t (nth-value 0 (tuatara.io:path-directory-and-name path))))))))
+                                 for directory = (nth-value 1 (agenda-file-directory file))
+                                 when directory collect directory)))
           (setf directories (remove-duplicates directories :test #'string= :from-end t)
                 *org-agenda-directories-kept* (cons (copy-tree files) directories))
           directories))))
@@ -1138,17 +1131,22 @@ again, return. Moving to another span (\\<org-agenda-mode>\\[org-agenda-later], 
         (progn (org-agenda-set-view buffer (car previous))
                (org-agenda-redraw buffer :point (cdr previous))))))
 
+(defparameter *org-agenda-nearest-line-reach* 20000
+  "How many lines either side of where an agenda entry was ORG-AGENDA-NEAREST-LINE
+looks for it, so that a very long file is not read through on a key.")
+
 (defun org-agenda-nearest-line (buffer line test)
   "The start (an octet) of the line of BUFFER nearest LINE (from 0) whose
 text, its line end left out, TEST is true of: LINE itself, else the lines
-either side of it, the nearer first; NIL when none is."
+either side of it, the nearer first, up to *ORG-AGENDA-NEAREST-LINE-REACH* lines
+away; NIL when none is."
   (let ((last (1- (tuatara.buffer:buffer-line-count buffer))))
     (flet ((holds-p (n)
              (and (<= 0 n last)
                   (let ((start (tuatara.buffer:buffer-goto-line buffer n)))
                     (and (funcall test (string-right-trim '(#\Return) (tuatara.buffer:buffer-line-text buffer start)))
                          start)))))
-      (loop for distance from 0 to (max line (- last line))
+      (loop for distance from 0 to (min *org-agenda-nearest-line-reach* (max line (- last line)))
             thereis (or (holds-p (- line distance)) (holds-p (+ line distance)))))))
 
 (defun org-agenda-entry-line (entry)
@@ -1165,7 +1163,8 @@ with a checkbox and that title (ORG-AGENDA-NEAREST-LINE); NIL when no line does
    buffer (org-agenda-entry-line entry)
    (if (eq (agenda-entry-kind entry) :checkbox)
        (let ((scanner (cl-ppcre:create-scanner
-                       (format nil "^~a[ \\t]+\\[[ X-]\\][ \\t]*~a[ \\t]*$" *org-bullet-re*
+                       (format nil "^~a[ \\t]+~a\\[[ X-]\\][ \\t]*~a[ \\t]*$" *org-bullet-re*
+                               *org-item-counter-re*
                                (cl-ppcre:quote-meta-chars (agenda-entry-title entry))))))
          (lambda (text) (cl-ppcre:scan scanner text)))
        (let ((heading (format nil "~a ~a" (make-string (or (agenda-entry-level entry) 1) :initial-element #\*)

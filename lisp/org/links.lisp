@@ -37,7 +37,7 @@ second value, the calls' own (START . END)."
     (labels ((walk (node)
                (when (and (< (org-node-begin node) to) (> (max (org-node-end node) (1+ (org-node-begin node))) from))
                  (let ((begin (org-node-begin node))
-                       (end (- (org-node-end node) (org-node-post-blank node))))
+                       (end (org-node-written-end node)))
                    (cond ((and (eq (org-node-type node) 'link) (eq (org-property node :format) 'bracket))
                           (if (org-node-contents-begin node)
                               (progn (push (list begin (org-node-contents-begin node) "") found)
@@ -219,6 +219,15 @@ of that title (:TITLE). Following a link and exporting one both go by it."
   (cond ((uiop:string-prefix-p "*" target) (list (cons :title (string-trim " " (subseq target 1)))))
         ((uiop:string-prefix-p "#" target) (list (cons :custom-id (subseq target 1))))
         (t (list (cons :target target) (cons :name target) (cons :title target)))))
+
+(defun org-link-search-words (title)
+  "TITLE as a link to its headline searches for it: statistics cookies ([2/3],
+[66%]) out, each run of blanks one space, none at either end."
+  (string-trim " " (cl-ppcre:regex-replace-all
+                    "[ \\t]+"
+                    (cl-ppcre:regex-replace-all (load-time-value (cl-ppcre:create-scanner *org-statistics-cookie-re*))
+                                                title " ")
+                    " ")))
 
 (defun org-search-target (parse target)
   "Go to TARGET in the buffer of PARSE (an ORG-PARSE), what a link of that text

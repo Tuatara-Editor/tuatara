@@ -64,24 +64,31 @@ kept, the worst first: a generated file can have tens of thousands.")
 
 (defun diagnostic-table (buffer)
   "What BUFFER's language servers found wrong in it, as four values: a PLACED
-of them all in order of place, a vector; a vector giving for each the furthest
-any up to it reaches (its end, or the octet after its start when that is
-further), as offsets in the text the PLACED was made of; and the errors and
-the warnings among them, counted. Made again only when what was found
-changes; the places are moved with the text typed as they are looked at.
-Complexity: O(found) when what was found changed, else O(1)."
+of them all in order of place, a vector; a vector of reaches over it, laid
+out as a balanced tree of the PLACED's items, the middle one of each stretch
+its root: for each item, the furthest any in its stretch reaches (its end,
+or the octet after its start when that is further), as offsets in the text
+the PLACED was made of; and the errors and the warnings among them, counted.
+Made again only when what was found changes; the places are moved with the
+text typed as they are looked at. Complexity: O(found log found) when what
+was found changed, else O(1)."
   (let ((found (tuatara.buffer:buffer-local buffer 'lsp-diagnostics))
         (kept (tuatara.buffer:buffer-local buffer 'lsp-diagnostics-sorted)))
     (unless (and kept (eq (first kept) found))
       (let* ((all (loop for (nil . placed) in found
                         append (map 'list #'copy-list (placed-items-now placed buffer))))
              (vector (coerce (stable-sort all #'< :key #'diagnostic-start) 'simple-vector))
-             (reach (make-array (length vector) :element-type 'fixnum))
-             (furthest 0))
-        (loop for d across vector
-              for i from 0
-              do (setf furthest (max furthest (diagnostic-end d) (1+ (diagnostic-start d)))
-                       (aref reach i) furthest))
+             (reach (make-array (length vector) :element-type 'fixnum)))
+        (labels ((fill-reach (low high)
+                   ;; the furthest reach of the stretch LOW below HIGH, kept at its middle
+                   (if (>= low high)
+                       -1
+                       (let* ((middle (floor (+ low high) 2))
+                              (d (svref vector middle)))
+                         (setf (aref reach middle)
+                               (max (diagnostic-end d) (1+ (diagnostic-start d))
+                                    (fill-reach low middle) (fill-reach (1+ middle) high)))))))
+          (fill-reach 0 (length vector)))
         (setf kept (list found (make-placed (tuatara.buffer:buffer-version buffer) vector) reach
                          (count 1 vector :key #'diagnostic-severity) (count 2 vector :key #'diagnostic-severity))
               (tuatara.buffer:buffer-local buffer 'lsp-diagnostics-sorted) kept)))
@@ -93,21 +100,32 @@ the text as it is now has them, as a list."
   (coerce (placed-items-now (diagnostic-table buffer) buffer) 'list))
 
 (defun diagnostics-near (buffer from to)
-  "Those of what BUFFER's servers found that start at or before TO and may
-reach FROM, in order of place: all that touch FROM to TO among them.
-Complexity: O(log found + those between)."
+  "Those of what BUFFER's servers found that start at or before TO and reach
+FROM (the octet after their start counted as reached), in order of place: all
+that touch FROM to TO among them, however long some are.
+Complexity: O((1 + those touching) log found)."
   (multiple-value-bind (placed reach) (diagnostic-table buffer)
     (declare (type (simple-array fixnum (*)) reach))
     (let ((then (placed-version placed))
-          (now (tuatara.buffer:buffer-version buffer)))
-      (flet ((reach (i)
-               ;; the reach moved with the text typed since, which keeps their order
-               (if (eq then now) (aref reach i) (tuatara.text:map-forward (aref reach i) then now :before))))
-        (loop for i from (tuatara.runtime:bisect (mid 0 (length reach)) (< (reach mid) from))
-              below (length reach)
-              for d = (placed-item placed i buffer)
-              while (<= (diagnostic-start d) to)
-              collect d)))))
+          (now (tuatara.buffer:buffer-version buffer))
+          (touching '()))
+      (labels ((reach (i)
+                 ;; the reach moved with the text typed since, which keeps their order
+                 (if (eq then now) (aref reach i) (tuatara.text:map-forward (aref reach i) then now :before)))
+               (walk (low high)
+                 ;; a stretch reaching no further than before FROM holds none of them
+                 (when (< low high)
+                   (let ((middle (floor (+ low high) 2)))
+                     (when (>= (reach middle) from)
+                       (walk low middle)
+                       (let ((d (placed-item placed middle buffer)))
+                         ;; those after it start no sooner
+                         (when (<= (diagnostic-start d) to)
+                           (when (>= (max (diagnostic-end d) (1+ (diagnostic-start d))) from)
+                             (push d touching))
+                           (walk (1+ middle) high))))))))
+        (walk 0 (length reach))
+        (nreverse touching)))))
 
 (defparameter *diagnostic-severities*
   '((1 "error" "E" :error :diagnostic-error :diagnostic-error-ground)
@@ -139,6 +157,11 @@ when it says no severity known, what found it the server when it says not."
 name: each a list of (SERVER . DIAGNOSTICS), DIAGNOSTICS as the server sent
 them.")
 
+(defvar *lsp-most-file-diagnostics* 20000
+  "The most of what language servers found wrong in files not open that is
+kept, all files together: past it, a file has the worst of what was found
+in it kept as room allows.")
+
 (defvar *diagnostics-changes* 0
   "How many times what the language servers found has changed: the list of
 \\[lsp-diagnostics] is made again when it is not the count it was made at,
@@ -151,12 +174,17 @@ last made for, and when, in internal time units.")
 (defun keep-file-diagnostics (server uri items)
   "Keep ITEMS, what SERVER found wrong in the file uniform resource identifier
 (URI) names, not open, when the file is in its project, the worst
-*LSP-MOST-DIAGNOSTICS* of them (WORST-DIAGNOSTICS); the list of them shown
-again."
+*LSP-MOST-DIAGNOSTICS* of them (WORST-DIAGNOSTICS), fewer when those kept of
+all files would be more than *LSP-MOST-FILE-DIAGNOSTICS*; the list of them
+shown again. Complexity: O(items + files with something found)."
   (let ((path (uri-path uri)))
     (when (and path (tuatara.io:really-within-p path (lsp-server-root server)))
-      (let ((others (remove server (gethash path *lsp-file-diagnostics*) :key #'car))
-            (items (worst-diagnostics items)))
+      (let* ((others (remove server (gethash path *lsp-file-diagnostics*) :key #'car))
+             (kept (loop for file being the hash-keys of *lsp-file-diagnostics* using (hash-value found)
+                         sum (loop for (by . file-items) in found
+                                   unless (and (eq by server) (equal file path)) sum (length file-items))))
+             (items (worst-diagnostics items (max 0 (min *lsp-most-diagnostics*
+                                                         (- *lsp-most-file-diagnostics* kept))))))
         (if (plusp (length items))
             (setf (gethash path *lsp-file-diagnostics*) (acons server items others))
             (if others (setf (gethash path *lsp-file-diagnostics*) others) (remhash path *lsp-file-diagnostics*))))
@@ -211,12 +239,12 @@ worst kept. The count of all there are is the second value."
           (unless (tuatara.buffer:buffer-local buffer 'lsp-hints)
             (lsp-ask-hints doc)))))))
 
-(defun worst-diagnostics (items)
-  "ITEMS, a vector of Diagnostics a server sent, *LSP-MOST-DIAGNOSTICS* at
-most: the worst kept, in the order sent among those as bad."
-  (if (> (length items) *lsp-most-diagnostics*)
+(defun worst-diagnostics (items &optional (most *lsp-most-diagnostics*))
+  "ITEMS, a vector of Diagnostics a server sent, MOST at most: the worst kept,
+in the order sent among those as bad."
+  (if (> (length items) most)
       (subseq (stable-sort (copy-seq items) #'< :key (lambda (d) (or (tuatara.text:json-integer d "severity") 1)))
-              0 *lsp-most-diagnostics*)
+              0 most)
       items))
 
 (defun diagnostic-entries (doc server items)
@@ -261,7 +289,10 @@ asked of; what it found unchanged since it was last asked kept as it was."
 
 (defun lsp-forget-diagnostics (buffer doc server)
   "DOC, of BUFFER, is no longer open in SERVER: what SERVER found in it let go,
-what the others found kept."
+with what it was last asked for (LSP-PULL-DIAGNOSTICS), what the others found
+kept."
+  (let ((ids (tuatara.buffer:buffer-local buffer 'lsp-diagnostic-ids)))
+    (when ids (remhash (list doc server :asked) ids)))
   (setf (tuatara.buffer:buffer-local buffer 'lsp-diagnostics)
         (remove-if (lambda (key)
                      ;; (DOC . SERVER) for what it sent, (DOC SERVER :ASKED) for what it was asked

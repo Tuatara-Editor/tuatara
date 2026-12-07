@@ -314,7 +314,7 @@ has started."
     (dolist (job (copy-list *job-queue*))
       (let ((buffer (queued-job-buffer job)))
         (cond ((not (live-buffer-p buffer))
-               (setf *job-queue* (remove job *job-queue*)))
+               (unqueue-job job "its buffer was killed"))
               ((and (not (job-busy-p buffer)) (eq job (first (queued-in buffer)))
                     (not (and (queued-job-counted job) (lines-uncounted-p buffer))))
                (unqueue-job job "its turn")
@@ -481,7 +481,7 @@ them, and drops those not wanted. Changing the text a sort, a filter or
 dynamic blocks being made work on asks first whether to stop them, since the
 change would spoil their work. A job already asked to stop, and ending, is not
 asked about again. A buffer that is the output of its own work (*compile*) has
-that work stopped first (its buffer-local :STOPPED-FIRST, a job type)."
+that work stopped first."
   (let* ((running (remove-if (lambda (job) (car (tuatara.runtime:job-cancel job)))
                              (jobs-of (current-buffer) :running t)))
          (first-type (tuatara.buffer:buffer-local (current-buffer) :stopped-first))
@@ -589,13 +589,14 @@ point on the same job or line, at its start, or with POINT :keep at its column."
                  (cons (tuatara.runtime:job-description entry) (list-mark-face mark)))))
      :sections t :section-title (lambda (buffer) (if buffer (tuatara.buffer:buffer-name buffer) "No buffer"))
      ;; what other programs do, listed after, never marked
-     :after (append (loop for (words percent who) in (outside-work)
-                          append (table-row-pieces *jobs-columns*
-                                                   (list "  "
-                                                         (cons (if percent (format nil "~d%" percent) "working")
-                                                               :job-queued)
-                                                         (format nil "~a: ~a" who words))))
-                    (and (null entries) (null (outside-work)) (list (format nil "~%   No jobs in the background~%"))))
+     :after (let ((outside (outside-work)))
+              (append (loop for (words percent who) in outside
+                            append (table-row-pieces *jobs-columns*
+                                                     (list "  "
+                                                           (cons (if percent (format nil "~d%" percent) "working")
+                                                                 :job-queued)
+                                                           (format nil "~a: ~a" who words))))
+                      (and (null entries) (null outside) (list (format nil "~%   No jobs in the background~%")))))
      :point point :key key
      :refill (lambda (list) (jobs-render list :keep)))))
 

@@ -280,12 +280,16 @@ your init file:
 
 (defun end-of-line-comment-at (buffer line-start line-end marker)
   "Where the comment of BUFFER's line from LINE-START to LINE-END that MARKER
-begins starts, or NIL: MARKER at the line's start or after white space."
-  (let* ((line (tuatara.buffer:buffer-string buffer :start line-start :end line-end))
-         (at (loop for i = (search marker line) then (search marker line :start2 (1+ i))
-                   while i
-                   when (or (zerop i) (space-or-tab-char-p (char line (1- i)))) return i)))
-    (and at (+ line-start (tuatara.text:string-octet-length line :end at)))))
+begins starts, or NIL: MARKER at the line's start or after white space, and
+not inside a string as the syntax tree says when one is ready."
+  (let ((line (tuatara.buffer:buffer-string buffer :start line-start :end line-end))
+        (syntax (ready-syntax buffer)))
+    (loop for i = (search marker line) then (search marker line :start2 (1+ i))
+          while i
+          do (when (or (zerop i) (space-or-tab-char-p (char line (1- i))))
+               (let ((at (+ line-start (tuatara.text:string-octet-length line :end i))))
+                 (unless (and syntax (eq :string (tuatara.syntax:text-kind-around syntax at)))
+                   (return at)))))))
 
 (define-command comment-dwim ()
   "Comment what suits where point is (\\`M-;'): with a region, its lines, or

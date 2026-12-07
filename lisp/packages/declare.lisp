@@ -87,7 +87,7 @@ are passed over (STATE-LINE-FIELDS)."
 
 (defun fetched-package (key)
   "What is remembered of the package KEY names (PACKAGE-KEY), (KEY COMMIT TAG
-ACCEPTED), or NIL."
+ACCEPTED PREVIOUS PREVIOUS-TAG SIGNER) as PACKAGE-LINE writes it, or NIL."
   (state-list-find *fetched-packages* key))
 
 (defun parse-removed-package-line (line)
@@ -132,13 +132,23 @@ only versions signed by one of FINGERPRINTS are taken from WHERE.")
   "The packages the init file allows to be fetched from an address of http://
 or git:// by :plain t on their load-package, each (NAME . WHERE).")
 
+(defun own-entries (directory kind)
+  "The full native names of the entries directly in DIRECTORY whose own kind
+is KIND (:directory or :regular), links never followed, a directory's name
+ending in /; NIL when DIRECTORY cannot be read. Its name is taken as it is: a
+[, * or ? in it is only a character."
+  (loop for (name nil nil own) in (tuatara.io:directory-entries directory)
+        when (eq own kind)
+          collect (let ((path (tuatara.io:path-join directory name)))
+                    (if (eq kind :directory) (tuatara.io:slash-ended path) path))))
+
 (defun alist-without (name alist)
   "ALIST, a list of (NAME . VALUE) keyed by names, without the entry for NAME."
   (remove name alist :key #'car :test #'string=))
 
 (defun signer-fingerprint-p (text &key stored)
-  "True when TEXT, a string, writes a key's fingerprint: an SSH key's
-SHA256:... or a GNU Privacy Guard (GPG) key's 40 or 64 hexadecimal digits,
+  "True when TEXT, a string, writes a key's fingerprint: a secure shell (SSH)
+key's SHA256:... or a GNU Privacy Guard (GPG) key's 40 or 64 hexadecimal digits,
 spaces among them allowed. With STORED, TEXT is as the state files of every
 release keep one: no spaces, an SSH key's SHA256: and any of its letters, a
 GPG key's 40 to 64 digits in capitals, and \"unsigned\" and the key:... form

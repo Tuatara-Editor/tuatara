@@ -1,5 +1,4 @@
-;;;; lisp/gpg/gpg-commands.lisp --- GnuPG on files, regions and keys: encrypt, decrypt, sign, verify, and the keys
-;;;; listed.
+;;;; lisp/gpg/gpg-commands.lisp --- GnuPG on files, regions and keys, and the keys listed.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; GnuPG's work on files, regions and keys, under plain names. A file is
@@ -166,8 +165,19 @@ none is left or the rest was stopped."
 
 (defun gpg-free-targets (paths target)
   "Those of PATHS whose file made by gpg, TARGET, a function of a path, gives
-its name, is free (GPG-TARGET-FREE-P): each one there asked about in turn."
-  (remove-if-not (lambda (path) (gpg-target-free-p (funcall target path))) paths))
+its name, is free (GPG-TARGET-FREE-P): each one there asked about in turn. Of
+two whose files would have one name (a.gpg and a.asc, both decrypted to a),
+the first alone is kept, the others said to be left out."
+  (let ((taken (make-hash-table :test 'equal)) (left '()))
+    (prog1 (remove-if-not (lambda (path)
+                            (let ((made (funcall target path)))
+                              (if (gethash made taken)
+                                  (progn (push path left) nil)
+                                  (progn (setf (gethash made taken) t) (gpg-target-free-p made)))))
+                          paths)
+      (when left
+        (message "Left out, as another file is made into the same name: ~{~a~^, ~}"
+                 (mapcar #'tuatara.io:native-file-name (nreverse left)))))))
 
 (defun gpg-own-passphrase (what)
   "With the minibuffer asking for passphrases (GPG-MINIBUFFER-P), the passphrase
@@ -289,13 +299,13 @@ only after it, asked again, opens what was made."
              (gpg-files-in-turn
               paths
               (lambda (path after)
-                (let ((check (and check (copy-seq check))))
-                  (encrypt-file-to path encryption
-                                   :passphrase (and passphrase (copy-seq passphrase))
-                                   :after after
-                                   :then (and wipe (lambda ()
-                                                     (wipe-original path (concatenate 'string path ".gpg")
-                                                                    encryption :passphrase check))))))
+                ;; the checking passphrase copied only once the file is encrypted, for the check to wipe
+                (encrypt-file-to path encryption
+                                 :passphrase (and passphrase (copy-seq passphrase))
+                                 :after after
+                                 :then (and wipe (lambda ()
+                                                   (wipe-original path (concatenate 'string path ".gpg") encryption
+                                                                  :passphrase (and check (copy-seq check)))))))
               (lambda ()
                 (wipe-string passphrase)
                 (wipe-string check)))))))
@@ -458,25 +468,34 @@ armoured (-----BEGIN PGP SIGNATURE-----), or a signature packet."
         (eql 2 (tuatara.io:openpgp-packet-header head 0)))))
 
 (defun verify-file-at (path &key after)
-  "Check the signature of the file at PATH, as \\[gpg-verify-file] does: a
-detached signature (.sig, .asc) against the file it is beside, a file that
-has one beside it against that, else the signature the file holds itself:
-clear-signed text, or one with a file beside it that is no signature, is
-checked by its own."
+  "Check the signature of the file at PATH, as \\[gpg-verify-file] does. A
+detached signature (.sig, .asc) is checked against the file it is beside,
+and a file with one beside it against that. Else the signature the file
+holds itself is checked, as for clear-signed text, a signed file, or a .asc
+beside a file that is no detached signature."
+  (multiple-value-bind (signature data beside) (signature-to-verify path)
+    (run-gpg-work (format nil "verifying ~a" (tuatara.io:native-file-name path))
+                  (if data (list "--verify" "--" :second-input "-") (list "--verify" "--" "-"))
+                  (lambda (output statuses ok said)
+                    (declare (ignore output))
+                    (message "~a~@[ (by ~a)~]: ~a" (tuatara.io:native-file-name path)
+                             (and beside (tuatara.io:native-file-name beside)) (signature-words statuses said ok)))
+                  :input-path (or data signature) :second-path (and data signature) :after after)))
+
+(defun signature-to-verify (path)
+  "What checking the signature of the file at PATH reads (VERIFY-FILE-AT),
+as three values: the file holding the signature; the file it signs when that
+is a detached signature (.sig, .asc, or one beside PATH), else NIL; and the
+signature found beside PATH, else NIL."
   (let* ((stripped (gpg-stripped-name path '(".sig" ".asc")))
          (beside (and (null stripped) (not (clear-signed-file-p path))
                       (find-if (lambda (name) (and (tuatara.io:path-stamp name) (detached-signature-file-p name)))
                                (list (concatenate 'string path ".sig") (concatenate 'string path ".asc")))))
          (signature (or beside path))
-         (data (or stripped (and beside path)))
-         (detached (and data (tuatara.io:path-stamp data) (not (clear-signed-file-p signature)))))
-    (run-gpg-work (format nil "verifying ~a" (tuatara.io:native-file-name path))
-                  (if detached (list "--verify" "--" :second-input "-") (list "--verify" "--" "-"))
-                  (lambda (output statuses ok said)
-                    (declare (ignore output))
-                    (message "~a~@[ (by ~a)~]: ~a" (tuatara.io:native-file-name path)
-                             (and beside (tuatara.io:native-file-name beside)) (signature-words statuses said ok)))
-                  :input-path (if detached data signature) :second-path (and detached signature) :after after)))
+         (data (or stripped (and beside path))))
+    (values signature
+            (and data (tuatara.io:path-stamp data) (detached-signature-file-p signature) data)
+            beside)))
 
 ;;; The region
 
@@ -660,11 +679,11 @@ ID, validity, what it can do (e encrypt, s sign, c certify), expiry, name.
 a heading folds or unfolds its section, \\[list-fold-heading] folds it.
 \\[list-mark-entry] marks the key at the cursor and moves down,
 \\[list-unmark-entry] unmarks it, \\[list-unmark-all] unmarks them all,
-\\[list-toggle-marks] swaps marked and unmarked. \\[gpg-keys-import] imports keys from a file, \\[gpg-keys-export]
-exports the keys marked (or the one at the cursor) to a file,
-\\[gpg-keys-insert] puts them in the buffer you came from,
-\\[list-delete-marked] deletes them, after asking. \\[revert-buffer] lists them
-again."
+\\[list-toggle-marks] swaps marked and unmarked. \\[gpg-keys-import] imports
+keys from a file, \\[gpg-keys-export] exports the keys marked (or the one at
+the cursor) to a file, \\[gpg-keys-insert] puts them in the buffer you came
+from, \\[list-delete-marked] deletes them, after asking. \\[revert-buffer]
+lists them again."
   :lighter "Keys" :interactive nil)
 
 (defvar *gpg-keys-keymap* (make-keymap :name "The list of GnuPG keys, before the modal keys")
@@ -745,7 +764,7 @@ each line written as the editor shows them (ESCAPE-CONTROLS)."
 names, its subkeys and what they can do, when they expire; gpg asked in the
 background."
   (run-gpg-work (format nil "showing the details of ~a" (getf key :id))
-                (list "--list-keys" "--with-subkey-fingerprints" "--fingerprint" (getf key :fingerprint))
+                (list "--list-keys" "--with-subkey-fingerprints" "--fingerprint" (gpg-key-name key))
                 (lambda (output statuses ok said)
                   (declare (ignore ok))
                   (if (plusp (length output))
@@ -797,10 +816,15 @@ unchanged, changed (held already, more came with them) and not imported."
                       (and (plusp (field 10)) (field 10))))))
         (format nil "Nothing imported: ~a" (gpg-failure-words statuses said)))))
 
+(defun gpg-key-name (key)
+  "What gpg is given to name KEY, one of GPG-KEYS: its fingerprint, or its ID
+when gpg listed no fingerprint for it."
+  (or (getf key :fingerprint) (getf key :id)))
+
 (defun with-exported-keys (keys then)
   "Call THEN with the public KEYS armoured, as octets, gpg run in the background."
   (run-gpg-work (format nil "exporting ~d key~:p" (length keys))
-                (append (list "--armor" "--export") (mapcar (lambda (k) (getf k :fingerprint)) keys))
+                (append (list "--armor" "--export") (mapcar #'gpg-key-name keys))
                 (lambda (output statuses ok said)
                   (if (and ok (plusp (length output)))
                       (funcall then output)
@@ -827,13 +851,19 @@ at point in the buffer the list was opened from."
     (cond ((null keys) (message "No key on this line"))
           ((not (live-buffer-p target)) (message "The buffer the list was opened from is gone"))
           (t (check-writable target)
-             (with-exported-keys keys
-               (lambda (octets)
-                 (if (not (live-buffer-p target))
-                     (message "The buffer the list was opened from is gone")
-                     (progn (tuatara.buffer:buffer-insert target (tuatara.buffer:buffer-point target) octets)
-                            (show-buffer target)
-                            (message "~d key~:p inserted" (length keys))))))))))
+             (with-exported-keys keys (lambda (octets) (insert-exported-keys target keys octets)))))))
+
+(defun insert-exported-keys (target keys octets)
+  "Put OCTETS, KEYS exported, at point in TARGET, a buffer, and show it; said
+instead when TARGET is gone or was made read-only meanwhile."
+  (cond ((not (live-buffer-p target))
+         (message "The buffer the list was opened from is gone"))
+        ;; made read-only meanwhile, or opened safely
+        ((handler-case (progn (check-writable target) nil)
+           (tuatara.runtime:refusal (refusal) (message "~a" refusal) t)))
+        (t (tuatara.buffer:buffer-insert target (tuatara.buffer:buffer-point target) octets)
+           (show-buffer target)
+           (message "~d key~:p inserted" (length keys)))))
 
 (defmethod list-entry-noun ((mode gpg-keys-mode))
   "A key."
@@ -872,6 +902,10 @@ not, in words."
   (let ((deleted 0))
     (dolist (key keys (values deleted nil))
       (when (car cancel) (return (values deleted "stopped")))
+      ;; gpg deletes in batch only by fingerprint
+      (unless (getf key :fingerprint)
+        (return (values deleted (format nil "~a: gpg listed no fingerprint for it"
+                                        (or (getf key :name) (getf key :id))))))
       (multiple-value-bind (output statuses ok said)
           (gpg-run (list "--batch" (if (getf key :secret) "--delete-secret-and-public-key" "--delete-keys")
                          (getf key :fingerprint))

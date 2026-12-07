@@ -23,6 +23,6 @@ if [ "$(ldd "$image" 2>/dev/null | grep -c "not found")" = 0 ] &&
   [ "$(ldconfig -p 2>/dev/null | grep -cF "$needed")" != 0 ]; then
   exec "$image" "$@"
 else
-  # the toolbox passes on only the variables it knows: the request to write the desktop entries named
+  # the toolbox passes on only the variables it is given: name the request to write the desktop entries
   inside env ${TUATARA_DESKTOP_ENTRIES:+"TUATARA_DESKTOP_ENTRIES=$TUATARA_DESKTOP_ENTRIES"} "$image" "$@"
 fi

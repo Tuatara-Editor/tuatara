@@ -334,22 +334,22 @@ leaves what it does not match. COMMAND names the command in messages."
 others, as \\[search-filter-regex] does, deleting nothing. In a file of records
 a column is asked for first, and the pattern is tried on its value alone.
 Nothing, \"whole record\" or $* gives the whole line. Each column is offered
-with the first record's value beside it, by its name or by its number from 0
-\($0, $1). A comma-separated values (CSV) or tab-separated values (TSV) file is
-split by its separator, quotes taken off, and named by its header. A log is
-split into words, apart by spaces, named by its header when
-\\[list-toggle-header] makes its first line one. The hosts file offers address
-and name. The password file offers user, password, uid, gid, info, home and
-shell. An environment file (.env) offers name and value. A Python requirements
-file offers name, version and markers. todo.txt offers done, priority,
-completed, created, text, project, context and the keys of its key:value tags.
-JSON Lines offers its keys, strings read with their escapes undone, a path of
-keys apart by dots (user.id) reaching inside. A .gitignore and every list try
-the whole line. A line longer than *REWRITE-LINE-LIMIT* octets has its column
-tried on its first part alone, and the mode line says how many lines were. The
-filter is kept with the others, the next narrowing what it leaves;
-\\[search-filter-list] lists them and \\[search-filter-remove-all] takes them all away.
-\\[list-keep-records] deletes the others instead."
+with the first record's value beside it, by its name or by its number, from
+*COLUMN-NUMBER-START* ($1, $2 as standard). A comma-separated values (CSV) or
+tab-separated values (TSV) file is split by its separator, quotes taken off,
+and named by its header. A log is split into words, apart by spaces, named by
+its header when \\[list-toggle-header] makes its first line one. The hosts file
+offers address and name. The password file offers user, password, uid, gid,
+info, home and shell. An environment file (.env) offers name and value. A
+Python requirements file offers name, version and markers. todo.txt offers
+done, priority, completed, created, text, project, context and the keys of its
+key:value tags. JSON Lines offers its keys, strings read with their escapes
+undone, a path of keys apart by dots (user.id) reaching inside. A .gitignore
+and every list try the whole line. A line longer than *REWRITE-LINE-LIMIT*
+octets has its column tried on its first part alone, and the mode line says how
+many lines were. The filter is kept with the others, the next narrowing what it
+leaves; \\[search-filter-list] lists them and \\[search-filter-remove-all]
+takes them all away. \\[list-keep-records] deletes the others instead."
   (filter-records-by 'search-filter-show-records nil))
 
 (define-command search-filter-hide-records (:cursors :once)

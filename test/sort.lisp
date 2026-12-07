@@ -633,3 +633,15 @@ are rewritten at once."
                                       :same (lambda (i j count)
                                               (loop for k from 0 below count
                                                     always (string= (svref old (+ i k)) (svref new (+ j k)))))))))
+
+(define-test (sorting line-too-long-for-the-heap-refused)
+  ;; a piece holds its longest line whole: one larger than the heap's room is refused before it is read,
+  ;; and the text is left as it was
+  (let ((text (lines-text "b" "b" (make-string 2000 :initial-element #\a) "c")))
+    (sb-int:encapsulate 'tuatara.defaults::heap-budget 'small (lambda (f &rest args) (declare (ignore f args)) 32))
+    (unwind-protect
+         (dolist (keys '("M-x s o r t - l i n e s RET" "M-x r e v e r s e - r e g i o n RET"
+                         "M-x d e l e t e - d u p l i c a t e - l i n e s RET"
+                         "C-u C-u M-x d e l e t e - d u p l i c a t e - l i n e s RET"))
+           (is string= text (sorted-text keys text :on-disk t) "~a" keys))
+      (sb-int:unencapsulate 'tuatara.defaults::heap-budget 'small))))

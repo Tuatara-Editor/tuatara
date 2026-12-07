@@ -17,7 +17,7 @@ An alias of such a command (DEFINE-COMMAND-ALIAS) is key-only too."
 
 (defun (setf key-only-command-p) (value name)
   "Make the command NAME one for keys alone when VALUE is true, so that
-\[execute-extended-command] no longer offers it, else one it offers again.
+\\[execute-extended-command] no longer offers it, else one it offers again.
 Returns VALUE."
   (if value
       (setf (gethash name *key-only-commands*) t)
@@ -62,13 +62,14 @@ cursors a command runs at every one of them; with :CURSORS :ONCE it runs
 once, at the real cursor, for a command that acts on the buffer as a whole, a
 window, the editor or the world outside rather than at a place (saving,
 help, a toggle, compiling). NAME is no longer marked as made while the editor
-runs (INSTALL-COMMAND)."
+runs (INSTALL-COMMAND), nor another name for a command (DEFINE-COMMAND-ALIAS)."
   (check-type doc string "a docstring; every command documents itself")
   (check-type cursors (member nil :once))
   `(progn
      (defun ,name () ,doc ,@body)
      (setf (gethash ',name *commands*) #',name)
      (remprop ',name 'made-while-running)
+     (remprop ',name 'alias-of)
      ,(if interactive
           `(remhash ',name *key-only-commands*)
           `(setf (gethash ',name *key-only-commands*) t))
@@ -80,7 +81,9 @@ runs (INSTALL-COMMAND)."
 command made while the editor runs (a name given to recorded keys, a key of an
 input method, a package's command before the package loads); DOCUMENTATION,
 when given, is its docstring. NAME's property MADE-WHILE-RUNNING is true
-after, telling it from a command a source file defines. Returns NAME."
+after, telling it from a command a source file defines; NAME is no longer
+another name for a command (DEFINE-COMMAND-ALIAS). Returns NAME."
+  (remprop name 'alias-of)
   (setf (symbol-function name) function
         (gethash name *commands*) function
         (get name 'made-while-running) t)
@@ -156,7 +159,11 @@ are defined."
 (defun forget-command (name)
   "Make the symbol NAME no longer a command: keys bound to it, \\[execute-extended-command]
 and help no longer find it, nor is it marked as made while the editor runs
-\(INSTALL-COMMAND). Its function stays."
+\(INSTALL-COMMAND), as another name for a command (DEFINE-COMMAND-ALIAS), as
+key-only or as run once at cursors. Its function stays."
   (remprop name 'made-while-running)
+  (remprop name 'alias-of)
+  (remhash name *key-only-commands*)
+  (remhash name *once-at-cursors-commands*)
   (when (remhash name *commands*)
     (setf *command-names* (cons -1 nil))))

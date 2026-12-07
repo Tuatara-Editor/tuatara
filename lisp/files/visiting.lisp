@@ -340,27 +340,41 @@ of the path typed, listing what is in it."
 
 (commands-for-mode 'asking-for-path-p "a question for a file or a directory" 'minibuffer-home-directory)
 
-(defun shared-start (a b)
-  "How many characters the strings A and B begin with alike."
-  (or (mismatch a b) (length a)))
+(defun entry-name-end (string)
+  "Where the name of an entry ends in STRING, a candidate of a question for a
+path: before the / a directory's ends with."
+  (let ((n (length string)))
+    (if (and (plusp n) (char= #\/ (char string (1- n)))) (1- n) n)))
 
-(defun branch-point (name names)
+(defun branch-point (name names &key (key #'identity))
   "Where NAME, the last part of a path typed, last branches from the other
-entries of its directory, NAMES: the longest start it shares with one of them
-that does not begin with NAME whole, 0 when it shares none. Deleting the rest
-leaves the start that matches them too."
-  (let ((most 0))
+entries of its directory, NAMES, each the string KEY gives of it (a
+directory's with its / or not): the
+longest start it shares with one of them that does not begin with NAME
+whole, 0 when it shares none. Deleting the rest leaves the start that
+matches them too. Complexity: O(entries × length of NAME), nothing made."
+  (let ((most 0) (length (length name)))
     (dolist (other names most)
-      (unless (uiop:string-prefix-p name other)
-        (setf most (max most (shared-start name other)))))))
+      (let* ((other (funcall key other))
+             (shared (or (mismatch name other :end2 (entry-name-end other)) length)))
+        (unless (= shared length)
+          (setf most (max most shared)))))))
 
 (defun path-question-names (text)
-  "The names of the entries listed so far of the directory of TEXT, the line
-of the question for a path asking now, a directory's without its /."
+  "The candidates of the entries listed so far of the directory of TEXT, the
+line of the question for a path asking now."
   (let ((question *asking-for-path*))
-    (and question
-         (mapcar (lambda (c) (string-right-trim "/" (candidate-string c)))
-                 (path-question-entries question text)))))
+    (and question (path-question-entries question text))))
+
+(defun path-question-entry-p (name text)
+  "True when NAME is the name of an entry listed so far of the directory of
+TEXT, the line of the question for a path asking now. Complexity: O(entries),
+nothing made."
+  (some (lambda (candidate)
+          (let ((string (candidate-string candidate)))
+            (and (= (entry-name-end string) (length name))
+                 (string= name string :end2 (length name)))))
+        (path-question-names text)))
 
 (defun mark-to-branch-point ()
   "Mark for the next deletion the part of the last name of the path typed past
@@ -371,7 +385,7 @@ none are listed yet."
          (start (input-name-start text))
          (name (subseq text start)))
     (when (plusp (length name))
-      (mark-minibuffer-deletion (+ start (branch-point name (path-question-names text)))))))
+      (mark-minibuffer-deletion (+ start (branch-point name (path-question-names text) :key #'candidate-string))))))
 
 (define-command minibuffer-path-backward-delete (:interactive nil)
   "In a question for a file or a directory, delete back by the branches of the
@@ -396,7 +410,7 @@ delete the character before the cursor."
            (replace-minibuffer-text (1- point) point "")
            (mark-to-branch-point))
           ((and files by-branches (< start point)
-                (member (subseq text start) (path-question-names text) :test #'string=))
+                (path-question-entry-p (subseq text start) text))
            (mark-to-branch-point))
           ((plusp point)
            (replace-minibuffer-text (1- point) point "")))))
@@ -1206,8 +1220,8 @@ A view that shows the file in B itself counts as none."
 (defun safe-visit-kept-reason (buffer)
   "Why BUFFER, visiting its file safely, stays so (\\[end-safe-visit]), a
 phrase, or NIL. It opened safely for being evidence, or for having another
-name that may be (its reason, TUATARA.IO:SAFE-VISIT-REASON, names
-*EVIDENCE-DIRECTORIES*). It also stays safe when its name no longer leads to the
+name that may be (the kind of its reason, TUATARA.IO:SAFE-VISIT-KIND, says
+so). It also stays safe when its name no longer leads to the
 file it read, as a link changed meanwhile, when the file there is evidence
 now, or when it has another name that may be in an evidence directory. Each is
 asked anew, nothing kept used. The copy of a file from another machine stays
@@ -1220,7 +1234,7 @@ read found (REMOTE-FILE-EVIDENCE), whatever the reason's words."
          (remote (buffer-remote buffer)))
     ;; REMOTE-FILE is defined in a later file: called, not inlined
     (cond ((and remote (locally (declare (notinline remote-file-evidence)) (remote-file-evidence remote))))
-          ((and (not remote) (evidence-reason-p why)) why)
+          ((and (not remote) (evidence-kind-p (tuatara.io:safe-visit-kind buffer))) why)
           ((and read path (not (tuatara.io:same-stamped-file-p read (tuatara.io:path-stamp path :failure nil))))
            "its name no longer leads to the file it read")
           ((and path (evidence-visit-reason path)))
@@ -1284,7 +1298,12 @@ carry on, its progress in the mode line."
 path, else the buffer's own directory. The buffer then visits that file, named
 after it, in the major mode its name calls for; the file it visited before is
 left as it was. A directory alone is the file's own name in that directory.
-A file there already is overwritten only when you say so."
+A file there already is overwritten only when you say so.
+From a file opened safely, or an Office document read as text, the buffer
+visits the copy: the file it came from is never written, and \\[save-buffer]
+saves the copy. A copy of text is kept opened safely or opened as an ordinary
+file, as you answer; a copy of a file's own octets (a binary file, a file of
+evidence) is kept opened safely, without asking."
   (let ((b (current-buffer)))
     (multiple-value-bind (path kind) (read-file-path "Write file: " :writing t)
       (let ((path (if (and path kind (tuatara.buffer:buffer-file b))

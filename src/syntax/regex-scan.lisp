@@ -29,9 +29,8 @@ the literal scan that skips ahead to a pattern's required text."
 (setf (documentation 'make-decoder 'function) "Return a decoder with empty buffers; they grow on first use.")
 
 (sb-ext:defglobal **spare-decoders**
-    (tuatara.runtime:make-spares (lambda ()
-                                   (make-decoder)) :keep-p (lambda (decoder)
-                                                             (<= (length (decoder-octets decoder)) (* 256 1024))))
+    (tuatara.runtime:make-spares (lambda () (make-decoder))
+                                 :keep-p (lambda (decoder) (<= (length (decoder-octets decoder)) (* 256 1024))))
   "Decoders not in use, kept so that the pieces of a regex search on several
 cores reuse their buffers instead of making new ones; one a long match grew
 past 256 KB is let go.")
@@ -164,10 +163,10 @@ after another, a line end between them, are then searched as one. O(1)."
 
 (defun needle-line (octets filled needle fold from &optional variants)
   "The line of the first occurrence of NEEDLE (folded when FOLD), or of one of
-VARIANTS (FOLD-VARIANTS) when that comes first, in the
-first FILLED octets of OCTETS at or after FROM, as two offsets. They are where
-it starts, FROM at the earliest, and where it ends, after the octet that ends
-it (TUATARA.TEXT:LINE-END-OCTET-P; a carriage return as the last octet filled
+VARIANTS (FOLD-VARIANTS) when that comes first, in the first FILLED octets of
+OCTETS at or after FROM, as two offsets. They are where it starts, FROM at the
+earliest, and where it ends, after the octet that ends it
+\(TUATARA.TEXT:LINE-END-OCTET-P; a carriage return as the last octet filled
 taken for one a newline may follow) or at FILLED. NIL when NEEDLE is not
 there."
   (declare (type tuatara.text:octets octets needle) (type fixnum filled from) (optimize speed))
@@ -189,6 +188,37 @@ later. Complexity: O(log n + POSITION - FLOOR)."
   "Octets a scan looks through for the text every match of its pattern holds
 before it asks again whether to give way (MAP-REGEX-MATCHES): a megabyte, a
 millisecond or two, so that a text without it holds nothing up.")
+
+(defun fixed-place-span (traits)
+  "The octets read past each stretch for what every match of a pattern holds
+\(TRAITS, a REGEX-TRAITS) to be seen whole across its edge (FIXED-PLACE): its
+needle's or shape's length, at least 4 when a letter's other case is looked
+for too; 0 when it holds neither."
+  (let ((needle (regex-traits-needle traits)) (shape (regex-traits-shape traits)))
+    (cond ((not (or needle shape)) 0)
+          ((regex-traits-variants traits) (max (length (or needle shape)) 4))
+          (t (length (or needle shape))))))
+
+(defun regex-fixed-place-finder (scanner)
+  "A function of a rope, START, END and HALT giving the first place starting
+in [START, END) of the rope where what every match of SCANNER, a compiled
+regular expression, holds stands (FIXED-PLACE), or NIL when none does or HALT,
+a function or NIL, answers true; HALT is asked after each megabyte looked
+through. NIL in place of the function when the pattern holds nothing fixed.
+The function keeps one chunk for all its calls, so it makes no garbage once
+made; call it from one thread. Complexity: O(END - START) for each call."
+  (let ((traits (gethash scanner **regex-traits**)))
+    (when (and traits (or (regex-traits-needle traits) (regex-traits-shape traits)))
+      (let* ((span (fixed-place-span traits))
+             (chunk (tuatara.text:make-octets (+ +search-chunk+ span))))
+        (lambda (rope start end halt)
+          (declare (type fixnum start end))
+          (loop for from of-type fixnum = start then below
+                for below of-type fixnum = (min end (+ from +halt-stride+))
+                while (< from end)
+                do (let ((at (fixed-place rope traits from below chunk span)))
+                     (cond (at (return at))
+                           ((and halt (funcall halt)) (return nil))))))))))
 
 (defun fixed-place (rope traits start end chunk span)
   "The first place starting in [START, END) of ROPE where what every match of
@@ -226,11 +256,10 @@ match too (^ at every line start, for one). The pattern sees no text past
 BOUND (the text end by default), so every match ends by then, and none before
 FLOOR (the text's start by default), which \\A and a lookbehind take for the
 start of the text: a text standing among others in ROPE is searched as it
-would be alone. Stops as soon as
-FUNCTION returns true and returns that value; else returns NIL. HALT, when
-given, is asked before each window, and every +HALT-STRIDE+ octets looked
-through for the text every match holds, and gives up the scan (returning NIL)
-when it answers true.
+would be alone. Stops as soon as FUNCTION returns true and returns that value;
+else returns NIL. HALT, when given, is asked before each window, and every
++HALT-STRIDE+ octets looked through for the text every match holds, and gives
+up the scan (returning NIL) when it answers true.
 For a scanner from COMPILE-REGEX (see REGEX-TRAITS), stretches without the
 text every match holds, or the shape (REQUIRED-SHAPE), are skipped at literal
 speed. A pattern whose matches lie within a line gets windows that end after a
@@ -279,7 +308,7 @@ new buffers."
          (variant-hit nil) (q nil)
          (needle-length (cond (needle (length needle)) (shape (length shape)) (t 0)))
          ;; the octets read past a chunk, for what is looked for to be seen whole
-         (span (if variants (max needle-length 4) needle-length))
+         (span (if traits (fixed-place-span traits) 0))
          (prefix-p (and traits (regex-traits-prefix traits)))
          (line-bound (and traits (regex-traits-line-bound traits)))
          ;; each match lies within a line holding NEEDLE: only those lines are tried
@@ -657,28 +686,28 @@ of a few texts make nothing each."
                    (let ((text (tuatara.text:octets-string chunk :start hit :end (+ hit n))))
                      (replace last-octets chunk :start2 hit :end2 (+ hit n))
                      (setf last-p t last-text (matched-text texts text 0 (length text)))))))
-      (when (plusp n)
-        (loop for pos of-type fixnum from start below end by +search-chunk+
-              do (when (and halt (funcall halt)) (return-from map-literal-matches nil))
-                 (let* ((chunk-end (min total (+ pos +search-chunk+ (1- span))))
-                        (filled (tuatara.text:rope-copy-into rope pos chunk-end chunk))
-                        (below (min filled +search-chunk+ (- end pos)))
-                        (i (max 0 (- next pos)))
-                        (other-case (cons nil nil)))
-                   (declare (type fixnum filled below i))
-                   (if (and variants (variant-position chunk variants 0 filled filled))
-                       (let ((result (map-regex-matches (lambda (s e m g)
-                                                          (setf next e)
-                                                          (funcall function s e m g))
-                                                        rope (literal-scanner string t)
-                                                        (character-start-from rope (max pos next)) (+ pos below)
-                                                        :bound bound :halt halt :texts texts)))
-                         (when result (return-from map-literal-matches result)))
-                       (loop
-                         (let ((hit (and (< i below) (scan-chunk chunk needle case-fold i below filled other-case))))
-                           (unless hit (return))
-                           (let* ((s (+ pos hit)) (e (+ s n))
-                                  (result (funcall function s e (and texts (text-at hit)) nil)))
-                             (when result (return-from map-literal-matches result))
-                             (setf next e i (+ hit n))))))))))
-      nil)))
+        (when (plusp n)
+          (loop for pos of-type fixnum from start below end by +search-chunk+
+                do (when (and halt (funcall halt)) (return-from map-literal-matches nil))
+                   (let* ((chunk-end (min total (+ pos +search-chunk+ (1- span))))
+                          (filled (tuatara.text:rope-copy-into rope pos chunk-end chunk))
+                          (below (min filled +search-chunk+ (- end pos)))
+                          (i (max 0 (- next pos)))
+                          (other-case (cons nil nil)))
+                     (declare (type fixnum filled below i))
+                     (if (and variants (variant-position chunk variants 0 filled filled))
+                         (let ((result (map-regex-matches (lambda (s e m g)
+                                                            (setf next e)
+                                                            (funcall function s e m g))
+                                                          rope (literal-scanner string t)
+                                                          (character-start-from rope (max pos next)) (+ pos below)
+                                                          :bound bound :halt halt :texts texts)))
+                           (when result (return-from map-literal-matches result)))
+                         (loop
+                           (let ((hit (and (< i below) (scan-chunk chunk needle case-fold i below filled other-case))))
+                             (unless hit (return))
+                             (let* ((s (+ pos hit)) (e (+ s n))
+                                    (result (funcall function s e (and texts (text-at hit)) nil)))
+                               (when result (return-from map-literal-matches result))
+                               (setf next e i (+ hit n))))))))))
+        nil)))

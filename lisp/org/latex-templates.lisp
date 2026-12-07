@@ -59,6 +59,15 @@ its export take in a file of yours from elsewhere."
   (export-directory-p path (or directory (tuatara.io:home-directory)) (list (latex-templates-directory))
                       (if *org-export* (org-export-untrusted-p) (and directory (untrusted-path-p directory)))))
 
+(defun template-pair-paths (value directory)
+  "The path VALUE, what a note's #+template: gives for a template of its own,
+names, DIRECTORY the note's own, as two values: the LaTeX half's, with .tex
+added when it has none, and the Word half's directory, without .tex and
+without a / at its end. A pair named ./report is report.tex and report/."
+  (let* ((path (org-export-path value directory))
+         (tex (if (uiop:string-suffix-p (string-downcase path) ".tex") path (concatenate 'string path ".tex"))))
+    (values tex (subseq tex 0 (- (length tex) 4)))))
+
 (defun latex-template-for (value directory)
   "The template VALUE names, what a note's #+template: says: a file's
 path (LATEX-TEMPLATE-PATH-P; .tex added when it has none, ./report for
@@ -68,9 +77,7 @@ file), and only where TEMPLATE-PATH-ALLOWED-P lets it be; else a name
 \(FIND-LATEX-TEMPLATE). Its path is a second value, NIL for one named.
 Signals, saying what there is, when there is no such template."
   (if (latex-template-path-p value)
-      (let* ((path (org-export-path value directory))
-             ;; a pair named without .tex (./report): its LaTeX half report.tex, its Word half the directory report/
-             (path (if (uiop:string-suffix-p (string-downcase path) ".tex") path (concatenate 'string path ".tex"))))
+      (let ((path (template-pair-paths value directory)))
         (cond ((not (eq :regular (tuatara.io:path-kind path)))
                (refuse "There is no LaTeX template at ~:[~a~;the path #+template: gives~*~] (#+template:)"
                        *secret-at-hand* (abbreviated-path path)))

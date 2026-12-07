@@ -71,9 +71,8 @@ same. Title and words are kept on one line, cut where they are long
         (log-notification line))
     (cond (program
            (values (ignoring-errors-reported ("starting ~a" program)
-                                             (start-detached program (notify-arguments title words)
-                                                             :label "notification")
-                                             t)))
+                     (start-detached program (notify-arguments title words) :label "notification")
+                     t)))
           ((and desktop *notify-program* (not **notify-missing-said**))
            (setf **notify-missing-said** t)
            (message "~a is not installed: notifications are kept in *Notifications* only (\\[view-notifications]); ~a"

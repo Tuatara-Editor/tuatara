@@ -138,6 +138,14 @@ integers (SHORT, LONG) or of fractions (N . D) (RATIONAL), or octets."
 
 ;;; Pictures
 
+(define-test (metadata tiff-next-directory-past-the-entries-read)
+  ;; entries read up to a most, the next directory is still the one after all of them, not four octets inside
+  ;; an entry
+  (let ((octets (tiff-test-octets '((256 3 (640)) (257 3 (480)) (258 3 (8))) nil nil '((259 3 (1))))))
+    (is = 2 (length (tuatara.io:tiff-entries octets :most 2)))
+    (is = (nth-value 2 (tuatara.io:tiff-entries octets)) (nth-value 2 (tuatara.io:tiff-entries octets :most 2)))
+    (is = (+ 8 2 (* 3 12) 4) (nth-value 2 (tuatara.io:tiff-entries octets :most 2)))))
+
 (define-test (metadata boxes-read-in-linear-time)
   ;; the boxes of an MP4 or HEIF file are listed in time that grows with how many there are, not its square:
   ;; ten thousand of them, the most listed, twenty times over in a fraction of a second
@@ -1694,6 +1702,21 @@ OPERANDS FROM END), and how many it counted, as two values."
     (is equal "Exif" (getf (cdr (first items)) :kind))
     (is equal "kept" (getf (cdr (first items)) :name))))
 
+(define-test (metadata heif-locations-after-many-extents)
+  ;; an item of more extents than are read is passed over whole: the item after it is read where it is
+  (let* ((octets (apply #'octets-of 0 0 0 0 (be-octets #x4400 2) (be-octets 2 2)
+                        (be-octets 1 2) (be-octets 0 2) (be-octets 1001 2)
+                        (append (loop for k from 1 to 1001 collect (be-octets (* 8 k) 4) collect (be-octets 1 4))
+                                (list (be-octets 2 2) (be-octets 0 2) (be-octets 1 2) (be-octets 500 4)
+                                      (be-octets 7 4)))))
+         (items (make-hash-table)))
+    (tuatara.defaults::heif-read-item-locations octets 0 (length octets) nil
+                                                (lambda (id) (or (gethash id items)
+                                                                 (setf (gethash id items) (list id)))))
+    (is = 2 (hash-table-count items))
+    (is = 500 (getf (cdr (gethash 2 items)) :at))
+    (is = 7 (getf (cdr (gethash 2 items)) :length))))
+
 (define-test (metadata heif-item-of-several-extents-not-drawn)
   ;; a JPEG item kept in two stretches of the file is not drawn as if it were one; an empty pitm box at the
   ;; end of what is read leaves the rest readable
@@ -1740,6 +1763,25 @@ OPERANDS FROM END), and how many it counted, as two values."
     (true (< seconds 2) "~,2f s" seconds)
     (note-has note "- q000 :: 20 chunks")
     (note-has note "- Not listed :: 2,000 kinds more (*metadata-most-fields*)")))
+
+(define-test (metadata illustrator-parts-read-to-a-bound)
+  ;; Illustrator's parts are decoded in order until as many octets as are read: none after
+  (let ((tuatara.defaults::*illustrator-data-read* 10)
+        (calls 0))
+    (sb-int:encapsulate 'tuatara.defaults::pdf-stream-octets 'counted
+                        (lambda (f &rest arguments)
+                          (declare (ignore f arguments))
+                          (incf calls)
+                          (make-array 6 :element-type '(unsigned-byte 8) :initial-element calls)))
+    (sb-int:encapsulate 'tuatara.defaults::pdf-indirect-get 'none (lambda (f &rest arguments)
+                                                                    (declare (ignore f arguments))
+                                                                    nil))
+    (unwind-protect
+         (let ((data (tuatara.defaults::illustrator-data-octets nil (list (cons 1 nil) (cons 2 nil) (cons 3 nil)))))
+           (is = 2 calls)
+           (is equalp #(1 1 1 1 1 1 2 2 2 2) data))
+      (sb-int:unencapsulate 'tuatara.defaults::pdf-stream-octets 'counted)
+      (sb-int:unencapsulate 'tuatara.defaults::pdf-indirect-get 'none))))
 
 (define-test (metadata illustrator-layer-names-in-linear-time)
   ;; a text of open brackets, or of ") Ln" within a line, is looked through in a time that grows with it

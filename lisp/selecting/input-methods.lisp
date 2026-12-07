@@ -34,6 +34,10 @@ table."))
           (loop for i from 1 below (length keys) do (setf (gethash (subseq keys 0 i) prefixes) t)))
     (%make-input-method name title description table prefixes)))
 
+(defun digraph-rule (keys)
+  "The digraph KEYS as a rule of the rfc1345 input method: an ampersand before them."
+  (concatenate 'string "&" keys))
+
 (defvar *input-methods*
   (let ((methods (make-hash-table :test 'equal)))
     (loop for (name title description rules) in *input-method-table*
@@ -41,8 +45,7 @@ table."))
                    (make-input-method-of name title description
                                          (if (eq rules :digraphs)
                                              (loop for (keys . code) in *digraph-table*
-                                                   collect (cons (concatenate 'string "&" keys)
-                                                                 (string (code-char code))))
+                                                   collect (cons (digraph-rule keys) (string (code-char code))))
                                              rules))))
     methods)
   "The input methods, by name: rfc1345 (the digraphs of RFC 1345, after an
@@ -215,7 +218,7 @@ on; \\[describe-input-method] lists its rules."
 
 (define-command toggle-input-method (:cursors :once)
   "Turn this buffer's input method off, or on again. On again means the one it
-had last, else the default (*default-input-method*), else one asked for
+had last, else the default (*DEFAULT-INPUT-METHOD*), else one asked for
 \(\\[set-input-method])."
   (let ((buffer (current-buffer)))
     (if (buffer-input-method buffer)

@@ -79,6 +79,22 @@ each (YEAR MONTH WEEK-START TEXT)."
     (is = (calendar-day 2026 11 3) (nth-value 2 (calendar-keys "M-}")))
     (is = (calendar-day 2027 10 1) (nth-value 2 (calendar-keys "<next>")))))
 
+(define-test (calendar nearest-day-before-by-place)
+  ;; point on a blank after a day: that day, though days of a month to the right on lines above come later
+  (let ((tuatara-user:*calendar-months* 3)
+        (tuatara-user:*calendar-months-per-row* 3)
+        (tuatara-user:*calendar-week-start-day* 1))
+    (multiple-value-bind (text places) (tuatara.defaults::calendar-layout 2026 10)
+      ;; a Sunday, the last of its week's line in October
+      (let ((buffer (tuatara.buffer:make-buffer "*calendar-places*" :text text))
+            (sunday (find (calendar-day 2026 10 11) places :key #'first)))
+        (unwind-protect
+             (progn
+               (setf (tuatara.buffer:buffer-local buffer 'tuatara.defaults::calendar-days) (coerce places 'vector)
+                     (tuatara.buffer:buffer-point buffer) (1+ (third sunday)))
+               (is = (calendar-day 2026 10 11) (tuatara.defaults::calendar-date-at buffer)))
+          (tuatara.buffer:kill-buffer buffer))))))
+
 (defun calendar-day (y m d)
   "The day number of Y-M-D."
   (tuatara.dates:day-number y m d))

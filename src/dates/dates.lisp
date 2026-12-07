@@ -441,7 +441,8 @@ date. O(length of INPUT)."
         (let ((year-only (take :year)))
           (when year-only
             (to-day (day-number (parse-integer (first year-only)) m d))))
-        (let ((day-only (take :day)))
+        ;; a number after a date is no day of its own: left in the text, it names no date
+        (let ((day-only (and (not dated) (take :day))))
           (when day-only
             (let ((dd (parse-integer (first day-only))))
               (if (>= dd day)
@@ -587,30 +588,32 @@ the like, the minutes and seconds apart by one of SEPARATORS, the same each
 time, the parts of a second after one of FRACTION-MARKS other than that one.
 Three values: the index after it, the nanoseconds since midnight, and the
 nanoseconds the last figure written counts in (a minute, a second, a tenth
-...); NIL when no time of day is there."
+...); NIL when no time of day is there, or when what follows the minutes
+as seconds is none (12:30:99)."
   (multiple-value-bind (at hour minute separator)
       (hour-minute-at text start end :two-digit-hour two-digit-hour :separators separators)
     (when at
       (let ((nanos (* (+ (* hour 3600) (* minute 60)) 1000000000))
             (unit (* 60 1000000000)))
-        (when (and (< at end) (char= (char text at) separator))
+        (when (and (< at end) (char= (char text at) separator) (ascii-digit text (1+ at) end))
           (let ((second (fixed-digits text (1+ at) 2 end)))
-            ;; 60: a leap second, as RFC 3339 allows
-            (when (and second (<= second 60))
-              (setf at (+ at 3)
-                    nanos (+ nanos (* second 1000000000))
-                    unit 1000000000)
-              (when (and (char-at-p text at end fraction-marks)
-                         (char/= (char text at) separator)
-                         (ascii-digit text (1+ at) end))
-                (incf at)
-                (let ((scale 100000000))
-                  (loop for d = (ascii-digit text at end)
-                        while d
-                        do (when (plusp scale)
-                             (incf nanos (* d scale))
-                             (setf unit scale scale (floor scale 10)))
-                           (incf at)))))))
+            ;; 60: a leap second, as RFC 3339 allows; digits that are no second make it no time at all
+            (unless (and second (<= second 60))
+              (return-from clock-at nil))
+            (setf at (+ at 3)
+                  nanos (+ nanos (* second 1000000000))
+                  unit 1000000000)
+            (when (and (char-at-p text at end fraction-marks)
+                       (char/= (char text at) separator)
+                       (ascii-digit text (1+ at) end))
+              (incf at)
+              (let ((scale 100000000))
+                (loop for d = (ascii-digit text at end)
+                      while d
+                      do (when (plusp scale)
+                           (incf nanos (* d scale))
+                           (setf unit scale scale (floor scale 10)))
+                         (incf at))))))
         (values at nanos unit)))))
 
 (defun zone-at (text start end)
@@ -637,9 +640,9 @@ none."
 (defun written-date-at (text start end format)
   "A date written in FORMAT, :ISO, :DMY or :MDY, at START of TEXT: 2026-06-30
 for :ISO; 30.06.2026, 1.7.2026 or 30/06/2026 for :DMY; 06/30/2026 or 7/1/2026
-for :MDY, the parts apart by a dot, slash or hyphen (slash or hyphen for :MDY), the same both
-times. Four values: its year, month and day, and the index after it; NIL when
-no date that is in the calendar is there."
+for :MDY, the parts apart by a dot, slash or hyphen (slash or hyphen for
+:MDY), the same both times. Four values: its year, month and day, and the
+index after it; NIL when no date that is in the calendar is there."
   (multiple-value-bind (year month day at)
       (ecase format
         (:iso (let* ((y (fixed-digits text start 4 end))
@@ -663,10 +666,10 @@ no date that is in the calendar is there."
 (defun date-time-at (text start end format)
   "A date written in FORMAT (WRITTEN-DATE-AT) at START of TEXT, and the time
 of day and offset from UTC after it when written, no digit right after it.
-Five values: the index after it; its day number (DAY-NUMBER);
-the nanoseconds since that day's midnight; the offset in minutes east of
-UTC, or NIL when none is written; and the nanoseconds its last figure counts
-in, a day's for a date alone. NIL when no date is there."
+Five values: the index after it; its day number (DAY-NUMBER); the nanoseconds
+since that day's midnight; the offset in minutes east of UTC, or NIL when none
+is written; and the nanoseconds its last figure counts in, a day's for a date
+alone. NIL when no date is there."
   (multiple-value-bind (year month day at) (written-date-at text start end format)
     (when at
       (let ((nanos 0) (unit +day-nanoseconds+) (zone nil) (date-end at))
@@ -728,8 +731,8 @@ east of UTC, as day and nanoseconds in UTC: two values."
 own zone: 2024-03-01 12:00:00 +13:00; TEXT as it is when it is no such date.
 Two more values: the universal time it names (its zone taken as UTC when it
 gives none), NIL when it names none; and its zone in minutes east of UTC, NIL
-when it gives none. A zone past 23 hours or 59 minutes is shown as the PDF
-writes it, and names no time and no zone."
+when it gives none. A zone past 23 hours or 59 minutes, or a sign without
+its hours, is shown as the PDF writes it, and names no time and no zone."
   (let* ((text (or text ""))
          (end (length text))
          (at (if (char-at-p text 0 end "D") 1 0))
@@ -748,10 +751,11 @@ writes it, and names no time and no zone."
             (let* ((hours (fixed-digits text (1+ at) 2 end))
                    (after (if (char-at-p text (+ at 3) end "'") (+ at 4) (+ at 3)))
                    (minutes (and hours (fixed-digits text after 2 end))))
-              (if (and (<= (or hours 0) 23) (<= (or minutes 0) 59))
+              ;; a sign gives a zone only with its hours: a bare one names none
+              (if (and (or hours (char= mark #\Z)) (<= (or hours 0) 23) (<= (or minutes 0) 59))
                   (setf zone (* (if (char= mark #\-) -1 1) (+ (* 60 (or hours 0)) (or minutes 0))))
                   ;; the sign, the hours, and the minutes with the quotes around them as written
-                  (let ((zone-end (if minutes (+ after 2) (+ at 3))))
+                  (let ((zone-end (min end (if minutes (+ after 2) (+ at 3)))))
                     (setf written-zone
                           (subseq text at (if (char-at-p text zone-end end "'") (1+ zone-end) zone-end)))))))
           (destructuring-bind (month day hour minute second) parts

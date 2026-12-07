@@ -73,18 +73,13 @@ def option(key, items):
     return lisp_option(key, items, indent=INDENT, width=WIDTH - 1)
 
 
-def fetching(command):
-    """True when COMMAND, a program's name, fetches what it runs (FETCHING)."""
-    return command in FETCHING
-
-
 def main():
     """Write lisp/lsp/usual-tools.lisp from Helix's languages.toml."""
     with open(os.path.join(HELIX, "languages.toml"), "rb") as f:
         toml = tomllib.load(f)
     servers, defined, left_out = [], set(), set()
     for name, server in sorted(toml.get("language-server", {}).items()):
-        if fetching(server["command"]):
+        if server["command"] in FETCHING:
             left_out.add(name)
             continue
         defined.add(name)
@@ -112,7 +107,7 @@ def main():
             if not isinstance(s, str) and (s.get("only-features") or s.get("except-features")):
                 features.append((name, s.get("only-features"), s.get("except-features")))
         formatter = lang.get("formatter")
-        if formatter and fetching(formatter["command"]):
+        if formatter and formatter["command"] in FETCHING:
             formatter = None
         roots = lang.get("roots", [])
         if not (names or formatter or roots):

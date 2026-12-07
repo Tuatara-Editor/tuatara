@@ -336,12 +336,13 @@ is left on it."
                                                 collect (if (string= value "") (format nil ":~a" key)
                                                             (format nil ":~a ~a" key value))))))
       (cond ((and line arguments) (tuatara.buffer:buffer-replace buffer start end (format nil "~a ~a" head words)))
-            (line (tuatara.buffer:buffer-delete buffer start (min (tuatara.buffer:buffer-size buffer) (1+ end))))
+            (line (tuatara.buffer:buffer-delete buffer start (next-line-start buffer end)))
             (arguments
              (let* ((at (inline-picture-start picture))
                     (indent (tuatara.buffer:buffer-string buffer :start at :end (inline-picture-end picture)))
                     (blanks (subseq indent 0 (or (position-if-not #'space-or-tab-char-p indent) 0))))
-               (tuatara.buffer:buffer-insert buffer at (format nil "~a#+ATTR_ORG: ~a~%" blanks words))))))))
+               (tuatara.buffer:buffer-insert
+                buffer at (text-for-buffer (format nil "~a#+ATTR_ORG: ~a~%" blanks words) buffer))))))))
 
 (define-command org-resize-picture ()
   "Make the picture on this line, or after the #+ATTR_ORG: line point is on,

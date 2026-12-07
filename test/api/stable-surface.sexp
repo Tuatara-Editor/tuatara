@@ -2,7 +2,7 @@
 ;; ARGUMENTS (REQUIRED OPTIONAL KEYS REST OTHER-KEYS); (:setting NAME); (:init NAME KIND ARGUMENTS), the init
 ;; file's functions and macros; (:keywords LOAD-PACKAGE KEYWORDS); (:flag OPTION), the command line's
 ;; options; (:command PACKAGE NAME).
-(:version "0.90.54")
+(:version "0.90.55")
 (:api "*BUFFERS-ASKED-ABOUT*" :variable)
 (:api "*BUILD*" :variable)
 (:api "*BUILT-AT*" :variable)
@@ -297,7 +297,7 @@
 (:api "NOTE-CACHE-ENTRY" :function (1 nil ("FACTS" "NAME") nil nil))
 (:api "NOTIFY" :function (2 nil ("DESKTOP" "SOURCE") nil nil))
 (:api "OCTETS" :name)
-(:api "OCTETS-AT-P" :function (2 ("AT") nil nil nil))
+(:api "OCTETS-AT-P" :function (2 ("AT" "END") nil nil nil))
 (:api "OCTETS-HASH" :function (1 nil ("END" "HASH" "START") nil nil))
 (:api "OCTETS-HEX" :function (1 nil ("END" "SEPARATOR" "START" "UPPER-CASE") nil nil))
 (:api "OCTETS-INTEGER" :function (3 nil ("BIG-ENDIAN") nil nil))
@@ -450,7 +450,7 @@
 (:api "SANDBOX-CALL-HEAP" :function (1 nil nil nil nil))
 (:api "SANDBOX-CALL-REPORT" :function (1 nil nil nil nil))
 (:api "SANDBOX-FIND-PROGRAM" :function (1 nil nil nil nil))
-(:api "SANDBOX-OUTCOME-WORDS" :function (2 nil ("LABEL" "SECONDS-SETTING") nil nil))
+(:api "SANDBOX-OUTCOME-WORDS" :function (2 nil ("LABEL" "SECONDS" "SECONDS-SETTING") nil nil))
 (:api "SANDBOX-PDF" :function (3 nil ("CANCEL" "DIRECTORIES" "FILES" "LABEL") nil nil))
 (:api "SANDBOX-RUN" :function (2 nil ("CANCEL" "DIRECTORIES" "DIRECTORY" "ENDED-WELL" "ENVIRONMENT" "FILE-LIMIT" "FILES" "INPUT" "LANDLOCK" "LINKS" "MEMORY" "ON-OUTPUT" "OUTPUT-KEPT" "OUTPUT-LIMIT" "OVERLAYS" "SECONDS" "SECRET" "WATCH" "WRITABLE") nil nil))
 (:api "SAVE-BUFFER-WITH-CARE" :function (1 nil ("PATH" "QUIET" "THEN") nil nil))
@@ -493,7 +493,7 @@
 (:api "START-JOB-THREAD" :function (2 nil ("DETAILS" "NAME") nil nil))
 (:api "STRING-HASH" :function (1 nil nil nil nil))
 (:api "STRING-LINE-START" :function (2 nil nil nil nil))
-(:api "STRING-OCTET-CHAR-INDEX" :function (2 nil nil nil nil))
+(:api "STRING-OCTET-CHAR-INDEX" :function (2 nil ("START") nil nil))
 (:api "STRING-OCTET-LENGTH" :function (1 nil ("END" "START") nil nil))
 (:api "STRING-OCTETS" :function (1 nil ("END" "START") nil nil))
 (:api "SUBSTITUTE-COMMAND-KEYS" :function (1 nil ("FOR-FORMAT" "KEYMAP" "MARKS") nil nil))
@@ -535,6 +535,7 @@
 (:api "VISIT-PATH-AS-TEXT" :function (3 nil nil nil nil))
 (:api "VISIT-SECTION" :function (4 nil nil nil nil))
 (:api "WAIT-INTERRUPTIBLY" :function (1 nil ("GRACE" "MESSAGE" "SECONDS" "STOP") nil nil))
+(:api "WAIT-UNTIL" :function (2 nil ("INTERVAL") nil nil))
 (:api "WAIT-UNTIL-INTERRUPTIBLY" :function (1 nil ("GRACE" "MESSAGE" "WAKE") nil nil))
 (:api "WALK-DIRECTORY" :function (2 nil ("BREADTH-FIRST" "CANCEL" "FOLLOW-LINKS" "LIMIT" "LIST" "MAX-DEPTH" "NO-PSEUDO" "SAME-DEVICE") nil nil))
 (:api "WEEKDAY" :function (1 nil nil nil nil))

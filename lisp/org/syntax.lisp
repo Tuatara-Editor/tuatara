@@ -287,7 +287,7 @@ line or up to LIMIT; its end as a second value."
 (defvar *org-line-misses* nil
   "While a text is parsed, (TEXT . TABLE): for each pattern ORG-SEARCH-LINE
 looked for in TEXT and did not find, (FROM . LIMIT), the stretch looked
-through, so that the same pattern is not looked for within it again.")
+through.")
 
 (defun org-search-line (regex from limit)
   "The start of the first line from FROM below LIMIT that REGEX matches at its
@@ -314,8 +314,8 @@ is not looked through again (*ORG-LINE-MISSES*)."
 
 (defun org-parse-memo (key make)
   "What KEY stands for in the text being parsed, made by calling MAKE the
-first time and kept for the rest of the parse (*ORG-LINE-MISSES*); made
-again each time outside a parse."
+first time and kept for the rest of the parse; made again each time outside a
+parse."
   (let ((table (and *org-line-misses* (eq (car *org-line-misses*) *org-text*) (cdr *org-line-misses*))))
     (if table
         (multiple-value-bind (value found) (gethash key table)
@@ -454,14 +454,19 @@ bullets while *ORG-LIST-ALLOW-ALPHABETICAL*; made once."
       (load-time-value (cl-ppcre:create-scanner (concatenate 'string "^" (org-alphabetical-form *org-item-re*))))
       (load-time-value (cl-ppcre:create-scanner (concatenate 'string "^" *org-item-re*)))))
 
+(defparameter *org-item-counter-re* "(?:\\[@(?:start:)?(?:[0-9]+|[A-Za-z])\\][ \\t]*)?"
+  "An item's optional counter, [@3] or [@start:3], and the blanks after it.")
+
 (defparameter *org-checkbox-line-scanner*
-  (cl-ppcre:create-scanner (concatenate 'string "^" *org-bullet-re* "[ \\t]+(\\[[ X-]\\])"))
+  (cl-ppcre:create-scanner
+   (concatenate 'string "^" *org-bullet-re* "[ \\t]+" *org-item-counter-re* "(\\[[ X-]\\])"))
   "The start of a list item's first line up to its checkbox, [ ], [X] or [-],
-as the parser reads one; the checkbox is a group.")
+as the parser reads one, a counter before it allowed; the checkbox is a group.")
 
 (defparameter *org-empty-item-scanner*
-  (cl-ppcre:create-scanner (concatenate 'string "^" *org-bullet-re* "(?:[ \\t]+\\[[ X-]\\])?[ \\t]*$"))
-  "A list item's first line with nothing after its bullet and its checkbox.")
+  (cl-ppcre:create-scanner
+   (concatenate 'string "^" *org-bullet-re* "(?:[ \\t]+" *org-item-counter-re* "(?:\\[[ X-]\\])?)?[ \\t]*$"))
+  "A list item's first line with nothing after its bullet, its counter and its checkbox.")
 
 (defparameter *org-full-item-re*
   (concatenate 'string
@@ -663,9 +668,14 @@ parent. NIL when there is none."
       (walk tree))
     found))
 
+(defun org-node-written-end (node)
+  "The character where NODE's text ends: its end less POST-BLANK, the spaces
+after an object, a character for each blank line after an element."
+  (- (org-node-end node) (org-node-post-blank node)))
+
 (defun org-before-blank-p (node position)
   "True when the character POSITION is before the blank lines or spaces after NODE."
-  (< position (- (org-node-end node) (org-node-post-blank node))))
+  (< position (org-node-written-end node)))
 
 (defun org-node-of-type-at (tree position type &key titles)
   "The outermost node of TYPE in TREE holding the character POSITION before
@@ -1294,9 +1304,8 @@ are never closed."
                         (push item closed)
                         (unless open (finish (org-end-of-content p start)))))
              ;; blocks and drawers are skipped whole
-             (let ((skip (or (let ((name (org-scan (n) "(?i)[ \\t]*#\\+BEGIN(:|_\\S+)" p n)))
-                               (and name
-                                    (org-closing-line :block (if (string= name ":") "" name) (org-next-line p) limit)))
+             (let ((skip (or (let ((name (org-scan (n) "(?i)[ \\t]*#\\+BEGIN(_\\S+)" p n)))
+                               (and name (org-closing-line :block name (org-next-line p) limit)))
                              (and (org-looking-at *org-drawer-re* p)
                                   (org-search-line *org-drawer-end-re* (org-next-line p) limit)))))
                (setf p (org-next-line (or skip p)))))))))))
@@ -1891,10 +1900,6 @@ time range after it too (<%%(diary-float t 1 1) 10:00>).")
   (cl-ppcre:create-scanner (format nil "<~a>" (org-rule-timestamp-body)))
   "One timestamp by rule, <%%(diary-float t 1 1) 10:00> (ORG-READ-RULE).")
 
-(defparameter *org-active-range-scanner*
-  (let ((stamp (org-timestamp-body))) (cl-ppcre:create-scanner (format nil "<~a>--<~a>" stamp stamp)))
-  "A range of two active timestamps, <a>--<b>.")
-
 (defparameter *org-timestamp-or-range-scanner*
   (let ((one (format nil "(?:<~a>|\\[~a\\])" (org-timestamp-body) (org-timestamp-body))))
     (cl-ppcre:create-scanner (format nil "~a(?:--~a)?" one one)))
@@ -2086,8 +2091,7 @@ link beginning there can go."
               (end (cond (description-end (+ description-end 2))
                          ((eql (org-char after) #\]) (1+ after)))))
          (when end
-           (let* ((raw (org-link-unescape (cl-ppcre:regex-replace-all "\\s+" (string-trim "
-" target) " "))))
+           (let* ((raw (org-link-unescape (cl-ppcre:regex-replace-all "\\s+" (string-trim '(#\Newline) target) " "))))
              (multiple-value-bind (type path) (org-link-parts raw)
                (let ((node (make-org-node 'link
                                           :begin p

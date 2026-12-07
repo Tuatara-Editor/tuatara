@@ -37,12 +37,12 @@ def program_files(root):
 def reaches(text):
     """The (line number, reference) pairs in TEXT that name a package other than the file's own, the one its first
     IN-PACKAGE form in code (not in a comment or a string) names."""
-    code = code_only(text)
-    own = OWN.search(code)
-    own = own.group(1).lower() if own else ""
+    blanked = code_only(text)
+    in_package = OWN.search(blanked)
+    own = in_package.group(1).lower() if in_package else ""
     found = []
-    for number, code in enumerate(text_lines(code), 1):
-        for match in REACH.finditer(code):
+    for number, line in enumerate(text_lines(blanked), 1):
+        for match in REACH.finditer(line):
             if match.group(1).lower() != own:
                 found.append((number, f"{match.group(1)}::{match.group(2)}"))
     return found

@@ -543,8 +543,8 @@ any other in either case."
                          (tuatara.buffer:buffer-forward-char b found))
                      found)))
         (let ((start (min p end)) (stop (max p end)))
-          (when (< start stop) (kill-span b start stop :prepend (< end p)))
-          (goto start))))))
+          ;; where the kill was, moved by what the mode changed after it (KILL-SPAN)
+          (goto (if (< start stop) (kill-span b start stop :prepend (< end p)) start)))))))
 
 (define-command zap-to-char ()
   "Kill up to and including the next character typed after it; with a count N,
@@ -593,14 +593,17 @@ the lines search filters hide, not counted."
   :verb "count the words"
   :left-words "nothing counted")
 
-(defun count-text (rope start end &key done cancel (parts (list (cons start end))) double-space)
+(defun count-text (rope start end &key done cancel (parts (list (cons start end))) double-space
+                                        (abbreviations (multiple-value-list (abbreviations-read-back))))
   "Four values: the lines, sentences, words and characters of ROPE's octets
 from START below END: lines as count-lines (a last line without a line end
 counts), words as runs of letters and digits, a sentence ending where sentence
 motion ends it (SENTENCE-GAP: at . ? ! … and the closing marks after them
 followed by a blank or a line end, two blanks where sentences are two spaces
 apart, DOUBLE-SPACE), not at the full stop of an abbreviation
-\(ABBREVIATION-ENDING-P), at a blank line, or at the end; an octet that is no
+\(ABBREVIATION-ENDING-P; ABBREVIATIONS, the list of the two values of
+ABBREVIATIONS-READ-BACK, worked out once on the editor's thread for a count on
+another), at a blank line, or at the end; an octet that is no
 part of a character in UTF-8 counts as one character. PARTS, a list of (FROM .
 TO) in order, gives the stretches of it counted, one after another as one
 text: all of it unless given. DONE, a cons, has its car set to the octets
@@ -619,7 +622,7 @@ true."
          (carried 0) (counted 0)
          (left (loop for (from . to) in parts sum (max 0 (- to from))))
          ;; the characters last seen, in a ring, to find an abbreviation's full stop
-         (ring (make-string (max 1 (nth-value 1 (abbreviations-read-back)))))
+         (ring (make-string (max 1 (second abbreviations))))
          (char-at (lambda (i)
                     (declare (type fixnum i))
                     (and (>= i 0) (>= i (- chars (length ring))) (schar ring (mod i (length ring)))))))
@@ -651,7 +654,8 @@ true."
                        (t
                         (setf line-blank nil in-sentence t)
                         (when (and (null ending) (sentence-end-char-p char)
-                                   (not (and (char= char #\.) (abbreviation-ends-p char-at chars))))
+                                   (not (and (char= char #\.)
+                                             (abbreviation-ends-p char-at chars (first abbreviations)))))
                           (setf ending :end)))))))
       (loop for (from . to) in parts
             do (loop with at = from
@@ -748,14 +752,17 @@ it takes time."
                                :left-out (if (equal parts (list (cons start end)))
                                              0
                                              (tuatara.display:lines-left-out b start end parts))))
-         (done (count-job-done job)) (cancel (count-job-cancel job)))
+         (done (count-job-done job)) (cancel (count-job-cancel job))
+         ;; the buffer's locals and the settings are read here, on the editor's thread
+         (double-space (sentence-end-double-space-p b))
+         (abbreviations (multiple-value-list (abbreviations-read-back))))
     (tuatara.runtime:start-job-thread
      job (tuatara.runtime:carry-settings
           *count-carried-settings*
           (lambda (job)
             (let ((result (multiple-value-list
                            (count-text rope start end :parts parts :done done :cancel cancel
-                                                      :double-space (sentence-end-double-space-p b)))))
+                                                      :double-space double-space :abbreviations abbreviations))))
               (if (first result)
                   (setf (count-job-result job) result (count-job-status job) :done)
                   (setf (count-job-status job) :stopped)))))

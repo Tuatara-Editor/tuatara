@@ -416,3 +416,112 @@ three runs."
   (is = 1 (tuatara.defaults::edit-distance "Org" "orgg"))
   (true (tuatara.defaults::name-near-p "pyhton" "python"))
   (false (tuatara.defaults::name-near-p "lisp" "list-")))
+
+(define-test (editing-regressions definition-end-before-a-wide-character)
+  ;; a character of several octets after a definition's end is no comment marker, and no error
+  (let ((b (tuatara.buffer:make-buffer "*wide after end*" :text (format nil "(defun f ()) λ~%(g)~%"))))
+    (unwind-protect
+         (progn
+           (tuatara.modes:set-major-mode b 'tuatara.defaults::lisp-mode)
+           (false (tuatara.defaults::comment-marker-at-p b 13))
+           (is = 13 (tuatara.defaults::end-of-defun-skip b 12)))
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (editing-regressions local-word-added-past-a-wide-character)
+  ;; in a long text the stretch read for the word list may begin inside a character: the word is added
+  (let ((b (tuatara.buffer:make-buffer "*wide words*"
+                                       :text (concatenate 'string "x" (make-string 40000 :initial-element #\é) "y"))))
+    (unwind-protect
+         (progn
+           (tuatara.modes:set-major-mode b 'tuatara.defaults::text-mode)
+           (tuatara.defaults::add-local-word b "Aotearoa")
+           (true (gethash "Aotearoa" (tuatara.defaults::local-words b)))
+           (tuatara.defaults::add-local-word b "Ōtaki")
+           (let ((text (tuatara.buffer:buffer-string b)))
+             (true (search "LocalWords: Aotearoa Ōtaki" text) "~s" (subseq text (- (length text) 40)))))
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (editing-regressions kill-kept-from-the-clipboard-yanked-first)
+  ;; a kill too large for the clipboard is yanked, not what another program copied before it, which
+  ;; lies under it on the ring
+  (let ((tuatara.defaults::*modal-editing* nil)
+        (tuatara-user:*clipboard-size-limit* 8)
+        (f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 8)))
+    (let ((scratch (tuatara.buffer:find-buffer "*scratch*"))) (when scratch (tuatara.buffer:kill-buffer scratch)))
+    (tuatara.buffer:make-buffer "*scratch*" :text (format nil "alpha beta gamma~%rest"))
+    (setf (tuatara.frontend.fake:fake-clipboard f) "X")
+    (tuatara.frontend.fake:fake-queue-keys f "C-k C-y")
+    (let ((editor (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
+                                                :buffer (tuatara.buffer:find-buffer "*scratch*"))))
+      (is string= (format nil "alpha beta gamma~%rest") (session-text editor))
+      (is string= "X" (second (tuatara.command:editor-kill-ring editor))))))
+
+(define-test (editing-regressions killed-buffer-leaves-the-global-mark-ring)
+  ;; a buffer killed is taken off the global mark ring at once, its text held there no longer
+  (let ((tuatara.defaults::*global-mark-ring* '())
+        (b (tuatara.buffer:make-buffer "*marked then killed*" :text "some text")))
+    (tuatara.defaults::push-mark :position 2 :quiet t :buffer b)
+    (true (assoc b tuatara.defaults::*global-mark-ring*))
+    (tuatara.buffer:kill-buffer b)
+    (false (assoc b tuatara.defaults::*global-mark-ring*))))
+
+(define-test (editing-regressions font-installed-but-not-to-be-had)
+  ;; a family that is installed but cannot be shown as typed is not said to be missing
+  (let ((tuatara.defaults::*modal-editing* nil))
+    (sb-int:encapsulate 'tuatara.frontend:frontend-fonts 'one (lambda (f &rest args) (declare (ignore f args))
+                                                               (list "Monotest")))
+    (unwind-protect
+         (let ((f (run-keys "M-x s e t - f r a m e - f o n t RET M o n o t e s t RET" :text "")))
+           (true (tuatara.frontend.fake:fake-frame-showing f "Font Monotest is not to be had")))
+      (sb-int:unencapsulate 'tuatara.frontend:frontend-fonts 'one))))
+
+(define-test (editing-regressions count-words-reads-settings-where-asked)
+  ;; the settings in force where count-words is asked are those the count in the background uses
+  (let ((tuatara.defaults::*modal-editing* nil)
+        (tuatara-user:*sentence-end-double-space* t))
+    (let ((f (run-keys "M-x c o u n t - w o r d s RET" :text "One. Two." :width 120)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "1 sentence,")))))
+
+(define-test (editing-regressions comment-marker-in-a-string-is-no-comment)
+  ;; M-; on a line whose string holds the comment marker begins a comment after the code
+  (let ((tuatara.defaults::*modal-editing* nil)
+        (text "(message \"see ;here\")"))
+    (let ((after (session-text (nth-value 1 (session-in :lisp-mode text "M-;")))))
+      (true (uiop:string-prefix-p text after) "~s" after)
+      (true (uiop:string-suffix-p after "; ") "~s" after))))
+
+(define-test (editing-regressions paragraph-found-once-to-fill)
+  ;; M-q finds the paragraph once, not again to fill it
+  (let ((tuatara.defaults::*modal-editing* nil)
+        (tuatara-user:*fill-ask-column* nil)
+        (found 0))
+    (sb-int:encapsulate 'tuatara.defaults::paragraph-to-fill 'counted
+                        (lambda (function &rest arguments) (incf found) (apply function arguments)))
+    (unwind-protect
+         (is string= (format nil "one two~%three~%")
+             (session-text (nth-value 1 (run-keys "C-u 9 M-q" :text (format nil "one two three~%")))))
+      (sb-int:unencapsulate 'tuatara.defaults::paragraph-to-fill 'counted))
+    (is = 1 found)))
+
+(define-test (editing-regressions latex-skipped-read-in-the-last-window-only)
+  ;; a \begin cut off by the end of the text is not completed by octets left from the window before
+  (let* ((text (concatenate 'string (make-string 100 :initial-element #\x) "in{verbatim}"
+                            (make-string 944 :initial-element #\x) "\\beg"))
+         (spans (make-array 4 :adjustable t :fill-pointer 0)))
+    (let ((tuatara.defaults::*latex-skipped-window* 1024))
+      (is = (length text) (tuatara.defaults::latex-read-skipped (tuatara.text:make-rope text) 0 (length text) spans)))
+    (is = 0 (fill-pointer spans))))
+
+(define-test (editing-regressions lisp-scan-reads-ahead-into-one-array)
+  ;; reading Lisp text four times longer than one read ahead keeps refilling the one array
+  (let* ((rope (tuatara.text:make-rope (with-output-to-string (out)
+                                         (dotimes (i 40000) (write-string "(a b) " out)))))
+         (size (tuatara.text:rope-octet-length rope)))
+    (flet ((scan () (tuatara.defaults::advance-scan (tuatara.defaults::make-lisp-scan rope 0 :elements-kept nil)
+                                                    size)))
+      (scan)
+      ;; ten times over, as the count of octets made is only exact to a region of the heap
+      (let ((made (let ((before (sb-ext:get-bytes-consed)))
+                    (dotimes (i 10) (scan))
+                    (- (sb-ext:get-bytes-consed) before))))
+        (true (< made 1000000) "~d octets made" made)))))

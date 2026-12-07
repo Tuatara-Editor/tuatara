@@ -274,7 +274,7 @@ the style Org is coloured in has FACE (ORG-FACE-COLOURED-P)."
   "Where NODE's own text ends, before the blank lines (or spaces) after it."
   (if (member (org-node-type node) *org-element-types*)
       (org-end-of-content (org-node-end node) (org-node-begin node))
-      (- (org-node-end node) (org-node-post-blank node))))
+      (org-node-written-end node)))
 
 (defun org-shown-p (node)
   "True when some of NODE is in the characters being coloured."
@@ -534,7 +534,7 @@ log keeps it: - State \"DONE\" from \"TODO\" [2026-10-01 Thu 18:00]."
                 ((inline-src-block inline-babel-call) :org-code)
                 (export-snippet :org-meta-line))))
     (when face
-      (org-colour (org-node-begin node) (- (org-node-end node) (org-node-post-blank node)) face))
+      (org-colour (org-node-begin node) (org-node-written-end node) face))
     ;; what a call shows, between its parentheses, as a link's label shows
     (when (and (eq face :org-macro) (org-property node :args))
       (let ((open (+ (org-node-begin node) 3 (length (org-property node :key)) 1))

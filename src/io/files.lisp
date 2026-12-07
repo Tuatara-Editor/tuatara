@@ -125,10 +125,11 @@ time again."
 
 (defgeneric host-visit-safely-reason (host path &optional stamp usual)
   (:documentation "Why the file at PATH, about to be visited and not asked to be visited safely,
-is to be all the same, a phrase, or NIL; STAMP, when given, is its stamp, by
-which another name it has may be told. USUAL is true when the file is read
-again for a buffer taken out of its safe visit (END-SAFE-VISIT): only a
-reason that would have kept it in counts then.")
+is to be all the same, a phrase, or NIL, and as a second value the kind of
+reason it is, a keyword (SAFE-VISIT-KIND), or NIL; STAMP, when given, is its
+stamp, by which another name it has may be told. USUAL is true when the file
+is read again for a buffer taken out of its safe visit (END-SAFE-VISIT): only
+a reason that would have kept it in counts then.")
   (:method ((host tuatara.runtime:host) path &optional stamp usual)
     (declare (ignore path stamp usual))
     nil))
@@ -136,16 +137,20 @@ reason that would have kept it in counts then.")
 (defun decision-on-file (fd path stamp usual)
   "Why the file open as file descriptor (FD) is to open safely, by where it
 really is and its STAMP (HOST-VISIT-SAFELY-REASON, USUAL as there), else by
-PATH as written, or NIL; a check that fails is answered by a phrase saying so,
-so that the file opens safely, and is told in the debug log."
-  (handler-case (let ((real (fd-real-path fd)))
-                  (or (host-visit-safely-reason tuatara.runtime:*host* (or real path) stamp usual)
-                      (and real (string/= real (native path))
-                           (host-visit-safely-reason tuatara.runtime:*host* path stamp usual))))
-    (error (condition)
-      (tuatara.runtime:debug-report :file "whether ~a opens safely could not be told, so it does: ~a"
-                                    (native path) (tuatara.runtime:condition-words condition))
-      (format nil "the check whether it opens safely failed (~a)" (tuatara.runtime:condition-words condition)))))
+PATH as written, as (KIND . WORDS), or NIL; a check that fails is answered by
+a phrase saying so, of the kind :CHECK-FAILED, so that the file opens safely,
+and is told in the debug log."
+  (flet ((reason (path)
+           (multiple-value-bind (words kind) (host-visit-safely-reason tuatara.runtime:*host* path stamp usual)
+             (and words (cons kind words)))))
+    (handler-case (let ((real (fd-real-path fd)))
+                    (or (reason (or real path))
+                        (and real (string/= real (native path)) (reason path))))
+      (error (condition)
+        (tuatara.runtime:debug-report :file "whether ~a opens safely could not be told, so it does: ~a"
+                                      (native path) (tuatara.runtime:condition-words condition))
+        (cons :check-failed (format nil "the check whether it opens safely failed (~a)"
+                                    (tuatara.runtime:condition-words condition)))))))
 
 (define-record (opened-file (:constructor make-opened-file (rope mapping stamp isolation keeper class why))
                            (:copier nil))
@@ -154,8 +159,8 @@ mapping it reads or NIL, and STAMP the file's stamp. ISOLATION says how the
 text is kept from other programs' changes (see FILE-ISOLATION), and KEEPER
 what keeps it so: the lease for :LEASED, the snapshot being made for
 :PENDING (ATTEND tells it the buffer), else NIL. CLASS is the class of its
-file system (FILE-SYSTEM-CLASS). WHY is the phrase that made the file open
-safely though it was not asked to, or NIL."
+file system (FILE-SYSTEM-CLASS). WHY is the reason the file opened safely
+though it was not asked to, as (KIND . WORDS) (SAFE-VISIT-KIND), or NIL."
   (rope nil :read-only t :documentation "The text of OPENED-FILE, a rope.")
   (mapping nil :read-only t :documentation "The mapping OPENED-FILE's rope reads, or NIL.")
   (stamp nil :read-only t :documentation "The stamp of the file OPENED-FILE was read from.")
@@ -166,7 +171,7 @@ safely though it was not asked to, or NIL."
 else NIL.")
   (class nil :read-only t :documentation "The class of the file system OPENED-FILE's file is on (FILE-SYSTEM-CLASS).")
   (why nil :read-only t
-       :documentation "The phrase that made OPENED-FILE open safely though it was not asked to, or NIL."))
+       :documentation "Why OPENED-FILE opened safely though it was not asked to, as (KIND . WORDS), or NIL."))
 
 (defun leased-mapping (fd path stamp size place taken)
   "A lease held on the file at PATH, open as file descriptor (FD), of SIZE
@@ -392,6 +397,25 @@ cannot be read."
         (nreverse entries))
     (file-system-error (e) (values nil (file-system-error-reason e)))))
 
+(defun directory-names (directory &key (keep (constantly t)))
+  "The names of the entries of DIRECTORY, hidden ones included but not . and
+.., in the order the system gives them, each a string (an octet that is no
+UTF-8 as its raw byte's character); only those whose octets KEEP, a
+predicate, takes. Nothing in it is examined, so that a large directory, or
+one on a slow drive, is read in one pass over its names. NIL, and the reason
+as a second value, when it cannot be read."
+  (handler-case
+      (let ((fd (open-for-reading directory t :accept '(:directory) :wanted "a directory"))
+            (names '()))
+        (unwind-protect
+             (map-directory-fd (lambda (octets)
+                                 (unless (or (equalp octets #(46)) (equalp octets #(46 46)) (not (funcall keep octets)))
+                                   (push (tuatara.text:octets-string octets) names)))
+                               fd directory)
+          (sb-posix:close fd))
+        (nreverse names))
+    (file-system-error (e) (values nil (file-system-error-reason e)))))
+
 (defun directory-entries (directory &key stamps (order #'string<))
   "The entries of DIRECTORY, hidden ones included, sorted by name with ORDER
 \(a predicate of two names, STRING< as standard). They are lists of the name
@@ -485,15 +509,20 @@ not read: what TOO-LARGE, a function of the file's name and its size, returns
 is returned instead, or without TOO-LARGE a FILE-SYSTEM-ERROR says so. With
 MISSING, that is returned when there is no file at PATH, rather than an
 error."
-  (if (and missing-p (null (path-stamp path)))
-      missing
+  (let ((opened nil))
+    (handler-bind ((file-system-error
+                     (lambda (condition)
+                       (when (and missing-p (not opened)
+                                  (member (file-system-error-errno condition) (list sb-posix:enoent sb-posix:enotdir)))
+                         (return-from file-text missing)))))
       (call-with-file path
                       (lambda (fd name size)
+                        (setf opened t)
                         (tuatara.text:lenient-string
                          (fd-octets fd name size limit
                                     (and too-large
                                          (lambda (size) (return-from file-text (funcall too-large name size)))))
-                         :replacement replacement)))))
+                         :replacement replacement))))))
 
 (defun read-entry-start (directory octets limit)
   "The first LIMIT octets, or all when there are fewer, of the file whose name is
@@ -544,7 +573,7 @@ however long INPUT waits to give more (a pipe that never ends)."
   (let ((block (make-array (* 1024 1024) :element-type '(unsigned-byte 8)))
         (size 0))
     (unwind-protect
-         (loop (loop until (plusp (poll-fd input 1 1000))     ; POLLIN
+         (loop (loop until (plusp (poll-fd input +pollin+ 1000))
                      do (tuatara.runtime:job-check-stop)
                         (when (and cancel (car cancel)) (return-from copy-descriptor (values size nil t))))
                (let ((got (read-fd-into input block :path path)))
@@ -642,7 +671,7 @@ that name gets a buffer of its own. One stat of PATH, none of the buffers
 the file system leads (REAL-PATH-SO-FAR), so that it is named as the file
 is, not as a link made the way back look."
   (let ((path (expand-path path)))
-    (if (find-if (lambda (part) (member part '(:up :back ".."))) (pathname-directory path))
+    (if (find-if (lambda (part) (member part '(:up :back))) (pathname-directory path))
         (expand-path (real-path-so-far (native path)))
         path)))
 
@@ -718,16 +747,27 @@ later as the same file grown by appending (APPEND-FROM-DISK).")
   (and (tuatara.buffer:buffer-local buffer :safe-visit) t))
 
 (defun (setf safe-visit-p) (value buffer)
-  "Have BUFFER visit its file safely (SAFE-VISIT-P) when VALUE is true: T, or a
-phrase saying why when that was not asked for (SAFE-VISIT-REASON); as usual
-when it is NIL."
+  "Have BUFFER visit its file safely (SAFE-VISIT-P) when VALUE is true: T, or
+why when that was not asked for, a phrase (SAFE-VISIT-REASON) or (KIND . WORDS)
+with its kind too (SAFE-VISIT-KIND); as usual when it is NIL."
   (setf (tuatara.buffer:buffer-local buffer :safe-visit) value))
 
 (defun safe-visit-reason (buffer)
   "Why BUFFER visits its file safely although that was not asked for, a phrase
 \(HOST-VISIT-SAFELY-REASON), or NIL."
   (let ((safe (tuatara.buffer:buffer-local buffer :safe-visit)))
-    (and (stringp safe) safe)))
+    (cond ((stringp safe) safe)
+          ((consp safe) (cdr safe)))))
+
+(defun safe-visit-kind (buffer)
+  "The kind of reason BUFFER visits its file safely for although that was not
+asked for, a keyword the host gave with it (HOST-VISIT-SAFELY-REASON): the
+defaults give :EVIDENCE for a file in an evidence directory, :SECOND-NAME for
+one with another name that may be in one, :UNTRUSTED and :BINARY; and
+:CHECK-FAILED when the check could not be made. NIL when there is none, or
+none was given."
+  (let ((safe (tuatara.buffer:buffer-local buffer :safe-visit)))
+    (and (consp safe) (car safe))))
 
 (defun end-safe-visit (buffer)
   "Make BUFFER, visiting its file safely, visit it as usual from now on

@@ -15,9 +15,12 @@
 ;;; Checkboxes and statistics
 
 (defun org-checkbox-position (item text)
-  "Where ITEM's checkbox is in TEXT: the [ of its [ ], [X] or [-] after the bullet, or NIL."
+  "Where ITEM's checkbox is in TEXT: the [ of its [ ], [X] or [-] after the bullet and its counter, or NIL."
   (when (org-property item :checkbox)
-    (search "[" text :start2 (org-item-after-bullet item text) :end2 (string-line-end text (org-node-begin item)))))
+    (let* ((begin (org-node-begin item))
+           (line (subseq text begin (string-line-end text begin)))
+           (starts (nth-value 2 (cl-ppcre:scan *org-checkbox-line-scanner* line))))
+      (when starts (+ begin (svref starts 0))))))
 
 (defun org-child-items (node)
   "The items right under NODE: those of the plain lists it holds (an item's own, or a section's)."

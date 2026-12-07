@@ -42,7 +42,6 @@ bookmark-sections bookmarks-delete building the sections against deleting
 decrypted-in gpg-decrypt-file showing text in a buffer against writing a file
 short-sha256 sha3-256 two different hashes
 pdf-objects-packed pdf-object-stream-named all object streams of a file against one by number, kept
-docx-picture-size inline-picture-size the size alone against the kind and size kept for a second
 display-buffer display-buffer-at placing by the rules against placing where it is told
 calendar-iso-print-date iso-week a command against the date function it uses
 take-picture take-picture-piece a whole picture against the next piece of a picture arriving

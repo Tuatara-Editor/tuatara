@@ -32,10 +32,12 @@
 # QUICKLISP is the directory holding setup.lisp: $QUICKLISP_SETUP's, else
 # ~/quicklisp, else ~/.local/share/quicklisp.
 # tools/quicklisp.lisp runs check whenever a script or a test loads Quicklisp
-# from the sources. Only a Quicklisp made by install is locked: one that has
-# been in use for years loads every other library it holds as it was, and
-# fetches a library it lacks over plain HTTP; lock it once, by hand, with
-# tools/lisp-archives.sh lock.
+# from the sources; it unpacks and compares the libraries again only when
+# the list, an archive or an unpacked library has changed since the last check
+# that passed (dists/quicklisp/.checked in QUICKLISP). Only a Quicklisp made
+# by install is locked: one that has been in use for years loads every other
+# library it holds as it was, and fetches a library it lacks over plain HTTP;
+# lock it once, by hand, with tools/lisp-archives.sh lock.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 . "$root/tools/fetch.sh"
@@ -83,6 +85,13 @@ https_url() {  # the address of the archive named $2 (as its address ends) in th
 check() {
   local archives="$1/dists/quicklisp/archives" software="$1/dists/quicklisp/software"
   local installed="$1/dists/quicklisp/installed/releases" sha256 archive stem project record bad=0
+  # the archives are always hashed; unpacking and comparing every library is skipped when nothing in the set (the
+  # list, the archives, the records and the unpacked libraries, by name, size and time) changed since the last
+  # check that passed
+  local stamp="$1/dists/quicklisp/.checked" now unchanged=0
+  now="$({ cat "$list"; find "$archives" "$software" "$installed" -printf '%p %s %T@\n' 2>/dev/null || true; } |
+           sha256sum)"
+  if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$now" ]; then unchanged=1; fi
   while read -r sha256 archive; do
     if [ ! -f "$archives/$archive" ]; then
       echo "tools/lisp-archives.sh: $archive is not in $archives: tools/lisp-archives.sh fetch downloads it" >&2
@@ -102,7 +111,7 @@ check() {
       echo "tools/lisp-archives.sh: Quicklisp has installed $project as $record, not as the $archive the list has:" \
            "not used" >&2
       bad=1
-    elif [ -d "$software/$stem" ]; then
+    elif [ "$unchanged" = 0 ] && [ -d "$software/$stem" ]; then
       [ -n "$work" ] || work="$(mktemp -d)"
       rm -rf "${work:?}/$stem"
       tar -xzf "$archives/$archive" -C "$work"
@@ -113,6 +122,7 @@ check() {
     fi
   done < <(entries)
   [ "$bad" = 0 ] || exit 1
+  echo "$now" > "$stamp" 2>/dev/null || true
 }
 
 index_file() {  # download the set's index file $1 to $2, kept only with its hash

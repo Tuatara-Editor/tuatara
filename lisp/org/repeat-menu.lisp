@@ -16,7 +16,8 @@
 
 (defvar *repeat-menu-target* nil
   "While the repeat menu is open, the function given what it writes: an
-ORG-TS, or the text of a timestamp by rule.")
+ORG-TS, or the text of a timestamp by rule. NIL once the menu is closed,
+however it was left.")
 
 (defun repeat-argument (arguments name)
   "The value of the option NAME= among ARGUMENTS, the repeat menu's, or NIL."
@@ -498,16 +499,17 @@ an ORG-TS or NIL, is the date the question starts from (READ-ORG-DATE)."
                                                 (tuatara.buffer:buffer-point buffer)))
                (after *org-after-date-written*)
                (occurrence *org-agenda-occurrence*))
-          (setf *repeat-menu-target*
-                (lambda (value)
-                  (org-call-where buffer place (lambda ()
-                                                    (let ((*org-agenda-occurrence* occurrence))
-                                                      (funcall then value))))
-                  (when after (funcall after))))
           (open-menu (menu-named 'repeat-menu)
                      :arguments (repeat-arguments-of (cond (text (or (org-read-date-text text (org-now))
                                                                      (org-words-repeat text (org-now))))
                                                            ;; nothing typed: the date it has, on the calendar's day
                                                            (current (org-ts-set-day (copy-org-ts current) day)))
-                                                     day)))
+                                                     day)
+                     :closed (lambda () (setf *repeat-menu-target* nil)))
+          (setf *repeat-menu-target*
+                (lambda (value)
+                  (org-call-where buffer place (lambda ()
+                                                    (let ((*org-agenda-occurrence* occurrence))
+                                                      (funcall then value))))
+                  (when after (funcall after)))))
         (funcall then value))))

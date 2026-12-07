@@ -9,19 +9,22 @@ own files are, C functions, threads and the pool of workers that runs pieces of 
 parallel, the number of processors, work stopped at once, waiting with a time limit, locks,
 jobs in the background and their one runner, the running of hooks, settings, where the
 line and column numbers a person sees start, refusals and the reports of debug mode.")
-  (:export #:define-record #:document-accessors #:one-line #:control-code-p #:host #:*host* #:host-wake #:jobs-of
+  (:export #:define-record #:document-accessors #:one-line #:control-code-p #:control-char-display
+           #:*direction-controls* #:in-ranges-p #:line-separator-code-p #:line-control-code-p #:invisible-code-display
+           #:host #:*host* #:host-wake #:jobs-of
            #:make-spares #:take-spare #:give-back-spare #:with-spare
            #:resource-directories #:own-variable #:foreign-library-p #:*source-tree*
            #:cpu-count #:physical-memory #:run-tasks
            ;; calling C
-           #:define-c-function #:c-type #:null-pointer #:null-pointer-p #:with-c-string #:sap-string #:%sysconf
+           #:define-c-function #:c-type #:null-pointer #:null-pointer-p #:with-c-string #:sap-string
            #:*task-wrappers* #:*around-long-work* #:wait-on #:wait-on-until
            #:*debug-on* #:*debug-start* #:*debug-reports* #:debug-report #:with-thread-guard #:make-guarded-thread
            #:bisect #:first-index-at-or-after #:last-index-at-or-before
            #:with-depth-limit #:carry-settings #:queue-debug-report #:*stop-wait*
            #:join-within #:counting-pending-work #:pending-work-p
-           #:thread-result #:left-running
+           #:thread-result #:left-running #:locked-table-entries
            #:set-debug #:milliseconds-since #:seconds-since #:deadline-in #:deadline-passed-p #:seconds-left
+           #:milliseconds-left
            #:wait-until #:*debug-log-path* #:lock-held-p #:debug-report-line #:backtrace-lines
            #:reporting-errors #:handling-errors-reported #:ignoring-errors-reported
            #:ignoring-errors-and-stops

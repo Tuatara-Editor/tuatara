@@ -577,9 +577,10 @@ it to =nil=, every deletion is for good, after asking twice.
 ~g t~ lists the trash, as the buffer list lists buffers: a section for your
 own trash and a section for each drive that has one. The thing that was put
 in last is at the top, and each line says when it was deleted and where it
-was. In the list, ~R~ puts the marked things back where they were, ~D~
-deletes them for good and ~x~ deletes those marked with =D=. ~X~ empties the
-whole trash and asks twice. ~RET~ opens a thing safely so that you can look
+was. In the list, ~R~ puts the marked things back where they were, in the
+background as a rimu operation that ends with =Put back 2 files; left alone:=
+and what was not put back, ~D~ deletes them for good and ~x~ deletes those
+marked with =D=. ~X~ empties the whole trash and asks twice. ~RET~ opens a thing safely so that you can look
 at it before you decide. ~q~ returns to your directory.
 
 A file that you trash on a USB stick goes to the stick's own trash and comes

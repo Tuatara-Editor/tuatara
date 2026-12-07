@@ -1017,13 +1017,19 @@ are never changed by an edit of the lines shown."
 (defun check-hidden-lines (buffer start end)
   "Refuse a command that would rewrite the text of BUFFER from START below
 END as a whole (sorting it, keeping or deleting lines, replacing all over it)
-when search filters hide any of its lines there (REFUSE-HIDDEN-LINES): the
-lines of a stretch they hide are those after the newline it starts at, to
-the newline it ends at."
-  (let ((bounds (tuatara.display:hidden-bounds buffer)))
+when search filters hide any of its lines there (REFUSE-HIDDEN-LINES,
+TUATARA.DISPLAY:HIDDEN-LINES)."
+  (let ((bounds (tuatara.display:hidden-bounds buffer))
+        (leading (tuatara.display:hidden-leading-p buffer))
+        (rope (tuatara.buffer:buffer-text buffer)))
     (when (and bounds (< start end)
-               (loop for i from 0 below (length bounds) by 2
-                     thereis (and (< (1+ (aref bounds i)) end) (>= (aref bounds (1+ i)) start))))
+               (loop for i from (* 2 (tuatara.runtime:bisect (k 0 (ash (length bounds) -1))
+                                       (< (+ 2 (aref bounds (1+ (* 2 k)))) start)))
+                       below (length bounds) by 2
+                     while (< (aref bounds i) end)
+                     thereis (multiple-value-bind (from to)
+                                 (tuatara.display:hidden-lines rope (aref bounds i) (aref bounds (1+ i)) leading)
+                               (and (< from end) (> to start)))))
       (refuse-hidden-lines))))
 
 (defun check-writable (buffer)
@@ -1203,15 +1209,19 @@ kill kept as a rope (too large for it) does not."
              (tuatara.frontend:frontend-set-clipboard (editor-frontend *editor*) text))
     (setf *clipboard-sent* text)))
 
-(defun take-in-clipboard ()
+(defun take-in-clipboard (&key under)
   "Before a paste: when another program has copied text to the system
-clipboard since, put it first on the kill ring."
+clipboard since, put it first on the kill ring. With UNDER, after a kill that
+did not go to the clipboard, put it second, under that kill, which is newer."
   (when (and *use-system-clipboard* *editor*)
     (let ((text (tuatara.frontend:frontend-clipboard (editor-frontend *editor*))))
       (when (and text (plusp (length text))
                  (not (equal text *clipboard-sent*))
                  (not (equal text (first (editor-kill-ring *editor*)))))
         (push-kill text)
+        (when under
+          (let ((ring (editor-kill-ring *editor*)))
+            (when (cdr ring) (rotatef (first ring) (second ring)))))
         (setf *clipboard-sent* text)))))
 
 (defun span-texts (buffer spans &key string)
@@ -1295,7 +1305,8 @@ kill of a part a cursor (KILL-IN-PARTS).")
   "Put TEXT on the kill ring, a string, or a rope for a kill too large for the
 system clipboard (REGION-TEXT); appending or prepending to the last kill when
 the previous command was a kill too, and on the system clipboard
-(SEND-TO-CLIPBOARD). BEFORE, a text too, goes in front: of the last kill when
+(SEND-TO-CLIPBOARD); what another program copied before a kill kept from the
+clipboard goes on the ring under it. BEFORE, a text too, goes in front: of the last kill when
 TEXT is appended to it, else of TEXT, so that a kill made on both sides of
 point changes the ring once. A kill from a decrypted file's text is noted with
 its buffer, to leave the ring with it (*PLAINTEXT-KILLS*). While a command
@@ -1320,7 +1331,9 @@ runs at every cursor, the kill is kept for the cursor at hand instead
       (pushnew (current-buffer) sources))
     (when sources
       (setf (gethash (first (editor-kill-ring *editor*)) *plaintext-kills*) sources))
-    (send-to-clipboard (first (editor-kill-ring *editor*)))))
+    ;; a kill kept from the clipboard leaves there what another program copied: older than the kill
+    (unless (send-to-clipboard (first (editor-kill-ring *editor*)))
+      (take-in-clipboard :under t))))
 
 (define-command kill-line ()
   "Kill the rest of the current line; at the end of a line, or with only
@@ -1500,6 +1513,13 @@ back to the mark before.
   "The marks set in one buffer after another, the newest first, each (BUFFER
 . ANCHOR): where \\[pop-global-mark] goes back to.")
 
+(defun forget-global-marks (buffer)
+  "Take the killed BUFFER's marks off the global mark ring, so that neither it
+nor its text is held there (a function of *KILL-BUFFER-FUNCTIONS*)."
+  (setf *global-mark-ring* (remove buffer *global-mark-ring* :key #'car)))
+
+(pushnew 'forget-global-marks tuatara.buffer:*kill-buffer-functions*)
+
 (defun mark-ring (&optional (buffer (current-buffer)))
   "BUFFER's mark ring: its marks before the mark, the newest first, as anchors."
   (tuatara.buffer:buffer-local buffer 'mark-ring '()))
@@ -1581,7 +1601,8 @@ new one on the global mark ring when the last one there is another buffer's.
 Pressed again at once, it makes the region inactive, and once more active.
 With \\[universal-argument], go to the mark and take the one before it off the ring
 \(pop-to-mark-command), back through the marks set here; \\[universal-argument]
-\\[universal-argument] sets it whatever. \\[pop-global-mark] goes back through the
+\\[universal-argument] sets it at point even just after going back so, a mark
+already at point only made active. \\[pop-global-mark] goes back through the
 buffers where marks were set."
   (let ((arg (prefix-argument))
         (last (editor-last-command *editor*))
@@ -1606,8 +1627,6 @@ buffers where marks were set."
   "Go to the newest mark of the global mark ring, in its buffer, that mark going
 to the ring's far end. Pressed again and again (\\[pop-global-mark]), it goes
 back through the buffers where marks were set, and round."
-  (setf *global-mark-ring* (remove-if-not (lambda (entry) (live-buffer-p (car entry)))
-                                          *global-mark-ring*))
   (if (null *global-mark-ring*)
       (message "No global mark set")
       (destructuring-bind (buffer . anchor) (first *global-mark-ring*)

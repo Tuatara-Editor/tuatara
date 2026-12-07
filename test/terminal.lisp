@@ -390,6 +390,23 @@ list, has the frontend show pictures. Returns the frontend and the editor."
     (false (tuatara.buffer:find-buffer "*terminal*"))
     (is = 0 (hash-table-count tuatara.terminal-emulator::*emulators*))))
 
+(define-test (terminal ends-with-its-program)
+  ;; the shell ending kills its buffer though a program it left, deaf to the terminal closing, holds it; that
+  ;; program is ended
+  (let* ((text "")
+         (f (terminal-session (list "M-x t e r m i n a l RET" (list :until (buffer-holding "left"))
+                                    (list :do (lambda (b) (setf text (tuatara.buffer:buffer-string b))))
+                                    (list :until (lambda (b)
+                                                   (not (uiop:string-prefix-p "*terminal*"
+                                                                              (tuatara.buffer:buffer-name b))))))
+                              :program '("sh" "-c" "(trap '' HUP; exec sleep 30) & echo left $!; sleep 1; exit 0")))
+         (left (numbers-after "left" text)))
+    (true (tuatara.frontend.fake:fake-frame-showing f "*terminal* ended (exit 0)"))
+    (true left)
+    (when left
+      (true (tuatara.runtime:wait-until (lambda () (not (pid-alive-p left))) 10))
+      (ignore-errors (sb-posix:kill left sb-posix:sigkill)))))
+
 (defun terminal-windows (editor)
   "EDITOR's windows showing a terminal."
   (remove-if-not (lambda (w)
@@ -1004,6 +1021,26 @@ be shown 4 columns by 2 rows, then prints ready and waits."
       (true (search "the-wanted-one" (tuatara.buffer:buffer-string buffer
                                                                    :start (tuatara.buffer:buffer-line-start buffer point)
                                                                    :end (tuatara.buffer:buffer-line-end buffer point)))))))
+
+(define-test (terminal search-begun-by-its-command)
+  ;; the search asked for while typing is begun by its command, not by a key: C-r bound to another command in the
+  ;; history view runs nothing unasked
+  (let ((keymap (tuatara.modes:mode-keymap 'tuatara.terminal-emulator:terminal-mode)))
+    (tuatara.command:define-key keymap "C-r" 'tuatara.defaults::end-of-buffer)
+    (unwind-protect
+         (multiple-value-bind (f editor)
+             (terminal-session (list "M-x t e r m i n a l RET" (list :until (buffer-holding "last-line"))
+                                     "C-s" (list :until (lambda (buffer) (declare (ignore buffer))
+                                                          (tuatara.command:editor-minibuffer-active
+                                                           tuatara.command:*editor*)))
+                                     "w a n t e d RET")
+                               :program '("sh" "-c" "echo first; echo the-wanted-one; echo last-line; exec cat"))
+           (declare (ignore f))
+           (let* ((buffer (session-buffer editor)) (point (tuatara.buffer:buffer-point buffer)))
+             (true (search "the-wanted-one"
+                           (tuatara.buffer:buffer-string buffer :start (tuatara.buffer:buffer-line-start buffer point)
+                                                                :end (tuatara.buffer:buffer-line-end buffer point))))))
+      (tuatara.command:define-key keymap "C-r" nil))))
 
 (define-test (terminal killed-ends-the-shell)
   (terminal-session (list "M-x t e r m i n a l RET" (list :until (buffer-holding "$"))

@@ -92,21 +92,16 @@ each (CHAPTER . PARTS) or NIL, and up to the contents."
 (defparameter *heading-starts* (cl-ppcre:create-scanner "<h[1-6] id=\"([^\"]*)\"")
   "Where a heading of a chapter's HTML begins, with its id.")
 
-(defparameter *entities* '(("amp" . "&") ("lt" . "<") ("gt" . ">") ("quot" . "\"") ("nbsp" . " ")
-                           ("ndash" . "–") ("mdash" . "—"))
-  "The entities a page of the manual may hold by name, and the characters they stand for.")
+(defparameter *entities* '(("nbsp" . " ") ("ndash" . "–") ("mdash" . "—"))
+  "The entities a page of the manual may hold by name besides those of XML, and the characters they stand for.")
 
 (defun plain-text (html)
   "The words of HTML, a piece of a page, as a reader sees them: no tags, entities
 spelled out, in lower case, every run of spaces one space."
-  (let* ((text (cl-ppcre:regex-replace-all "<[^>]*>" html " "))
-         (text (cl-ppcre:regex-replace-all
-                "&(#[0-9]+|[a-z]+);" text
-                (lambda (match name)
-                  (if (char= (char name 0) #\#)
-                      (string (code-char (parse-integer name :start 1)))
-                      (or (cdr (assoc name *entities* :test #'string=)) match)))
-                :simple-calls t)))
+  (let ((text (tuatara.text:xml-text-value
+               (cl-ppcre:regex-replace-all "<[^>]*>" html " ")
+               (lambda (name)
+                 (or (tuatara.text:xml-entity name) (cdr (assoc name *entities* :test #'string=)))))))
     (string-downcase (string-trim " " (cl-ppcre:regex-replace-all "\\s+" text " ")))))
 
 (defun section-texts (chapter parts)
@@ -314,6 +309,7 @@ same look, titled with its name and the Tuatara it needs."
                 (whole-page entries contents version))
     (format t "~&~d chapters in ~a~%" (length chapters) (namestring out))))
 
+;; The "try" box of the PDF is a LaTeX box of the manual alone, not a face of the editor: its grey is set here.
 (defparameter *pdf-front-matter*
   (format nil "#+title: ~a~%#+options: author:nil date:nil toc:2 num:t H:4~%#+template: article~%~
                #+latex_header: \\usepackage[most]{tcolorbox}~%~

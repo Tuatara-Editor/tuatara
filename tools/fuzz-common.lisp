@@ -118,7 +118,7 @@ returning them spoilt. Empty octets are left as they are."
 is called with its number, then MAKE, which returns the input's octets and,
 as a second value, how they are read (a word said with a failure, or NIL),
 then READ with the octets, that word and the round's number. A round whose
-READ signals an error, or runs past DEADLINE seconds (none when NIL; or a
+READ signals an error or runs out of stack or heap, or runs past DEADLINE seconds (none when NIL; or a
 function of the round's number giving them, for rounds that need more time
 than the rest), fails the run (FAILED), the octets kept. Every 10,000 rounds
 the heap is collected: more than *HEAP-CAP* octets left in use fail the run;
@@ -141,7 +141,8 @@ function) gives, and the run ends with exit 0."
                               (sb-ext:with-timeout deadline (funcall read octets how round))
                               (funcall read octets how round))
               (sb-ext:timeout () (fail "no end in ~d s" deadline))
-              (error (condition) (fail "~a" condition)))
+              ;; stack or heap run out (a reader recursing without end) as well as an error
+              (serious-condition (condition) (fail "~a" condition)))
             (when (and deadline (> (taken) deadline))
               (fail "~,1f s" (taken)))
             (setf slowest (max slowest (taken))))))

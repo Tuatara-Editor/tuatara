@@ -144,6 +144,43 @@ an error for any other directory."
       (refuse "~a is no directory of the packages': not deleted" (abbreviated-path native)))
     (tuatara.io:delete-tree native)))
 
+(defparameter *set-aside-prefix* ".deleting-"
+  "How the name of a directory of packages set aside to be deleted begins
+\(DELETE-PACKAGE-DIRECTORIES-LATER): with a full stop, so that nothing that
+lists the directories of packages takes it for one.")
+
+(defun set-aside-p (path)
+  "True when PATH names a directory of packages set aside to be deleted, left
+by a session that ended before it was."
+  (uiop:string-prefix-p *set-aside-prefix* (tuatara.io:native-file-name path)))
+
+(defun delete-package-directories-later (directories)
+  "Delete DIRECTORIES, each inside the directories packages are kept or
+compiled in, in the background: each is first given a name of its own beside
+where it is (*SET-ASIDE-PREFIX*), so that it is gone from where it was at
+once and a version fetched again meanwhile is never deleted with it; those set
+aside already are deleted as they are. What could not be set aside is left
+as it was, said in *Messages*."
+  (let ((aside (loop for directory in directories
+                     for native = (string-right-trim "/" (tuatara.io:native directory))
+                     when (if (set-aside-p native)
+                              native
+                              (ignoring-errors-reported ("setting ~a aside to be deleted" native)
+                                (let ((to (tuatara.io:path-join (tuatara.io:parent-path native)
+                                                                (concatenate 'string *set-aside-prefix*
+                                                                             (tuatara.io:random-name)))))
+                                  (tuatara.io:rename-path native to)
+                                  to)))
+                       collect it)))
+    (when aside
+      (tuatara.runtime:make-guarded-thread
+       (tuatara.runtime:carry-settings '(*packages-directory*)
+                                       (lambda ()
+                                         (dolist (directory aside)
+                                           (ignoring-errors-reported ("deleting ~a" directory)
+                                             (delete-package-directory directory)))))
+       :name "tuatara package versions deleted"))))
+
 (define-setting *package-size-limit* (* 512 1024 1024)
   "The most octets a package may take on disk while it is fetched, what git
 keeps of its history and its files together: a fetch that grows past it is
@@ -418,25 +455,30 @@ what is remembered of it, says was fetched; NIL when none was."
   "Delete what is kept and compiled of the versions of the package NAME from
 WHERE that are no longer wanted: all but the one taken and the one before it
 of each version asked for (*FETCHED-PACKAGES*), and the one loaded this
-session, never deleted under the editor. Another editor running beside this
-one may have loaded a version deleted here: it goes on running what it
-loaded, and fetches that version again when it next needs it."
+session, never deleted under the editor. They are deleted in the background
+\(DELETE-PACKAGE-DIRECTORIES-LATER). Another editor running beside this one may
+have loaded a version deleted here: it goes on running what it loaded, and
+fetches that version again when it next needs it."
   (let* ((prefix (format nil "~a ~a " name where))
          (keep (loop for entry in (state-list-entries *fetched-packages*)
                      when (uiop:string-prefix-p prefix (first entry))
                      collect (second entry)
                      and when (fifth entry) collect (fifth entry)))
          (loaded (second (assoc name *loaded-package-directories* :test #'string=))))
-    (dolist (directory (ignoring-errors-reported ("reading the directories of ~a" name)
-                                                 (uiop:subdirectories (package-kept-directory where name))))
-      (let ((native (tuatara.io:native directory))
-            (commit (car (last (pathname-directory directory)))))
-        (unless (or (not (git-hash-p commit :short t))
-                    (member commit keep :test #'string=)
-                    (and loaded (tuatara.io:path-within-p loaded native)))
-          (let ((compiled (compiled-directory-of native)))
-            (when (probe-file compiled) (delete-package-directory compiled)))
-          (delete-package-directory native))))))
+    (let ((kept (package-kept-directory where name))
+          (unwanted '()))
+      ;; those a session ended before it deleted, here and among the compiled ones
+      (dolist (directory (append (own-entries kept :directory) (own-entries (compiled-directory-of kept) :directory)))
+        (when (set-aside-p directory) (push directory unwanted)))
+      (dolist (directory (own-entries kept :directory))
+        (let ((commit (tuatara.io:native-file-name directory)))
+          (unless (or (not (git-hash-p commit :short t))
+                      (member commit keep :test #'string=)
+                      (and loaded (tuatara.io:path-within-p loaded directory)))
+            (let ((compiled (compiled-directory-of directory)))
+              (when (tuatara.io:path-kind (string-right-trim "/" compiled) :follow nil) (push compiled unwanted)))
+            (push directory unwanted))))
+      (delete-package-directories-later unwanted))))
 
 (defvar *packages-in-hand* '()
   "The packages being fetched or checked, whose version waits to be decided
@@ -641,6 +683,18 @@ at the next start (PACKAGE-AWAITS-RESTART-P)."
                   ~{~a~^, ~}~]"
                  (length names) restart))))
 
+(defun start-held-package-job (job work thread)
+  "Start JOB, a fetch, check or loading of a package it holds in hand, in the
+background on a thread called THREAD, WORK its function, and return it; the
+package let go again when the job cannot be started."
+  (let ((started nil))
+    (unwind-protect
+         (progn (tuatara.runtime:start-job-thread job work :name thread)
+                (setf started t)
+                job)
+      (unless started
+        (let-package-go job)))))
+
 (defun start-package-job (job work thread &key quiet)
   "Start JOB, a fetch or check of a package, in the background on a thread
 called THREAD, WORK its function: its package held in hand until its version
@@ -651,11 +705,9 @@ TAKE-PACKAGE-IN-HAND); let go again when the job cannot be started."
     (let ((name (package-fetch-name job)) (started nil))
       (pushnew name *fetching-packages* :test #'string=)
       (unwind-protect
-           (progn (tuatara.runtime:start-job-thread job work :name thread)
-                  (setf started t)
-                  job)
+           (prog1 (start-held-package-job job work thread)
+             (setf started t))
         (unless started
-          (let-package-go job)
           (setf *fetching-packages* (remove name *fetching-packages* :test #'string=)))))))
 
 (defun start-package-load (name where load compile then)
@@ -682,7 +734,7 @@ purpose. Returns the job, or NIL."
     (when (if (and deciding (eq (cdr (assoc name *packages-in-hand* :test #'string=)) deciding))
               (progn (setf (cdr (assoc name *packages-in-hand* :test #'string=)) job) t)
               (take-package-in-hand job))
-      (tuatara.runtime:start-job-thread
+      (start-held-package-job
        job
        (lambda (job)
          (multiple-value-bind (loaded failure)
@@ -703,7 +755,7 @@ purpose. Returns the job, or NIL."
                (error (e) (values nil e)))
            (setf (package-fetch-loaded job) loaded
                  (package-fetch-failure job) failure)))
-       :name "tuatara package load"))))
+       "tuatara package load"))))
 
 (defun package-load-taken-in (job)
   "Finish the loading JOB did in the background (START-PACKAGE-LOAD): its

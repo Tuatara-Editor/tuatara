@@ -225,7 +225,7 @@ definition."
        (declare (ignore pattern))
        (dotimes (i count)
          (when (string= "definition" (svref names (aref captures (* 4 i))))
-           (pushnew (cons (aref captures (+ 1 (* 4 i))) (aref captures (+ 2 (* 4 i)))) ranges))))
+           (push (cons (aref captures (+ 1 (* 4 i))) (aref captures (+ 2 (* 4 i)))) ranges))))
      query (tuatara.syntax:syntax-tree syntax) (tuatara.syntax:syntax-rope syntax) from to)
     (setf ranges (sort ranges (lambda (a b) (or (< (car a) (car b)) (and (= (car a) (car b)) (< (cdr a) (cdr b)))))))
     (loop for tail on ranges
@@ -382,44 +382,25 @@ into one array."
                (setf low high)))
     (values nil (and (< ceiling size) :far))))
 
-(defun line-bracket-before (buffer syntax position block)
-  "The last opening bracket before POSITION in BUFFER that begins a line and
-a definition (BRACKET-DEFINITION-P); NIL when there is none, with :FAR as a
-second value when none is within *TEXT-SCAN-LIMIT* octets. BLOCK is octets
-to read into, at least 65,537 of them."
-  (line-opener-before (tuatara.buffer:buffer-text buffer) position
-                      :reach *text-scan-limit* :test (lambda (j) (bracket-definition-p syntax j)) :block block))
-
-(defun line-bracket-after (buffer syntax position)
-  "The first opening bracket after POSITION in BUFFER that begins a line and
-a definition (BRACKET-DEFINITION-P); NIL when there is none, with :FAR as a
-second value when none is within *TEXT-SCAN-LIMIT* octets."
-  (line-opener-after (tuatara.buffer:buffer-text buffer) position
-                     :reach *text-scan-limit* :test (lambda (j) (bracket-definition-p syntax j))))
-
 (defun bracket-definition-start (buffer position count)
   "The start of the definition COUNT back from POSITION in BUFFER, for
 definitions that are lines beginning with an opening bracket: the COUNTth such
 bracket before POSITION, or after it when COUNT is negative, and T as a second
 value. With too few, the start of the text (its end), and NIL, or POSITION and
 :FAR when the looking stopped at *TEXT-SCAN-LIMIT*."
-  (let ((syntax (ready-syntax buffer))
-        (p position))
-    (cond ((plusp count)
-           (let ((block (make-array 65537 :element-type '(unsigned-byte 8))))
-             (declare (dynamic-extent block))
-             (dotimes (i count (values p t))
-               (multiple-value-bind (q far) (line-bracket-before buffer syntax p block)
-                 (cond (q (setf p q))
-                       (far (return (values position :far)))
-                       (t (return (values 0 nil))))))))
-          ((minusp count)
-           (dotimes (i (- count) (values p t))
-             (multiple-value-bind (q far) (line-bracket-after buffer syntax p)
-               (cond (q (setf p q))
-                     (far (return (values position :far)))
-                     (t (return (values (tuatara.buffer:buffer-size buffer) nil)))))))
-          (t (values position t)))))
+  (let* ((syntax (ready-syntax buffer))
+         (rope (tuatara.buffer:buffer-text buffer))
+         (test (lambda (j) (bracket-definition-p syntax j)))
+         (block (make-array 65537 :element-type '(unsigned-byte 8)))
+         (p position))
+    (declare (dynamic-extent block))
+    (dotimes (i (abs count) (values p t))
+      (multiple-value-bind (q far) (if (plusp count)
+                                       (line-opener-before rope p :reach *text-scan-limit* :test test :block block)
+                                       (line-opener-after rope p :reach *text-scan-limit* :test test))
+        (cond (q (setf p q))
+              (far (return (values position :far)))
+              (t (return (values (if (plusp count) 0 (tuatara.buffer:buffer-size buffer)) nil))))))))
 
 (defun beginning-of-defun-position (buffer position count)
   "Where \\[beginning-of-defun] goes from POSITION in BUFFER with COUNT, and
@@ -434,10 +415,13 @@ when the looking stopped at its limit (see BEGINNING-OF-DEFUN)."
 
 (defun comment-marker-at-p (buffer position)
   "True when the comment marker of BUFFER's major mode begins at POSITION."
-  (let ((marker (mode-comment-syntax (buffer-major-mode buffer))))
-    (and marker
-         (<= (+ position (length marker)) (tuatara.buffer:buffer-size buffer))
-         (string= marker (tuatara.buffer:buffer-string buffer :start position :end (+ position (length marker)))))))
+  (let* ((marker (mode-comment-syntax (buffer-major-mode buffer)))
+         ;; compared as octets: what stands at POSITION may be a character longer than the marker
+         (octets (and marker (tuatara.text:string-octets marker))))
+    (and octets
+         (<= (+ position (length octets)) (tuatara.buffer:buffer-size buffer))
+         (equalp octets (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer)
+                                                  :start position :end (+ position (length octets)))))))
 
 (defun end-of-defun-skip (buffer position)
   "POSITION, a definition's end, moved as \\[end-of-defun] leaves point: on

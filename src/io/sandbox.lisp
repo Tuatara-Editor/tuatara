@@ -231,6 +231,11 @@ with any program they left running (END-STRAYS). They make no new namespaces."
   "What a program held by Landlock may do in a directory it writes in, as
 setpriv's --landlock-rule names it.")
 
+(defparameter *sandbox-system-files* '("/etc/ld.so.cache" "/etc/alternatives" "/etc/fonts")
+  "What of /etc a program in the sandbox reads, shut in or held: where to find
+libraries, alternatives and fonts. The rest of /etc, the machine's own
+settings and names, it does not see.")
+
 (defparameter *landlock-devices* '(("/dev/null" . t) ("/dev/zero" . t) ("/dev/full" . t)
                                    ("/dev/random") ("/dev/urandom"))
   "The devices a program held by Landlock may open, each (PATH . WRITABLE).")
@@ -250,16 +255,18 @@ at PATH."
 
 (defun landlock-arguments (home &key filter files directories writable overlays)
   "setpriv's arguments holding the program it starts by Landlock to reading
-the system's directories (/usr, /etc and those beside /usr), /proc, the
-devices of *LANDLOCK-DEVICES*, FILES (PATH . CONTENTS) and DIRECTORIES and
-the sources of OVERLAYS as SANDBOX-RUN has them, as this process sees them,
-and to writing in HOME (NIL: nowhere) and WRITABLE; the files of anything
-else are neither read nor written. FILTER, when given, is the file of a
-seccomp filter it is put under besides (SECCOMP-PROGRAM's DIRECT)."
+the system's directories (/usr and those beside it), what of /etc it needs
+\(*SANDBOX-SYSTEM-FILES*), /proc, the devices of *LANDLOCK-DEVICES*, FILES
+\(PATH . CONTENTS) and DIRECTORIES and the sources of OVERLAYS as SANDBOX-RUN
+has them, as this process sees them, and to writing in HOME (NIL: nowhere) and
+WRITABLE; the files of anything else are neither read nor written. FILTER,
+when given, is the file of a seccomp filter it is put under besides
+\(SECCOMP-PROGRAM's DIRECT)."
   (list* "--no-new-privs" "--landlock-access" "fs"
          (append (and filter (list "--seccomp-filter" filter))
          (loop for (place . writing)
-                 in (append (and home (list (cons home t))) (list (list "/usr") (list "/etc") (list "/proc"))
+                 in (append (and home (list (cons home t))) (list (list "/usr") (list "/proc"))
+                            (mapcar #'list *sandbox-system-files*)
                             (loop for directory in '("/bin" "/sbin" "/lib" "/lib64" "/lib32")
                                   when (eq :directory (path-kind directory :follow nil))
                                     collect (list directory))
@@ -300,7 +307,7 @@ filter does not know."
            (list setpriv))
           (t (list nil (format nil "~a (~a) cannot hold a program to its own files: Landlock in the kernel ~
                                     and util-linux 2.40 or later are needed"
-                               (string-trim '(#\Space #\Newline) (version-text setpriv)) setpriv))))))
+                               (version-text setpriv) setpriv))))))
 
 (defun landlock-program ()
   "setpriv's path when it can hold a program by Landlock and the seccomp filter
@@ -329,17 +336,17 @@ programs read to find libraries and alternatives."
                 append (cond (target (list "--symlink" target directory))
                              ((eq :directory (path-kind directory))
                               (list "--ro-bind" directory directory))))
-          (loop for path in '("/etc/ld.so.cache" "/etc/alternatives" "/etc/fonts")
+          (loop for path in *sandbox-system-files*
                 append (list "--ro-bind-try" path path))))
 
 (defvar *bwrap-versions* (make-hash-table :test 'equal :synchronized t)
   "What each bwrap program asked so far says of its version, by its path, trimmed.")
 
 (defun bwrap-version-text (program)
-  "What the bwrap PROGRAM (its path) says of its version, trimmed: asked once."
+  "What the bwrap PROGRAM (its path) says of its version (VERSION-TEXT): asked once."
   (or (gethash program *bwrap-versions*)
       (setf (gethash program *bwrap-versions*)
-            (string-trim '(#\Space #\Newline #\Return #\Tab) (version-text program)))))
+            (version-text program))))
 
 (defvar *bwrap-descriptor-binds* (make-hash-table :test 'equal :synchronized t)
   "Whether each bwrap program asked so far shows a place given as a descriptor
@@ -738,6 +745,26 @@ SOURCE, a part of its path swapped for a link meanwhile."
                                   :reason "it changed while it was looked at"))
       fd)))
 
+(defun overlay-mount (lower upper work target opened)
+  "How bwrap shows the overlay of LOWER, checked already, at TARGET, writes
+going to UPPER with WORK beside it (MOUNT-ARGUMENTS), as (TARGET . ARGUMENTS):
+an overlay where bwrap and UPPER's file system allow one, else LOWER read
+only. With OPENED (MOUNT-ARGUMENTS's), LOWER is given by a descriptor opened
+where it was checked and pushed on OPENED's car: read only by --ro-bind-fd,
+and as an overlay's source by its /proc/self/fd/ name, which bwrap follows to
+that very directory, so that a directory swapped in at LOWER's name after the
+check is not what the program sees. NIL when LOWER cannot be opened."
+  (let* ((overlay (and (bwrap-version-at-least-p 0 11) (overlay-upper-p upper)))
+         (fd (and opened (open-shown-place lower))))
+    (cond ((and opened (null fd)) nil)
+          (opened
+           (push fd (car opened))
+           (cons target (if overlay
+                            (list "--overlay-src" (format nil "/proc/self/fd/~d" fd) "--overlay" upper work target)
+                            (list "--ro-bind-fd" (princ-to-string fd) target))))
+          (overlay (cons target (list "--overlay-src" lower "--overlay" upper work target)))
+          (t (cons target (list "--ro-bind-try" lower target))))))
+
 (defun mount-arguments (directories writable overlays &key opened)
   "bwrap's arguments showing DIRECTORIES read only, WRITABLE ones to write in
 and OVERLAYS, as SANDBOX-RUN has them, those that exist, a directory in
@@ -751,10 +778,10 @@ outside programs are reached through is refused (CHECK-SHOWN-PLACE), and so
 is a directory to write in that is, or holds, a place nothing may be written
 in (CHECK-TREE-WRITING). With OPENED, a cons, each directory or file shown is
 given to bwrap as a descriptor opened where it was checked (OPEN-SHOWN-PLACE),
-pushed on OPENED's car for the caller to hand over and close; overlays are
-given by name. An entry of DIRECTORIES (FD . TARGET), FD a descriptor open on
-a file or directory, shows that very file at TARGET, by a copy of FD pushed
-on OPENED's car, checked where it really is (FD-REAL-PATH)."
+pushed on OPENED's car for the caller to hand over and close, and so is an
+overlay's source (OVERLAY-MOUNT). An entry of DIRECTORIES (FD . TARGET), FD a
+descriptor open on a file or directory, shows that very file at TARGET, by a
+copy of FD pushed on OPENED's car, checked where it really is (FD-REAL-PATH)."
   (let ((mounts '()) (written '()))
     (flet ((add-open (fd target)
              (let ((source (or (fd-real-path fd)
@@ -803,10 +830,8 @@ on OPENED's car, checked where it really is (FD-REAL-PATH)."
                  (let ((lower (real-path-so-far as-written)))
                    (check-shown-place lower)
                    (push source written)
-                   (push (cons target (if (and (bwrap-version-at-least-p 0 11) (overlay-upper-p upper))
-                                          (list "--overlay-src" lower "--overlay" upper work target)
-                                          (list "--ro-bind-try" lower target)))
-                         mounts)))))
+                   (let ((mount (overlay-mount lower upper work target opened)))
+                     (when mount (push mount mounts)))))))
     ;; the last given for a place wins; a parent before what is in it; the root itself never
     (setf mounts (stable-sort (remove-duplicates (remove "" (nreverse mounts) :key #'car :test #'string=)
                                                  :key #'car :test #'string= :from-end nil)
@@ -833,17 +858,17 @@ the file it is open on (FD-REAL-PATH); NIL when that has no name."
                                                               (processes *sandbox-process-limit*) (scratch t)
                                                               (descriptors nil) opened direct)
   "Bwrap's arguments for running PROGRAM with ARGUMENTS shut in. Each process
-is limited to SECONDS of processor time (NIL: no limit) and MEMORY octets (NIL:
-no limit). Its scratch /tmp is limited to MEMORY octets too. It is limited to
-PROCESSES processes and threads (NIL: no limit), and to files of FILE-LIMIT
-octets (NIL: no limit). SECCOMP is the file descriptor (FD) of its seccomp
-filter. FILES is the descriptors of files it is shown read only, each
-\(PATH . FD). ENVIRONMENT is what it has in its environment besides, each
-\(NAME VALUE), a later one for the same NAME in place of the earlier. DIRECTORIES, WRITABLE and OVERLAYS are
-the directories it is shown as SANDBOX-RUN says, LINKS the links it has.
-DIRECTORY is the one it starts in. Without SCRATCH it has no /tmp at all.
-DESCRIPTORS, when given, is the most files it may have open at once. OPENED is
-MOUNT-ARGUMENTS's.
+is limited to SECONDS of processor time (NIL: no limit) and MEMORY octets
+\(NIL: no limit). Its scratch /tmp is limited to MEMORY octets too. It is
+limited to PROCESSES processes and threads (NIL: no limit), and to files of
+FILE-LIMIT octets (NIL: no limit). SECCOMP is the file descriptor (FD) of its
+seccomp filter. FILES is the descriptors of files it is shown read only, each
+\(PATH . FD). ENVIRONMENT is what it has in its environment besides, each (NAME
+VALUE), a later one for the same NAME in place of the earlier. DIRECTORIES,
+WRITABLE and OVERLAYS are the directories it is shown as SANDBOX-RUN says,
+LINKS the links it has. DIRECTORY is the one it starts in. Without SCRATCH it
+has no /tmp at all. DESCRIPTORS, when given, is the most files it may have
+open at once. OPENED is MOUNT-ARGUMENTS's.
 With DIRECT, the new directory of its own (ending in /) for a program
 started in a process shut in already (MARK-SHUT-IN), three values in place of
 bwrap's arguments: the command that runs PROGRAM held to the same limits, its
@@ -939,8 +964,9 @@ thread that started it, from their start until they are ended (END-SANDBOX).")
   "End PROCESS, bwrap as started (START-SANDBOX), and everything in its
 sandbox, at once: the first process of the sandbox, bwrap's child, whose end
 ends every process in it, then bwrap with its process group, which holds the
-sandbox's first process too while bwrap is still making the sandbox. Its end
-is waited for here, or, unless WAIT, on a thread of its own. Ended while
+sandbox's first process too while bwrap is still making the sandbox, and
+PROCESS itself, which is in the editor's own group when started to keep its
+terminal. Its end is waited for here, or, unless WAIT, on a thread of its own. Ended while
 systemd-run was still having its scope made, before it became bwrap, that
 scope is stopped then: the service manager would otherwise keep it, empty,
 for good. Any other program started is ended the same way, with what it
@@ -955,8 +981,10 @@ away once it has ended (REMOVE-SHUT-IN-RUN)."
         (setf starting (and unit (string= "systemd-run" (process-name pid))))
         (dolist (child (process-children process))
           (signal-process-if child (lambda () (eql pid (process-parent child))) sb-unix:sigkill))
-        (tuatara.runtime:ignoring-errors-reported ("ending ~a" process)
-          (sb-ext:process-kill process sb-unix:sigkill :process-group))))
+        ;; its group, and itself for a program left in the editor's own group (SB-EXT:RUN-PROGRAM's :INPUT T)
+        (dolist (whom '(:process-group :pid))
+          (tuatara.runtime:ignoring-errors-reported ("ending ~a" process)
+            (sb-ext:process-kill process sb-unix:sigkill whom)))))
     (multiple-value-bind (ended written)
         (sb-thread:with-mutex (**sandboxes-lock**)
           (setf **sandboxes** (remove process **sandboxes** :key #'car))
@@ -968,7 +996,7 @@ away once it has ended (REMOVE-SHUT-IN-RUN)."
         (tuatara.runtime:ignoring-errors-reported ("saying ~a was ended" process) (funcall ended)))
       (flet ((reap ()
                (tuatara.runtime:ignoring-errors-reported ("waiting for ~a to end" process)
-                 (sb-ext:process-wait process))
+                 (wait-for-program process))
                (tuatara.runtime:ignoring-errors-reported ("closing ~a" process) (sb-ext:process-close process))
                (when starting (stop-scopes (list unit)))
                (when written (remove-shut-in-run written))))
@@ -1046,8 +1074,7 @@ Each is stopped (SIGSTOP), again until no new one turns up, so that one
 starting others cannot outrun it, and then killed (SIGKILL), whatever its
 state: a process whose first thread has ended shows as ended while its other
 threads run. They are waited for, a second at most, until none runs. How many
-were killed. Elsewhere nothing is ended, and the debug
-log says why."
+were killed. Elsewhere nothing is ended, and the debug log says why."
   (let ((self (sb-posix:getpid)))
     (if (and (eql 1 (process-parent self)) (string= "bwrap" (process-name 1)))
         (labels ((stray-p (pid)
@@ -1159,16 +1186,18 @@ something is at a path already or a directory of WRITABLE cannot be taken."
                      do (unless (member there bases :test #'string=)
                           (error 'file-system-error :operation "write" :path path
                                                     :reason (format nil "~a is there already" there)))
-                        (when needed (push (car (last needed)) made))
+                        ;; a path counts as made, to be taken away, only once it was made here: one found
+                        ;; there already belongs to another
                         (dolist (directory (reverse needed))
                           (make-directory directory #o700)
+                          (when (eq directory (car (last needed))) (push directory made))
                           (push directory bases))
-                        (unless needed (push path made))
                         (write-new-file path (if (stringp contents)
                                                  contents
                                                  (let ((copy (sealed-for-program contents :in-memory t)))
                                                    (unwind-protect (fd-octets copy path (fd-size copy))
-                                                     (close-sealed-copy copy))))))))
+                                                     (close-sealed-copy copy)))))
+                        (unless needed (push path made)))))
            (setf done t)
            (list* home holding claimed made))
       (unless done (remove-shut-in-run (list* home holding claimed made))))))
@@ -1370,12 +1399,22 @@ SANDBOX-RUN."
                    (watched (setf outcome watched))
                    (cancelled (setf outcome :cancelled))
                    (late (setf outcome :timeout))))
-           ;; its end: it may have shut its outputs and gone on
-           (loop while (and (null outcome) (sb-ext:process-alive-p started))
-                 do (cond ((and cancel (car cancel)) (setf outcome :cancelled))
-                          ((and deadline (tuatara.runtime:deadline-passed-p deadline)) (setf outcome :timeout))
-                          ((and watch (setf outcome (funcall watch))))
-                          (t (sleep 0.005))))
+           ;; its end: it may have shut its outputs and gone on, waited for on a descriptor of the process,
+           ;; waking only to look at CANCEL and WATCH as the outputs were read
+           (when (and (null outcome) (sb-ext:process-alive-p started))
+             (let ((pidfd (open-pidfd (sb-ext:process-pid started))))
+               (unwind-protect
+                    (loop while (and (null outcome) (sb-ext:process-alive-p started))
+                          do (cond ((and cancel (car cancel)) (setf outcome :cancelled))
+                                   ((and deadline (tuatara.runtime:deadline-passed-p deadline))
+                                    (setf outcome :timeout))
+                                   ((and watch (setf outcome (funcall watch))))
+                                   (t (let* ((left (and deadline (max 0 (tuatara.runtime:seconds-left deadline))))
+                                             (wait (if (or cancel watch) (min 0.1 (or left 0.1)) left)))
+                                        (if pidfd
+                                            (wait-for-fds (list pidfd) wait)
+                                            (sleep (min (or wait 0.1) 0.1)))))))
+                 (when pidfd (sb-posix:close pidfd)))))
            (unless outcome
              (setf outcome (let ((status (sb-ext:process-status started)) (code (sb-ext:process-exit-code started)))
                              (cond ((and (eq status :exited) (member code ended-well)) :done)
@@ -1517,12 +1556,12 @@ said, naming the directory missing."
                     memory in its place: mount its drive, or set *cache-directory* to a directory that is there"
                (second (assoc '*cache-directory* *directories-in-memory*))))
       ((and free (< free (+ size *snapshot-free-margin*)))
-      (format nil "its copy for the decoder needs ~a free in ~a (~a, and ~a to spare), which has ~a~a: make ~
-                   room there, or set *cache-directory* to a directory on a drive with room"
-              (octets-words (+ size *snapshot-free-margin*) :binary t) (native directory)
-              (octets-words size :binary t) (octets-words *snapshot-free-margin* :binary t)
-              (octets-words free :binary t)
-              (if (plusp pending) (format nil " besides ~a being copied" (octets-words pending :binary t)) ""))))))
+       (format nil "its copy for the decoder needs ~a free in ~a (~a, and ~a to spare), which has ~a~a: make ~
+                    room there, or set *cache-directory* to a directory on a drive with room"
+               (octets-words (+ size *snapshot-free-margin*) :binary t) (native directory)
+               (octets-words size :binary t) (octets-words *snapshot-free-margin* :binary t)
+               (octets-words free :binary t)
+               (if (plusp pending) (format nil " besides ~a being copied" (octets-words pending :binary t)) ""))))))
 
 (defun sandbox-input-refusal (size &key in-memory)
   "Why a file of SIZE octets is not given to a program decoding it, in words,
@@ -1765,17 +1804,22 @@ SANDBOX-STATUS-NOW runs, so that one is started at a time.")
 what was found when the sandbox was last tried; :OFF, told at once; or
 :UNKNOWN while it is not tried yet (or tried again), one trial then started
 in the background, which tells :MISSING too. In a process shut in already,
-SANDBOX-STATUS's first value, found there at once after the first time."
+SANDBOX-STATUS's first value, found there at once after the first time. With
+no thread to be had for the trial, still :UNKNOWN, the trial left for the
+next time it is asked."
   (let ((state **sandbox-state**))
     (cond (**shut-in** (values (sandbox-status)))
           ((and state (equal (sandbox-program) (fourth state))) (first state))
           ((null (sandbox-program)) :off)
-          (t (when (null (sb-ext:compare-and-swap (car **sandbox-trial**) nil t))
-               (tuatara.runtime:make-guarded-thread
-                (lambda ()
-                  (unwind-protect (tuatara.runtime:ignoring-errors-reported ("trying the sandbox") (sandbox-status))
-                    (setf (car **sandbox-trial**) nil)))
-                :name "sandbox trial"))
+          (t (when (and (null (sb-ext:compare-and-swap (car **sandbox-trial**) nil t))
+                        (not (tuatara.runtime:ignoring-errors-reported ("starting the sandbox trial")
+                               (tuatara.runtime:make-guarded-thread
+                                (lambda ()
+                                  (unwind-protect (tuatara.runtime:ignoring-errors-reported ("trying the sandbox")
+                                                    (sandbox-status))
+                                    (setf (car **sandbox-trial**) nil)))
+                                :name "sandbox trial"))))
+               (setf (car **sandbox-trial**) nil))
              :unknown))))
 
 (defun secret-pipe (secret)
@@ -1883,21 +1927,21 @@ your programs' sockets, are refused with a FILE-SYSTEM-ERROR
 descriptor open on a file or a directory: that very file is shown at
 TARGET, whatever is at its path now, as long as it has a name.
 OVERLAYS are directories it sees where they are and may seem to write in, each
-\(SOURCE UPPER WORK). What it writes goes to UPPER, a directory of the editor's
-own, SOURCE never changed. WORK is an empty directory beside UPPER that the
-system needs for it (where bwrap cannot do that, before 0.11, or the system
-refuses an overlay's writes on UPPER's file system, OVERLAY-UPPER-P, SOURCE is
-shown read only). Those that do not exist are left out. A directory in another one
-shown is seen in it. LINKS are symbolic links it has at their paths, each
-\(PATH . TEXT), TEXT what the link holds, with no more of PATH's directory
-than the link itself: a link in your home directory can be given it so, the
-directory being no place to show. Each is a new link, made when the program
-starts, with that time and the program's owner, and PATH and TEXT must be
-UTF-8. DIRECTORY is where it starts, /tmp unless given.
-In a process shut in already, as a package's function run by SANDBOX-CALL,
-it runs in that same shut-in place, held to the same limits and to its own
-files as MARK-SHUT-IN says, WRITABLE empty and its own
-\(CLAIM-SHUT-IN-WRITABLE), and with no LINKS.
+\(SOURCE UPPER WORK). What it writes goes to UPPER, a directory of the
+editor's own, SOURCE never changed. WORK is an empty directory beside UPPER
+that the system needs for it (where bwrap cannot do that, before 0.11, or the
+system refuses an overlay's writes on UPPER's file system, OVERLAY-UPPER-P,
+SOURCE is shown read only). Those that do not exist are left out. A directory
+in another one shown is seen in it. LINKS are symbolic links it has at their
+paths, each (PATH . TEXT), TEXT what the link holds, with no more of PATH's
+directory than the link itself: a link in your home directory can be given it
+so, the directory being no place to show. Each is a new link, made when the
+program starts, with that time and the program's owner, and PATH and TEXT must
+be UTF-8. DIRECTORY is where it starts, /tmp unless given.
+In a process shut in already, as a package's function run by SANDBOX-CALL, it
+runs in that same shut-in place, held to the same limits and to its own files
+as MARK-SHUT-IN says, WRITABLE empty and its own (CLAIM-SHUT-IN-WRITABLE),
+and with no LINKS.
 With LANDLOCK, in a process not shut in, it is held by Landlock in place of
 bwrap, which is less than a sandbox (SANDBOX-RUN-STATUS says to what).
 :UNAVAILABLE, and why, when Landlock cannot hold it here."

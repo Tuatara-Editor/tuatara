@@ -261,28 +261,74 @@ and copy it as a block, and \\[yank] pastes it back as a block."
           (setf (tuatara.buffer:buffer-local b :rectangle) t)
           (message "~a" (substitute-command-keys *rectangle-hint* :marks t))))))
 
+(defun rectangle-shown-runs (buffer)
+  "The runs of BUFFER's rectangle's lines that search filters do not hide
+\(TUATARA.DISPLAY:SHOWN-PARTS), top first, each (FIRST . LAST), the starts of
+its first and last lines; NIL when they hide none of them. O(log n) in the
+stretches hidden, and the runs."
+  (multiple-value-bind (rows top bottom) (rectangle-row-count buffer)
+    (declare (ignore rows))
+    (let* ((high (min (tuatara.buffer:buffer-size buffer) (1+ bottom)))
+           (parts (and (< top high) (tuatara.display:shown-parts buffer top high))))
+      (unless (or (null parts) (equal parts (list (cons top high))))
+        (loop for (start . end) in parts
+              collect (cons start (if (>= end high)
+                                      bottom
+                                      (tuatara.buffer:buffer-line-start buffer (max start (1- end))))))))))
+
 (defun rectangle-shown-sources (buffer)
   "BUFFER's rectangle kept by where it is, as RECTANGLE-SOURCE-OF gives it,
 in pieces: one for each run of its lines shown, the lines search filters
-hide between them left out (TUATARA.DISPLAY:SHOWN-PARTS). How many lines
-were left out is the second value."
-  (multiple-value-bind (top bottom left right rows) (rectangle-lines buffer)
-    (let* ((size (tuatara.buffer:buffer-size buffer))
-           (high (min size (1+ bottom)))
-           (parts (and (< top high) (tuatara.display:shown-parts buffer top high))))
-      (if (or (null parts) (equal parts (list (cons top high))))
-          (values (list (rectangle-source-of buffer)) 0)
-          (flet ((last-line (start end)
-                   (if (>= end high) bottom (tuatara.buffer:buffer-line-start buffer (max start (1- end)))))
-                 (lines (start last)
-                   (1+ (- (tuatara.buffer:buffer-line-number buffer last)
-                          (tuatara.buffer:buffer-line-number buffer start)))))
-            (let ((sources (loop for (start . end) in parts
-                                 for last = (last-line start end)
-                                 collect (make-rectangle-source (tuatara.buffer:buffer-text buffer) start last
-                                                                left right (buffer-crlf-p buffer) (lines start last)
-                                                                (tuatara.display:tab-width-of buffer)))))
-              (values sources (- rows (reduce #'+ sources :key #'rectangle-source-rows)))))))))
+hide between them left out (RECTANGLE-SHOWN-RUNS). How many lines were left
+out is the second value."
+  (let ((runs (rectangle-shown-runs buffer)))
+    (if (null runs)
+        (values (list (rectangle-source-of buffer)) 0)
+        (multiple-value-bind (top bottom left right rows) (rectangle-lines buffer)
+          (declare (ignore top bottom))
+          (let ((sources (loop for (start . last) in runs
+                               collect (make-rectangle-source
+                                        (tuatara.buffer:buffer-text buffer) start last left right (buffer-crlf-p buffer)
+                                        (1+ (- (tuatara.buffer:buffer-line-number buffer last)
+                                               (tuatara.buffer:buffer-line-number buffer start)))
+                                        (tuatara.display:tab-width-of buffer)))))
+            (values sources (- rows (reduce #'+ sources :key #'rectangle-source-rows))))))))
+
+(defun rectangle-shown-row-count (buffer top end)
+  "How many rows BUFFER's rectangle has from the line starting at TOP below
+END, a line start or the text's end, those of the lines search filters hide
+left out (RECTANGLE-SHOWN-RUNS), and true when that is the exact count, as
+SPAN-LINES counts them."
+  (let ((runs (rectangle-shown-runs buffer)) (cap (place-count-cap)))
+    (if (null runs)
+        (span-lines buffer top end cap)
+        (loop with exact = t
+              for (first . last) in runs
+              sum (multiple-value-bind (rows all) (span-lines buffer first (next-line-start buffer last) cap)
+                    (unless all (setf exact nil))
+                    rows)
+                into count
+              finally (return (values count exact))))))
+
+(defun rectangle-shown-rows (buffer)
+  "The rows of BUFFER's rectangle as REGION-RECTANGLE-ROWS gives them, those
+of the lines search filters hide left out (RECTANGLE-SHOWN-RUNS): the rows a
+cut or a change of the block takes."
+  (let ((runs (rectangle-shown-runs buffer)))
+    (if (null runs)
+        (region-rectangle-rows buffer)
+        (loop for (start . last) in runs
+              append (region-rectangle-rows buffer :from start :to last)))))
+
+(defun rectangle-kept (buffer)
+  "What the rectangle store keeps of BUFFER's rectangle, as a copy or a cut
+takes it: the block kept by where it is when it is large and search filters
+hide none of its lines, else the texts of its rows shown. How many rows were
+left out is the second value."
+  (multiple-value-bind (sources left-out) (rectangle-shown-sources buffer)
+    (if (and (zerop left-out) (large-rectangle-p buffer))
+        (values (first sources) 0)
+        (values (mapcan #'source-texts sources) left-out))))
 
 (defun rectangle-texts (buffer)
   "The rows of BUFFER's rectangle as texts, a row short of the block padded
@@ -307,23 +353,24 @@ is let go of when BUFFER is killed (FORGET-PLAINTEXT-COPIES)."
     (setf *killed-rectangle* rectangle)
     t))
 
-(defun copy-selected-rectangle ()
+(defun copy-selected-rectangle (&key (store t))
   "\\<normal>\\[copy-selection-or-char] on a rectangle: copy the block to the rectangle
 store, and let it go; one over more text than *REWRITE-THRESHOLD* is kept by
 where it is, at once, unless search filters hide lines inside it; the rows
-of those are left out. A block with no width copies nothing and stays."
+of those are left out. A block with no width copies nothing and stays.
+With STORE NIL the store keeps what it had and no copy is announced. Returns
+the block taken (RECTANGLE-KEPT), or NIL."
   (let ((b (current-buffer)))
     (multiple-value-bind (left right) (rectangle-columns b)
-      (multiple-value-bind (sources left-out) (rectangle-shown-sources b)
-        (cond ((= left right) (message "Nothing to copy: the rectangle has no width"))
-              ((and (zerop left-out) (large-rectangle-p b))
-               (store-rectangle (first sources) b)
-               (setf (tuatara.buffer:buffer-mark-active-p b) nil)
-               (message "Copied a rectangle of ~:d row~:p" (killed-rectangle-rows)))
-              ((store-rectangle (mapcan #'source-texts sources) b)
-               (setf (tuatara.buffer:buffer-mark-active-p b) nil)
-               (message "Copied a rectangle of ~:d row~:p~a" (killed-rectangle-rows) (left-out-note left-out)))
-              (t (message "Nothing to copy: the rectangle has no width")))))))
+      (multiple-value-bind (kept left-out) (and (/= left right) (rectangle-kept b))
+        (cond ((not (or (rectangle-source-p kept) (some (lambda (text) (plusp (length text))) kept)))
+               (message "Nothing to copy: the rectangle has no width")
+               nil)
+              (t (when store
+                   (store-rectangle kept b)
+                   (message "Copied a rectangle of ~:d row~:p~a" (killed-rectangle-rows) (left-out-note left-out)))
+                 (setf (tuatara.buffer:buffer-mark-active-p b) nil)
+                 kept))))))
 
 (defun replace-rectangle-rows (buffer rows text &key group (pad t))
   "Put TEXT in place of each of ROWS of BUFFER's rectangle, each (START END
@@ -349,7 +396,7 @@ when that would take part of the text a fold hides, but not all of it."
                   t)
           (values (first (car (last rows))) (first (first rows)) nil)))))
 
-(defun delete-selected-rectangle ()
+(defun delete-selected-rectangle (&key (store t))
   "\\<normal>\\[delete-selection-or-char] on a rectangle: cut the block to the rectangle
 store, one change for undo; point stays on its row, at the block's left column.
 One over more text than *REWRITE-THRESHOLD* is cut in the background. A block
@@ -357,21 +404,23 @@ with no width deletes nothing and stays; in a buffer that may not be written,
 nothing is cut and the store keeps what it had. A block that would take part
 of the text a fold hides, but not all of it, is not cut: the fold is shown
 instead, and the key pressed again cuts; cut in the background, a row where
-that would be is left as it is."
+that would be is left as it is. The rows of lines search filters hide are left
+out, neither cut nor stored. With STORE NIL the block is deleted and the store
+keeps what it had."
   (let ((b (current-buffer)))
     (check-writable b)
     (multiple-value-bind (left right) (rectangle-columns b)
       (cond ((= left right) (message "Nothing to delete: the rectangle has no width"))
             ((large-rectangle-p b)
-             (let ((source (rectangle-source-of b)))
+             (let ((kept (and store (rectangle-kept b))))
                (when (start-rectangle-job b :cut)
-                 (store-rectangle source b)
+                 (when store (store-rectangle kept b))
                  (setf (tuatara.buffer:buffer-mark-active-p b) nil))))
             (t
              (let ((texts (rectangle-texts b)))
                (if (some (lambda (text) (plusp (length text))) texts)
-                   (progn (replace-rectangle-rows b (region-rectangle-rows b) "" :pad nil)
-                          (store-rectangle texts b)
+                   (progn (replace-rectangle-rows b (rectangle-shown-rows b) "" :pad nil)
+                          (when store (store-rectangle texts b))
                           (setf (tuatara.buffer:buffer-mark-active-p b) nil))
                    (message "Nothing to delete: the rectangle has no width"))))))))
 
@@ -387,7 +436,8 @@ type at. The rows in sight are emptied and hold a cursor each. The others are
 emptied and written in the background as the typing ends (HOLD-VIRTUAL-BLOCK).
 With *SPLIT-LIMIT-ASK* true, you are asked first whether to hold them all, as
 \\[split-selection] and \\[add-cursor-below] ask. The rows are counted before
-any is read."
+any is read. The rows of lines search filters hide are left out, neither
+emptied nor stored, nor counted."
   (let* ((b (current-buffer))
          (p (point))
          (m (tuatara.buffer:buffer-mark b))
@@ -396,16 +446,15 @@ any is read."
          (end (next-line-start b bottom)))
     (check-writable b)
     (multiple-value-bind (left right) (rectangle-columns b)
-      (multiple-value-bind (count exact) (span-lines b top end (place-count-cap))
+      (multiple-value-bind (count exact) (rectangle-shown-row-count b top end)
         (when (eq (past-limit-choice count exact) :in-sight)
           (return-from change-selected-rectangle (hold-virtual-block b top bottom left right count exact)))))
-    (let* ((rows (region-rectangle-rows b))
+    (let* ((rows (rectangle-shown-rows b))
            (left (rectangle-columns b))
-           (top (tuatara.buffer:buffer-line-number b (first (first rows))))
+           (lines (mapcar (lambda (row) (tuatara.buffer:buffer-line-number b (first row))) rows))
            (here (tuatara.buffer:buffer-line-number b (point)))
            (before (tuatara.buffer:buffer-undo-stack b))
-           ;; a block over much text is kept by where it is, not read
-           (kept (if (large-rectangle-p b) (rectangle-source-of b) (rectangle-texts b))))
+           (kept (rectangle-kept b)))
       (replace-rectangle-rows b rows "")
       (store-rectangle kept b)
       (setf (tuatara.buffer:buffer-mark-active-p b) nil)
@@ -414,11 +463,8 @@ any is read."
                (line-screen-column-position b line left)))
         (goto (row-at-line here))
         (if (rest rows)
-            (let ((split (start-cursors left)))
-              (declare (notinline (setf split-did)))
-              (add-cursors split (loop for line from top below (+ top (length rows))
-                                       unless (= line here) collect (row-at-line line)))
-              (setf (split-did split) :changed)
+            (let ((split (start-cursors left :did :changed)))
+              (add-cursors split (loop for line in lines unless (= line here) collect (row-at-line line)))
               (enter-split-edit split nil :start :since before))
             (tuatara-insert))))))
 
@@ -576,11 +622,7 @@ background."
   "Delete the rectangle between the mark and point, keeping it nowhere: the
 rectangle store keeps what it had. Point stays on its line, at the block's
 left column."
-  (call-on-region-rectangle (lambda (b)
-                              (declare (ignore b))
-                              (let ((kept *killed-rectangle*))
-                                (delete-selected-rectangle)
-                                (setf *killed-rectangle* kept)))))
+  (call-on-region-rectangle (lambda (b) (declare (ignore b)) (delete-selected-rectangle :store nil))))
 
 (defvar *last-rectangle-string* ""
   "The text \\[string-rectangle] last put in, offered the next time.")
@@ -600,7 +642,7 @@ in the background."
        (check-writable b)
        (if (large-rectangle-p b)
            (start-rectangle-job b :change :text text)
-           (let ((after (replace-rectangle-rows b (region-rectangle-rows b) text)))
+           (let ((after (replace-rectangle-rows b (rectangle-shown-rows b) text)))
              (when after (goto after))))))))
 
 (define-record (rows-job (:constructor make-rows-job) (:copier nil))

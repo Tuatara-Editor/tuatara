@@ -17,12 +17,6 @@ sooner.
 - a size: a whole number of octets, or words such as \"128M\"; 64 MB as standard."
   :values (octets 0 *))
 
-(defun sandbox-shown-paths (paths)
-  "What a program shut in the sandbox comparing or merging the files or
-directories PATHS is shown of them: each alone, read only, but /dev/null,
-which the sandbox has of its own."
-  (remove-duplicates (remove "/dev/null" paths :test #'string=) :test #'string=))
-
 (defun file-differences (old new &key cancel)
   "The differences between OLD and NEW, two files or two directories, as diff
 --unified writes them: the lines of OLD taken out after -, those of NEW put

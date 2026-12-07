@@ -158,6 +158,14 @@ watches can be had. A watch ends when no name wants it any more."
             (setf (gethash directory directories) wd)
             (pushnew directory (gethash wd wds) :test #'string=)))))))
 
+(defun watched-directory-names (items also)
+  "The native names of the directories inotify watches: those of ALSO, watched
+whole, and those the files of ITEMS are in, but for files on a network file
+system, which are polled; each once."
+  (unique-strings (append also (loop for item in items
+                                     unless (watch-item-remote item)
+                                       append (mapcar #'car (watch-item-keys item))))))
+
 (defun rewatch-directories (watches wanted inotify directories wds items)
   "The directory watches for WANTED, native names of directories, keeping what
 WATCHES knew of each, with the inotify watches of INOTIFY made and ended to
@@ -169,10 +177,7 @@ for is looked at every *POLL-INTERVAL* seconds."
                         (or (gethash directory known)
                             (make-directory-watch directory (path-stamp directory :failure nil))))
                       wanted)))
-    (sync-inotify-watches inotify directories wds
-                          (unique-strings (append wanted (loop for item in items
-                                                               unless (watch-item-polled item)
-                                                                 append (mapcar #'car (watch-item-keys item))))))
+    (sync-inotify-watches inotify directories wds (watched-directory-names items wanted))
     (dolist (watch new)
       ;; polled while no watch can be had, and no longer once one can
       (setf (directory-watch-polled watch) (not (gethash (directory-watch-directory watch) directories)))
@@ -208,10 +213,7 @@ not missed."
                                         (watch-item-due item) now)
                                   item)))))
                       requests))
-         (wanted (unique-strings (append also
-                                         (loop for item in new
-                                               unless (watch-item-remote item)
-                                                 append (mapcar #'car (watch-item-keys item)))))))
+         (wanted (watched-directory-names new also)))
     (sync-inotify-watches inotify directories wds wanted)
     (dolist (item new)
       (let ((polled (or (watch-item-remote item)
@@ -436,12 +438,17 @@ is closed when the thread ends."
                     (quieted (< now quiet))
                     (due (let ((times (remove nil (cons (soonest-due items) (mapcar #'directory-watch-due watches)))))
                            (and times (reduce #'min times))))
-                    ;; while quiet, woken at its end to read inotify's events whether anything is due or not
-                    (until (if quieted (max quiet (or due 0)) due))
+                    (until (watcher-wakes-at now quiet due))
                     (wake (car *watcher-wake*)))
                (wait-for-fds (if (and inotify (not quieted)) (list inotify wake) (list wake))
                              (and until (/ (max (- until now) 0) internal-time-units-per-second)))))
         (tuatara.runtime:close-fd-quietly inotify "inotify")))))
+
+(defun watcher-wakes-at (now quiet due)
+  "When the watcher, at NOW, next wakes of itself, in internal real time: at
+the end of QUIET while it lasts, to read inotify's events whether anything is
+due or not; else at DUE, the soonest look due, or never (NIL)."
+  (if (< now quiet) quiet due))
 
 (defun send-watcher (request)
   "Send REQUEST to the watcher, starting it first when needed, and wake it. A

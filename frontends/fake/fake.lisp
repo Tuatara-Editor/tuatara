@@ -256,7 +256,7 @@ typed in FRAME, one of the editor's frames, when given."
                                                                       (length string))))
                           (copy-seq string))))
           (setf string (replace padded text :start1 left)))))
-    (setf (aref (fake-screen f) row) (copy-seq string)
+    (setf (aref (fake-screen f) row) string
           (aref (fake-spans f) row) spans
           (aref (fake-row-faces f) row) face
           (aref (fake-row-scales f) row) scales)))

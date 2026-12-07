@@ -23,6 +23,7 @@ case "$kind" in
     src=$1; lib=$2; name=$3; rounds=$4; harness=$5; root=$6; gname=$7; subpath=$8; seed=$9; shift 9
     . "$root/tools/grammar-build.sh"
     . "$root/tools/fuzz-limits.sh"
+    fuzz_limits
     # from its pinned commit as recorded, patched as the build patches it
     prepare_grammar "$root" "$gname" "$subpath" "$root/build/tools/tree-sitter" || exit 3
     compile_grammar "$src" "$lib" --sanitize
@@ -45,6 +46,7 @@ case "$kind" in
     subpath=${11}
     . "$build"
     . "$root/tools/fuzz-limits.sh"
+    fuzz_limits
     # from its pinned commit as recorded, patched as the build patches it
     prepare_grammar "$root" "$gname" "$subpath" "$cli" || exit 3
     compile_grammar "$src" "$lib" --assertions
@@ -56,7 +58,7 @@ case "$kind" in
       for sample in "$samples"/*.txt; do
         [ -f "$sample" ] || continue
         sample_name=$(basename "$sample" .txt)
-        tree=$(run_shut_in "$root" "$cases" "$cli" parse --no-ranges --lib-path "$lib" --lang-name "$name" \
+        tree=$(run_shut_in "$root/build" "$cases" "$cli" parse --no-ranges --lib-path "$lib" --lang-name "$name" \
                  "$sample" 2>/dev/null || true)
         { printf "%s\n%s\n%s\n" "$bar" "$sample_name" "$bar"; cat "$sample"
           printf "\n%s\n\n%s\n" "$dashes" "$tree"; } > "$cases/test/corpus/sample-$sample_name.txt"

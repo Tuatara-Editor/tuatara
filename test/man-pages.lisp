@@ -172,7 +172,8 @@ completed: a list of strings."
     (remove "" (tuatara.text:split-words out (list #\Newline)) :test #'string=)))
 
 (define-test (man-pages bash-completion-has-every-option)
-  ;; every option of the table is in the script, and the script is valid bash
+  ;; every option of the table is in the script, but those only the AppImage's launcher takes, and the script is
+  ;; valid bash
   (with-test-directory (directory)
     (let* ((script (tuatara.program:write-bash-completion directory))
            (text (alexandria:read-file-into-string script :external-format :utf-8)))
@@ -180,7 +181,7 @@ completed: a list of strings."
         (true (search option text) "~a is in the completion" option))
       (dolist (entry tuatara.program:*option-help*)
         (dolist (flag (getf entry :flags))
-          (unless (char= (char (first flag) 0) #\+)
+          (unless (or (char= (char (first flag) 0) #\+) (eq (getf entry :only) :appimage))
             (true (search (tuatara.program::bare-flag (first flag)) text) "~a is in the completion" (first flag)))))
       (is = 0 (nth-value 2 (uiop:run-program (list "bash" "-n" script) :ignore-error-status t :error-output nil))))))
 

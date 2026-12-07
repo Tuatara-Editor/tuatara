@@ -765,7 +765,7 @@ then placeholder text ([Enter name], «Name», <Version>)."
                                              "\\t]*(?:\\\\\\\\.*)?$") text nil :start start :end end)
       (setf edits (latex-import-value-edit edits (aref rs 1) (aref re 1) (subseq text (aref rs 0) (aref re 0)))))
     ;; placeholder text, never a command's optional group
-    (cl-ppcre:do-scans (ms me rs re *template-placeholder* text nil :start start :end end)
+    (cl-ppcre:do-scans (ms me rs re *template-placeholder-scanner* text nil :start start :end end)
       (when (or (char/= (char text ms) #\[)
                 (and (> ms 0)
                      (member (char text (1- ms)) '(#\Space #\Tab #\Newline))
@@ -820,8 +820,8 @@ unchecked."
         (template-import-note
          (format nil "~d command~:p taking in files outside it (~~/..., /... or ../...) made comments" count)))
       (unless (eq (tuatara.io:sandbox-status) :ready)
-        (template-import-note #.(concatenate 'string "no sandbox is ready here: LaTeX runs the template unshut, and "
-                                             "what files it reads is unchecked"))))))
+        (template-import-note #.(concatenate 'string "no sandbox is ready here: LaTeX runs the template as it is, "
+                                             "and what files it reads is unchecked"))))))
 
 (defun latex-import (path name &key (tex (concatenate 'string (latex-templates-directory) name ".tex"))
                                  (note (concatenate 'string (note-templates-directory) name ".org")))

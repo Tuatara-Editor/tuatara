@@ -142,7 +142,7 @@ seconds past the grace at most."
                                                     *program-end-grace* :interval 1/20))
                    (signal-all sb-unix:sigkill)
                    (tuatara.runtime:ignoring-errors-reported ("waiting for ~a to end" process)
-                     (sb-ext:process-wait process))
+                     (wait-for-program process))
                    (when close
                      (tuatara.runtime:ignoring-errors-reported ("closing ~a" process) (sb-ext:process-close process)))
                    (when then
@@ -164,7 +164,7 @@ left behind; else waited for and closed."
   (if (sb-ext:process-alive-p process)
       (end-unwanted-program process)
       (progn (tuatara.runtime:ignoring-errors-reported ("waiting for ~a to end" process)
-               (sb-ext:process-wait process))
+               (wait-for-program process))
              (tuatara.runtime:ignoring-errors-reported ("closing ~a" process) (sb-ext:process-close process)))))
 
 (defgeneric host-program-environment (host)
@@ -407,11 +407,11 @@ leave a process behind (END-SANDBOXES)."
       (let ((result (handler-case (list (funcall (second work))) (serious-condition (e) (list nil e)))))
         (sb-thread:with-mutex (**starter-lock**)
           (if (eq (car (car work)) :abandoned)
-              ;; given up on: a program it started meanwhile is ended, not left behind; what goes
-              ;; wrong in that costs this work alone, never the thread
+              ;; given up on: a program it started meanwhile is ended, not left behind, its end waited for
+              ;; elsewhere, not under the lock; what goes wrong in that costs this work alone, never the thread
               (when (sb-ext:process-p (first result))
                 (tuatara.runtime:ignoring-errors-reported ("ending a program started for work given up on")
-                  (end-sandbox (first result))))
+                  (end-sandbox (first result) :wait nil)))
               (setf (gethash (car work) **starter-done**) result))
           (sb-thread:condition-broadcast **starter-wake**))))))
 
@@ -433,13 +433,12 @@ not done its last work within *STARTER-WAIT*, that one then retired, its
 programs left running), and the condition that stopped it, if one did, as a
 second value. That thread, and so what it starts, stands below the editor as
 background work does, whichever thread made it. FUNCTION owns what it opens:
-given up on, it may still run later. AT-ONCE: when another start is under
-way, :BUSY at once, FUNCTION not called; and given up on after
-*AT-ONCE-WAIT* (:BUSY), the thread not retired, what FUNCTION started then
-ended. HELD when the caller holds the
-start already (HOLDING-STARTER). UNTAKEN, a function, is called when
-FUNCTION was given up on before it was ever called. START-PROGRAM with
-:WITH-EDITOR starts one program so; this is for a start that does more
+given up on, it may still run later. AT-ONCE: when another start is under way,
+:BUSY at once, FUNCTION not called; and given up on after *AT-ONCE-WAIT*
+\(:BUSY), the thread not retired, what FUNCTION started then ended. HELD when
+the caller holds the start already (HOLDING-STARTER). UNTAKEN, a function, is
+called when FUNCTION was given up on before it was ever called. START-PROGRAM
+with :WITH-EDITOR starts one program so; this is for a start that does more
 around it, as a sandbox's (SANDBOX-START)."
   (unless (or held (sb-thread:grab-mutex **starting** :waitp (not at-once)))
     (when untaken
@@ -538,16 +537,17 @@ starts. COMMAND as it is when setsid is not there."
   "Run COMMAND, a program's full name and its arguments (never through a
 shell), giving it INPUT (a string, through a pipe: never written to a file;
 written while what it writes is read, so that a program answering as it reads
-never waits on its own output).
+never waits on its own output), as UTF-8, a raw byte's character as that
+byte.
 With CAPTURE, it takes what the program writes, as UTF-8 text (an octet that
 is not UTF-8 as its raw byte's character), MOST octets of it at most (a
 program writing more is stopped, its output not taken). SECONDS is the most it
 may take, then it is stopped; one still being started then is ended as it
-starts. WAIT, when given, does the waiting instead of
-this thread blocking: a function of the thread doing the work and SECONDS (the
-editor's interruptible wait, say). ENVIRONMENT, when given, is all the program
-sees of one. DIRECTORY is where it runs. PRESERVE-FDS is descriptors it is
-given besides, at their own numbers.
+starts. WAIT, when given, does the waiting instead of this thread blocking: a
+function of the thread doing the work and SECONDS (the editor's interruptible
+wait, say). ENVIRONMENT, when given, is all the program sees of one.
+DIRECTORY is where it runs. PRESERVE-FDS is descriptors it is given besides,
+at their own numbers.
 Two values: its output (with CAPTURE) and true when it ended well. A program
 that stays behind (wl-copy, serving the clipboard) is not waited for: only the
 one started."
@@ -569,7 +569,10 @@ one started."
                                        (flet ((give ()
                                                 (tuatara.runtime:ignoring-errors-reported
                                                     ("giving ~a its input" (first command))
-                                                  (write-string input (sb-ext:process-input process)))
+                                                  ;; raw bytes given back as they were read, not as ?
+                                                  (write-octets (sb-sys:fd-stream-fd (sb-ext:process-input process))
+                                                                (tuatara.text:string-octets input)
+                                                                :path "a program's input"))
                                                 (tuatara.runtime:ignoring-errors-reported
                                                     ("closing the input of ~a" (first command))
                                                   (close (sb-ext:process-input process)))))
@@ -582,7 +585,7 @@ one started."
                                      (tuatara.runtime:ignoring-errors-reported
                                          ("reading what ~a writes" (first command))
                                        (read-stream-octets (sb-ext:process-output process) :limit most)))
-                              (unless too-much (sb-ext:process-wait process))
+                              (unless too-much (wait-for-program process))
                               ;; once it has ended, its input is written or refused at once
                               (when (and writer (not too-much))
                                 (sb-thread:join-thread writer :timeout 1 :default nil))
@@ -613,15 +616,14 @@ octets up to its limit in LIMITS (NIL: all) are kept, or only counted when its
 flag in KEPT (T: all kept) is false. Past it, the rest is read and let go when
 its flag in DRAINS is true, else that pipe is no longer read and TOO-MUCH, a
 function of no arguments, is called; when it returns :STOP, no pipe is read
-any more. Reading stops at DEADLINE
-\(TUATARA.RUNTIME:DEADLINE-IN) when one is given, and when CANCEL, a cons, has
-a true car. With WIPE, every octet read is filled with zeros once it is
-joined into what is given, or let go. EACH, when given, is called with the
-index of a pipe in FDS, a vector of octets just read from it and how many of
-them were read, before they are kept or counted; the vector is filled again
-after the call. WATCH, when given, is called with no arguments at least once
-a second; when it returns true, no pipe is read any more, and that value is
-the fifth.
+any more. Reading stops at DEADLINE (TUATARA.RUNTIME:DEADLINE-IN) when one is
+given, and when CANCEL, a cons, has a true car. With WIPE, every octet read is
+filled with zeros once it is joined into what is given, or let go. EACH, when
+given, is called with the index of a pipe in FDS, a vector of octets just read
+from it and how many of them were read, before they are kept or counted; the
+vector is filled again after the call. WATCH, when given, is called with no
+arguments at least once a second; when it returns true, no pipe is read any
+more, and that value is the fifth.
 Five values. The first is a list of what each gave, as octets, NIL for one
 that gave more than its limit and was not drained, or whose octets were only
 counted. The second is a list of true for each that gave more than its limit.
@@ -695,7 +697,8 @@ SECONDS, it is given that long, then ended with every program it started
 \(END-UNWANTED-PROGRAM), waited for while it ends, *PROGRAM-END-GRACE* seconds
 and a little more at most.
 Four values. The first is what it printed, as octets. It is NIL when it
-printed more than LIMIT octets, and it is ended then. With TRUNCATE, it is
+printed more than LIMIT octets, and it is ended then, as at the end of
+SECONDS. With TRUNCATE, it is
 the first LIMIT octets, the rest read and let go while it runs on. A LIMIT of
 NIL takes all it prints. The second is what it said, as text, its first
 *PROGRAM-SAID-LIMIT* octets. The third is its exit code, NIL when it did not
@@ -705,7 +708,7 @@ printed more than LIMIT."
          (lambda (process)
            (let* ((deadline (and seconds (tuatara.runtime:deadline-in seconds)))
                   (reader (tuatara.runtime:make-guarded-thread
-                           (lambda ()
+                           (lambda (&aux ended)
                              (destructuring-bind (&optional said over (late t) &rest cancelled)
                                  (tuatara.runtime:ignoring-errors-reported ("reading what ~a writes" (first command))
                                    (multiple-value-list
@@ -715,12 +718,11 @@ printed more than LIMIT."
                                                   :deadline deadline
                                                   ;; ended, so that it waits on no one reading what it prints
                                                   :too-much (lambda ()
-                                                              (tuatara.runtime:ignoring-errors-reported
-                                                                  ("ending ~a" process)
-                                                                (sb-ext:process-kill process sb-unix:sigterm))))))
+                                                              (setf ended (end-unwanted-program process :close nil))
+                                                              nil))))
                                (declare (ignore cancelled))
                                ;; ended at its deadline, or when its pipes could not be read
-                               (list said over late (and late (end-unwanted-program process :close nil)))))
+                               (list said over late (or ended (and late (end-unwanted-program process :close nil))))))
                            :name "program output")))
              (when write
                (unwind-protect (funcall write (sb-sys:fd-stream-fd (sb-ext:process-input process)))
@@ -733,7 +735,7 @@ printed more than LIMIT."
                                   (if deadline
                                       (tuatara.runtime:wait-until (lambda () (not (sb-ext:process-alive-p process)))
                                                                   (max 0 (tuatara.runtime:seconds-left deadline)))
-                                      (sb-ext:process-wait process)))))
+                                      (wait-for-program process)))))
                  (values (and (or truncate (not (first over))) (first said))
                          (if (second said) (tuatara.text:lenient-string (second said)) "")
                          (and exited (eq (sb-ext:process-status process) :exited) (sb-ext:process-exit-code process))
@@ -748,9 +750,11 @@ not UTF-8 shown as ?."
                (tuatara.text:lenient-string octets)))
 
 (defun version-text (program)
-  "What PROGRAM says of its version (--version), its environment empty; an
-empty string when it says nothing within five seconds."
-  (or (program-output (list program "--version") :seconds 5 :environment '()) ""))
+  "What PROGRAM says of its version (--version), its environment empty,
+trimmed as SAID-TEXT trims; an empty string when it says nothing within five
+seconds."
+  (said-text (tuatara.text:string-octets
+              (or (program-output (list program "--version") :seconds 5 :environment '()) ""))))
 
 ;;; This program run again
 

@@ -111,17 +111,16 @@ many matches is read once."
 search finds it: a line is matched when any part of a match of one scan of the
 stretch lies on it (MAP-MATCH-UNITS), from the line holding the match's first
 octet through the line holding its last, or an empty match is in it. With
-WITHIN, runs holding RANGES, the pattern sees only the run a stretch is in, as
-a list's lines left by earlier filters are matched (LIST-LINES-MATCHED); else
-the whole text. With ENDS,
-the records that may hold line breaks are matched the same way, whole, and each
-of their lines kept with them; with HIDE, the lines not matched are those left.
-CARRY, when given, is (FROM . REACH): a match of the text before ran on to
-REACH, so a stretch starting at FROM has its lines matched up to there and its
-scan goes on from there, as a stretch starting where the one before it ends has
-a match of that one carried into it. Nothing is decoded but where a regular
-expression is tried. A fourth value, the CARRY for the text after: when the last
-stretch's last match runs past its end, (END . REACH)."
+WITHIN, runs holding RANGES, the pattern sees only the run a stretch is in, as a
+list's lines left by earlier filters are matched (LIST-LINES-MATCHED); else the
+whole text. With ENDS, the records that may hold line breaks are matched the
+same way, whole, and each of their lines kept with them; with HIDE, the lines
+not matched are those left. CARRY, when given, is (FROM . REACH): a match of the
+text before ran on to REACH, so a stretch starting at FROM has its lines matched
+up to there and its scan goes on from there, as a stretch starting where the one
+before it ends has a match of that one carried into it. Nothing is decoded but
+where a regular expression is tried. A fourth value, the CARRY for the text
+after: when the last stretch's last match runs past its end, (END . REACH)."
   (let* ((total (tuatara.text:rope-octet-length rope))
          (runs (make-array 16 :element-type 'fixnum :adjustable t :fill-pointer 0))
          (count 0) (looked 0) (onward nil)
@@ -278,25 +277,25 @@ is a vector of fixnums, the start and end of each stretch in turn, each starting
 at a line's start. Each filter after the first sees only the runs the one before
 left, as grep | grep does, and the first only the run of WITHIN a stretch is in
 when it is given (LINES-FOUND); with APART every filter is judged on all of
-RANGES and a line left when every one leaves it. Three values come back. They are the runs of lines left, a
-vector of fixnums holding the start of each run's first line and the start of
-the line after its last; how many lines they are; and how many were looked at by
-the first filter. A filter tried on the whole line leaves every line on which
-any part of a match lies, as one scan of the stretch finds the matches. That is
-from the line holding a match's first octet through the line holding its last, a
-match running over several lines leaving them all. An empty match leaves the
-line it is in. Its pattern's text is skipped to at the speed of a search, and no
-line is read as text but where a regular expression is tried. A filter trying a
-column decodes each line (LINES-DECODED). PROGRESS, a cons, has the octets
-looked at added to its car now and then. HALT, a function of none, stops the
-work when it answers true, asked now and then. MOST, when given, stops it once
-that many lines are left. The stretches are then taken a megabyte at a time, a
-match running from one into the next as one scan finds it. With ENDS
-\(RECORD-ENDS), the lines are those of records that may hold line breaks. A
-record over several lines is matched whole, its lines left or not with it, and
-counted once. CARRIES, one for each filter or NIL, and a fourth value, the same
-for the text after RANGES, carry a match running past the end of one part of the
-text into the next. LINES-FOUND takes and gives them."
+RANGES and a line left when every one leaves it. Three values come back. They
+are the runs of lines left, a vector of fixnums holding the start of each run's
+first line and the start of the line after its last; how many lines they are;
+and how many were looked at by the first filter. A filter tried on the whole
+line leaves every line on which any part of a match lies, as one scan of the
+stretch finds the matches. That is from the line holding a match's first octet
+through the line holding its last, a match running over several lines leaving
+them all. An empty match leaves the line it is in. Its pattern's text is skipped
+to at the speed of a search, and no line is read as text but where a regular
+expression is tried. A filter trying a column decodes each line (LINES-DECODED).
+PROGRESS, a cons, has the octets looked at added to its car now and then. HALT,
+a function of none, stops the work when it answers true, asked now and then.
+MOST, when given, stops it once that many lines are left. The stretches are then
+taken a megabyte at a time, a match running from one into the next as one scan
+finds it. With ENDS (RECORD-ENDS), the lines are those of records that may hold
+line breaks. A record over several lines is matched whole, its lines left or not
+with it, and counted once. CARRIES, one for each filter or NIL, and a fourth
+value, the same for the text after RANGES, carry a match running past the end of
+one part of the text into the next. LINES-FOUND takes and gives them."
   (flet ((through (ranges most carries)
            ;; every filter in turn, each on what the one before left, or with APART each on RANGES
            (let ((count 0) (looked nil) (onward '()) (kept nil))
@@ -441,17 +440,22 @@ HEADER records (RECORDS-START, ENDS as it takes it) and the lines of RUNS
 line shown to the one ending the last line hidden after it, from the carriage
 return before a newline when carriage return and line feed (CRLF). The lines
 hidden at the very start, before any line shown, run from the start to the first
-line shown. O(runs)."
+line shown; true as a second value when there are such lines, so that a
+stretch after an empty first line shown is not taken for them. O(runs)."
   (let* ((total (tuatara.text:rope-octet-length rope))
          (out (make-array (+ 2 (length runs)) :element-type 'fixnum :fill-pointer 0))
-         (shown-end (records-start rope header ends)))
+         (shown-end (records-start rope header ends))
+         (leading nil))
     (labels ((text-end-before (at)
                ;; where the text of the line ending just before AT, a line's start, ends
                (if (plusp at) (tuatara.text:rope-line-text-end rope 0 (1- at) crlf) 0))
              (hide (from to)
                ;; the lines from FROM, a line's start, to TO, the end of the last of them
                (let ((start (text-end-before from)))
-                 (when (< start to) (vector-push start out) (vector-push to out)))))
+                 (when (< start to)
+                   (when (zerop from) (setf leading t))
+                   (vector-push start out)
+                   (vector-push to out)))))
       (loop for i from 0 below (length runs) by 2
             do (when (< shown-end (aref runs i))
                  (if (zerop shown-end)
@@ -463,7 +467,7 @@ line shown. O(runs)."
         (hide shown-end (if (and (plusp shown-end) (tuatara.text:rope-line-start-p rope total))
                             (text-end-before total)
                             total))))
-    (coerce out '(simple-array fixnum (*)))))
+    (values (coerce out '(simple-array fixnum (*))) leading)))
 
 (defun screen-deadline ()
   "The internal real time by which the work at a key typed shows what it found."
@@ -505,10 +509,10 @@ worked out yet."
   (let* ((filtering (list-filtering buffer))
          (source (list-filtering-source filtering))
          (shown (list-filtering-shown filtering)))
-    (tuatara.display:hide-ranges
-     buffer (and source shown (hidden-lines-bounds (tuatara.text:version-rope source) shown (buffer-crlf-p buffer)
-                                                   (list-filtering-lines filtering) (record-ends buffer)))
-     :version source)))
+    (multiple-value-bind (bounds leading)
+        (and source shown (hidden-lines-bounds (tuatara.text:version-rope source) shown (buffer-crlf-p buffer)
+                                               (list-filtering-lines filtering) (record-ends buffer)))
+      (tuatara.display:hide-ranges buffer bounds :version source :leading leading))))
 
 (defun refilter-lines (buffer)
   "Narrow BUFFER, whose lines search filters hide, again after its filters or
@@ -587,13 +591,13 @@ background) and undo and redo go through, the filters worked out again
 after them (REFILTER-TOUCHED)."
   (let ((bounds (tuatara.display:hidden-bounds buffer)))
     (when (and bounds (not tuatara.buffer:*undoing*) (not tuatara.buffer:*whole-text-swapped*))
-      (let ((rope (tuatara.buffer:buffer-text buffer)))
+      (let ((rope (tuatara.buffer:buffer-text buffer)) (leading (tuatara.display:hidden-leading-p buffer)))
         (loop for edit across edits
               for start = (tuatara.text:edit-start edit)
               for end = (tuatara.text:edit-end edit)
               do (loop for i from (stretch-before bounds start) below (length bounds) by 2
                        while (<= (aref bounds i) end)
-                       when (tuatara.display:hidden-edit-p start end (aref bounds i) (aref bounds (1+ i)) rope
+                       when (tuatara.display:hidden-edit-p start end (aref bounds i) (aref bounds (1+ i)) rope leading
                                                            (tuatara.text:edit-insert edit)
                                                            (tuatara.text:edit-insert-start edit)
                                                            (tuatara.text:edit-insert-end edit))

@@ -178,8 +178,9 @@ keep only the last frame painted (MAKE-FAKE-FRONTEND)."
 (defun typing-garbage-per-key (text type height measured &key less)
   "The octets the functions named in MEASURED make, less those the functions
 named in LESS make, for each key typed in a window HEIGHT rows tall on a file
-of TYPE holding TEXT, its colours worked out afresh after each key; and how
-many times its colours were worked out while those keys were typed, as a
+of TYPE holding TEXT, its colours worked out afresh after each key, counted
+once the threads the session started are quiet (WAIT-FOR-OTHERS-QUIET); and
+how many times its colours were worked out while those keys were typed, as a
 second value."
   (let ((path (records-file text :type type))
         (keys "a b c d DEL DEL DEL DEL a b c d DEL DEL DEL DEL")
@@ -210,7 +211,10 @@ second value."
                                    until (or (null language) (tuatara.syntax:buffer-syntax buffer))
                                    do (tuatara.defaults::start-parsing buffer language)
                                       (sleep 0.05)))
-                           "C-v i" (lambda () (setf counting t)) keys (lambda () (setf counting nil)))
+                           "C-v i"
+                           ;; the threads the session started done with what they make before it is counted
+                           (lambda () (tuatara.bench::wait-for-others-quiet) (setf counting t))
+                           keys (lambda () (setf counting nil)))
                      :file path :width 100 :height height))
       (dolist (name (list* 'tuatara.syntax:rich-highlights (append measured less)))
         (sb-int:unencapsulate name 'garbage-per-key))
@@ -315,6 +319,16 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
     (multiple-value-bind (f2 e2) (run-keys "q z" :text "abc")
       (declare (ignore f2))
       (is string= "abc" (session-text e2)))))
+
+(define-test (command keymap-never-its-own-parent)
+  ;; a keymap made its own parent, or a parent of one of its parents, is refused, so that no lookup goes round
+  ;; for ever; the parents it had stay
+  (let* ((top (tuatara.command:make-keymap :name "test top"))
+         (middle (tuatara.command:make-keymap :name "test middle" :parent top))
+         (low (tuatara.command:make-keymap :name "test low" :parent middle)))
+    (fail (setf (tuatara.command:keymap-parent top) top))
+    (fail (setf (tuatara.command:keymap-parent top) low))
+    (false (tuatara.command:keymap-parent top))))
 
 (define-modal-test (command same-keymap-parent-keeps-the-generation)
   ;; setting a keymap's parent to the one it has, as each key in a buffer with its own NORMAL keys does, drops
@@ -1003,6 +1017,19 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
                    (is = 20 (- (search "  L1" line) (+ (search "[-] " line) 4))))))
           (tuatara.buffer:kill-buffer b))))))
 
+(define-test (command mode-line-name-limit-shows-when-set)
+  ;; the mode line kept from the last frame is made again when the limit changes, nothing else moving
+  (let ((long "a-very-long-buffer-name-that-goes-on-and-on-and-on.txt"))
+    (let ((old (tuatara.buffer:find-buffer long))) (when old (tuatara.buffer:kill-buffer old)))
+    (let ((b (tuatara.buffer:make-buffer long :text "x")))
+      (unwind-protect
+           (multiple-value-bind (f editor) (run-keys (format nil "C-x b ~a RET" (typed-keys long)) :width 150)
+             (declare (ignore f))
+             (true (search long (tuatara.command::default-mode-line editor)))
+             (let ((tuatara-user:*mode-line-name-limit* 20))
+               (false (search long (tuatara.command::default-mode-line editor)))))
+        (tuatara.buffer:kill-buffer b)))))
+
 (define-modal-test (command modal-editing-off)
   ;; with *modal-editing* off, typing inserts and Emacs's keys work, with no state in the mode line;
   ;; the commands the modal keys run are still there
@@ -1132,6 +1159,26 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
   (tuatara.command:message "said with no editor")
   (true (search "said with no editor" (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*")))))
 
+
+(define-test (command logged-from-threads)
+  ;; kept in *Messages* from another thread: handed to the editor's, which keeps it, the echo area left as it was
+  (let ((handed nil) (inside nil))
+    (let* ((f (tuatara.frontend.fake:make-fake-frontend :width 80 :height 8)))
+      (tuatara.frontend.fake:fake-queue-event
+       f (lambda ()
+           (sb-thread:join-thread
+            (sb-thread:make-thread
+             (lambda ()
+               (tuatara.command:log-message "kept from a thread of its own")
+               (setf handed (ignore-errors (copy-list tuatara.command::*logs-from-threads*))
+                     inside (search "kept from a thread of its own"
+                                    (tuatara.buffer:buffer-string (tuatara.command:messages-buffer)))))))))
+      (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)
+      (is equal '((nil . "kept from a thread of its own")) handed)
+      (false inside)
+      (false (tuatara.frontend.fake:fake-frame-showing f "kept from a thread of its own"))
+      (true (search "kept from a thread of its own"
+                    (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*")))))))
 
 (define-test (command failing-highlight-left-out)
   ;; a way of marking text that fails is left out, said once; the screen is still drawn
@@ -1897,6 +1944,22 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
     ;; digits typed together still make one number
     (is string= "mn" (text "C-u 1 2 d" "abcdefghijklmn"))))
 
+(define-test (command universal-argument-again-on-any-key)
+  ;; universal-argument bound to a key of its own multiplies the count by four each time, as C-u does
+  (flet ((line (keys)
+           (let ((buffer (session-buffer
+                          (nth-value 1 (run-keys (list (lambda ()
+                                                         (tuatara.command:define-key
+                                                          (tuatara.command:editor-global-keymap tuatara.command:*editor*)
+                                                          "C-c u" 'tuatara.command:universal-argument))
+                                                       keys)
+                                                 :text (format nil "~{~a~%~}" (loop for i below 100 collect i)))))))
+             (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-point buffer)))))
+    (is = (line "C-u C-u C-n") (line "C-c u C-c u C-n"))
+    (is = 16 (- (line "C-c u C-c u C-n") (line "")))
+    (is = 64 (- (line "C-c u C-c u C-c u C-n") (line "")))
+    (is = 20 (- (line "C-c u 5 C-c u C-n") (line "")))))
+
 (define-test (command cursor-beside-a-terminal-picture)
   ;; a picture placed over a buffer's text at its first cell leaves the cursor shown
   (let ((f (run-keys (list (lambda ()
@@ -1933,7 +1996,18 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
     (tuatara.frontend.fake:fake-queue-keys f "RET")
     (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)
     (is string= "pasted secret" answer)
-    (true (every (lambda (c) (char= c (code-char 0))) pasted) "the pasted text wiped")))
+    (true (every (lambda (c) (char= c (code-char 0))) pasted) "the pasted text wiped"))
+  ;; one command at many places: a passphrase is asked at each, never kept to give at the next
+  (let ((replay (list (list (list :text "Passphrase: " "kept"))))
+        (answer nil)
+        (f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 8)))
+    (tuatara.frontend.fake:fake-queue-event f (lambda ()
+                                                (let ((tuatara.command:*answer-replay* replay))
+                                                  (setf answer (tuatara.command:read-password "Passphrase: ")))))
+    (tuatara.frontend.fake:fake-queue-keys f "t y p e d RET")
+    (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)
+    (is string= "typed" answer)
+    (is equal '() (cdr replay))))
 
 (define-test (command paste-into-a-prompt)
   ;; C-y brings in what a password manager copied, without its line ending, and it stays out of the kill ring
@@ -2221,8 +2295,7 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
   "Run BODY, then make the symbols NAMES no longer commands."
   `(unwind-protect (progn ,@body)
      (dolist (name ',names)
-       (tuatara.command:forget-command name)
-       (remprop name 'tuatara.command::alias-of))))
+       (tuatara.command:forget-command name))))
 
 (defun alias-test-ran-count ()
   "How many times the test command ALIAS-TEST-TARGET has run."
@@ -2312,6 +2385,22 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
     (fail (tuatara.command:define-command-alias 'alias-test-loop-b 'alias-test-loop-b))
     (false (gethash 'alias-test-loop-b tuatara.command::*commands*))
     (false (tuatara.command:key-only-command-p 'alias-test-loop-a))))
+
+(define-test (command command-alias-forgotten-or-defined-anew)
+  ;; an alias forgotten, or defined again as a command of its own, answers for itself, not for what it named
+  (with-test-commands (alias-test-keys alias-test-keys-name)
+    (eval '(tuatara.command:define-command alias-test-keys (:interactive nil :cursors :once) "For a key." nil))
+    (tuatara.command:define-command-alias 'alias-test-keys-name 'alias-test-keys)
+    (tuatara.command:forget-command 'alias-test-keys-name)
+    (false (tuatara.command:key-only-command-p 'alias-test-keys-name))
+    (false (tuatara.command:once-at-cursors-p 'alias-test-keys-name))
+    (tuatara.command:define-command-alias 'alias-test-keys-name 'alias-test-keys)
+    (eval '(tuatara.command:define-command alias-test-keys-name () "A command of its own." nil))
+    (false (tuatara.command:key-only-command-p 'alias-test-keys-name))
+    (false (tuatara.command:once-at-cursors-p 'alias-test-keys-name))
+    ;; and a command forgotten is no longer marked key-only
+    (tuatara.command:forget-command 'alias-test-keys)
+    (false (tuatara.command:key-only-command-p 'alias-test-keys))))
 
 (define-test (command command-alias-of-key-only-stays-key-only)
   ;; an alias of a command made for keys alone is not offered by M-x either

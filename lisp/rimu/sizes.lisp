@@ -113,6 +113,11 @@ nothing from it. Returns what WALK returned first."
       (sb-thread:with-mutex (*rimu-sizes-lock*)
         (setf *rimu-sizes-walked* (delete walked *rimu-sizes-walked* :test #'eq))))))
 
+(defparameter *rimu-forget-few* 32
+  "Up to how many paths RIMU-FORGET-SIZES compares each size kept with each of
+them, making nothing; past it, it looks each kept name's beginnings up among
+them instead.")
+
 (defun rimu-forget-sizes (paths &key below)
   "Forget the sizes kept of the directories PATHS (native names, here or on
 another machine) are or name, and of every directory above them on the same
@@ -136,14 +141,19 @@ well, however many PATHS there are."
                 while end
                 do (remhash (subseq directory 0 (1+ end)) *rimu-sizes*)))
         (when below
-          ;; one pass over the sizes kept: each kept name's own beginnings looked up among PATHS
-          (let ((under (make-hash-table :test 'equal)))
-            (dolist (directory directories)
-              (setf (gethash directory under) t))
+          ;; one pass over the sizes kept: each kept name compared with the few PATHS, or, with many, its own
+          ;; beginnings looked up among them
+          (let ((under (and (> (length directories) *rimu-forget-few*)
+                            (let ((table (make-hash-table :test 'equal)))
+                              (dolist (directory directories table)
+                                (setf (gethash directory table) t))))))
             (loop for key in (loop for key being the hash-keys of *rimu-sizes*
-                                   when (loop for end = (position #\/ key) then (position #\/ key :start (1+ end))
-                                              while end
-                                                thereis (gethash (subseq key 0 (1+ end)) under))
+                                   when (if under
+                                            (loop for end = (position #\/ key) then (position #\/ key :start (1+ end))
+                                                  while end
+                                                    thereis (gethash (subseq key 0 (1+ end)) under))
+                                            (some (lambda (directory) (uiop:string-prefix-p directory key))
+                                                  directories))
                                      collect key)
                   do (remhash key *rimu-sizes*))))))))
 
@@ -176,7 +186,8 @@ that directory once it is read."
   "True when the sizes of ENTRIES of DIRECTORY are still wanted: a rimu list
 showing the sizes column holds them, or has read them and is laying them out,
 or is reading DIRECTORY just now, to show them once that is done. A list
-laying out other entries wants them no longer."
+laying out other entries wants them no longer. Any thread may call it: it
+reads *BUFFERS* and buffer-local values, each read safe from another thread."
   (some (lambda (buffer)
           (and (rimu-list-p buffer)
                (rimu-sizes-p buffer)
@@ -234,14 +245,21 @@ that time too."
            (declare (ignore names))
            (let ((cells (copy-seq shown))
                  (news nil)
-                 (lost nil))
+                 (lost nil)
+                 (looked nil)
+                 (still t))
              (labels ((tell ()
                         ;; a size found since the last give goes to the lists once the interval allows
                         (when (and news (funcall give cells))
                           (setf news nil)))
                       (wanted ()
-                        (tell)
-                        (rimu-size-wanted-p directory entries))
+                        ;; asked before each directory walked: the buffers looked through ten times a second at most
+                        (let ((now (get-internal-real-time)))
+                          (when (or (null looked) (> (- now looked) (floor internal-time-units-per-second 10)))
+                            (setf looked now)
+                            (tell)
+                            (setf still (rimu-size-wanted-p directory entries))))
+                        still)
                       (walk (path)
                         ;; the octets, NIL when the walk was ended as no longer wanted, or :NONE when it failed; and
                         ;; true when every directory below was read

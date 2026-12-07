@@ -1,5 +1,4 @@
-;;;; lisp/gpg/encrypted.lisp --- Files encrypted with GnuPG (.gpg): opened decrypted, saved encrypted, their text
-;;;; never on disk.
+;;;; lisp/gpg/encrypted.lisp --- Files encrypted with GnuPG (.gpg), their text never on disk.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; A file whose name ends in .gpg opens decrypted: gpg (GnuPG) reads it from
@@ -308,6 +307,28 @@ when given."
                  (and second (list "--enable-special-filenames"))
                  (substitute (and second (format nil "-&~d" second)) :second-input arguments))))
 
+(defun call-with-gpg-pipes (passphrase second-p function)
+  "Call FUNCTION with the pipes a run of gpg needs, each a list of its read and
+write ends, file descriptors (FDs): one PASSPHRASE is written to (NIL
+without one), one for a second input when SECOND-P (else NIL), and one for
+gpg's status lines; the ends gpg is given made fit for a program
+\(FD-FOR-PROGRAM). An end FUNCTION closes it sets to NIL in its list; those
+left open are closed after, whatever happens."
+  (let ((pipe nil) (second nil) (status nil))
+    (unwind-protect
+         (progn
+           ;; each pipe made within, so that one failing still closes those made before it
+           (setf pipe (and passphrase (gpg-passphrase-pipe passphrase))
+                 second (and second-p (multiple-value-list (sb-posix:pipe)))
+                 status (multiple-value-list (sb-posix:pipe)))
+           ;; the ends gpg is given
+           (when pipe (setf (first pipe) (fd-for-program (first pipe))))
+           (when second (setf (first second) (fd-for-program (first second))))
+           (setf (second status) (fd-for-program (second status)))
+           (funcall function pipe second status))
+      (dolist (fd (append pipe second status))
+        (when fd (ignoring-errors-reported ("closing a pipe to gpg") (sb-posix:close fd)))))))
+
 (defun gpg-run (arguments &key input input-path passphrase cancel seconds (asker (gpg-asker))
                                 second-input second-path output-fd)
   "Run gpg with ARGUMENTS, never through a shell, giving it INPUT (octets),
@@ -335,7 +356,6 @@ and fetches nothing over the network (*GPG-STAYING-HOME-OPTIONS*)."
          (program (or (gpg-path) (tuatara.io:program-missing "gpg" :why (outside-program-install-words :gpg))))
          (environment (gpg-environment asker))
          (most (gpg-most-output (if input-path (tuatara.io:path-size input-path) (length input))))
-         (pipe nil) (second nil) (status nil)
          (process nil) (statuses '()) (said '()) (output nil) (too-much nil) (timed-out nil)
          (timer (and seconds
                      (sb-ext:make-timer (lambda ()
@@ -344,72 +364,66 @@ and fetches nothing over the network (*GPG-STAYING-HOME-OPTIONS*)."
                                             (ignoring-errors-reported ("ending gpg") (sb-ext:process-kill process 9))))
                                         :name "tuatara gpg deadline" :thread t))))
     (unwind-protect
-         (progn
-           ;; each pipe made within, so that one failing still closes those made before it
-           (setf pipe (and passphrase (gpg-passphrase-pipe passphrase))
-                 second (and (or second-input second-path) (multiple-value-list (sb-posix:pipe)))
-                 status (multiple-value-list (sb-posix:pipe)))
-           ;; the ends gpg is given
-           (when pipe (setf (first pipe) (fd-for-program (first pipe))))
-           (when second (setf (first second) (fd-for-program (first second))))
-           (setf (second status) (fd-for-program (second status)))
-           (tuatara.io:call-with-program
-            (gpg-command program environment arguments asker :status (second status) :most most
-                                                             :passphrase (first pipe) :second (first second))
-            (lambda (started)
-              (setf process started)
-              (when timer (sb-ext:schedule-timer timer seconds))
-              (sb-posix:close (shiftf (second status) nil))
-              (when pipe (sb-posix:close (shiftf (first pipe) nil)))
-              (when second
-                ;; the second input written on a thread of its own, gpg reading it as it goes
-                (sb-posix:close (shiftf (first second) nil))
-                (let ((fd (shiftf (second second) nil)))
-                  (gpg-secret-thread "tuatara gpg second input"
-                                     (lambda ()
-                                       (unwind-protect (ignoring-errors-reported ("feeding gpg its second input")
-                                                         (gpg-feed fd second-input second-path))
-                                         (ignoring-errors-reported ("closing gpg's second input")
-                                           (sb-posix:close fd)))))))
-              (let ((writer (and (or input input-path)
-                                 (gpg-secret-thread "tuatara gpg input"
-                                                    (lambda ()
-                                                      (ignoring-errors-reported ("feeding gpg its input")
-                                                        (gpg-feed (sb-sys:fd-stream-fd (sb-ext:process-input process))
-                                                                  input input-path))
-                                                      (ignoring-errors-reported ("closing gpg's input")
-                                                        (close (sb-ext:process-input process)))))))
-                    (reader (gpg-line-reader "tuatara gpg status"
-                                             (sb-sys:make-fd-stream (shiftf (first status) nil)
-                                                                    :input t :external-format :latin-1 :buffering :full)
-                                             4096 10000
-                                             #'gpg-status-line))
-                    (listener (gpg-line-reader "tuatara gpg messages" (sb-ext:process-error process) 1024 200
-                                               #'identity))
-                    (cancelled nil))
-                ;; what was decrypted is kept only in OUTPUT, or only in the file of OUTPUT-FD
-                (setf (values output too-much cancelled)
-                      (if output-fd
-                          (tuatara.io:copy-descriptor (sb-sys:fd-stream-fd (sb-ext:process-output process)) output-fd
-                                                      :path "gpg" :limit most :cancel cancel :wipe t)
-                          (tuatara.io:read-stream-octets (sb-ext:process-output process)
-                                                         :limit most :cancel cancel :wipe t)))
-                (when (or too-much cancelled) (sb-ext:process-kill process 15))
-                (unless output (setf output (make-array 0 :element-type '(unsigned-byte 8))))
-                (when writer (sb-thread:join-thread writer :default nil))
-                (setf statuses (sb-thread:join-thread reader :default nil)
-                      said (sb-thread:join-thread listener :default nil))
-                (sb-ext:process-wait process)
-                (when too-much
-                  (setf said (append said (list (format nil "it gave more than ~a, far more than this holds: stopped"
-                                                        (octets-words most))))))))
-            :input (if (or input input-path) :stream nil) :output :stream :error :stream :external-format :latin-1
-            :preserve-fds (append (list (second status)) (and pipe (list (first pipe)))
-                                  (and second (list (first second))))
-            :environment environment))
-      (when timer (sb-ext:unschedule-timer timer))
-      (dolist (fd (append pipe second status))
-        (when fd (ignoring-errors-reported ("closing a pipe to gpg") (sb-posix:close fd)))))
+         (call-with-gpg-pipes
+          passphrase (or second-input second-path)
+          (lambda (pipe second status)
+            (tuatara.io:call-with-program
+             (gpg-command program environment arguments asker :status (second status) :most most
+                                                              :passphrase (first pipe) :second (first second))
+             (lambda (started)
+               (setf process started)
+               (when timer (sb-ext:schedule-timer timer seconds))
+               (sb-posix:close (shiftf (second status) nil))
+               (when pipe (sb-posix:close (shiftf (first pipe) nil)))
+               (when second
+                 ;; the second input written on a thread of its own, gpg reading it as it goes
+                 (sb-posix:close (shiftf (first second) nil))
+                 (let ((fd (shiftf (second second) nil)))
+                   (gpg-secret-thread "tuatara gpg second input"
+                                      (lambda ()
+                                        (unwind-protect (ignoring-errors-reported ("feeding gpg its second input")
+                                                          (gpg-feed fd second-input second-path))
+                                          (ignoring-errors-reported ("closing gpg's second input")
+                                            (sb-posix:close fd)))))))
+               (let ((writer (and (or input input-path)
+                                  (gpg-secret-thread "tuatara gpg input"
+                                                     (lambda ()
+                                                       (ignoring-errors-reported ("feeding gpg its input")
+                                                         (gpg-feed (sb-sys:fd-stream-fd (sb-ext:process-input process))
+                                                                   input input-path))
+                                                       (ignoring-errors-reported ("closing gpg's input")
+                                                         (close (sb-ext:process-input process)))))))
+                     (reader (gpg-line-reader "tuatara gpg status"
+                                              (sb-sys:make-fd-stream (shiftf (first status) nil)
+                                                                     :input t :buffering :full
+                                                                     ;; user IDs come in UTF-8
+                                                                     :external-format '(:utf-8 :replacement #\?))
+                                              4096 10000
+                                              #'gpg-status-line))
+                     (listener (gpg-line-reader "tuatara gpg messages" (sb-ext:process-error process) 1024 200
+                                                #'identity))
+                     (cancelled nil))
+                 ;; what was decrypted is kept only in OUTPUT, or only in the file of OUTPUT-FD
+                 (setf (values output too-much cancelled)
+                       (if output-fd
+                           (tuatara.io:copy-descriptor (sb-sys:fd-stream-fd (sb-ext:process-output process)) output-fd
+                                                       :path "gpg" :limit most :cancel cancel :wipe t)
+                           (tuatara.io:read-stream-octets (sb-ext:process-output process)
+                                                          :limit most :cancel cancel :wipe t)))
+                 (when (or too-much cancelled) (sb-ext:process-kill process 15))
+                 (unless output (setf output (make-array 0 :element-type '(unsigned-byte 8))))
+                 (when writer (sb-thread:join-thread writer :default nil))
+                 (setf statuses (sb-thread:join-thread reader :default nil)
+                       said (sb-thread:join-thread listener :default nil))
+                 (tuatara.io:wait-for-program process)
+                 (when too-much
+                   (setf said (append said (list (format nil "it gave more than ~a, far more than this holds: stopped"
+                                                         (octets-words most))))))))
+             :input (if (or input input-path) :stream nil) :output :stream :error :stream :external-format :latin-1
+             :preserve-fds (append (list (second status)) (and pipe (list (first pipe)))
+                                   (and second (list (first second))))
+             :environment environment)))
+      (when timer (sb-ext:unschedule-timer timer)))
     (when timed-out (refuse "gpg gave no answer within ~d second~:p: stopped" seconds))
     (values output statuses
             (and process (not too-much) (eql 0 (sb-ext:process-exit-code process)) (not (and cancel (car cancel))))
@@ -814,7 +828,12 @@ to the keys and passphrase it has; with none yet, the save refused (the
 question how to encrypt it is asked before, by ENCRYPTION-BEFORE-SAVE). A
 buffer holding text decrypted in place (\\[gpg-decrypt-region]) in a file
 that is not encrypted is saved as it is, the decrypted text in clear, only
-when the question asked first is answered yes; else the save is refused."
+when the question asked first is answered yes; else the save is refused.
+While the buffer shows only what stands in for the decrypted text (a
+passphrase still needed, a decryption that failed), nothing is saved. The
+transform called with NIL in place of the text lets go of the passphrase
+it holds, wiped, for a save that stops before it writes."
+  (refuse-placeholder-save buffer)
   (when (and (tuatara.io:buffer-plaintext-p buffer)
              (not (encrypted-buffer-p buffer))
              (not (gpg-name-p (tuatara.io:native path)))
@@ -836,7 +855,17 @@ when the question asked first is answered yes; else the save is refused."
                                                                 (tuatara.buffer:buffer-version buffer))
                                                                encryption name)))))
               (lambda (rope) (declare (ignore rope)) output))
-            (lambda (rope) (encrypt-octets rope encryption name :passphrase passphrase)))))))
+            (lambda (rope)
+              (if rope
+                  (encrypt-octets rope encryption name :passphrase passphrase)
+                  (wipe-string passphrase))))))))
+
+(defun refuse-placeholder-save (buffer)
+  "Refuse to save BUFFER while it shows what stands in for an encrypted
+file's text, not the text itself (a passphrase still needed, a decryption
+that failed), so that those words are never written over the file."
+  (when (and (encrypted-buffer-p buffer) (tuatara.buffer:buffer-local buffer :encrypted-placeholder))
+    (refuse "~a is not decrypted: nothing to save" (tuatara.buffer:buffer-name buffer))))
 
 (defun encrypt-octets (rope encryption name &key passphrase)
   "The octets of ROPE, NAME's text, encrypted by gpg as ENCRYPTION (a plist of
@@ -1016,6 +1045,7 @@ DETAILS, when given, are shown beside the question."
   "Before BUFFER is saved encrypted (an encrypted buffer, or one saved under a
 name ending in .gpg) with nothing chosen yet to encrypt it to: ask how, once
 the keys are listed, and return :LATER, the save made again once chosen."
+  (refuse-placeholder-save buffer)
   (let* ((given *save-path*) (then *save-then*) (path (or given (tuatara.buffer:buffer-file buffer))))
     (when (and (or (encrypted-buffer-p buffer) (and path (gpg-name-p (tuatara.io:native path))))
                (not (encryption-chosen-p (tuatara.buffer:buffer-local buffer :encrypted))))

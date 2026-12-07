@@ -195,7 +195,7 @@ github_advisories() {
 # holds it (the fields' | written as Org's \vert{}); the fix is what the
 # advisory names as patched: a commit, or a version by its tag
 ghostty_slug="$(field repository | sed -n 's|^https://github.com/\([^/]*/[^/]*\)$|\1|p' | sed 's|\.git$||')"
-none_read() { printf '%s\t\t\t%s\n' "(none read)" "$1" > "$work/advisories"; }
+none_read() { printf '%s\t\t%s\t%s\n' "(none read)" "not checked" "$1" > "$work/advisories"; }
 if [ -z "$ghostty_slug" ]; then
   none_read "the repository is not on GitHub"
 elif ! pin_date="$(github_api "repos/$ghostty_slug/commits/$(field commit)" | python3 -I -c 'import json,sys

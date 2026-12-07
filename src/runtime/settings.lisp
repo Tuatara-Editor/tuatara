@@ -381,8 +381,7 @@ of a package's :init and :config and of each evaluation
 \(PUT-BACK-MISFIT-SETTINGS), and when it is defined (NOTE-SETTING). A value
 it does not take is refused, in words naming the setting and what it takes:
 the setting keeps the value it had, or, when it is defined, takes its
-standard value. Reading it costs nothing more. The
-descriptions:
+standard value. Reading it costs nothing more. The descriptions:
   boolean                t or nil
   (member :a :b nil)     one of those
   (integer 0 *)          a whole number, 0 or more; * leaves an end open
@@ -465,10 +464,10 @@ SNAPSHOT (SETTINGS-SNAPSHOT) was made: to the value it had then, or for a
 setting defined since, its standard value. A list of what was put back, in
 words naming the setting, the value refused, what it takes and the value it
 keeps. A size or a time given in words is first turned into the number it
-gives (CONVERT-SETTING). Only the settings given another value are looked at closely, so that
-it costs next to nothing when none was; a value is another when it is not
-the same object (EQ), so a list changed where it stands is not looked at.
-Complexity: O(settings)."
+gives (CONVERT-SETTING). Only the settings given another value are looked at
+closely, so that it costs next to nothing when none was; a value is another
+when it is not the same object (EQ), so a list changed where it stands is not
+looked at. Complexity: O(settings)."
   (let ((said '()))
     (loop for i from 0 below (length *settings*)
           for setting = (aref *settings* i)

@@ -823,7 +823,7 @@ October, and the calendar shows its month.
 Days that have something on them are marked. An agenda entry (chapter 14) marks
 its day, and a journal entry (the next section) underlines it. ~RET~ on a day
 opens what it is marked for. When a day has both, Tuatara asks which, and each
-answer is one key. ~n~ opens the journal entry for the day at the cursor, or
+answer is one key, or a number for an opener that has no key. ~n~ opens the journal entry for the day at the cursor, or
 makes it. ~m~ marks the days that have agenda entries and ~u~ takes the marks
 off. ~p d~ says which day of the year the cursor is on, and ~p c~ says the week
 and the ISO date.

@@ -103,6 +103,12 @@
       (is eq :variable.parameter (top 5 10))
       (is eq :variable.parameter (top 26 31)))))
 
+(define-test (syntax local-name-places-fit)
+  ;; a definition or a name used anywhere in a text parsed whole, with the largest number, is a fixnum event
+  (true (typep (logior (ash (1- (ash 1 tuatara.syntax::+range-key-bits+)) (1+ tuatara.syntax::+local-event-place+))
+                       (1- (ash 2 tuatara.syntax::+local-event-place+)))
+               'fixnum)))
+
 (define-test (syntax local-names-in-rules)
   ;; #is-not? local: a pattern for a builtin passes over a name that is local
   ;; where it is used; and a scope whose rules say local.scope-inherits false
@@ -994,12 +1000,27 @@
            (dolist (link (list in-tmp elsewhere))
              (let* ((program (tuatara.syntax:syntax-helper-program
                               (list (uiop:ensure-directory-pathname link))))
-                    (run (tuatara.syntax::shut-in-helper-program program))
+                    (run (tuatara.syntax::shut-in-helper-program program (list (uiop:ensure-directory-pathname link))))
                     (arguments (tuatara.io::sandbox-arguments run '() nil nil :directories (list link)))
                     (shown (tuatara.io:real-place link)))
                (true (member shown arguments :test #'string=) "~a shown" shown)
                (true (uiop:string-prefix-p (concatenate 'string shown "/") run) "~a run within ~a" run shown)))
         (tuatara.io:remove-file in-tmp)))))
+
+(define-test (syntax helper-given-where-it-was-checked)
+  ;; the program that parses, a link in its directory to a file elsewhere, is given as the file the link led to
+  ;; when it was checked, so that a link put in its place afterwards is not followed
+  (with-test-directory (directory)
+    (let* ((grammars (ensure-directories-exist (merge-pathnames "grammars/" directory)))
+           (elsewhere (ensure-directories-exist (merge-pathnames "elsewhere/" directory)))
+           (real (uiop:native-namestring (merge-pathnames "tuatara-syntax-helper" elsewhere))))
+      (alexandria:write-string-into-file "" real)
+      (tuatara.io:make-symbolic-link real
+                                     (uiop:native-namestring (merge-pathnames "tuatara-syntax-helper" grammars)))
+      (let ((program (tuatara.syntax:syntax-helper-program (list grammars))))
+        (is string= (tuatara.io:real-path real) (uiop:native-namestring program))
+        ;; shut in, it is run where it really is, its directory not among those shown
+        (is string= (tuatara.io:real-place real) (tuatara.syntax::shut-in-helper-program program (list grammars)))))))
 
 (define-test (syntax names-hashed-without-garbage)
   ;; a name's hash is the low bits of the rope's hash of its octets, and taking it makes no garbage

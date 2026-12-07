@@ -274,7 +274,10 @@ marked, \\[list-delete-marked] the marked ones or the one on the line, after ask
 (defvar *servers-keymap* (mode-keymap 'servers-mode)
   "Keys of the list of trusted servers (servers-mode's keymap).")
 
-(defparameter *servers-columns* '((" M" :width 2) ("Server" :width 24) ("Agent" :width 5) ("Keys used for" :width 24)
+(defparameter *servers-columns* '((" M" :width 2)
+                                  ("Server" :width 24)
+                                  ("Agent" :width 5)
+                                  ("Keys used for" :width 24)
                                   ("GPG" :width 3)
                                   ("Clipboard" :width 9)
                                   ("Dropped files to" :width 18)

@@ -22,21 +22,34 @@ first unless BIG-ENDIAN; NIL when they are not all there."
   "VALUE, an unsigned integer of BITS bits, as the signed one it stands for; NIL for NIL."
   (and value (if (logbitp (1- bits) value) (- value (ash 1 bits)) value)))
 
+(declaim (inline fits-octets-p))
+(defun fits-octets-p (value count)
+  "True when the integer VALUE can be written in COUNT octets, as an unsigned
+number or, when negative, as two's complement."
+  (if (minusp value)
+      (< (integer-length value) (* 8 count))
+      (<= (integer-length value) (* 8 count))))
+
 (declaim (inline octets-put-integer))
 (defun octets-put-integer (octets value count &key at big-endian)
-  "Write the unsigned integer VALUE as COUNT octets, least significant first
-unless BIG-ENDIAN: into OCTETS from AT, or without AT at their end, OCTETS
-then a vector with a fill pointer that grows. Returns OCTETS."
+  "Write the integer VALUE as COUNT octets, least significant first unless
+BIG-ENDIAN, a negative one as two's complement: into OCTETS from AT, or
+without AT at their end, OCTETS then a vector with a fill pointer that grows.
+Returns OCTETS. An error, nothing written, when VALUE does not fit in COUNT
+octets, unsigned or signed, rather than a number cut to its low octets."
+  (unless (fits-octets-p value count)
+    (error "~d does not fit in ~d octets" value count))
   (dotimes (k count octets)
     (let ((octet (ldb (byte 8 (* 8 (if big-endian (- count k 1) k))) value)))
       (if at
           (setf (aref octets (+ at k)) octet)
           (vector-push-extend octet octets)))))
 
-(defun octets-at-p (octets prefix &optional (at 0))
-  "True when OCTETS hold PREFIX, a string of ASCII or a list of octets, at AT.
-Nothing is made: a file's kind is told by many such tests."
-  (and (<= 0 at) (<= (+ at (length prefix)) (length octets))
+(defun octets-at-p (octets prefix &optional (at 0) (end (length octets)))
+  "True when OCTETS hold PREFIX, a string of ASCII or a list of octets, at AT,
+all of it before END, by default their end. Nothing is made: a file's kind is
+told by many such tests."
+  (and (<= 0 at) (<= (+ at (length prefix)) end)
        (if (stringp prefix)
            (loop for c across prefix for i from at always (= (char-code c) (aref octets i)))
            (loop for o in prefix for i from at always (= o (aref octets i))))))

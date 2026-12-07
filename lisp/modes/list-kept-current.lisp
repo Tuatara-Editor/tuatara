@@ -202,16 +202,18 @@ NIL when it declared none."
 (defun declare-list-kind (mode kind)
   "Say that the buffers of major mode MODE, a symbol, are lists of KIND, and
 give them the keys of it. \\`q' leaves every kind. The kinds:
-:ENTRIES, a list whose entries are opened (\\`RET', \\`l' and \\`C-f'
-\(\\[list-visit]), \\`o' in another window (\\[list-visit-other]), \\`n' and
-\\`p' to the next entry and the one before); :MANAGER, the same for a
-list of things you keep and act on (buffers, bookmarks, packages, the cache),
-in sections as a rule, \\`h' and \\`C-b' folding the section of the heading
-\(\\[list-fold-heading]); :DRILL-DOWN, :ENTRIES for a list entered from
-another view, \\`h' and \\`C-b' going back to it (\\[quit-window]); :PLAIN,
-a list with no entries to open, and :TEXT, text to read, which add nothing:
-\\`h', \\`j', \\`k' and \\`l' only move there. A list never binds \\`h' by
-itself: it names its kind."
+- :ENTRIES: a list whose entries are opened. \\`RET', \\`l' and \\`C-f' open
+  one (\\[list-visit]), \\`o' in another window (\\[list-visit-other]); \\`n'
+  and \\`p' go to the next entry and the one before.
+- :MANAGER: the same, for a list of things you keep and act on (buffers,
+  bookmarks, packages, the cache), in sections as a rule. \\`h' and \\`C-b'
+  fold the section of the heading (\\[list-fold-heading]).
+- :DRILL-DOWN: :ENTRIES for a list entered from another view. \\`h' and
+  \\`C-b' go back to it (\\[quit-window]).
+- :PLAIN: a list with no entries to open. It adds nothing.
+- :TEXT: text to read. It adds nothing.
+In the last two, \\`h', \\`j', \\`k' and \\`l' only move. A list never binds
+\\`h' by itself: it names its kind."
   (check-type kind (member :manager :entries :drill-down :plain :text))
   (setf (gethash mode *list-kinds*) kind)
   (let ((keymap (mode-keymap mode)))

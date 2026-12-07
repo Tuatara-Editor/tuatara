@@ -95,7 +95,8 @@ stays as it is."
                                           (git-job-output job top (list "update-ref" "-m"
                                                                         (format nil "spin-off: moving to ~a's upstream"
                                                                                 current)
-                                                                        (format nil "refs/heads/~a" current) base))))
+                                                                        (format nil "refs/heads/~a" current) base)))
+                                        (values))
                                       (lambda ()
                                         (message "On ~a, its work spun off from ~a~:[~;, which went back to ~
                                                   its upstream~]"

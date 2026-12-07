@@ -31,9 +31,9 @@ or HEAD; one that deleted it left out."
 
 (defun git-directory-history-page (job top path skip count)
   "On JOB's thread: the commits of PATH, a directory (from TOP, . for TOP
-itself), in the repository at TOP, the latest first, after the SKIP latest:
-COUNT of them at most, as a vector of GIT-COMMITs, and true as a second
-value when there are more."
+itself), in the repository at TOP, the latest first, after the SKIP latest.
+COUNT of them at most are given, as a vector of GIT-COMMITs, and true as a
+second value when there are more."
   (let ((revisions (coerce (parse-git-commits (git-job-output job top (list "log" "--date=short" *git-commit-format*
                                                                             (format nil "--skip=~d" skip)
                                                                             (format nil "-n~d" (1+ count))
@@ -128,10 +128,10 @@ the first). LIST is the directory's history it was opened from, if any."
                    (lambda (revisions index octets candidates)
                      (setf (tuatara.buffer:buffer-local buffer 'git-rewind-candidates) candidates)
                      (cond ((zerop (length revisions))
-                            (git-rewind-given-up buffer (format nil "~a has no history in git" (escape-controls path))))
+                            (git-rewind-given-up buffer (format nil "~a has no history in git" path)))
                            ((tuatara.io:binary-head-p octets)
                             (git-rewind-given-up buffer (format nil "~a is not text: ~a lists its commits"
-                                                                (escape-controls path)
+                                                                path
                                                                 (substitute-command-keys "\\[git-log-file]"))))
                            (t (git-rewind-file-begin buffer (concatenate 'string top path) revisions index octets
                                                      line))))
@@ -326,7 +326,7 @@ there, said so."
               (if (and list (live-buffer-p list))
                   (rimu-rewind-leave list)
                   (rimu-show-nearest (tuatara.io:parent-path path)))
-              (message "~a is not there now" (escape-controls (tuatara.io:native-file-name path))))))))
+              (message "~a is not there now" (tuatara.io:native-file-name path)))))))
 
 ;;; The command
 
@@ -361,7 +361,7 @@ in it, nor is a file that is not text shown."
              (if (or (uiop:string-suffix-p path "/")
                      (eq :directory (tuatara.io:path-kind (concatenate 'string top path))))
                  (message "~a is a directory: rewind a file in it, or the directory from its list (\\[rimu])"
-                          (escape-controls path))
+                          path)
                  (git-rewind-file top path
                                   :line (if (tuatara.buffer:buffer-file buffer)
                                             (tuatara.buffer:buffer-line-number buffer

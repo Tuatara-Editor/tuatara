@@ -374,6 +374,7 @@ how to turn it on later. Any other key says which keys answer and asks again.
 
 (defvar *grammar-asking* nil
   "True while the question whether to turn a grammar on is asked.")
+
 (pushnew '*grammar-asking* *question-variables*)
 
 (defun grammar-question-pending-p (buffer)

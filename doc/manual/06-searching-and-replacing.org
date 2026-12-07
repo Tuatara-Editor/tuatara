@@ -219,12 +219,14 @@ so the two agree.
 
 #+table: faces :match :search-current :search-other :search-outside-scope
 
-When a region is active, a search stays inside it, and the text outside is
-faded (=:search-outside-scope=) so that you can see the limit. Everything you
-type at ~C-s~ is the pattern, a =/=, a =%= or a =-= at the start too, so a
-search for =-foo= finds =-foo=. A search from many cursors (chapter 5) lets
-the cursors go first, as ~C-g C-g~ does, and their selections too, and then
-searches from the real cursor.
+When a region is active, a search stays inside it, and the text outside is faded
+(=:search-outside-scope=) so that you can see the limit. A pattern sees nothing
+past the region's end: there =$=, =\b=, =\z= and a look ahead match as at the
+end of the text, even in the middle of a line. Everything you type at ~C-s~ is
+the pattern, a =/=, a =%= or a =-= at the start too, so a search for =-foo=
+finds =-foo=. A search from many cursors (chapter 5) lets the cursors go first,
+as ~C-g C-g~ does, and their selections too, and then searches from the real
+cursor.
 
 ** Replacing
 
@@ -464,12 +466,17 @@ file before, and =foo\n= does not find a last line that has no line break
 after it.
 
 Files that are not text are not searched: binary files, UTF-16 text (it holds
-zero bytes), pictures, archives and encrypted files, and files you may not
-read. The question counts them in brackets, as in =[3 files not searched]=,
-and so does the first line of the list. At most =*search-files-lines-limit*=
-lines are listed. When the search stops there, the question says
-=[first 2,000 lines only]=, the first line of the list says so too, and
-~M-g n~ says =Line 5 of the first 2,000 found=.
+zero bytes), pictures, archives and encrypted files, and files you may not read.
+The question counts them in brackets, as in =[3 files not searched]=, and so
+does the first line of the list. It counts what it skipped too, as in
+=[12 left out]=, and the first line of the list says how many of each kind:
+hidden, backups, symbolic links and those =.gitignore= leaves out. A directory
+skipped counts as one. Text in another encoding than UTF-8, such as Latin-1, is
+searched as the bytes stored, so a letter outside ASCII is found only where it
+is written in UTF-8. At most =*search-files-lines-limit*= lines are listed. When
+the search stops there, the question says =[first 2,000 lines only]=, the first
+line of the list says so too, and ~M-g n~ says
+=Line 5 of the first 2,000 found=.
 
 Each key you type stops the search before it and starts a new one, even in
 the middle of a pattern that is slow on some line. A pattern that takes more

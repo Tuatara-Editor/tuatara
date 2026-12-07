@@ -50,17 +50,31 @@ them."
        (every (lambda (c) (or (alphanumericp c) (member c '(#\- #\_)))) name)
        (every (lambda (c) (< (char-code c) 128)) name)))
 
+(defvar *outside-owner* :unknown
+  "What OUTSIDE-OWNER found, read once in each run of the program; :UNKNOWN
+before it is first asked.")
+
 (defun outside-owner ()
   "The owner a file shows when its real owner is one the editor's namespace
 of user ids leaves out (the system's overflow id, 65534 as it comes), as a
 user id, when it runs in such a namespace, as in a rootless container
 \(toolbox, podman); NIL when it does not. There the system's /tmp, root's,
-shows as owned by that id."
-  (handler-case
-      (let ((map (string-trim '(#\Space #\Newline) (uiop:read-file-string "/proc/self/uid_map"))))
-        (and (not (equal (tuatara.text:split-words map) '("0" "0" "4294967295")))
-             (parse-integer (uiop:read-file-string "/proc/sys/kernel/overflowuid") :junk-allowed t)))
-    (file-error () nil)))
+shows as owned by that id. Read from /proc once in each run of the program."
+  (if (eq *outside-owner* :unknown)
+      (setf *outside-owner*
+            (handler-case
+                (let ((map (string-trim '(#\Space #\Newline) (uiop:read-file-string "/proc/self/uid_map"))))
+                  (and (not (equal (tuatara.text:split-words map) '("0" "0" "4294967295")))
+                       (parse-integer (uiop:read-file-string "/proc/sys/kernel/overflowuid") :junk-allowed t)))
+              (file-error () nil)))
+      *outside-owner*))
+
+(defun forget-outside-owner ()
+  "In the saved program as it starts: OUTSIDE-OWNER reads /proc again, as the
+program may run in another namespace than the one it was built in."
+  (setf *outside-owner* :unknown))
+
+(pushnew 'forget-outside-owner sb-ext:*init-hooks*)
 
 (defun runtime-directory-refusal (stamp what uid &key (private t) on-the-way)
   "Why the directory WHAT, as STAMP (not following a link) says it is, is not
@@ -326,55 +340,62 @@ nothing to open, the terminal it names is kept only when it may be lent
 \(CHECKED-TERMINAL), and it is let go when no such window is waited for.
 A new client is let go when as many show the editor as may (*MOST-CLIENTS*).
 A connection asking only how the daemon stands is told (DAEMON-STATUS) and
-closed."
-  (unwind-protect
-       (handler-case
-           (let* ((remote (or (tuatara.frontend:make-remote-frontend
-                               fd :queue (daemon-queue daemon)
-                                  :admit (lambda (request)
-                                           (and elsewhere
-                                                (not (tuatara.frontend:request-far request))
-                                                (not (tuatara.frontend:request-joins request))
-                                                elsewhere))
-                                  :status (lambda () (daemon-status daemon editor)))
-                              (progn (tuatara.frontend:shut-and-close fd)
-                                     (return-from greet))))
-                  (request (tuatara.frontend:remote-request remote))
-                  (word (tuatara.frontend:request-joins request)))
-             (flet ((let-go (words)
-                      (setf (tuatara.frontend:remote-exit-code remote) 1
-                            (tuatara.frontend:remote-exit-words remote) words)
-                      (tuatara.frontend:frontend-stop remote))
-                    (hand-on (item)
-                      (sb-thread:with-mutex ((daemon-mutex daemon))
-                        (push item (daemon-arrived daemon)))
-                      (tuatara.frontend:queue-push (daemon-queue daemon) (tuatara.frontend:make-event :tick))))
-               (setf (tuatara.frontend:remote-pid remote) pid)
-               (if word
-                   (multiple-value-bind (asker what) (tuatara.frontend:take-window-asked-for word pid)
-                     (close-standard-input request)
-                     (setf (tuatara.frontend:request-terminal request)
-                           (checked-terminal (tuatara.frontend:request-terminal request)))
-                     (if asker
-                         (hand-on (list :window remote what))
-                         (progn (tuatara.runtime:debug-report :daemon "a window no one asked for let go")
-                                (let-go "The daemon asked for no such window"))))
-                   (if (>= (live-client-count editor) *most-clients*)
-                       (progn (close-standard-input request)
-                              (let-go (format nil "The daemon is shown by ~d clients already, the most it takes"
-                                              *most-clients*)))
-                       (hand-on remote)))))
-         (tuatara.frontend:remote-refused (condition)
-           (tuatara.runtime:debug-report :daemon
-                                         "a client refused: ~a"
-                                         (tuatara.frontend:remote-refused-words condition))
-           (tuatara.frontend:shut-and-close fd))
-         (error (condition)
-           (tuatara.runtime:debug-report :daemon
-                                         "greeting a client failed: ~a"
-                                         (tuatara.runtime:failure-words condition))
-           (tuatara.frontend:shut-and-close fd)))
-    (sb-thread:with-mutex ((daemon-mutex daemon)) (decf (daemon-greeting daemon)))))
+closed. One greeted after the daemon stopped taking connections
+\(CLOSE-DAEMON) is let go, and so is one whose greeting fails, the standard
+input it passed closed."
+  (let ((request nil))
+    (unwind-protect
+         (handler-case
+             (let* ((remote (or (tuatara.frontend:make-remote-frontend
+                                 fd :queue (daemon-queue daemon)
+                                    :admit (lambda (asked)
+                                             (and elsewhere
+                                                  (not (tuatara.frontend:request-far asked))
+                                                  (not (tuatara.frontend:request-joins asked))
+                                                  elsewhere))
+                                    :status (lambda () (daemon-status daemon editor)))
+                                (progn (tuatara.frontend:shut-and-close fd)
+                                       (return-from greet))))
+                    (word (tuatara.frontend:request-joins
+                           (setf request (tuatara.frontend:remote-request remote)))))
+               (labels ((let-go (words)
+                          (setf (tuatara.frontend:remote-exit-code remote) 1
+                                (tuatara.frontend:remote-exit-words remote) words)
+                          (tuatara.frontend:frontend-stop remote))
+                        (hand-on (item)
+                          ;; once CLOSE-DAEMON has let its listener go, nothing takes in what arrives
+                          (if (sb-thread:with-mutex ((daemon-mutex daemon))
+                                (and (daemon-listener daemon) (push item (daemon-arrived daemon))))
+                              (tuatara.frontend:queue-push (daemon-queue daemon) (tuatara.frontend:make-event :tick))
+                              (progn (close-standard-input request)
+                                     (let-go "The daemon is stopping")))))
+                 (setf (tuatara.frontend:remote-pid remote) pid)
+                 (if word
+                     (multiple-value-bind (asker what) (tuatara.frontend:take-window-asked-for word pid)
+                       (close-standard-input request)
+                       (setf (tuatara.frontend:request-terminal request)
+                             (checked-terminal (tuatara.frontend:request-terminal request)))
+                       (if asker
+                           (hand-on (list :window remote what))
+                           (progn (tuatara.runtime:debug-report :daemon "a window no one asked for let go")
+                                  (let-go "The daemon asked for no such window"))))
+                     (if (>= (live-client-count editor) *most-clients*)
+                         (progn (close-standard-input request)
+                                (let-go (format nil "The daemon is shown by ~d clients already, the most it takes"
+                                                *most-clients*)))
+                         (hand-on remote)))))
+           (tuatara.frontend:remote-refused (condition)
+             (tuatara.runtime:debug-report :daemon
+                                           "a client refused: ~a"
+                                           (tuatara.frontend:remote-refused-words condition))
+             (tuatara.frontend:shut-and-close fd))
+           (error (condition)
+             (tuatara.runtime:debug-report :daemon
+                                           "greeting a client failed: ~a"
+                                           (tuatara.runtime:failure-words condition))
+             (when request (close-standard-input request))
+             (tuatara.frontend:shut-and-close fd)))
+      (sb-thread:with-mutex ((daemon-mutex daemon)) (decf (daemon-greeting daemon))))))
 
 (defun start-taking-connections (daemon editor)
   "Take DAEMON's connections on a thread of its own, until its socket is
@@ -581,22 +602,37 @@ input CLIENT passed, which may never end; what was read stays in *stdin*."
 does in a client: its frames close and it exits, the editor going on. Its
 encrypted buffers close with it; each with changes not saved is asked about
 first: s saves it, l closes it without saving, \\`C-g' keeps the client.
-Its other buffers stay, unsaved ones too, in a group of their own in
-\\[buffer-manager], for another client to take up."
+A save refused keeps the client too; one that goes on in the background
+closes it once every such save is done. Its other buffers stay, unsaved ones
+too, in a group of their own in \\[buffer-manager], for another client to
+take up."
   (let* ((editor *editor*)
-         (client (current-client editor)))
-    (dolist (buffer (client-encrypted-buffers client))
-      (when (tuatara.buffer:buffer-modified-p buffer)
-        (let ((*buffers-asked-about* (list buffer)))
-          (case (char (read-key-choice "Encrypted buffer has changes not saved"
-                                       '(("s" . "saves it, then closes it") ("l" . "closes it without saving"))
-                                       :fold-case t
-                                       :details (format nil "~a is encrypted. C-g keeps this client."
-                                                        (tuatara.buffer:buffer-name buffer)))
-                      0)
-            (#\s (save-buffer-with-care buffer :then #'tuatara.buffer:kill-buffer))
-            (#\l (tuatara.buffer:kill-buffer buffer))))))
-    (end-client editor client)))
+         (client (current-client editor))
+         (saving '())
+         (asked-all nil))
+    (flet ((saved (buffer)
+             (tuatara.buffer:kill-buffer buffer)
+             (setf saving (remove buffer saving))
+             (when (and asked-all (null saving))
+               (end-client editor client))))
+      (dolist (buffer (client-encrypted-buffers client))
+        (when (tuatara.buffer:buffer-modified-p buffer)
+          (let ((*buffers-asked-about* (list buffer)))
+            (case (char (read-key-choice "Encrypted buffer has changes not saved"
+                                         '(("s" . "saves it, then closes it") ("l" . "closes it without saving"))
+                                         :fold-case t
+                                         :details (format nil "~a is encrypted. C-g keeps this client."
+                                                          (tuatara.buffer:buffer-name buffer)))
+                        0)
+              (#\s (push buffer saving)
+               (unless (save-buffer-with-care buffer :then #'saved)
+                 (return-from close-client nil)))
+              (#\l (tuatara.buffer:kill-buffer buffer))))))
+      (setf asked-all t)
+      (if saving
+          (message "The client closes once ~:[its encrypted buffer is~;its encrypted buffers are~] saved"
+                   (rest saving))
+          (end-client editor client)))))
 
 ;;; A client whose last buffer is closed
 

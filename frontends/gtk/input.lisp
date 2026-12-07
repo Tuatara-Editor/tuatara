@@ -21,15 +21,10 @@
 the Meta key itself) and Shift."
   (values (logtest state 4) (logtest state (logior 8 (ash 1 28))) (logtest state 1)))
 
-(defun typable-code-p (code)
-  "True when CODE is that of a character typing puts in text: not a control
-character (TUATARA.TEXT:CONTROL-CODE-P), nor half of a UTF-16 pair."
-  (not (or (tuatara.text:control-code-p code) (<= #xD800 code #xDFFF))))
-
 (defun typable-text (text)
   "TEXT, from the input method, without the characters typing does not put in
-text (TYPABLE-CODE-P)."
-  (remove-if-not (lambda (c) (typable-code-p (char-code c))) text))
+text (TUATARA.FRONTEND:TYPABLE-CODE-P)."
+  (remove-if-not (lambda (c) (tuatara.frontend:typable-code-p (char-code c))) text))
 
 (defun gdk-key (keyval state &optional (unicode (gdk-keyval-to-unicode keyval)))
   "The key GDK's KEYVAL with the modifiers of STATE stands for, or NIL for one
@@ -41,7 +36,7 @@ for one that types none."
     (let ((special (cdr (assoc keyval *special-keyvals*))))
       (cond (special
              (tuatara.frontend:make-key special :ctrl ctrl :meta meta :shift (or shift (= keyval #xfe20))))
-            ((and unicode (typable-code-p unicode))
+            ((and unicode (tuatara.frontend:typable-code-p unicode))
              (tuatara.frontend:make-key (code-char unicode) :ctrl ctrl :meta meta))
             (t nil)))))
 
@@ -145,13 +140,11 @@ drawn there (TUATARA.DISPLAY:LARGE-COLUMN)."
         (gtk-im-context-get-preedit-string context (sb-alien:alien-sap (sb-alien:addr text))
                                            (sb-alien:alien-sap (sb-alien:addr attributes))
                                            (sb-alien:alien-sap (sb-alien:addr cursor)))
-        (let ((pointer text) (list attributes))
-          (setf (gtk-preedit f)
-                (unless (null-pointer-p pointer)
-                  (let ((string (sap-string pointer)))
-                    (let ((shown (typable-text string))) (and (plusp (length shown)) shown)))))
-          (unless (null-pointer-p pointer) (g-free pointer))
-          (unless (null-pointer-p list) (pango-attr-list-unref list))))
+        (setf (gtk-preedit f)
+              (unless (null-pointer-p text)
+                (let ((shown (typable-text (sap-string text)))) (and (plusp (length shown)) shown))))
+        (unless (null-pointer-p text) (g-free text))
+        (unless (null-pointer-p attributes) (pango-attr-list-unref attributes)))
       (redraw f))))
 
 (defun wheel-turns (f dy)

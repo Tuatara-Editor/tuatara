@@ -48,8 +48,8 @@ there is none: the only directory of the home man is shown."
 
 (defun man-environment (width)
   "The environment man is run with, WIDTH columns wide: the formatting kept as
-the page is written, bold and underline, no pager, and the directory of one's own
-pages searched besides the system's."
+the page is written, bold and underline, no pager, and the directory of one's
+own pages searched besides the system's."
   (let ((own (own-pages-directory)))
     (append (list (list "MANWIDTH" (princ-to-string width)) (list "MAN_KEEP_FORMATTING" "1")
                   (list "MANPAGER" "cat") (list "PAGER" "cat"))
@@ -189,7 +189,8 @@ besides the pieces is a few octets for each character."
 
 (defvar *man-pages* nil
   "The system's pages as completion candidates, \"ls(1)\" with the line that
-describes each, once found by \\[man], and when (universal time); a list (WHEN . CANDIDATES), or NIL.")
+describes each, once found by \\[man], and when (universal time); a list
+\(WHEN . CANDIDATES), or NIL.")
 
 (defun man-page-candidates (listing)
   "The candidates for the pages in LISTING, what man --apropos . printed
@@ -279,8 +280,28 @@ with a dash, is refused: man would take it for a file or an option."
       (append (list "--") (and section (list section)) (list name)))))
 
 (defun man-buffer-name (asked file)
-  "The name of the buffer for the page ASKED for, or the manual page source at FILE."
-  (format nil "*Man ~a*" (if file (tuatara.io:native-file-name file) (string-trim " " asked))))
+  "The name of the buffer for the page ASKED for, or the manual page source at
+FILE: *Man ls(1)* for ls in section 1 however it was asked (\"ls(1)\", \"1
+ls\"), *Man ls* for ls with no section."
+  (if file
+      (format nil "*Man ~a*" (tuatara.io:native-file-name file))
+      (destructuring-bind (name &optional section) (reverse (rest (man-request asked)))
+        (format nil "*Man ~a~@[(~a)~]*" name section))))
+
+(defun man-buffer-of (asked file)
+  "The buffer showing the page ASKED for, or the source at FILE, when one does
+\(MAN-BUFFER-NAME); for a page asked for with no section, one showing it in
+any section."
+  (let ((name (man-buffer-name asked file)))
+    (or (tuatara.buffer:find-buffer name)
+        (and (not file)
+             (null (second (rest (man-request asked))))
+             (let ((prefix (concatenate 'string (subseq name 0 (1- (length name))) "(")))
+               (find-if (lambda (buffer)
+                          (and (live-buffer-p buffer)
+                               (uiop:string-prefix-p prefix (tuatara.buffer:buffer-name buffer))
+                               (tuatara.buffer:buffer-local buffer :man-asked)))
+                        (buffer-list)))))))
 
 (define-record (man-job (:include tuatara.runtime:job) (:constructor make-man-job (buffer asked))
                        (:copier nil))
@@ -347,9 +368,9 @@ cannot be had."
   (let ((arguments (and (not file) (man-request asked))))
     (unless (man-program)
       (tuatara.io:program-missing "man" :why (outside-program-install-words :man)))
-    (let* ((name (man-buffer-name asked file))
-           (before (tuatara.buffer:find-buffer name))
-           (buffer (if (and before (live-buffer-p before)) before (buffer-in-mode name 'man-mode))))
+    (let* ((before (man-buffer-of asked file))
+           (buffer (if (and before (live-buffer-p before)) before (buffer-in-mode (man-buffer-name asked file)
+                                                                                  'man-mode))))
       (unless (eq buffer before)
         (setf (buffer-kind buffer) :help
               (tuatara.buffer:buffer-local buffer :man-asked) asked

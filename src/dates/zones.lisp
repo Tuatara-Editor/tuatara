@@ -245,10 +245,9 @@ when it says none this reads."
                     (let* ((footer-at (+ data-at (block-length counts size)))
                            (rule (when (and two (< footer-at length) (= (aref octets footer-at) 10))
                                    (let ((close (position 10 octets :start (1+ footer-at))))
-                                     (when (and close
-                                                (every (lambda (o) (< 31 o 127)) (subseq octets (1+ footer-at) close)))
-                                       (read-zone-rule (map 'string
-                                                            #'code-char
+                                     (when (and close (not (find-if-not (lambda (o) (< 31 o 127)) octets
+                                                                        :start (1+ footer-at) :end close)))
+                                       (read-zone-rule (map 'string #'code-char
                                                             (subseq octets (1+ footer-at) close))))))))
                       (%make-time-zone name changes offsets (svref type-offsets 0) rule))))))))))))
 

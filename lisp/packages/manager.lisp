@@ -74,7 +74,7 @@ columns and this much of the source, else below it.")
 
 (defun package-state (name source version)
   "What is known of the package NAME from SOURCE, VERSION asked for: the
-entry remembered (KEY COMMIT TAG ACCEPTED) and where it is kept, as two values."
+entry remembered (FETCHED-PACKAGE) and where it is kept, as two values."
   (let* ((where (package-where source))
          (entry (fetched-package (package-key name where version))))
     (values entry (package-directory-of name where entry))))
@@ -346,9 +346,9 @@ current line, as \\[package-update] does them all."
 (defun package-readme (directory)
   "The README of the package in DIRECTORY: README.org, README.md, README.txt or
 README, in any case; NIL when it has none."
-  (let ((files (ignoring-errors-reported ("reading ~a" directory) (uiop:directory-files directory))))
+  (let ((files (own-entries directory :regular)))
     (loop for name in '("readme.org" "readme.md" "readme.txt" "readme")
-          for file = (find name files :key #'file-namestring :test #'string-equal)
+          for file = (find name files :key #'tuatara.io:native-file-name :test #'string-equal)
           when file return file)))
 
 (defun package-preview-buffer (package)
@@ -393,6 +393,5 @@ unloading and removing them."
   (entry-list-keys 'packages-mode "the package manager (\\[package-manager])" :kind :manager)
   (define-keys *packages-keymap* '(("f" package-update-marked) ("L" package-load) ("K" package-unload)
                                    ("R" package-remove)))
-  (entry-preview-keys 'packages-mode "the package manager (\\[package-manager])"))
-
-(commands-for-mode 'packages-mode "the package manager (\\[package-manager])" 'package-update-marked)
+  (entry-preview-keys 'packages-mode "the package manager (\\[package-manager])")
+  (commands-for-mode 'packages-mode "the package manager (\\[package-manager])" 'package-update-marked))

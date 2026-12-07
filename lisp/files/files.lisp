@@ -75,33 +75,102 @@ buffer opened safely keeps showing its text as it is. Then run
       (defer-action (lambda () (funcall then buffer))))
     (ecase (tuatara.io:save-job-status job)
       (:done
-       (when (and (member job *saves-as*) (live-buffer-p buffer))
-         (let ((name (tuatara.io:native-file-name (tuatara.buffer:buffer-file buffer))))
-           (unless (string= name (tuatara.buffer:buffer-name buffer))
-             (setf (tuatara.buffer:buffer-name buffer) (tuatara.buffer:unique-buffer-name name)))
-           (saved-out-of-evidence buffer)
-           (take-mode-of-name buffer)))
-       (message "Wrote ~a~:[~*~; (~a in ~a)~]" (abbreviated-path (tuatara.io:save-job-target job))
-                (> seconds *save-wait*) (octets-words (tuatara.io:save-job-total job)) (duration-words seconds))
+       (let ((copy (when (and (member job *saves-as*) (live-buffer-p buffer))
+                     (let ((name (tuatara.io:native-file-name (tuatara.buffer:buffer-file buffer))))
+                       (unless (string= name (tuatara.buffer:buffer-name buffer))
+                         (setf (tuatara.buffer:buffer-name buffer) (tuatara.buffer:unique-buffer-name name)))
+                       (prog1 (take-in-copy buffer)
+                         (take-mode-of-name buffer))))))
+         (message "Wrote ~a~:[~2*~; (~a in ~a)~]~@[; ~a~]" (abbreviated-path (tuatara.io:save-job-target job))
+                  (> seconds *save-wait*) (octets-words (tuatara.io:save-job-total job)) (duration-words seconds)
+                  copy))
        (when (live-buffer-p buffer)
          (run-hook *after-save-functions* buffer)))
-      ((:stopped :failed) (message "~a" (tuatara.runtime:job-ending-words job))))
+      ((:stopped :failed)
+       (setf (tuatara.buffer:buffer-local buffer :copy-saved) nil)
+       (message "~a" (tuatara.runtime:job-ending-words job))))
     (setf *saves-as* (remove job *saves-as*))))
 
-(defun saved-out-of-evidence (buffer)
-  "When BUFFER, opened safely for being evidence, has just been saved as a
-file outside every evidence directory: it stays opened safely, what it holds
-being the evidence's still, but may be changed now when you may write the
-new file; \\[end-safe-visit] opens it as usual. Said so."
-  (when (shiftf (tuatara.buffer:buffer-local buffer :saved-from-evidence) nil)
-    (when (and (tuatara.io:safe-visit-p buffer) (null (buffer-evidence buffer)))
-      ;; the evidence it opened safely for is no longer the file it visits
-      (setf (tuatara.io:safe-visit-p buffer) t)
-      (setf (buffer-read-only-p buffer)
-            (not (tuatara.io:writable-p (tuatara.buffer:buffer-file buffer))))
-      (message "~a is a copy out of evidence: still opened safely, and may be changed; ~
-                \\[end-safe-visit] opens it as usual"
-               (tuatara.buffer:buffer-name buffer)))))
+(defun copy-original (buffer)
+  "The file BUFFER's text was read from that no save of it writes, as a list
+of its path with links followed and its stamp (TUATARA.IO:PATH-STAMP): the
+file it was opened safely from once it is saved as a copy, else the file it
+visits safely, else the file whose text it shows read out (an Office
+document read as text); NIL for none."
+  (or (tuatara.buffer:buffer-local buffer :copy-of)
+      (let ((file (tuatara.buffer:buffer-file buffer))
+            (viewed (tuatara.buffer:buffer-local buffer :viewed-file)))
+        (cond ((and file (tuatara.io:safe-visit-p buffer))
+               (list (tuatara.io:resolve-links file) (tuatara.io:buffer-file-stamp buffer)))
+              (viewed (list (tuatara.io:resolve-links viewed) (tuatara.io:path-stamp viewed :failure nil)))))))
+
+(defun original-file-p (buffer target existing)
+  "True when TARGET, the file a save of BUFFER would write with its links
+followed, is the file its text was read from (COPY-ORIGINAL) under any name:
+its links lead to the same name, or EXISTING, the stamp of the file there, is
+of the file read or of the file at its name now (the same device and inode),
+as with a second name of it (a hard link) or a path through a link to its
+directory."
+  (destructuring-bind (&optional path stamp) (copy-original buffer)
+    (and path
+         (or (equal target path)
+             (tuatara.io:same-stamped-file-p existing stamp)
+             (tuatara.io:same-stamped-file-p existing (tuatara.io:path-stamp path :failure nil))))))
+
+(defun copy-kind (buffer quiet)
+  "How BUFFER, about to be saved as another file, is kept once written: NIL
+when it neither visits a file safely nor shows a file's text read out (an
+Office document read as text). Else :OCTETS when what it holds may be all the
+file held, its macros included: a file of evidence, or binary (a null octet
+among its first 64 KB, TUATARA.IO:BINARY-HEAD-P). Else as asked: :SAFE to
+keep it opened safely, :USUAL to open it as an ordinary file. With QUIET
+nothing is asked, and it is kept safe."
+  (let ((file (tuatara.buffer:buffer-file buffer))
+        (text (tuatara.buffer:buffer-text buffer))
+        (read-out (and (tuatara.buffer:buffer-local buffer :viewed-file)
+                       (not (tuatara.buffer:buffer-local buffer :picture-view)))))
+    (cond ((not (or (tuatara.io:safe-visit-p buffer) read-out)) nil)
+          ((or (and file (evidence-buffer-p buffer))
+               (tuatara.io:binary-head-p
+                (tuatara.text:rope-octets text :start 0 :end (min tuatara.io:+binary-sample+
+                                                         (tuatara.text:rope-octet-length text)))))
+           :octets)
+          (quiet :safe)
+          ((string= "y" (read-key-choice
+                         "Keep the copy safe?"
+                         '(("y" . "keep it opened safely: no mode, nothing in it acted on")
+                           ("n" . "open it as an ordinary file"))
+                         :aliases '(("RET" . "y"))
+                         :details (format nil "~:[The copy holds this text alone.~;The copy holds only the text ~
+                                               read out of the document: its macros, links and pictures are left ~
+                                               behind.~] As an ordinary file it gets its major mode, and its file ~
+                                               settings are read as *file-local-variables* says. The file it came ~
+                                               from is never written."
+                                          read-out)))
+           :safe)
+          (t :usual))))
+
+(defun take-in-copy (buffer)
+  "When BUFFER has just been saved as a copy of the file it was opened safely
+from, or of a file's text read out (COPY-KIND): keep it as chosen, and return
+the words saying so; else NIL. Kept safe, it stays opened safely, and may be
+changed when you may write the copy; \\[save-buffer] saves the copy.
+Otherwise it is opened as an ordinary file (VISIT-AS-USUAL). Either way the
+file it came from is never written by it (COPY-ORIGINAL)."
+  (destructuring-bind (&optional kind &rest original) (shiftf (tuatara.buffer:buffer-local buffer :copy-saved) nil)
+    (when kind
+      ;; it shows its own file from now on, no longer the file it was read from
+      (setf (tuatara.buffer:buffer-local buffer :copy-of) original
+            (tuatara.buffer:buffer-local buffer :viewed-file) nil)
+      (if (eq kind :usual)
+          (progn (visit-as-usual buffer)
+                 "an ordinary file now")
+          (progn
+            (setf (tuatara.io:safe-visit-p buffer) t
+                  (buffer-read-only-p buffer) (not (tuatara.io:writable-p (tuatara.buffer:buffer-file buffer))))
+            (format nil "a copy ~:[kept safe~;of the file's own octets, macros included~]: still opened safely, ~
+                         and may be changed; ~a saves the copy"
+                    (eq kind :octets) (substitute-command-keys "\\[save-buffer]")))))))
 
 (defun take-mode-of-name (buffer)
   "Give BUFFER the major mode the name of its file calls for, but for a name
@@ -134,18 +203,6 @@ THEN).")
 unless QUIET, when it is not asked and counts as answered no."
   (and (not quiet) (funcall function prompt :details details)))
 
-(defun own-file-p (buffer target existing)
-  "True when TARGET, the file a save of BUFFER as another file would write
-with its links followed, is the file BUFFER visits under another name: its
-links lead to the same name, or EXISTING, the stamp of the file there, is of
-the file BUFFER read or of its file now (the same device and inode), as with a
-second name of it (a hard link) or a path through a link to its directory."
-  (let ((file (tuatara.buffer:buffer-file buffer)))
-    (and file
-         (or (equal target (tuatara.io:resolve-links file))
-             (tuatara.io:same-stamped-file-p existing (tuatara.io:buffer-file-stamp buffer))
-             (tuatara.io:same-stamped-file-p existing (tuatara.io:path-stamp file :failure nil))))))
-
 (defun save-as-p (buffer file)
   "True when FILE, the file a save of BUFFER writes (SAVE-TARGET), is another
 than the one it visits: the save is a save as."
@@ -170,11 +227,11 @@ message; NIL when nothing refuses it. See SAVE-BUFFER-WITH-CARE."
     (cond
       (running (list "~a is already being saved (~d%)" name (tuatara.io:save-progress running)))
       (refused (list "~a" refused))
-      ((and (not as) (tuatara.io:safe-visit-p buffer))
+      ((and (not as) (tuatara.io:safe-visit-p buffer) (null (tuatara.buffer:buffer-local buffer :copy-of)))
        (list "~a is opened safely and not saved, even once made editable (~a); \\[write-file] saves it as another file"
              name (end-safe-visit-words buffer)))
-      ((and (tuatara.io:safe-visit-p buffer) (own-file-p buffer target existing))
-       (list "~a is the file ~a is opened safely from, under another name: not written over" called name))
+      ((original-file-p buffer target existing)
+       (list "~a is the file the text of ~a was read from: not written over" called name))
       ((remote-name-p path)
        (list "~a is on another machine: not saved; open it there (\\[find-file]) and save that buffer" path))
       ((and as (setf evidence (or (evidence-refusal "save" file)
@@ -215,7 +272,7 @@ when one is answered no."
                                 (format nil "Save write-protected ~a?" (tuatara.io:native-file-name target))
                                 (format nil "File ~a is write-protected; the system may refuse the save all the same."
                                         (tuatara.io:native-file-name target)))))
-       (message "Attempt to save to a file that you aren't allowed to write")
+       (message "Not saved: ~a is write-protected" (tuatara.io:native-file-name target))
        nil)
       ((and (null existing) (null (tuatara.io:path-stamp (tuatara.io:parent-path target)))
             (not (save-question quiet #'y-or-n-p*
@@ -243,10 +300,6 @@ QUIET). True when the save is under way; NIL when not."
       ;; saved later by the function itself, which asks nothing again
       (when other (tuatara.buffer:kill-buffer other))
       (return-from start-buffer-save t))
-    ;; saved as a file out of evidence, it may be changed once written (SAVED-OUT-OF-EVIDENCE)
-    (when as
-      (setf (tuatara.buffer:buffer-local buffer :saved-from-evidence)
-            (and (tuatara.io:safe-visit-p buffer) (buffer-evidence buffer) t)))
     ;; the other buffer lets go of the file before it is written: no lease of it is broken, nor its text copied
     (when other (tuatara.buffer:kill-buffer other))
     (let ((job (handler-case (tuatara.io:start-save buffer :path file :force as)
@@ -274,19 +327,21 @@ directory not there yet has the directory made, after asking. A new file whose
 name says encrypted but not by GnuPG (.age) is not written: its text would be
 there to read. Nor is a buffer that work still writes into (*SAVE-REFUSALS*),
 such as typing at a split's places, nor one opened safely, even once made
-editable, other than as another file; never as its own file under another name,
-a link to it or a second name of it (OWN-FILE-P). Saved as a file in an
-evidence directory, or a link leading to one, it is refused before anything
-is asked. Saved as a file another buffer visits, that buffer is killed after
-asking, just before the save starts, or the save is refused when it has
-changes not saved. A function of *BEFORE-SAVE-FUNCTIONS* that returns :LATER
-\(formatting first) has the save wait: it saves the buffer itself once ready.
+editable, other than as another file, its copy (COPY-KIND, TAKE-IN-COPY).
+The file a buffer opened safely, or an Office document read as text, was read
+from is never written by it, under any name, a link to it or a second name of
+it (ORIGINAL-FILE-P). Saved as a file in an evidence directory, or a link
+leading to one, it is refused before anything is asked. Saved as a file
+another buffer visits, that buffer is killed after asking, just before the
+save starts, or the save is refused when it has changes not saved. A
+function of *BEFORE-SAVE-FUNCTIONS* that returns :LATER (formatting first) has
+the save wait: it saves the buffer itself once ready.
 THEN, a function of the buffer, runs once the buffer is saved, as the next
 command when the save went on in the background, or at once when nothing
 needed saving; never when it was not saved. True when BUFFER is saved, or being
 saved; NIL when it was not. With QUIET nothing is asked, each question counting
 as answered no (the file changed on disk, write-protected, another file's
-name): the save is refused."
+name): the save is refused, and a copy is kept safe."
   (let* ((file (save-target buffer path))
          (target (tuatara.io:resolve-links file))
          (existing (tuatara.io:path-stamp target))
@@ -299,6 +354,9 @@ name): the save is refused."
            (when then (funcall then buffer))
            t)
           ((save-agreed-p buffer file target existing other quiet)
+           ;; a copy is kept as chosen once written (TAKE-IN-COPY)
+           (let ((kind (and (save-as-p buffer file) (copy-kind buffer quiet))))
+             (setf (tuatara.buffer:buffer-local buffer :copy-saved) (and kind (cons kind (copy-original buffer)))))
            (start-buffer-save buffer path file target other then quiet)))))
 
 (defun following-p (buffer)
@@ -740,15 +798,25 @@ none. With USUAL, for a file read again in a buffer taken out of its safe
 visit, only its being evidence counts (EVIDENCE-REASON), as only that keeps a
 file opened safely (\\[end-safe-visit]). The copy of a file read from
 another machine (REMOTE-COPY-P) is judged as that file is where it is read
-\(VISIT-REMOTE), not as a copy."
-  (if usual
-      (and (not (remote-copy-p path)) (evidence-reason path stamp))
-      (or (and (not (remote-copy-p path)) (untrusted-reason path stamp))
-          (and *open-binary-files-safely* (tuatara.io:binary-head-p (tuatara.io:file-head path))
-               "it looks binary (*open-binary-files-safely*)"))))
+\(VISIT-REMOTE), not as a copy. The kind of reason is a second value
+\(TUATARA.IO:SAFE-VISIT-KIND): UNTRUSTED-REASON's, or :BINARY."
+  (cond ((remote-copy-p path)
+         (and (not usual) *open-binary-files-safely* (binary-reason path)))
+        (usual (evidence-reason path stamp))
+        (t (multiple-value-bind (words kind) (untrusted-reason path stamp)
+             (if words
+                 (values words kind)
+                 (and *open-binary-files-safely* (binary-reason path)))))))
+
+(defun binary-reason (path)
+  "Why the file at PATH opens safely when it looks binary, and :BINARY, the
+kind of that reason; NIL when it does not look binary."
+  (and (tuatara.io:binary-head-p (tuatara.io:file-head path))
+       (values "it looks binary (*open-binary-files-safely*)" :binary)))
 
 (defmethod tuatara.io:host-visit-safely-reason ((host defaults-host) path &optional stamp usual)
-  "Why the file at PATH opens safely although not asked to (VISIT-SAFELY-REASON, USUAL as there)."
+  "Why the file at PATH opens safely although not asked to, and the kind of
+reason (VISIT-SAFELY-REASON, USUAL as there)."
   (visit-safely-reason path stamp usual))
 
 (defun say-why-safe (buffer &optional also)
@@ -779,6 +847,18 @@ file holds."
                          (and text (find #\/ text) (path-directory text buffer))))
                   (and copy (tuatara.buffer:buffer-file buffer)))))
     (if file (tuatara.io:native file) (buffer-visited-name buffer))))
+
+(defun shown-file-argument (prompt &key copy)
+  "The file a command works on, its native name: the one the current buffer
+shows (SHOWN-FILE), else, or with \\[universal-argument], one asked for with
+PROMPT. With COPY, the copy here of a file on another machine the buffer
+visits, for a command that reads only what the file holds. A file on another
+machine is refused otherwise, saying so: the command works on files here."
+  (let* ((shown (and (not (prefix nil)) (shown-file (current-buffer) :copy copy)))
+         (path (or shown (read-path prompt))))
+    (when (remote-name-p path)
+      (refuse "~a is on another machine: this works on files here" (escape-controls path)))
+    (tuatara.io:native (tuatara.io:expand-path path))))
 
 (define-command show-file-name (:cursors :once)
   "Say the full name of the file the current buffer shows, its directory and

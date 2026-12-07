@@ -19,7 +19,7 @@
 string as UTF-8, in the order given, stored uncompressed, as octets. A
 ZIP-ERROR, before anything is made, when the archive would pass what a zip
 archive without zip64 holds: 4 GB in all, 65,534 entries (65,535 would
-mark a zip64 archive), or a name of 65,535 octets."
+mark a zip64 archive), or a name of more than 65,535 octets."
   (let* ((entries (mapcar (lambda (entry)
                             (let ((data (cdr entry)))
                               (cons (tuatara.text:string-octets (car entry))
@@ -27,8 +27,10 @@ mark a zip64 archive), or a name of 65,535 octets."
                           entries))
          (size (+ 22 (loop for (name . data) in entries sum (+ 30 46 (* 2 (length name)) (length data)))))
          (out (progn
-                (when (or (>= size #xFFFFFFFF) (>= (length entries) #xFFFF)
-                          (some (lambda (entry) (> (length (car entry)) #xFFFF)) entries))
+                (let ((long (find-if (lambda (entry) (> (length (car entry)) #xFFFF)) entries)))
+                  (when long
+                    (zip-fail "a name of ~:d octets is longer than a zip archive holds" (length (car long)))))
+                (when (or (>= size #xFFFFFFFF) (>= (length entries) #xFFFF))
                   (zip-fail "~:d entries of ~:d octets in all are too many for a zip archive without zip64"
                             (length entries) size))
                 (make-array size :element-type '(unsigned-byte 8))))
@@ -162,6 +164,9 @@ a way not read, or damaged."
     (when (and (> size (* 1024 1024)) (> size (* *zip-largest-ratio* (max 1 packed))))
       (zip-fail "~a grows ~d times when unpacked: an archive made to fill the memory" name (floor size (max 1 packed))))
     (when (> (+ data packed) (length octets)) (zip-fail "a damaged zip archive: ~a ends too soon" name))
+    ;; stored, its two sizes are one: told before anything is copied
+    (when (and (eql method 0) (/= packed size))
+      (zip-fail "a damaged zip archive: ~a is stored but its two sizes differ" name))
     (let ((out (case method
                  (0 (subseq octets data (+ data packed)))
                  (8 (inflate octets :start data :end (+ data packed) :limit (max 1 size) :size (max 1 size)))

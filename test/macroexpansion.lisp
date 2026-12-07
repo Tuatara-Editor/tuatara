@@ -99,7 +99,7 @@ in *Macro expansion*; with C-u the expansion goes in after the call.")
         (when symbol (fmakunbound symbol) (unintern symbol :tuatara-user))))))
 
 (define-test (macroexpansion size-and-depth-bounded)
-  ;; a very deep or long call, or #* asking for a huge vector, is refused without reading it
+  ;; a very deep or long call, or #( or #* asking for a huge vector, is refused without reading it
   (let ((package (find-package :tuatara-user)))
     (flet ((refusal (text)
              (nth-value 1 (tuatara.defaults::read-expansion-call text package))))
@@ -108,7 +108,9 @@ in *Macro expansion*; with C-u the expansion goes in after the call.")
       (is string= "it is too long to read"
           (refusal (format nil "(list ~a)" (make-string 70000 :initial-element #\1))))
       (is string= "#* in it would make a vector too long" (refusal "(list #10000000000000*1)"))
-      (false (refusal "(list #3*101)")))))
+      (false (refusal "(list #3*101)"))
+      (is string= "#( in it would make a vector too long" (refusal "(list #100000(x))"))
+      (false (refusal "(list #3(x))")))))
 
 (define-modal-test (macroexpansion only-the-call-is-read)
   ;; the call is read once, #. refused, and anything after it is refused rather than evaluated

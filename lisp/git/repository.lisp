@@ -81,12 +81,12 @@ for (named after the address when nothing is typed), cloned there."
         (let* ((name (let ((base (car (last (tuatara.text:split-words address '(#\/ #\:))))))
                        (if (and base (uiop:string-suffix-p base ".git")) (subseq base 0 (- (length base) 4)) base)))
                (path (string-trim '(#\Space)
-                                  (read-string (format nil "Put ~a at: " (escape-controls address))
+                                  (read-string (format nil "Put ~a at: " address)
                                                :initial (or name "")))))
           (if (git-inside-path-p path)
               (git-over-network "Adding a submodule" top (list "submodule" "add" "--" address path)
-                                (format nil "Added the submodule ~a" (escape-controls path)))
-              (message "Not a path within the repository: ~a" (escape-controls path))))))))
+                                (format nil "Added the submodule ~a" path))
+              (message "Not a path within the repository: ~a" path)))))))
 
 (define-command git-submodule-update (:cursors :once)
   "Check every submodule out at the commit this repository records (cloning
@@ -108,7 +108,7 @@ at the newest commit of the branch each follows instead."
     (git-ask-submodule "Remove submodule: " top
                        (lambda (path)
                          (when (yes-or-no-p* (format nil "Remove the submodule ~a and its directory?"
-                                                     (escape-controls path))
+                                                     path)
                                              :details "Changes in it are lost.")
                            (start-git-job "Removing a submodule"
                                           (lambda (job)
@@ -116,7 +116,7 @@ at the newest commit of the branch each follows instead."
                                             (git-job-output job top (list "rm" "-f" "--" path)))
                                           (lambda (text)
                                             (declare (ignore text))
-                                            (message "Removed the submodule ~a" (escape-controls path)))
+                                            (message "Removed the submodule ~a" path))
                                           :after (lambda () (git-refresh-repository top))))))))
 
 (define-command git-submodule-status (:cursors :once)
@@ -173,11 +173,11 @@ Reads and writes the file: call it from a thread working in the background."
     (if (and kind (not (eq kind :regular)))
         (format nil "~a is not a file of its own: not written" (abbreviated-path file))
         (let ((old (if kind
-                       (tuatara.io:file-octets file :limit (* 16 1024 1024))
+                       (tuatara.io:file-octets file :limit (* 16 1024 1024) :follow nil)
                        (make-array 0 :element-type '(unsigned-byte 8)))))
           (if (member pattern (uiop:split-string (tuatara.text:lenient-string old) :separator '(#\Newline))
                       :test #'string=)
-              (format nil "~a is in ~a already" (escape-controls pattern) (abbreviated-path file))
+              (format nil "~a is in ~a already" pattern (abbreviated-path file))
               (progn
                 (tuatara.io:ensure-directories file)
                 (tuatara.io:replace-file
@@ -188,7 +188,7 @@ Reads and writes the file: call it from a thread working in the background."
                               (if (and (plusp (length old)) (/= 10 (aref old (1- (length old))))) #(10) #())
                               (tuatara.text:string-octets (format nil "~a~%" pattern)))
                  :mode (if kind (logand #o7777 (tuatara.io:stamp-mode (tuatara.io:path-stamp file :follow nil))) #o666))
-                (values (format nil "~a ignored, in ~a" (escape-controls pattern) (abbreviated-path file)) t)))))))
+                (values (format nil "~a ignored, in ~a" pattern (abbreviated-path file)) t)))))))
 
 (defun git-add-ignore-pattern (file pattern top)
   "Add PATTERN to FILE, a file of patterns git ignores (GIT-WRITE-IGNORE-PATTERN),
@@ -294,7 +294,7 @@ that is not."
   (let ((prefix (string-trim '(#\Space #\/) (read-string prompt))))
     (if (git-inside-path-p prefix)
         prefix
-        (progn (message "Not a directory within the repository: ~a" (escape-controls prefix)) nil))))
+        (progn (message "Not a directory within the repository: ~a" prefix) nil))))
 
 (defun git-subtree (verb doing done)
   "Run git subtree VERB (add, pull, push) over the network for a directory, a
@@ -335,7 +335,7 @@ with =b in the subtree menu)."
     (let ((prefix (git-read-prefix "Subtree directory to split: ")))
       (when prefix
         (git-run "Splitting a subtree" top (append (list "subtree" "split" (format nil "--prefix=~a" prefix)) switches)
-                 (lambda (text) (format nil "~a split off, ending at ~a" (escape-controls prefix)
+                 (lambda (text) (format nil "~a split off, ending at ~a" prefix
                                         (string-trim '(#\Newline #\Space)
                                                      (car (last (tuatara.text:split-words text '(#\Newline))))))))))))
 
@@ -366,7 +366,7 @@ said so, when one is not within it (GIT-INSIDE-PATH-P) or none is given."
     (cond ((null directories) (message "No directory given") nil)
           ((find-if-not #'git-inside-path-p directories)
            (message "Not a directory within the repository: ~a"
-                    (escape-controls (find-if-not #'git-inside-path-p directories)))
+                    (find-if-not #'git-inside-path-p directories))
            nil)
           (t directories))))
 

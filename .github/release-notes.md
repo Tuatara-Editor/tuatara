@@ -12,7 +12,7 @@ For x86-64 Linux. Download what you need and `SHA256SUMS`, and check them first:
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
-**AppImage** is one file, nothing installed. `Tuatara-x86_64.AppImage` is for systems with glibc 2.43 or later (Ubuntu 26.04, Fedora 44 and newer); its window follows the desktop's light or dark style. `ldd --version` says which glibc you have. 0.90.40 was the last release with a legacy AppImage; later ones need glibc 2.43 and GTK 4.20 or later. Run it like this:
+**AppImage** is one file, nothing installed. `Tuatara-x86_64.AppImage` is for systems with glibc 2.43 or later (Ubuntu 26.04, Fedora 44 and newer); its window follows the desktop's light or dark style. `ldd --version` says which glibc you have. It needs GTK 4.20 or later too. Run it like this:
 
 ```sh
 chmod +x Tuatara-x86_64.AppImage
@@ -35,7 +35,7 @@ Some features use programs of the system, and say so when one is missing (bubble
 
 ## Trying it
 
-`M-x tuatara-tutor` teaches the modal keys by editing a text with them. The modal keys (DONKEY) are on by default: Escape for normal, `i` for insert; `(setf *modal-editing* nil)` in `~/.config/tuatara/init.lisp` gives plain Emacs-style keys. `M-x check-health` says what Tuatara finds on your system.
+`M-x tuatara-tutor` teaches the modal keys by editing a text with them. The modal keys are on by default: Escape for normal, `i` for insert; `(setf *modal-editing* nil)` in `~/.config/tuatara/init.lisp` gives plain Emacs-style keys. `M-x check-health` says what Tuatara finds on your system.
 
 ## Telling us
 

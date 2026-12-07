@@ -231,7 +231,7 @@ another machine or not there."
                    (not (and stamp (evidence-inode-p stamp)))
                    (ignoring-errors-reported ("marking ~a as come from outside" path)
                      (tuatara.io:set-path-xattr path *origin-mark*
-                                                (if (remote-name-p origin) origin (format nil "file://~a" origin)))))
+                                                (if (remote-name-p origin) origin (path-uri origin)))))
         (state-list-put *from-outside* (list (tuatara.io:slash-ended (place-kept-from-outside path)))))
       (sb-ext:atomic-incf (car *marks-made*)))))
 
@@ -267,31 +267,31 @@ it is remembered instead. BODY's values."
 
 (defparameter *in-evidence-words* "it is in the evidence directory "
   "How the reason a file in an evidence directory opens safely begins
-\(EVIDENCE-VISIT-REASON), by which such a reason is told (EVIDENCE-REASON-P).")
+\(EVIDENCE-VISIT-REASON).")
 
 (defparameter *second-name-words*
   "it has more than one name, and one may be in an evidence directory (*evidence-directories*)"
   "The reason a file with another name that may be in an evidence directory opens safely (EVIDENCE-REASON).")
 
 (defun evidence-reason (path &optional stamp look)
-  "Why the file at PATH, a full native name, is evidence, a phrase, or NIL: it
-is in an evidence directory (EVIDENCE-VISIT-REASON, links followed), or, by
-its STAMP, has another name that may be in one (EVIDENCE-INODE-P). With LOOK
-and no STAMP, its stamp is looked at, while evidence directories are set, only
-once its path has shown it is in none: looking reads the links on the way,
-which changes their access times."
-  (cond ((evidence-visit-reason path))
-        ((let ((stamp (or stamp (and look (evidence-rules) (tuatara.io:path-stamp path :failure nil)))))
-           (and stamp (evidence-inode-p stamp)))
-         *second-name-words*)))
+  "Why the file at PATH, a full native name, is evidence, a phrase, or NIL, and
+as a second value the kind of reason (TUATARA.IO:SAFE-VISIT-KIND): :EVIDENCE
+when it is in an evidence directory (EVIDENCE-VISIT-REASON, links followed),
+or :SECOND-NAME when, by its STAMP, it has another name that may be in one
+\(EVIDENCE-INODE-P). With LOOK and no STAMP, its stamp is looked at, while
+evidence directories are set, only once its path has shown it is in none:
+looking reads the links on the way, which changes their access times."
+  (let ((words (evidence-visit-reason path)))
+    (cond (words (values words :evidence))
+          ((let ((stamp (or stamp (and look (evidence-rules) (tuatara.io:path-stamp path :failure nil)))))
+             (and stamp (evidence-inode-p stamp)))
+           (values *second-name-words* :second-name)))))
 
-(defun evidence-reason-p (why)
-  "True when WHY, the reason a file opened safely, is one EVIDENCE-REASON gives:
-the file was evidence, or had another name that might be, when it opened. A
-reason of another kind cannot be taken for one, as every other names a place
-from / or ~."
-  (and (stringp why)
-       (or (eql 0 (search *in-evidence-words* why)) (string= why *second-name-words*))))
+(defun evidence-kind-p (kind)
+  "True when KIND, the kind of reason a file opened safely for
+\(TUATARA.IO:SAFE-VISIT-KIND), is one EVIDENCE-REASON gives: the file was
+evidence, or had another name that might be, when it opened."
+  (and (member kind '(:evidence :second-name)) t))
 
 (defun untrusted-reason (path &optional stamp)
   "Why the file or directory at PATH came from outside and is not trusted, a
@@ -302,25 +302,32 @@ links followed), or has another name that may be in an evidence directory
 \(UNTRUSTED-DIRECTORY-OF), in the cache's copies of outside files
 \(UNTRUSTED-CACHE-P), or it or a directory holding it is marked as come from
 outside (ORIGIN-MARKED-PLACE). When *UNTRUSTED-DIRECTORIES* cannot be read,
-every file is untrusted, and the reason says so."
+every file is untrusted, and the reason says so. The kind of reason is a
+second value (TUATARA.IO:SAFE-VISIT-KIND): EVIDENCE-REASON's for evidence,
+else :UNTRUSTED."
   (let* ((path (or (ignoring-errors-reported ("expanding ~a" path) (tuatara.io:native (tuatara.io:expand-path path)))
                    path))
          (directory nil)
          (marked nil)
          (how nil)
-         (local (not (remote-name-p path))))
-    ;; evidence first: what follows reads the links on the way, which would change their access times
-    (cond ((evidence-reason path stamp local))
-          ((eq (setf directory (untrusted-directory-of path)) t) "*untrusted-directories* could not be read")
-          (directory (format nil "it is in ~a (*untrusted-directories*)" directory))
-          ((and local (untrusted-cache-p path)) "it is a copy of a file from outside, in Tuatara's cache")
-          ((and local (progn (setf (values marked how) (origin-marked-place path)) marked))
-           (let ((words (if (eq how :kept)
-                            "kept as come from outside (made from an untrusted file where no mark could be written)"
-                            "marked as come from outside (user.xdg.origin.url)")))
-             (if (string= (string-right-trim "/" path) marked)
-                 (format nil "it is ~a" words)
-                 (format nil "~a, holding it, is ~a" marked words)))))))
+         (local (not (remote-name-p path)))
+         (kind :untrusted)
+         (words
+           ;; evidence first: what follows reads the links on the way, which would change their access times
+           (cond ((multiple-value-bind (words evidence) (evidence-reason path stamp local)
+                    (and words (setf kind evidence) words)))
+                 ((eq (setf directory (untrusted-directory-of path)) t) "*untrusted-directories* could not be read")
+                 (directory (format nil "it is in ~a (*untrusted-directories*)" directory))
+                 ((and local (untrusted-cache-p path)) "it is a copy of a file from outside, in Tuatara's cache")
+                 ((and local (progn (setf (values marked how) (origin-marked-place path)) marked))
+                  (let ((words
+                          (if (eq how :kept)
+                              "kept as come from outside (made from an untrusted file where no mark could be written)"
+                              "marked as come from outside (user.xdg.origin.url)")))
+                    (if (string= (string-right-trim "/" path) marked)
+                        (format nil "it is ~a" words)
+                        (format nil "~a, holding it, is ~a" marked words)))))))
+    (values words (and words kind))))
 
 (defun untrusted-path-p (path)
   "True when the file or directory at PATH came from outside and is not
@@ -575,12 +582,14 @@ answered l."
         (multiple-value-bind (answer evidence) (ask-project-trust root :again t)
           ;; an answer forgotten has told them already
           (when answer (run-hook *trust-changed-functions* root))
-          (message "~a ~a" (abbreviated-path root)
-                   (cond (evidence (format nil "cannot be trusted: ~a" evidence))
-                         ((eq answer :trusted) "is trusted")
-                         ((project-trusted-p root) "is trusted all the same: it is outside *untrusted-directories*")
-                         ((and (eq answer :look-only)
-                               (not (member (real-directory root) (state-list-entries *look-only*) :test #'equal)))
-                          "is looked at only all the same: a directory holding it is")
-                         ((eq answer :look-only) "is looked at only")
-                         (t "will be asked about again")))))))
+          ;; what stands now, whichever answer was given: a yes not confirmed keeps the answer before
+          (let ((real (real-directory root)))
+            (message "~a ~a" (abbreviated-path root)
+                     (cond (evidence (format nil "cannot be trusted: ~a" evidence))
+                           ((and (project-look-only-p root)
+                                 (not (member real (state-list-entries *look-only*) :test #'equal)))
+                            "is looked at only all the same: a directory holding it is")
+                           ((project-look-only-p root) "is looked at only")
+                           ((member real (state-list-entries *trusted*) :test #'equal) "is trusted")
+                           ((project-trusted-p root) "is trusted all the same: it is outside *untrusted-directories*")
+                           (t "will be asked about again"))))))))

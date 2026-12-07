@@ -30,6 +30,14 @@ FUNCTION's values."
 \(CALL-WITH-QUESTION-DETAILS)."
   `(call-with-question-details ,details (lambda () ,@body)))
 
+(defvar *answer-replay* nil
+  "While one command runs at many places in turn, a cons: the answers to give
+before asking for any, and those given so far, newest first. Each answer is
+a list of its kind, :KEY for READ-KEY or :TEXT for READ-STRING, the prompt it
+answered, and what was answered. So what the command asks for is asked once
+and given at every place; a question asked differently there is asked
+anew.")
+
 (defun password-prompt (prompt)
   "PROMPT, a question for a secret ending in \": \", as it is asked, in the
 frame of a client on another machine (CLIENT-FAR-P), saying that what is
@@ -50,9 +58,11 @@ so that one asked for a program can close when the program has gone on
 without it. Returns the string, which the caller should wipe (WIPE-STRING)
 once it has handed it on. Every copy not returned is wiped, the question given up
 \(\\[keyboard-quit]) too. DETAILS are shown beside it while it is asked
-\(CALL-WITH-QUESTION-DETAILS)."
+\(CALL-WITH-QUESTION-DETAILS). One command run at many places asks at each
+\(*ANSWER-REPLAY*), the secret given at none of the others."
   (asking-with-details (details)
     (let* ((*minibuffer-hidden* t)
+           (*answer-replay* nil)
            (tuatara.runtime:*secret-at-hand* t)
            (prompt (password-prompt prompt))
            (first (read-string prompt :fresh fresh :update update))
@@ -60,7 +70,7 @@ once it has handed it on. Every copy not returned is wiped, the question given u
       (if (not confirm)
           first
           (unwind-protect
-               (let ((second (read-string "Again: " :update update)))
+               (let ((second (read-string (password-prompt "Again: ") :update update)))
                  (unwind-protect
                       (if (string= first second)
                           (setf returned first)
@@ -253,14 +263,6 @@ a key to be handled after the choice waiting for all the candidates is made."
        ;; a secret pasted is left in the answer alone
        (when *minibuffer-hidden* (wipe-string (tuatara.frontend:event-text event)))
        nil))))
-
-(defvar *answer-replay* nil
-  "While one command runs at many places in turn, a cons: the answers to give
-before asking for any, and those given so far, newest first. Each answer is
-a list of its kind, :KEY for READ-KEY or :TEXT for READ-STRING, the prompt it
-answered, and what was answered. So what the command asks for is asked once
-and given at every place; a question asked differently there is asked
-anew.")
 
 (defun replayed-answer (kind prompt)
   "Two values: the next answer that *ANSWER-REPLAY* holds to give, when it is
@@ -708,7 +710,14 @@ Signals QUIT on abort."
                           items
                           (mapcar (lambda (c) (if (stringp c) (make-candidate c) c)) items))))
          (table (if (functionp table)
-                    (lambda (input) (funcall normalise (funcall table input)))
+                    ;; the same list given again, nothing added at its end, gives the same candidates, so
+                    ;; that what is typed next narrows those that matched (NARROWED-CANDIDATES)
+                    (let ((seen nil) (seen-end nil) (made nil))
+                      (lambda (input)
+                        (let ((items (funcall table input)))
+                          (unless (and (eq items seen) (consp seen-end) (null (cdr seen-end)))
+                            (setf seen items seen-end (last items) made (funcall normalise items)))
+                          made)))
                     (funcall normalise table)))
          (completion (make-completion table :annotate annotate :require-match require-match :history history
                                             :separator separator :filter filter :select select :reselect reselect

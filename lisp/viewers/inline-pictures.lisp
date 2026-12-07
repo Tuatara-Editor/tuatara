@@ -212,11 +212,8 @@ reading it (READ-PICTURE-SIZE-LATER), until that job is taken in.")
   "The kind (TUATARA.IO:OCTETS-KIND's keyword), width and height in pixels of
 the picture at PATH as its file's first octets give them, as a list, or NIL
 when it is no picture the image view draws, cannot be read, or gives no size."
-  (let* ((head (tuatara.io:file-head path))
-         (kind (and head (nth-value 1 (tuatara.io:octets-kind head)))))
-    (multiple-value-bind (width height)
-        (and kind (assoc kind *image-formats*) (tuatara.io:octets-picture-size head))
-      (and width (plusp width) (plusp height) (list kind width height)))))
+  (multiple-value-bind (width height kind) (tuatara.io:file-picture-size path)
+    (and kind (assoc kind *image-formats*) (plusp width) (plusp height) (list kind width height))))
 
 (defun keep-picture-size (path stamp size-of seconds)
   "Keep, for the picture file at PATH, that it was looked at now with STAMP
@@ -458,8 +455,11 @@ one with what the fold hides; NIL when there is none (a
 
 (defmethod picture-source-size (buffer (source string))
   "A file's kind and size from its header (INLINE-PICTURE-SIZE), read in a
-job of BUFFER's on a remote file system."
-  (inline-picture-size source buffer))
+job of BUFFER's on a remote file system; NIL for a file whose picture could
+not be drawn (INLINE-PICTURE-FAILED-P), so that its line is shown as
+written rather than as blank rows."
+  (unless (inline-picture-failed-p source)
+    (inline-picture-size source buffer)))
 
 (defmethod picture-source-words ((source string))
   "A file's name and its size, [picture: diagram.png, 800×600]; NIL when its
@@ -494,8 +494,24 @@ gives no size yet is shown as its text."
 
 (defvar *inline-picture-images* (make-hash-table :test 'equal)
   "The pictures drawn to be shown among lines of text, by (PATH STAMP WIDTH
-HEIGHT): :PENDING while one is drawn, :FAILED when none could be, else
-\(IMAGE . USED), USED the count of *INLINE-PICTURE-USES* it was last shown at.")
+HEIGHT): :PENDING while one is drawn, the count of *INLINE-PICTURE-USES* it
+failed at when none could be, else (IMAGE . USED), USED the count it was
+last shown at.")
+
+(defvar *inline-pictures-failed* (make-hash-table :test 'equal)
+  "The picture files whose picture could not be drawn, each by its path, the
+stamp it had then (as *INLINE-PICTURE-SIZES* keeps it).")
+
+(defparameter *inline-pictures-failed-kept* 256
+  "The most pictures that could not be drawn kept as such in
+*INLINE-PICTURE-IMAGES* (and in *INLINE-PICTURES-FAILED*): past it the half
+that failed longest ago is forgotten, to be tried again when next in sight.")
+
+(defun inline-picture-failed-p (path)
+  "True when the picture of the file at PATH could not be drawn, and the file
+is unchanged since (*INLINE-PICTURES-FAILED*)."
+  (multiple-value-bind (stamp known) (gethash path *inline-pictures-failed*)
+    (and known (eq stamp (second (gethash path *inline-picture-sizes*))))))
 
 (defvar *inline-picture-uses* 0
   "How many times a picture kept in *INLINE-PICTURE-IMAGES* has been asked for:
@@ -521,29 +537,29 @@ wanted) is forgotten, to be drawn again when it is next in sight."
     (case (tuatara.runtime:job-status job)
       (:stopped (when (eq (gethash key *inline-picture-images*) :pending)
                   (remhash key *inline-picture-images*)))
-      (t (setf (gethash key *inline-picture-images*)
-               (if (and image (eq (tuatara.runtime:job-status job) :done))
-                   (cons image (incf *inline-picture-uses*))
-                   :failed))))
+      (t (if (and image (eq (tuatara.runtime:job-status job) :done))
+             (setf (gethash key *inline-picture-images*) (cons image (incf *inline-picture-uses*)))
+             (progn (setf (gethash key *inline-picture-images*) (incf *inline-picture-uses*))
+                    (when (>= (hash-table-count *inline-pictures-failed*) *inline-pictures-failed-kept*)
+                      (clrhash *inline-pictures-failed*))
+                    (setf (gethash (first key) *inline-pictures-failed*) (second key))))))
     (forget-pictures-past *inline-picture-memory*)))
-
-(defparameter *inline-pictures-failed-kept* 256
-  "The most pictures that could not be drawn kept as such in
-*INLINE-PICTURE-IMAGES*: past it they are all forgotten, and tried again
-when next in sight.")
 
 (defun forget-pictures-past (memory &optional (table *inline-picture-images*))
   "Let go of the pictures of TABLE (*INLINE-PICTURE-IMAGES* unless given, each
 entry (IMAGE . USED) as kept there) shown least lately until those kept take
 no more than MEMORY octets; and of those that could not be drawn, once more
-than *INLINE-PICTURES-FAILED-KEPT* are."
+than *INLINE-PICTURES-FAILED-KEPT* are, those that failed longest ago, down
+to half of that."
   (let ((kept '()) (failed '()))
     (loop for key being the hash-keys of table using (hash-value entry)
           do (cond ((consp entry)
                     (push (list (cdr entry) key (length (tuatara.frontend:image-pixels (car entry)))) kept))
-                   ((eq entry :failed) (push key failed))))
+                   ((integerp entry) (push (cons entry key) failed))))
     (when (> (length failed) *inline-pictures-failed-kept*)
-      (dolist (key failed) (remhash key table)))
+      (loop repeat (- (length failed) (floor *inline-pictures-failed-kept* 2))
+            for (nil . key) in (sort failed #'< :key #'car)
+            do (remhash key table)))
     (loop with total = (reduce #'+ kept :key #'third)
           for (nil key octets) in (sort kept #'< :key #'first)
           while (> total memory)

@@ -8,8 +8,9 @@ editors to the reference environment's cores and memory. By hand:
 
   python3 -I tools/benchmark/harness.py --data DIR --scratch DIR --out FILE.jsonl
       [--wrap COMMAND] [--editors emacs,emacs-writable,neovim,helix,tuatara]
-      [--files csv,log,org,json] [--repetitions 3] [--typing-keys 100] [--page-keys 40]
-      [--scenario keys|replace] [--rows 40] [--columns 120] [--limit 120] [--keep-homes]
+      [--files csv,huge,log,org,json] [--repetitions 3] [--typing-keys 100] [--page-keys 40]
+      [--scenario keys|replace] [--rows 40] [--columns 120] [--quiet-ms 100] [--rest-ms 400]
+      [--limit 120] [--keep-homes] [--record DIR]
 
 DIR for --data is what make-data.py wrote. --scratch is a directory the
 harness may empty and fill: each editor's home is made there afresh for each
@@ -50,7 +51,6 @@ import argparse
 import codecs
 import fcntl
 import glob
-import importlib.util
 import json
 import os
 import platform
@@ -68,18 +68,10 @@ import termios
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from keys import EDITORS  # noqa: E402
+from screen import Screen  # noqa: E402
 
-
-def load(name):
-    """Load the module NAME.py that sits beside this file."""
-    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-Screen = load("screen").Screen
-EDITORS = load("keys").EDITORS
 PAGE = os.sysconf("SC_PAGE_SIZE")
 FREEZE_MS = 1000
 REPLACE_SENTENCE = "the quick brown fox jumps over the lazy dog"
@@ -367,7 +359,7 @@ class Session:
         PACED, when given, is sent first one key at a time, one every 150 ms as
         a person types, not timed; the times are those of KEYS alone. SHOWS is
         as for WAIT; IDLE is None when the editor was still busy IDLE_LIMIT
-        seconds after the screen settled. SETTLE nil sends at once, without
+        seconds after the screen settled. SETTLE false sends at once, without
         first waiting for the rest time, as a person goes on who sees the
         screen ready."""
         if settle:
@@ -674,7 +666,6 @@ def run_replace(editor, entry, data, args, wrap):
     shutil.copyfile(os.path.join(data, entry["path"]), copy)
     warm_cache(copy)
     cast = os.path.join(args.record, editor + ".cast") if args.record else None
-    # the copy named from the scratch directory, so that no editor shows where that directory is
     session = Session(wrap, keys["command"] + [os.path.basename(copy)], env, args.rows, args.columns,
                       args.quiet_ms / 1000, args.rest_ms / 1000, cast, cwd=env["HOME"])
     case = "open"

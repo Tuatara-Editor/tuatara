@@ -32,7 +32,7 @@ the system finds it; NIL when it is not there."
     (let ((found (%realpath name (sb-sys:int-sap 0))))
       (unless (null-pointer-p found)
         (unwind-protect (tuatara.text:octets-string (sap-octets found))
-          (%free found))))))
+          (foreign-free found))))))
 
 (defun real-path-so-far (path)
   "PATH with every link in it followed and . and .. taken out as far as it is
@@ -147,7 +147,8 @@ in, held open."
   "Make the directory PATH, and each directory above it that is not there,
 for you alone (mode 700) from the moment it is made; those above it there
 already are left as they are. PATH itself, when it is there already, is made
-yours alone (700) when it is yours and others may use it. Returns PATH's
+yours alone (700) when it is yours and others may use it; a symbolic link
+there is followed, but what it leads to is left as it is. Returns PATH's
 native name, ending in /. A FILE-SYSTEM-ERROR when one cannot be made, when
 something not a directory is in the way, or when PATH is someone else's."
   (let ((name (slash-ended (native path))))
@@ -158,13 +159,17 @@ something not a directory is in the way, or when PATH is someone else's."
                  (handler-case (make-directory level #o700)
                    ;; made meanwhile by another session: what counts is that it is there now
                    (file-system-error (e) (unless (path-stamp level) (error e)))))))
-    (unless (eq (path-kind name) :directory)
-      (error 'file-system-error :operation "make the directory" :path name :reason "something else is there"))
-    (let ((stat (sb-posix:stat name)))
-      (unless (= (sb-posix:stat-uid stat) (sb-posix:getuid))
-        (error 'file-system-error :operation "keep files in" :path name :reason "the directory is someone else's"))
-      (unless (zerop (logand (sb-posix:stat-mode stat) #o077))
-        (sb-posix:chmod name (logand (sb-posix:stat-mode stat) #o700))))
+    (let ((stamp (path-stamp name)))
+      (unless (and stamp (eq (stamp-kind stamp) :directory))
+        (error 'file-system-error :operation "make the directory" :path name :reason "something else is there"))
+      (unless (= (stamp-uid stamp) (sb-posix:getuid))
+        (error 'file-system-error :operation "keep files in" :path name :reason "the directory is someone else's")))
+    ;; the mode of the directory itself, never of what a link there leads to
+    (let* ((itself (string-right-trim "/" name))
+           (own (path-stamp itself :follow nil)))
+      (when (and own (eq (stamp-kind own) :directory) (logtest (stamp-mode own) #o077))
+        (unless (set-path-mode itself (logand (stamp-mode own) #o700))
+          (fail "make private" itself))))
     name))
 
 (defun remove-file (path)
@@ -372,7 +377,7 @@ copied so far, a clone's all at once."
   (when (or (and (clone-fd in out) (progn (when progress (funcall progress (stamp-size stamp))) t))
             (copy-fd-contents in out (stamp-size stamp) :path to-path :cancel cancel :progress progress))
     (copy-xattrs in out)
-    (sb-posix:fchmod out (logand (stamp-mode stamp) #o777))
+    (check-call (%fchmod out (logand (stamp-mode stamp) #o777)) "set the mode of" to-path)
     (check-call (set-fd-modification-time out (stamp-mtime stamp)) "set the time of" to-path)
     t))
 
@@ -496,7 +501,7 @@ their paths, for messages), DEPTH directories down the tree (CHECK-TREE-DEPTH)."
                                                 cancel progress skipped (1+ depth))
                            (setf whole nil)))
                        (copy-xattrs from-fd to-fd)
-                       (sb-posix:fchmod to-fd (logand (stamp-mode stamp) #o777))
+                       (check-call (%fchmod to-fd (logand (stamp-mode stamp) #o777)) "set the mode of" to-path)
                        (check-call (set-fd-modification-time to-fd (stamp-mtime stamp)) "set the time of" to-path)
                        whole)
                   (sb-posix:close to-fd)))
@@ -875,8 +880,9 @@ when neither is."
 TRASH-FOR says: .Trash/UID under a shared .Trash an administrator made, else
 .Trash-UID, the first that is sound (DRIVE-TRASH-SOUND-P), made where it is
 not there yet. One already there that is not a directory of yours itself (a
-symbolic link put there) is left alone, nothing made where it leads. A
-FILE-SYSTEM-ERROR when neither will do."
+symbolic link put there), or whose files/ or info/ is not, is left alone,
+nothing made or changed where it leads. A FILE-SYSTEM-ERROR when neither will
+do."
   (let* ((uid (sb-posix:getuid))
          (shared (path-join top ".Trash"))
          (shared-stamp (path-stamp shared :follow nil)))
@@ -887,8 +893,10 @@ FILE-SYSTEM-ERROR when neither will do."
                            (list (path-join top (format nil ".Trash-~d/" uid))))
                    (error 'file-system-error :operation "put in the trash" :path path
                                              :reason "the trash on its drive has links in it or is not yours"))
-      (when (and (or (null (path-stamp (string-right-trim "/" trash) :follow nil :failure nil))
-                     (real-directory-p trash :owner uid))
+      (when (and (every (lambda (path)
+                          (or (null (path-stamp (string-right-trim "/" path) :follow nil :failure nil))
+                              (real-directory-p path :owner uid)))
+                        (list trash (path-join trash "files/") (path-join trash "info/")))
                  (tuatara.runtime:ignoring-errors-reported ("making the trash ~a" trash) (ensure-trash trash))
                  (drive-trash-sound-p trash top))
         (return trash)))))

@@ -36,15 +36,14 @@ drawing them small.")
 (define-record (inner-picture (:constructor make-inner-picture (label place width height source &optional region))
                               (:copier nil))
   "One picture a file keeps: LABEL, what it is in words (page 2 of 3, a
-smaller copy, its name); PLACE, where it lies in the file in words; its
-WIDTH and HEIGHT in pixels (NIL when not said); SOURCE, how it is drawn,
-\(:FRAME N), the file's own picture N, from 0, (:LAYER N), a Photoshop layer
-a TIFF keeps, its picture N counted among its pages and layers, (:OCTETS
-START LENGTH KIND), a picture of KIND kept in the file's octets from START,
-\(:APNG-FRAME N), an
-animated PNG's frame N from 0 (or :PICTURE, its picture data) made a PNG of
-its own, or NIL when it has no pixels;
-REGION, (X Y), where it lies on the picture shown, for a layer."
+smaller copy, its name); PLACE, where it lies in the file in words; its WIDTH
+and HEIGHT in pixels (NIL when not said); SOURCE, how it is drawn, \(:FRAME
+N), the file's own picture N, from 0, (:LAYER N), a Photoshop layer a TIFF
+keeps, its picture N counted among its pages and layers, (:OCTETS START LENGTH
+KIND), a picture of KIND kept in the file's octets from START, \(:APNG-FRAME
+N), an animated PNG's frame N from 0 (or :PICTURE, its picture data) made a
+PNG of its own, or NIL when it has no pixels; REGION, (X Y), where it lies on
+the picture shown, for a layer."
   (label nil :documentation "What INNER-PICTURE is, in words.")
   (place nil :documentation "Where INNER-PICTURE lies in its file, in words.")
   (width nil :documentation "The width of INNER-PICTURE in pixels, or NIL.")
@@ -154,9 +153,9 @@ OCTETS."
 
 (defun photoshop-layer-pictures (layers base frame)
   "INNER-PICTURE records of LAYERS (PHOTOSHOP-LAYERS), the first that has
-pixels its file's picture FRAME (:LAYER), as two values: the records and the frame
-after the last; BASE, the octet of the file the layers' offsets count from.
-Each says where it lies on the picture, how it is blended, whether it is
+pixels its file's picture FRAME (:LAYER), as two values: the records and the
+frame after the last; BASE, the octet of the file the layers' offsets count
+from. Each says where it lies on the picture, how it is blended, whether it is
 hidden, and the layers under it that it covers. A layer of no pixels (a
 group's record, one left empty) is listed, not drawn."
   (let ((pictures '()) (below '()))
@@ -619,7 +618,7 @@ data from START below END: each item's :EXTENTS, :AT and :LENGTH (where its
 data lies, the first extent, and the length of all), set in the entry the
 function ITEM gives for its id. IDAT, the idat box (TYPE START END) or NIL,
 holds the data of an item kept there. At most 10,000 items and 1000
-extents of each."
+extents of each; the items after one the box cuts short are not read."
   (let* ((version (and (< start end) (aref octets start)))
          (sizes (heif-int octets (+ start 4) 2 end)))
     (when sizes
@@ -630,6 +629,7 @@ extents of each."
              (count (heif-int octets (+ start 6) id-size end))
              (p (+ start 6 id-size)))
         (dotimes (i (min (or count 0) 10000))
+          ;; a box cut short ends the items: what follows would be read from the wrong place
           (let* ((id (heif-int octets p id-size end))
                  (method (progn (incf p id-size)
                                 (if (>= version 1) (prog1 (logand 15 (or (heif-int octets p 2 end) 0)) (incf p 2)) 0)))
@@ -642,10 +642,12 @@ extents of each."
               (incf p index-size)
               (let ((offset (if (zerop offset-size) 0 (heif-int octets p offset-size end)))
                     (length (if (zerop length-size) 0 (heif-int octets (+ p offset-size) length-size end))))
-                (unless (and offset length) (return))
+                (unless (and offset length) (return-from heif-read-item-locations))
                 (when (zerop e) (setf first offset))
                 (incf total length))
               (incf p (+ offset-size length-size)))
+            ;; the extents past the first 1000 passed over, for the next item to be read where it is
+            (incf p (* (max 0 (- extents 1000)) (+ index-size offset-size length-size)))
             (when first
               (let ((entry (funcall item id)))
                 ;; construction method 1: within the idat box; 2 (from other items): not followed
@@ -685,6 +687,7 @@ At most 10,000 items."
              (id-size (if (< version 1) 2 4)) (index-size (if big-index 2 1))
              (count (heif-int octets (+ start 4) 4 end)) (p (+ start 8)))
         (dotimes (i (min (or count 0) 10000))
+          ;; a box cut short ends the items: what follows would be read from the wrong place
           (let* ((id (heif-int octets p id-size end))
                  (associations (heif-int octets (+ p id-size) 1 end)))
             (incf p (1+ id-size))
@@ -708,12 +711,12 @@ At most 10,000 items."
 
 (defun heif-structure (octets)
   "The items of the HEIF in OCTETS, from its meta box, as two values: a list
-of (ID . PLIST), one an item, PLIST of :ID, :KIND (four letters), :NAME, :HIDDEN, :AT
-and :LENGTH (where its data lies in OCTETS' file, the first extent, NIL when
-not said or kept otherwise), :WIDTH and :HEIGHT (its ispe property), :AUX
-\(its auxC property's name), :REFS (a list of (TYPE . TO-IDS) from its iref
-entries); and the primary item's id. At most 10,000 items, each structure
-checked to lie within its box; NIL when there is no meta box."
+of (ID . PLIST), one an item, PLIST of :ID, :KIND (four letters), :NAME,
+:HIDDEN, :AT and :LENGTH (where its data lies in OCTETS' file, the first
+extent, NIL when not said or kept otherwise), :WIDTH and :HEIGHT (its ispe
+property), :AUX \(its auxC property's name), :REFS (a list of (TYPE . TO-IDS)
+from its iref entries); and the primary item's id. At most 10,000 items, each
+structure checked to lie within its box; NIL when there is no meta box."
   (let ((meta (tuatara.io:box-find octets 0 (length octets) "meta")))
     (when meta
       (let ((children (tuatara.io:box-children octets (+ 4 (second meta)) (third meta)))
@@ -1038,6 +1041,27 @@ TEXT alone; in a job, asking it to stop ends it."
                    (setf from (1+ close)))))
     (nreverse names)))
 
+(defun illustrator-data-octets (octets parts)
+  "The octets of PARTS, the streams of Illustrator's own file in the PDF in
+OCTETS, each (N . OBJECT), decoded and joined in order as Illustrator wrote
+them, at most *ILLUSTRATOR-DATA-READ* of them: no part is decoded once that
+many are read."
+  (let ((decoded '()) (total 0))
+    (loop for (nil . object) in parts
+          until (>= total *illustrator-data-read*)
+          do (let ((d (pdf-stream-octets (pdf-indirect-get object :value) octets
+                                         :start (pdf-indirect-get object :stream-start)
+                                         :end (pdf-indirect-get object :stream-end)
+                                         :limit *illustrator-data-read*)))
+               (when d
+                 (push d decoded)
+                 (incf total (length d)))))
+    (let ((out (make-array (min *illustrator-data-read* total) :element-type '(unsigned-byte 8)))
+          (at 0))
+      (dolist (d (nreverse decoded) out)
+        (replace out d :start1 at)
+        (incf at (length d))))))
+
 (defun illustrator-data-fields (octets private where changed)
   "The fields of the note for Illustrator's own file kept in the private data
 PRIVATE of the PDF in OCTETS, found WHERE (Page 1, Document), last CHANGED
@@ -1049,21 +1073,7 @@ it, how it is compressed, and its layers' names when they could be read
                                          (parse-integer key :start 14 :junk-allowed t))
                             when n collect (cons n object))
                       #'< :key #'car))
-         (data (let ((decoded (loop with total = 0
-                                    for (nil . object) in parts
-                                    while (< total *illustrator-data-read*)
-                                    for d = (pdf-stream-octets (pdf-indirect-get object :value) octets
-                                                               :start (pdf-indirect-get object :stream-start)
-                                                               :end (pdf-indirect-get object :stream-end)
-                                                               :limit *illustrator-data-read*)
-                                    when d collect d and do (incf total (length d)))))
-                 ;; the parts one after another, as Illustrator wrote its file
-                 (let ((out (make-array (min *illustrator-data-read* (reduce #'+ decoded :key #'length))
-                                        :element-type '(unsigned-byte 8)))
-                       (at 0))
-                   (dolist (d decoded out)
-                     (replace out d :start1 at)
-                     (incf at (length d))))))
+         (data (illustrator-data-octets octets parts))
          (text (tuatara.text:octets-latin-1 data))
          (facts (illustrator-file-facts text))
          (packed (getf facts :packed))

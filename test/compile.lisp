@@ -334,6 +334,61 @@ force; *compile* killed afterwards."
     (true (search "after-the-first" (compile-output)))
     (false (search "before-the-first" (compile-output)))))
 
+(define-test (compiling asked-for-while-the-running-one-ended)
+  ;; a compile asked for runs though the one running ended, all its output put in, while "Stop the running
+  ;; compile?" waited (as when it is taken in from another frame meanwhile)
+  (with-compile-session (dir (format nil "if [ -e second ]; then echo the-second-ran; exit 0; fi~%~
+                                          echo first~%sleep 1~%"))
+    (sb-int:encapsulate 'tuatara.command:y-or-n-p* 'ended-meanwhile
+                        (lambda (function prompt &rest keys)
+                          (declare (ignore function prompt keys))
+                          (tuatara.runtime:wait-until
+                           (lambda ()
+                             (tuatara.command::take-in-background tuatara.command:*editor*)
+                             (tuatara.compile::compile-output-tick tuatara.command:*editor*)
+                             (null (tuatara.compile::compile-under-way (compile-buffer))))
+                           10)
+                          t))
+    (unwind-protect
+         (auto-save-session
+          (compile-steps dir
+                         (list :until (lambda () (search (format nil "~%first~%") (compile-output))))
+                         (lambda () (alexandria:write-string-into-file "" (merge-pathnames "second" dir)))
+                         "M-x c o m p i l e RET RET"
+                         (list :until (lambda () (and (search "the-second-ran" (compile-output)) (compile-ended-p)))
+                               10))
+          :width 100 :height 30)
+      (sb-int:unencapsulate 'tuatara.command:y-or-n-p* 'ended-meanwhile))
+    (true (search "the-second-ran" (compile-output)))))
+
+(define-test (compiling grace-not-spent-waiting-for-the-editor)
+  ;; output a program left running writes is read to its end though the reading waited longer than the grace
+  ;; for the editor to take output in, and not said held open
+  (with-compile-session (dir (format nil "(sleep 0.3; echo tui; sleep 0.3; echo weka; sleep 0.3; echo kiwi) &~%~
+                                          echo kea~%"))
+    (let ((most tuatara.compile::*compile-waiting-most*))
+      (unwind-protect
+           (progn
+             (setf tuatara.compile::*compile-waiting-most* 0)
+             (auto-save-session
+              (compile-steps dir
+                             (list :until (lambda () (search "kea" (compile-output))))
+                             (lambda ()
+                               (setf tuatara.command::*taking-in-inside-question* t
+                                     tuatara.command::*buffers-held-by-questions*
+                                     (list (cons (compile-buffer)
+                                                 (tuatara.command:editor-frame tuatara.command:*editor*)))))
+                             (list :wait 2.5)
+                             (lambda ()
+                               (setf tuatara.command::*taking-in-inside-question* nil
+                                     tuatara.command::*buffers-held-by-questions* '()))
+                             (list :until #'compile-ended-p))))
+        (setf tuatara.compile::*compile-waiting-most* most
+              tuatara.command::*taking-in-inside-question* nil
+              tuatara.command::*buffers-held-by-questions* '())))
+    (true (search "kiwi" (compile-output)))
+    (false (search "held its output open" (compile-output)))))
+
 (define-test (compiling output-kept-whole-and-to-its-most)
   ;; output of a few megabytes, many-octet characters among it, comes into the buffer as it was
   ;; printed; past *compile-output-limit* it is left out, and the end says how much

@@ -333,7 +333,15 @@ Third page words at last.
       (let ((org (merge-pathnames "notes.org" dir)))
         (alexandria:write-string-into-file (format nil "* One~%Text~%") org)
         (let ((f (export-session org (export-command "show-line-in-pdf") :width 200)))
-          (true (tuatara.frontend.fake:fake-frame-showing f "notes.org was not made into a PDF in this session"))))
+          (true (tuatara.frontend.fake:fake-frame-showing f "notes.org was not made into a PDF in this session")))
+        ;; a part of it exported alone that has changed since: said, never the whole note exported in its place
+        (let ((tuatara.export::*org-pdf-exports*
+                (list (tuatara.export::make-org-pdf-source (tuatara.io:native (tuatara.io:expand-path (namestring org)))
+                                                           "part.tex" (namestring (merge-pathnames "part.pdf" dir))
+                                                           (format nil "* Two") #() #(1) nil))))
+          (let ((f (export-session org (export-command "show-line-in-pdf") :width 200)))
+            (true (tuatara.frontend.fake:fake-frame-showing f "The part of notes.org made into part.pdf has changed"))
+            (false (probe-file (merge-pathnames "notes.pdf" dir))))))
       (pdf-forget))))
 
 (defun synctex-text (pages lines &key (nested 0) (pairs 0))
@@ -671,12 +679,12 @@ opened again after."
          (image (tuatara.frontend:make-image 10 10 3 (make-array 300 :element-type '(unsigned-byte 8)
                                                                    :initial-element 255))))
     (setf (tuatara.defaults::pdf-view-marked view) mark)
-    (tuatara.defaults::pdf-view-marked-image view image nil)
+    (tuatara.defaults::pdf-view-marked-image nil view image nil)
     (let ((until (tuatara.defaults::pdf-mark-until mark)))
       (true until)
       (sleep 0.01)
       (tuatara.defaults::pdf-view-marked-image
-       view (tuatara.frontend:make-image 10 10 3 (copy-seq (tuatara.frontend:image-pixels image))) t)
+       nil view (tuatara.frontend:make-image 10 10 3 (copy-seq (tuatara.frontend:image-pixels image))) t)
       (true (> (tuatara.defaults::pdf-mark-until mark) until)))))
 
 (define-test (pdf-sync source-opened-where-it-really-is)
@@ -691,6 +699,80 @@ opened again after."
       (sb-posix:symlink chapter alias)
       (is string= (tuatara.io:real-path-or-parent chapter)
           (tuatara.export::source-to-show alias (concatenate 'string root "doc.synctex") tex nil)))))
+
+(define-test (pdf-sync page-without-media-box-kept)
+  ;; a page of no media box keeps its place: the page before it lends its box, the first a US Letter page
+  (let ((boxes (tuatara.defaults::pdf-page-boxes
+                (coerce (pdf-of-objects
+                         (list "<< /Type /Catalog /Pages 2 0 R >>"
+                               "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>"
+                               "<< /Type /Page /Parent 2 0 R >>"
+                               "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>"
+                               "<< /Type /Page /Parent 2 0 R /Rotate 90 >>"))
+                        '(simple-array (unsigned-byte 8) (*))))))
+    (is = 3 (length boxes))
+    (is equal '((0 0 612 792) (0 0 612 792) 0) (svref boxes 0))
+    (is equal '((0 0 300 200) (0 0 300 200) 0) (svref boxes 1))
+    (is equal '((0 0 300 200) (0 0 300 200) 90) (svref boxes 2))))
+
+(define-test (pdf-sync unended-strings-comments-streams-bounded)
+  ;; objects a cross-reference names inside one another's unclosed string, comment or stream with no endstream,
+  ;; each running to the end of a large file: read in a time bounded by the file's size, not by the objects times
+  ;; the file's size
+  (dolist (opening (list "(" "%" (format nil "<< >> stream~%")))
+    (let* ((m 400)
+           (head (format nil "%PDF-1.4~%"))
+           (catalog (format nil "900000 0 obj << /Type /Catalog /Pages 900001 0 R >> endobj~%"))
+           (pages (format nil "900001 0 obj << /Type /Pages /Kids [~{~d 0 R ~}] >> endobj~%"
+                          (loop for k from 1 to m collect k)))
+           (xref-at (+ (length head) (length catalog) (length pages)))
+           (xref-size (+ (length (format nil "xref~%0 ~d~%" (1+ m))) (* 20 (1+ m))
+                         (length (format nil "900000 2~%")) 40
+                         (length (format nil "trailer << /Root 900000 0 R /Size 900002 >>~%"))))
+           (offsets (loop for k from 1 to m
+                          for at = (+ xref-at xref-size) then (+ at (length (format nil "~d 0 obj ~a" (1- k) opening)))
+                          collect at))
+           (nested (format nil "~{~d 0 obj ~a~}" (loop for k from 1 to m collect k collect opening)))
+           (xref (with-output-to-string (s)
+                   (format s "xref~%0 ~d~%~10,'0d 65535 f ~%" (1+ m) 0)
+                   (dolist (o offsets) (format s "~10,'0d 00000 n ~%" o))
+                   (format s "900000 2~%~10,'0d 00000 n ~%~10,'0d 00000 n ~%" (length head)
+                           (+ (length head) (length catalog)))
+                   (format s "trailer << /Root 900000 0 R /Size 900002 >>~%")))
+           (octets (tuatara.text:string-octets
+                    (concatenate 'string head catalog pages xref nested
+                                 (make-string (* 4 1024 1024) :initial-element #\a)
+                                 (format nil "~%startxref~%~d~%%%EOF~%" xref-at))))
+           (seconds (run-seconds (lambda () (tuatara.defaults::pdf-page-boxes octets)))))
+      (is = xref-size (length xref))
+      (true (< seconds 3) "~s: ~,2f s" opening seconds))))
+
+(define-test (pdf-sync comment-walk-counted)
+  ;; a comment with no line end is read as far as a walk may read, and counted against what the PDF may walk
+  (let ((octets (tuatara.text:string-octets (format nil "% ~a" (make-string 100000 :initial-element #\a))))
+        (tuatara.defaults::*pdf-objects-found* (make-hash-table :test 'equal)))
+    (is = (length octets) (tuatara.defaults::pdf-skip-space octets 0))
+    (is = (length octets) (gethash :walked tuatara.defaults::*pdf-objects-found*))
+    ;; its share walked, a comment after is read for 256 octets
+    (setf (gethash :walked tuatara.defaults::*pdf-objects-found*)
+          (+ (* 9 (length octets)) tuatara.defaults::*pdf-walk-reach*))
+    (is = 256 (tuatara.defaults::pdf-skip-space octets 0))))
+
+(define-test (pdf-sync org-line-through-a-linked-directory)
+  ;; a note in a directory reached through a link: the LaTeX line SyncTeX names leads to the Org file
+  (with-test-directory (dir)
+    (let* ((real (concatenate 'string (namestring dir) "real/"))
+           (alias (concatenate 'string (namestring dir) "alias"))
+           (tex (concatenate 'string alias "/notes.tex"))
+           (org (concatenate 'string alias "/notes.org"))
+           (kept (tuatara.export::make-org-pdf-source org tex (concatenate 'string alias "/notes.pdf")
+                                                      (format nil "* A~%") #() nil nil)))
+      (ensure-directories-exist real)
+      (alexandria:write-string-into-file "x" (concatenate 'string real "notes.tex"))
+      (sb-posix:symlink real alias)
+      (is string= org (tuatara.export::exported-source-line kept (tuatara.io:real-path-or-parent tex) 1))
+      (let ((other (concatenate 'string real "other.tex")))
+        (is string= other (tuatara.export::exported-source-line kept other 3))))))
 
 (define-test (pdf-sync crop-box-outside-the-page)
   ;; a crop box wholly outside the media box: the media box, as PDF programs take it
@@ -751,7 +833,15 @@ opened again after."
            (false (tuatara.export::org-export-current-p kept buffer))
            (tuatara.buffer:buffer-delete buffer 0 1)
            (true (tuatara.export::org-export-current-p kept buffer))
-           (is = 0 copies))
+           (is = 0 copies)
+           ;; past what is compared on the editor's thread: taken as changed, never read through
+           (let ((tuatara.export::*export-compared-most* 10)
+                 (compared 0))
+             (sb-int:encapsulate 'tuatara.export::ropes-same-p 'counted
+                                 (lambda (function &rest arguments) (incf compared) (apply function arguments)))
+             (unwind-protect (false (tuatara.export::org-export-current-p kept buffer))
+               (sb-int:unencapsulate 'tuatara.export::ropes-same-p 'counted))
+             (is = 0 compared)))
       (sb-int:unencapsulate 'tuatara.text:rope-string 'counted)
       (sb-int:unencapsulate 'tuatara.buffer:buffer-string 'counted)
       (tuatara.buffer:kill-buffer buffer))))

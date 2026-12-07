@@ -403,7 +403,6 @@ help left out."
   ;; a range is found whole, and each of its dates alone
   (let ((range "<2026-10-05 Mon>--<2026-10-07 Wed>"))
     (is equal (list range) (cl-ppcre:all-matches-as-strings tuatara.defaults::*org-timestamp-re* range))
-    (is equal (list range) (cl-ppcre:all-matches-as-strings tuatara.defaults::*org-active-range-scanner* range))
     (is equal
         '("<2026-10-05 Mon>" "<2026-10-07 Wed>")
         (cl-ppcre:all-matches-as-strings tuatara.defaults::*org-one-timestamp-scanner* range)))
@@ -3544,3 +3543,9 @@ buffer of FILE killed first."
       (is = 10 (before "-5"))
       (is = 10 (before "soon"))
       (is = 10 (before nil)))))
+
+(define-test (org repeat-menu-target-cleared-when-left)
+  ;; C-g leaves the repeat menu: what it would have written, and the buffer that holds, are not kept
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 12 23 10 2026)))
+    (run-keys "M-x o r g - m o d e RET C-c C-s C-r C-g" :text (format nil "* TODO Thing~%"))
+    (false tuatara.defaults::*repeat-menu-target*)))

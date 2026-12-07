@@ -284,7 +284,7 @@ is put back, and said (PUT-BACK-MISFIT-SETTINGS)."
                      (t
                       (let ((into (second new)) (given (symbol-value symbol)))
                         (setf (symbol-value into) (added-entries (symbol-value into) given))
-                        (message "Your init file sets ~a, which is gone: its directories are added to ~(~a~); ~
+                        (message "Your init file sets ~a, which is gone: its entries are added to ~(~a~); ~
                                   move them there"
                                  name (symbol-name into)))))
           do (makunbound symbol))

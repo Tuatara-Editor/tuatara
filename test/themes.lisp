@@ -37,6 +37,17 @@ every editor session applies the startup theme, so tests about faces start clean
     (is equal "#222222" (tuatara.display:face-attribute :comment :fg))
     (is equal "#222222" (tuatara.display:face-attribute-in-theme :comment :fg 'test-theme))))
 
+(define-test (themes face-height-kept-to-what-a-client-is-sent)
+  ;; a face's height given finely is kept to a fraction the wire carries, so that a client draws it large too
+  (with-theme-restored
+    (tuatara.display:set-face-attributes :comment :height 1.23457)
+    (let ((height (tuatara.display::face-height (tuatara.display:find-face :comment))))
+      (true (<= (denominator height) 65535) "~a sent as it is" height)
+      (true (< 1.2 height 1.25)))
+    (tuatara.display:set-face-attributes :comment :height 4/3)
+    (is eql 4/3 (tuatara.display::face-height (tuatara.display:find-face :comment)))
+    (tuatara.display:set-face-attributes :comment :height nil)))
+
 (define-test (themes apply-and-reset)
   (with-theme-restored
     (is equal '(:bright-black nil (:italic)) (multiple-value-list (tuatara.display:resolve-face-spec :comment)))
@@ -289,6 +300,8 @@ every editor session applies the startup theme, so tests about faces start clean
   (let ((tuatara.frontend.tui::*direct-colour* t) (tuatara.frontend.tui::*terminal-colours* #x1000000))
     (is = #x080d15 (tuatara.frontend.tui::terminal-colour "#080d15"))
     (is = 256 (tuatara.frontend.tui::terminal-colour "#000000"))       ; below 256 is the palette's
+    (is = #x0001ff (tuatara.frontend.tui::terminal-colour "#0000ff"))   ; blue stays blue
+    (is = #x000180 (tuatara.frontend.tui::terminal-colour "#000080"))
     (is = 1 (tuatara.frontend.tui::terminal-colour :red))                ; names stay the terminal's own
     (is = -1 (tuatara.frontend.tui::terminal-colour nil)))
   ;; without it, the nearest of 256: the navy ground turns grey

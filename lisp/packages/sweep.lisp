@@ -28,14 +28,11 @@ scratch) and anything that is not a directory of its own (a symbolic link)."
          (found '()))
     (flet ((own-directories (dir)
              ;; the directories directly in DIR, links never followed, nor names beginning with .
-             (loop for entry in (ignoring-errors-reported ("reading ~a" dir)
-                                                          (directory (merge-pathnames "*/" dir) :resolve-symlinks nil))
-                   for name = (car (last (pathname-directory entry)))
-                   for native = (tuatara.io:native entry)
-                   when (and (stringp name) (plusp (length name)) (char/= (char name 0) #\.)
-                             (eq :directory (tuatara.io:path-kind (string-right-trim "/" native) :follow nil))
+             (loop for native in (own-entries dir :directory)
+                   for name = (tuatara.io:native-file-name native)
+                   when (and (plusp (length name)) (char/= (char name 0) #\.)
                              (tuatara.io:really-within-p native top))
-                   collect (cons name native))))
+                     collect (cons name native))))
       (dolist (source (own-directories top))
         (destructuring-bind (source-name . source-directory) source
           (cond ((or (member source-name whole :test #'string=)
@@ -206,10 +203,11 @@ named, the preview beside the package manager then showing its entry anew."
                        packages (tuatara.text:octets-words freed) (rest packages)))
             (message "Package sources no longer named deleted: ~d, ~a freed" deleted (tuatara.text:octets-words freed)))
         (let ((job (make-package-sweep :delete rest packages)))
-          (setf *sweeping-directory* (tuatara.io:native (first (first rest)))
-                (package-sweep-freed job) freed
+          (setf (package-sweep-freed job) freed
                 (package-sweep-deleted job) deleted)
-          (start-sweep-job job (lambda (job) (delete-unused-directory job (first (package-sweep-directories job)))))))))
+          (start-sweep-job job (lambda (job) (delete-unused-directory job (first (package-sweep-directories job)))))
+          ;; once it has started: a sweep that could not start keeps no load waiting
+          (setf *sweeping-directory* (tuatara.io:native (first (first rest))))))))
 
 (defun delete-unused-directory (job entry)
   "Delete ENTRY's directory, (DIRECTORY WORDS OCTETS NAME), on the thread of JOB, a

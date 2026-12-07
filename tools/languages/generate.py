@@ -73,8 +73,7 @@ TABLE = [
     ("git-attributes", "gitattributes-mode", "Gitattributes", "prog-mode", "Git's attributes of files."),
     ("git-rebase", "git-rebase-mode", "Git Rebase", "prog-mode", "Git's list of commits to rebase (git-rebase-todo)."),
     ("regex", None, None, None, "Regular expressions inside other languages."),
-    ("elisp", "emacs-lisp-mode", "ELisp", "lisp-family-mode",
-     "Emacs Lisp source. Only read and coloured here: nothing of it is evaluated."),
+    ("elisp", "emacs-lisp-mode", "ELisp", "lisp-family-mode", "Emacs Lisp source."),
     ("zig", "zig-mode", "Zig", "prog-mode", "Zig source."),
     ("haskell", "haskell-mode", "Haskell", "prog-mode", "Haskell source."),
     ("kotlin", "kotlin-mode", "Kotlin", "prog-mode", "Kotlin source."),
@@ -105,14 +104,10 @@ TABLE = [
     ("groovy", "groovy-mode", "Groovy", "prog-mode", "Groovy source, Jenkinsfiles and Gradle builds."),
     ("r", "r-mode", "R", "prog-mode", "R source."),
     ("julia", "julia-mode", "Julia", "prog-mode", "Julia source."),
-    ("clojure", "clojure-mode", "Clojure", "lisp-family-mode",
-     "Clojure source. Only read and coloured here: nothing of it is evaluated."),
-    ("scheme", "scheme-mode", "Scheme", "lisp-family-mode",
-     "Scheme source. Only read and coloured here: nothing of it is evaluated."),
-    ("racket", "racket-mode", "Racket", "lisp-family-mode",
-     "Racket source. Only read and coloured here: nothing of it is evaluated."),
-    ("fennel", "fennel-mode", "Fennel", "lisp-family-mode",
-     "Fennel source. Only read and coloured here: nothing of it is evaluated."),
+    ("clojure", "clojure-mode", "Clojure", "lisp-family-mode", "Clojure source."),
+    ("scheme", "scheme-mode", "Scheme", "lisp-family-mode", "Scheme source."),
+    ("racket", "racket-mode", "Racket", "lisp-family-mode", "Racket source."),
+    ("fennel", "fennel-mode", "Fennel", "lisp-family-mode", "Fennel source."),
     ("vim", "vimrc-mode", "Vim", "prog-mode", "Vim script."),
     ("log", "log-mode", "Log", "prog-mode", "Log files: their times, levels and messages told apart."),
     ("jq", "jq-mode", "jq", "prog-mode", "jq programs."),
@@ -151,9 +146,8 @@ TABLE = [
     ("solidity", "solidity-mode", "Solidity", "prog-mode", "Solidity contracts."),
     ("gdscript", "gdscript-mode", "GDScript", "prog-mode", "GDScript, the scripting language of the Godot engine."),
     ("haxe", "haxe-mode", "Haxe", "prog-mode", "Haxe source."),
-    ("janet", "janet-mode", "Janet", "lisp-family-mode",
-     "Janet source. Only read and coloured here: nothing of it is evaluated."),
-    ("hy", "hy-mode", "Hy", "lisp-family-mode", "Hy source. Only read and coloured here: nothing of it is evaluated."),
+    ("janet", "janet-mode", "Janet", "lisp-family-mode", "Janet source."),
+    ("hy", "hy-mode", "Hy", "lisp-family-mode", "Hy source."),
     ("teal", "teal-mode", "Teal", "prog-mode", "Teal source: Lua with types."),
     ("luau", "luau-mode", "Luau", "prog-mode", "Luau source: the Lua of Roblox."),
     ("nu", "nushell-mode", "Nu", "prog-mode", "Nushell scripts."),
@@ -226,8 +220,7 @@ TABLE = [
     ("alloy", "alloy-mode", "Alloy", "prog-mode", "Grafana Alloy configuration."),
     ("amber", "amber-mode", "Amber", "prog-mode", "Amber scripts, which compile to Bash."),
     ("basic", "basic-mode", "Basic", "prog-mode", "BASIC source."),
-    ("bass", "bass-mode", "Bass", "lisp-family-mode",
-     "Bass scripts: a Lisp for running commands. Only read and coloured here: nothing of it is evaluated."),
+    ("bass", "bass-mode", "Bass", "lisp-family-mode", "Bass scripts: a Lisp for running commands."),
     ("bicep", "bicep-mode", "Bicep", "prog-mode", "Bicep: templates of Azure resources."),
     ("blade", "blade-mode", "Blade", "prog-mode", "Blade: Laravel's templates."),
     ("blueprint", "blueprint-mode", "Blueprint", "prog-mode", "Blueprint: a markup for GTK's user interfaces."),
@@ -307,8 +300,7 @@ TABLE = [
     ("shellcheckrc", "shellcheckrc-mode", "Shellcheckrc", "prog-mode", "ShellCheck's configuration."),
     ("slang", "slang-mode", "Slang", "prog-mode", "Slang shaders."),
     ("slint", "slint-mode", "Slint", "prog-mode", "Slint: a markup for user interfaces."),
-    ("slisp", "slisp-mode", "SLisp", "lisp-family-mode",
-     "SlightLisp source. Only read and coloured here: nothing of it is evaluated."),
+    ("slisp", "slisp-mode", "SLisp", "lisp-family-mode", "SlightLisp source."),
     ("smithy", "smithy-mode", "Smithy", "prog-mode", "Smithy interface definitions."),
     ("snakemake", "snakemake-mode", "Snakemake", "prog-mode", "Snakemake workflows."),
     ("sourcepawn", "sourcepawn-mode", "SourcePawn", "prog-mode", "SourcePawn scripts."),
@@ -352,19 +344,22 @@ EXISTING_MODES = {"git-commit-mode"}
 # .properties Java's properties (Emacs's conf-javaprop-mode)
 # and bitbake's conf/*.conf, which would take any conf directory's files;
 # 'comment' replaces Helix's comment token where it is wrong: DBML's line
-# comments begin // (Helix says ;); 'definitions' is the query that finds a
+# comments begin // (Helix says ;), Kconfig's # (Helix gives none); 'definitions' is the query that finds a
 # file's definitions where the text objects' would find none of the headings
 # and environments a reader goes by (LaTeX's)
 OVERRIDES = {"pascal": {"drop": ["inc"]}, "php": {"drop": ["inc"]}, "sourcepawn": {"drop": ["inc"]},
              "ini": {"drop": ["properties"]}, "nasm": {"drop": ["S"]}, "gas": {"add": ["S"]},
              "bitbake": {"drop": [{"glob": "conf/*.conf"}, {"glob": "conf/*/*.{inc,conf}"}]},
-             "dbml": {"comment": "//"},
+             "dbml": {"comment": "//"}, "kconfig": {"comment": "#"},
              "latex": {"definitions": "[(part) (chapter) (section) (subsection) (subsubsection) (paragraph)"
                                       " (subparagraph)\n (generic_environment) (math_environment)"
                                       " (verbatim_environment) (listing_environment) (minted_environment)\n"
                                       " (pycode_environment) (comment_environment)] @definition"}}
 
 TABLE_NAMES = {row[0] for row in TABLE}
+
+# said after the description of every mode made from lisp-family-mode
+LISP_FAMILY_WORDS = " Only read and coloured here: nothing of it is evaluated."
 
 
 # the files the modes and languages are written to, in the order tuatara.asd
@@ -663,6 +658,11 @@ def injection_names(regex):
 
 def main():
     """Write the grammar pins, query files and mode files for the languages in TABLE."""
+    # a name from Helix's list is written bare, as a Lisp symbol: it must hold nothing that would read as more,
+    # every one checked before anything is written
+    for name in TABLE_NAMES:
+        if not re.fullmatch(r"[a-z0-9+._-]+", name):
+            sys.exit(f"generate.py: the language name {name!r} cannot be written as a Lisp symbol")
     claimed_exts, claimed_names, claimed_interpreters = existing_claims()
     with open(os.path.join(ROOT, "syntax/grammars.tsv"), encoding="utf-8") as f:
         grammars = f.read()
@@ -670,6 +670,8 @@ def main():
     rows, done = [], {}
     forms = {file: [] for file, _, _ in FAMILIES}
     for name, mode, lighter, parent, doc in TABLE:
+        if parent == "lisp-family-mode":
+            doc += LISP_FAMILY_WORDS
         language = LANGS[name]
         grammar = language["grammar"]
         dropped = name in DROPPED
@@ -723,15 +725,10 @@ def main():
         injection = injection_names(language["injection_regex"])
         unit = language["indent_unit"]
         indent = (language["tab_width"] or 4) if unit == "\t" else (len(unit) if unit else 4)
-        # a name from Helix's list is written bare, as a Lisp symbol: it holds nothing that would read as more
-        if not re.fullmatch(r"[a-z0-9+.-]+", name):
-            sys.exit(f"generate.py: the language name {name!r} cannot be written as a Lisp symbol")
         lang_symbol = name.replace(".", "-")
         if mode and mode not in EXISTING_MODES:
             opts = [f":lighter {lisp_string(lighter)}"]
             block = language["block_comment"]
-            if isinstance(block, list):
-                block = block[0]
             # a comment token that is a block comment's two ends, OCaml's (**), comments no line
             if comment and not (isinstance(block, dict) and comment == block["start"] + block["end"]):
                 # a line is commented as Emacs comments one: ;; in the Lisps

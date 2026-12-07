@@ -4,7 +4,8 @@
 (defpackage #:tuatara.display
   (:use #:cl #:alexandria)
   (:import-from #:tuatara-user #:*window-min-height* #:*window-min-width* #:*scroll-margin* #:*scroll-recenter*)
-  (:import-from #:tuatara.runtime #:define-record #:define-setting)
+  (:import-from #:tuatara.runtime #:define-record #:define-setting #:control-char-display
+                #:*direction-controls* #:in-ranges-p #:line-separator-code-p #:invisible-code-display)
   (:import-from #:tuatara.buffer #:hex-view-p)
   (:documentation "The layout engine producing glyph rows from snapshots and window state; faces,
 fonts, rich cells, windows and frames.")
@@ -23,8 +24,8 @@ fonts, rich cells, windows and frames.")
            #:row-column-of #:buffer-folds #:fold-region #:unfold-region #:unfold-ranges #:unfold-all #:fold-at
            #:fold-hiding #:range-folded-p #:fold-from #:fold-before #:folds-cut #:folds-hiding #:hold-folds
            #:release-folds #:folds-now #:folds-hide-line-p
-           #:hide-ranges #:hidden-bounds #:hidden-stretch-at #:hidden-touched-p #:buffer-hides-p #:hidden-edit-p
-           #:shown-parts
+           #:hide-ranges #:hidden-bounds #:hidden-stretch-at #:hidden-touched-p #:buffer-hides-p #:hidden-edit-p #:hidden-leading-p
+           #:shown-parts #:hidden-lines
            #:shown-ranges #:lines-left-out #:visible-line-start #:visible-line-end #:point-out-of-folds
            #:*fold-ellipsis* #:row-faces #:row-char-bytes #:row-spans #:row-extend #:merge-face #:apply-highlights
            #:layout #:point-row-column

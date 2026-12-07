@@ -11,7 +11,7 @@
 (unless (find-package :ql)
   (let ((setup (find-if #'probe-file
                         (remove nil (list (let ((given (sb-ext:posix-getenv "QUICKLISP_SETUP")))
-                                            (and given (plusp (length given)) (pathname given)))
+                                            (and given (plusp (length given)) (sb-ext:parse-native-namestring given)))
                                           (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname))
                                           (merge-pathnames ".local/share/quicklisp/setup.lisp"
                                                            (user-homedir-pathname)))))))

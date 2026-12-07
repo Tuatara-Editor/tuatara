@@ -346,6 +346,25 @@ PLACE-BUFFERS call, made after the defaults."
     (is equal '("other" "*Messages*") (window-buffers editor))
     (is = 0 (selected-index editor))))
 
+(define-test (windows right-or-alone-keeps-what-quitting-brings-back)
+  ;; on a screen too narrow to split, a buffer placed :right-or-alone takes the only window, which quitting
+  ;; then gives back to the buffer shown before rather than closing as though it had been made for it
+  (multiple-value-bind (f editor) (run-keys-placing "C-h f u n d o RET" '((:help :right-or-alone)) :width 80)
+    (declare (ignore f))
+    (is equal '("*Help*") (window-buffers editor))
+    (let ((window (first (tuatara.command:editor-windows editor))))
+      (is eq (tuatara.buffer:find-buffer "*scratch*") (tuatara.display:window-quit-restore window)))))
+
+(define-test (windows whole-layout-split-without-a-buffer)
+  ;; the whole layout of two windows split with no buffer named: the new window shows the selected one's
+  (multiple-value-bind (f editor) (run-keys "C-x 3" :text "kea" :width 80 :height 20)
+    (declare (ignore f))
+    (let* ((tuatara.command:*editor* editor)
+           (root (tuatara.display:area-root (tuatara.command:editor-window editor)))
+           (new (tuatara.command:split-window root :below)))
+      (is eq (tuatara.buffer:find-buffer "*scratch*") (tuatara.display:window-buffer new))
+      (is = 3 (length (tuatara.command:editor-windows editor))))))
+
 (define-test (windows placing-buffers)
   (dolist (case '(((:help :here) ((0 0 80 19)) ("*Help*"))
                   ((:help :right :size 0.4) ((0 0 48 19) (48 0 32 19)) ("*scratch*" "*Help*"))
@@ -476,6 +495,17 @@ PLACE-BUFFERS call, made after the defaults."
   ;; 28 to 31 are C-\ C-] C-^ C-_, the last what C-/ sends
   (is equal '((:ctrl #\\) (:ctrl #\]) (:ctrl #\^) (:ctrl #\_))
       (loop for code from 28 to 31 collect (tuatara.frontend:key-spec (tuatara.frontend.tui::char-key code)))))
+
+(define-test (windows terminal-types-what-the-window-types)
+  ;; an 8-bit control character or half of a UTF-16 pair from the terminal is no key, as in the window; in the
+  ;; kitty protocol's text field too
+  (false (tuatara.frontend.tui::char-key #x85))
+  (false (tuatara.frontend.tui::char-key #x9b :meta t))
+  (false (tuatara.frontend.tui::char-key #xd800))
+  (is equal (list (code-char #xe9)) (tuatara.frontend:key-spec (tuatara.frontend.tui::char-key #xe9)))
+  (false (tuatara.frontend.tui::kitty-key "133;;133"))
+  (is string= "ab" (tuatara.frontend.tui::kitty-key "97;;97:133:98"))
+  (is equal '(#\a) (tuatara.frontend:key-spec (tuatara.frontend.tui::kitty-key "97;;97:133"))))
 
 (define-modal-test (windows repeating-sizes)
   ;; after C-x {, { alone narrows again, and again

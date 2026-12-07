@@ -422,7 +422,7 @@ of it once."
                                    (let ((e (xml-tag-end xml next-open)))
                                      (unless e (return-from xml-elements (nreverse found)))
                                      (unless (char= (char xml (1- e)) #\/)
-                                       (when (>= (incf depth) *xml-deepest*)
+                                       (when (> (incf depth) *xml-deepest*)
                                          (error "XML nested deeper than ~d elements" *xml-deepest*)))
                                      (setf q (1+ e))))
                                   (t (decf depth)
@@ -452,7 +452,7 @@ END) as XML-ELEMENTS gives them, or NIL; what follows it is not looked at."
           ((member (char xml (1+ at)) '(#\/ #\? #\!))
            (setf p (1+ at)))
           (t
-            (let* ((name-end (position-if #'xml-name-end-p xml :start (1+ at)))
+            (let* ((name-end (or (position-if #'xml-name-end-p xml :start (1+ at) :end end) (return)))
                    (name (subseq xml (1+ at) name-end))
                    (element (xml-element xml name :start at :end end)))
               (unless element (return))

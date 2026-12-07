@@ -238,6 +238,48 @@ LENGTH is given, of exactly that many (64 for a SHA-256 sum as sha256sum writes 
 a blank line holds."
   (or (char= char #\Space) (char= char #\Tab)))
 
+(defun joined-text (pieces separator)
+  "PIECES, strings, one after another with the string SEPARATOR between them."
+  (with-output-to-string (out)
+    (loop for (piece . more) on pieces
+          do (write-string piece out)
+             (when more (write-string separator out)))))
+
+(defun edit-distance (a b &optional most)
+  "How many letters must be put in, taken out, changed or swapped with the one
+beside them to make the string A into B (Damerau's distance, each letter
+changed once at most), case ignored. With MOST, a number past MOST in place of
+any distance greater than MOST, told from the lengths alone when they differ
+by more: a long name then costs nothing. Three rows of B's length are made."
+  (let ((la (length a)) (lb (length b)))
+    (if (and most (> (abs (- la lb)) most))
+        (1+ most)
+        (let ((before (make-array (1+ lb) :element-type 'fixnum :initial-element 0))
+              (above (make-array (1+ lb) :element-type 'fixnum))
+              (row (make-array (1+ lb) :element-type 'fixnum)))
+          (dotimes (j (1+ lb)) (setf (aref above j) j))
+          (loop for i from 1 to la
+                do (setf (aref row 0) i)
+                   (loop for j from 1 to lb
+                         do (let ((cost (if (char-equal (char a (1- i)) (char b (1- j))) 0 1)))
+                              (setf (aref row j) (min (1+ (aref above j)) (1+ (aref row (1- j)))
+                                                      (+ (aref above (1- j)) cost)))
+                              (when (and (> i 1) (> j 1)
+                                         (char-equal (char a (1- i)) (char b (- j 2)))
+                                         (char-equal (char a (- i 2)) (char b (1- j))))
+                                (setf (aref row j) (min (aref row j) (1+ (aref before (- j 2))))))))
+                   (when (and most (> (reduce #'min row) most))
+                     (return-from edit-distance (1+ most)))
+                   (rotatef before above row))
+          (aref above lb)))))
+
+(defun name-near-p (given text)
+  "True when TEXT is a letter or two from GIVEN, as a mistyping of it would be
+(EDIT-DISTANCE): one letter for a GIVEN of four letters or fewer, two for a
+longer one; TEXT the same as GIVEN, case ignored, counts too."
+  (let ((most (if (<= (length given) 4) 1 2)))
+    (<= (edit-distance given text most) most)))
+
 (defun blank-text-p (string &optional (start 0) end)
   "True when STRING from START below END (its end when NIL) holds nothing but
 spaces and tabs, or nothing at all."

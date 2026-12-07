@@ -165,15 +165,6 @@ or NIL; UNTRUSTED, true when its files came from outside."
 (defvar *cache-kinds* (make-hash-table :test 'equal :synchronized t)
   "The kinds of entry of the cache (DEFINE-CACHE-KIND), by name.")
 
-(defun locked-table-entries (table)
-  "Each key of TABLE, a hash table any thread may change, with its value, as
-a cons of the two, read while TABLE is locked, so that a key added or taken
-away meanwhile by another thread neither stops the reading nor is half seen."
-  (let ((entries '()))
-    (sb-ext:with-locked-hash-table (table)
-      (maphash (lambda (key value) (push (cons key value) entries)) table))
-    entries))
-
 (defun define-cache-kind (kind directory title &key open (untrusted t))
   "Make KIND, a string (\"mailbox\"), a kind of entry of the cache: its entries
 are made in DIRECTORY of the cache directory (\"mailboxes/\", ending in /), are
@@ -351,12 +342,12 @@ Returns the seconds until it is next wanted."
 
 (defun cache-at-exit (editor)
   "As the editor stops: every entry of the cache it uses is used no longer, each
-noted as last used now."
+noted as last used now. No buffer is killed then, so none takes an entry
+over from another (CACHE-ENTRY-HEIR)."
   (declare (ignore editor))
-  (let ((users '()))
-    (loop for (nil . use) in (locked-table-entries *cache-uses*)
-          do (setf users (union users (cdr use))))
-    (dolist (user users) (stop-using-cache user))))
+  (loop for (directory . use) in (locked-table-entries *cache-uses*)
+        do (dolist (user (cdr use))
+             (stop-using-cache-directory directory user))))
 
 (defun cache-directory-in-use-p (directory)
   "True when DIRECTORY, a directory of private work (ending in /), is in use:

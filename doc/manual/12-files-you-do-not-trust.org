@@ -134,7 +134,9 @@ are shown by their codes. Control characters and terminal escape sequences are
 shown as text, such as =^[=, and do nothing. The line and paragraph separators
 are shown by their codes, =<2028>= and =<2029>=, in every buffer, so that no
 text is drawn on the row below. A file name from elsewhere shows each of these
-by its code in lists, prompts and messages, the tags of a flag apart. Text
+by its code in lists, prompts and messages, the tags of a flag apart. So does
+what a program or an error says when it is kept to one line, in a message or
+the debug log, a line separator or a mark that turns text round among it. Text
 copied in Tuatara on another machine and pasted here loses only the marks that
 turn text round and the zero-width characters that belong to no language's
 text (U+200B, U+2060 to U+2064 and the byte-order mark). A soft hyphen or a
@@ -172,6 +174,24 @@ C-s~ never writes it to its file, here or on another machine: the echo area
 says so. ~C-x C-w~ saves it as another file, never as the file itself under
 another name: a link to it, a second name of it, or a path that leads to it
 another way is refused, and the echo area says the file was not written over.
+
+The buffer then visits the copy, and ~C-x C-s~ saves the copy. The file you
+first opened safely is still never written from it, under any name. What
+happens to the copy depends on what it holds:
+
+- A copy of text asks =Keep the copy safe? (y or n)=. ~y~, or ~RET~, keeps it
+  opened safely, and editable where you may write it. ~n~ opens it as an
+  ordinary file: it gets its mode, and its file settings are read as
+  =*file-local-variables*= says. Answer ~n~ only when you trust what the text
+  says.
+- A copy of a file's own bytes, a binary file or a file of evidence, is not
+  asked about. It stays opened safely, because it holds everything the file
+  held, macros included, and the echo area says so.
+
+The same question comes when you save an Office document read as text
+(chapter 16) with ~C-x C-w~. That copy holds only the text, so the document's
+macros, links and pictures are left behind.
+
 ~M-x end-safe-visit~ opens the file as usual: it gets its mode, its colours and
 version control, and it is editable if you may write the file. Your cursor
 position, your unsaved changes and your undo history stay as they are. A file
@@ -359,12 +379,14 @@ byte shows). A copy that differs is taken away. Nothing is written over a file
 that is already there. Next to the copies is a log,
 =copied-from-evidence-DATE-TIME.log=, readable by you alone. It says for each
 file what it was, where it came from, its size, both sums and the time. A
-directory is not copied: mark the files in it.
+control character in a name is written as =^J= and the like, so that each file
+keeps one line. A directory is not copied: mark the files in it.
 
 Saving a file of evidence under a new name in your work directory with ~C-x C-w~
-is also a copy. The buffer then visits the copy. It is still opened safely,
-because the text is the evidence's, but the word =Evidence= is gone and you can
-edit it. Use ~M-x end-safe-visit~ when you decide it is safe to open as usual.
+is also a copy, and nothing is asked. The buffer then visits the copy. It is
+still opened safely, because it holds the evidence's own bytes, but the word
+=Evidence= is gone, you can edit it, and ~C-x C-s~ saves the copy. Use
+~M-x end-safe-visit~ when you decide it is safe to open as usual.
 
 *** What the guard does not cover
 
@@ -415,7 +437,8 @@ with =chmod -R a-w evidence/=. Tuatara's guard does not replace it.
    refused: the echo area says the file is opened safely and stays so, being
    evidence.
 6. Press ~C-x C-w~ and type =~/cases/2026-0001/work/report.txt= and ~RET~. The
-   copy is written. The buffer is now the copy: =Evidence= is gone.
+   copy is written, nothing asked. The buffer is now the copy: =Evidence= is
+   gone, =Safe= stays.
 7. Open the original again, and press ~M-x copy-from-evidence~. Give
    =~/cases/2026-0001/work/more/= as the directory. Look in it with ~C-x d~ for the
    copy and the log.
@@ -514,7 +537,8 @@ starts with nothing in its environment but its own, in a process group of its
 own, held to its own time and memory as a decoder outside is, and under the
 same refusal of system calls, so it cannot make a new room either. Within the
 room, Landlock holds each program to its own files: it reads the system's
-programs, libraries and settings (=/usr=, =/etc=), =/proc=, the few devices
+programs, libraries and settings (=/usr=, and of =/etc= only
+=ld.so.cache=, =alternatives= and =fonts=), =/proc=, the few devices
 every program needs and what it is given, and writes only in a new directory
 made for that one run, its home and its place for scratch files, and in an
 empty directory of its own when the package gives it one; no two runs share

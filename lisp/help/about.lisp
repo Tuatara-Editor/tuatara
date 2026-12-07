@@ -86,48 +86,46 @@ buffer."
 (defun about-pieces ()
   "The text of *About Tuatara*, as pieces for RENDER-PIECES."
   (collecting-pieces (put)
-                     (flet ((line (format-string &rest arguments) (put (apply #'format nil format-string arguments))))
-                       (put (format nil "~%~{  ~a~%~}~%" *about-name-rows*) :about-name)
-                       (line "  ~a~%~%"
-                             (tuatara:version-line (tuatara.frontend:frontend-description (editor-frontend *editor*))))
-                       (line "  An editor in the manner of Emacs, with modal keys after donkey.el, for text~%")
-                       (line "  of any size: what takes time is done in the background.~%~%")
-                       (line "  Copyright (C) 2026 Michael A Jones.~%")
-                       (line "  Tuatara is free software under the ")
-                       (put "GNU General Public License" :button #'describe-copying)
-                       (line ", version 3~%  or any later version, which you may share and change on its terms (~a).~%"
-                             (command-key-words 'describe-copying))
-                       (line "  It comes with ")
-                       (put "absolutely no warranty" :button #'describe-no-warranty)
-                       (line " (~a).~%" (command-key-words 'describe-no-warranty))
-                       (line "  Where its ideas come from: the ")
-                       (put "credits" :button #'describe-credits)
-                       (line " (~a).~%" (command-key-words 'describe-credits))
-                       (line "  Its sources: ")
-                       (put *project-address* :button (lambda () (open-address *project-address*)))
-                       (line "; ")
-                       (put "report a fault" :button
-                            (lambda () (open-address (format nil "~a/issues/new/choose" *project-address*))))
-                       (line " there.~%~%")
-                       (put (format nil "  Ways in~%") :about-heading)
-                       (loop for (label command words) in
-                             '(("The tutor" tuatara-tutor "learn the modal keys by editing a text with them")
-                               ("What a key does" describe-key "and the command it runs")
-                               ("A command" describe-command "what it does, and its keys")
-                               ("Every key here" describe-bindings "those of the buffer shown and its mode")
-                               ("Your init file" nil "every setting, commented out, each with what it does")
-                               ("Checking health" check-health "what works here: grammars, fonts, the clipboard"))
-                             do (put "  ")
-                             (put label :button
-                                  (if command
-                                      (let ((command command)) (lambda () (funcall command)))
-                                      (lambda () (visit-path (tuatara.io:native (config-file))))))
-                             (line "~a ~a ~a~%" (column-text "" (max 1 (- 22 (text-columns label))))
-                                   (column-text (if command
-                                                    (command-key-words command)
-                                                    (abbreviated-path (config-file)))
-                                                22 :elide nil)
-                                   words)))))
+    (flet ((line (format-string &rest arguments) (put (apply #'format nil format-string arguments))))
+      (put (format nil "~%~{  ~a~%~}~%" *about-name-rows*) :about-name)
+      (line "  ~a~%~%" (tuatara:version-line (tuatara.frontend:frontend-description (editor-frontend *editor*))))
+      (line "  An editor in the manner of Emacs, with modal keys after donkey.el, for text~%")
+      (line "  of any size: what takes time is done in the background.~%~%")
+      (line "  Copyright (C) 2026 Michael A Jones.~%")
+      (line "  Tuatara is free software under the ")
+      (put "GNU General Public License" :button #'describe-copying)
+      (line ", version 3~%  or any later version, which you may share and change on its terms (~a).~%"
+            (command-key-words 'describe-copying))
+      (line "  It comes with ")
+      (put "absolutely no warranty" :button #'describe-no-warranty)
+      (line " (~a).~%" (command-key-words 'describe-no-warranty))
+      (line "  Where its ideas come from: the ")
+      (put "credits" :button #'describe-credits)
+      (line " (~a).~%" (command-key-words 'describe-credits))
+      (line "  Its sources: ")
+      (put *project-address* :button (lambda () (open-address *project-address*)))
+      (line "; ")
+      (put "report a fault" :button (lambda () (open-address (format nil "~a/issues/new/choose" *project-address*))))
+      (line " there.~%~%")
+      (put (format nil "  Ways in~%") :about-heading)
+      (loop for (label command words) in
+            '(("The tutor" tuatara-tutor "learn the modal keys by editing a text with them")
+              ("What a key does" describe-key "and the command it runs")
+              ("A command" describe-command "what it does, and its keys")
+              ("Every key here" describe-bindings "those of the buffer shown and its mode")
+              ("Your init file" nil "every setting, commented out, each with what it does")
+              ("Checking health" check-health "what works here: grammars, fonts, the clipboard"))
+            do (put "  ")
+            (put label :button
+                 (if command
+                     (let ((command command)) (lambda () (funcall command)))
+                     (lambda () (visit-path (tuatara.io:native (config-file))))))
+            (line "~a ~a ~a~%" (column-text "" (max 1 (- 22 (text-columns label))))
+                  (column-text (if command
+                                   (command-key-words command)
+                                   (abbreviated-path (config-file)))
+                               22 :elide nil)
+                  words)))))
 
 (define-command about-tuatara (:cursors :once)
   "Show *About Tuatara*, the page that introduces Tuatara.
@@ -143,12 +141,12 @@ where its sources are and faults are reported, and the ways in for a newcomer
 (defun license-file ()
   "The file of Tuatara's licence, the GNU GPL's text: beside the program, above
 it (build/ in the source tree), or in the source tree; NIL when there is none."
-  (let ((runtime (and sb-ext:*runtime-pathname* (uiop:pathname-directory-pathname sb-ext:*runtime-pathname*))))
-    (find-if #'probe-file
-             (remove nil (list (and runtime (merge-pathnames "LICENSE" runtime))
-                               (and runtime (merge-pathnames "../LICENSE" runtime))
+  (let ((runtime (and sb-ext:*runtime-pathname* (tuatara.io:parent-path sb-ext:*runtime-pathname*))))
+    (find-if (lambda (path) (eq (tuatara.io:path-kind path) :regular))
+             (remove nil (list (and runtime (tuatara.io:path-join runtime "LICENSE"))
+                               (and runtime (tuatara.io:path-join (tuatara.io:parent-path runtime) "LICENSE"))
                                (and tuatara.runtime:*source-tree*
-                                    (merge-pathnames "LICENSE" tuatara.runtime:*source-tree*)))))))
+                                    (tuatara.io:path-join tuatara.runtime:*source-tree* "LICENSE")))))))
 
 (defun show-license (name start-marker end-marker)
   "Show in a read-only buffer called NAME the text of the licence (LICENSE-FILE)

@@ -461,6 +461,7 @@ name, and the list of recent files is updated.
 ~C-x n k~ changes only the keywords. It keeps the titles and asks once for new
 keywords, which it gives to the file, or to every marked file when you use it
 in a directory listing. Use it to put a whole month of letters under =done=.
+Giving no keywords takes them off every file, after a question.
 
 #+begin_try Try it, with some notes
 1. Add =(setf *formatted-file-directory* "~/notes/")= to your init file and run
@@ -603,6 +604,13 @@ over, whatever the file now holds. Answer =yes= to write it whole.
 When the server refuses the new file for another reason, such as a full disk or
 a quota, nothing is written in place. The save fails, the echo area says why,
 and the file on the server is as it was.
+
+If the connection is lost while the new file is being written, the file on the
+server is as it was, and the new file is left beside it, named as the file
+with a dot before it and random letters after. Tuatara takes it away the next
+time it connects to that server, in this session or a later one: it keeps the
+list in =remote-left= in its state directory. Only a plain file on that list
+that still has such a name is taken away, never a link or a directory.
 
 Tuatara keeps the file you work on as a copy under =~/.cache/tuatara/remote/=,
 which only you can read. The copy stays in the cache when you kill the buffer,
@@ -908,7 +916,11 @@ Say no if you are not sure, since a wiped file cannot be recovered and a solid
 state disk may keep old copies anyway. ~M-x wipe-file~ does that wipe by itself.
 ~M-x gpg-decrypt-file~ writes a decrypted copy, after warning you that its text
 is then on disk: for one file to a name you give, for several to their names
-without =.gpg=. To read an encrypted file, open the =.gpg= file instead.
+without =.gpg=. Of several that would get one name (=a.gpg= and =a.asc=), only
+the first is decrypted and the others are named as left out. To read an
+encrypted file, open the =.gpg= file instead. While its buffer still waits for
+the passphrase, or shows that it could not be decrypted, nothing is saved from
+it, so those words never take the place of the encrypted file.
 
 You can also encrypt part of a buffer. Select some text and use
 ~M-x gpg-encrypt-region~. The text becomes a block that starts with
@@ -1083,7 +1095,9 @@ for every file in that command. ~--hex~ opens them in the hex view instead of as
 text. A single =-= reads what another program sends: =ls | tuatara -= shows the
 output in a buffer called =*stdin*=. After =--=, every word is a file, so
 =tuatara -- -odd.txt= opens a file named =-odd.txt=. Options may stand anywhere
-before =--=. ~--safe~ and ~--hex~ hold for every file of the call.
+before =--=. ~--safe~ and ~--hex~ hold for every file of the call, and are
+refused with ~--diff~, ~--merge~ and ~--tutor~, which open no files of their
+own.
 
 ~tuatara --tutor~ starts in the tutor, chapter 8. ~tuatara -Q~, or ~--no-init~,
 starts without the init file and so without packages. What Tuatara keeps

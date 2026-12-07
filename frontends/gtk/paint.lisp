@@ -100,13 +100,26 @@ of FACE (the editor's own for NIL)."
   (cairo-rectangle cr (float x 1d0) (float y 1d0) (float width 1d0) (float height 1d0))
   (cairo-fill cr))
 
+(defvar *desktop-font* :unread
+  "The desktop's monospace font as FONT-NAME last read it: :UNREAD until it is
+first asked for, NIL when the desktop has none. A window follows the desktop
+changing it (DESKTOP-FONT-CHANGED).")
+
 (defun font-name ()
   "The font the window is written in: *GUI-FONT*, or the desktop's monospace
-font, or Monospace 11."
+font, or Monospace 11. The desktop is asked once (*DESKTOP-FONT*)."
   (or *gui-font*
-      (tuatara.runtime:ignoring-errors-reported ("asking the desktop for its font")
-        (g-settings-string "org.gnome.desktop.interface" "monospace-font-name"))
+      (if (eq *desktop-font* :unread)
+          (setf *desktop-font* (tuatara.runtime:ignoring-errors-reported ("asking the desktop for its font")
+                                 (g-settings-string "org.gnome.desktop.interface" "monospace-font-name")))
+          *desktop-font*)
       "Monospace 11"))
+
+(defun desktop-font-changed (settings)
+  "Take the desktop's monospace font afresh from SETTINGS, the GSettings of
+org.gnome.desktop.interface that said it changed (*DESKTOP-FONT*)."
+  (setf *desktop-font* (tuatara.runtime:ignoring-errors-reported ("asking the desktop for its font")
+                         (g-settings-get-string settings "monospace-font-name"))))
 
 (defun make-fonts (name &optional (scale 1))
   "The four font descriptions of the font NAME, its size times SCALE: upright,
@@ -326,7 +339,7 @@ does, each run JOINING-RUNS finds in it as one shape."
       (draw-text f cr layouts (subseq text (car run) (cdr run)) (+ column (car run)) y flags nil t)
       (setf at (cdr run)))
     (when (< at (length text))
-      (draw-text f cr layouts (subseq text at) (+ column at) y flags))))
+      (draw-text f cr layouts (if (zerop at) text (subseq text at)) (+ column at) y flags))))
 
 (defun paint-run (f cr layouts string start end column y spec &key each)
   "Paint the characters of STRING from START below END from COLUMN on the row
@@ -364,8 +377,11 @@ stand otherwise than the same letters split among colours."
                           ;; a run of ASCII
                           (let ((j i))
                             (loop while (and (< j end) (alone-p j)) do (incf j))
-                            (let ((text (string-right-trim " " (subseq string i j))))
-                              (when (plusp (length text)) (draw-ascii-text f cr layouts text at y flags)))
+                            ;; without the spaces at its end; it begins with a character other than a space
+                            (draw-ascii-text f cr layouts
+                                             (subseq string i (1+ (position #\Space string :start i :end j
+                                                                                       :test #'char/= :from-end t)))
+                                             at y flags)
                             (incf at (- j i))
                             (setf i j))
                           (let ((next (tuatara.text:string-cluster-end string i end)))
@@ -501,8 +517,8 @@ everything, the first on top."
                                          ;; own face
                                          (j (tuatara.text:string-cluster-end string i below))
                                          (stop (loop with stop = below
-                                                     for (from) in joined
-                                                     when (< i from stop) do (setf stop from)
+                                                     for (run-start) in joined
+                                                     when (< i run-start stop) do (setf stop run-start)
                                                      finally (return stop))))
                                     (loop while (and (< j stop) (equal (or (aref faces j) face) spec))
                                           do (setf j (tuatara.text:string-cluster-end string j below)))
@@ -516,15 +532,16 @@ everything, the first on top."
            ;; the row's face covers the whole row, past the text too
            (when face (fill-ground cr face 0 y width ch))
            (let ((i 0))
-             (loop for (from below) in (append (sort (loop for (start end) in scales
-                                                           collect (list (char-index-at string start)
-                                                                         (char-index-at string end)))
-                                                     #'< :key #'first)
-                                               (list (list n n)))
-                   do (when (< i from)
-                        (paint-chars string faces face i from
+             ;; the characters between the parts drawn large, each part from PART-START below PART-END
+             (loop for (part-start part-end) in (append (sort (loop for (start end) in scales
+                                                                    collect (list (char-index-at string start)
+                                                                                  (char-index-at string end)))
+                                                              #'< :key #'first)
+                                                        (list (list n n)))
+                   do (when (< i part-start)
+                        (paint-chars string faces face i part-start
                                      (tuatara.display:string-columns string :end i) y nil layouts joined))
-                      (setf i (max i below)))))
+                      (setf i (max i part-end)))))
           (:large
            (loop for (start end scale shift height) in scales
                  when (plusp scale)
@@ -555,10 +572,11 @@ everything, the first on top."
                  (paint-chars text text-faces nil 0 (length text) left y))))))))))
 
 (defun cursor-character (row column)
-  "What ROW, (STRING FACE SPANS), shows at COLUMN, as two values: the
+  "What ROW, (STRING FACE SPANS), shows at COLUMN, as three values: the
 character there with the marks drawn on it (a grapheme cluster,
-TUATARA.TEXT:STRING-CLUSTER-END) as a string, and the columns it takes; a
-space and one column when nothing is there."
+TUATARA.TEXT:STRING-CLUSTER-END) as a string, the columns it takes, and the
+face it is painted in, its span's combined with the row's as PAINT-ROW
+combines them; a space, one column and the row's face when nothing is there."
   (let ((string (and row (tuatara.display:displayable (first row)))) (at 0) (i 0))
     (when string
       (loop while (< i (length string))
@@ -566,11 +584,16 @@ space and one column when nothing is there."
                  (when (= at column)
                    (return-from cursor-character
                      (values (subseq string i next)
-                             (max 1 (tuatara.display:string-columns string :start i :end next)))))
+                             (max 1 (tuatara.display:string-columns string :start i :end next))
+                             (loop with spec = (second row)
+                                   for (start end span-face) in (third row)
+                                   when (and (<= start i) (< i end))
+                                     do (setf spec (tuatara.display:combine-faces span-face (second row)))
+                                   finally (return spec)))))
                  (incf at (tuatara.display:string-columns string :start i :end next))
                  (when (> at column) (return))
                  (setf i next))))
-    (values " " 1)))
+    (values " " 1 (and row (second row)))))
 
 (defun cursor-part (frame row column)
   "The part of FRAME's ROW drawn large or moved down that holds COLUMN, (START
@@ -624,12 +647,7 @@ part's cells are; the column after it, in the window's own columns."
       (let ((x (float (* cell cw) 1d0)) (y (float top 1d0)))
         (fill-ground cr nil x y (* columns cw) ch)
         (paint-run f cr layouts text 0 (length text) cell top nil :each (/= scale 1))
-        (set-colour cr (face-colours nil))
-        (cairo-set-line-width cr 1d0)
-        (let ((line (+ y (cell-baseline f) 1.5d0)))
-          (cairo-move-to cr x line)
-          (cairo-line-to cr (+ x (* columns cw)) line)
-          (cairo-stroke cr)))
+        (draw-underline f cr cell columns top nil (face-colours nil)))
       (cairo-restore cr)
       (if part
           (+ (first part) (tuatara.display:large-column (+ cell columns) scale))
@@ -670,7 +688,7 @@ characters are and as large."
               (enter-part f cr part row)
               (values inside (+ (first part) inside) 0))
             (values column column (* row ch)))
-      (multiple-value-bind (text columns) (cursor-character entry text-column)
+      (multiple-value-bind (text columns spec) (cursor-character entry text-column)
         (let ((x (float (* cell cw) 1d0)) (y (float top 1d0))
               (width (float (* columns cw) 1d0)))
           (multiple-value-bind (fg bg) (cursor-colours (frame-cursor-colour frame))
@@ -690,58 +708,75 @@ characters are and as large."
                    (cairo-fill cr)
                    (unless (string= text " ")
                      (set-colour cr fg)
-                     ;; on a part, the layouts of its scale (see PAINT-ROW)
-                     (draw-text f cr (if part (layouts-at-scale layouts (third part)) layouts) text cell top nil))))))))
+                     ;; in the shape and font of the character's face; on a part, the layouts of its scale (see
+                     ;; PAINT-ROW)
+                     (multiple-value-bind (text-fg text-bg flags font) (face-colours spec)
+                       (declare (ignore text-fg text-bg))
+                       (draw-text f cr (if part (layouts-at-scale layouts (third part)) layouts) text cell top
+                                  flags font)))))))))
     (cairo-restore cr)))
 
 (defun image-surface (image)
   "A cairo surface holding IMAGE's pixels, its alpha applied as cairo keeps it:
 copied by GDK from IMAGE's texture (IMAGE-TEXTURE), which writes them as
-cairo does, 32 bits a pixel, blue first, each colour multiplied by the alpha."
+cairo does, 32 bits a pixel, blue first, each colour multiplied by the alpha.
+NIL for a picture cairo cannot hold (a side over 32,767 pixels)."
   (let ((surface (cairo-image-surface-create 0
                                              (tuatara.frontend:image-width image)
-                                             (tuatara.frontend:image-height image)))
-        (texture (image-texture image)))
-    (cairo-surface-flush surface)
-    (gdk-texture-download texture (cairo-image-surface-get-data surface) (cairo-image-surface-get-stride surface))
-    (g-object-unref texture)
+                                             (tuatara.frontend:image-height image))))
+    (unless (zerop (cairo-surface-status surface))
+      (cairo-surface-destroy surface)
+      (return-from image-surface nil))
+    (let ((texture (image-texture image)))
+      (cairo-surface-flush surface)
+      (gdk-texture-download texture (cairo-image-surface-get-data surface) (cairo-image-surface-get-stride surface))
+      (g-object-unref texture))
     (cairo-surface-mark-dirty surface)
     surface))
 
 (defun paint-images (f cr frame)
   "Paint FRAME's pictures on CR, each in its cells, as large as fits, its
 proportions kept and never larger than it is, from the top left; one with an
-offset at its own size, from that row and column of cells of it on. The
-surfaces of pictures no longer shown are let go of."
+offset at its own size, from that row and column of cells of it on. One
+cairo cannot hold is left out. The surfaces of pictures no longer shown are
+let go of."
   (let ((surfaces (gtk-surfaces f)) (shown '()))
     (loop for (image row column columns rows offset) in (frame-images frame)
-          ;; no room: nothing painted (a scale of 0 would spoil all painted after on CR)
+          ;; no room: nothing painted (a scale of 0 would spoil all painted after on CR); nor a picture cairo cannot
+          ;; hold, whose surface in error would spoil it the same way
           when (and (plusp rows) (plusp columns))
-          do (let* ((surface (or (gethash image surfaces) (setf (gethash image surfaces) (image-surface image))))
-                    ;; the picture's own size is in the display's pixels: as large as that in the window's, no larger
-                    (display (gtk-display-scale f))
-                    (scale (if offset
-                               (/ 1d0 display)
-                               (tuatara.frontend:image-fit-scale image
-                                                                 (* columns (cell-width f))
-                                                                 (* rows (cell-height f))
-                                                                 (/ 1d0 display)))))
-               (push image shown)
-               (cairo-save cr)
-               (cairo-translate cr (float (* column (cell-width f)) 1d0) (float (* row (cell-height f)) 1d0))
-               (cairo-rectangle cr 0d0 0d0 (float (* columns (cell-width f)) 1d0) (float (* rows (cell-height f)) 1d0))
-               (cairo-clip cr)
-               (when offset
-                 (cairo-translate cr (float (- (* (second offset) (cell-width f))) 1d0)
-                                  (float (- (* (first offset) (cell-height f))) 1d0)))
-               (cairo-scale cr (float scale 1d0) (float scale 1d0))
-               (cairo-set-source-surface cr surface 0d0 0d0)
-               (cairo-paint cr)
-               (cairo-restore cr)))
+            do (push image shown)
+               (let ((surface (multiple-value-bind (surface known) (gethash image surfaces)
+                                (if known surface (setf (gethash image surfaces) (image-surface image)))))
+                     ;; the picture's own size is in the display's pixels: as large as that in the window's, no larger
+                     (display (gtk-display-scale f)))
+                 (when surface
+                   (let ((scale (if offset
+                                    (/ 1d0 display)
+                                    (tuatara.frontend:image-fit-scale image
+                                                                      (* columns (cell-width f))
+                                                                      (* rows (cell-height f))
+                                                                      (/ 1d0 display)))))
+                     (cairo-save cr)
+                     (cairo-translate cr (float (* column (cell-width f)) 1d0) (float (* row (cell-height f)) 1d0))
+                     (cairo-rectangle cr 0d0 0d0 (float (* columns (cell-width f)) 1d0)
+                                      (float (* rows (cell-height f)) 1d0))
+                     (cairo-clip cr)
+                     (when offset
+                       (cairo-translate cr (float (- (* (second offset) (cell-width f))) 1d0)
+                                        (float (- (* (first offset) (cell-height f))) 1d0)))
+                     (cairo-scale cr (float scale 1d0) (float scale 1d0))
+                     (cairo-set-source-surface cr surface 0d0 0d0)
+                     (cairo-paint cr)
+                     (cairo-restore cr)))))
     (loop for image being the hash-keys of surfaces using (hash-value surface)
           unless (member image shown)
-            do (cairo-surface-destroy surface)
+            do (when surface (cairo-surface-destroy surface))
                (remhash image surfaces))))
+
+(defun grid-columns (f width)
+  "How many whole cells of F's grid WIDTH pixels hold, 1 at least."
+  (max 1 (floor width (cell-width f))))
 
 (defmacro with-grid ((f cr width height grid-width) &body body)
   "Run BODY with CR moved inside the room round F's grid (GTK-PADDING) of a
@@ -750,7 +785,7 @@ their width in pixels."
   (let ((top (gensym "TOP")) (right (gensym "RIGHT")) (bottom (gensym "BOTTOM")) (left (gensym "LEFT"))
         (grid-height (gensym "GRID-HEIGHT")))
     `(destructuring-bind (,top ,right ,bottom ,left) (gtk-padding ,f)
-       (let ((,grid-width (* (cell-width ,f) (max 1 (floor (- ,width ,left ,right) (cell-width ,f)))))
+       (let ((,grid-width (* (cell-width ,f) (grid-columns ,f (- ,width ,left ,right))))
              (,grid-height (* (cell-height ,f) (max 1 (floor (- ,height ,top ,bottom) (cell-height ,f))))))
          (declare (ignorable ,grid-width))
          (cairo-save ,cr)
@@ -787,6 +822,7 @@ TEXTURE ROW) for each row of KEPT-ROWS."))
                         (when (fifth piece) (g-object-unref (fifth piece)))))
       (setf (gtk-kept-rows f) nil))))
 
+(declaim (inline rows-painted-for))
 (defun rows-painted-for (f width count)
   "What F's rows are painted for, COUNT rows of a grid WIDTH pixels wide: when
 any of it changes (the window's size, the faces or the theme, the desktop's
@@ -798,11 +834,9 @@ of no use."
 (defun rows-painted-for-p (f key width count)
   "True when KEY, what F's rows were painted for (ROWS-PAINTED-FOR), is what
 COUNT rows of a grid WIDTH pixels wide are painted for now; nothing is made."
-  (destructuring-bind (at-width at-count generation colours cell-width cell-height font scale) key
-    (and (eql at-width width) (eql at-count count) (eql generation tuatara.display:*face-generation*)
-         (equal colours (and *window-colours-from-desktop* *desktop-colours*))
-         (eql cell-width (cell-width f)) (eql cell-height (cell-height f))
-         (equal font (gtk-font-in-use f)) (eql scale (gtk-display-scale f)))))
+  (let ((now (rows-painted-for f width count)))
+    (declare (dynamic-extent now))
+    (equal key now)))
 
 (defun drawn-across-rows-p (row)
   "True when ROW, as a frame holds it, has parts drawn large or over others,
@@ -853,22 +887,43 @@ and what lies over all."
             when (and row (if (eq pass :large) (fourth row) (fifth row)))
               do (paint-row f cr layouts row y grid-width :pass pass)))))
 
+(defun drawn-together (string start end)
+  "START and END, the characters of STRING from START below END that changed,
+widened to what is drawn together with them: the whole grapheme clusters they
+are in (an emoji a joiner and a second emoji were added to) and the whole runs
+of signs drawn as one shape they touch (JOINING-RUNS), as two values."
+  (let ((n (length string)))
+    (when (< start n)
+      (setf start (tuatara.text:string-cluster-start string (1+ start))))
+    (when (< 0 end n)
+      (setf end (max end (tuatara.text:string-cluster-end string (1- end) n))))
+    (loop for (from . below) in (joining-runs string)
+          when (and (< from (max end (1+ start))) (> below start))
+            do (setf start (min start from) end (max end below)))
+    (values start end)))
+
 (defun changed-columns (old new)
   "The columns where NEW, a row as frames hold it, shows otherwise than OLD, the
 row painted there before, as two values, from and below. They run from its
-first character changed to its last, or to its end when what follows moved to
-other columns. The result is NIL when the whole row is to be painted again
-(its face or the faces of its characters changed, or there was none). A column
-more each side, for a letter leaning into the next cell."
+first character changed to its last, widened to what is drawn together with
+them (DRAWN-TOGETHER), or to its end when what follows moved to other columns.
+The result is NIL when the whole row is to be painted again (its face or the
+faces of its characters changed, or there was none). A column more each side,
+for a letter leaning into the next cell."
   (when (and old new (equal (second old) (second new)) (equal (third old) (third new)))
     (let* ((a (first old)) (b (first new))
            (start (mismatch a b)))
       (if (null start)
           (values 0 0)
-          ;; the characters alike at the end, none of them counted again among those alike at the start
+          ;; the characters alike at the end, none of them counted again among those alike at the start, less those
+          ;; drawn together with a character changed
           (let* ((same (loop for i from 1 to (- (min (length a) (length b)) start)
                              while (char= (char a (- (length a) i)) (char b (- (length b) i)))
                              count t))
+                 (same (multiple-value-bind (from-old below-old) (drawn-together a start (- (length a) same))
+                         (multiple-value-bind (from-new below-new) (drawn-together b start (- (length b) same))
+                           (setf start (min from-old from-new))
+                           (min same (- (length a) below-old) (- (length b) below-new)))))
                  (end-old (- (length a) same))
                  (end-new (- (length b) same))
                  (old-columns (tuatara.display:string-columns a :end end-old))
@@ -1026,7 +1081,7 @@ left as it is; of the others, only what changed is painted again. All is
 painted the first time, and when what they are painted for changes
 \(ROWS-PAINTED-FOR). A frame whose rows are all as painted before makes
 nothing: the parts are returned as they are."
-  (let* ((columns (max 1 (floor width (cell-width f))))
+  (let* ((columns (grid-columns f width))
          (kept (gtk-kept-rows f)))
     (unless (and kept (rows-painted-for-p f (kept-rows-key kept) width (length rows)))
       (forget-kept-rows f)
@@ -1069,11 +1124,7 @@ again, so that a texture moved from one row to another costs nothing but its
 place. The texture, in the screen's own pixels, fills the picture's size."
   (let ((pictures (gtk-pictures f)))
     (when (>= slot (length pictures))
-      (let ((picture (gtk-picture-new)))
-        (gtk-picture-set-content-fit picture 0)
-        (gtk-widget-set-can-target picture nil)
-        (gtk-fixed-put (gtk-grid f) picture 0d0 0d0)
-        (vector-push-extend (list picture nil nil nil nil nil) pictures)))
+      (vector-push-extend (list (layer-picture (gtk-grid f) (null-pointer)) nil nil nil nil nil) pictures))
     (let ((entry (aref pictures slot)))
       (destructuring-bind (picture at-x at-y shown at-width at-height) entry
         (unless (eq texture shown)
@@ -1244,7 +1295,7 @@ cursor over those."
     (destructuring-bind (top right bottom left) (gtk-padding f)
       (declare (ignore bottom))
       (let* ((cw (cell-width f)) (ch (cell-height f))
-             (grid-width (* cw (max 1 (floor (- width left right) cw))))
+             (grid-width (* cw (grid-columns f (- width left right))))
              (slot 0))
         (show-ground f width height)
         (loop for row-pieces across (keep-rows f grid-width (frame-rows frame) (frame-layouts f))
@@ -1267,7 +1318,7 @@ uses (PAINT-IMAGES); else the pictures and textures on the card's layer
 \(PLACE-IMAGES)."
   (if on-card
       (let ((surfaces (gtk-surfaces f)))
-        (loop for surface being the hash-values of surfaces do (cairo-surface-destroy surface))
+        (loop for surface being the hash-values of surfaces when surface do (cairo-surface-destroy surface))
         (clrhash surfaces))
       (let ((shown (gtk-shown-images f)))
         (loop for (texture nil . placings) being the hash-values of shown

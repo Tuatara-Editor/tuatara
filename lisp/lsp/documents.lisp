@@ -597,29 +597,29 @@ of the next server that gives them."
   (when (member server (lsp-doc-servers doc))
     (let ((hinting (server-capability-p server "inlayHintProvider"))
           (colouring (server-capability-p server "semanticTokensProvider")))
-    (when (eq (lsp-server-status server) :ready)
-      (lsp-notify server "textDocument/didClose" (tuatara.text:json-object "textDocument" (doc-identifier doc))))
-    (setf (lsp-doc-servers doc) (remove server (lsp-doc-servers doc))
-          (lsp-doc-heard doc) (remove server (lsp-doc-heard doc) :key #'car)
-          (lsp-server-documents server) (remove doc (lsp-server-documents server)))
-    (let ((buffer (lsp-doc-buffer doc)))
-      (lsp-forget-diagnostics buffer doc server)
-      (when hinting
-        (drop-hints buffer (lambda (key) (eq key doc)))
-        ;; asked again of the next server as the window is drawn
-        (setf (lsp-doc-hint-lines doc) nil))
-      (when (eq server (car (tuatara.buffer:buffer-local buffer 'lsp-lenses)))
-        (forget-lenses buffer))
-      (when colouring
-        (keep-placed buffer 'lsp-tokens doc nil)
-        (when (lsp-doc-servers doc)
-          (lsp-ask-tokens doc)))
-      (unless (lsp-doc-servers doc)
-        (setf (lsp-doc-kept doc) '() (lsp-doc-saved doc) nil
-              (tuatara.buffer:buffer-local buffer 'lsp-docs) (remove doc (buffer-docs buffer))))
-      (unless (buffer-docs buffer)
-        (setf (tuatara.buffer:buffer-change-functions buffer)
-              (remove 'lsp-note-change (tuatara.buffer:buffer-change-functions buffer))))))))
+      (when (eq (lsp-server-status server) :ready)
+        (lsp-notify server "textDocument/didClose" (tuatara.text:json-object "textDocument" (doc-identifier doc))))
+      (setf (lsp-doc-servers doc) (remove server (lsp-doc-servers doc))
+            (lsp-doc-heard doc) (remove server (lsp-doc-heard doc) :key #'car)
+            (lsp-server-documents server) (remove doc (lsp-server-documents server)))
+      (let ((buffer (lsp-doc-buffer doc)))
+        (lsp-forget-diagnostics buffer doc server)
+        (when hinting
+          (drop-hints buffer (lambda (key) (eq key doc)))
+          ;; asked again of the next server as the window is drawn
+          (setf (lsp-doc-hint-lines doc) nil))
+        (when (eq server (car (tuatara.buffer:buffer-local buffer 'lsp-lenses)))
+          (forget-lenses buffer))
+        (when colouring
+          (keep-placed buffer 'lsp-tokens doc nil)
+          (when (lsp-doc-servers doc)
+            (lsp-ask-tokens doc)))
+        (unless (lsp-doc-servers doc)
+          (setf (lsp-doc-kept doc) '() (lsp-doc-saved doc) nil
+                (tuatara.buffer:buffer-local buffer 'lsp-docs) (remove doc (buffer-docs buffer))))
+        (unless (buffer-docs buffer)
+          (setf (tuatara.buffer:buffer-change-functions buffer)
+                (remove 'lsp-note-change (tuatara.buffer:buffer-change-functions buffer))))))))
 
 (defvar *lsp-most-changes* 1000
   "The most changes sent to a language server at once, each a stretch of the

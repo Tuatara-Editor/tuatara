@@ -205,19 +205,22 @@ from 1 and both marked; those past *SHEET-MOST-COLUMNS* are none."
 (defun sheet-add-cell (cells row column value &key hidden formula comment)
   "Add to CELLS the cell in COLUMN of ROW, HIDDEN when the row is hidden: its
 VALUE, its FORMULA and the COMMENT on it, text no longer than
-*OFFICE-VALUE-LENGTH-LIMIT* characters or NIL, their length taken from the room
-left for the note (OFFICE-SPEND). True when it was added; NIL when CELLS holds
+*OFFICE-VALUE-LENGTH-LIMIT* characters or NIL, the VALUE kept from markup here
+\(ORG-SAFE-LINE), the FORMULA and the COMMENT already so; their length as the
+note shows it taken from the room left for it (OFFICE-SPEND). True when it was
+added; NIL when CELLS holds
 as many as it may, the first cell's place so refused kept as where they stop."
   (when (>= (sheet-cells-count cells) (sheet-cells-left cells))
     (unless (sheet-cells-cut cells)
       (setf (sheet-cells-cut cells) (sheet-place column row)))
     (return-from sheet-add-cell nil))
-  (office-spend (+ (length value) (length formula) (length comment)))
-  (incf (sheet-cells-count cells))
-  (let ((last (first (sheet-cells-rows cells))))
-    (if (and last (= (first last) row))
-        (push (cons column value) (third last))
-        (push (list row hidden (list (cons column value))) (sheet-cells-rows cells))))
+  (let ((value (org-safe-line value)))
+    (office-spend (+ (length value) (length formula) (length comment)))
+    (incf (sheet-cells-count cells))
+    (let ((last (first (sheet-cells-rows cells))))
+      (if (and last (= (first last) row))
+          (push (cons column value) (third last))
+          (push (list row hidden (list (cons column value))) (sheet-cells-rows cells)))))
   (when formula
     (push (cons (sheet-place column row) formula) (sheet-cells-formulas cells)))
   (when comment
@@ -321,7 +324,8 @@ a table of the shared formulas met by their number, keeps."
 HIDDEN CELLS), CELLS each (COLUMN . VALUE) in order; the row numbers down
 its first column, the column letters across its first row, the rows and
 columns holding nothing left out, those hidden (HIDDEN true, a column by
-HIDDEN-COLUMN-P) marked (hidden); then FORMULAS, each (PLACE . TEXT), the
+HIDDEN-COLUMN-P) marked (hidden), the values already kept from markup
+\(ORG-SAFE-LINE); then FORMULAS, each (PLACE . TEXT), the
 formulas as written, none worked out. Cells spread so thinly that the table
 would hold more than five times *SHEET-MOST-CELLS* places are written as a
 list instead, each with its place. CUT, the place where the cells read
@@ -339,7 +343,7 @@ stopped (*SHEET-MOST-CELLS*), is said, or NIL."
                                        "- ~a, row ~a :: ~a~%"
                                        (column-words c)
                                        (row-words number hidden)
-                                       (org-safe-line value))))
+                                       value)))
              (terpri out))
             (t (org-write-table-rows
                 (cons (cons "" (mapcar #'column-words columns))
@@ -351,7 +355,7 @@ stopped (*SHEET-MOST-CELLS*), is said, or NIL."
                                                   collect (progn (loop while (and sorted (< (caar sorted) c))
                                                                        do (pop sorted))
                                                                  (if (and sorted (= (caar sorted) c))
-                                                                     (org-safe-line (cdr (pop sorted))) "")))))))
+                                                                     (cdr (pop sorted)) "")))))))
                 out))))
     (when formulas
       (format out "Formulas, as written; the values above are their results as last saved, none worked out here:~%")
@@ -549,10 +553,12 @@ for a shape of its own; a placeholder of no kind given is body."
 (defun slide-item (out text level)
   "Write to OUT TEXT, a paragraph of a slide, as an item of a list indented by
 its LEVEL (at most 8), its length taken from the room left for the note
-\(OFFICE-SPEND); nothing for an empty one."
-  (office-spend (length text))
-  (when (plusp (length text))
-    (format out "~a- ~a~%" (spaces (* 2 (min 8 level))) (org-safe-line text))))
+\(OFFICE-SPEND) as written, after it is kept from markup; nothing for an empty
+one."
+  (let ((line (org-safe-line text)))
+    (office-spend (length line))
+    (when (plusp (length line))
+      (format out "~a- ~a~%" (spaces (* 2 (min 8 level))) line))))
 
 (defun slide-write-as-note (out heading hidden title write-text write-notes &optional comments)
   "Write to OUT a slide of a presentation being read: a heading, HEADING

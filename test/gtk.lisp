@@ -444,6 +444,70 @@ Adwaita Mono 11 on ao-dark."
             (sb-int:unencapsulate 'tuatara.frontend.gtk::changed-columns 'counted))
           (true (<= 12 in-part) "~d rows painted again in part" in-part))))))
 
+(define-test (gtk rows-changed-in-part-repaint-what-is-drawn-together)
+  ;; a mark or a joiner added to a wide character repaints the whole character; a sign added to signs drawn as one
+  ;; shape repaints the whole shape, at either end
+  (flet ((columns (old new)
+           (multiple-value-list (tuatara.frontend.gtk::changed-columns (list old nil '()) (list new nil '())))))
+    (let ((woman (string (code-char #x1f469))) (joiner (string (code-char #x200d)))
+          (laptop (string (code-char #x1f4bb))))
+      (is equal '(0 4) (columns (format nil "x~a" woman) (format nil "x~a~a~a" woman joiner laptop))))
+    (is equal '(0 4) (columns (format nil "x~c" (code-char #x65e5)) (format nil "x~c~c" (code-char #x65e5)
+                                                                                    (code-char #x3099))))
+    (is equal '(0 4) (columns "==" "==="))
+    (is equal '(1 8) (columns "a != b" "a !== b"))
+    (is equal '(0 4) (columns "a<=b" "a>=b")))
+  ;; painted in part, as when painted whole
+  (with-painting-window (f)
+    (with-painting-window (whole)
+      (flet ((frame (text) (tuatara.frontend.gtk:make-frame (vector (list text nil '())))))
+        (let ((width (+ 12 (* 20 (tuatara.frontend.gtk::cell-width f))))
+              (height (+ 8 (tuatara.frontend.gtk::cell-height f))))
+          (painted-pixels f (frame "a != b") width height)
+          (is equalp (painted-pixels whole (frame "a !== b") width height)
+              (painted-pixels f (frame "a !== b") width height)))))))
+
+(define-test (gtk picture-too-wide-for-cairo-left-out)
+  ;; a picture whose surface cairo cannot make is left out, and what is painted after it on the frame still is: the
+  ;; cursor on the row below. MAKE-IMAGE refuses a side this long, so the picture is made past it, standing for any
+  ;; surface cairo fails to make (for want of memory, say)
+  (flet ((frame (cursor)
+           (let ((frame (tuatara.frontend.gtk:make-frame (vector (list "x" nil '()) (list "y" nil '()))))
+                 (wide (tuatara.frontend::%make-image 40000 1 3 (make-array 120000 :element-type '(unsigned-byte 8)
+                                                                                    :initial-element 128)
+                                                      (sb-ext:atomic-incf (car tuatara.frontend::**image-count**)))))
+             (setf (tuatara.frontend.gtk::frame-cursor-shape frame) cursor
+                   (tuatara.frontend.gtk::frame-cursor-row frame) 1
+                   (tuatara.frontend.gtk::frame-images frame) (list (list wide 0 2 4 1 '(0 0))))
+             frame)))
+    (with-painting-window (f)
+      (let ((width (+ 12 (* 10 (tuatara.frontend.gtk::cell-width f))))
+            (height (+ 8 (* 2 (tuatara.frontend.gtk::cell-height f)))))
+        (false (equalp (painted-pixels f (frame :block) width height)
+                       (painted-pixels f (frame :hidden) width height)))))))
+
+(define-test (gtk cursor-character-in-its-face)
+  ;; the character under a block cursor keeps the shape of its face (bold here) while the cursor is on it
+  (let ((row (list "ab" nil '((1 2 :completion-key)))))
+    (is equal (tuatara.display:combine-faces :completion-key nil)
+        (nth-value 2 (tuatara.frontend.gtk::cursor-character row 1)))
+    (false (nth-value 2 (tuatara.frontend.gtk::cursor-character row 0)))
+    (with-painting-window (f)
+      (let ((frame (tuatara.frontend.gtk:make-frame (vector row)))
+            (drawn '()))
+        (setf (tuatara.frontend.gtk::frame-cursor-shape frame) :block
+              (tuatara.frontend.gtk::frame-cursor-row frame) 0
+              (tuatara.frontend.gtk::frame-cursor-column frame) 1)
+        (sb-int:encapsulate 'tuatara.frontend.gtk::draw-text 'seen
+                            (lambda (function f cr layouts text column y flags &rest more)
+                              (push (list text flags) drawn)
+                              (apply function f cr layouts text column y flags more)))
+        (unwind-protect
+             (painted-pixels f frame (+ 12 (* 10 (tuatara.frontend.gtk::cell-width f)))
+                             (+ 8 (tuatara.frontend.gtk::cell-height f)))
+          (sb-int:unencapsulate 'tuatara.frontend.gtk::draw-text 'seen))
+        (true (member :bold (second (first drawn))) "~s" drawn)))))
+
 (define-test (gtk rows-unchanged-make-nothing)
   ;; a frame the same as the one before, its rows made anew as the editor makes them, makes nothing of what its
   ;; rows show to compare, nor looks for the text moved; one row changed makes that row's alone
@@ -710,6 +774,24 @@ windows side by side, \"floated\" for an Org note's two pictures."
                 (isnt equal "Kiwi Mono 15" (getf seen :font-before))
                 (is equal "Kiwi Mono 15" (getf seen :font-after)))
               (skip "the desktop's settings have no monospace font here" (true nil)))))))
+
+(define-test (gtk desktop-font-asked-once)
+  ;; the desktop's font is asked of GSettings once, not each time the window's font is named; told it changed, the
+  ;; window takes the new one
+  (let ((tuatara.frontend.gtk::*desktop-font* :unread) (tuatara-user:*gui-font* nil) (asked 0))
+    (with-functions-replaced ((tuatara.gtk:g-settings-string (lambda (schema key)
+                                                               (declare (ignore schema key))
+                                                               (incf asked)
+                                                               "Desk Mono 10"))
+                              (tuatara.gtk:g-settings-get-string (lambda (settings key)
+                                                                   (declare (ignore settings key))
+                                                                   "Desk Mono 12")))
+      (is equal "Desk Mono 10" (tuatara.frontend.gtk::font-name))
+      (is equal "Desk Mono 10" (tuatara.frontend.gtk::font-name))
+      (is = 1 asked)
+      (tuatara.frontend.gtk::desktop-font-changed (tuatara.runtime:null-pointer))
+      (is equal "Desk Mono 12" (tuatara.frontend.gtk::font-name))
+      (is = 1 asked))))
 
 (define-test (gtk large-parts-painted)
   ;; a part drawn twice as large covers the row under it, its cursor as large, the text before it as it is
@@ -1444,6 +1526,43 @@ windows side by side, \"floated\" for an Org note's two pictures."
         (is equal "kept before" (tuatara.frontend.gtk::read-clipboard-now f nil))
         (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 5))))))
 
+(define-test (gtk late-clipboard-answer-not-taken-by-the-next-paste)
+  ;; a read that gave up after its second is answered later, while the next paste waits: that paste does not take
+  ;; the earlier read's text for its own
+  (with-painting-window (f)
+    (tuatara.frontend.gtk::window-data f)
+    (let ((tuatara.frontend.gtk::*clipboard-kept* (tuatara.frontend:make-clipboard-kept))
+          (asked '())
+          (threads '()))
+      (flet ((answer (data)
+               (sb-alien:alien-funcall
+                (sb-alien:sap-alien (tuatara.gtk:callback tuatara.frontend.gtk::on-clipboard-read)
+                                    (function sb-alien:void sb-sys:system-area-pointer sb-sys:system-area-pointer
+                                              sb-sys:system-area-pointer))
+                (tuatara.runtime:null-pointer) (tuatara.runtime:null-pointer) data)))
+        (with-functions-replaced ((tuatara.gtk::g-idle-add (lambda (function data)
+                                                             (declare (ignore function))
+                                                             ;; the second read: the first one's answer comes now,
+                                                             ;; on another thread, as GTK's would
+                                                             (when asked
+                                                               (let ((late (first asked)))
+                                                                 (push (sb-thread:make-thread (lambda () (answer late)))
+                                                                       threads)))
+                                                             (push data asked)
+                                                             1))
+                                  (tuatara.gtk::gdk-clipboard-read-text-finish
+                                   (lambda (clipboard result failure)
+                                     (declare (ignore clipboard result failure))
+                                     (sb-alien:alien-sap (sb-alien:make-alien-string "copied before"))))
+                                  (tuatara.gtk::g-free (lambda (pointer) (declare (ignore pointer))))
+                                  (tuatara.gtk::gdk-clipboard-is-local (lambda (clipboard)
+                                                                         (declare (ignore clipboard))
+                                                                         nil)))
+          (false (tuatara.frontend.gtk::read-clipboard-now f t))
+          (false (tuatara.frontend.gtk::read-clipboard-now f t))
+          (mapc #'sb-thread:join-thread threads)))
+      (tuatara.frontend.gtk::forget-window f))))
+
 (define-test (gtk pictures-let-go-of-when-drawn-the-other-way)
   ;; the surfaces painting whole kept are let go of once the card draws the rows
   (with-painting-window (f)
@@ -1874,11 +1993,12 @@ windows side by side, \"floated\" for an Org note's two pictures."
 
 (define-test (gtk clipboard-text-with-a-null-whole)
   ;; text with a null (NUL) goes on the clipboard whole, and is read back whole while the clipboard is the
-  ;; program's own, though GTK reads a clipboard's text only up to a null
+  ;; program's own, though GTK reads a clipboard's text only up to a null; a raw octet's character goes to other
+  ;; programs as U+FFFD and comes back to this one as it was
   (let ((given nil)
         (clipboard (sb-sys:int-sap 4096))
         (tuatara.frontend.gtk::*texts-put* '())
-        (text (format nil "a~cb" (code-char 0))))
+        (text (format nil "a~cb~c" (code-char 0) (code-char #xdce9))))
     (with-functions-replaced ((tuatara.gtk::g-bytes-new (lambda (sap size)
                                                           (setf given (loop for i below size
                                                                             collect (sb-sys:sap-ref-8 sap i)))
@@ -1900,7 +2020,7 @@ windows side by side, \"floated\" for an Org note's two pictures."
                                                                      (declare (ignore clipboard))
                                                                      t)))
       (tuatara.frontend.gtk::put-clipboard-text clipboard text)
-      (is equal '(97 0 98) given)
+      (is equal '(97 0 98 #xef #xbf #xbd) given)
       (is string= text (tuatara.frontend.gtk::clipboard-text-read clipboard (sb-sys:int-sap 0))))))
 
 (define-test (gtk drag-cancelled-is-ended)

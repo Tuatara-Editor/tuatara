@@ -327,7 +327,8 @@ typing =[= right after the bullet and its space (=- [=) makes the whole box,
 bracket is typed like any other character and you write the box yourself.
 
 ~C-c C-c~ on the item's line ticks the box, which then reads =[X]=, or clears
-it again. In NORMAL state ~RET~ on the line goes round three states: empty,
+it again. A counter before the box, as in =1. [@3] [ ] Buy milk=, is left as it
+is, and ~C-c C-c~, ~RET~ and the agenda find the box after it. In NORMAL state ~RET~ on the line goes round three states: empty,
 =[-]= for half done, and ticked.
 
 =*org-return-cycles-checkboxes*= is the setting for ~RET~. At =t=, the
@@ -683,6 +684,9 @@ is shown as you type, so you can see that it is right before you press
 | =every week 10:00=       | Each week at that time, starting today         |
 | =every second day=       | Every other day                                |
 | =first monday every month= | That day of each month                       |
+
+A number after a full date is not read as a day: =2026-10-20 14= names no
+date, so write the time with its minutes, =2026-10-20 14:00=.
 
 A time from now is a number with a unit: =50m=, =1h3m=, =90m=, =2h=, =10s=
 or =1d=. It is written as the timestamp it comes to, rounded up to the next
@@ -1096,7 +1100,8 @@ where to file it. Six come with Tuatara.
 | none  | ~j~       | An entry in your journal                   | In today's journal entry       |
 | none  | ~r~       | A reminder, after asking what and when     | Under Reminders in your agenda file |
 
-"Your agenda file" is the first file named in =*org-agenda-files*=. After
+"Your agenda file" is the first file named in =*org-agenda-files*=, or,
+when that holds none, the first one the agenda's file functions give. After
 you choose a template, a window called =*Capture*= opens below, in INSERT
 state, with the template filled in. Its top line tells you the keys. Write
 what you have to say and finish with one of them.
@@ -1410,6 +1415,7 @@ every link of the buffer as it is written, and the same key hides them again.
 | =[[file:chores.org]]=             | Another file                          |
 | =[[file:chores.org::*Mow the lawn]]= | A heading in another file          |
 | =[[https://orgmode.org][Org]]=    | A web page                            |
+| =[[mailto:ann@example.org]]=      | The mail program, given only the fields =to=, =cc=, =bcc=, =subject=, =body= and =in-reply-to= |
 
 On the web page an export makes, a heading's =CUSTOM_ID= is its id as
 written, so a link from elsewhere to =page.html#beds= reaches it.
@@ -2085,6 +2091,9 @@ as it is now.
 From an Org file, ~M-x show-line-in-pdf~ does the same for a PDF exported in
 this session, exporting it again the same way when the note has changed, and
 ~C-c C-v~ in the PDF then opens the Org file, not the LaTeX written from it.
+When only a subtree or the selected lines were exported and they have changed,
+it says so and leaves the export to you, as the part cannot be told again from
+what is selected now.
 There is no key for it in Org files.
 
 When the PDF was made some other way, without the note of where the lines
@@ -2205,8 +2214,14 @@ A box is of little use if the same name stands in plain text two pages
 later. ~M-x export-check-redactions~ looks for every hidden text that also
 appears unhidden and lists the places. It finds a name split over two lines,
 tied with =~= or written with a no-break space, and each long word of a hidden
-name alone: hiding "Dr Otago" finds "Otago" written elsewhere. It looks in the background, so you can
-go on writing; the list comes when it is done. The export runs the same check in
+name alone: hiding "Dr Otago" finds "Otago" written elsewhere, and so does
+hiding "Otago: the suspect", "Otago/Smith" or "Smith-Otago". A name is found
+however it is written: with its letters composed or decomposed (Å as one
+character or as A and a ring), with a soft hyphen or a zero-width space in
+it, with a curly apostrophe, and in a LaTeX file with its letters written as
+commands (=J\"org=, =\AA sa=) or broken by =\-=, ={}= or a comment at a
+line end. It looks in the background, so you can go on writing; the list
+comes when it is done. The export runs the same check in
 the background before it writes anything, and when it finds such a place
 it lists them and asks whether to go on. Only the enhanced export hides
 text. The plain export refuses a note that asks for it.

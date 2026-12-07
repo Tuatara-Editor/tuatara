@@ -65,6 +65,21 @@ faces, its references links; reading what man prints; asking for pages.")
   (dolist (asked '("-k" "-l ls" "../ls" "/etc/passwd" "" "a b c" "ls()"))
     (fail (tuatara.defaults::man-request asked) 'error "~s" asked)))
 
+(define-test (man one-buffer-for-a-page)
+  ;; a page asked for in any of its three ways has one buffer; asked for with no section, one shown already
+  ;; in any section serves
+  (is string= "*Man ls(1)*" (tuatara.defaults::man-buffer-name "ls(1)" nil))
+  (is string= "*Man ls(1)*" (tuatara.defaults::man-buffer-name " 1 ls" nil))
+  (is string= "*Man ls*" (tuatara.defaults::man-buffer-name "ls" nil))
+  (let ((shown (tuatara.buffer:make-buffer "*Man ls(1)*")))
+    (unwind-protect
+         (progn
+           (setf (tuatara.buffer:buffer-local shown :man-asked) "ls(1)")
+           (is eq shown (tuatara.defaults::man-buffer-of "1 ls" nil))
+           (is eq shown (tuatara.defaults::man-buffer-of "ls" nil))
+           (false (tuatara.defaults::man-buffer-of "ls(8)" nil)))
+      (tuatara.buffer:kill-buffer shown))))
+
 (define-test (man page-names)
   (let ((candidates (tuatara.defaults::man-page-candidates
                      (sb-ext:string-to-octets
@@ -197,7 +212,9 @@ faces, its references links; reading what man prints; asking for pages.")
     (is equal '((:foreground 200) (:background-rgb #x0a141e) (:foreground 7))
         (changes "38;5;200;48;2;10;20;30;37"))
     (is equal '((:foreground-rgb #x0000ff) (:background 3)) (changes "38:2::0:0:255;48:5:3"))
-    (is equal '((:foreground nil) (:bold nil)) (changes "38;9;22"))))
+    (is equal '((:foreground nil) (:bold nil)) (changes "38;9;22"))
+    ;; 21 is a double underline, not the end of bold
+    (is equal '((:bold t) (:underline t)) (changes "1;21"))))
 
 (define-test (man sgr-colour-part-written-with-colons)
   ;; a colour's number written in parts with colons is taken as 0, never an error

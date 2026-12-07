@@ -315,6 +315,15 @@
   (multiple-value-bind (string spans) (tuatara.display:fit-columns "abcdefghij" '((0 3 :a) (8 10 :b)) 7 :middle t)
     (is string= "ab…ghij" string)
     (is equal '((0 2 :a) (5 7 :b)) spans))
+  ;; a long text cut to a few columns is looked at only as far as the cut, not to its end; a mark after the cut
+  ;; still joins the last character kept
+  (let ((long (make-string 50000000 :initial-element #\a :element-type 'base-char)) (start (get-internal-real-time)))
+    (dotimes (i 10)
+      (is = 10 (tuatara.display:chars-in-columns long 10))
+      (is string= "abcdefghi…" (tuatara.display:fit-columns (replace long "abcdefghij") nil 10)))
+    (true (< (- (get-internal-real-time) start) (* 1/10 internal-time-units-per-second))))
+  (is = 4 (tuatara.display:chars-in-columns (format nil "abc~c" (code-char #x301)) 3))
+  (is = 2 (tuatara.display:chars-in-columns (format nil "abc~c" (code-char #x301)) 2))
   ;; a wide character takes two columns
   (is = 6 (tuatara.command:panel-columns (format nil "a~a~ab" (code-char #x4E2D) (code-char #x6587))))
   ;; control, direction and invisible characters written out as everywhere else, their widths counted so
@@ -594,6 +603,27 @@
               :width 60 :height 12)
     (is equal "alpha" got)))
 
+;; a table given by a function narrows as the input goes on: a key looks again only at what matched before
+(define-test (completion function-table-narrowed-as-typed)
+  (let ((looked '()) (got nil)
+        (names (cons "abc" (loop for i below 200 collect (format nil "x~d" i)))))
+    (sb-int:encapsulate 'tuatara.command::filter-candidates 'looked
+                        (lambda (function input candidates &rest keys)
+                          (push (length candidates) looked)
+                          (apply function input candidates keys)))
+    (unwind-protect
+         (run-keys (list (lambda ()
+                           (setf got (ignore-errors
+                                      (tuatara.command:completing-read
+                                       "Pick: " (lambda (input) (declare (ignore input)) names)))))
+                         "a b RET")
+                   :width 60 :height 12)
+      (sb-int:unencapsulate 'tuatara.command::filter-candidates 'looked))
+    (is equal "abc" got)
+    ;; the first look takes all of them, b only the one a matched
+    (is = 201 (car (last looked)))
+    (is = 1 (first looked))))
+
 ;; the windows are laid out for the panel's height without its rows made: no candidate annotated
 (define-test (completion panel-counted-without-making-rows)
   (let ((annotated 0) (during nil) (heights '()))
@@ -641,6 +671,35 @@
       (sb-int:unencapsulate 'menu-test-summary 'counted))
     (is = 10 (length heights))
     (loop for (height rows) in heights do (is = rows height))))
+
+(define-test (completion menu-planned-once-a-frame)
+  ;; a frame drawn with a menu open lays the menu out once, its height and its rows alike, and marks a
+  ;; switch on where its cell stands, a label holding another's text or not
+  (let ((shown 0) (planned 0) (again 0) (marked nil))
+    (sb-int:encapsulate 'menu-test-shows-p 'counted
+                        (lambda (function &rest arguments) (incf shown) (apply function arguments)))
+    (unwind-protect
+         (run-keys (list "M-x m e n u - t e s t - m e n u RET - f"
+                         (lambda ()
+                           (let ((editor tuatara.command:*editor*))
+                             (setf shown 0)
+                             ;; as a frame is drawn: the panel's height counted, then its rows
+                             (tuatara.command::panel-height editor)
+                             (setf planned shown shown 0)
+                             (setf marked (loop for (string nil spans) in (tuatara.command::panel-rows editor)
+                                                append (loop for (start end face) in spans
+                                                             when (and (listp face) (member :menu-argument-on face))
+                                                               collect (subseq string start end))
+                                                append (loop for (start end face) in spans
+                                                             when (eq face :menu-argument-on)
+                                                               collect (subseq string start end)))
+                                   again shown)))
+                         "C-g")
+                   :width 60 :height 16)
+      (sb-int:unencapsulate 'menu-test-shows-p 'counted))
+    (true (plusp planned))
+    (is = 0 again)
+    (is equal '("(--force)") marked)))
 
 (define-test (completion key-hint-groups-line-up)
   ;; groups laid out one under another with one column width have their columns at the same places

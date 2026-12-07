@@ -1,5 +1,4 @@
-;;;; lisp/viewers/metadata.lisp --- What a file is and what it says of itself, read by Tuatara alone: M-x
-;;;; show-file-metadata.
+;;;; lisp/viewers/metadata.lisp --- What a file is and what it says of itself, read by Tuatara alone.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; M-x show-file-metadata shows, in a buffer of its own, an Org note of what the
@@ -99,48 +98,31 @@ from the end."
 (defparameter *exif-tags*
   '((#x0100 . "ImageWidth") (#x0101 . "ImageLength") (#x010E . "ImageDescription") (#x010F . "Make") (#x0110 . "Model")
     (#x0112 . "Orientation") (#x011A . "XResolution") (#x011B . "YResolution") (#x0128 . "ResolutionUnit")
-    (#x0131 . "Software")
-    (#x0132 . "DateTime")
-    (#x013B . "Artist")
-    (#x013C . "HostComputer")
-    (#x0201 . "ThumbnailOffset")
-    (#x0202 . "ThumbnailLength") (#x0213 . "YCbCrPositioning") (#x8298 . "Copyright") (#x829A . "ExposureTime")
-    (#x829D . "FNumber") (#x8822 . "ExposureProgram") (#x8827 . "ISOSpeedRatings") (#x8830 . "SensitivityType")
-    (#x9000 . "ExifVersion") (#x9003 . "DateTimeOriginal") (#x9004 . "DateTimeDigitized") (#x9010 . "OffsetTime")
-    (#x9011 . "OffsetTimeOriginal") (#x9012 . "OffsetTimeDigitized") (#x9101 . "ComponentsConfiguration")
-    (#x9201 . "ShutterSpeedValue")
-    (#x9202 . "ApertureValue")
-    (#x9203 . "BrightnessValue")
-    (#x9204 . "ExposureBiasValue")
-    (#x9205 . "MaxApertureValue") (#x9206 . "SubjectDistance") (#x9207 . "MeteringMode") (#x9208 . "LightSource")
-    (#x9209 . "Flash") (#x920A . "FocalLength") (#x9214 . "SubjectArea") (#x927C . "MakerNote") (#x9286 . "UserComment")
+    (#x0131 . "Software") (#x0132 . "DateTime") (#x013B . "Artist") (#x013C . "HostComputer")
+    (#x0201 . "ThumbnailOffset") (#x0202 . "ThumbnailLength") (#x0213 . "YCbCrPositioning") (#x8298 . "Copyright")
+    (#x829A . "ExposureTime") (#x829D . "FNumber") (#x8822 . "ExposureProgram") (#x8827 . "ISOSpeedRatings")
+    (#x8830 . "SensitivityType") (#x9000 . "ExifVersion") (#x9003 . "DateTimeOriginal") (#x9004 . "DateTimeDigitized")
+    (#x9010 . "OffsetTime") (#x9011 . "OffsetTimeOriginal") (#x9012 . "OffsetTimeDigitized")
+    (#x9101 . "ComponentsConfiguration") (#x9201 . "ShutterSpeedValue") (#x9202 . "ApertureValue")
+    (#x9203 . "BrightnessValue") (#x9204 . "ExposureBiasValue") (#x9205 . "MaxApertureValue")
+    (#x9206 . "SubjectDistance") (#x9207 . "MeteringMode") (#x9208 . "LightSource") (#x9209 . "Flash")
+    (#x920A . "FocalLength") (#x9214 . "SubjectArea") (#x927C . "MakerNote") (#x9286 . "UserComment")
     (#x9290 . "SubSecTime") (#x9291 . "SubSecTimeOriginal") (#x9292 . "SubSecTimeDigitized") (#x9C9B . "XPTitle")
-    (#x9C9C . "XPComment")
-    (#x9C9D . "XPAuthor")
-    (#x9C9E . "XPKeywords")
-    (#x9C9F . "XPSubject")
-    (#xA000 . "FlashpixVersion")
-    (#xA001 . "ColorSpace") (#xA002 . "PixelXDimension") (#xA003 . "PixelYDimension") (#xA217 . "SensingMethod")
-    (#xA300 . "FileSource") (#xA301 . "SceneType") (#xA401 . "CustomRendered") (#xA402 . "ExposureMode")
-    (#xA403 . "WhiteBalance")
-    (#xA404 . "DigitalZoomRatio")
-    (#xA405 . "FocalLengthIn35mmFilm")
-    (#xA406 . "SceneCaptureType")
-    (#xA420 . "ImageUniqueID") (#xA430 . "CameraOwnerName") (#xA431 . "BodySerialNumber") (#xA432 . "LensSpecification")
-    (#xA433 . "LensMake") (#xA434 . "LensModel") (#xA435 . "LensSerialNumber") (#xC4A5 . "PrintImageMatching"))
+    (#x9C9C . "XPComment") (#x9C9D . "XPAuthor") (#x9C9E . "XPKeywords") (#x9C9F . "XPSubject")
+    (#xA000 . "FlashpixVersion") (#xA001 . "ColorSpace") (#xA002 . "PixelXDimension") (#xA003 . "PixelYDimension")
+    (#xA217 . "SensingMethod") (#xA300 . "FileSource") (#xA301 . "SceneType") (#xA401 . "CustomRendered")
+    (#xA402 . "ExposureMode") (#xA403 . "WhiteBalance") (#xA404 . "DigitalZoomRatio") (#xA405 . "FocalLengthIn35mmFilm")
+    (#xA406 . "SceneCaptureType") (#xA420 . "ImageUniqueID") (#xA430 . "CameraOwnerName") (#xA431 . "BodySerialNumber")
+    (#xA432 . "LensSpecification") (#xA433 . "LensMake") (#xA434 . "LensModel") (#xA435 . "LensSerialNumber")
+    (#xC4A5 . "PrintImageMatching"))
   "The names of the EXIF tags of a picture's main and EXIF parts, by number.")
 
 (defparameter *exif-gps-tags*
   '((0 . "GPSVersionID") (1 . "GPSLatitudeRef") (2 . "GPSLatitude") (3 . "GPSLongitudeRef") (4 . "GPSLongitude")
     (5 . "GPSAltitudeRef") (6 . "GPSAltitude") (7 . "GPSTimeStamp") (8 . "GPSSatellites") (9 . "GPSStatus")
-    (10 . "GPSMeasureMode")
-    (11 . "GPSDOP")
-    (12 . "GPSSpeedRef")
-    (13 . "GPSSpeed")
-    (14 . "GPSTrackRef")
-    (15 . "GPSTrack")
-    (16 . "GPSImgDirectionRef") (17 . "GPSImgDirection") (18 . "GPSMapDatum") (27 . "GPSProcessingMethod")
-    (29 . "GPSDateStamp") (31 . "GPSHPositioningError"))
+    (10 . "GPSMeasureMode") (11 . "GPSDOP") (12 . "GPSSpeedRef") (13 . "GPSSpeed") (14 . "GPSTrackRef")
+    (15 . "GPSTrack") (16 . "GPSImgDirectionRef") (17 . "GPSImgDirection") (18 . "GPSMapDatum")
+    (27 . "GPSProcessingMethod") (29 . "GPSDateStamp") (31 . "GPSHPositioningError"))
   "The names of the EXIF tags of a picture's GPS part, by number.")
 
 (defun exif-type-size (type)
@@ -475,18 +457,10 @@ to stop ends the reading between two chunks."
 ;;; Boxes: MP4, QuickTime, HEIF
 
 (defparameter *mp4-items*
-  '(("©nam" . "Title") ("©ART" . "Artist")
-    ("©alb" . "Album")
-    ("©day" . "Date")
-    ("©cmt" . "Comment")
-    ("©too" . "Encoder")
-    ("©gen" . "Genre")
-    ("©wrt" . "Composer")
-    ("©xyz" . "Position")
-    ("©mak" . "Make")
-    ("©mod" . "Model")
-    ("©swr" . "Software")
-    ("©des" . "Description") ("cprt" . "Copyright") ("desc" . "Description") ("aART" . "Album artist"))
+  '(("©nam" . "Title") ("©ART" . "Artist") ("©alb" . "Album") ("©day" . "Date") ("©cmt" . "Comment")
+    ("©too" . "Encoder") ("©gen" . "Genre") ("©wrt" . "Composer") ("©xyz" . "Position") ("©mak" . "Make")
+    ("©mod" . "Model") ("©swr" . "Software") ("©des" . "Description") ("cprt" . "Copyright") ("desc" . "Description")
+    ("aART" . "Album artist"))
   "The names of an MP4 or QuickTime file's own items, by type.")
 
 (defun mp4-data-text (octets start end)
@@ -761,14 +735,10 @@ least so many, the middle not read."
 
 (defparameter *id3-frames*
   '(("TIT2" . "Title") ("TPE1" . "Artist") ("TALB" . "Album") ("TYER" . "Year") ("TDRC" . "Recorded") ("TCON" . "Genre")
-    ("TRCK" . "Track")
-    ("TENC" . "Encoded by")
-    ("TSSE" . "Encoder settings")
-    ("TCOP" . "Copyright")
-    ("TPE2" . "Album artist")
-    ("TCOM" . "Composer") ("TDEN" . "Encoded") ("TDTG" . "Tagged") ("TLEN" . "Length (ms)") ("COMM" . "Comment")
-    ("USLT" . "Lyrics") ("APIC" . "Picture") ("TT2" . "Title") ("TP1" . "Artist") ("TAL" . "Album") ("TYE" . "Year")
-    ("COM" . "Comment") ("PIC" . "Picture") ("TEN" . "Encoded by") ("TSS" . "Encoder settings"))
+    ("TRCK" . "Track") ("TENC" . "Encoded by") ("TSSE" . "Encoder settings") ("TCOP" . "Copyright")
+    ("TPE2" . "Album artist") ("TCOM" . "Composer") ("TDEN" . "Encoded") ("TDTG" . "Tagged") ("TLEN" . "Length (ms)")
+    ("COMM" . "Comment") ("USLT" . "Lyrics") ("APIC" . "Picture") ("TT2" . "Title") ("TP1" . "Artist") ("TAL" . "Album")
+    ("TYE" . "Year") ("COM" . "Comment") ("PIC" . "Picture") ("TEN" . "Encoded by") ("TSS" . "Encoder settings"))
   "The names of an MP3's ID3 frames, by their ids.")
 
 (defun id3-text (octets start end encoding)
@@ -1047,11 +1017,7 @@ encrypted file is for (*METADATA-LOOK-UP-KEY-OWNERS*).")
 
 (defparameter *openpgp-key-algorithms*
   '((1 . "RSA") (2 . "RSA") (3 . "RSA") (16 . "ElGamal") (17 . "DSA") (18 . "ECDH") (19 . "ECDSA") (22 . "EdDSA")
-    (25 . "X25519")
-    (26 . "X448")
-    (27 . "Ed25519")
-    (28 . "Ed448")
-    (35 . "ML-KEM-768 with X25519")
+    (25 . "X25519") (26 . "X448") (27 . "Ed25519") (28 . "Ed448") (35 . "ML-KEM-768 with X25519")
     (36 . "ML-KEM-1024 with X448"))
   "The names of OpenPGP's public-key algorithms, by number.")
 
@@ -1315,10 +1281,11 @@ can be anywhere in it."
     (path &key (cancel (list nil)) (done (list 0)) (look-up-keys (eq *metadata-look-up-key-owners* t)) safe)
   "The Org note of what the file at PATH is and says of itself, as
 \\[show-file-metadata] shows it, every part of it read from one opening of the
-file; its SHA-256 summed with CANCEL and DONE as FD-SHA256 takes them; with LOOK-UP-KEYS, the owners of the keys an
-encrypted file is for looked up in your keyring; with SAFE, nothing of it read
-by a reader that would run in the editor (*FILE-METADATA-FUNCTIONS*' SAFE).
-Signals an error when it cannot be read."
+file; its SHA-256 summed with CANCEL and DONE as FD-SHA256 takes them; with
+LOOK-UP-KEYS, the owners of the keys an encrypted file is for looked up in
+your keyring; with SAFE, nothing of it read by a reader that would run in the
+editor (*FILE-METADATA-FUNCTIONS*' SAFE). Signals an error when it cannot be
+read."
   (let ((*metadata-looking-up-keys* look-up-keys))
     (tuatara.io:call-with-file
      path
@@ -1390,11 +1357,11 @@ attributes). It shows what it keeps of itself too: a photograph's EXIF
 history, a PNG's text, a PDF's document information and saves, an MP3's tags,
 a video's times and place, an Office document's account of itself, and the
 pictures a picture file keeps besides the one shown (a TIFF's pages), each
-compared with it and shown by \\`RET' on its link. It
-shows an encrypted file's keys and passphrases as well (whose the keys are
-looked up in your keyring as *metadata-look-up-key-owners* says). Read by
-Tuatara alone in the background, nothing run and its access time left alone.
-gpg, when it looks up keys, is given your keyring alone, not the file."
+compared with it and shown by \\`RET' on its link. It shows an encrypted
+file's keys and passphrases as well (whose the keys are looked up in your
+keyring as *metadata-look-up-key-owners* says). Read by Tuatara alone in the
+background, nothing run and its access time left alone. gpg, when it looks up
+keys, is given your keyring alone, not the file."
   (let* ((path (shown-file-argument "Metadata of file: "))
          (stamp (tuatara.io:path-stamp path)))
     (cond ((null stamp) (message "~a is not there" (abbreviated-path path)))

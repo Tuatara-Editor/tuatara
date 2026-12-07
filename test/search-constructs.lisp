@@ -478,6 +478,9 @@ question as PATTERN/REPLACEMENT."
              finds)))
     ;; no digit on either side, a T that promises a time it does not keep, a day not in the calendar
     (is equal '() (both "[[:date:]]" "12026-01-01 2026-01-011 2026-06-30T25:00 2026-06-31 2026-6-30"))
+    ;; seconds that are none make no time: after a T no date-time, after a space the date alone
+    (is equal '() (both "[[:date:]]" "2026-06-30T12:30:99"))
+    (is equal '("2026-06-30") (both "[[:date:]]" "2026-06-30 12:30:99"))
     ;; a space and no time: the date alone; small t and z as RFC 3339 allows; a leap second
     (is equal
         '("2026-06-30" "2026-06-30t10:00:00z" "2016-12-31T23:59:60Z")

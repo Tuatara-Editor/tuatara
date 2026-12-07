@@ -1058,6 +1058,24 @@ at the top shows it, without its line end."
       (when (tuatara.buffer:live-buffer-p other) (tuatara.buffer:kill-buffer other))
       (tuatara.buffer:kill-buffer list))))
 
+(define-test (buffers key-holds-the-client-drawn-for)
+  ;; in an editor running in the background, the list drawn for another client is drawn again: its own group
+  ;; first, under "This client:"
+  (let* ((tuatara.command:*editor* (nth-value 1 (fresh-list-session "C-x C-b" :width 100 :height 20)))
+         (list (tuatara.buffer:find-buffer "*Buffers*"))
+         (other (tuatara.command:make-client :number 3 :remote t))
+         (client (tuatara.command:make-client :number 2 :remote t)))
+    (unwind-protect
+         (with-functions-replaced ((tuatara.defaults::client-groups-p (constantly t))
+                                   (tuatara.command:current-client (lambda (&optional editor)
+                                                                     (declare (ignore editor))
+                                                                     client)))
+           (let ((key (tuatara.defaults::buffers-key list)))
+             (is eql key (tuatara.defaults::buffers-key list))
+             (setf client other)
+             (isnt eql key (tuatara.defaults::buffers-key list) "another client")))
+      (tuatara.buffer:kill-buffer list))))
+
 (define-test (buffers save-some-asks-in-short)
   ;; M-x save-some-buffers asks how many, short, the files named beside the question; n saves none
   (with-test-directory (dir)

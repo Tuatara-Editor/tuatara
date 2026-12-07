@@ -366,19 +366,19 @@ its notes, (TEXT . FACE)."
 (defun decode-pdf (fd &key cancel (limit (expt 2 20)) pixels on-info ((:text text-wanted) t))
   "The text of the PDF open as file descriptor (FD), taken out in the sandbox,
 as five values: the text of its first *PDF-TEXT-PAGES* pages, up to LIMIT
-octets (1 MB unless given; NIL when there is none); notes about it for a
-line over it, each (TEXT . FACE): how many pages, JavaScript and encryption
-in :warning (or, in :warning too, that they are not known when the :INFO
-program gave nothing), or why there is no text in :comment; and with PIXELS, a list
-of the most width and height in pixels, its first page drawn as large as
-fits there (a TUATARA.FRONTEND:IMAGE), or NIL; what its :INFO program said of
-it (pages, their size), as text; and where in the text each page after the
-first begins (PDF-PAGES-TEXT's second value). Waits for the programs: call it
-from a thread working in the background. CANCEL, a cons, stops them when
-its car turns true; NIL, NIL, NIL then. ON-INFO, when given, is called with
-what the :INFO program said as soon as it has, before the text is taken
-out. With TEXT NIL, no text is taken out, only how many pages it has and its
-first page drawn."
+octets (1 MB unless given; NIL when there is none); notes about it for a line
+over it, each (TEXT . FACE): how many pages, JavaScript and encryption in
+:warning (or, in :warning too, that they are not known when the :INFO program
+gave nothing), or why there is no text in :comment; and with PIXELS, a list of
+the most width and height in pixels, its first page drawn as large as fits
+there (a TUATARA.FRONTEND:IMAGE), or NIL; what its :INFO program said of it
+\(pages, their size), as text; and where in the text each page after the first
+begins (PDF-PAGES-TEXT's second value). Waits for the programs: call it from a
+thread working in the background. CANCEL, a cons, stops them when its car
+turns true; NIL, NIL, NIL then. ON-INFO, when given, is called with what the
+:INFO program said as soon as it has, before the text is taken out. With TEXT
+NIL, no text is taken out, only how many pages it has and its first page
+drawn."
   (let ((decoder (find-pdf-decoder))
         (notes '())
         (info "")
@@ -482,17 +482,16 @@ arguments, :INPUT stands for the image on standard input, its format named
 \(PNG:-[0], its first frame). :SIZE stands for the most it may be (640x480>,
 made no larger than it is). :DENSITY stands for how finely a drawing (SVG) is
 drawn before that, -density N, when asked (nothing otherwise). :LAYERS stands
-for ImageMagick's word to leave out the Photoshop layers a TIFF keeps, unless a
-layer is drawn. :LIMITS stands for the largest width, height and number of
+for ImageMagick's word to leave out the Photoshop layers a TIFF keeps, unless
+a layer is drawn. :LIMITS stands for the largest width, height and number of
 pixels read, for a program with no policy of its own (GraphicsMagick):
 *MAGICK-LARGEST-SIDE*, and the pixels *PICTURE-MEMORY* allows at 32 octets
-each. Last, :JPEG-HINT
-gives, for a JPEG, the arguments of its :JPEG-HINT with that size. The JPEG is
-then decoded at the smallest fraction of its size (an eighth, two eighths...)
-no smaller than that, from the start, so that a photo of a hundred megapixels
-needs little more memory than a small one. It prints the pixels as a PAM (or
-PPM) image. :SANDBOX names a function giving what else the sandbox gives it, as
-TUATARA.IO:SANDBOX-RUN's :FILES and :ENVIRONMENT.")
+each. Last, :JPEG-HINT gives, for a JPEG, the arguments of its :JPEG-HINT with
+that size. The JPEG is then decoded at the smallest fraction of its size (an
+eighth, two eighths...) no smaller than that, from the start, so that a photo
+of a hundred megapixels needs little more memory than a small one. It prints
+the pixels as a PAM (or PPM) image. :SANDBOX names a function giving what else
+the sandbox gives it, as TUATARA.IO:SANDBOX-RUN's :FILES and :ENVIRONMENT.")
 
 (defvar *magick-largest-side* (* 64 1024)
   "The widest and tallest image, in pixels, ImageMagick or GraphicsMagick
@@ -691,12 +690,12 @@ MEMORY the octets it is given) at *MAGICK-POLICY-PATH*, through
 MAGICK_CONFIGURE_PATH, and the same policy in its home directory
 \(*MAGICK-HOME-POLICY-PATH*) and in place of each of OVERLAYS, the other policy
 files it reads (MAGICK-POLICY-OVERLAYS). Each is a new file: one there already
-refuses the run. The policy reads only the
-formats of *IMAGE-FORMATS* (and *MAGICK-INNER-READERS* with LAYER, for drawing
-a Photoshop layer a TIFF keeps) and writes only PAM pixels. It allows no program
-started \(delegates), no filters and no file named by @. It allows no image
-wider or taller than *MAGICK-LARGEST-SIDE*, two threads at most, and no more
-memory than it is given."
+refuses the run. The policy reads only the formats of *IMAGE-FORMATS* (and
+*MAGICK-INNER-READERS* with LAYER, for drawing a Photoshop layer a TIFF keeps)
+and writes only PAM pixels. It allows no program started \(delegates), no
+filters and no file named by @. It allows no image wider or taller than
+*MAGICK-LARGEST-SIDE*, two threads at most, and no more memory than it is
+given."
   (let ((policy (magick-policy memory :layer layer)))
     (list :files (mapcar (lambda (path) (cons path policy))
                          (list* *magick-policy-path* *magick-home-policy-path* overlays))
@@ -929,9 +928,10 @@ else, or fewer pixels than they say."
 
 (defun picture-refusal (kind header pixels memory decoder policy-refusal)
   "Why a picture of KIND is not drawn before its program runs, in words, or
-NIL when it may be: its HEADER damaged or giving no size (CODED-PICTURE-REFUSAL),
-the MEMORY drawing its PIXELS would take past *PICTURE-MEMORY*, or
-POLICY-REFUSAL, why DECODER's program is not to be run (MAGICK-POLICY-OVERLAYS)."
+NIL when it may be: its HEADER damaged or giving no size
+\(CODED-PICTURE-REFUSAL), the MEMORY drawing its PIXELS would take past
+*PICTURE-MEMORY*, or POLICY-REFUSAL, why DECODER's program is not to be run
+\(MAGICK-POLICY-OVERLAYS)."
   (cond ((coded-picture-refusal kind header))
         ((and memory *picture-memory* (> memory *picture-memory*))
          (format nil "~:[it~;~:*~,1f megapixels~] would take ~a to draw, more than *picture-memory* allows (~a)"
@@ -1057,14 +1057,14 @@ layers are left out and FRAME counts its pages alone."
   "The picture OCTETS hold, of KIND (TUATARA.IO:OCTETS-KIND's keyword: :jpeg,
 :png, :tiff, :jxl, :jp2 for a JPEG 2000 file or :j2k for a bare JPEG 2000
 codestream, either read as both, as a PDF's /JPXDecode picture is one or the
-other...), turned into pixels in the sandbox as DECODE-IMAGE turns a file's. It
-is no larger than WIDTH by HEIGHT pixels (with ENLARGE, as large as fits in
-them). Two values come back: a
-TUATARA.FRONTEND:IMAGE, NIL when it could not be made, and notes saying why.
-For a package reading pictures it finds in other files: only plain pixels come
-back, checked, the picture itself never decoded in the editor. Waits for the
-program: call it from a thread working in the background; in a job, stopping
-the job (CANCEL, the job's own by default) stops it too."
+other...), turned into pixels in the sandbox as DECODE-IMAGE turns a file's.
+It is no larger than WIDTH by HEIGHT pixels (with ENLARGE, as large as fits in
+them). Two values come back: a TUATARA.FRONTEND:IMAGE, NIL when it could not
+be made, and notes saying why. For a package reading pictures it finds in
+other files: only plain pixels come back, checked, the picture itself never
+decoded in the editor. Waits for the program: call it from a thread working in
+the background; in a job, stopping the job (CANCEL, the job's own by default)
+stops it too."
   (tuatara.io:call-with-memory-file "tuatara-picture" octets
                                     (lambda (fd) (decode-image fd kind width height :cancel cancel
                                                                                     :enlarge enlarge))))

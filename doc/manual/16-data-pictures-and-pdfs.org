@@ -480,6 +480,8 @@ works out how much memory the drawing needs. A picture that needs more than
 what it would take. The standard is 4 GB, enough for a photo of about 85
 million pixels. This guards against a small file that claims to be an enormous
 picture.
+A picture with a side over 32,767 pixels is not drawn, whether it comes from a
+file or from a window's editor.
 
 #+begin_try Try it, with a holiday photo
 1. Find a photo on your computer, such as one from your phone. This example
@@ -666,6 +668,12 @@ writes what it finds as an outline: the headings of a Word document, the sheets
 and cells of a workbook, the slides of a presentation. That is the view for
 copying a paragraph out, or for searching a workbook for a number. It is
 read-only. ~T~ there goes back to the pages.
+
+~C-x C-w~ saves the text as a file of its own; the document is never written.
+It asks =Keep the copy safe? (y or n)=: ~y~, or ~RET~, keeps the copy opened
+safely, ~n~ opens it as an ordinary Org file, its file settings read as
+=*file-local-variables*= says. The copy holds only the text, so the
+document's macros, links and pictures are left behind (chapter 12).
 
 Without LibreOffice, the document opens as text straight away, and the echo
 area says why. You can ask for that always by setting =*office-view-pages*=

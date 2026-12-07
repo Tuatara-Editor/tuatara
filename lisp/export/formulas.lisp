@@ -37,8 +37,8 @@ they come back into sight.")
 
 (defvar *formula-images* (make-hash-table :test 'equal)
   "The formulas drawn, by the key FORMULA-LOOKUP-KEY gives: :PENDING while one is
-asked for or drawn, :FAILED when it could not be, else (IMAGE . USED), USED
-the count of *INLINE-PICTURE-USES* it was last shown at.")
+asked for or drawn, the count of *INLINE-PICTURE-USES* it failed at when it
+could not be, else (IMAGE . USED), USED the count it was last shown at.")
 
 (defvar *formula-waiting* '()
   "The keys of the formulas asked for and not yet begun, the newest first.")
@@ -75,6 +75,25 @@ not known. The same key while those are unchanged (FORMULA-KEY of SOURCE)."
                       (list (formula-preamble source) (formula-text source) (formula-inline source)
                             height colour)))))))))
 
+(defvar *formulas-undrawable* nil
+  "When the last formulas asked for could not be drawn at all (no LaTeX
+program, no sandbox, no program drawing PDF pages): (ENGINES . TIME), the
+value of *LATEX-ENGINES* then and the universal time; else NIL.")
+
+(defparameter *formulas-undrawable-seconds* 60
+  "How long formulas are not drawn again after nothing could draw them, while
+*LATEX-ENGINES* is unchanged, so that no job is begun for each that comes
+into sight; past it they are tried again, as a program may have been
+installed meanwhile.")
+
+(defun formulas-undrawable-p ()
+  "True when formulas are not to be drawn now, nothing having been able to
+draw them lately (*FORMULAS-UNDRAWABLE*)."
+  (let ((undrawable *formulas-undrawable*))
+    (and undrawable
+         (equal (car undrawable) *latex-engines*)
+         (< (- (get-universal-time) (cdr undrawable)) *formulas-undrawable-seconds*))))
+
 (defun formula-entry (buffer source)
   "What is kept of SOURCE, a FORMULA, drawn: (IMAGE . USED), marked used now,
 or NIL while it is drawn (begun now in a job of BUFFER's, with the formulas
@@ -84,6 +103,7 @@ asked for meanwhile, when it is not yet) or could not be."
     (cond ((null key) nil)
           ((consp entry) (setf (cdr entry) (incf *inline-picture-uses*)) entry)
           (entry nil)
+          ((formulas-undrawable-p) nil)
           (t (setf (gethash key *formula-images*) :pending)
              (push key *formula-waiting*)
              (start-formula-job buffer)
@@ -138,15 +158,16 @@ one is being drawn: those asked for meanwhile wait for the next."
   "Keep the formulas drawn, and that the others could not be; let go of
 those shown least lately past *FORMULA-MEMORY*, and draw those asked for
 meanwhile, or forget them when JOB's buffer is gone. The formulas of a job
-stopped (\\[keyboard-quit]) are forgotten, to be drawn again when next in
-sight. The windows show them at the next frame."
+stopped (\\[keyboard-quit]) or failed are forgotten, to be drawn again when
+next in sight. The windows show them at the next frame."
   (setf *formula-job* nil)
   (loop with status = (tuatara.runtime:job-status job)
         for key in (formula-job-keys job)
         for rest = (formula-job-images job) then (cdr rest)
         for image = (and (eq status :done) (car rest))
-        do (cond ((not (eq status :stopped))
-                  (setf (gethash key *formula-images*) (if image (cons image (incf *inline-picture-uses*)) :failed)))
+        do (cond ((eq status :done)
+                  (setf (gethash key *formula-images*)
+                        (if image (cons image (incf *inline-picture-uses*)) (incf *inline-picture-uses*))))
                  ((eq (gethash key *formula-images*) :pending)
                   (remhash key *formula-images*))))
   (forget-pictures-past *formula-memory* *formula-images*)
@@ -192,12 +213,16 @@ alone, one at a time.")
 (defun formula-preamble-works-p (job engine preamble height)
   "True when a formula can be drawn for JOB after PREAMBLE by ENGINE, (NAME
 . PATH), in rows HEIGHT pixels tall: found once by drawing one, and kept
-\(*FORMULA-PREAMBLES-TRIED*)."
+\(*FORMULA-PREAMBLES-TRIED*), unless that run was stopped or ran out of
+time."
   (multiple-value-bind (works known) (gethash preamble *formula-preambles-tried*)
     (if known
         works
-        (setf (gethash preamble *formula-preambles-tried*)
-              (and (first (formula-pages job (cdr engine) (car engine) preamble '("$x$") height)) t)))))
+        (multiple-value-bind (pictures unsettled) (formula-pages job (cdr engine) (car engine) preamble '("$x$") height)
+          ;; a run stopped or out of time says nothing of the preamble: tried again next time
+          (if unsettled
+              (and (first pictures) t)
+              (setf (gethash preamble *formula-preambles-tried*) (and (first pictures) t)))))))
 
 (defun draw-formulas (job preamble texts height)
   "TEXTS, formulas, drawn for JOB after PREAMBLE by the first LaTeX program
@@ -208,8 +233,10 @@ alone are found. After *FORMULA-PREAMBLE* instead when nothing can be drawn
 after PREAMBLE (a file's own, naming files the sandbox does not show;
 FORMULA-PREAMBLE-WORKS-P). All NIL where there is no LaTeX program, no sandbox,
 or no program drawing PDF pages."
-  (let ((engine (first (latex-engines-found))))
-    (when (and engine (eq (tuatara.io:sandbox-status) :ready) (find-pdf-decoder))
+  (let* ((engine (first (latex-engines-found)))
+         (drawable (and engine (eq (tuatara.io:sandbox-status) :ready) (find-pdf-decoder))))
+    (setf *formulas-undrawable* (and (not drawable) (cons *latex-engines* (get-universal-time))))
+    (when drawable
       (let ((preamble (if (or (string= preamble *formula-preamble*)
                               (formula-preamble-works-p job engine preamble height))
                           preamble
@@ -226,7 +253,9 @@ or no program drawing PDF pages."
   "TEXTS drawn by the LaTeX program NAME at PATH for JOB, shut in, as
 DRAW-FORMULAS draws them, a picture for each, NIL for a page larger than
 *FORMULA-LARGEST*; NIL when the program fails, takes longer than
-*FORMULA-SECONDS*, or makes another number of pages. The program writes in a
+*FORMULA-SECONDS*, or makes another number of pages, and then as a second
+value true when it did not end by itself (stopped, or out of time). The
+program writes in a
 directory of this drawing's own in the cache, deleted after, so that two
 sessions drawing at once never share one."
   (let* ((parent (tuatara.io:ensure-private-directory
@@ -237,10 +266,14 @@ sessions drawing at once never share one."
     (unwind-protect
          (progn
            (tuatara.io:replace-file tex (formula-document preamble texts))
-           (when (let ((*latex-sandbox-seconds* *formula-seconds*))
-                   (run-shut-in job tex path (list "-interaction=nonstopmode" "-halt-on-error" "-no-shell-escape"
-                                                   (concatenate 'string "-output-directory=" directory) tex)
-                                directory :places (tex-program-places path directory)))
+           (multiple-value-bind (ended-well why outcome)
+               (let ((*latex-sandbox-seconds* *formula-seconds*))
+                 (run-shut-in job tex path (list "-interaction=nonstopmode" "-halt-on-error" "-no-shell-escape"
+                                                 (concatenate 'string "-output-directory=" directory) tex)
+                              directory :places (tex-program-places path directory)))
+             (declare (ignore why))
+             (unless ended-well
+               (return-from formula-pages (values nil (and (member outcome '(:timeout :cancelled)) t))))
              (let* ((octets (handler-case (and (build-file-p pdf)
                                                   (tuatara.io:file-octets pdf :limit *formula-pdf-limit* :follow nil))
                               (tuatara.io:file-system-error () nil)))

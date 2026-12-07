@@ -4,16 +4,12 @@
 (in-package #:tuatara.defaults)
 
 (defparameter *common-digraphs*
-  '(("'6" . "‘") ("'9" . "’") ("\"6" . "“") ("\"9" . "”") ("<<" . "«") (">>" . "»")
-    ("-N" . "–") ("-M" . "—") ("sb" . "•") ("e'" . "é") ("Pd" . "£") ("Rg" . "®") ("1'" . "′") ("Eu" . "€"))
-  "The digraphs the chart shows first: the characters English text uses most
-that a keyboard lacks, quotation marks in pairs, and the guillemets, which
-\\<normal>\\[select-inside-pair], \\[select-pair] and the wrap keys know as
-a pair.")
-
-(defun digraph-rule (keys)
-  "The digraph KEYS as a rule of the rfc1345 input method: an ampersand before them."
-  (concatenate 'string "&" keys))
+  '("'6" "'9" "\"6" "\"9" "<<" ">>" "-N" "-M" "sb" "e'" "Pd" "Rg" "1'" "Eu")
+  "The keys of the digraphs the chart shows first, each shown with the
+character it types: the characters English text uses most that a keyboard
+lacks, quotation marks in pairs, and the guillemets, which
+\\<normal>\\[select-inside-pair], \\[select-pair] and the wrap keys know as a
+pair.")
 
 (defun digraph-char (keys)
   "The character the digraph KEYS stands for, or NIL: the rfc1345 input
@@ -106,8 +102,8 @@ ampersand in front of it while digraphs are on.~%~%")
   marks in pairs, and the guillemets, which \\<normal>\\[select-inside-pair], \\[select-pair] and ~
 a wrap know as a pair.~%~%")
        (format out "  ~12a~22a~a~%" "DIGRAPH" "TYPE" "RESULT")
-       (loop for (keys . result) in *common-digraphs*
-             do (format out "  ~12a~22a~a~%" keys (digraph-rule keys) result))
+       (dolist (keys *common-digraphs*)
+         (format out "  ~12a~22a~a~%" keys (digraph-rule keys) (digraph-char keys)))
        (format out "~%  How to type one~%~a~%" rule)
        (format-with-keys out
                          "  1. Press \\[digraph-input-mode] (or \\[set-input-method] and rfc1345): digraphs are on~%~

@@ -545,13 +545,6 @@ with no title or no tags gets no headline. NIL when it cannot be read."
   "TEXT, Org's, with the tags of its headlines where *ORG-TAGS-COLUMN* says."
   (text-with-edits text (org-tags-alignment-edits (org-headlines (org-parse text)) text)))
 
-(defun formatted-joined (pieces separator)
-  "PIECES, texts, one after another with SEPARATOR between."
-  (with-output-to-string (out)
-    (loop for (piece . more) on pieces
-          do (write-string piece out)
-          (when more (write-string separator out)))))
-
 (defun formatted-final-newline (text)
   "TEXT, a block's, ending with a line end unless it is empty."
   (if (string= text "") text (ensure-final-newline text)))
@@ -703,7 +696,7 @@ and said, when the note has no identifier or the headline no CUSTOM_ID."
   "The text of a block of files' text: PIECES, each file's, joined with
 SEPARATOR (FORMATTED-JOINED), after the #+name: line PARAMS ask for."
   (formatted-final-newline (concatenate 'string (formatted-block-name-line params)
-                                        (formatted-joined pieces separator))))
+                                        (joined-text pieces separator))))
 
 (defun formatted-pieces (files function)
   "What FUNCTION gives for each of FILES, an empty string where it gives NIL,

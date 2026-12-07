@@ -85,15 +85,59 @@ through TEXT. Complexity: O(length of TEXT)."
     (dolist (brace open groups)
       (setf (gethash brace groups) :unclosed))))
 
+(defparameter *latex-letter-commands*
+  '(("ss" . "ß") ("aa" . "å") ("AA" . "Å") ("o" . "ø") ("O" . "Ø") ("ae" . "æ") ("AE" . "Æ") ("oe" . "œ")
+    ("OE" . "Œ") ("l" . "ł") ("L" . "Ł") ("i" . "ı") ("j" . "ȷ"))
+  "The LaTeX commands that write a letter of their own, by name, and the letter.")
+
+(defun latex-character-at (latex i)
+  "When the command whose backslash is at I of LATEX writes one letter, an
+accented one (\\\"o, \\'{e}, \\c c) or one of its own (\\ss, \\AA, \\o), two
+values: that letter, composed where Unicode has it as one character, and
+where the command ends, after the blanks or the empty group that end a
+command's name; NIL otherwise."
+  (let ((n (length latex)))
+    (when (and (< (1+ i) n) (char= (char latex i) #\\))
+      (let* ((wordp (alpha-char-p (char latex (1+ i))))
+             (j (if wordp (or (position-if-not #'alpha-char-p latex :start (1+ i)) n) (+ i 2)))
+             (name (subseq latex (1+ i) j))
+             (accent (cdr (assoc name *latex-org-accents* :test #'string=))))
+        (flet ((after-name (k)
+                 ;; a command's name ends at blanks, which go with it, or at an empty group
+                 (cond ((not wordp) k)
+                       ((and (< (1+ k) n) (char= (char latex k) #\{) (char= (char latex (1+ k)) #\})) (+ k 2))
+                       (t (or (position-if-not (lambda (c) (find c '(#\Space #\Tab))) latex :start k) n)))))
+          (cond (accent
+                 (let ((k (after-name j)) (base nil) (end nil))
+                   (cond ((>= k n))
+                         ((char= (char latex k) #\{)
+                          (let ((close (position #\} latex :start k)))
+                            (when close
+                              (let ((inner (string-trim " " (subseq latex (1+ k) close))))
+                                (setf base (if (= (length inner) 1)
+                                               (and (alpha-char-p (char inner 0)) inner)
+                                               (and (plusp (length inner)) (latex-character-at inner 0)))
+                                      end (1+ close))))))
+                         ((alpha-char-p (char latex k)) (setf base (string (char latex k)) end (1+ k)))
+                         (t (multiple-value-setq (base end) (latex-character-at latex k))))
+                   (when base
+                     (values (sb-unicode:normalize-string (concatenate 'string base (string (code-char accent))) :nfc)
+                             end))))
+                ((and wordp (assoc name *latex-letter-commands* :test #'string=))
+                 (values (cdr (assoc name *latex-letter-commands* :test #'string=)) (after-name j)))))))))
+
 (defun latex-plain-text (latex)
   "The words LATEX, a piece of a LaTeX file, shows, as one line: the names of
-its commands (\\textbf) left out, a character written as a command (\\&) as
-itself, a space written as one (\\, or \\\\) as a space, braces and comments left
-out, and each run of blanks, line breaks and ties (~) one space."
+its commands (\\textbf) left out, a letter written as a command (\\\"o, \\AA)
+as the letter, a character written as a command (\\&) as itself, a space
+written as one (\\, or \\\\) as a space, braces and comments left out, and each
+run of blanks, line breaks and ties (~) one space."
   (let ((out (make-string-output-stream)) (n (length latex)) (i 0))
     (loop while (< i n)
           do (let ((c (char latex i)))
-               (cond ((and (char= c #\\) (< (1+ i) n) (alpha-char-p (char latex (1+ i))))
+               (cond ((multiple-value-bind (letter end) (latex-character-at latex i)
+                        (when letter (write-string letter out) (setf i end))))
+                     ((and (char= c #\\) (< (1+ i) n) (alpha-char-p (char latex (1+ i))))
                       (setf i (or (position-if-not #'alpha-char-p latex :start (1+ i)) n))
                       (when (and (< i n) (char= (char latex i) #\*)) (incf i))
                       (write-char #\Space out))
@@ -137,15 +181,93 @@ elsewhere (REDACTION-NEEDLES).")
 
 (defun redaction-needles (inside &optional (whole inside))
   "What to look for elsewhere of INSIDE, a hidden text, WHOLE what it stands
-for where it is (REDACTION-WHOLE): WHOLE, and when INSIDE has several words,
-each word of *REDACTION-SHORTEST-PART* characters or more, without its
-punctuation, even when it is the only one so long (Otago of Dr Otago)."
-  (let* ((whole (string-trim *redaction-trimmed* whole))
-         (all (tuatara.text:split-words (string-trim *redaction-trimmed* inside)
-                                        (remove-if #'token-char-p (remove-duplicates inside))))
-         (words (remove-if (lambda (w) (< (length w) *redaction-shortest-part*)) all)))
-    (remove-duplicates (remove "" (cons whole (and (rest all) words)) :test #'string=) :test #'string-equal
-                       :from-end t)))
+for where it is (REDACTION-WHOLE): WHOLE; when INSIDE has several words, each
+word of *REDACTION-SHORTEST-PART* characters or more, without the punctuation
+at its ends (Otago of \"Otago: the suspect\"), even when it is the only one so
+long (Otago of Dr Otago); and each run of letters and digits in INSIDE so long
+that holds a letter, as in a name joined to another (Otago of Otago/Smith, of
+Smith-Otago, of john.otago@example.com)."
+  (flet ((trimmed (text) (string-trim *redaction-trimmed* text))
+         (long-p (word) (>= (length word) *redaction-shortest-part*)))
+    (let* ((all (mapcar (lambda (w) (string-trim ".:-/_@" (trimmed w)))
+                        (tuatara.text:split-words (trimmed inside)
+                                                  (remove-if #'token-char-p (remove-duplicates inside)))))
+           (runs (loop with n = (length inside)
+                       for start = (position-if #'name-char-p inside) then (position-if #'name-char-p inside :start end)
+                       for end = (and start (or (position-if-not #'name-char-p inside :start start) n))
+                       while start
+                       when (some #'alpha-char-p (subseq inside start end)) collect (subseq inside start end))))
+      (remove-duplicates (remove-if-not #'long-p (cons (trimmed whole)
+                                                       (append (and (rest all) all) runs))
+                                        :start 1)
+                         :test #'string-equal :from-end t))))
+
+(defun redaction-folded (text kind)
+  "TEXT of a file of KIND (:ORG or :LATEX) as REDACTION-FINDINGS reads it, so
+that a word is found however it is written: each letter with its marks in
+Unicode's compatibility form (NFKC: a decomposed Å as one character, the
+ligature fi and full-width letters as plain ones), the characters that draw
+nothing left out (soft hyphens, zero-width spaces and joiners, direction
+marks), curly apostrophes as ' and Unicode's hyphens as -; in LaTeX also a
+letter written as a command as the letter (LATEX-CHARACTER-AT), the break
+hints \\- and \\/ left out, braces between two letters left out, and a comment
+that joins two pieces of a word (Ota%...<line end>go) left out with the
+line end. Three values: the text so read, and for each of its characters
+where in TEXT what it stands for begins and ends, as two vectors; for a
+text of ASCII alone in Org, TEXT itself and NIL. Complexity: O(length of
+TEXT)."
+  (if (and (eq kind :org) (every (lambda (c) (< (char-code c) 128)) text))
+      (values text nil nil)
+      (let* ((n (length text))
+             (out (make-array n :element-type 'character :adjustable t :fill-pointer 0))
+             (starts (make-array n :element-type '(unsigned-byte 32) :adjustable t :fill-pointer 0))
+             (ends (make-array n :element-type '(unsigned-byte 32) :adjustable t :fill-pointer 0))
+             (i 0)
+             (command-end -1))
+        (labels ((put (chars from to)
+                   (loop for c across chars
+                         do (vector-push-extend c out) (vector-push-extend from starts) (vector-push-extend to ends)))
+                 (mark-p (c) (member (sb-unicode:general-category c) '(:mn :mc :me)))
+                 (last-name-p ()
+                   ;; a letter before, not the end of a command's name
+                   (and (plusp (fill-pointer out)) (/= (fill-pointer out) command-end)
+                        (name-char-p (char out (1- (fill-pointer out))))))
+                 (latex-step (c)
+                   ;; the end of what LaTeX's own writing of a letter, a break hint, a joining brace or comment
+                   ;; at I takes, having put what it stands for; NIL when there is none
+                   (case c
+                     (#\\ (multiple-value-bind (letter end) (latex-character-at text i)
+                             (cond (letter (put letter i end) end)
+                                   ((and (< (1+ i) n) (find (char text (1+ i)) "-/")) (+ i 2))
+                                   ((< (1+ i) n)
+                                    ;; a backslash and what it escapes, or a command's whole name, as written
+                                    (let ((end (if (alpha-char-p (char text (1+ i)))
+                                                   (or (position-if-not #'alpha-char-p text :start (1+ i)) n)
+                                                   (+ i 2))))
+                                      (loop for k from i below end do (put (string (char text k)) k (1+ k)))
+                                      (setf command-end (fill-pointer out))
+                                      end)))))
+                     ((#\{ #\}) (let ((end (or (position-if-not (lambda (c) (find c "{}")) text :start i) n)))
+                                  (and (last-name-p) (< end n) (name-char-p (char text end)) end)))
+                     (#\% (let* ((line-end (position #\Newline text :start i))
+                                 (end (and line-end
+                                           (or (position-if-not (lambda (c) (find c '(#\Space #\Tab))) text
+                                                                :start (1+ line-end))
+                                               n))))
+                            (and end (last-name-p) (< end n) (name-char-p (char text end)) end))))))
+          (loop while (< i n)
+                do (let* ((c (char text i))
+                          (code (char-code c))
+                          (cluster-end (or (position-if-not #'mark-p text :start (1+ i)) n)))
+                     (setf i (cond ((and (eq kind :latex) (< code 128) (latex-step c)))
+                                   ((and (< code 128) (= cluster-end (1+ i))) (put (string c) i (1+ i)) (1+ i))
+                                   ((tuatara.display:invisible-code-p code) (1+ i))
+                                   ((find code '(#x2018 #x2019 #x02BC)) (put "'" i (1+ i)) (1+ i))
+                                   ((find code '(#x2010 #x2011)) (put "-" i (1+ i)) (1+ i))
+                                   (t (put (sb-unicode:normalize-string (subseq text i cluster-end) :nfkc)
+                                           i cluster-end)
+                                      cluster-end))))))
+        (values (coerce out 'simple-string) starts ends))))
 
 (defun word-starts (text)
   "Where each word of TEXT begins (a run of letters, digits and _), by the
@@ -193,58 +315,66 @@ NAME), POSITION a character of TEXT outside every hiding call, NEEDLE what
 stands there as written, found as a whole word in any case, its words apart by
 any run of spaces and line ends there (in LaTeX ties, \\, and comments too),
 INSIDE the hidden text it gives away, NAME its call; in the order of the text.
-SPANS are TEXT's hidden texts (HIDDEN-SPANS), found when not given. The text's
-words are read once, and each text looked for once however often it is hidden,
-so that a long note with hundreds of hidden texts is looked through at once."
-  (let* ((spans (sort (copy-list spans) #'< :key #'first))
-         (starts (map 'vector #'first spans))
-         (ends (map 'vector #'second spans))
-         (words (word-starts text))
-         (found (make-hash-table)))
-    (labels ((hidden-at-p (position)
-               ;; the last span beginning at or before POSITION; spans do not overlap
-               (let ((low (bisect (mid 0 (length starts)) (<= (aref starts mid) position))))
-                 (and (plusp low) (< position (aref ends (1- low))))))
-             (places (needle)
-               ;; where NEEDLE may stand: where its first word does, else anywhere it is
-               (let ((first-end (or (position-if-not #'name-char-p needle) (length needle))))
-                 (if (plusp first-end)
-                     (gethash (string-downcase (subseq needle 0 first-end)) words)
-                     (loop for at = (search needle text :test #'char-equal)
-                           then (search needle text :test #'char-equal :start2 (1+ at))
-                           while at collect at)))))
-      ;; each text to look for once, with the first hidden text it gives away
-      (let ((owners (make-hash-table :test 'equalp)) (needles '()))
-        (dolist (span spans)
-          (destructuring-bind (start end inside name) span
-            (dolist (needle (redaction-needles inside (redaction-whole text start end inside)))
-              (when (and (plusp (length needle)) (not (gethash needle owners)))
-                (setf (gethash needle owners) (cons inside name))
-                (push needle needles)))))
-        (dolist (needle (nreverse needles))
-          (destructuring-bind (inside . name) (gethash needle owners)
-            (dolist (at (places needle))
-              (let ((end (redaction-needle-end needle text at kind)))
-                (when (and end
-                           (not (hidden-at-p at))
-                           (or (zerop at) (not (name-char-p (char text (1- at)))))
-                           (or (>= end (length text)) (not (name-char-p (char text end)))))
-                  ;; what stands there, as it is written; one finding a place
-                  (unless (gethash at found)
-                    (setf (gethash at found) (list at (subseq text at end) inside name)))))))))
-      ;; a word found inside a longer text found (Otago in John Otago) is that one place, said once:
-      ;; in the order of the text, the longest first where two begin together, one is left out
-      ;; when one before it reaches as far
-      (let ((ordered (sort (loop for f being the hash-values of found collect f)
-                           (lambda (f g) (or (< (first f) (first g))
-                                             (and (= (first f) (first g))
-                                                  (> (length (second f)) (length (second g))))))))
-            (reach -1)
-            (kept '()))
-        (dolist (f ordered (nreverse kept))
-          (let ((f-end (+ (first f) (length (second f)))))
-            (unless (>= reach f-end) (push f kept))
-            (setf reach (max reach f-end))))))))
+SPANS are TEXT's hidden texts (HIDDEN-SPANS), found when not given. Both are
+read as REDACTION-FOLDED reads them, so that a name written in another
+Unicode form, with a soft hyphen in it or in LaTeX's own spelling of its
+letters is found as well. The text's words are read once, and each text
+looked for once however often it is hidden, so that a long note with
+hundreds of hidden texts is looked through at once."
+  (multiple-value-bind (folded from-of to-of) (redaction-folded text kind)
+    (let* ((spans (sort (copy-list spans) #'< :key #'first))
+           (starts (map 'vector #'first spans))
+           (ends (map 'vector #'second spans))
+           (words (word-starts folded))
+           (found (make-hash-table)))
+      (labels ((hidden-at-p (position)
+                 ;; the last span beginning at or before POSITION; spans do not overlap
+                 (let ((low (bisect (mid 0 (length starts)) (<= (aref starts mid) position))))
+                   (and (plusp low) (< position (aref ends (1- low))))))
+               (places (needle)
+                 ;; where NEEDLE may stand: where its first word does, else anywhere it is
+                 (let ((first-end (or (position-if-not #'name-char-p needle) (length needle))))
+                   (if (plusp first-end)
+                       (gethash (string-downcase (subseq needle 0 first-end)) words)
+                       (loop for at = (search needle folded :test #'char-equal)
+                             then (search needle folded :test #'char-equal :start2 (1+ at))
+                             while at collect at)))))
+        ;; each text to look for once, with the first hidden text it gives away
+        (let ((owners (make-hash-table :test 'equalp)) (needles '()))
+          (dolist (span spans)
+            (destructuring-bind (start end inside name) span
+              (dolist (needle (redaction-needles (values (redaction-folded inside kind))
+                                                 (values (redaction-folded (redaction-whole text start end inside)
+                                                                           kind))))
+                (when (and (plusp (length needle)) (not (gethash needle owners)))
+                  (setf (gethash needle owners) (cons inside name))
+                  (push needle needles)))))
+          (dolist (needle (nreverse needles))
+            (destructuring-bind (inside . name) (gethash needle owners)
+              (dolist (at (places needle))
+                (let* ((end (redaction-needle-end needle folded at kind))
+                       (from (and end (< at end) (if from-of (aref from-of at) at)))
+                       (to (if to-of (and from (aref to-of (1- end))) end)))
+                  (when (and from
+                             (not (hidden-at-p from))
+                             (or (zerop at) (not (name-char-p (char folded (1- at)))))
+                             (or (>= end (length folded)) (not (name-char-p (char folded end)))))
+                    ;; what stands there, as it is written; one finding a place
+                    (unless (gethash from found)
+                      (setf (gethash from found) (list from (subseq text from to) inside name)))))))))
+        ;; a word found inside a longer text found (Otago in John Otago) is that one place, said once:
+        ;; in the order of the text, the longest first where two begin together, one is left out
+        ;; when one before it reaches as far
+        (let ((ordered (sort (loop for f being the hash-values of found collect f)
+                             (lambda (f g) (or (< (first f) (first g))
+                                               (and (= (first f) (first g))
+                                                    (> (length (second f)) (length (second g))))))))
+              (reach -1)
+              (kept '()))
+          (dolist (f ordered (nreverse kept))
+            (let ((f-end (+ (first f) (length (second f)))))
+              (unless (>= reach f-end) (push f kept))
+              (setf reach (max reach f-end)))))))))
 
 (defun look-for-redactions (looked kind &optional directory)
   "Look through LOOKED, the text of a file of KIND, :ORG or :LATEX, a rope or a
@@ -340,10 +470,10 @@ job: once done, TEXT, the text looked through, SPANS, what it hides
   (findings nil :documentation "Where the file of REDACTIONS-LOOK shows a text it hides, once done."))
 
 (tuatara.runtime:define-job-words redactions-look
-  :doing "Looking for hidden text"
-  :description "Looking for hidden text shown elsewhere"
-  :verb "look for hidden text"
-  :left-words "nothing listed")
+    :doing "Looking for hidden text"
+    :description "Looking for hidden text shown elsewhere"
+    :verb "look for hidden text"
+    :left-words "nothing listed")
 
 (defparameter *redactions-wait* 1/10
   "How many seconds \\[export-check-redactions] waits for its look through the
@@ -412,31 +542,50 @@ file is looked through in the background, as it is when asked."
 
 ;;; Wrapping text in a macro: R and P to hide it, or any the note declares
 
-(defun macro-call-on-line (buffer point)
-  "The macro call with arguments (*ORG-MACRO-CALL-RE*) on BUFFER's line that
-holds the octet POINT, as (START END NAME INSIDE), octets; NIL when none."
-  (let* ((line (tuatara.buffer:buffer-line-start buffer point))
-         (text (tuatara.buffer:buffer-line-text buffer line)))
-    (flet ((octet (char) (+ line (tuatara.text:string-octet-length text :end char))))
-      (cl-ppcre:do-scans (start end rs re *org-macro-call-re* text)
-        (when (<= (octet start) point (octet end))
-          (return-from macro-call-on-line
-            (list (octet start) (octet end)
-                  (subseq text (aref rs 0) (aref re 0)) (subseq text (aref rs 1) (aref re 1)))))))))
+(defparameter *macro-call-reach* 4096
+  "How many octets on either side of point a macro call or a word around it
+is looked for in (MACRO-CALL-AT, TOKEN-AT), so that a line of many
+megabytes is not read through for one.")
+
+(defun text-around (buffer point)
+  "The text of BUFFER within *MACRO-CALL-REACH* octets on either side of the
+octet POINT, cut at whole characters, as three values: the text, the octet it
+begins at, and the character of it POINT is at."
+  (let* ((rope (tuatara.buffer:buffer-text buffer))
+         (start (tuatara.text:rope-char-start rope (max 0 (- point *macro-call-reach*))))
+         (end (tuatara.text:rope-char-start rope (min (tuatara.buffer:buffer-size buffer)
+                                                       (+ point *macro-call-reach*))))
+         (text (tuatara.buffer:buffer-string buffer :start start :end end)))
+    (values text start (length (tuatara.buffer:buffer-string buffer :start start :end point)))))
+
+(defun macro-call-at (buffer point)
+  "The macro call with arguments (*ORG-MACRO-CALL-RE*) in BUFFER that holds
+the octet POINT, over lines too, as (START END NAME INSIDE), octets; NIL when
+none. Only *MACRO-CALL-REACH* octets on either side of POINT are looked at."
+  (multiple-value-bind (text base at) (text-around buffer point)
+    (flet ((octet (char) (+ base (tuatara.text:string-octet-length text :end char))))
+      ;; the calls begun before point, the nearest first: the first whole call holds point or none does
+      (loop for open = (search "{{{" text :end2 (min (length text) (1+ at)) :from-end t)
+              then (and (plusp open) (search "{{{" text :end2 open :from-end t))
+            while open
+            do (multiple-value-bind (start end rs re)
+                   (cl-ppcre:scan *org-macro-call-re* text :start open)
+                 (when (and start (= start open))
+                   (return (and (<= at end)
+                                (list (octet start) (octet end) (subseq text (aref rs 0) (aref re 0))
+                                      (subseq text (aref rs 1) (aref re 1)))))))))))
 
 (defun token-at (buffer point)
   "The token around the octet POINT of BUFFER (TOKEN-CHAR-P: a name, an address
 as 90.233.1.40, a mail address or a path), as START and END octets; NIL when
-point is on none."
-  (let* ((line (tuatara.buffer:buffer-line-start buffer point))
-         (text (tuatara.buffer:buffer-line-text buffer line))
-         (at (length (tuatara.buffer:buffer-string buffer :start line :end point))))
+point is on none. Only *MACRO-CALL-REACH* octets on either side are looked at."
+  (multiple-value-bind (text base at) (text-around buffer point)
     (multiple-value-bind (from to) (token-bounds text at at)
       ;; a full stop or colon ending a sentence is not the token's
       (loop while (and (> to from) (find (char text (1- to)) ".:")) do (decf to))
       (when (< from to)
-        (values (+ line (tuatara.text:string-octet-length text :end from))
-                (+ line (tuatara.text:string-octet-length text :end to)))))))
+        (values (+ base (tuatara.text:string-octet-length text :end from))
+                (+ base (tuatara.text:string-octet-length text :end to)))))))
 
 (defun org-macro-choices (buffer)
   "The macros text in BUFFER, an Org note, may be wrapped in, as candidates:
@@ -467,7 +616,7 @@ the call away. While reading, a call shows as its text, in the face
 \\[export-check-redactions] finds hidden text written plainly elsewhere."
   (let* ((buffer (current-buffer))
          (point (tuatara.buffer:buffer-point buffer))
-         (call (let ((call (macro-call-on-line buffer point)))
+         (call (let ((call (macro-call-at buffer point)))
                  ;; a selection reaching out of the call is text to wrap, not the call
                  (and call (or (not (region-active-p buffer))
                                (multiple-value-bind (start end) (tuatara.buffer:buffer-region buffer)
@@ -503,7 +652,7 @@ the call away. While reading, a call shows as its text, in the face
   "In an Org note, take away the macro call point is in, its text left as it
 was: {{{R(John Otago)}}} becomes John Otago. \\[org-macro-wrap] wraps text again."
   (let* ((buffer (current-buffer))
-         (call (macro-call-on-line buffer (tuatara.buffer:buffer-point buffer))))
+         (call (macro-call-at buffer (tuatara.buffer:buffer-point buffer))))
     (if (null call)
         (message "Point is in no macro call with text to leave")
         (destructuring-bind (start end name inside) call

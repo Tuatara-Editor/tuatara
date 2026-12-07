@@ -26,8 +26,8 @@ rest).
 
 (define-setting *split-cursor-shape* nil
   "The shape of the cursors of a split other than the real one.
-- nil: the real cursor's in the state at hand (the standard): a block in
-  NORMAL state, a bar in INSERT state as standard.
+- nil: as the real cursor in the state at hand, a block in NORMAL state and
+  a bar in INSERT state (the standard).
 - :block: a block over the character.
 - :bar: a line before the character. A terminal has only the one cursor, so
   there the others are drawn in their cells: on an empty cell a thin bar at its
@@ -448,12 +448,12 @@ window, all but the directory at its end, down to 12 columns.
 - a whole number, 1 or more: that many columns."
   :values (or (member nil) (integer 1 *)))
 
-(defun mode-line-name (name room)
+(defun mode-line-name (name room limit)
   "NAME as the mode line shows it with ROOM columns for it: whole when it fits
-and is no longer than *MODE-LINE-NAME-LIMIT*; else cut in its middle to the
-smaller of the two, … standing for what is cut, but to no fewer than 12
-columns."
-  (let ((limit (max 12 (min room (or *mode-line-name-limit* room)))))
+and is no longer than LIMIT columns (*MODE-LINE-NAME-LIMIT*, NIL for no
+limit); else cut in its middle to the smaller of the two, … standing for what
+is cut, but to no fewer than 12 columns."
+  (let ((limit (max 12 (min room (or limit room)))))
     (if (<= (panel-columns name) limit)
         name
         (values (fit-panel-columns name '() limit :middle t)))))
@@ -501,7 +501,7 @@ differs from the last time for WINDOW."
            (frame (editor-frame editor))
            (file (tuatara.buffer:buffer-file buffer))
            (given (buffer-given-directory buffer))
-           (inputs (list buffer (tuatara.display:window-width window)
+           (inputs (list buffer (tuatara.display:window-width window) *mode-line-name-limit*
                          (call-all *mode-line-lead-functions* buffer) (call-all *mode-line-name-functions* buffer)
                          (call-all *mode-line-functions* buffer)
                          (modified-indicator buffer) (and (frame-taking-turns-p editor frame) (frame-name frame))
@@ -522,10 +522,11 @@ differs from the last time for WINDOW."
             (setf (gethash window *mode-lines-kept*) (list inputs text spans))
             (values text spans))))))
 
-(defun mode-line-text (window leads names extras indicator frame-name line column mode-name buffer-name file given
-                       default-directory)
+(defun mode-line-text (window name-limit leads names extras indicator frame-name line column mode-name buffer-name file
+                       given default-directory)
   "The text of WINDOW's mode line and its spans, as DEFAULT-MODE-LINE makes
-them from its parts: what the lead, name and other mode line functions gave
+them from its parts: the most columns of the buffer's name (NAME-LIMIT, as
+*MODE-LINE-NAME-LIMIT*), what the lead, name and other mode line functions gave
 \(LEADS, NAMES and EXTRAS), the buffer's state INDICATOR, the FRAME-NAME
 shown or NIL, the LINE and COLUMN of point or NIL, the MODE-NAME, the
 BUFFER-NAME, and its directory from its FILE, the directory it was GIVEN, or
@@ -561,7 +562,8 @@ the DEFAULT-DIRECTORY shown."
          (name (mode-line-name (escape-controls buffer-name)
                                (- (tuatara.display:window-width window) 1
                                   (panel-columns before) (panel-columns after)
-                                  (loop for (part) in extras sum (+ 2 (panel-columns part))))))
+                                  (loop for (part) in extras sum (+ 2 (panel-columns part))))
+                               name-limit))
          (text (with-output-to-string (out)
                  (write-string before out)
                  (write-string name out)
@@ -636,18 +638,20 @@ OLD: the same pieces, in order, or pieces of the same parts each."
         finally (return (and (null a) (null b)))))
 
 (defun screen-row-made (kept row pieces width)
-  "Screen ROW, WIDTH columns, put together from PIECES (SCREEN-ROW-TEXT), and
-the columns where its parts begin (ROW-PARTS), as five values: string, spans,
-face, scales and parts. Given again from KEPT (KEPT-SCREEN-ROWS) while the
-row's pieces are the same (SAME-PIECES-P), and kept there when made."
+  "Screen ROW, WIDTH columns, put together from PIECES (SCREEN-ROW-TEXT), a
+raw byte's character written \\xNN (ESCAPE-CONTROLS), and the columns where
+its parts begin (ROW-PARTS), as five values: string, spans, face, scales and
+parts. Given again from KEPT (KEPT-SCREEN-ROWS) while the row's pieces are
+the same (SAME-PIECES-P), and kept there when made."
   (let ((made (svref kept row)))
     (if (and made (= width (the fixnum (second made))) (same-pieces-p (first made) pieces))
         (destructuring-bind (string spans face scales parts) (cddr made)
           (values string spans face scales parts))
-        (multiple-value-bind (string spans face scales) (screen-row-text pieces width)
-          (let ((parts (row-parts pieces)))
-            (setf (svref kept row) (list pieces width string spans face scales parts))
-            (values string spans face scales parts))))))
+        (multiple-value-bind (text made-spans face scales) (screen-row-text pieces width)
+          (multiple-value-bind (string spans) (escape-controls text made-spans :raw-bytes)
+            (let ((parts (row-parts pieces)))
+              (setf (svref kept row) (list pieces width string spans face scales parts))
+              (values string spans face scales parts)))))))
 
 (defun put-screen-row (frontend row pieces width kept &optional boxes)
   "Paint screen ROW, WIDTH columns, from PIECES, each (LEFT COLUMNS STRING
@@ -663,12 +667,11 @@ large or moved down, the boxes' parts are given apart, to be drawn over all
 was last painted is not put together again (SCREEN-ROW-MADE from KEPT,
 KEPT-SCREEN-ROWS)."
   (multiple-value-bind (string spans face scales parts) (screen-row-made kept row pieces width)
-    (multiple-value-bind (string spans) (escape-controls string spans :raw-bytes)
-      (if scales
-          (tuatara.frontend:frontend-put-row frontend row string :face face :spans spans :scales scales
-                                                                 :over (boxes-on-row row boxes))
-          (multiple-value-bind (string spans face) (lay-boxes-over string spans face row boxes width)
-            (tuatara.frontend:frontend-put-row frontend row string :face face :spans spans :parts parts))))))
+    (if scales
+        (tuatara.frontend:frontend-put-row frontend row string :face face :spans spans :scales scales
+                                                               :over (boxes-on-row row boxes))
+        (multiple-value-bind (string spans face) (lay-boxes-over string spans face row boxes width)
+          (tuatara.frontend:frontend-put-row frontend row string :face face :spans spans :parts parts)))))
 
 (defun screen-row-text (pieces width)
   "The text of a screen row WIDTH columns wide made of PIECES (see
@@ -1363,7 +1366,7 @@ drawing is reported without its text."
     (when (editor-keys-playing editor) (return-from redisplay nil))
     (preview-selection editor)
     (popup-follow editor)
-    (multiple-value-bind (panel minibuffer-row) (panel-rows editor)
+    (multiple-value-bind (panel minibuffer-row panel-column) (panel-rows editor)
       (let* ((frame (editor-frame editor))
              (frontend (frame-frontend frame))
              (tree-rows (fit-windows editor (length panel)))
@@ -1393,14 +1396,11 @@ drawing is reported without its text."
           ((editor-minibuffer-active editor)
            ;; the minibuffer's cursor: the look for all, *CURSOR-SHAPE* and *CURSOR-COLOUR*
            (tuatara.frontend:frontend-set-cursor
-            frontend (+ tree-rows minibuffer-row)
-            (minibuffer-column editor (editor-minibuffer-point editor))
-            (or *cursor-shape* :block) *cursor-colour*))
+            frontend (+ tree-rows minibuffer-row) panel-column (or *cursor-shape* :block) *cursor-colour*))
           ((echo-question-p editor)
            ;; a question in the echo area: the cursor after it, as the minibuffer's
            (tuatara.frontend:frontend-set-cursor
-            frontend (+ tree-rows minibuffer-row) (echo-cursor-column editor)
-            (or *cursor-shape* :block) *cursor-colour*))
+            frontend (+ tree-rows minibuffer-row) panel-column (or *cursor-shape* :block) *cursor-colour*))
           (t
            (multiple-value-bind (row column) (tuatara.display:window-point-position selected)
              (multiple-value-bind (shape colour) (cursor-look editor)

@@ -47,8 +47,13 @@ so that work on another thread reads them whole.")
 
 (defun (setf keymap-parent) (parent keymap)
   "Make PARENT the keymap consulted when a key is not bound in KEYMAP. Setting
-the parent it has already changes nothing."
+the parent it has already changes nothing. Refused when KEYMAP is PARENT or
+one of its parents, which no lookup would come out of."
   (with-keymaps-held
+    (loop for above = parent then (keymap-%parent above)
+          while above
+          when (eq above keymap)
+            do (refuse "~a would be its own parent." (or (keymap-name keymap) "The keymap")))
     (unless (eq parent (keymap-%parent keymap))
       (incf *keymaps-generation*)
       (setf (keymap-%parent keymap) parent))
@@ -166,9 +171,9 @@ SET-KEY-LABEL does. Returns KEYMAP."
 (defun lookup-key (keymap specs &key (parents t))
   "Look up the key specs SPECS in KEYMAP and its parents. Returns a command
 symbol, a keymap when SPECS is a prefix, :UNDEFINED where the key was taken
-away (DEFINE-KEY), or NIL when unbound. A binding in
-KEYMAP shadows the same key in its parents, including prefix keymaps. With
-PARENTS NIL, only KEYMAP's own bindings count."
+away (DEFINE-KEY), or NIL when unbound. A binding in KEYMAP shadows the same
+key in its parents, including prefix keymaps. With PARENTS NIL, only KEYMAP's
+own bindings count."
   (labels ((look (map specs)
              (when map
                (let ((binding (gethash (first specs) (keymap-table map))))

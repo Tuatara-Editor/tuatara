@@ -56,6 +56,14 @@ DIRECTORY untrusted (*UNTRUSTED-DIRECTORIES*)."
                     (let ((tuatara.defaults::*openings* '()))
                       (tuatara.defaults::open-copy-externally (namestring (merge-pathnames "photo.png" dir)) "photo.png" :jpeg
                                                               "JPEG image" tuatara-user:*open-externally-program*))))
+      ;; a file not opened leaves no private directory behind: not a plain file, or not copied whole
+      (flet ((copies () (length (uiop:subdirectories (tuatara.defaults::opened-copies-directory)))))
+        (let ((before (copies)))
+          (dolist (native (list (namestring dir) (namestring (merge-pathnames "no-such-file.png" dir))))
+            (true (search "not opened" (let ((tuatara.defaults::*openings* '()))
+                                         (tuatara.defaults::open-copy-externally
+                                          native "photo.png" :png "PNG image" tuatara-user:*open-externally-program*))))
+            (is = before (copies) "a directory left by ~a" native))))
       ;; no: not opened
       (delete-file record)
       (let ((f (rimu-session dir "g f p h o t o . p n g RET O n RET")))

@@ -251,7 +251,13 @@ frontend, the editor, and the options read."
         (declare (ignore f))
         (is string= "*Tutor*" (tuatara.buffer:buffer-name (shown-buffer editor))))
       (let ((options (tuatara.program::read-options (list "--tutor" a) :directory (namestring dir))))
-        (true (search "--tutor takes no files" (getf options :error)))))))
+        (true (search "--tutor takes no files" (getf options :error))))
+      ;; --safe and --hex are for the files opened: given with what opens none of them, they are refused
+      (flet ((error-of (&rest arguments)
+               (getf (tuatara.program::read-options arguments :directory (namestring dir)) :error)))
+        (true (search "--safe holds for the files opened" (error-of "--safe" "--merge" a a a a)))
+        (true (search "--hex holds for the files opened" (error-of "--hex" "--diff" a a)))
+        (true (search "--safe holds for the files opened" (error-of "-R" "--tutor")))))))
 
 (define-test (command-line one-way-to-tell-a-terminal)
   ;; the terminal's frontend and the window's ask the one TERMINAL-P whether a descriptor is a terminal
@@ -481,6 +487,14 @@ frontend, the editor, and the options read."
       (is string= "--daemon is given twice, as a and as b: give it once" (error-of "--daemon=a" "--daemon=b"))
       (true (search "--frames is given twice, as 2 and as 3" (error-of "--frames" "2" "--frames=3" "a.txt")))
       (true (search "--config is given twice, as a.lisp and as b.lisp" (error-of "-c" "a.lisp" "--config" "b.lisp")))
+      (true (search "--client is given twice, as one.example and as two.example"
+                    (error-of "--client=one.example:" "--client=two.example:")))
+      (true (search "--stop is given twice, as a.example and as b.example"
+                    (error-of "--stop=a.example:" "--stop=b.example:")))
+      (true (search "--daemons is given twice, as one.example and as two.example"
+                    (error-of "--daemons=one.example" "--daemons=two.example")))
+      (true (search "--daemons is given twice, as this machine and as two.example"
+                    (error-of "--daemons" "--daemons=two.example")))
       (false (error-of "--daemon=a" "--daemon=a"))
       (is equal "a" (getf (tuatara.program::read-options (list "--daemon=a" "--daemon=a")) :daemon)))))
 

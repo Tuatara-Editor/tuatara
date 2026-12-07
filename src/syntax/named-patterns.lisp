@@ -11,8 +11,7 @@
 
 (in-package #:tuatara.syntax)
 
-;;; Named patterns: [[:ipv4:]], [[:creditcard:]] and the others, each what a
-;;; standard says the thing is, written out by the functions below.
+;;; The patterns written out
 
 (defparameter *filter-mark* "tuatarazfilter"
   "How a named pattern marks, in the text cl-ppcre is given, where code reads
@@ -88,18 +87,20 @@ with a hyphen nor longer than 63."
 (defun url-pattern (&key file)
   "A web or FTP address, http, https, ftp or ftps (in any case), or with FILE
 a file:// address too, :// and the characters RFC 3986 lets a uniform
-resource identifier (URI) hold. Its end is
-not a dot, comma, semicolon, colon, mark, quote or bracket, which close a
-sentence rather than the address (RFC 3986, appendix C). The exception is a
-closing bracket whose opening one it holds:
+resource identifier (URI) hold, read by a filter (URL-END) however long the
+address is. Its end is not a dot, comma, semicolon, colon, mark, quote or
+bracket, which close a sentence rather than the address (RFC 3986, appendix
+C). The exception is a closing bracket whose opening one it holds:
 https://en.wikipedia.org/wiki/Kea_(bird) whole, (see https://x.nz/a) without the
 last bracket."
-  (let* ((inside "[A-Za-z0-9._~:/?#\\[\\]@!$&'*+,;=%-]")
-         (last "[A-Za-z0-9_~/#@$&*+=%-]")
-         (brackets (format nil "\\(~a*\\)" inside)))
-    (format nil "(?<![A-Za-z0-9+.-])(?:[Hh][Tt][Tt][Pp][Ss]?|[Ff][Tt][Pp][Ss]?~:[~;|[Ff][Ii][Ll][Ee]~])://~
-                 (?:~a|~a)*(?:~a|~a)"
-            file inside brackets last brackets)))
+  (format nil "(?<![A-Za-z0-9+.-])(?:[Hh][Tt][Tt][Pp][Ss]?|[Ff][Tt][Pp][Ss]?~:[~;|[Ff][Ii][Ll][Ee]~])://(?<~aurl>)"
+          file *filter-mark*))
+
+(defun url-scanner (&key file)
+  "A cl-ppcre scanner of the addresses URL-PATTERN, with FILE, stands for,
+for a text that is a string."
+  (with-pattern-syntax
+    (cl-ppcre:create-scanner (filter-tree (cl-ppcre:parse-string (url-pattern :file file))))))
 
 (defun uuid-pattern ()
   "A universally unique identifier (UUID) as RFC 9562 writes one: 8-4-4-4-12
@@ -874,6 +875,42 @@ both, or NIL: see ENCODED-BLOCK-END. It holds small and capital letters."
 ;;; Dates: [[:date:]], [[:date<2026-07-01:]], [[:dateutc:2026-01-01..2026-06-30:]]
 ;;; and the others, a date read and compared as a date, not as text.
 
+;;; The rest of a web address, after its ://
+
+(sb-ext:define-load-time-global *url-inside*
+    (char-table (lambda (ch) (or (alphanumericp* ch) (find ch "._~:/?#[]@!$&'*+,;=%-"))))
+  "The characters a web address holds outside brackets (RFC 3986).")
+(sb-ext:define-load-time-global *url-last* (char-table (lambda (ch) (or (alphanumericp* ch) (find ch "_~/#@$&*+=%-"))))
+  "The characters a web address may end with, a closing bracket aside.")
+
+(defun url-end (text start end)
+  "Where the web address whose :// ends at START of TEXT (before END) ends,
+or NIL when nothing of one follows: the most of the characters of
+*URL-INSIDE*, and of brackets holding only those, that ends with one of
+*URL-LAST* or a closing bracket. Read in runs, not character by character, so
+an address of any length costs no more than its length; cut by an END that is
+a window's of a longer text, it is said to reach that end, so that it is read
+whole. Complexity: O(the address)."
+  (with-text-reader ((char-at reach open first run) text end)
+    (let ((i start) (best nil))
+      (declare (type fixnum i))
+      (flet ((reached () (return-from url-end (window-index reach end))))
+        (loop
+          (let ((stop (funcall run i *url-inside*)))
+            (declare (type fixnum stop))
+            (loop for k of-type fixnum from (1- stop) downto i
+                  when (in-table-p *url-last* (funcall char-at k)) return (setf best (1+ k)))
+            (setf i stop)
+            (when (and open (>= i reach)) (reached))
+            (unless (and (< i reach) (char= (funcall char-at i) #\())
+              (return (window-index best end)))
+            (let ((close (funcall run (1+ i) *url-inside*)))
+              (declare (type fixnum close))
+              (when (and open (>= close reach)) (reached))
+              (unless (and (< close reach) (char= (funcall char-at close) #\)))
+                (return (window-index best end)))
+              (setf i (1+ close) best i))))))))
+
 (defparameter *date-families*
   '(("date" :iso nil) ("dateutc" :iso t)
     ("datedmy" :dmy nil) ("datedmyutc" :dmy t)
@@ -1004,6 +1041,7 @@ of that minute. Signals PATTERN-REFUSED for a bound that is no date."
          (cons "onion" (lambda () (text-filter #'onion-end)))
          (cons "base32" (lambda () (text-filter #'base32-end)))
          (cons "base64" (lambda () (text-filter #'base64-end)))
+         (cons "url" (lambda () (text-filter #'url-end)))
          (loop for (name) in *card-numbers*
                collect (let ((name name)) (cons (format nil "card~a" name) (lambda () (card-filter name))))))
   "The filters a named pattern may hold (*FILTER-MARK*), each (NAME . MAKER),

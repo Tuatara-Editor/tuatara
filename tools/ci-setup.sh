@@ -5,7 +5,7 @@
 # HACKING.org instead. Installs, each pinned and checked by its SHA-256 before
 # it is used:
 #   - SBCL's release binary, as sbcl.org links it (SourceForge), in /usr/local;
-#   - Zig, which builds the terminal library, in /opt/zig (on $GITHUB_PATH);
+#   - Zig, which builds the terminal library, in /opt/zig (on $GITHUB_PATH).
 # The release makes its own Quicklisp (tools/release.sh).
 # Everything comes over HTTPS. Then bubblewrap (bwrap), which the grammars'
 # build shuts each grammar.js in with, from the machine's own Ubuntu archive,

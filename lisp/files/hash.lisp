@@ -145,7 +145,7 @@ open. Signals, with what the program said, when it prints no sum."
                   (tuatara.io:file-system-error () (return)))
                 (incf (car done) n)))
      (ignoring-errors-reported ("closing the input of ~a" program) (close (sb-ext:process-input process)))
-     (sb-ext:process-wait process)
+     (tuatara.io:wait-for-program process)
      (unless (car cancel)
        (let* ((output (with-output-to-string (s)
                         (loop for line = (read-line (sb-ext:process-output process) nil) while line
@@ -361,7 +361,7 @@ buffer was killed."
              (message "SHA-256 of ~a: ~a (copied)" (hash-job-what job) (hash-job-sum job)))
       ((:stopped :failed) (message "~a" (tuatara.runtime:job-ending-words job))))))
 
-(define-command sha256-sum ()
+(define-command sha256-sum (:cursors :once)
   "Show the SHA-256 sum of the file the buffer visits as it is on disk (of a
 file on another machine, its copy here), or with a selection of the octets
 selected, or in a buffer with no file of its whole text; keep it in

@@ -102,6 +102,15 @@ that. Signals ZIP-ERROR for lengths that hold more codes than they can."
                (setf code (ash code 1))))
     (list* count symbols fast)))
 
+(sb-ext:define-load-time-global *inflate-fixed-lengths*
+    (inflate-huffman-table (let ((lengths (make-array 288)))
+                             (dotimes (i 288 lengths)
+                               (setf (aref lengths i) (cond ((< i 144) 8) ((< i 256) 9) ((< i 280) 7) (t 8))))))
+  "The table of the literal and length codes of a block packed with the fixed codes.")
+(sb-ext:define-load-time-global *inflate-fixed-distances*
+    (inflate-huffman-table (make-array 30 :initial-element 5))
+  "The table of the distance codes of a block packed with the fixed codes.")
+
 (defun inflate (octets &key (start 0) (end (length octets)) (limit *zip-largest-entry*) size prefix)
   "The octets the deflated data OCTETS from START below END stand for, at most
 LIMIT of them, SIZE of them when that is known. Signals ZIP-ERROR for data
@@ -173,7 +182,9 @@ to more gives its first LIMIT octets instead."
       (loop
         (let ((last (bits 1)) (type (bits 2)))
           (case type
-            (0 (setf bit-buffer 0 bit-count 0)
+            ;; the whole octets DECODE read ahead belong to the stored block; the bits short of an octet do not
+            (0 (decf at (ash bit-count -3))
+               (setf bit-buffer 0 bit-count 0)
                (when (> (+ at 4) end) (zip-fail "damaged packed data: a stored block ends too soon"))
                (let ((n (octets-integer octets at 2)))
                  (unless (= (octets-integer octets (+ at 2) 2) (logxor n #xFFFF))
@@ -181,10 +192,7 @@ to more gives its first LIMIT octets instead."
                  (incf at 4)
                  (when (> (+ at n) end) (zip-fail "damaged packed data: a stored block ends too soon"))
                  (loop repeat n do (put (aref octets at)) (incf at))))
-            (1 (let ((lengths (make-array 288 :initial-element 0)))
-                 (loop for i below 288 do (setf (aref lengths i)
-                                                (cond ((< i 144) 8) ((< i 256) 9) ((< i 280) 7) (t 8))))
-                 (codes (inflate-huffman-table lengths) (inflate-huffman-table (make-array 30 :initial-element 5)))))
+            (1 (codes *inflate-fixed-lengths* *inflate-fixed-distances*))
             (2 (let* ((nlen (+ 257 (bits 5))) (ndist (+ 1 (bits 5))) (ncode (+ 4 (bits 4)))
                       (lengths (make-array 19 :initial-element 0)))
                  (when (or (> nlen 286) (> ndist 30)) (zip-fail "damaged packed data: too many codes"))

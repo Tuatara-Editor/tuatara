@@ -50,7 +50,7 @@ made again only when the minutes or the task change."))
 (defun org-clock-display (clock now)
   "What the mode line shows of CLOCK at the universal time NOW, its text,
 [0:22] (Task), with its face, as a list; the same list while the minute is
-the same, so that a frame drawn makes nothing."
+the same."
   (let ((minutes (floor (- now (org-clock-started clock)) 60))
         (shown (org-clock-shown clock)))
     (if (and shown (eql (first shown) minutes) (eq (second shown) (org-clock-task clock)))
@@ -186,18 +186,20 @@ has ended, it is looked for again."
     (unless (if (typep looking 'sb-thread:thread)
                 (sb-thread:thread-alive-p looking)
                 (and looking (eq looking (running-editor))))
-      (setf **org-clocks-looking**
-            (org-agenda-in-background "tuatara clocks left open"
-                                      (lambda (snapshot)
-                                        (let ((found (org-clocks-left-open))
-                                              (key (mapcar #'third snapshot)))
-                                          (setf **org-clocks-looking** (running-editor))
-                                          (defer-action (lambda ()
-                                                          (unwind-protect
-                                                               (if found
-                                                                   (org-clock-take-up found)
-                                                                   (setf *org-clocks-none-open* key))
-                                                            (setf **org-clocks-looking** nil)))))))))))
+      ;; the thread is noted only when the job has not noted the editor already: its word is the later one
+      (sb-ext:compare-and-swap
+       (symbol-value '**org-clocks-looking**) looking
+       (org-agenda-in-background "tuatara clocks left open"
+                                 (lambda (snapshot)
+                                   (let ((found (org-clocks-left-open))
+                                         (key (mapcar #'third snapshot)))
+                                     (setf **org-clocks-looking** (running-editor))
+                                     (defer-action (lambda ()
+                                                     (unwind-protect
+                                                          (if found
+                                                              (org-clock-take-up found)
+                                                              (setf *org-clocks-none-open* key))
+                                                       (setf **org-clocks-looking** nil)))))))))))
 
 (defun org-clocks-left-open-noted (&optional (now (org-now)))
   "ORG-CLOCKS-LEFT-OPEN at NOW, looked for again only when an agenda file

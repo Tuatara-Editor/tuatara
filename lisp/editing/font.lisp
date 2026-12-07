@@ -74,10 +74,12 @@ init file sets it for good. In a terminal the font is the terminal's."
                     (name (string-trim " " (completing-read "Font: " families)))
                     (family (and (plusp (length name)) (fixed-width-family-p name families)))
                     (full (and family (tuatara.frontend:frontend-set-font frontend name))))
-               (cond (full (message "Font ~a" full))
-                     ((and (not family)
-                           (fixed-width-family-p
-                            name (mapcar #'first (fonts-listed #'tuatara.frontend:frontend-font-faces))))
+               (cond ((zerop (length name)))
+                     (full (message "Font ~a" full))
+                     ;; installed, but not in the style or size typed
+                     (family (message "Font ~a is not to be had" name))
+                     ((fixed-width-family-p
+                       name (mapcar #'first (fonts-listed #'tuatara.frontend:frontend-font-faces)))
                       (message "~a is no fixed-width font, and the window's text stands in columns: ~
                                 the font is as it was"
                                (shown-font-family name)))

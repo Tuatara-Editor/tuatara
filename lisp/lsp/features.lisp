@@ -322,9 +322,13 @@ does not answer in time, what ELSE, a function of no arguments, gives."
                              #'lsp-completion-annotation
                              (lambda (candidate)
                                (let ((item (candidate-value candidate)))
-                                 (unless (tuatara.text:json-get item "documentation")
-                                   (lsp-resolve-completion server item))
-                                 (markup-text (tuatara.text:json-get item "documentation"))))
+                                 (if (tuatara.text:json-get item "documentation")
+                                     (markup-text (tuatara.text:json-get item "documentation"))
+                                     ;; none yet: asked of the server, which may send it later
+                                     (progn (lsp-resolve-completion server item)
+                                            (values nil (and (server-resolves-p server "completionProvider")
+                                                             (not (eq (gethash item *completions-resolved*)
+                                                                      :answered))))))))
                              #'tuatara.text:name-char-p))))
                else)))
 

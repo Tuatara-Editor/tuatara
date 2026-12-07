@@ -1,5 +1,4 @@
-;;;; lisp/files/formatted.lisp --- Files with formatted names: find-file-formatted, open-file-formatted,
-;;;; new-file-formatted.
+;;;; lisp/files/formatted.lisp --- Files with formatted names: found, opened and made.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; A formatted name says what a file holds and when it was made:
@@ -145,12 +144,13 @@ and %author% your name."
   "The templates a new note can begin with: blank, nothing after its header,
 as (\"blank\" . \"\"), then each file in NOTE-TEMPLATES-DIRECTORY as (NAME
 :FILE PATH), NAME its name without its ending, sorted."
-  (append (list (cons "blank" ""))
-          (sort (loop for (name kind) in (tuatara.io:directory-entries (note-templates-directory))
-                      when (and (eq kind :regular) (own-file-name-p name))
-                        collect (list (subseq name 0 (or (position #\. name :from-end t) (length name)))
-                                      :file (concatenate 'string (note-templates-directory) name)))
-                #'string< :key #'first)))
+  (let ((directory (directory-name (note-templates-directory))))
+    (append (list (cons "blank" ""))
+            (sort (loop for (name kind) in (tuatara.io:directory-entries directory)
+                        when (and (eq kind :regular) (own-file-name-p name))
+                          collect (list (subseq name 0 (or (position #\. name :from-end t) (length name)))
+                                        :file (tuatara.io:path-join directory name)))
+                  #'string< :key #'first))))
 
 (defun formatted-template-text (template)
   "The text TEMPLATE, an entry of FORMATTED-TEMPLATES, begins a note with:
@@ -417,12 +417,13 @@ the file, NOW the time its age is told from."
 
 (defun list-formatted-files (root &key (keep (constantly t)) (entry #'formatted-file-entry))
   "Start listing your files with formatted names in the directory ROOT and
-under it, those whose path from ROOT KEEP is true of (a function of it,
-called away from the editor's thread), each as ENTRY makes it (a function of
-that path, a function giving the file's stamp, and the time now; see
-FORMATTED-FILE-ENTRY). Two values: all of them at once, the ones changed last
-first, when ROOT is kept read (*INDEXED-DIRECTORIES*); else NIL and a
-GATHERING that finds them in the background, nothing read on the editor's
+under it, those whose path from ROOT KEEP is true of (a function of it),
+each as ENTRY makes it (a function of that path, a function giving the
+file's stamp, and the time now; see FORMATTED-FILE-ENTRY). Two values: all of
+them at once, the ones changed last first, when ROOT is kept read
+\(*INDEXED-DIRECTORIES*), KEEP and ENTRY called here for each file the index
+holds, so both are to be quick; else NIL and a GATHERING that finds them in
+the background, KEEP and ENTRY called there, nothing read on the editor's
 thread."
   (let ((now (get-universal-time)))
     (multiple-value-bind (files indexed) (indexed-files root)
@@ -451,7 +452,8 @@ thread."
 are listed (LIST-FORMATTED-FILES), those KEEP is true of, and return what it
 returns; the listing stops then. FUNCTION is called with two arguments: a
 function giving those listed so far, each (RELATIVE MTIME CANDIDATE), in the
-order PREDICATE gives their KEY (the ones changed last first as standard);
+order PREDICATE gives their KEY (the ones changed last first as standard), a
+list to be read before the source is asked again, which may change it;
 and the SOURCE for COMPLETING-READ that takes in those found since in the
 background and tells how many there are (all at once when ROOT is kept
 read)."
@@ -464,11 +466,11 @@ read)."
                         (gathering-source gathering
                                           (lambda (new)
                                             (when new
-                                              (setf entries
-                                                    (merge 'list
-                                                           (copy-list entries)
-                                                           (stable-sort new predicate :key key)
-                                                           predicate :key key)))
+                                              ;; merged in place, the list under a new first cons: a list
+                                              ;; given before is not to be read once more are found
+                                              (let ((merged (merge 'list entries (stable-sort new predicate :key key)
+                                                                   predicate :key key)))
+                                                (setf entries (cons (car merged) (cdr merged)))))
                                             (length entries)))
                         (lambda () (values nil nil (length entries)))))
         (when gathering (stop-gathering gathering))))))
@@ -573,14 +575,20 @@ it with a dot before it (typed or not), or \"\" for none."
          (text (if (zerop (length typed)) offered (string-trim "." typed))))
     (if (zerop (length text)) "" (concatenate 'string "." text))))
 
+(defun identifier-octets-p (octets)
+  "True when OCTETS, a file's name, begin with an identifier as TIME-IDENTIFIER
+writes one: eight digits, T and six digits."
+  (and (>= (length octets) 15)
+       (loop for i below 15
+             always (if (= i 8) (= (aref octets i) 84) (<= 48 (aref octets i) 57)))))
+
 (defun identifiers-taken (directory)
   "The identifiers the names of the files in DIRECTORY begin with, a table of
-their first 15 characters, for UNIQUE-IDENTIFIER."
+them, for UNIQUE-IDENTIFIER. Only the names are read, nothing examined.
+Complexity: one pass over the names of DIRECTORY."
   (let ((taken (make-hash-table :test 'equal)))
-    (dolist (entry (tuatara.io:directory-entries directory) taken)
-      (let ((name (first entry)))
-        (when (>= (length name) 15)
-          (setf (gethash (subseq name 0 15) taken) t))))))
+    (dolist (name (tuatara.io:directory-names directory :keep #'identifier-octets-p) taken)
+      (setf (gethash (subseq name 0 15) taken) t))))
 
 (defun unique-identifier (directory time &optional (taken (identifiers-taken directory)))
   "The identifier for a file made in DIRECTORY at universal TIME: that of the
@@ -714,9 +722,7 @@ prompt saying how many so far."
                                                     (lambda (new)
                                                       (when new
                                                         (setf (cdr tail) (copy-list new)
-                                                              tail (last tail)
-                                                              ;; a new first cons: the question sees a new list
-                                                              directories (cons (car directories) (cdr directories)))
+                                                              tail (last tail))
                                                         (incf count (length new)))
                                                       count)))
       (stop-gathering gathering))))
@@ -734,8 +740,8 @@ written), *FORMATTED-FILE-TYPE* the default, offered first. Returns the entry."
 
 (defun read-formatted-template ()
   "The text a new file begins with after its header: asked for among
-FORMATTED-TEMPLATES (blank and your note templates' files)
-when there are two or more."
+FORMATTED-TEMPLATES (blank and your note templates' files) when there are
+two or more."
   (let ((templates (formatted-templates)))
     (if (rest templates)
         (let ((chosen (completing-read "Note template: " (mapcar #'car templates) :require-match t)))
@@ -760,13 +766,14 @@ nothing in it acted on; an error says so when it is larger than
                                                   (tuatara.io:native-file-name name)
                                                   (octets-words *note-template-file-limit*)))))
 
-(define-command insert-formatted-note-template ()
+(define-command insert-formatted-note-template (:cursors :once)
   "Read a note template, or any file, into the current buffer at point: one
 of your templates (blank, and each file in your note templates' directory,
 NOTE-TEMPLATES-DIRECTORY), %date% and %author% filled in, or with
 \"Another file...\" any file, as it is. The template's file is only read,
 never opened, so saving the buffer never writes over it. When the buffer has
 text already, asked first."
+  (check-writable (current-buffer))
   (let* ((buffer (current-buffer))
          (templates (formatted-templates))
          (other "Another file...")
@@ -779,7 +786,6 @@ text already, asked first."
                                                   templates)
                                           (list (make-candidate other :annotation "any file, as it is")))
                                   :require-match t)))
-    (check-writable buffer)
     (let* ((path (and (string= chosen other) (read-file-path "Insert file: ")))
            (text (if path
                      (read-file-text (tuatara.io:native (tuatara.io:expand-path path)))
@@ -813,7 +819,9 @@ subdirectory chosen), the title, the keywords, the kind of file (an entry of
            (ecase question
              (:title (setf title (read-string "New file TITLE: " :initial title)))
              (:subdirectory (setf directory (read-formatted-subdirectory subdirectories))
-                            (push directory *formatted-file-subdirectory-history*))
+                            (setf *formatted-file-subdirectory-history*
+                                  (pushed-and-kept directory (remove directory *formatted-file-subdirectory-history*
+                                                                     :test #'string=))))
              (:keywords (setf keywords (read-keywords "New file KEYWORDS: " keyword-listing)))
              (:file-type (setf type (read-formatted-file-type)))
              (:template (setf template (read-formatted-template)))))

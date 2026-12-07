@@ -128,99 +128,173 @@ one pass over the folds, each range found by halving."
 
 ;;; Lines hidden by search filters
 
-(define-record (hidden-ranges (:constructor make-hidden-ranges (version bounds)) (:copier nil))
+(define-record (hidden-ranges (:constructor make-hidden-ranges (version bounds leading)) (:copier nil))
   "The stretches of a buffer's text that search filters hide: BOUNDS, a
 vector of fixnums holding the start and end of each in turn, in order and
-apart, as offsets into the text of VERSION. Each starts at the newline ending
-the line shown before it and ends at the newline ending its last line, or at
-the end of the text. TOUCHED is true once a change reached into one of them,
-or replaced the whole text, which shows everything again."
+apart, as offsets into the text of VERSION. Each starts at the line end of
+the line shown before it and ends at the line end of its last line, or at the
+end of the text; when LEADING is true, the first is of the lines hidden at
+the start of the text, before any line shown, and runs from 0 to the start of
+the first line shown (HIDDEN-LINES). TOUCHED is true once a change reached
+into one of them, or replaced the whole text, which shows everything again."
   (version nil :documentation "The version of a text HIDDEN-RANGES' bounds are offsets into.")
   (bounds nil :type (simple-array fixnum (*)) :documentation "The start and end of each stretch hidden, in
 turn, a vector of fixnums.")
+  (leading nil :documentation "True when the first stretch of HIDDEN-RANGES hides the lines at the start of the
+text, before any line shown.")
   (touched nil :documentation "True once a change reached into what HIDDEN-RANGES hides."))
 
-(defun hide-ranges (buffer bounds &key version)
+(defun hide-ranges (buffer bounds &key version (leading nil leading-given))
   "Hide from BUFFER's windows the stretches of its text BOUNDS gives, a vector
 of fixnums holding the start and end of each in turn, in order and apart, as
 offsets into the text of VERSION (BUFFER's version now unless given). Those
 hidden before are shown again. This is how the lines search filters leave out
-are hidden, each stretch from the newline ending a line shown to the newline
-ending the last line it hides. NIL or an empty vector hides nothing."
+are hidden, each stretch from the line end of a line shown to the line end of
+the last line it hides; with LEADING true, the first stretch is of the lines
+at the start of the text, before any line shown, and runs from 0 to the start
+of the first line shown (HIDDEN-LINES). Without LEADING, a first stretch from
+0 is taken as that kind as STRETCH-STARTS-TEXT-P reads it. NIL or an empty
+vector hides nothing."
   (setf (tuatara.buffer:buffer-local buffer :hidden-ranges)
         (and bounds (plusp (length bounds))
-             (make-hidden-ranges (or version (tuatara.buffer:buffer-version buffer))
-                                 (coerce bounds '(simple-array fixnum (*)))))))
+             (let ((version (or version (tuatara.buffer:buffer-version buffer))))
+               (make-hidden-ranges version (coerce bounds '(simple-array fixnum (*)))
+                                   (if leading-given
+                                       (and leading (zerop (aref bounds 0)))
+                                       (stretch-starts-text-p (tuatara.text:version-rope version)
+                                                              (aref bounds 0) (aref bounds 1))))))))
 
-(defun hidden-edit-p (a z start end rope &optional octets (from 0) (to (length octets)))
+(defun line-start-after (rope at)
+  "Where the line after the one ending at AT in ROPE starts: past the carriage
+return and newline there, else past the one octet; the end of the text when AT
+is there or past it."
+  (let ((size (tuatara.text:rope-octet-length rope)))
+    (cond ((>= at size) size)
+          ((tuatara.text:rope-crlf-p rope at) (+ at 2))
+          (t (1+ at)))))
+
+(defun line-end-before (rope at crlf)
+  "Where the text of the line ending just before AT, a line's start past the
+first, ends in ROPE: at the carriage return before the newline when carriage
+return and line feed (CRLF) are true and there is one, else at the newline."
+  (if (and crlf (>= at 2) (tuatara.text:rope-crlf-p rope (- at 2))) (- at 2) (1- at)))
+
+(defun stretch-starts-text-p (rope start end)
+  "True when the stretch of ROPE from START to END, as HIDE-RANGES takes one
+it is not told the kind of, hides the lines at the start of the text, before
+any line shown: it starts at 0, and does not end at a line end before the end
+of the text while the text starts with one, as a stretch after an empty first
+line shown does. A stretch from 0 to the end of a text that starts with a
+line end and ends with none may be either kind; it is taken as this one."
+  (let ((size (tuatara.text:rope-octet-length rope)))
+    (flet ((line-end-p (at) (member (tuatara.text:rope-octet rope at) '(10 13))))
+      (and (zerop start) (or (>= end size) (not (line-end-p 0)) (not (line-end-p end))) t))))
+
+(defun hidden-lines (rope start end leading)
+  "The lines of ROPE the stretch from START to END hides (HIDE-RANGES), each
+whole with its line end, as three values: where the first of them starts,
+where the line shown after them starts (the end of the text when none is),
+and true when no line is shown before them, the stretch starting the text.
+LEADING is true when the first of the stretches hidden hides the lines at
+the start of the text (HIDDEN-LEADING-P); such a stretch runs from 0 to the
+start of the first line shown. A stretch from 0 is of the other kind, after
+an empty first line shown, when LEADING is false. O(log n)."
+  (if (and leading (zerop start))
+      (values 0 end t)
+      (values (line-start-after rope start) (line-start-after rope end) nil)))
+
+(defun hidden-edit-p (a z start end rope leading &optional octets (from 0) (to (length octets)))
   "True when an edit to be made to ROPE, taking away the octets from A below
 Z and putting in the octets of OCTETS from FROM below TO (none when OCTETS is
 NIL), would change a line hidden by the stretch from START to END
-\(HIDE-RANGES): an insertion inside it, or at its end unless what goes in
-begins a line of its own; a deletion or replacement reaching into it or
-taking the newline after it. The newline it starts at may go with whole
-lines shown before it, deleted from a line's start or put in place by whole
-lines, as when a line shown is killed whole or the lines shown are sorted."
+\(HIDE-RANGES, HIDDEN-LINES, with LEADING as it takes it): an insertion inside its lines, or at the line
+end of the last of them unless what goes in begins a line of its own; a
+deletion or replacement reaching into them or taking the line end after
+them. The line end it starts at may go with whole lines shown before it,
+deleted from a line's start or put in place by whole lines, as when a line
+shown is killed whole or the lines shown are sorted. Nothing goes in before
+the lines hidden at the start of the text."
   (let ((first (and octets (< from to) (aref octets from)))
-        (last (and octets (< from to) (aref octets (1- to)))))
-    (if (= a z)
-        (and first
-             (or (< start a end)
-                 (and (= a end) (not (member first '(10 13))))))
-        (let ((reach (if (< end (tuatara.text:rope-octet-length rope)) (1+ end) end)))
-          (and (< a reach) (> z start)
-               (not (and (= z (1+ start)) (< 0 a start)
-                         (= (1- a) (tuatara.text:rope-line-end rope (1- a)))
-                         (or (not first) (member last '(10 13))))))))))
+        (last (and octets (< from to) (aref octets (1- to))))
+        (size (tuatara.text:rope-octet-length rope)))
+    (multiple-value-bind (lines-start shown-after leading) (hidden-lines rope start end leading)
+      (let (;; the line end of the last line hidden, where a line may begin
+            (last-end (cond ((not leading) end)
+                            ((and (= shown-after size) (not (tuatara.text:rope-line-start-p rope size))) size))))
+        (if (= a z)
+            (and first
+                 (or (< (if leading -1 start) a shown-after) (eql a last-end))
+                 (not (and (eql a last-end) (member first '(10 13)))))
+            (and (< a shown-after) (or leading (> z start))
+                 (not (and (not leading) (= z lines-start) (<= a start)
+                           (or (zerop a) (= (1- a) (tuatara.text:rope-line-end rope (1- a))))
+                           (or (not first) (member last '(10 13)))))))))))
 
-(defun map-hidden-bounds (bounds batch rope)
-  "BOUNDS, as HIDE-RANGES takes them, in ROPE, carried through BATCH, the
-edits made to ROPE: a new vector, BOUNDS left as they were, and true as a
-second value when an edit reached into one of them (HIDDEN-EDIT-P). A
-stretch whose first newline was deleted with the whole lines shown before it
-starts at the newline before those lines; stretches meeting are made one,
-those emptied go. The stretches before the first edit are copied as they
-are, those after the last moved by what the edits add, and only those about
-the edits mapped one by one: O(stretches + edits × log edits)."
+(defun map-hidden-bounds (bounds leading batch rope crlf after)
+  "BOUNDS, as HIDE-RANGES takes them, in ROPE, the first of them hiding the
+lines at the start of the text when LEADING is true, carried through BATCH,
+the edits made to ROPE, giving the text AFTER, its lines ended by a carriage
+return and a newline when CRLF is true: a new vector, BOUNDS left as they
+were, true as a second value when an edit reached into one of them
+\(HIDDEN-EDIT-P), and as a third whether the first of the new stretches
+hides the lines at the start of the text. A stretch whose first line end was
+deleted with the whole lines shown before it starts at the line end before
+those lines, or starts the text when they were the first; stretches meeting are made one, those
+emptied go. The stretches before the first edit are copied as they are,
+those after the last moved by what the edits add, and only those about the
+edits mapped one by one: O(stretches + edits × log edits)."
   (declare (type (simple-array fixnum (*)) bounds))
   (let ((n (tuatara.text:batch-edit-count batch)))
     (if (zerop n)
-        (values bounds nil)
+        (values bounds nil leading)
         (let* ((low (tuatara.text:batch-edit-start batch 0))
                (high (tuatara.text:batch-edit-end batch (1- n)))
                (delta (tuatara.text:batch-growth batch))
                (out (make-array (length bounds) :element-type 'fixnum))
-               (w (* 2 (hidden-index bounds (lambda (s e) (declare (ignore s)) (>= e low)))))
+               ;; a line end of two octets is reached from the one after it
+               (w (* 2 (hidden-index bounds (lambda (s e) (declare (ignore s)) (>= (+ e 2) low)))))
+               (leading-out (and (plusp w) leading))
                (k 0) (touched nil))
           (declare (type fixnum low high delta w k))
           (replace out bounds :end2 w)
-          (flet ((put (s e)
+          (flet ((put (s e starts-text)
                    (declare (type fixnum s e))
                    (cond ((>= s e))
                          ((and (plusp w) (<= s (aref out (1- w))))
-                          (setf (aref out (1- w)) (max e (aref out (1- w)))))
+                          ;; a stretch made one with the lines hidden at the start of the text ends where they do
+                          (setf (aref out (1- w)) (max (if (and leading-out (= w 2) (not starts-text))
+                                                           (line-start-after after e)
+                                                           e)
+                                                       (aref out (1- w)))))
                          (t (setf (aref out w) s (aref out (1+ w)) e)
+                            (when (zerop w) (setf leading-out starts-text))
                             (incf w 2)))))
             (loop for i of-type fixnum from w below (length bounds) by 2
                   for s of-type fixnum = (aref bounds i)
                   for e of-type fixnum = (aref bounds (1+ i))
-                  do (cond ((< e low) (put s e))
-                           ((> s high) (put (+ s delta) (+ e delta)))
-                           (t (loop while (and (< k n) (< (tuatara.text:batch-edit-end batch k) s)) do (incf k))
-                              (let ((ns (tuatara.text:map-position s batch :after))
-                                    (ne (tuatara.text:map-position e batch :before)))
-                                (loop for j from k below n
-                                      for a = (tuatara.text:batch-edit-start batch j)
-                                      for z = (tuatara.text:batch-edit-end batch j)
-                                      while (<= a e)
-                                      do (cond ((multiple-value-call #'hidden-edit-p a z s e rope
-                                                  (tuatara.text:batch-edit-insert batch j))
-                                                (setf touched t))
-                                               ;; the newline it starts at went with the lines before it
-                                               ((and (< a s) (= z (1+ s)))
-                                                (setf ns (1- ns)))))
-                                (put ns ne))))))
-          (values (if (= w (length out)) out (subseq out 0 w)) touched)))))
+                  ;; only the first stretch may start the text
+                  for starts-text = (and leading (zerop i))
+                  do (if (> s high)
+                         (put (+ s delta) (+ e delta) starts-text)
+                         (let ((lines-start (hidden-lines rope s e starts-text)))
+                           (loop while (and (< k n) (< (tuatara.text:batch-edit-end batch k) s)) do (incf k))
+                           (let ((ns (tuatara.text:map-position s batch :after))
+                                 (ne (tuatara.text:map-position e batch :before))
+                                 (gone-before nil))
+                             (loop for j from k below n
+                                   for a = (tuatara.text:batch-edit-start batch j)
+                                   for z = (tuatara.text:batch-edit-end batch j)
+                                   while (<= a (1+ e))
+                                   do (cond ((multiple-value-call #'hidden-edit-p a z s e rope starts-text
+                                               (tuatara.text:batch-edit-insert batch j))
+                                             (setf touched t))
+                                            ;; the line end it starts at went with the lines before it
+                                            ((and (not starts-text) (<= a s) (= z lines-start))
+                                             (setf gone-before t))))
+                             (cond ((not gone-before) (put ns ne starts-text))
+                                   ((zerop ns) (put 0 (line-start-after after ne) t))
+                                   (t (put (line-end-before after ns crlf) ne nil))))))))
+          (values (if (= w (length out)) out (subseq out 0 w)) touched (and (plusp w) leading-out))))))
 
 (defun hidden-bounds (buffer)
   "The stretches search filters hide of BUFFER's text (HIDE-RANGES), as
@@ -235,22 +309,33 @@ everything again."
              (batches (tuatara.text:version-batches before now)))
         (cond ((eq batches :whole)
                (setf (hidden-ranges-bounds hidden) (make-array 0 :element-type 'fixnum)
+                     (hidden-ranges-leading hidden) nil
                      (hidden-ranges-touched hidden) t))
               (batches
                ;; the text each batch was made to: the first, the text the bounds were of; the others made
                ;; again from the text now back, as no version holds a later text
                (let ((ropes (let ((rope (tuatara.text:version-rope now)) (ropes '()))
                               (dolist (batch (reverse (rest batches)) (cons (tuatara.text:version-rope before) ropes))
-                                (push (setf rope (tuatara.text:batch-rope-before batch rope)) ropes)))))
+                                (push (setf rope (tuatara.text:batch-rope-before batch rope)) ropes))))
+                     (crlf (tuatara.buffer:buffer-crlf-p buffer)))
                  (loop for batch in batches
-                       for rope in ropes
-                       do (multiple-value-bind (bounds touched)
-                              (map-hidden-bounds (hidden-ranges-bounds hidden) batch rope)
-                            (setf (hidden-ranges-bounds hidden) bounds)
+                       for (rope after) on (append ropes (list (tuatara.text:version-rope now)))
+                       do (multiple-value-bind (bounds touched leading)
+                              (map-hidden-bounds (hidden-ranges-bounds hidden) (hidden-ranges-leading hidden)
+                                                 batch rope crlf after)
+                            (setf (hidden-ranges-bounds hidden) bounds
+                                  (hidden-ranges-leading hidden) leading)
                             (when touched (setf (hidden-ranges-touched hidden) t)))))))
         (setf (hidden-ranges-version hidden) now)
         (let ((bounds (hidden-ranges-bounds hidden)))
           (and (plusp (length bounds)) bounds))))))
+
+(defun hidden-leading-p (buffer)
+  "True when the first stretch search filters hide of BUFFER's text
+\(HIDDEN-BOUNDS) hides the lines at the start of the text, before any line
+shown, and so runs from 0 to the start of the first line shown."
+  (let ((hidden (tuatara.buffer:buffer-local buffer :hidden-ranges)))
+    (and hidden (hidden-bounds buffer) (hidden-ranges-leading hidden))))
 
 (defun hidden-touched-p (buffer)
   "True when a change reached into what search filters hide of BUFFER
@@ -262,20 +347,21 @@ everything again."
   "The parts of BUFFER's text from START below END that search filters do not
 hide (HIDE-RANGES), a list of (START . END) in order: all of it when they
 hide none of it. The lines they hide are left out whole, each with its line
-end, so that a part ending with a line shown ends after that line's newline,
-and the parts one after another are the lines shown. O(log n) in the
-stretches hidden, and the stretches inside."
+end (HIDDEN-LINES), a carriage return and newline together, so that a part
+ending with a line shown ends after that line's line end, and the parts one
+after another are the lines shown. O(log n) in the stretches hidden, and the
+stretches inside."
   (let ((bounds (hidden-bounds buffer)))
     (if (null bounds)
         (list (cons start end))
-        (let ((size (tuatara.buffer:buffer-size buffer)) (parts '()) (at start))
-          (loop for k from (hidden-index bounds (lambda (s e) (declare (ignore s)) (>= e start)))
+        (let ((rope (tuatara.buffer:buffer-text buffer)) (parts '()) (at start) (leading (hidden-leading-p buffer)))
+          (loop for k from (hidden-index bounds (lambda (s e) (declare (ignore s)) (>= (+ e 2) start)))
                 for stretch = (hidden-stretch bounds k)
-                ;; the lines hidden: from after the newline it starts at, to after the one it ends at
-                for from = (and stretch (1+ (car stretch)))
-                while (and stretch (< from end))
-                do (when (< at from) (push (cons at from) parts))
-                   (setf at (max at (min size (1+ (cdr stretch))))))
+                while stretch
+                do (multiple-value-bind (from to) (hidden-lines rope (car stretch) (cdr stretch) leading)
+                     (when (>= from end) (loop-finish))
+                     (when (< at from) (push (cons at from) parts))
+                     (setf at (max at to))))
           (when (< at end) (push (cons at end) parts))
           (nreverse parts)))))
 
@@ -358,13 +444,19 @@ not. NIL when none does. O(log n)."
 
 (defun hidden-around (buffer position)
   "The stretch hidden by search filters (HIDE-RANGES) that POSITION of
-BUFFER is inside of, as (START . END): after its start, up to its end and
-at it, since what is typed there would go on the last line it hides; NIL
-when there is none."
+BUFFER is inside of, as (START . END): after its start and before the start
+of the line shown after it (HIDDEN-LINES), so at its end too, since what is
+typed there would go on the last line it hides; from the start of the text
+for the lines hidden there. NIL when there is none. O(log n)."
   (let ((bounds (hidden-bounds buffer)))
     (when bounds
-      (let ((stretch (hidden-stretch bounds (hidden-index bounds (lambda (s e) (declare (ignore s)) (>= e position))))))
-        (and stretch (< (car stretch) position) stretch)))))
+      (let* ((k (1- (hidden-index bounds (lambda (s e) (declare (ignore e)) (> s position)))))
+             (stretch (and (>= k 0) (hidden-stretch bounds k))))
+        (when stretch
+          (multiple-value-bind (from to leading)
+              (hidden-lines (tuatara.buffer:buffer-text buffer) (car stretch) (cdr stretch) (hidden-leading-p buffer))
+            (declare (ignore from))
+            (and (< position to) (or leading (< (car stretch) position)) stretch)))))))
 
 (defun fold-at (buffer position)
   "The fold of BUFFER holding POSITION, inside it (not at its start), as
@@ -378,13 +470,18 @@ before the fold (PREVIOUS, where it was), on past it, to the start of the line
 after it; else back to its start, at the end of the line it hides the rest of.
 Out of the lines search filters hide (HIDDEN-AROUND) the same way: on to the
 line after them, or back to the end of the line shown before them, which is
-also where point goes when no line follows them."
+also where point goes when no line follows them; always on from the lines
+hidden at the start of the text."
   (let ((hidden (hidden-around buffer (tuatara.buffer:buffer-point buffer))))
     (when hidden
-      (setf (tuatara.buffer:buffer-point buffer)
-            (if (and previous (<= previous (car hidden)) (< (cdr hidden) (tuatara.buffer:buffer-size buffer)))
-                (1+ (cdr hidden))
-                (car hidden)))))
+      (multiple-value-bind (from to leading)
+          (hidden-lines (tuatara.buffer:buffer-text buffer) (car hidden) (cdr hidden) (hidden-leading-p buffer))
+        (declare (ignore from))
+        (setf (tuatara.buffer:buffer-point buffer)
+              (if (or leading
+                      (and previous (<= previous (car hidden)) (< (cdr hidden) (tuatara.buffer:buffer-size buffer))))
+                  to
+                  (car hidden))))))
   (let* ((point (tuatara.buffer:buffer-point buffer))
          (fold (and (tuatara.buffer:buffer-local buffer :folds) (fold-at buffer point))))
     (when fold
@@ -484,12 +581,15 @@ NIL; the lines search filters hide count as folds."
                        (and (plusp k) (hidden-stretch bounds (1- k))))))))
     (nearer-stretch fold stretch t)))
 
-(define-record (fold-set (:constructor make-fold-set (folds bounds rope)) (:copier nil))
+(define-record (fold-set (:constructor make-fold-set (folds bounds leading rope)) (:copier nil))
   "A buffer's folds as they stand at a moment (FOLDS-NOW): FOLDS, a vector of (START
 . END) in order; BOUNDS, the stretches search filters hide, as HIDE-RANGES
-takes them, or NIL; ROPE, the text they are in."
+takes them, or NIL, the first hiding the lines at the start of the text when
+LEADING is true; ROPE, the text they are in."
   (folds #() :type simple-vector :documentation "The folds of a FOLD-SET, a vector of (START . END) in order.")
   (bounds nil :documentation "The stretches search filters hide in a FOLD-SET, or NIL.")
+  (leading nil :documentation "True when the first stretch of a FOLD-SET's BOUNDS hides the lines at the start of
+the text (HIDDEN-LEADING-P).")
   (rope nil :documentation "The text a FOLD-SET's folds are in."))
 
 (defun folds-cut (now start end)
@@ -512,7 +612,8 @@ in the folds."
               (loop for k from (hidden-index bounds (lambda (s e) (declare (ignore s)) (>= (1+ e) start)))
                     for stretch = (hidden-stretch bounds k)
                     while (and stretch (< (car stretch) end))
-                    when (hidden-edit-p start end (car stretch) (cdr stretch) (fold-set-rope now))
+                    when (hidden-edit-p start end (car stretch) (cdr stretch)
+                                        (fold-set-rope now) (fold-set-leading now))
                       return (values stretch :hidden))))))))
 
 (defun folds-hiding (now start end)
@@ -585,7 +686,7 @@ BUFFER has none. Never to be changed in place."
   (let ((folds (if (tuatara.buffer:buffer-local buffer :folds) (fold-vector buffer) #()))
         (bounds (hidden-bounds buffer)))
     (when (or bounds (plusp (length folds)))
-      (make-fold-set folds bounds (tuatara.buffer:buffer-text buffer)))))
+      (make-fold-set folds bounds (hidden-leading-p buffer) (tuatara.buffer:buffer-text buffer)))))
 
 (defun visible-line-start (buffer position &key (hidden t))
   "The start of the line a window shows POSITION of BUFFER on: the start of

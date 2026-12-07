@@ -13,6 +13,11 @@
   "The seconds until DEADLINE (DEADLINE-IN), less than 0 once it has passed."
   (/ (- deadline (get-internal-real-time)) internal-time-units-per-second))
 
+(defun milliseconds-left (deadline)
+  "The whole milliseconds until DEADLINE (DEADLINE-IN), rounded up; 0 once it
+has passed."
+  (max 0 (ceiling (- deadline (get-internal-real-time)) (floor internal-time-units-per-second 1000))))
+
 (defun deadline-passed-p (deadline)
   "True once DEADLINE (DEADLINE-IN), an internal real time, has come."
   (>= (get-internal-real-time) deadline))
@@ -134,6 +139,15 @@ runs (PENDING-WORK-P), and return what it returns."
 (defun pending-work-p ()
   "True while work counted by COUNTING-PENDING-WORK runs."
   (plusp (car **pending-work**)))
+
+(defun locked-table-entries (table)
+  "Each key of TABLE, a hash table any thread may change, with its value, as
+a cons of the two, read while TABLE is locked, so that a key added or taken
+away meanwhile by another thread neither stops the reading nor is half seen."
+  (let ((entries '()))
+    (sb-ext:with-locked-hash-table (table)
+      (maphash (lambda (key value) (push (cons key value) entries)) table))
+    entries))
 
 (defun join-within (thread &optional (seconds *stop-wait*))
   "Wait at most SECONDS for THREAD to end; true when it has ended, or when

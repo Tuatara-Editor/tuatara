@@ -1,5 +1,4 @@
-;;;; lisp/gpg/rimu.lisp --- GnuPG on the files marked in a list of a directory: : e encrypts, : d decrypts, : s signs,
-;;;; : v verifies.
+;;;; lisp/gpg/rimu.lisp --- GnuPG on the files marked in a list of a directory.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; The commands on files of gpg-commands.lisp take the files marked in a

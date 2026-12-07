@@ -424,14 +424,14 @@ say a note or give help: as information is marked in text." :inherit :info)
 
 ;;; CSV and other delimited data: one colour per column, cycling
 
-(define-face :csv-column-0 "Delimited data: columns 0, 8, 16 ...")
-(define-face :csv-column-1 "Delimited data: columns 1, 9, 17 ..." :fg :red)
-(define-face :csv-column-2 "Delimited data: columns 2, 10, 18 ..." :fg :green)
-(define-face :csv-column-3 "Delimited data: columns 3, 11, 19 ..." :fg :yellow)
-(define-face :csv-column-4 "Delimited data: columns 4, 12, 20 ..." :fg :blue)
-(define-face :csv-column-5 "Delimited data: columns 5, 13, 21 ..." :fg :magenta)
-(define-face :csv-column-6 "Delimited data: columns 6, 14, 22 ..." :fg :cyan)
-(define-face :csv-column-7 "Delimited data: columns 7, 15, 23 ..." :fg :bright-black)
+(define-face :csv-column-0 "Delimited data: the 1st, 9th, 17th ... column")
+(define-face :csv-column-1 "Delimited data: the 2nd, 10th, 18th ... column" :fg :red)
+(define-face :csv-column-2 "Delimited data: the 3rd, 11th, 19th ... column" :fg :green)
+(define-face :csv-column-3 "Delimited data: the 4th, 12th, 20th ... column" :fg :yellow)
+(define-face :csv-column-4 "Delimited data: the 5th, 13th, 21st ... column" :fg :blue)
+(define-face :csv-column-5 "Delimited data: the 6th, 14th, 22nd ... column" :fg :magenta)
+(define-face :csv-column-6 "Delimited data: the 7th, 15th, 23rd ... column" :fg :cyan)
+(define-face :csv-column-7 "Delimited data: the 8th, 16th, 24th ... column" :fg :bright-black)
 (define-face :csv-separator "Delimited data coloured sparsely (set-colouring): the separators between fields."
   :fg :cyan)
 
@@ -941,9 +941,9 @@ for CHOOSE-THEME once FUNCTION has returned."
   "Choose a colour theme, with each theme's description beside it. Moving
 through the list shows the whole screen in the theme selected;
 \\<minibuffer>\\[keyboard-quit] puts back the theme in force before and
-\\<minibuffer>\\[minibuffer-finish] keeps the one shown. That does not depend on
-the settings for previews. Your own face settings (set-face in the init file)
-stay on top of any theme."
+\\<minibuffer>\\[minibuffer-finish] keeps the one shown, whatever the
+*PREVIEW-BUFFERS* and *PREVIEW-FILES* settings say. Your own face settings
+\(set-face in the init file) stay on top of any theme."
   (let ((chosen (call-with-theme-preview
                  (lambda (show)
                    (completing-read "Load theme: " (theme-candidates) :require-match t :preview show)))))

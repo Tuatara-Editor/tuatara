@@ -38,7 +38,13 @@ is_appimage() {
 case "${1:-}:$#" in
   :0|--remove:1|--appimage:2) ;;
   --appimage:1) echo "--appimage needs the AppImage file. $usage" >&2; exit 2 ;;
-  *) echo "${*: -1} is not an option of tools/install-desktop.sh. $usage" >&2; exit 2 ;;
+  # the first word that does not fit: an unknown option, or what follows --remove or the file
+  *) case "$1" in
+       --remove) word=$2 ;;
+       --appimage) word=$3 ;;
+       *) word=$1 ;;
+     esac
+     echo "$word is not an option of tools/install-desktop.sh. $usage" >&2; exit 2 ;;
 esac
 if [ "${1:-}" = "--remove" ]; then
   rm -f "$applications/tuatara.desktop" "$applications/tuatara-client.desktop"

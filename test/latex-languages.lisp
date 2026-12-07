@@ -112,7 +112,7 @@ and no other. Returns the directory of its engine's name beside it."
 (defun real-latex-log (dir latex name)
   "Run the real xelatex on LATEX (text) in DIR as NAME.tex; its log's text, or NIL when it is not here."
   (let ((engine (cdr (assoc "xelatex" (tuatara.export::latex-engines-found) :test #'string=))))
-    (when (and engine (tuatara.export::kpsewhich-for "xelatex"))
+    (when (and engine (tuatara.export::kpsewhich-for engine))
       (alexandria:write-string-into-file latex (merge-pathnames (format nil "~a.tex" name) dir))
       (uiop:run-program (list engine "-interaction=nonstopmode" "-halt-on-error" (format nil "~a.tex" name))
                         :directory dir :ignore-error-status t :output nil :error-output nil)

@@ -253,7 +253,7 @@ descriptors passed than its side takes are malformed."
                         (when (and deadline (tuatara.runtime:deadline-passed-p deadline))
                           (error 'message-timeout :reason "nothing said in time"))
                         ;; with no deadline, woken only by what comes or by the socket shut
-                        (tuatara.io:poll-fd fd 1 (and deadline
+                        (tuatara.io:poll-fd fd tuatara.io:+pollin+ (and deadline
                                                       (max 1 (ceiling (* 1000 (tuatara.runtime:seconds-left
                                                                                deadline))))))))
                      (t (return-from fill-inbox nil))))))
@@ -1228,8 +1228,8 @@ first descriptor passed, and as a second value the number of the picture to
 let go of, or NIL; malformed unless that file is sealed and holds the pixels
 its size says, no more and no less."
   (let* ((id (take-number inbox 4))
-         (width (take-bounded inbox 4 1 65535 "a picture's width"))
-         (height (take-bounded inbox 4 1 65535 "a picture's height"))
+         (width (take-bounded inbox 4 1 +most-picture-side+ "a picture's width"))
+         (height (take-bounded inbox 4 1 +most-picture-side+ "a picture's height"))
          (channels (take-bounded inbox 1 3 4 "a picture's channels"))
          (letting-go (= 1 (take-bounded inbox 1 0 1 "a flag")))
          (let-go (let ((number (take-number inbox 4))) (and letting-go number)))

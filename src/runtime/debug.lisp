@@ -75,14 +75,16 @@ evaluated but the look at *DEBUG-ON*."
 (defun debug-report-line (report)
   "REPORT, as DEBUG-REPORT queues it (TIME THREAD TOPIC TEXT), as a line of
 *Debug* and the debug log: the seconds since the start, the thread (without a
-leading \"tuatara \", cut to the 12 columns it has), the topic and the text."
+leading \"tuatara \", cut to the 12 columns it has), the topic and the text,
+its control characters shown and its lines after the first begun with a tab
+\(LOG-TEXT)."
   (destructuring-bind (time thread topic text) report
     (format nil "~10,3f  ~12a ~10a ~a"
             (float (/ (- time *debug-start*) internal-time-units-per-second) 1d0)
             (let* ((name (or thread ""))
                    (name (if (and (> (length name) 8) (string= "tuatara " name :end2 8)) (subseq name 8) name)))
               (subseq name 0 (min 12 (length name))))
-            (string-downcase (symbol-name topic)) text)))
+            (string-downcase (symbol-name topic)) (log-text text))))
 
 (defun queue-debug-report (topic text)
   "Queue TEXT about TOPIC to be shown in *Debug*, stamped with the time and the

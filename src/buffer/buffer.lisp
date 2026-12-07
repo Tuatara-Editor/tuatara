@@ -89,7 +89,8 @@ read; it is modified when its content number differs.")
 (setf tuatara.runtime:*job-buffer-name* (lambda (buffer) (if buffer (buffer-name buffer) "no buffer")))
 
 (defvar *buffers* '()
-  "All live buffers, most recently created first.")
+  "All live buffers, most recently created first: a list replaced whole as
+buffers come and go, never changed in place, so that any thread may read it.")
 
 (defvar *find-file-functions* '()
   "Functions called with a buffer just made for a file it visits: this is

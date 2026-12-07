@@ -13,23 +13,35 @@
 
 (in-package #:tuatara.command)
 
-(defun %map-frames-windows (function editor)
-  "Call FUNCTION with each window of every frame of EDITOR, those of the frame
-worked in first, each frame's from the top left, making nothing to go
-through them (DO-FRAMES-WINDOWS)."
+(defun %map-frame-windows (function frame)
+  "Call FUNCTION with each window of FRAME from the top left, making nothing
+to go through them."
   (declare (function function))
   (labels ((walk (area)
              (if (typep area 'tuatara.display:window)
                  (funcall function area)
                  (dolist (child (tuatara.display:split-children area))
-                   (walk child))))
-           (walk-frame (frame)
-             (let ((window (frame-window frame)))
-               (when window (walk (tuatara.display:area-root window))))))
-    (let ((current (editor-frame editor)))
-      (walk-frame current)
-      (dolist (frame (editor-frames editor))
-        (unless (eq frame current) (walk-frame frame))))))
+                   (walk child)))))
+    (let ((window (frame-window frame)))
+      (when window (walk (tuatara.display:area-root window))))))
+
+(defun %map-frames-windows (function editor)
+  "Call FUNCTION with each window of every frame of EDITOR, those of the frame
+worked in first, each frame's from the top left, making nothing to go
+through them (DO-FRAMES-WINDOWS)."
+  (let ((current (editor-frame editor)))
+    (%map-frame-windows function current)
+    (dolist (frame (editor-frames editor))
+      (unless (eq frame current) (%map-frame-windows function frame)))))
+
+(defun frame-shows-buffer-p (frame buffer)
+  "True when a window of FRAME shows BUFFER. Makes nothing."
+  (flet ((look (window)
+           (when (eq (tuatara.display:window-buffer window) buffer)
+             (return-from frame-shows-buffer-p t))))
+    (declare (dynamic-extent #'look))
+    (%map-frame-windows #'look frame)
+    nil))
 
 (defmacro do-frames-windows ((window &optional (editor '*editor*)) &body body)
   "Run BODY with WINDOW bound to each window of every frame of EDITOR, those of
@@ -204,16 +216,24 @@ stays so."
   (let ((frame (make-frame frontend)))
     (setf (frame-name frame) (free-frame-name editor)
           (frame-client frame) (frame-client (editor-frame editor)))
-    (unless (find frontend (editor-frames editor) :key #'frame-frontend)
-      (setf (tuatara.frontend:frontend-frame frontend) frame)
-      (tuatara.frontend:frontend-start frontend)
-      (tuatara.frontend:frontend-settings-changed frontend))
-    (multiple-value-bind (width height) (tuatara.frontend:frontend-size frontend)
-      (setf (frame-width frame) (max 1 width) (frame-height frame) (max 3 height)
-            (frame-window frame) (tuatara.display:make-window buffer :width (max 1 width)
-                                                                     :height (max 1 (- height 2)))))
-    (keep-window-point (frame-window frame))
-    (setf (editor-frames editor) (append (editor-frames editor) (list frame)))
+    (let ((new (not (find frontend (editor-frames editor) :key #'frame-frontend))) (added nil))
+      (when new
+        (setf (tuatara.frontend:frontend-frame frontend) frame)
+        (tuatara.frontend:frontend-start frontend))
+      ;; a frontend started here and failing before its frame is added is stopped again
+      (unwind-protect
+           (progn
+             (when new (tuatara.frontend:frontend-settings-changed frontend))
+             (multiple-value-bind (width height) (tuatara.frontend:frontend-size frontend)
+               (setf (frame-width frame) (max 1 width) (frame-height frame) (max 3 height)
+                     (frame-window frame) (tuatara.display:make-window buffer :width (max 1 width)
+                                                                              :height (max 1 (- height 2)))))
+             (keep-window-point (frame-window frame))
+             (setf (editor-frames editor) (append (editor-frames editor) (list frame))
+                   added t))
+        (when (and new (not added))
+          (tuatara.runtime:ignoring-errors-reported ("stopping a frontend whose frame could not be opened")
+            (tuatara.frontend:frontend-stop frontend)))))
     (call-in-frame editor frame (lambda () (fit-windows editor)))
     frame))
 
@@ -337,7 +357,7 @@ editor's last frame stays. A client whose last screen it was has ended
         (progn
           (when (and left (eq (client-frontend client) frontend))
             (setf (client-frontend client) (frame-frontend left)))
-          (dolist (gone (remove frontend (editor-frames editor) :key #'frame-frontend :test-not #'eq))
+          (dolist (gone (remove-if-not (lambda (other) (eq (frame-frontend other) frontend)) (editor-frames editor)))
             (when (rest (editor-frames editor))
               (remove-frame editor gone)))))))
 
@@ -364,7 +384,7 @@ shows another buffer or a buffer changed. Nothing is made to find out."
         (not (eq (third painted) (mode-line-alarm-lit-p)))
         (loop for (window buffer . version) in (cdddr painted)
               thereis (or (not (eq (tuatara.display:window-buffer window) buffer))
-                          (not (eq (tuatara.buffer:buffer-version buffer) version)))))))
+                          (not (eql (tuatara.buffer:buffer-version buffer) version)))))))
 
 (defun follow-settings (editor)
   "Tell the frontend of each of EDITOR's frames to take in the settings it
@@ -606,9 +626,7 @@ frame is, for a job of no buffer."
           (if buffer
               ;; its text shows by the buffer's version, the rest (its sign on the mode line) so
               (dolist (frame (editor-frames editor))
-                (when (and (frame-window frame)
-                           (find buffer (tuatara.display:area-windows (tuatara.display:area-root (frame-window frame)))
-                                 :key #'tuatara.display:window-buffer))
+                (when (frame-shows-buffer-p frame buffer)
                   (setf (frame-painted frame) nil)))
               (incf *display-generation*))
           (call-in-frame editor (frame-or-current editor (tuatara.runtime:job-frame job)) function))

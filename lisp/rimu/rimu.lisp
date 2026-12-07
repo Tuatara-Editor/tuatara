@@ -411,6 +411,10 @@ for ever. Returns SHOWN, or else :PENDING."
 (defvar *rimu-columns-failed* '()
   "The names of the columns whose function has failed, said once each (RIMU-CELLS).")
 
+(defvar *rimu-pending-listings* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "The listings a column has said :PENDING for (RIMU-CELLS), which may wait
+for texts found in the background: RIMU-PENDING-P looks through these alone.")
+
 (defun rimu-cells (listing column buffer)
   "The texts of COLUMN for LISTING's entries, the list BUFFER's (or NIL), a
 vector in their order, found now when they were not before; :PENDING while
@@ -431,6 +435,8 @@ RIMU-COLUMN-READY are kept over those its function returns."
                                         (tuatara.runtime:condition-words condition)))
                              nil))
                          (make-array (length (rimu-listing-entries listing)) :initial-element nil))))
+          (when (eq cells :pending)
+            (setf (gethash listing *rimu-pending-listings*) t))
           ;; its function may start a thread whose texts the editor has stored by now
           (sb-ext:with-locked-hash-table (table)
             (or (gethash name table) (setf (gethash name table) cells)))))))
@@ -1310,7 +1316,8 @@ a fifth of the time at most, however fast the texts are found.")
   "The seconds to let go by between two gives of a column's texts for
 ENTRIES, the vector of a listing's entries: *RIMU-LAY-OUT-REST* times what
 laying out and showing took the list holding them that took longest, when
-each was last shown; 0 when no list holds them. Takes a look at each buffer."
+each was last shown; 0 when no list holds them. Takes a look at each buffer;
+any thread may call it, as for RIMU-SIZE-WANTED-P."
   (let ((longest 0))
     (do-rimu-lists (list)
       (let ((listing (rimu-list-listing list)))
@@ -1389,7 +1396,7 @@ work here is a look at each buffer; the laying out is done in the background."
                                            (setf (gethash name (rimu-listing-cells listing)) cells)
                                            (remhash name (rimu-listing-cells listing)))
                                        (if (rimu-list-job buffer)
-                                           (setf (tuatara.buffer:buffer-local buffer 'rimu-lay-out-again) t)
+                                           (rimu-flag-list buffer 'rimu-lay-out-again)
                                            (rimu-update buffer :wait nil))
                                     and count t))
                (push item unshown)))
@@ -1410,14 +1417,21 @@ work here is a look at each buffer; the laying out is done in the background."
 (defun rimu-pending-p ()
   "True when a column is being found in the background: a thread of
 RIMU-COLUMN-IN-BACKGROUND runs, or a list shown waits for texts its column
-said were :PENDING."
+said were :PENDING. Only the listings a column said that for are looked at
+\(*RIMU-PENDING-LISTINGS*), each forgotten once it waits for none: nothing is
+done while there are none."
   (or (plusp *rimu-columns-running*)
-      (some (lambda (buffer)
-              (let ((listing (and (rimu-list-p buffer) (rimu-list-listing buffer))))
-                (and listing
-                     (loop for cells being the hash-values of (rimu-listing-cells listing)
-                           thereis (eq cells :pending)))))
-            tuatara.buffer:*buffers*)))
+      (and (plusp (hash-table-count *rimu-pending-listings*))
+           (let ((waiting nil))
+             (dolist (listing (loop for listing being the hash-keys of *rimu-pending-listings* collect listing))
+               (cond ((not (loop for cells being the hash-values of (rimu-listing-cells listing)
+                                 thereis (eq cells :pending)))
+                      (remhash listing *rimu-pending-listings*))
+                     ((and (not waiting)
+                           (some (lambda (buffer) (and (rimu-list-p buffer) (eq (rimu-list-listing buffer) listing)))
+                                 tuatara.buffer:*buffers*))
+                      (setf waiting t))))
+             waiting))))
 
 (defun rimu-watched-directories ()
   "The directories of the lists shown, to be watched on disk while
@@ -1427,6 +1441,16 @@ said were :PENDING."
              when (and (rimu-list-p buffer) (not (rimu-source buffer)))
                collect (rimu-list-directory buffer))))
 
+(defvar *rimu-flagged* '()
+  "The rimu lists that have a flag set for RIMU-UPDATE-FLAGGED (RIMU-FLAG-LIST):
+only these are looked at as each tick updates the lists flagged.")
+
+(defun rimu-flag-list (list flag)
+  "Set the buffer-local FLAG of LIST, a rimu list (RIMU-DISK-CHANGED or
+RIMU-LAY-OUT-AGAIN), for RIMU-UPDATE-FLAGGED to update it."
+  (setf (tuatara.buffer:buffer-local list flag) t)
+  (pushnew list *rimu-flagged*))
+
 (defun rimu-directories-changed (changed)
   "Note that the lists of the directories CHANGED (native names) are to be read
 again, and read them (RIMU-FOLLOW-DISK); the sizes kept of those directories
@@ -1434,20 +1458,25 @@ and of those above them are forgotten (RIMU-FORGET-SIZES)."
   (rimu-forget-sizes changed)
   (do-rimu-lists (list)
     (when (member (rimu-list-directory list) changed :test #'string=)
-      (setf (tuatara.buffer:buffer-local list 'rimu-disk-changed) t)))
+      (rimu-flag-list list 'rimu-disk-changed)))
   (rimu-follow-disk))
 
 (defun rimu-update-flagged (flag &key reread)
   "Update, in the background, the lists whose buffer-local FLAG is true, the
 flag cleared (RIMU-UPDATE), read again with REREAD, else laid out again; a
 list being read just then, or one a waiting question is about, once that is
-over."
-  (do-rimu-lists (list)
-    (when (and (tuatara.buffer:buffer-local list flag)
-               (not (rimu-list-job list))
-               (not (buffer-held-by-question-p list)))
-      (setf (tuatara.buffer:buffer-local list flag) nil)
-      (rimu-update list :reread reread :wait nil))))
+over. Only the lists flagged are looked at (*RIMU-FLAGGED*)."
+  (dolist (list (copy-list *rimu-flagged*))
+    (cond ((not (live-buffer-p list))
+           (setf *rimu-flagged* (remove list *rimu-flagged*)))
+          ((and (tuatara.buffer:buffer-local list flag)
+                (not (rimu-list-job list))
+                (not (buffer-held-by-question-p list)))
+           (setf (tuatara.buffer:buffer-local list flag) nil)
+           (rimu-update list :reread reread :wait nil)))
+    (unless (or (tuatara.buffer:buffer-local list 'rimu-disk-changed)
+                (tuatara.buffer:buffer-local list 'rimu-lay-out-again))
+      (setf *rimu-flagged* (remove list *rimu-flagged*)))))
 
 (defun rimu-follow-disk ()
   "Read again, in the background, the lists whose directory changed on disk
@@ -1807,10 +1836,16 @@ until point moves on; a quick edit there ends first (asking whether to save)."
 (defun rimu-keep-point-on-entries (editor)
   "After each command: in the rimu list in EDITOR's selected window, point gone
 below the last entry (\\[end-of-buffer], \\[next-line] on the last entry, a
-list come back to) goes back to the name of the last entry."
+list come back to) goes back to the name of the last entry. Where the last
+entry is is found once for each laying out of the list, not at each command."
   (let* ((buffer (tuatara.display:window-buffer (editor-window editor)))
          (entries (and (rimu-list-p buffer) (tuatara.buffer:buffer-local buffer 'list-entries)))
-         (index (and entries (position-if #'identity entries :from-end t)))
+         (index (and entries
+                     (let ((known (tuatara.buffer:buffer-local buffer 'rimu-last-entry)))
+                       (if (eq (car known) entries)
+                           (cdr known)
+                           (cdr (setf (tuatara.buffer:buffer-local buffer 'rimu-last-entry)
+                                      (cons entries (position-if #'identity entries :from-end t))))))))
          (last (and index (+ index (tuatara.buffer:buffer-local buffer 'list-first-line 0)))))
     (when (and last (> (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-point buffer)) last))
       (rimu-goto-line buffer last))))
@@ -1961,6 +1996,10 @@ directory not on the disk those it does not do (RIMU-SOURCE-REFUSAL)."
                                ("I" rimu-toggle-details) ("H" rimu-toggle-dotfiles)
                                ("s" rimu-toggle-sort) ("T" rimu-toggle-picture)
                                ("g h" rimu-home) ("g l" rimu-last-directory)))
+  (commands-for-mode 'rimu-mode "a rimu list (\\[rimu])"
+                     'rimu-up 'rimu-open 'rimu-quick-edit 'rimu-display 'rimu-goto-file
+                     'rimu-next-directory 'rimu-previous-directory 'rimu-toggle-details 'rimu-toggle-dotfiles
+                     'rimu-toggle-sort 'rimu-goto-path)
   (entry-preview-keys 'rimu-mode "a rimu list (\\[rimu])")
   (free-list-keys *rimu-keymap*)
   (define-key *rimu-quick-edit-keymap* "C-c C-c" 'rimu-quick-edit-finish)
@@ -1978,8 +2017,3 @@ directory not on the disk those it does not do (RIMU-SOURCE-REFUSAL)."
   (pushnew 'rimu-source-refusal *command-refusal-functions*)
   (pushnew 'rimu-tick *tick-functions*)
   (follow-directories-for 'rimu-watched-directories 'rimu-directories-changed :tells t))
-
-(commands-for-mode 'rimu-mode "a rimu list (\\[rimu])"
-                   'rimu-up 'rimu-open 'rimu-quick-edit 'rimu-display 'rimu-goto-file
-                   'rimu-next-directory 'rimu-previous-directory 'rimu-toggle-details 'rimu-toggle-dotfiles
-                   'rimu-toggle-sort 'rimu-goto-path)

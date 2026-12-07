@@ -74,8 +74,7 @@ reads the part asked for alone and stops one past as many as are listed."
 heading: @definition, or @definition and a kind (@definition.function)."
   (map 'simple-vector
        (lambda (name)
-         (or (string= name "definition")
-             (and (> (length name) 11) (string= "definition." name :end2 11))))
+         (or (string= name "definition") (uiop:string-prefix-p "definition." name)))
        (tuatara.syntax:query-captures query)))
 
 (defun tree-headings (query tree rope halt wanted)

@@ -4,9 +4,10 @@
 ;;;; Every walk of the files under a directory (searching them, choosing one,
 ;;;; keeping a directory read) lists each directory one way: its files and
 ;;;; directories by name, hidden names, backups, symbolic links and what is
-;;;; neither a file nor a directory left out, its .gitignore read. A directory kept read gives its listing from
-;;;; memory instead. The text of a file is read for searching only when it is
-;;;; text: never a picture, a program or an encrypted file.
+;;;; neither a file nor a directory left out, its .gitignore read. A
+;;;; directory kept read gives its listing from memory instead. The text of a
+;;;; file is read for searching only when it is text: never a picture, a
+;;;; program or an encrypted file.
 
 (in-package #:tuatara.defaults)
 
@@ -26,15 +27,20 @@ one octet a character when every part is such a string already."
       (apply #'concatenate 'simple-base-string parts)
       (compact-name (apply #'concatenate 'string parts))))
 
-(define-record (index-directory (:constructor make-index-directory (path entries rules)) (:copier nil))
+(define-record (index-directory (:constructor make-index-directory (path entries rules passed)) (:copier nil))
   "A directory as an index last listed it: PATH, its native name ending in /;
 ENTRIES, its files and directories in the order listed, each (NAME KIND
 STAMP), KIND :REGULAR or :DIRECTORY, hidden names, backups, symbolic links
-and the other kinds left out; RULES, those of its own .gitignore (GITIGNORE-RULES)."
+and the other kinds left out; RULES, those of its own .gitignore
+\(GITIGNORE-RULES); PASSED, how many of its entries were left out as hidden,
+as backups and as symbolic links, a list of three counts."
   (path nil :documentation "The native name of the directory of INDEX-DIRECTORY, ending in /.")
   (entries nil
            :documentation "The files and directories of INDEX-DIRECTORY in the order listed, each (NAME KIND STAMP).")
-  (rules nil :documentation "The rules of the .gitignore file of INDEX-DIRECTORY, or NIL."))
+  (rules nil :documentation "The rules of the .gitignore file of INDEX-DIRECTORY, or NIL.")
+  (passed '(0 0 0)
+          :documentation "How many entries of INDEX-DIRECTORY were left out as hidden, as backups and as symbolic
+links."))
 
 (defun list-index-directory (path &key (rules t) hidden)
   "The directory PATH (a native name ending in /) listed as an index lists it
@@ -42,18 +48,22 @@ and the other kinds left out; RULES, those of its own .gitignore (GITIGNORE-RULE
 \(TUATARA.IO:DIRECTORY-ENTRIES). Left out are hidden names (but with HIDDEN),
 backups, named pipes, sockets and devices, and symbolic links of every kind:
 a link in the directory to a file elsewhere is never read as one of its files.
-With RULES, those of its .gitignore are read, when that is a file."
+How many were left out as hidden, as backups and as links is counted. With
+RULES, those of its .gitignore are read, when that is a file."
   (let* ((all (ignoring-errors-reported ("listing ~a" path) (tuatara.io:directory-entries path :stamps t)))
+         (hiddens 0) (backups 0) (links 0)
          (entries (loop for (name kind nil own stamp) in all
-                        unless (or (and (not hidden) (char= (char name 0) #\.)) (backup-name-p name))
-                          if (and (eq kind :directory) (eq own :directory))
-                            collect (list (compact-name name) :directory stamp)
-                          else if (and (eq kind :regular) (eq own :regular))
-                                 collect (list (compact-name name) :regular stamp)))
+                        if (and (not hidden) (char= (char name 0) #\.)) do (incf hiddens)
+                        else if (backup-name-p name) do (incf backups)
+                        else if (and (eq kind :directory) (eq own :directory))
+                          collect (list (compact-name name) :directory stamp)
+                        else if (and (eq kind :regular) (eq own :regular))
+                          collect (list (compact-name name) :regular stamp)
+                        else if (eq own :symlink) do (incf links)))
          (rules (and rules
                      (find-if (lambda (e) (and (string= (first e) ".gitignore") (eq (fourth e) :regular))) all)
                      (gitignore-rules (concatenate 'string path ".gitignore") path))))
-    (make-index-directory (compact-name path) entries rules)))
+    (make-index-directory (compact-name path) entries rules (list hiddens backups links))))
 
 (defvar *directory-listing-functions* '()
   "Functions of a directory's native name ending in /, each giving that
@@ -75,9 +85,9 @@ walk of files under a directory lists them so."
 regular file; a symbolic link at PATH is never followed. NIL too when it
 looks binary (a zero octet among its first 64 KB, as pictures, video and
 programs have: TUATARA.IO:BINARY-HEAD-P, as opening a file tells it). NIL
-also when it is of a kind its first octets tell
-\(TUATARA.IO:OCTETS-KIND: a PDF, a picture, an archive, a disk image; a drawing
-written as text, SVG, is text, and so is UTF-8 with a byte order mark). NIL as
+also when its first octets tell a kind that is not text (TUATARA.IO:OCTETS-KIND,
+TUATARA.IO:TEXT-KIND-P: a PDF, a picture, an archive, a disk image); a script,
+a web page, XML, SVG and the other kinds of text are read. NIL as
 well when it is encrypted, as its name or its header says (ENCRYPTED-FILE-P).
 So only text is read for searching, and the text of an encrypted file never is.
 With MOST, a file larger than MOST octets is not read beyond its first 64 KB,
@@ -96,12 +106,13 @@ up."
              (let ((head (tuatara.io:read-fd-start fd path size tuatara.io:+binary-sample+ :past-size t)))
                (unless (or (tuatara.io:binary-head-p head)
                            (encrypted-head-p (subseq head 0 (min (length head) 200)))
-                           ;; a kind of file told by its first octets: a picture, a PDF, an archive, a disk image
-                           (not (member (nth-value 1 (tuatara.io:octets-kind head)) '(nil :svg :utf-8))))
+                           ;; a kind of file told by its first octets that is not text: a picture, a PDF, an
+                           ;; archive, a disk image
+                           (not (tuatara.io:text-kind-p (nth-value 1 (tuatara.io:octets-kind head)))))
                  (cond ((and most (> (max size (length head)) most)) (values nil :too-large))
                        ((< (length head) (min tuatara.io:+binary-sample+ (max 8192 (1+ size)))) head)
-                       ;; larger than the system said (/proc, /sys) or than the head: read whole
-                       ;; held to MOST as it is read: such a file may give more than it says
+                       ;; a file larger than the system said (/proc, /sys), or than the head, is read whole,
+                       ;; held to MOST as it is read, since such a file may give more than it says
                        (t (let ((octets (tuatara.io:read-fd-octets fd :path path :size-hint (1+ size) :most most)))
                             (cond ((and most (> (length octets) most)) (values nil :too-large))
                                   ((tuatara.io:binary-head-p octets) nil)

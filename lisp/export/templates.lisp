@@ -92,7 +92,8 @@ When it is done a new note begun from it is shown, and
 \\[org-export-docx] then writes a document that looks as the one given, your
 values in its fields and your text in its design. Its macros, comments and
 tracked changes are left out; nothing in it is run, and nothing is written
-beside it. A document from outside or in evidence is not read (READ-HERE-P).
+beside it. A document from outside or in evidence (*untrusted-directories*,
+*evidence-directories*) is not read.
 In the background."
   (let* ((buffer (current-buffer))
          (shown (let ((shown (or (let ((view (pdf-view-of buffer)))
@@ -118,8 +119,8 @@ it is done a new note begun from it is shown, and
 \\[org-export-latex-pdf-enhanced] then writes a PDF that looks as the document
 given. A document that has {{{body}}} already is taken as it is. Nothing in it
 is run, the files it \\inputs are not read, and nothing is written beside it. A
-document from outside or in evidence is not read (READ-HERE-P). In the
-background."
+document from outside or in evidence (*untrusted-directories*,
+*evidence-directories*) is not read. In the background."
   (let* ((file (tuatara.buffer:buffer-file (current-buffer)))
          (shown (and file (string-equal "tex" (tuatara.io:native-file-type file)) (tuatara.io:native file))))
     (start-template-import (or shown (read-native-path "LaTeX document to make a template of: " :kind :file))

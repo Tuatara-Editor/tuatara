@@ -16,8 +16,8 @@
 (define-major-mode csv-mode text-mode
   "Delimited data such as comma-separated values: each column in its own colour,
 cycling through eight (\\[rotate-colouring] colours fewer things, or none), and
-the column at point with its header in the mode line, counted from 0 (col 0
-the first).
+the column at point with its header in the mode line, numbered from
+*COLUMN-NUMBER-START* (col 1 the first, as standard).
 Fields are separated by *CSV-SEPARATOR*, a comma unless set;
 \\<csv-mode>\\[csv-define-separator] sets the separator for the buffer.
 \\[list-toggle-header-lock] keeps the first line, the header, at the top of the
@@ -132,7 +132,7 @@ separator for one buffer.
 - :detect: whichever of comma, semicolon, tab and pipe the first line of
   each file has most of, as standard (a comma while it has none, until one
   is typed there, in an empty file, or one made empty).
-- a character, such as #\\, #\; or #\\Tab: that one, always, whatever the
+- a character, such as #\\, #\\; or #\\Tab: that one, always, whatever the
   file holds."
   :values (or (member :detect) character))
 

@@ -220,6 +220,8 @@
       (is equal '(nil) (read-as "13pm"))
       (is equal '(nil) (read-as "0am"))
       (is equal '(nil) (read-as "2026-10-21 10:00-27:99"))
+      ;; a number after a full date is no day of this month in its place
+      (is equal '(nil) (read-as "2026-10-20 14"))
       (is equal (list (tuatara.dates:day-number 2026 10 31) nil nil nil nil) (read-as "31"))
       (is equal (list (tuatara.dates:day-number 2026 11 19) nil nil nil nil) (read-as "19"))
       (is equal (list today 12 0 nil nil) (read-as "12pm"))
@@ -280,6 +282,10 @@
       (multiple-value-list (tuatara.dates:pdf-date-words "D:99991231235959+99'99'")))
   (is equal (list "2024-03-01 12:00:00 -24" nil nil)
       (multiple-value-list (tuatara.dates:pdf-date-words "D:20240301120000-24")))
+  ;; a sign without its hours names no zone, not UTC
+  (is equal (list "2024-03-01 12:00:00 +" nil nil) (multiple-value-list (tuatara.dates:pdf-date-words "D:20240301120000+")))
+  (is equal (list "2024-03-01 12:00:00 -xx" nil nil)
+      (multiple-value-list (tuatara.dates:pdf-date-words "D:20240301120000-xx")))
   (is equal (list "2024-02-30 00:00:00" nil nil) (multiple-value-list (tuatara.dates:pdf-date-words "D:20240230")))
   (is string= "not one" (tuatara.dates:pdf-date-words "not one"))
   ;; a template's date, the calendar's date question and a clock table's span read them alike

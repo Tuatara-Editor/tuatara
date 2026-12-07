@@ -95,7 +95,7 @@ fault shows it again."
     ;; the text's ends, a group met again, lines' ends inside a match and looked at around it, sets taken
     ;; the other way round that run over lines, a lookbehind longer than the context a window keeps
     "\\A\\S+" "\\S+\\s*\\z" "(\\w+) \\1" "(?-m)^\\S+" "(?<=\\d\\n)\\S+" "\\d(?=\\n2026)" "[^a]+" "\\D+"
-    "(?<=a{80})a" "$\\n^\\d" "[\\r\\n]+" "x\\Z|ERROR \\w+"
+    "(?<=a{80})a" "$\\n^\\d" "[\\r\\n]+" "x\\Z|ERROR \\w+" "x\\r$" "\\r$"
     ;; looked at past where a window ends: a negative lookahead, a condition's, \\b in a lookahead, and
     ;; lookaheads running on over lines that find what they look for in every text
     "\\d+(?!\\S*@)" "(?(?=\\d)\\d{4}|[a-z]{3})" "\\w(?=\\w{0,3}\\b@)" "\\w+(?!\\s*=)" "^(?!\\s*#)\\w+"
@@ -297,6 +297,37 @@ offsets, by one scan of the whole text as a string."
             (matcher-matches rope (tuatara.defaults::make-pattern-matcher pattern :regex t))
             "every match of ~s" pattern)))))
 
+(define-test (search-agreement symbol-characters-one-set)
+  ;; a whole symbol is fenced by the same characters that pick it: the pattern of a symbol's
+  ;; characters takes what SYMBOL-CHAR-P takes, in Lisp and elsewhere, spaces beyond ASCII too
+  (dolist (mode '(tuatara.defaults::lisp-mode tuatara.defaults::text-mode))
+    (let ((b (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "symbols") :text "")))
+      (unwind-protect
+           (progn
+             (tuatara.defaults::set-major-mode b mode)
+             (let ((scanner (tuatara.syntax:compile-regex (tuatara.defaults::symbol-chars-pattern b))))
+               (dolist (code (append (loop for code below 300 collect code) '(#xA0 #x2003 #x3000 #x660 #x1F600)))
+                 (let ((char (code-char code)))
+                   (is eq (and (tuatara.defaults::symbol-char-p char b) t)
+                       (and (regex-oracle (string char) scanner) t)
+                       "~a U+~4,'0x" mode code)))))
+        (tuatara.buffer:kill-buffer b)))))
+
+(define-test (search-agreement joined-filters-find-what-each-finds)
+  ;; the patterns of several filters lit as one find what each finds alone, a back reference and a
+  ;; condition on a group's number asking about the filter's own group
+  (let* ((text "xy ab c ee")
+         (patterns '("(x)y" "(a)?(?(1)b|c)" "(e)\\1"))
+         (groups 0)
+         (joined (format nil "~{(?:~a)~^|~}"
+                         (mapcar (lambda (pattern)
+                                   (prog1 (tuatara.defaults::shift-group-references pattern groups)
+                                     (incf groups (tuatara.syntax:pattern-group-count pattern))))
+                                 patterns))))
+    (is equal (sort (loop for pattern in patterns append (regex-oracle text pattern)) #'< :key #'first)
+        (regex-oracle text joined)
+        "~s" joined)))
+
 (define-test (search-agreement raw-bytes-stand-alone)
   ;; a raw byte in a pattern finds that byte standing alone, never the same octet inside a
   ;; character: as plain text, as a pattern of no special character, and as \xA9
@@ -413,6 +444,25 @@ character on after an empty one going forward."
                 (tuatara.defaults::corpus-lines corpus "\\s+foo b" :parallel parallel))
             (is equal '((2 3 0 "S2lhIG9yYSBrb3V0b3Uga2F0b2Es") (2 4 0 "IHRoZSBrZWEgaXMgYSBwYXJyb3Q="))
                 (tuatara.defaults::corpus-lines corpus "(?:[A-Za-z0-9+/]{4}\\s*){12,}=*" :parallel parallel))))))))
+
+(define-test (search-agreement files-without-the-fixed-text-passed-over)
+  ;; a pattern searched file by file (a lookbehind) reads only the files holding the text every match holds,
+  ;; and finds what reading each finds
+  (let* ((count 2000)
+         (texts (loop for i below count collect (format nil "file ~d~%~:[~;x-needle here~%~]" i (= i 1234))))
+         (starts (let ((at 0)) (map 'vector (lambda (text) (prog1 at (incf at (length text)))) texts)))
+         (corpus (tuatara.defaults::make-file-corpus (tuatara.text:string->rope (apply #'concatenate 'string texts))
+                                                     (map 'vector (lambda (i) (format nil "~d.txt" i))
+                                                          (alexandria:iota count))
+                                                     starts "/tmp/"))
+         (scans 0))
+    (sb-int:encapsulate 'tuatara.syntax:map-regex-matches 'counted
+                        (lambda (function &rest arguments) (incf scans) (apply function arguments)))
+    (unwind-protect
+         (progn
+           (is equal '((1234 2 2 "x-needle here")) (tuatara.defaults::corpus-lines corpus "(?<=-)needle" :parallel nil))
+           (true (< scans 10) "~d scans for ~d files" scans count))
+      (sb-int:unencapsulate 'tuatara.syntax:map-regex-matches 'counted))))
 
 (define-test (search-agreement files-lines-of-empty-matches)
   ;; a line a pattern matches as nothing (an empty line, a lookahead alone, x*) is listed by a
@@ -1086,6 +1136,23 @@ order."
       (session-text (nth-value 1 (run-keys (format nil "C-x h r q ~a RET RET n y y" (key-string "\\ba"))
                                            :text (format nil "aab aab~%ab~%") :width 120)))))
 
+(define-modal-test (search-agreement asked-rest-in-background-replaces-what-at-once-replaces)
+  ;; y, then ! with more matches left than memory may hold: the rest, replaced in the background (and in
+  ;; sight at once, the text taller than the window), are the matches of the text as it was when the
+  ;; asking began, though the answer just before changed what the pattern sees at the next one; one u
+  ;; takes back all of it
+  (let ((tuatara.defaults::*replacement-budget* 1)
+        (lines (lambda (first line) (format nil "~a~%~{~a~%~}" first (loop repeat 40 collect line)))))
+    (dolist (case (list (list "(?<!x)a" "x" (format nil "aaa~%") (format nil "xxx~%"))
+                        (list "^x|\\n" "" (format nil "a~%x~%") "a")
+                        (list "(?<!x)a" "x" (funcall lines "aaa" "ab") (funcall lines "xxx" "xb"))))
+      (destructuring-bind (typed replacement text after) case
+        (let ((keys (format nil "C-x h r q ~a RET ~@[~a ~]RET y !" (key-string typed)
+                            (and (plusp (length replacement)) (key-string replacement)))))
+          (is string= after (session-text (nth-value 1 (run-keys-in-turns (list keys "") :text text))) "~a" typed)
+          (is string= text (session-text (nth-value 1 (run-keys-in-turns (list keys "u" "") :text text)))
+              "~a, undone" typed))))))
+
 (defun every-way-found (rope pattern regex)
   "What each way of searching finds of PATTERN in ROPE, a regular expression
 with REGEX, as a list of lists of (START END): gathered for a replacement,
@@ -1118,6 +1185,15 @@ number last."
                         (list (text "~c~c" #xDF #x1E9E) (text "~c" #xDF) t '((0 2) (2 5)))
                         (list (text "~c ~c ~c" #x1C5 #x1C6 #x1C4) (text "~c" #x1C6) t '((0 2) (3 5) (6 8)))
                         (list (text "~c ~c" #x2167 #x2177) (text "~c" #x2177) t '((0 3) (4 7)))
+                        ;; folded together only by simple folding, or of letters newer than this Lisp knows
+                        (list (text "~c ~c" #x1FD3 #x390) (text "~c" #x390) t '((0 3) (4 6)))
+                        (list (text "~c ~c" #x3B0 #x1FE3) (text "~c" #x1FE3) t '((0 2) (3 6)))
+                        (list (text "~c ~c" #xFB05 #xFB06) (text "~c" #xFB06) t '((0 3) (4 7)))
+                        (list (text "~c ~c" #x1F88 #x1F80) (text "~c" #x1F80) t '((0 3) (4 7)))
+                        (list (text "~c ~c" #x1FBC #x1FB3) (text "~c" #x1FB3) t '((0 3) (4 7)))
+                        (list (text "~c ~c" #x1C89 #x1C8A) (text "~c" #x1C8A) t '((0 3) (4 7)))
+                        (list (text "~c ~c" #x10D50 #x10D70) (text "~c" #x10D70) t '((0 4) (5 9)))
+                        (list (text "~c ~c ~c" #x1DF95 #xDF #x1E9E) (text "~c" #xDF) t '((0 4) (5 7) (8 11)))
                         ;; a capital in what is searched for keeps case: only that character
                         (list (text "~cs S" #x17F) "S" t '((4 5)))
                         (list (text "~ck K" #x212A) "K" t '((5 6)))
@@ -1153,19 +1229,42 @@ number last."
                 (multiple-value-list (tuatara.syntax:search-backward rope "user" :start (+ at 8)))
                 "user before, ~d before the edge" back)))))))
 
+(define-test (search-agreement folded-run-past-the-window-not-ended-at-its-cut)
+  ;; a character past ASCII that folds with an ASCII letter, in a pattern ending at the line's end: a run of
+  ;; that letter longer than a match may grow is no match where a window over it is cut, only at the line's end
+  (let* ((tuatara.syntax:*regex-longest-match* 4096)
+         (rope (tuatara.text:string->rope (format nil "a~ax~%" (make-string 80000 :initial-element #\s))))
+         (pattern (format nil "a~c+$" (code-char #x17F))))
+    (is equal (list '() '() '() 0) (every-way-found rope pattern t))))
+
 (define-test (search-agreement fold-classes-are-unicode-simple-folding)
   ;; the characters written out as folding together are those the Unicode data folds together where
-  ;; comparing a letter's two cases does not: every such class, and no other
-  (let ((classes (make-hash-table)) (apart 0))
+  ;; comparing a letter's two cases does not: every class this Lisp's own data gives, and the classes of
+  ;; Unicode 16 to 18 it does not know, and no other. Two characters fold together when their full foldings
+  ;; are one string: the simple folding of a character with a longer full one (the Greek capitals with
+  ;; prosgegrammeni, the long s t ligature) is the character of the same full folding.
+  (let ((classes (make-hash-table :test #'equal)) (apart 0)
+        (newer (append '((#x1DF95 #xDF) (#x1C89 #x1C8A) (#x264 #xA7CB) (#xA7CC #xA7CD) (#xA7CE #xA7CF)
+                         (#xA7D2 #xA7D3) (#xA7D4 #xA7D5) (#xA7DA #xA7DB) (#x19B #xA7DC) (#x277 #xA7DD)
+                         (#x27C #xA7E2) (#xAB4B #xAB6C) (#xAB4C #xAB6D) (#x1DF40 #x1DF41) (#x1DF48 #x1DF49)
+                         (#x1DF4A #x1DF4B) (#x1DF4D #x1DF4E) (#x1DF51 #x1DF52) (#x1DF68 #x1DF69)
+                         (#x1DF6A #x1DF6B) (#x1DF6C #x1DF6D) (#x1DF6E #x1DF6F) (#x1DF72 #x1DF73)
+                         (#x1DF74 #x1DF75) (#x1DF76 #x1DF77) (#x1DF78 #x1DF79) (#x1DF7A #x1DF7B)
+                         (#x1DF7C #x1DF7D) (#x1DF7E #x1DF7F))
+                       (loop for k below 22 collect (list (+ #x10D50 k) (+ #x10D70 k)))
+                       (loop for k below 25 collect (list (+ #x16EA0 k) (+ #x16EBB k))))))
     (loop for code from 0 below char-code-limit
           for char = (code-char code)
           ;; the capital I with dot above has only a full folding and the one for Turkic
           unless (or (<= #xD800 code #xDFFF) (= code #x130))
-            do (let* ((full (sb-unicode:casefold (string char)))
-                      (folded (if (= (length full) 1) (char full 0) (char-downcase char))))
-                 (unless (and (char= folded char) (not (both-case-p char)))
-                   (pushnew char (gethash folded classes))
-                   (pushnew folded (gethash folded classes)))))
+            do (let ((full (sb-unicode:casefold (string char))))
+                 (unless (and (string= full (string char)) (not (both-case-p char)))
+                   (pushnew char (gethash full classes))
+                   (when (= (length full) 1) (pushnew (char full 0) (gethash full classes))))))
+    (loop for (a b) in newer
+          for key = (sb-unicode:casefold (string (code-char b)))
+          do (pushnew (code-char a) (gethash key classes))
+             (pushnew (code-char b) (gethash key classes)))
     (maphash (lambda (folded members)
                (declare (ignore folded))
                (unless (loop for a in members always (loop for b in members always (char-equal a b)))
@@ -1175,11 +1274,8 @@ number last."
                        (sort (coerce (tuatara.syntax:fold-class member) 'list) #'char<)
                        "what U+~4,'0x folds with" (char-code member)))))
              classes)
-    (is = 69 apart)
-    ;; and the capital sharp s, which the Unicode data folds to the small one and this Lisp gives no other case
-    (is string= (format nil "~c~c" (code-char #xDF) (code-char #x1E9E)) (tuatara.syntax:fold-class (code-char #x1E9E)))
-    (is = (1+ apart)
-        (loop for class being the hash-values of tuatara.syntax::**fold-classes** sum (/ 1 (length class))))))
+    (is = 175 apart)
+    (is = apart (loop for class being the hash-values of tuatara.syntax::**fold-classes** sum (/ 1 (length class))))))
 
 (define-test (search-agreement case-ignored-where-the-text-is-all-ascii)
   ;; a character past ASCII in what is searched for that folds with an ASCII letter, the long s with s and the
@@ -1362,6 +1458,44 @@ between. A reference for texts whose lines end with a newline alone."
               do (is equal (reverse found)
                      (matcher-matches rope (tuatara.defaults::make-pattern-matcher pattern :regex regex))
                      "~s~:[, as text~;~]" pattern regex))))))
+
+(defparameter *url-as-written*
+  (let ((inside "[A-Za-z0-9._~:/?#\\[\\]@!$&'*+,;=%-]"))
+    (format nil "(?<![A-Za-z0-9+.-])(?:[Hh][Tt][Tt][Pp][Ss]?|[Ff][Tt][Pp][Ss]?)://(?:~a|\\(~a*\\))*~
+                 (?:[A-Za-z0-9_~~/#@$&*+=%-]|\\(~a*\\))"
+            inside inside inside))
+  "[[:url:]] as one regular expression, RFC 3986's characters and brackets
+held whole, which the library matches on short addresses: the reference for
+the code that reads an address however long.")
+
+(define-test (search-agreement url-read-whole-at-any-length)
+  ;; addresses ending in marks, brackets held or not, cases of the scheme and words
+  ;; around, against the pattern as one expression; then one of two million characters
+  (let* ((*random-state* (sb-ext:seed-random-state 2026))
+         (marks "a.,;:()/!?'[]x#=")
+         (text (with-output-to-string (o)
+                 (write-line "see http://example.org/a, and (https://x.nz/a) and https://nz.org/wiki/Kea_(bird)." o)
+                 (write-line "FTP://H.nz/x.y; ftps://a/(b(c)d) http://a/(b http:// x https://a.b/c?d=e#h! end" o)
+                 (write-line "xhttp://no.nz/ (http://p/q) file://x/y 'http://q.nz/r' http://a/((b)) http://a.b/c.." o)
+                 (dotimes (i 400)
+                   (format o "~a~a://~a~%" (char "x (" (random 3)) (nth (random 3) '("http" "HTTPS" "ftp"))
+                           (coerce (loop repeat (random 30) collect (char marks (random (length marks)))) 'string)))))
+         (rope (tuatara.text:string->rope text))
+         (wanted (plain-engine-matches text *url-as-written* nil)))
+    (true (> (length wanted) 150))
+    (dolist (sizes (agreement-sizes))
+      (let ((tuatara.syntax:*serial-window* (first sizes)) (tuatara.syntax:*parallel-piece* (second sizes)))
+        (false (mismatch wanted (matcher-matches rope (tuatara.defaults::make-pattern-matcher "[[:url:]]" :regex t))
+                         :test #'equal)
+               "every address at ~a" sizes))))
+  (let* ((long (+ (length "http://example.org/") 2000000))
+         (text (concatenate 'string "see http://example.org/" (make-string 2000000 :initial-element #\a)
+                            ". end" (string #\Newline) "and http://b.example/x here" (string #\Newline)))
+         (rope (tuatara.text:string->rope text))
+         (second (+ 4 long 6 4)))
+    (is equal (list (list 4 (+ 4 long)) (list second (+ second 18)))
+        (matcher-matches rope (tuatara.defaults::make-pattern-matcher "[[:url:]]" :regex t)))
+    (is eql second (tuatara.syntax:regex-search-forward rope "[[:url:]]" :start 5))))
 
 (define-test (search-agreement invalid-utf-8-searched-as-it-stands)
   :time-limit 600
@@ -1595,3 +1729,13 @@ between. A reference for texts whose lines end with a newline alone."
       ;; and it gives up when told to
       (setf asked 0)
       (is equal '(100) (found (lambda () (> (incf asked) 1)) 0)))))
+
+(define-test (search-agreement files-left-out-by-whole-directories)
+  ;; a .gitignore line **/NAME leaves out of a search the entries named NAME in any directory, and never a file
+  ;; whose name only ends in NAME
+  (let ((rules (list (cons (tuatara.defaults::gitignore-rule "**/foo") "/top/")
+                     (cons (tuatara.defaults::gitignore-rule "/a/**/b") "/top/"))))
+    (dolist (case '(("foo" "/top/foo" t) ("foo" "/top/x/y/foo" t) ("barfoo" "/top/barfoo" nil)
+                    ("barfoo" "/top/x/barfoo" nil) ("b" "/top/a/b" t) ("b" "/top/a/x/b" t) ("xb" "/top/a/xb" nil)))
+      (destructuring-bind (name path expected) case
+        (is eq expected (tuatara.defaults::gitignored-p rules name path nil) "~a left out" path)))))

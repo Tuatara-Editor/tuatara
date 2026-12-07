@@ -85,12 +85,13 @@ window's point (the one whose point is its buffer's)."
   "Make a new window on SIDE of AREA (:above, :below, :left or :right; AREA is
 a window or the whole layout) taking SIZE rows or columns of it, half when
 SIZE is NIL. It shows BUFFER from its start, or when BUFFER is NIL, what the
-window AREA shows, from the same line with the same point. Returns the new
-window; refuses when there is not enough room."
+window AREA shows, from the same line with the same point; for the whole
+layout, what the selected window shows. Returns the new window; refuses when
+there is not enough room."
   (let ((editor *editor*))
     (fit-windows editor)
     (let* ((like (and (null buffer) (typep area 'tuatara.display:window) area))
-           (buffer (or buffer (tuatara.display:window-buffer area)))
+           (buffer (or buffer (tuatara.display:window-buffer (or like (editor-window editor)))))
            (new (tuatara.display:make-window buffer))
            (version (tuatara.buffer:buffer-version buffer)))
       (tuatara.display:split-area area side new size)
@@ -440,14 +441,17 @@ NIL when no window may be split."
 (defun new-window-for (buffer place rule)
   "A new window made for BUFFER in PLACE, as RULE sizes it, or NIL when there
 is no room; for :RIGHT-OR-ALONE on a screen too narrow to split, the selected
-window, made the only one and showing BUFFER."
+window, made the only one and showing BUFFER. The second value is true when
+the window is a new one."
   (let* ((selected (editor-window *editor*))
          (root (tuatara.display:area-root selected))
          (size (and rule (buffer-place-size rule))))
     (flet ((make (area side)
-             (tuatara.runtime:ignoring-errors-reported ("splitting a window ~(~a~)" side)
-               (split-window area side :buffer buffer
-                                       :size (place-size size area (tuatara.display:arrangement-of side) buffer)))))
+             (let ((new (tuatara.runtime:ignoring-errors-reported ("splitting a window ~(~a~)" side)
+                          (split-window area side :buffer buffer
+                                                  :size (place-size size area (tuatara.display:arrangement-of side)
+                                                                    buffer)))))
+               (values new (and new t)))))
       (case place
         (:below (make selected :below))
         (:beside (make selected :right))
@@ -458,7 +462,7 @@ window, made the only one and showing BUFFER."
         (:right-or-alone (if (>= (tuatara.display:area-width root) *split-width-threshold*)
                              (make root :right)
                              (progn (only-window selected) (show-in-window selected buffer rule))))
-        (t (split-sensibly buffer))))))
+        (t (let ((new (split-sensibly buffer))) (values new (and new t))))))))
 
 (defun show-in-window (window buffer rule)
   "Show BUFFER in WINDOW for RULE (or none): the window notes what quitting it
@@ -485,11 +489,11 @@ else the selected window, kept for nothing from then on."
           (and showing (not (and other (eq showing selected))) showing))
         (let ((kept (and keep (find rule windows :key #'tuatara.display:window-kept))))
           (and kept (show-in-window kept buffer rule)))
-        (let ((new (new-window-for buffer place rule)))
+        (multiple-value-bind (window new) (new-window-for buffer place rule)
           (when new
-            (setf (tuatara.display:window-quit-restore new) :delete)
-            (when keep (setf (tuatara.display:window-kept new) rule))
-            new))
+            (setf (tuatara.display:window-quit-restore window) :delete)
+            (when keep (setf (tuatara.display:window-kept window) rule)))
+          window)
         (let ((spare (remove-if (lambda (w) (or (eq w selected) (tuatara.display:window-kept w))) windows)))
           (and spare (show-in-window (least-recent-window spare) buffer rule)))
         (progn (setf (tuatara.display:window-kept selected) nil)
@@ -540,9 +544,10 @@ NIL when there is no room for a new one."
     (fit-windows editor)
     (let ((window (cond ((eq place :here) (show-in-window (editor-window editor) buffer nil))
                         ((buffer-window buffer editor))
-                        (t (let ((new (new-window-for buffer place (make-buffer-place '() place size nil nil))))
-                             (when new (setf (tuatara.display:window-quit-restore new) :delete))
-                             new)))))
+                        (t (multiple-value-bind (window new)
+                               (new-window-for buffer place (make-buffer-place '() place size nil nil))
+                             (when new (setf (tuatara.display:window-quit-restore window) :delete))
+                             window)))))
       (fit-windows editor)
       window)))
 

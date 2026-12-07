@@ -37,20 +37,34 @@ before they are deleted (PACKAGE-CACHE): another Tuatara may be running
 from the same cache, as an installed one beside one run from its sources,
 or tests of two source trees at once.")
 
+(defvar *package-cache-looked-at* nil
+  "The directory PACKAGE-CACHE gave the first time it was asked for in this
+session, once it has looked after the caches beside it; NIL before.")
+
 (defun package-cache ()
   "The directory packages are compiled into for this Tuatara and this Steel Bank
-Common Lisp (SBCL). The first time it is asked for, those of other ones left
-unchanged for *PACKAGE-CACHE-UNUSED-SECONDS* are deleted; another Tuatara
-using its own meanwhile keeps it."
+Common Lisp (SBCL). The first time it is asked for in a session, it is marked
+as used now, and those of other Tuataras not marked so for
+*PACKAGE-CACHE-UNUSED-SECONDS* are deleted in the background: another Tuatara
+that loads its packages at least that often keeps its own."
   (let* ((sbcl (format nil "~a~a/" (packages-compiled-directory)
                        (tuatara.io:percent-encoded (lisp-implementation-version) :safe "._-")))
-         (here (format nil "~a~a/" sbcl (tuatara-identity)))
-         (before (- (get-universal-time) *package-cache-unused-seconds*)))
-    (unless (probe-file here)
-      (dolist (other (append (ignoring-errors-reported ("reading ~a" sbcl) (uiop:subdirectories sbcl))
-                             (ignoring-errors-reported ("reading ~a" sbcl) (uiop:directory-files sbcl))))
-        (when (< (or (ignore-errors (file-write-date other)) 0) before)
-          (delete-package-directory (namestring other)))))
+         (here (format nil "~a~a/" sbcl (tuatara-identity))))
+    (unless (equal *package-cache-looked-at* here)
+      (setf *package-cache-looked-at* here)
+      (if (tuatara.io:path-kind (string-right-trim "/" here) :follow nil)
+          (ignoring-errors-reported ("marking ~a as used" here) (tuatara.io:touch-path (string-right-trim "/" here)))
+          ;; in nanoseconds from 1970, as stamps give times
+          (let ((before (* (- (get-universal-time) (encode-universal-time 0 0 0 1 1 1970 0)
+                              *package-cache-unused-seconds*)
+                           1000000000)))
+            (delete-package-directories-later
+             (loop for (name nil nil own) in (tuatara.io:directory-entries sbcl)
+                   for other = (tuatara.io:path-join sbcl name)
+                   for stamp = (tuatara.io:path-stamp other :follow nil :failure nil)
+                   when (and (member own '(:directory :regular)) stamp
+                             (or (set-aside-p other) (< (tuatara.io:stamp-mtime stamp) before)))
+                     collect other)))))
     here))
 
 (defun package-cache-place (path)
@@ -543,8 +557,9 @@ NIL when it loaded; else why Tuatara refused it, a string: it uses a name this
 Tuatara lacks. It is counted among the packages loaded from their directory
 \(*LOADED-PACKAGE-DIRECTORIES*), so that its functions can be run shut in
 \(SANDBOX-CALL)."
-  (dolist (file (uiop:directory-files (tuatara.io:directory-pathname directory) "*.lisp"))
-    (uiop:delete-file-if-exists (native-pathname (package-fasl file))))
+  (dolist (file (own-entries directory :regular))
+    (when (uiop:string-suffix-p file ".lisp")
+      (uiop:delete-file-if-exists (native-pathname (package-fasl file)))))
   (handler-case
       (let ((*package-directory* directory)
             (*loading-package-name* name))
@@ -633,6 +648,12 @@ else NAME.lisp, else load.lisp; NIL when there is none."
   "How much of a package's entry file is read for the version of Tuatara it
 needs: the comment lines at its top.")
 
+(defparameter *needed-version-scanner*
+  (cl-ppcre:create-scanner (concatenate 'string "(?i)^;+\\s*Needs:\\s*Tuatara\\s+([0-9]+(?:\\.[0-9]+){0,3})"
+                                        "(?:\\s+or\\s+later)?\\s*\\.?$"))
+  "What matches a comment line of a package's entry file saying the version of
+Tuatara it needs (NEEDED-VERSION-IN), the version its one group.")
+
 (defun needed-version-in (text)
   "The version of Tuatara the start of a package's entry file, TEXT, says it
 needs, as a string, a line of the comments at its top that reads
@@ -642,10 +663,7 @@ it allowed); NIL when there is none."
         for end = (or (position #\Newline text :start start) (length text))
         for trimmed = (string-trim '(#\Space #\Tab #\Return) (subseq text start end))
         while (or (zerop (length trimmed)) (char= (char trimmed 0) #\;))
-        do (let ((found (nth-value 1 (cl-ppcre:scan-to-strings
-                                      (concatenate 'string "(?i)^;+\\s*Needs:\\s*Tuatara\\s+([0-9]+(?:\\.[0-9]+){0,3})"
-                                                   "(?:\\s+or\\s+later)?\\s*\\.?$")
-                                      trimmed))))
+        do (let ((found (nth-value 1 (cl-ppcre:scan-to-strings *needed-version-scanner* trimmed))))
              (when found (return (aref found 0))))
         until (= end (length text))))
 
@@ -741,8 +759,6 @@ THEN at once with *PACKAGE-ASK-BEFORE-LOADING* NIL."
                                   :safe t
                                   :root (tuatara.io:native directory)
                                   :back (current-buffer))
-             (message (substitute-command-keys "~a is shown; load-package asks again at the next start, ~
-                                                \\[package-update] now" :for-format t)
-                      name))
+             (message "~a is shown; load-package asks again at the next start, \\[package-update] now" name))
         (#\n (message "The package ~a is not loaded" name))
         (t (message "The package ~a is not loaded now; load-package asks again at the next start" name)))))

@@ -98,6 +98,8 @@ its path, or NIL when it could not be made, why in *Messages*."
     (sb-thread:with-mutex (*compiler-core-lock*)
       (or (and (probe-file core) core)
           (let ((temporary (format nil "~a.~d.~a.new" core (sb-posix:getpid) (tuatara.io:random-name))))
+            ;; made here too: nothing else may have made it yet (a sandbox call before any package loaded)
+            (tuatara.io:ensure-private-directory (package-cache))
             (multiple-value-bind (said ok)
                 (tuatara.io:program-output
                  (list (uiop:native-namestring sb-ext:*runtime-pathname*)
@@ -185,7 +187,7 @@ is refused for names this Tuatara lacks only as it loads in the editor
                                        (when (> (incf kept) (* 2 *package-child-said-lines*))
                                          (setf said (subseq said 0 *package-child-said-lines*) kept
                                                *package-child-said-lines*)))))
-                        (sb-ext:process-wait process)
+                        (tuatara.io:wait-for-program process)
                         (sb-ext:process-exit-code process))
                       :job job :output :stream :error :output
                       :environment (package-child-environment request token))))

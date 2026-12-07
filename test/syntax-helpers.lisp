@@ -31,6 +31,25 @@
           (true (< seen matches))
           (true (< (tuatara.runtime:seconds-since began) 2)))))))
 
+(define-test (syntax helper-ended-without-waiting-on-the-editors-thread)
+  ;; a helper found dead by a question asked on the editor's thread is ended there, its end waited for elsewhere
+  (let ((waits '())
+        (process (sb-ext:run-program (tuatara.io:find-program "sleep") '("20") :wait nil))
+        (tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p (this-thread-only)
+                                                     'tuatara.syntax:host-say-helper-ended (constantly nil))))
+    (sb-int:encapsulate 'tuatara.io:end-sandbox 'noted
+                        (lambda (function process &rest keys)
+                          (push (getf keys :wait t) waits)
+                          (apply function process keys)))
+    (unwind-protect
+         (multiple-value-bind (fd other) (sb-posix:pipe)
+           (sb-posix:close other)
+           (tuatara.syntax::end-helper (tuatara.syntax::%make-helper process fd '() :own) :crashed)
+           (is equal '(nil) waits)
+           (true (tuatara.runtime:wait-until (lambda () (not (sb-ext:process-alive-p process))) 5)))
+      (sb-int:unencapsulate 'tuatara.io:end-sandbox 'noted)
+      (ignore-errors (sb-ext:process-kill process sb-unix:sigkill)))))
+
 (define-test (syntax one-helper-for-a-buffer)
   ;; threads asking at once for a buffer's helper all get the one helper
   (let ((buffer (tuatara.buffer:make-buffer "*one-helper*" :text "fn main() {}"))
@@ -435,6 +454,25 @@
                                               (tuatara.syntax:kept-helper :shared))))
       (true parser)
       (tuatara.syntax:delete-parser parser))))
+
+(define-test (syntax start-with-no-thread-asked-again)
+  ;; a helper's start in the background that gets no thread lets go of its mark at once, so that it is asked for
+  ;; again, and nothing is signalled to the editor's thread
+  (let ((cell (assoc :rules tuatara.syntax::**kept-starting**))
+        (tuatara.syntax:*grammar-directories* (list "/nonexistent/no-thread-grammars/"))
+        (tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p (this-thread-only))))
+    (sb-int:encapsulate 'tuatara.runtime:make-guarded-thread 'none
+                        (lambda (original function &rest arguments &key name)
+                          (if (search "syntax helper" name)
+                              (error "Could not create new OS thread.")
+                              (apply original function arguments))))
+    (unwind-protect
+         (progn
+           (setf (cdr cell) nil)
+           (is eq nil (handler-case (tuatara.syntax:kept-helper :rules) (error () :signalled)))
+           (false (cdr cell) "the start may be asked for again"))
+      (sb-int:unencapsulate 'tuatara.runtime:make-guarded-thread 'none)
+      (setf (cdr cell) nil))))
 
 (define-test (syntax helper-connections-closed-when-ending-fails)
   ;; ending a helper's process failing (no thread to be had to wait for its end): the helper is
@@ -848,7 +886,7 @@
   ;; which would read the rest of that reply as its own
   (let ((grammar (tuatara.syntax:find-grammar "rust"))
         (failed nil))
-    (sb-int:encapsulate 'tuatara.syntax::transfer 'short
+    (sb-int:encapsulate 'tuatara.io:foreign-transfer 'short
                         (lambda (function fd sap size direction deadline)
                           (if (and (eq direction :read) (>= size 16) (not failed))
                               (progn (setf failed t) (error 'storage-condition))
@@ -856,7 +894,7 @@
     (unwind-protect
          (handler-case (tuatara.syntax:compile-query grammar "(identifier) @cut.short")
            (storage-condition () nil))
-      (sb-int:unencapsulate 'tuatara.syntax::transfer 'short))
+      (sb-int:unencapsulate 'tuatara.io:foreign-transfer 'short))
     (true failed)
     (let ((helper (tuatara.syntax::kept-helper :rules)))
       (true (notany #'tuatara.syntax::call-open (tuatara.syntax::helper-idle helper))))
@@ -899,6 +937,22 @@
            (is = 2000 (length (tuatara.syntax::faulted-names helper)))
            (is = 2000 (length (tuatara.syntax::faulted-names buffer))))
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax offset-too-large-for-a-request-refused)
+  ;; a number that does not fit the octets a request gives it, an offset past 4 GiB in a 32-bit field, is
+  ;; refused, nothing added, never cut to its low bits
+  (multiple-value-bind (mine theirs) (tuatara.io::socket-pair)
+    (let* ((helper (tuatara.syntax::%make-helper nil mine '() :own))
+           (call (tuatara.syntax::make-call helper mine)))
+      (unwind-protect
+           (let ((size (tuatara.syntax::call-out-size call)))
+             (fail (tuatara.syntax::call-u32 call (expt 2 32)))
+             (is = size (tuatara.syntax::call-out-size call))
+             (tuatara.syntax::call-u32 call (1- (expt 2 32)))
+             (tuatara.syntax::call-u64 call (expt 2 32))
+             (is = (+ size 12) (tuatara.syntax::call-out-size call)))
+        (tuatara.syntax::close-call call)
+        (tuatara.runtime:close-fd-quietly theirs)))))
 
 (define-test (syntax reply-waited-for-without-waking)
   ;; a call that asks nothing while it waits for its reply sleeps until the reply or its deadline,

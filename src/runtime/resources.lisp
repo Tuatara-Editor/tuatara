@@ -202,8 +202,8 @@ a function taking or giving a :string is defined once it is loaded."
   "The octets of memory the machine has, once asked (PHYSICAL-MEMORY).")
 
 (defun physical-memory ()
-  "The octets of memory the machine has, as /proc/meminfo's MemTotal says it,
-or 0 when the system does not say; asked of it once."
+  "The octets of memory the machine has, as the system says (its pages times
+a page's size), or 0 when it does not say; asked of it once."
   (or **physical-memory**
       (setf **physical-memory**
             (let ((pages (%sysconf 85)) (size (%sysconf 30)))      ; _SC_PHYS_PAGES, _SC_PAGESIZE

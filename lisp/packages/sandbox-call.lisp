@@ -151,8 +151,12 @@ nor a directory, or has no name any more."
 (defun sandbox-call-memory-p (outcome said reported)
   "True when a function run by SANDBOX-CALL ran out of memory: its Tuatara said
 so last (REPORTED, as in SANDBOX-CALL-WORDS), its run ended as OUTCOME :MEMORY,
-or what it SAID on its error output tells that the heap was exhausted."
-  (or (eq (car reported) :memory) (eq outcome :memory) (and (search "exhausted" said) t)))
+or, when its Tuatara said nothing of how it failed and the run did not end
+well, what it SAID on its error output holds the words Steel Bank Common Lisp
+\(SBCL) dies with when its heap is exhausted."
+  (or (eq (car reported) :memory)
+      (eq outcome :memory)
+      (and (null reported) (not (eq outcome :done)) (search "Heap exhausted" said) t)))
 
 (defun sandbox-call-words (label outcome said reported seconds memory directory)
   "Why a function run by SANDBOX-CALL gave nothing, as a sentence beginning

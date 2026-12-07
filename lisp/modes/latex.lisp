@@ -34,14 +34,10 @@ name as groups).")
   "The environments of a LaTeX file whose text is never read for formulas or for
 environments.")
 
-(defun latex-environment-marks (buffer start end)
-  "The \\begin and \\end commands of BUFFER between octets START and END, outside
-comments and the text of verbatim environments (*LATEX-SKIPPED-ENVIRONMENTS*),
-as a list of (BEGINNING OCTET NAME) in text order: BEGINNING true for \\begin,
-OCTET where the command starts. START is the start of a line, or the end of a
-verbatim environment, never inside a comment. A verbatim environment that ends
-before END is left out whole; one that does not end there is given as open,
-and what follows it is not read."
+(defun latex-text-marks (buffer start end)
+  "The \\begin and \\end commands of BUFFER between octets START and END,
+outside comments, as LATEX-ENVIRONMENT-MARKS gives them, the text there
+holding no verbatim environment."
   (let* ((text (tuatara.buffer:buffer-string buffer :start start :end end))
          (marks '()) (at 0) (octet-at (tuatara.text:make-octet-counter text start)))
     (loop
@@ -50,16 +46,34 @@ and what follows it is not read."
         (unless match-start (return))
         (setf at (max match-end (1+ match-start)))
         (when (aref starts 0)
-          (let* ((beginning (char= #\b (char text (aref starts 0))))
-                 (name (subseq text (aref starts 1) (aref ends 1)))
-                 (verbatim (and beginning (member name *latex-skipped-environments* :test #'string=)))
-                 (closing (and verbatim (search (format nil "\\end{~a}" name) text :start2 match-end))))
-            (cond ((and verbatim closing)
-                   (setf at (+ closing (length name) 6)))
-                  (t
-                   (push (list beginning (funcall octet-at match-start) name) marks)
-                   (when verbatim (return))))))))
+          (push (list (char= #\b (char text (aref starts 0))) (funcall octet-at match-start)
+                      (subseq text (aref starts 1) (aref ends 1)))
+                marks))))
     (nreverse marks)))
+
+(defun latex-environment-marks (buffer spans start end)
+  "The \\begin and \\end commands of BUFFER between octets START and END, outside
+comments and the text of verbatim environments, SPANS as LATEX-SKIPPED-SPANS
+gives them, as a list of (BEGINNING OCTET NAME) in text order: BEGINNING true
+for \\begin, OCTET where the command starts. START is the start of a line, or
+the end of a verbatim environment, never inside a comment. Only the text
+between the verbatim environments is read."
+  (let ((marks '())
+        (low start)
+        (k (latex-spans-before spans start))
+        (around (latex-span-at spans start)))
+    (when around
+      (if (and (second around) (< (second around) end))
+          (setf low (second around))
+          (return-from latex-environment-marks '())))
+    (loop
+      (let* ((span (and (< k (fill-pointer spans)) (< (first (aref spans k)) end) (aref spans k)))
+             (high (if span (first span) end)))
+        (when (< low high)
+          (setf marks (nconc marks (latex-text-marks buffer low high))))
+        (if (and span (second span) (< (second span) end))
+            (setf low (second span) k (1+ k))
+            (return marks))))))
 
 (defparameter *latex-skipped-window* (* 256 1024)
   "How many octets of a LaTeX file LATEX-READ-SKIPPED reads at a time.")
@@ -114,7 +128,7 @@ for its \\end first. Return where reading stopped: TO, or before it when
                                        ((and (< (1+ at) n) (member (aref window (1+ at)) '(92 37)))
                                         (setf i (+ at 2)))
                                        (t (let ((name (find-if (lambda (name)
-                                                                 (tuatara.text:octets-at-p window (second name) at))
+                                                                 (tuatara.text:octets-at-p window (second name) at n))
                                                                names)))
                                             (cond (name
                                                    (setf open (list (+ p at) nil (first name))
@@ -190,34 +204,21 @@ as two values; NIL when each one is closed. Refused when none is found within
 *LATEX-SKIPPED-ENVIRONMENTS* counts for nothing, however far back it begins
 \(LATEX-SKIPPED-SPANS), and POSITION inside one has that one open."
   (let* ((spans (latex-skipped-spans buffer position))
-         (count (latex-spans-before spans position))
          (inside (latex-span-at spans position)))
     (when inside
       (return-from latex-open-environment (values (third inside) (first inside))))
     (let ((end position)
           (limit (max 0 (- position *text-scan-limit*)))
           (width (* 64 1024))
-          (depth 0)
-          (k count))
+          (depth 0))
       (loop
-        (let ((start (tuatara.buffer:buffer-line-start buffer (max limit (- end width))))
-              (marks '()))
-          ;; the marks of the stretch, read in the stretches between the spans it holds, the last first
-          (loop with high = end with j = k
-                do (loop while (and (plusp j) (>= (first (aref spans (1- j))) high)) do (decf j))
-                   (let* ((span (and (plusp j) (aref spans (1- j))))
-                          (low (if (and span (> (second span) start)) (second span) start)))
-                     (when (< low high)
-                       (setf marks (nconc marks (reverse (latex-environment-marks buffer low high)))))
-                     (if (and span (> (second span) start))
-                         (setf high (first span))
-                         (return))))
-          (dolist (mark marks)
+        (let ((start (tuatara.buffer:buffer-line-start buffer (max limit (- end width)))))
+          ;; the marks of the stretch, the last first
+          (dolist (mark (reverse (latex-environment-marks buffer spans start end)))
             (destructuring-bind (beginning octet name) mark
               (cond ((not beginning) (incf depth))
                     ((plusp depth) (decf depth))
                     (t (return-from latex-open-environment (values name octet))))))
-          (loop while (and (plusp k) (>= (first (aref spans (1- k))) start)) do (decf k))
           (setf end start)
           (cond ((zerop start) (return nil))
                 ((<= start limit) (refuse "No open environment within ~a" (scan-limit-words)))
@@ -229,7 +230,7 @@ as two values; NIL when each one is closed. Refused when none is found within
          (start (tuatara.buffer:buffer-line-start buffer (max 0 (- position *latex-environment-reach*))))
          (end (tuatara.buffer:buffer-line-end buffer (min size (+ position *latex-environment-reach*))))
          (counts '()))
-    (loop for (beginning nil name) in (latex-environment-marks buffer start end)
+    (loop for (beginning nil name) in (latex-environment-marks buffer (latex-skipped-spans buffer end) start end)
           when (and beginning (plusp (length name)))
             do (incf (cdr (or (assoc name counts :test #'string=) (car (push (cons name 0) counts))))))
     (mapcar #'car (stable-sort (nreverse counts) #'> :key #'cdr))))
@@ -384,8 +385,9 @@ group).")
 (defun latex-opener (text start end name-start name-end)
   "What the match of *LATEX-OPENER-SCANNER* in TEXT from START to END begins, as
 two values: how many characters its opener takes and what closes it, as
-LATEX-FORMULA-END takes it; :COMMENT or :SKIP in place of the number for a
-comment, or an environment whose text is not read (*LATEX-SKIPPED-ENVIRONMENTS*);
+LATEX-FORMULA-END takes it; :COMMENT or :SKIP in place of the number, and no
+closer, for a comment, or an environment whose text is not read
+\(*LATEX-SKIPPED-ENVIRONMENTS*);
 NIL for no formula, and the place to go on from as a third value."
   (let ((name (and name-start (subseq text name-start name-end))))
     (case (char text start)
@@ -396,8 +398,7 @@ NIL for no formula, and the place to go on from as a third value."
            (#\( (values 2 "\\)"))
            (#\b (cond ((member name *latex-math-environments* :test #'string=)
                        (values (- end start) (format nil "\\end{~a}" name)))
-                      ((member name *latex-skipped-environments* :test #'string=)
-                       (values :skip (format nil "\\end{~a}" name)))
+                      ((member name *latex-skipped-environments* :test #'string=) (values :skip nil))
                       (t (values nil nil (+ start 2)))))
            (t (values nil nil end)))))))
 
@@ -434,7 +435,8 @@ END, a formula never going past a blank line."
                (tail-end (tuatara.buffer:buffer-line-end buffer (min size (+ middle *latex-paragraph-reach*))))
                (paragraph (latex-paragraph-start buffer from body))
                ;; a paragraph begun inside a verbatim text is read from the end of that text, or not at all
-               (inside (latex-span-at (latex-skipped-spans buffer tail-end) paragraph))
+               (spans (latex-skipped-spans buffer tail-end))
+               (inside (latex-span-at spans paragraph))
                (top (cond ((null inside) paragraph)
                           ((second inside) (second inside))
                           (t tail-end)))
@@ -458,9 +460,12 @@ END, a formula never going past a blank line."
                        (cond ((eq open :comment)
                               (setf i (or (position #\Newline text :start match-start) (length text))))
                              ((eq open :skip)
-                              (setf i (or (let ((at (search close text :start2 match-start)))
-                                            (and at (+ at (length close))))
-                                          (length text))))
+                              ;; on past the verbatim text as LATEX-SKIPPED-SPANS found it, or to the end
+                              (let* ((octet (funcall byte-at match-start)) (span (latex-span-at spans (1+ octet))))
+                                (when span
+                                  (setf i (tuatara.text:string-octet-char-index
+                                           text (- (or (second span) most-positive-fixnum) octet)
+                                           :start match-start)))))
                              (open
                               (when (>= match-start blank-start)
                                 (multiple-value-bind (from to) (cl-ppcre:scan "\\n[ \\t]*\\n" text :start match-start)

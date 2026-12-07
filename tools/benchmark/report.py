@@ -15,9 +15,13 @@ each editor's times for each step and whether it got done.
 
 import json
 import math
+import os
 import re
 import statistics
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from keys import EDITORS  # noqa: E402
 
 MIB = 1024 * 1024
 FREEZE_MS = 1000
@@ -205,10 +209,13 @@ REPLACE_RULES = """\
   pages of a file the editor maps from disk, which the page cache holds and
   the cap does not charge to it."""
 
-REPLACE_KEYS = {"emacs": "M-x replace-string, fox, cat; C-x b hello; C-x b RET; C-x C-s; C-_",
-                "neovim": ":%s/fox/cat/g; :enew, i; Esc, :b#; :w; u",
-                "helix": "%, s fox RET, c cat Esc, ,; :new, i; Esc, ga; :w; u",
-                "tuatara": "r r %fox/cat RET; C-x b hello, i; Esc, C-x b RET; C-x C-s; u"}
+NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+
+
+def editors_words(editors):
+    """Return how many EDITORS there are, in words: "four editors"."""
+    n = len(editors)
+    return f"{NUMBER_WORDS[n] if n < len(NUMBER_WORDS) else n} editor{'' if n == 1 else 's'}"
 
 
 def machine_rows(m):
@@ -219,7 +226,8 @@ def machine_rows(m):
     cap = f", each editor capped at {int(found.group(1)) / MIB / 1024:.0f} GiB" if found else ""
     pinned = (f"{p['pinned']} of the threads ({' and '.join(p['pinned_kinds'])}){cap}" if p.get("pinned")
               else "all of them" + cap)
-    rows = [f"| Processor | {m['cpu']}, {cores}{m['threads']} threads, at most {m['max_mhz']} MHz |",
+    speed = f", at most {m['max_mhz']} MHz" if m.get("max_mhz") else ""
+    rows = [f"| Processor | {m['cpu']}, {cores}{m['threads']} threads{speed} |",
             f"| Memory | {m['memory'] / MIB / 1024:.0f} GiB |",
             f"| Editors run on | {pinned} |"]
     st = m.get("storage") or {}
@@ -244,12 +252,12 @@ def replace_report(meta, records):
     entry = meta["files"][0]
     found = re.search(r"MemoryMax=(\d+)", m["wrap"])
     cap = int(found.group(1)) if found else None
-    out = ["# Replacing in a gigantic file in four editors", "",
+    out = [f"# Replacing in a gigantic file in {editors_words(editors)}", "",
            f"Measured {m['date']} by tools/benchmark/run.sh --replace in the Tuatara repository.", "",
            "## Machine", "", "| | |", "|---|---|", *machine_rows(m), "",
            "## Editors", "", "| Editor | Version | Keys |", "|---|---|---|"]
     for key, e in editors.items():
-        out.append(f"| {e['name']} | {e['version']} | {REPLACE_KEYS.get(key, '')} |")
+        out.append(f"| {e['name']} | {e['version']} | {EDITORS.get(key, {}).get('replace_words', '')} |")
     out += ["", "## File", "",
             f"{entry['path']}, {entry['size'] / MIB:.1f} MiB, SHA-256 `{entry['sha256'][:16]}`, made by "
             "tools/benchmark/make-data.py from a fixed seed.", "",
@@ -302,7 +310,7 @@ def main():
         return
     m = meta["machine"]
     editors = meta["editors"]
-    out = ["# Large files in four editors", "",
+    out = [f"# Large files in {editors_words(editors)}", "",
            f"Measured {m['date']} by tools/benchmark/run.sh in the Tuatara repository.", "",
            "## Machine", "",
            "| | |", "|---|---|", *machine_rows(m), "",
@@ -310,8 +318,7 @@ def main():
            "| Editor | Version | Setup for large files |", "|---|---|---|"]
     for e in editors.values():
         out.append(f"| {e['name']} | {e['version']} | {e['large_file_setup']} |")
-    out += ["", "Visual Studio Code is not in the comparison: it is not installed on the machine, and it has no "
-            "terminal mode to drive the same way.", "",
+    out += ["", "Visual Studio Code is not in the comparison: it has no terminal mode to drive the same way.", "",
             "## Files", "",
             "Made by tools/benchmark/make-data.py from a fixed seed; the same sizes and seed give the same bytes.", "",
             "| File | Size | SHA-256 |", "|---|---|---|"]

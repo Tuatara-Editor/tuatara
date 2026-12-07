@@ -94,7 +94,7 @@ not written. Returns true, or NIL when CANCEL's car turned true first."
                                                           (min length (- +block-size+ misaligned))
                                                           (min length *copy-piece*))))
                                               (copied (progn (tuatara.text:note-read mapping offset (+ offset n))
-                                                             (copy-fd-range source at fd n))))
+                                                             (copy-fd-range source at fd n :path path))))
                                          (when (< copied n)
                                            (write-sap fd
                                                       (sb-sys:sap+ (tuatara.text:mapping-sap mapping) (+ offset copied))
@@ -137,6 +137,14 @@ FILE-SYSTEM-ERROR: someone else's file is never taken over without a word."
     (when source
       (unwind-protect (copy-xattrs source fd) (sb-posix:close source)))))
 
+(defun give-mode (fd mode target)
+  "Give the file open as file descriptor (FD), saved as TARGET, the
+permissions MODE makes of those it has (a function of a number, as #o644).
+Signals FILE-SYSTEM-ERROR when the system refuses, as a file system that
+keeps no permissions may."
+  (handler-case (sb-posix:fchmod fd (funcall mode (logand (stamp-mode (fd-stamp fd target)) #o7777)))
+    (sb-posix:syscall-error (e) (fail "set the permissions of" target (sb-posix:syscall-errno e)))))
+
 (defun close-written-fd (fd path)
   "Close the file open as file descriptor (FD), written as PATH. A failure (a
 write the disk refused, which some file systems tell only now) signals
@@ -177,7 +185,7 @@ refuses the rename or the naming, for the caller to write in place."
              (when existing
                (take-over-file fd target existing nofollow))
              (when mode
-               (sb-posix:fchmod fd (funcall mode (logand (stamp-mode (fd-stamp fd target)) #o7777))))
+               (give-mode fd mode target))
              (unless temp
                (setf temp (name-unnamed-file fd directory "save"))
                (unless temp
@@ -324,7 +332,7 @@ touched. Returns :DONE, or :STOPPED."
                      (handler-case (sb-posix:ftruncate fd (tuatara.text:rope-octet-length rope))
                        (sb-posix:syscall-error (e) (fail "shorten" target (sb-posix:syscall-errno e)))))
                    (when mode
-                     (sb-posix:fchmod fd (funcall mode (logand (stamp-mode (fd-stamp fd target)) #o7777))))
+                     (give-mode fd mode target))
                    (when sync (flush-fd fd target))
                    (when progress
                      (funcall progress (tuatara.text:rope-octet-length rope) (tuatara.text:rope-octet-length rope))))
@@ -391,7 +399,7 @@ held, and that is told (TELL-WRITING)."
                     (write-in-place rope target existing :backup nil :sync nil :whole t :guard nil
                                                          :nofollow (not follow-links) :mode mode))
                    ((and (not apart)
-                         (or (and existing (> (stamp-nlink existing) 1))
+                         (or (and names (> names 1))
                              (and existing (not (can-give-owner-p existing)))
                              (not (writable-p directory))))
                     (write-in-place rope target existing :mappings mappings :cancel cancel :progress progress
@@ -470,7 +478,9 @@ buffer read or wrote, or :ANY when FORCE or when PATH is another file."
 thread as the save begins: NIL to write its text as it is, or a function of its
 text (a rope) returning what is written instead (octets or a rope), called on
 the thread that writes; an encrypted file's text encrypted before anything
-touches the disk. It may signal an error to refuse the save.")
+touches the disk. A save that stops before it writes calls the function once
+with NIL instead, for it to let go of what it holds (a passphrase wiped). It
+may signal an error to refuse the save.")
   (:method ((host tuatara.runtime:host) buffer path)
     (declare (ignore buffer path))
     nil))
@@ -518,15 +528,18 @@ only the changes were written."
       (documentation 'save-job-started 'function) "The internal real time a save job began."
       (documentation 'save-job-thread 'function) "The thread a save job runs on.")
 
-(defun saves (&key running)
+(defun saves ()
   "The saves in the background, the oldest first: running, or ended and not yet
-taken in; with RUNNING those running alone."
-  (remove-if-not (lambda (job) (and (save-job-p job) (or (not running) (eq (save-job-status job) :running))))
-                 tuatara.runtime:*jobs*))
+taken in."
+  (remove-if-not #'save-job-p tuatara.runtime:*jobs*))
+
+(defun saves-running ()
+  "The saves running in the background, the oldest first."
+  (remove-if-not (lambda (job) (eq (save-job-status job) :running)) (saves)))
 
 (defun save-of (buffer)
   "The save of BUFFER running in the background, or NIL."
-  (find buffer (saves :running t) :key #'save-job-buffer))
+  (find buffer (saves-running) :key #'save-job-buffer))
 
 (defun changes-unsaved-p (buffer)
   "True when BUFFER has changes neither saved nor being saved: its text is not
@@ -539,10 +552,6 @@ the one last saved, nor the one a save running in the background writes."
   "True while a save of BUFFER runs or has ended without being taken in: the
 file on disk is then the editor's own doing."
   (and (find buffer (saves) :key #'save-job-buffer) t))
-
-(defun saves-running ()
-  "The saves running in the background."
-  (saves :running t))
 
 (defun save-progress (job)
   "How much of JOB is done, from 0 to 100."
@@ -590,8 +599,9 @@ leave whole."
                          (path-stamp target))))
         (unless (or (null existing) (and expected (same-content-p expected existing)) (journal-there-p target))
           (error 'file-changed-on-disk :path path))))
-    (values path expected (tuatara.buffer:buffer-version buffer)
-            (host-save-transform tuatara.runtime:*host* buffer path) (protected-mappings buffer))))
+    (let ((mappings (protected-mappings buffer)))
+      (values path expected (tuatara.buffer:buffer-version buffer)
+              (host-save-transform tuatara.runtime:*host* buffer path) mappings))))
 
 (defun start-save (buffer &key (path (tuatara.buffer:buffer-file buffer)) force)
   "Save BUFFER as PATH in the background: its text as it is now is written while
@@ -603,16 +613,23 @@ the buffer stays usable, edits included. Checked first as every save is
                                :total (tuatara.text:rope-octet-length (tuatara.text:version-rope version)))))
       (tuatara.runtime:start-job-thread
        job (lambda (job)
-             (setf (save-job-written job) (transformed-text transform (tuatara.text:version-rope version)))
-             (multiple-value-bind (stamp target in-place)
-                 (write-text-file (save-job-written job) path :expected expected :mappings mappings
-                                  :cancel (save-job-cancel job)
-                                  :progress (lambda (done total) (declare (ignore total))
-                                              (setf (save-job-done job) done)))
-               (if (eq stamp :stopped)
-                   (setf (save-job-status job) :stopped)
-                   (setf (save-job-stamp job) stamp (save-job-target job) target (save-job-in-place job) in-place
-                         (save-job-status job) :done))))
+             (let ((transformed nil))
+               (unwind-protect
+                    (progn
+                      (setf transformed t
+                            (save-job-written job) (transformed-text transform (tuatara.text:version-rope version)))
+                      (multiple-value-bind (stamp target in-place)
+                          (write-text-file (save-job-written job) path :expected expected :mappings mappings
+                                           :cancel (save-job-cancel job)
+                                           :progress (lambda (done total) (declare (ignore total))
+                                                       (setf (save-job-done job) done)))
+                        (if (eq stamp :stopped)
+                            (setf (save-job-status job) :stopped)
+                            (setf (save-job-stamp job) stamp (save-job-target job) target
+                                  (save-job-in-place job) in-place (save-job-status job) :done))))
+                 ;; stopped before the text was transformed: the transform lets go of what it holds
+                 (when (and transform (not transformed))
+                   (ignore-errors (funcall transform nil))))))
        :name "tuatara save")
       job)))
 

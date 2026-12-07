@@ -903,6 +903,66 @@ seconds, and take them in, as the editor does."
     (is equal '("Otago") (found (format nil "{{{redact(J. Otago)}}} said so.~%Later Otago left.~%") :org))
     (is equal '("Otago") (found (format nil "\\R{Dr Otago} met Otago.~%") :latex))))
 
+(define-test (latex-export redactions-found-however-written)
+  ;; a word of a hidden text is found though punctuation is written against it there, and wherever the text
+  ;; writes it in another Unicode form, with a character that draws nothing in it, or in LaTeX's own spelling
+  (flet ((found (text kind) (mapcar #'second (tuatara.export::redaction-findings text kind))))
+    (is equal '("Otago") (found (format nil "{{{redact(Otago: the suspect)}}} was seen.~%Later Otago left.~%") :org))
+    (is equal '("Otago") (found (format nil "{{{redact(Otago. Wellington)}}} was seen.~%Later Otago left.~%") :org))
+    (is equal '("Otago" "Smith") (found (format nil "\\R{Otago/Smith case} was seen.~%Otago and Smith left.~%")
+                                        :latex))
+    (is equal '("Pierre") (found (format nil "{{{redact(Jean-Pierre)}}} was seen.~%Later Pierre left.~%") :org))
+    (is equal '("otago") (found (format nil "{{{redact(john.otago@example.com)}}} wrote.~%Ask otago.~%") :org))
+    (is equal '("Otago") (found (format nil "Dr.{{{redact(Otago)}}} was seen.~%Later Otago left.~%") :org))
+    ;; another normal form either way, a soft hyphen or a zero-width space inside, a ligature, curly apostrophe
+    (is equal (list (format nil "A~csa" (code-char #x30A)))
+        (found (format nil "{{{redact(Åsa Berg)}}} was seen.~%Later A~csa left.~%" (code-char #x30A)) :org))
+    (is equal '("Åsa")
+        (found (format nil "{{{redact(A~csa Berg)}}} was seen.~%Later Åsa left.~%" (code-char #x30A)) :org))
+    (is equal (list (format nil "Ota~cgo" (code-char #xAD)))
+        (found (format nil "{{{redact(Otago)}}} was seen.~%Later Ota~cgo left.~%" (code-char #xAD)) :org))
+    (is equal (list (format nil "Ota~cgo" (code-char #x200B)))
+        (found (format nil "{{{redact(Otago)}}} was seen.~%Later Ota~cgo left.~%" (code-char #x200B)) :org))
+    (is equal (list (format nil "~cnn" (code-char #xFB01)))
+        (found (format nil "{{{redact(Finn Raglan)}}} was seen.~%Later ~cnn left.~%" (code-char #xFB01)) :org))
+    (is equal (list (format nil "O~cBrien" (code-char #x2019)))
+        (found (format nil "{{{redact(O'Brien)}}} was seen.~%Later O~cBrien left.~%" (code-char #x2019)) :org))
+    ;; LaTeX: a letter as a command, either side; a break hint, a joining group or comment in the word
+    (is equal '("J\\\"org") (found (format nil "\\R{Jörg Berg} was seen. Later J\\\"org left.~%") :latex))
+    (is equal '("Jörg") (found (format nil "\\R{J\\\"{o}rg Berg} was seen. Later Jörg left.~%") :latex))
+    (is equal '("\\AA sa") (found (format nil "\\R{Åsa Berg} was seen. Later \\AA sa left.~%") :latex))
+    (is equal '("Ota\\-go") (found (format nil "\\R{Otago} was seen. Later Ota\\-go left.~%") :latex))
+    (is equal '("Ota{}go") (found (format nil "\\R{Otago} was seen. Later Ota{}go left.~%") :latex))
+    (is equal (list (format nil "Ota%~%  go"))
+        (found (format nil "\\R{Otago} was seen. Later Ota%~%  go left.~%") :latex))
+    (is equal '("Otago") (found (format nil "\\R{Otago} was seen. Later \\textbf{Otago} left.~%") :latex))
+    (is equal '() (found (format nil "\\R{Otago} was seen. Later \\textbf{Ota} go left.~%") :latex))
+    (is equal '("Jörg Berg") (mapcar #'third (tuatara.export::hidden-spans "\\R{J\\\"org Berg} said" :latex)))))
+
+(define-test (latex-export macro-call-found-over-lines)
+  ;; a call over two lines is found from either line; on a line of megabytes only the text near point is read
+  (let ((buffer (tuatara.buffer:make-buffer "calls.org" :text (format nil "Met {{{R(John~%Otago)}}} then.~%"))))
+    (unwind-protect
+         (progn
+           (is equal (list 4 23 "R" (format nil "John~%Otago")) (tuatara.export::macro-call-at buffer 16))
+           (is equal (list 4 23 "R" (format nil "John~%Otago")) (tuatara.export::macro-call-at buffer 6))
+           (false (tuatara.export::macro-call-at buffer 25))
+           (is equal '(9 13) (multiple-value-list (tuatara.export::token-at buffer 10))))
+      (tuatara.buffer:kill-buffer buffer)))
+  (let* ((long (concatenate 'string (make-string (* 4 1024 1024) :initial-element #\{) "{{{R(x)}}}"))
+         (buffer (tuatara.buffer:make-buffer "long.org" :text long))
+         (read 0))
+    (sb-int:encapsulate 'tuatara.buffer:buffer-string 'counted
+                        (lambda (f &rest arguments)
+                          (let ((text (apply f arguments))) (incf read (length text)) text)))
+    (unwind-protect
+         (progn
+           (is equal (list (* 4 1024 1024) (+ 10 (* 4 1024 1024)) "R" "x")
+               (tuatara.export::macro-call-at buffer (+ 6 (* 4 1024 1024))))
+           (true (< read 20000) "~:d characters read" read))
+      (sb-int:unencapsulate 'tuatara.buffer:buffer-string 'counted)
+      (tuatara.buffer:kill-buffer buffer))))
+
 (define-test (latex-export redactions-found-across-blanks)
   ;; a hidden text of several words is found where the text breaks it over a line, doubles a space or ties it
   (flet ((found (text kind) (mapcar #'second (tuatara.export::redaction-findings text kind))))
@@ -2383,6 +2443,17 @@ Shut in.
         (is = 1 (length (tuatara.export::latex-errors text))))
       (is string= "" (tuatara.export::latex-log-text (namestring (merge-pathnames "none.log" dir)))))))
 
+(define-test (latex-export first-problems-kept)
+  ;; more errors than are kept: the first ones, the cause, are those kept, of LaTeX and of its helpers
+  (let ((log (format nil "~{! Error ~d.~%l.~:*~d x~%~}" (loop for i from 1 to 70 collect i))))
+    (let ((errors (tuatara.export::latex-errors log)))
+      (is = tuatara.export::*latex-error-lines* (length errors))
+      (is string= "Error 1." (getf (first errors) :message))))
+  (let ((problems (tuatara.export::helper-problems
+                   "makeindex" (format nil "~{!! Problem ~d~%~%~}" (loop for i from 1 to 70 collect i)) "/nowhere/" '())))
+    (is = tuatara.export::*latex-error-lines* (length problems))
+    (is string= "Problem 1" (getf (first problems) :message))))
+
 (define-test (latex-export link-to-a-part-left-out)
   ;; a link to a heading left out of the export is written as its words, never a reference to no label
   (let ((latex (org-latex-of
@@ -3494,3 +3565,30 @@ and it runs (biber and bibtex asked their version: a biber built for other libra
       (true (uiop:string-prefix-p (format nil "# -*- mode: org -*-~%#+options: d:(not \"EXPORT\" \"LOGBOOK\")~%* Head")
                                   text)
             "~a" text))))
+
+(define-test (latex-export logos-only-for-words)
+  ;; LaTeX and TeX are set as logos when they stand alone, not inside ConTeXt or XeLaTeX
+  (is string= "\\LaTeX{} and \\TeX{}" (tuatara.defaults::latex-escape "LaTeX and TeX"))
+  (is string= "(\\TeX{}), \\TeX{}." (tuatara.defaults::latex-escape "(TeX), TeX."))
+  (is string= "ConTeXt TeXworks XeLaTeX" (tuatara.defaults::latex-escape "ConTeXt TeXworks XeLaTeX")))
+
+(define-test (latex-export code-columns-held-to-the-most)
+  ;; a code block's columns are two up to what the format takes, as the columns setting is; more is one column
+  (flet ((latex (columns)
+           (org-latex-of (format nil "#+attr_latex: :columns ~a~%#+begin_example~%a~%#+end_example~%" columns)
+                         :enhanced t)))
+    (true (search "\\begin{multicols}{2}" (latex 2)))
+    (false (search "multicols" (latex 999999999)))
+    (false (search "multicols" (latex 12)))
+    (false (search "multicols" (latex 1)))))
+
+(define-test (latex-export footnote-picture-left-out-with-f-nil)
+  ;; a picture only in a footnote is not given to LaTeX when the footnotes are left out
+  (with-test-directory (dir)
+    (alexandria:write-byte-vector-into-file *tiny-png* (merge-pathnames "photo.png" dir) :if-exists :supersede)
+    (let ((file (namestring (merge-pathnames "notes.org" dir)))
+          (text (format nil "Body[fn:1] text.~%~%[fn:1] See [[file:photo.png]]~%")))
+      (true (getf (tuatara.defaults::org-latex-parts text :file file :enhanced t) :pictures))
+      (false (getf (tuatara.defaults::org-latex-parts (format nil "#+options: f:nil~%~a" text)
+                                                      :file file :enhanced t)
+                   :pictures)))))

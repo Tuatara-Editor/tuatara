@@ -372,14 +372,13 @@ near its start is taken as written from left to right.")
 (defun scan-columns (rope from to tab-width &key (column 0) (limit most-positive-fixnum) crlf invisible)
   "Walk ROPE's characters from FROM, a character's start, counting the columns
 they take on the screen from COLUMN on, as ADVANCE-COLUMN does with TAB-WIDTH
-and INVISIBLE. Stops at the first character's start at or after TO, at the first
-where the count has reached LIMIT (past the marks and joined emoji of the
-cluster there), or before the line's end (a newline or a carriage return that
-ends the line, or with carriage return and line feed (CRLF) a carriage return
-just before a newline). Returns three values: where it stopped, the column
-there, and true when that is the line's end. Complexity: O(octets walked), read
-a block at a
-time, an ASCII octet looked at once."
+and INVISIBLE. Stops at the first character's start at or after TO, at the
+first where the count has reached LIMIT (past the marks and joined emoji of
+the cluster there), or before the line's end (a newline or a carriage return
+that ends the line, or with carriage return and line feed (CRLF) a carriage
+return just before a newline). Returns three values: where it stopped, the
+column there, and true when that is the line's end. Complexity: O(octets
+walked), read a block at a time, an ASCII octet looked at once."
   (declare (type fixnum from to tab-width column limit) (optimize speed))
   (let* ((total (tuatara.text:rope-octet-length rope))
          (to (min to total))
@@ -673,15 +672,16 @@ are not scrolled sideways."
 columns that stand for no character. On a row that continues its line
 \(CONTINUATION), it is cut to half of FULL-LIMIT, the row's columns, so that
 the text keeps at least half."
-  (when (and text continuation (> (length text) (max 2 (floor full-limit 2))))
-    (setf text (subseq text 0 (floor full-limit 2))))
+  (when (and text continuation (> (string-columns text) (max 2 (floor full-limit 2))))
+    (setf text (subseq text 0 (chars-in-columns text (floor full-limit 2)))))
   (when (and text (plusp (length text)))
-    (loop for c across text
-          do (vector-push-extend c (row-string row))
-             (vector-push-extend face (row-faces row))
-             (vector-push-extend -1 (row-char-bytes row))
-             (vector-push-extend -1 (row-bytes row)))
-    (incf (row-columns row) (length text))))
+    ;; each character as many columns as it takes (STRING-COLUMNS), as LINE-PREFIX-COLUMNS counts them
+    (do-clusters (i columns) (text 0 (length text) #'char-columns)
+      (vector-push-extend (char text i) (row-string row))
+      (vector-push-extend face (row-faces row))
+      (vector-push-extend -1 (row-char-bytes row))
+      (dotimes (k columns) (vector-push-extend -1 (row-bytes row)))
+      (incf (row-columns row) columns))))
 
 (defun row-add-second-column (row char byte)
   "Add CHAR, U+FE0F at BYTE, to ROW as the second column of the picture
@@ -921,8 +921,10 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                      ;; whether the row ends in a fold's ellipsis put at the right edge
                      (edged nil)
                      ;; with WORD-WRAP, where the row could end: after its last blank
-                     (break-byte -1) (break-chars 0) (break-columns 0))
-                 (declare (type fixnum skipped break-byte break-chars break-columns))
+                     (break-byte -1) (break-chars 0) (break-columns 0)
+                     ;; BEFORE as it was before the character read last, for when that one is put back
+                     (was 0))
+                 (declare (type fixnum skipped break-byte break-chars break-columns was))
                  (setf (row-continuation-p row) continuation)
                  (unless (or continuation (zerop (length rows)))
                    (setf line-start position before 0 right-to-left nil strong nil waiting (length rows)))
@@ -997,7 +999,7 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                                   (advance-column (char-code char) (+ skipped (row-columns row))
                                                   before tab-width invisible)
                                 (declare (type fixnum columns))
-                                (setf before next)
+                                (setf was before before next)
                                 (when (and (= columns 1) (zerop own))
                                   (if (char= char (code-char #xFE0F))
                                       ;; a picture's second column that does not fit: kept with it
@@ -1023,6 +1025,7 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                                                   (reader-position reader) break-byte
                                                   (row-end row) break-byte
                                                   (row-shown-end row) break-byte
+                                                  before -1
                                                   wrapped t)
                                             (return))
                                            ((and wrap (= byte (row-start row)))
@@ -1041,6 +1044,7 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                                             (setf (reader-position reader) byte
                                                   (row-end row) byte
                                                   (row-shown-end row) byte
+                                                  before was
                                                   wrapped t)
                                             (return))
                                            (t

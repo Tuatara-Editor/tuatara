@@ -58,6 +58,28 @@ as text, how it went, and what it said on its error output."
                                         :job job))
       (true (< (- (get-internal-real-time) start) (* 15 internal-time-units-per-second))))))
 
+(define-test (sandbox program-waited-for-from-two-threads)
+  ;; a job's thread and the thread ending its program both wait for it to end: each wait returns, neither spoils
+  ;; the other's, however their turns fall
+  (let ((sleep (tuatara.io:find-program "sleep")))
+    (dotimes (round 20)
+      (let* ((process (tuatara.io:start-program (list sleep "30")))
+             (first-waiter (sb-thread:make-thread
+                            (lambda ()
+                              (handler-case (progn (tuatara.io:wait-for-program process) :ended)
+                                (error (e) (princ-to-string e)))))))
+        (sleep 1/100)
+        (sb-ext:process-kill process sb-unix:sigterm)
+        (let ((second-waiter (sb-thread:make-thread
+                              (lambda ()
+                                ;; reaped here, then waited for while the first may not yet have woken
+                                (loop while (sb-ext:process-alive-p process))
+                                (handler-case (progn (tuatara.io:wait-for-program process) :ended)
+                                  (error (e) (princ-to-string e)))))))
+          (is eq :ended (sb-thread:join-thread second-waiter :timeout 10 :default :hung) "round ~d" round)
+          (is eq :ended (sb-thread:join-thread first-waiter :timeout 10 :default :hung) "round ~d" round))
+        (tuatara.io:done-with-program process)))))
+
 (define-test (sandbox programs-started-one-way)
   ;; every program is started by START-PROGRAM: the environment programs get, a session of its own, a terminal
   (flet ((said (command &rest keys)
@@ -591,6 +613,9 @@ grep -c : /proc/net/dev; ls /proc | grep -c '^[0-9]'")
     (false ok))
   (is string= "abcd" (tuatara.io:program-output (list (tuatara.io:find-program "printf") "abcd") :seconds 5 :most 4)
       "within the limit, all of it is taken")
+  ;; text given to it with a raw byte (from a file not all UTF-8) reaches it as that byte, not as ?
+  (let ((text (format nil "a~cb" (code-char #xDC80))))
+    (is string= text (tuatara.io:program-output (list (tuatara.io:find-program "cat")) :input text :seconds 5)))
   ;; out of memory: it fails, and says so
   (multiple-value-bind (output outcome said)
       (tuatara.io:sandbox-run "awk" '("BEGIN { s = \"a\"; while (1) s = s s }") :memory (* 64 1024 1024))
@@ -629,6 +654,23 @@ grep -c : /proc/net/dev; ls /proc | grep -c '^[0-9]'")
     (sb-thread:make-thread (lambda () (sleep 0.2) (setf (car cancel) t)))
     (is eq :cancelled (nth-value 1 (tuatara.io:sandbox-run "sleep" '("30") :seconds nil :cancel cancel)))
     (true (< (- (get-internal-real-time) start) (* 3 internal-time-units-per-second)))))
+
+(define-test (sandbox shut-outputs-waited-for-without-waking)
+  ;; a program that shuts its outputs and runs on is waited for until it ends, not looked at many times a second
+  (let ((looks 0) (here sb-thread:*current-thread*))
+    (sb-int:encapsulate 'sb-ext:process-alive-p 'counted
+                        (lambda (function process)
+                          (when (eq sb-thread:*current-thread* here) (incf looks))
+                          (funcall function process)))
+    (unwind-protect
+         ;; held by Landlock, where nothing else holds its outputs open, and in bwrap
+         (dolist (landlock (if (tuatara.io::landlock-program) '(t nil) '(nil)))
+           (multiple-value-bind (output outcome said)
+               (sandbox-shell "exec >&- 2>&-; sleep 1" :seconds 20 :landlock landlock)
+             (declare (ignore output))
+             (is eq :done outcome "~a" said)))
+      (sb-int:unencapsulate 'sb-ext:process-alive-p 'counted))
+    (true (< looks 10) "looked ~d times" looks)))
 
 (defun gone-within (mark seconds)
   "True once no process has MARK in its command line, looked for over SECONDS
@@ -832,7 +874,14 @@ list, the command run in them included, has TEXT."
   (is eq nil (tuatara.command:sandbox-outcome-words :done ""))
   (let ((tuatara-user:*sandbox-seconds* 7))
     (is string= "magick was stopped after 7 seconds (*sandbox-seconds*)"
-        (tuatara.command:sandbox-outcome-words :timeout "" :label "magick")))
+        (tuatara.command:sandbox-outcome-words :timeout "" :label "magick"))
+    ;; a run given other seconds than the setting's says those, and names no setting
+    (is string= "magick was stopped after 3 seconds"
+        (tuatara.command:sandbox-outcome-words :timeout "" :label "magick" :seconds 3)))
+  ;; an archive's password tried for the hour it is given, named by the program's own name
+  (let ((tuatara-user:*archive-seconds* 86400))
+    (is string= "tar was stopped after 3600 seconds"
+        (tuatara.defaults::archive-failure-words :tar nil :timeout "" "pw" tuatara.defaults::*archive-test-seconds*)))
   (is string= "pdftotext failed: Syntax Error: no xref"
       (tuatara.command:sandbox-outcome-words :failed (format nil "Syntax Error: no xref~%more~%") :label "pdftotext"))
   (is string= "the program failed" (tuatara.command:sandbox-outcome-words :failed ""))
@@ -895,6 +944,18 @@ except OSError as e: print(e.errno)'")))
     (is eq :done outcome)
     (is string= (format nil "given text value~%") text)))
 
+(define-test (sandbox file-given-where-one-is-left-alone)
+  ;; a file to be given at a path where another file is already: refused, and the file there is left as it was,
+  ;; not taken away as if it had been made for the program
+  (let ((path (format nil "/tmp/tuatara-test-given-~a" (tuatara.io::random-name))))
+    (alexandria:write-string-into-file "another program's" path)
+    (unwind-protect
+         (progn
+           (fail (tuatara.io::make-shut-in-run (list (cons path "given text")) nil) 'tuatara.io:file-system-error)
+           (true (probe-file path) "the file there is kept")
+           (is string= "another program's" (alexandria:read-file-into-string path)))
+      (when (probe-file path) (delete-file path)))))
+
 (define-test (sandbox file-given-as-a-sealed-copy)
   ;; a file given by its descriptor: the program reads and seeks in a copy at the path given, never the file, its
   ;; name or what is beside it, and the file's access time stays as it was
@@ -952,6 +1013,16 @@ except OSError as e: print(e.errno)'")))
                (true (uiop:string-prefix-p (tuatara.io::held-runs-directory) text) "~a" text))
           (setf tuatara.io::**landlock** kept))
         (is = before (filters-in-tmp))))))
+
+(define-test (sandbox held-reads-only-what-it-needs-of-etc)
+  ;; a program held by Landlock reads where libraries are found, as one shut in does, not the rest of /etc
+  (when (tuatara.io::landlock-program)
+    (multiple-value-bind (text outcome said)
+        (sandbox-shell (format nil "head -c 1 /etc/ld.so.cache >/dev/null && echo cache; ~
+                                    cat /etc/passwd >/dev/null 2>&1 || echo refused")
+                       :landlock t)
+      (is eq :done outcome "~a" said)
+      (is equal '("cache" "refused") (remove "" (uiop:split-string text :separator '(#\Newline)) :test #'string=)))))
 
 (define-test (sandbox places-reaching-outside-refused)
   ;; /tmp and the sandbox's other own directories, and the directory of your programs' sockets or one holding
@@ -1038,6 +1109,14 @@ echo made > made.txt; cat ~a/l.txt; echo; echo new > ~a/n.txt && cat ~a/n.txt; c
                  (is eq :done outcome "~a" said)
                  (is equal '("lower" "refused")
                      (remove "" (uiop:split-string text :separator '(#\Newline)) :test #'string=)))
+            ;; shown read only by a descriptor opened where it was checked, never by its name
+            (let* ((opened (list '()))
+                   (arguments (tuatara.io::mount-arguments
+                               '() '() (list (list lower elsewhere (format nil "~a-work" elsewhere))) :opened opened)))
+              (unwind-protect
+                   (progn (true (find "--ro-bind-fd" arguments :test #'string=))
+                          (false (find "--ro-bind-try" arguments :test #'string=)))
+                (mapc #'sb-posix:close (car opened))))
             (sb-int:unencapsulate 'tuatara.io::path-file-system 'overlayfs))
           (false (probe-file (format nil "~a/m.txt" lower)))
           ;; but kept on any other file system, ZFS say, where the system takes them
@@ -1078,6 +1157,26 @@ echo made > made.txt; cat ~a/l.txt; echo; echo new > ~a/n.txt && cat ~a/n.txt; c
     (is = 0 (length output))
     (is eq :done outcome))
   (is string= (format nil "unlimited~%") (sandbox-shell "ulimit -f" :file-limit nil)))
+
+;; bwrap 0.11 and later: an overlay's source is followed from a descriptor opened where it was checked
+(define-test (sandbox overlay-source-given-by-descriptor)
+  (when (tuatara.io::bwrap-version-at-least-p 0 11)
+    (with-test-directory (dir)
+      (let* ((root (string-right-trim "/" (namestring dir)))
+             (lower (format nil "~a/lower" root)) (upper (format nil "~a/upper" root))
+             (work (format nil "~a/work" root))
+             (opened (list '())))
+        (dolist (d (list lower upper work)) (ensure-directories-exist (format nil "~a/" d)))
+        (sb-int:encapsulate 'tuatara.io::path-file-system 'zfs
+                            (lambda (function path &rest arguments)
+                              (if (equal path upper) tuatara.io::+zfs-magic+ (apply function path arguments))))
+        (unwind-protect
+             (let* ((arguments (tuatara.io::mount-arguments '() '() (list (list lower upper work)) :opened opened))
+                    (source (second (member "--overlay-src" arguments :test #'string=))))
+               (is = 1 (length (car opened)))
+               (is string= (format nil "/proc/self/fd/~d" (first (car opened))) source))
+          (sb-int:unencapsulate 'tuatara.io::path-file-system 'zfs)
+          (mapc #'sb-posix:close (car opened)))))))
 
 (define-test (sandbox links-out-of-directories-not-yet-made)
   ;; a path is within a directory only where it really leads, however much of it is not there yet
@@ -1164,7 +1263,21 @@ echo made > made.txt; cat ~a/l.txt; echo; echo new > ~a/n.txt && cat ~a/n.txt; c
     (declare (ignore said))
     (false output)
     (false exit)
-    (true too-much)))
+    (true too-much))
+  ;; one that prints more than the limit and pays no heed to SIGTERM is killed, not waited on without end (it
+  ;; kills itself after half a minute, should it be left)
+  (let* ((script "trap '' TERM; (sleep 30; kill -9 $$) & while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done")
+         (thread (sb-thread:make-thread
+                  (lambda ()
+                    (multiple-value-list
+                     (tuatara.io:filter-through-program (list (tuatara.io:find-program "sh") "-c" script) nil
+                                                        :limit 1000))))))
+    (destructuring-bind (&optional output said exit too-much)
+        (sb-thread:join-thread thread :timeout (+ 10 tuatara.io::*program-end-grace*) :default '(:waiting))
+      (declare (ignore said))
+      (false output)
+      (false exit)
+      (true (eq too-much t) "ended once it printed too much, though it took no heed of SIGTERM"))))
 
 (define-test (sandbox program-given-seconds)
   ;; a program given seconds is ended with what it started once they pass, though it pays no heed to SIGTERM,
@@ -1298,6 +1411,37 @@ echo made > made.txt; cat ~a/l.txt; echo; echo new > ~a/n.txt && cat ~a/n.txt; c
       (true condition)
       (true (< (tuatara.runtime:seconds-since began) 2))))
   (is eq :fine (tuatara.io:in-starter (lambda () :fine))))
+
+(define-test (sandbox program-in-the-editors-group-ended)
+  ;; a program left in the editor's own process group, to keep its terminal, is ended all the same, and its end
+  ;; waited for no longer than that takes
+  (let* ((process (sb-ext:run-program (tuatara.io:find-program "sleep") '("20") :wait nil :input t))
+         (ender (sb-thread:make-thread (lambda () (tuatara.io:end-sandbox process) :ended) :name "test ender")))
+    (unwind-protect
+         (progn (is eq :ended (sb-thread:join-thread ender :default :waiting :timeout 5))
+                (false (sb-ext:process-alive-p process)))
+      (ignore-errors (sb-ext:process-kill process sb-unix:sigkill)))))
+
+(define-test (sandbox start-given-up-ends-its-program-elsewhere)
+  ;; a program started for a start given up on is ended from the starting thread without waiting there for its
+  ;; end, which would hold up every start after it
+  (let ((waits '()) (process nil) (tuatara.io::*at-once-wait* 0.05))
+    (sb-int:encapsulate 'tuatara.io:end-sandbox 'noted
+                        (lambda (function process &rest keys)
+                          (push (getf keys :wait t) waits)
+                          (apply function process keys)))
+    (unwind-protect
+         (progn
+           (is eq :busy (tuatara.io:in-starter (lambda ()
+                                                 (sleep 0.3)
+                                                 (setf process (sb-ext:run-program (tuatara.io:find-program "sleep")
+                                                                                   '("20") :wait nil)))
+                                               :at-once t))
+           (true (tuatara.runtime:wait-until (lambda () waits) 5))
+           (is equal '(nil) waits)
+           (true (tuatara.runtime:wait-until (lambda () (not (sb-ext:process-alive-p process))) 5)))
+      (sb-int:unencapsulate 'tuatara.io:end-sandbox 'noted)
+      (when process (ignore-errors (sb-ext:process-kill process sb-unix:sigkill))))))
 
 (define-test (sandbox given-up-starting-thread-takes-no-more)
   ;; a starting thread given up on takes no more work, its late answer

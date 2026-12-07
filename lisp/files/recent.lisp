@@ -41,7 +41,8 @@ A file that cannot be looked at just then, on a drive not answering, is kept.
   "The thread looking for the recent files no longer there, while it runs.")
 
 (defvar *recent-files-gone* nil
-  "The paths the clean-up found no longer there, for the editor to take out.")
+  "The paths the clean-up found no longer there, for the editor to take out:
+:LOOKING while it looks, :FAILED when it could not.")
 
 (defun parse-recent-file-line (line)
   "The entry of the list of recent files LINE writes, (PATH . SAFE): file,
@@ -129,8 +130,8 @@ so far (TAKE-RECENT-FILE-STAMPS)."
 size and when it last changed beside it. A file opened safely is marked safe
 and opened safely again; one opened both ways is there twice, so either way
 can be chosen. The file of the current buffer is left out, so that
-\\<minibuffer>\\[minibuffer-finish] alone goes back to the one before. With *preview-files*, the
-file selected is shown meanwhile, opened safely."
+\\<minibuffer>\\[minibuffer-finish] alone goes back to the one before. With
+*preview-files*, the file selected is shown meanwhile, opened safely."
   (let* ((current (let ((file (tuatara.buffer:buffer-file (current-buffer))))
                     (or (buffer-remote-name (current-buffer)) (and file (tuatara.io:native file)))))
          (entries (remove current (ignoring-errors-reported ("reading the recent files") (read-recent-files))
@@ -203,7 +204,8 @@ hold the editor up. How many went is said, and kept in *Messages*."
     (let ((entries (ignoring-errors-reported ("reading the recent files") (read-recent-files))))
       (if (null entries)
           (say-recent-files-cleaned 0)
-          (setf *recent-files-cleaner*
+          (setf *recent-files-gone* :looking
+                *recent-files-cleaner*
                 (tuatara.runtime:make-guarded-thread
                  (lambda ()
                    (setf *recent-files-gone* (handling-errors-reported ("looking for recent files gone")
@@ -215,19 +217,18 @@ hold the editor up. How many went is said, and kept in *Messages*."
 (defun recent-files-tick (editor)
   "Tick function: once the clean-up has looked, take the files it found gone
 out of the list of recent files; :WAITING while it looks, the clean-up waking
-the editor when done (*TICK-FUNCTIONS*)."
+the editor when it has its answer (*TICK-FUNCTIONS*)."
   (declare (ignore editor))
-  (let ((thread *recent-files-cleaner*))
-    (cond ((null thread) nil)
-          ((sb-thread:thread-alive-p thread) :waiting)
-          (t (setf *recent-files-cleaner* nil)
-             (let ((gone (shiftf *recent-files-gone* nil)))
-               (if (eq gone :failed)
-                   (message "Cleaning up the list of recent files...failed: it could not be read")
-                   (progn
-                     (when gone (drop-recent-files gone))
-                     (say-recent-files-cleaned (length gone)))))
-             nil))))
+  (cond ((null *recent-files-cleaner*) nil)
+        ((eq *recent-files-gone* :looking) :waiting)
+        (t (setf *recent-files-cleaner* nil)
+           (let ((gone (shiftf *recent-files-gone* nil)))
+             (if (eq gone :failed)
+                 (message "Cleaning up the list of recent files...failed: the files could not be looked at")
+                 (progn
+                   (when gone (drop-recent-files gone))
+                   (say-recent-files-cleaned (length gone)))))
+           nil)))
 
 (defun say-recent-files-cleaned (removed)
   "Say that the list of recent files lost REMOVED files no longer there: in
@@ -241,7 +242,7 @@ area to what the file the editor started with says."
 (defun install-recent-files ()
   "Remember the files visited, saved and renamed in the list of recent files, and take
 those no longer there out of it as the editor starts (START-RECENT-FILES-CLEANUP,
-once the init file has had its say). Idempotent: the hooks are named functions."
+once the init file has had its say)."
   (pushnew 'remember-buffer-file tuatara.buffer:*find-file-functions*)
   (pushnew 'remember-buffer-file *after-save-functions*)
   (pushnew 'recent-file-renamed *file-renamed-functions*)

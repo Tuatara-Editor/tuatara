@@ -19,6 +19,20 @@ SBCL without it degrades to the lagging count instead of failing."
     (funcall 'sb-vm::close-thread-alloc-region))
   (sb-ext:get-bytes-consed))
 
+(defun wait-for-others-quiet (&key (seconds 10) (interval 1/20) (rounds 3) (slack 256))
+  "Wait until the other threads of the process have allocated nothing BYTES-CONSED sees for ROUNDS intervals of
+INTERVAL seconds running, the waiting itself allowed SLACK octets an interval; at most SECONDS. True when they
+were quiet. BYTES-CONSED counts what every thread allocates, so the garbage of a thread busy after a session
+starts (the sandbox's trial, the syntax helpers starting, the state written) would otherwise be counted in what
+the editor makes for a key."
+  (let ((last (bytes-consed)) (quiet 0))
+    (tuatara.runtime:wait-until (lambda ()
+                                  (let ((now (bytes-consed)))
+                                    (setf quiet (if (<= (- now last) slack) (1+ quiet) 0)
+                                          last (bytes-consed))
+                                    (>= quiet rounds)))
+                                seconds :interval interval)))
+
 (declaim (inline monotonic-seconds))
 (defun monotonic-seconds ()
   "Seconds on the monotonic clock as a double with nanosecond resolution.

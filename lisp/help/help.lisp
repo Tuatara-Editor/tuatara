@@ -230,6 +230,14 @@ in and in :help-key-binding."
                 (nreverse spans))
               width))))
 
+(defun source-native-name (file)
+  "FILE, a source file as the compiler recorded it (a native name, or a
+pathname, logical as SBCL's own are), as a native name; NIL for a pathname
+that names no file here."
+  (if (pathnamep file)
+      (ignore-errors (sb-ext:native-namestring (translate-logical-pathname file)))
+      file))
+
 (defun source-file-in-tree (file)
   "Where FILE, a source file of Tuatara as the compiler recorded it, is found
 on this machine, and its path within the source tree, as two values. The copy
@@ -237,24 +245,24 @@ looked for is in source/ beside the program, as a release has it, or in the
 source tree. The directories above the tree are whatever the build had, so each
 path FILE may have within it is tried, the longest first. With no copy here,
 NIL and the longest path; for a file outside any tree, NIL and NIL."
-  (let* ((path (pathname file))
-         (tails (loop for directories on (rest (pathname-directory path))
-                      when (member (first directories) '("src" "lisp" "frontends" "test" "tools") :test #'string=)
-                      collect (format nil "~{~a/~}~a" directories (file-namestring path))))
+  (let* ((parts (remove "" (uiop:split-string (or (source-native-name file) "") :separator "/") :test #'string=))
+         (tails (loop for rest on (butlast parts)
+                      when (member (first rest) '("src" "lisp" "frontends" "test" "tools") :test #'string=)
+                      collect (format nil "~{~a~^/~}" (append rest (last parts)))))
          (roots (tuatara.runtime:resource-directories "source/" "" :existing t)))
     (dolist (tail tails (values nil (first tails)))
       (dolist (root roots)
-        (let ((found (probe-file (uiop:merge-pathnames* (uiop:parse-native-namestring tail) root))))
-          (when found
+        (let ((found (tuatara.io:path-join root tail)))
+          (when (eq (tuatara.io:path-kind found) :regular)
             (return-from source-file-in-tree (values found tail))))))))
 
 (defun source-file-here (file)
   "The name of FILE, a source file as the compiler recorded it, on this
 machine: FILE when it is there, else its copy (SOURCE-FILE-IN-TREE), else FILE."
-  (or (and (not (probe-file file))
-           (let ((found (source-file-in-tree file)))
-             (and found (namestring found))))
-      file))
+  (let ((native (source-native-name file)))
+    (or (and (not (and native (tuatara.io:path-kind native)))
+             (source-file-in-tree file))
+        file)))
 
 (defun source-file-words (file)
   "FILE, a source file of Tuatara, as help names it: its path within the
@@ -555,24 +563,24 @@ words typed, in *Apropos*. Each name is a link to its description:
                                 collect s)))
         (show-help-pieces
          (collecting-pieces (put)
-                            (put (format nil "Apropos ~a~%~%Commands:~%" pattern))
-                            (dolist (s (sort commands #'string< :key #'symbol-name))
-                              (let ((s s) (name (string-downcase (symbol-name s))))
-                                (put "  ")
-                                (put name :button (lambda () (show-help-pieces (describe-command-pieces s))))
-                                ;; the keys from the 31st column
-                                (put (format nil
-                                             "~a~a~%    ~a~%"
-                                             (column-text "" (max 1 (- 28 (text-columns name))))
-                                             (command-bindings-text s)
-                                             (documentation-summary s 'function)))))
-                            (put (format nil "~%Variables:~%"))
-                            (dolist (s variables)
-                              (let ((s s))
-                                (put "  ")
-                                (put (format nil "~(~a::~a~)" (package-name (symbol-package s)) s) :button
-                                     (lambda () (show-help-pieces (lambda () (describe-variable-pieces s)))))
-                                (put (format nil "~%    ~a~%" (documentation-summary s 'variable))))))
+           (put (format nil "Apropos ~a~%~%Commands:~%" pattern))
+           (dolist (s (sort commands #'string< :key #'symbol-name))
+             (let ((s s) (name (string-downcase (symbol-name s))))
+               (put "  ")
+               (put name :button (lambda () (show-help-pieces (describe-command-pieces s))))
+               ;; the keys from the 31st column
+               (put (format nil
+                            "~a~a~%    ~a~%"
+                            (column-text "" (max 1 (- 28 (text-columns name))))
+                            (command-bindings-text s)
+                            (documentation-summary s 'function)))))
+           (put (format nil "~%Variables:~%"))
+           (dolist (s variables)
+             (let ((s s))
+               (put "  ")
+               (put (format nil "~(~a::~a~)" (package-name (symbol-package s)) s) :button
+                    (lambda () (show-help-pieces (lambda () (describe-variable-pieces s)))))
+               (put (format nil "~%    ~a~%" (documentation-summary s 'variable))))))
          :name "*Apropos*")))))
 
 (defun key-line (out indent keys what &key marked)

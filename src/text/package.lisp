@@ -13,7 +13,8 @@ batches, versions and anchors.")
    #:xml-first-text #:xml-parse #:*xml-deepest* #:*xml-most-elements* #:xml-escape
    #:xml-elements #:xml-element #:xml-top-elements #:xml-element-inner #:xml-element-inside #:xml-replace-elements
    #:xml-value #:xml-standard-names
-   #:octet-at #:octets-integer #:octets-signed #:octets-put-integer #:octets-at-p #:base64-octets #:base64-string
+   #:octet-at #:octets-integer #:octets-signed #:fits-octets-p #:octets-put-integer #:octets-at-p #:base64-octets
+   #:base64-string
    #:octets-ascii #:octets-search #:octets-find #:needle-at-p #:scan-chunk #:scan-chunk-backward
    #:+near-octets+
    #:command-words #:shell-quoted #:software-version-numbers #:software-version-at-least-p #:search-count #:spaces
@@ -55,7 +56,8 @@ batches, versions and anchors.")
    #:line-end-octet-p #:octets-line-end-p #:line-text-ends-p #:octets-line-end-position
    #:octets-line-end-position-backward #:octets-line-ends
    #:rope-line-start #:rope-line-end #:rope-line-pieces #:map-rope-line-pieces
-   #:blank-line-octet-p #:*blank-line-octets* #:space-or-tab-char-p #:blank-text-p #:indentation-end
+   #:blank-line-octet-p #:*blank-line-octets* #:space-or-tab-char-p #:blank-text-p #:joined-text #:edit-distance
+   #:name-near-p #:indentation-end
    #:rope-pieces #:rope-slice #:splice-rope
    ;; edits
    #:edit #:edit-p #:make-edit #:edit-start #:edit-end #:edit-insert #:edit-insert-start #:edit-insert-end

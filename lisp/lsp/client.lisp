@@ -398,17 +398,24 @@ server ended."
 (defun lsp-promise-wait (promise &key (seconds *lsp-wait*) halt)
   "Wait for PROMISE's answer, SECONDS at most, on any thread: its result and
 error as two values, the error :TIMEOUT when it did not come in time and
-:STOPPED when HALT, a function asked as it waits, turned true. A request given
-up so is no longer wanted: the server is told so ($/cancelRequest), and its
-answer, if it comes, is let go."
+:STOPPED when HALT, a function asked as it waits, turned true; an answer
+taken from the server as the wait ends is given. A request given up so is
+no longer wanted: the server is told so ($/cancelRequest), and its answer,
+if it comes, is let go."
   (let ((deadline (tuatara.runtime:deadline-in seconds)))
     (loop until (lsp-promise-done promise)
           do (let ((left (tuatara.runtime:seconds-left deadline)))
                (when (or (minusp left) (and halt (funcall halt)))
-                 (when (promise-answered (lsp-promise-server promise) (lsp-promise-id promise))
-                   ;; the server told on the editor's thread, which alone writes to it
-                   (lsp-arrive (lsp-promise-server promise) :cancel (lsp-promise-id promise)))
-                 (return-from lsp-promise-wait (values nil (if (minusp left) :timeout :stopped))))
+                 (if (promise-answered (lsp-promise-server promise) (lsp-promise-id promise))
+                     ;; the server told on the editor's thread, which alone writes to it
+                     (lsp-arrive (lsp-promise-server promise) :cancel (lsp-promise-id promise))
+                     ;; taken by the thread reading the server, which gives it its answer at once
+                     (unless (lsp-promise-done promise)
+                       (sb-thread:wait-on-semaphore (lsp-promise-arrived promise) :timeout 1)))
+                 (return-from lsp-promise-wait
+                   (if (lsp-promise-done promise)
+                       (values (lsp-promise-result promise) (lsp-promise-error promise))
+                       (values nil (if (minusp left) :timeout :stopped)))))
                (sb-thread:wait-on-semaphore (lsp-promise-arrived promise) :timeout (min 1/20 (max left 1/1000)))))
     (values (lsp-promise-result promise) (lsp-promise-error promise))))
 

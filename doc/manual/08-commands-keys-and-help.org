@@ -87,7 +87,8 @@ A count tells a command how many times to do its work, or gives it a number to
 work with. You type ~C-u~, then the number, then the key or command. In NORMAL
 state ~C-u 5 j~ moves five lines down. ~C-u~ alone means 4 and ~C-u C-u~ means
 16, and a minus sign makes the count negative, which turns many commands
-around. Chapter 2 shows counts with moves, and the other chapters name what a
+around. Bound to another key, =universal-argument= multiplies the count by 4
+each time in the same way. Chapter 2 shows counts with moves, and the other chapters name what a
 count does for their commands, such as how many cursors to add or how many
 lines to kill. The count is always taken by the command that follows it.
 
@@ -422,6 +423,9 @@ came from. ~h~, ~j~, ~k~ and ~l~ move the cursor as in any text. ~n~ and ~p~
 go to the next and the previous section, ~r~ lays the page out again if you
 changed the size of the window, and ~q~ closes it.
 
+A page has one buffer, =*Man ls(1)*, however it was asked for (=ls(1)= or
+=1 ls=); asking for =ls= alone shows a page already open in any section.
+
 If you open the source of a page, a file such as =tool.1=, ~M-x man~ offers
 that file first, so that you can see what you wrote as it will look.
 
@@ -480,7 +484,10 @@ says it is on, and ~M-x debug-mode~ again turns it off. =*debug-mode*= set to
 =t= turns it on when Tuatara starts, and =*debug-log-limit*= is how many lines
 =*Debug*= keeps. While nothing shows them, as in a daemon no client looks at,
 about 5,000 lines wait for =*Debug*=; the oldest are then left out and a line
-says how many, while the file keeps them all.
+says how many, while the file keeps them all. A line of the file that goes
+on from the one before begins with a tab, and a control character in a
+report, as in a file's name, is written as =*Debug*= shows it (=^[= for
+escape), so the file can be read in a terminal safely.
 
 #+table: commands check-health debug-mode view-debug-buffer
 

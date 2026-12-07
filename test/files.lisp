@@ -680,7 +680,15 @@ second value."
         (fail (tuatara.io:file-text file :limit 3) tuatara.io:file-system-error)
         (is eq :large
             (tuatara.io:file-text file :limit 3 :too-large (lambda (name size) (declare (ignore name size)) :large)))
-        (is eq :none (tuatara.io:file-text (namestring (merge-pathnames "absent" dir)) :missing :none)))))
+        (is eq :none (tuatara.io:file-text (namestring (merge-pathnames "absent" dir)) :missing :none))
+        (is eq :none (tuatara.io:file-text (namestring (merge-pathnames "plain.txt/under" dir)) :missing :none))
+        ;; a file there is opened at once, not looked at first, so that one taken away meanwhile is missing
+        (let ((looks 0))
+          (sb-int:encapsulate 'tuatara.io:path-stamp 'counted
+                              (lambda (function &rest arguments) (incf looks) (apply function arguments)))
+          (unwind-protect (is string= "plain" (tuatara.io:file-text file :missing :none))
+            (sb-int:unencapsulate 'tuatara.io:path-stamp 'counted))
+          (is = 0 looks)))))
   ;; foreign memory: zeroed when asked, copied out by length or to its zero octet
   (tuatara.io:with-foreign-memory (sap 8 :zero t)
     (is equalp #(0 0 0 0) (tuatara.io:sap-octets sap 4))
@@ -1283,7 +1291,7 @@ one starts afresh."
              (multiple-value-bind (f editor) (run-keys "C-x C-q i X C-g C-x C-s n RET" :file path :width 120)
                (true (tuatara.frontend.fake:fake-frame-showing f "[%]"))
                (true (tuatara.frontend.fake:fake-frame-showing f "Save write-protected ro.txt?"))
-               (true (tuatara.frontend.fake:fake-frame-showing f "Attempt to save to a file that you aren't allowed to write"))
+               (true (tuatara.frontend.fake:fake-frame-showing f "Not saved: ro.txt is write-protected"))
                (is string= "original" (file-text path))
                (tuatara.buffer:kill-buffer (session-buffer editor)))
              ;; yes saves it, and it stays write-protected
@@ -1536,10 +1544,10 @@ one starts afresh."
                                                 :height 20))))
                (is eq 'tuatara.defaults::org-mode
                    (type-of (tuatara.modes:buffer-major-mode (tuatara.display:window-buffer (tuatara.command:editor-window editor))))))
-             ;; a file opened safely, written as x.org: still shown as it is, in no mode, still safe
+             ;; a file opened safely, written as x.org and kept safe: still shown as it is, in no mode, still safe
              (kill-buffers-visiting dir)
              (put-file (merge-pathnames "evidence.txt" dir) (format nil "* Heading~%#+STARTUP: overview~%"))
-             (let* ((editor (nth-value 1 (run-keys (format nil "C-u C-x C-f C-a C-k ~a RET C-x C-w e v i d e n c e . o r g RET"
+             (let* ((editor (nth-value 1 (run-keys (format nil "C-u C-x C-f C-a C-k ~a RET C-x C-w e v i d e n c e . o r g RET y"
                                                            (key-string (namestring (merge-pathnames "evidence.txt" dir))))
                                                    :width 160 :height 20)))
                     (b (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
@@ -1830,8 +1838,8 @@ serves it alone."
            (from (put-file (merge-pathnames "from.txt" dir) text))
            (to (merge-pathnames "to.txt" dir)))
       (sb-int:encapsulate 'tuatara.io:copy-fd-range 'half
-                          (lambda (original source offset dest length)
-                            (let ((copied (funcall original source offset dest (floor length 2))))
+                          (lambda (original source offset dest length &rest options)
+                            (let ((copied (apply original source offset dest (floor length 2) options)))
                               (and (integerp copied) copied))))
       (unwind-protect
            (let ((in (sb-posix:open (namestring from) sb-posix:o-rdonly))
@@ -2642,6 +2650,33 @@ said of writing meanwhile."
       (false (fits 0 (tuatara.io:stamp-mtime stamp)))
       (false (fits (+ (tuatara.io:stamp-mtime stamp) (* 5 second)) (tuatara.io:stamp-mtime stamp))))))
 
+(define-test (visiting-and-saving journal-damaged-header-not-read)
+  ;; numbers past a file offset, octets begun inside the header or past the journal's end, ranges out of
+  ;; order: not read, and said to be damaged, never a Lisp error when the file is put back
+  (with-test-directory (dir)
+    (flet ((header-read (data size ranges &key (length (+ data 8192)))
+             (let ((path (namestring (merge-pathnames "journal" dir))))
+               (with-open-file (out path :direction :output :if-exists :supersede :element-type '(unsigned-byte 8))
+                 (write-sequence
+                  (tuatara.text:string-octets
+                   (format nil "~a ~d~%data ~d~%token AB12~%file 1 2~%born 0~%made 5~%size ~d~%new ~d~%time 7~%~
+                                ~:{range ~d ~d~%~}end~%"
+                           tuatara.io::*journal-heading* tuatara.io::+journal-version+ data size size ranges))
+                   out)
+                 (file-position out (1- length))
+                 (write-byte 0 out))
+               (let ((fd (sb-posix:open path sb-posix:o-rdonly)))
+                 (unwind-protect
+                      (list (and (tuatara.io::read-journal-header fd path) t) (tuatara.io::journal-unread-why fd path))
+                   (sb-posix:close fd))))))
+      (true (first (header-read 4096 8192 '((0 4096) (4096 8192)))))
+      (is equal '(nil "it is damaged") (header-read 4096 (expt 10 25) '((0 4096))))
+      (is equal '(nil "it is damaged") (header-read (expt 10 20) 8192 '((0 4096)) :length 8192))
+      (is equal '(nil "it is damaged") (header-read 16 8192 '((0 4096))))
+      (is equal '(nil "it is damaged") (header-read 4096 8192 '((0 4096) (4096 8192)) :length 8192))
+      (is equal '(nil "it is damaged") (header-read 4096 8192 '((4096 8192) (0 4096))))
+      (is equal '(nil "it is damaged") (header-read 4096 8192 '((0 12288)))))))
+
 (define-test (visiting-and-saving journal-marked-while-the-save-writes)
   (with-test-directory (dir)
     (without-shared-blocks
@@ -2940,6 +2975,97 @@ said of writing meanwhile."
              (true (tuatara.defaults::save-buffer-with-care buffer :path other :quiet t))
              (true (tuatara.runtime:wait-until (lambda () (probe-file other)) 10) "saved as another file"))
         (tuatara.buffer:kill-buffer buffer)))))
+
+(defun safe-copy-keys (original copy &optional (answer ""))
+  "The keys that open ORIGINAL safely and write it as COPY with C-x C-w, then type ANSWER."
+  (format nil "C-u C-x C-f C-a C-k ~a RET C-x C-w C-a C-k ~a RET ~a" (key-string original) (key-string copy) answer))
+
+(define-test (visiting-and-saving safe-visit-copy-kept-safe-and-saved)
+  ;; a file opened safely, written as a copy kept safe: the buffer visits the copy, safely still and editable;
+  ;; C-x C-s saves the copy, and the file it came from is never written, under any name
+  (with-test-directory (dir)
+    (let* ((root (tuatara.io:native dir))
+           (original (concatenate 'string root "kept.txt"))
+           (hard (concatenate 'string root "hard.txt"))
+           (copy (concatenate 'string root "copy.txt")))
+      (put-file original (format nil "as it was~%"))
+      (sb-posix:link original hard)
+      (multiple-value-bind (f editor) (run-keys (safe-copy-keys original copy "y") :width 400 :height 20)
+        (let ((b (shown-buffer editor)))
+          (is string= copy (tuatara.io:native (tuatara.buffer:buffer-file b)))
+          (true (tuatara.io:safe-visit-p b))
+          (false (tuatara.buffer:buffer-local b :read-only))
+          (true (tuatara.frontend.fake:fake-frame-showing f "copy.txt; a copy kept safe"))
+          (tuatara.buffer:buffer-insert b 0 "x")
+          (true (tuatara.defaults::save-buffer-with-care b :quiet t) "the copy saved")
+          (true (tuatara.runtime:wait-until (lambda () (string= (format nil "xas it was~%") (file-text copy))) 10))
+          (dolist (path (list original hard))
+            (false (tuatara.defaults::save-buffer-with-care b :path path :quiet t) "saved as ~a" path))
+          (tuatara.io:finish-leases)
+          (is string= (format nil "as it was~%") (file-text original)))))))
+
+(define-test (visiting-and-saving safe-visit-copy-opened-as-usual)
+  ;; a file opened safely, written as a copy answered n: an ordinary file, in the mode its name calls for
+  (with-test-directory (dir)
+    (let* ((root (tuatara.io:native dir))
+           (original (concatenate 'string root "kept.txt"))
+           (copy (concatenate 'string root "copy.org")))
+      (put-file original (format nil "* Heading~%"))
+      (multiple-value-bind (f editor) (run-keys (safe-copy-keys original copy "n") :width 400 :height 20)
+        (let ((b (shown-buffer editor)))
+          (is string= copy (tuatara.io:native (tuatara.buffer:buffer-file b)))
+          (false (tuatara.io:safe-visit-p b))
+          (is eq 'tuatara.defaults::org-mode (type-of (tuatara.modes:buffer-major-mode b)))
+          (true (tuatara.frontend.fake:fake-frame-showing f "copy.org; an ordinary file now"))
+          (false (tuatara.defaults::save-buffer-with-care b :path original :quiet t) "the original written over")
+          (tuatara.io:finish-leases)
+          (is string= (format nil "* Heading~%") (file-text original)))))))
+
+(define-test (visiting-and-saving safe-visit-copy-of-octets-stays-safe)
+  ;; a binary file opened safely and written as a copy: nothing asked, kept safe, said to hold the file's octets
+  (with-test-directory (dir)
+    (let* ((root (tuatara.io:native dir))
+           (original (concatenate 'string root "kept.bin"))
+           (copy (concatenate 'string root "copy.bin"))
+           (asked 0))
+      (put-file original (format nil "MZ~c~cmacro" (code-char 0) (code-char 0)))
+      (sb-int:encapsulate 'tuatara.command:read-key-choice 'counted
+                          (lambda (function &rest arguments) (incf asked) (apply function arguments)))
+      (unwind-protect
+           (multiple-value-bind (f editor) (run-keys (safe-copy-keys original copy) :width 400 :height 20)
+             (let ((b (shown-buffer editor)))
+               (is string= copy (tuatara.io:native (tuatara.buffer:buffer-file b)))
+               (true (tuatara.io:safe-visit-p b))
+               (is = 0 asked)
+               (true (tuatara.frontend.fake:fake-frame-showing f "copy.bin; a copy of the file's own octets"))))
+        (sb-int:unencapsulate 'tuatara.command:read-key-choice 'counted)))))
+
+(define-test (visiting-and-saving text-read-out-never-written-over-its-file)
+  ;; a buffer showing a file's text read out (an Office document read as text) is never saved over that file,
+  ;; whatever is answered, and saved as another file asks whether to keep the copy safe
+  (with-test-directory (dir)
+    (let* ((root (tuatara.io:native dir))
+           (document (concatenate 'string root "report.docx"))
+           (hard (concatenate 'string root "same.docx"))
+           (b (tuatara.buffer:make-buffer "report.docx (text)" :text (format nil "* Text~%")))
+           (asked 0))
+      (put-file document "PK document")
+      (sb-posix:link document hard)
+      (setf (tuatara.buffer:buffer-local b :viewed-file) document)
+      (unwind-protect
+           (with-functions-replaced ((tuatara.command:yes-or-no-p* (constantly t))
+                                     (tuatara.command:read-key-choice (lambda (&rest arguments)
+                                                                        (declare (ignore arguments))
+                                                                        (incf asked)
+                                                                        "y")))
+             (dolist (path (list document hard))
+               (false (tuatara.defaults::save-buffer-with-care b :path path) "saved as ~a" path))
+             (is = 0 asked)
+             (tuatara.io:finish-leases)
+             (is string= "PK document" (file-text document))
+             (true (tuatara.defaults::save-buffer-with-care b :path (concatenate 'string root "report.org")))
+             (is = 1 asked))
+        (tuatara.buffer:kill-buffer b)))))
 
 (define-test (visiting-and-saving safe-visit-not-written-over-by-another-name)
   ;; a file opened safely is not written over through another spelling of its own name, whatever is answered: a

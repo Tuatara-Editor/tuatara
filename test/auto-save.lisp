@@ -404,12 +404,17 @@ since its last step but one began."
     (unwind-protect
          (let ((tuatara.defaults::*auto-saves-counting* gathering)
                (tuatara.defaults::*recent-files-cleaner* thread)
+               (tuatara.defaults::*recent-files-gone* :looking)
                (tuatara.defaults::*openings* (list (cons thread nil)))
                (tuatara.defaults::*path-listing* (list nil 0 "/" gathering)))
            (is eq :waiting (tuatara.defaults::auto-saves-startup-notice nil))
            (is eq :waiting (tuatara.defaults::recent-files-tick nil))
            (is eq :waiting (tuatara.defaults::openings-tick nil))
            (is eq :waiting (tuatara.defaults::path-completion-tick nil))
+           ;; the recent files' answer is taken once given, though its thread has not yet ended
+           (let ((tuatara.defaults::*recent-files-gone* '()))
+             (is eq nil (tuatara.defaults::recent-files-tick nil))
+             (false tuatara.defaults::*recent-files-cleaner*))
            (let ((tuatara.command:*tick-functions* (list (constantly :waiting)))
                  (tuatara.command:*background-work* nil))
              (is eq nil (tuatara.command:run-tick-functions nil) "no call wanted before a wake")
@@ -462,3 +467,26 @@ since its last step but one began."
         (tuatara.buffer:kill-buffer buffer)
         (tuatara.runtime:job-take-in job))
       (false (probe-file copy)))))
+
+(define-test (auto-save copy-of-a-buffer-saved-as-another-file-deleted)
+  ;; a copy whose writing ends after its buffer was saved under another name is deleted, not left newer than the
+  ;; file it was named after
+  (with-test-directory (dir)
+    (let* ((file (namestring (merge-pathnames "notes.txt" dir)))
+           (other (namestring (merge-pathnames "other.txt" dir)))
+           (copies (namestring (merge-pathnames "copies/" dir)))
+           (tuatara-user:*auto-save-directory* copies)
+           (copy (tuatara.defaults::auto-save-path file copies))
+           (buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "other.txt"))))
+      (unwind-protect
+           (progn
+             (alexandria:write-string-into-file "the file" file)
+             (tuatara.io:ensure-private-directory copies)
+             (alexandria:write-string-into-file "older words" copy)
+             (setf (tuatara.buffer:buffer-file buffer) other)
+             (let ((job (tuatara.defaults::make-auto-save-job buffer 1 copy)))
+               (setf (tuatara.runtime:job-status job) :done
+                     (tuatara.buffer:buffer-local buffer 'tuatara.defaults::auto-save-job) job)
+               (tuatara.runtime:job-take-in job))
+             (false (probe-file copy)))
+        (tuatara.buffer:kill-buffer buffer)))))

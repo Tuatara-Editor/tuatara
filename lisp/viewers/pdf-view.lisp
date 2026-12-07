@@ -456,18 +456,27 @@ frontend can place, 297 cells either way."
 
 ;;; Dark pages
 
+(defvar *dark-colours* (cons -1 nil)
+  "What dark pages are made with (DARK-COLOURS), kept with the
+*FACE-GENERATION* it was worked out at.")
+
 (defun dark-colours ()
   "What dark pages are made with now, as the theme's text and ground colours
 give it: (FACE-GENERATION INK-RED INK-GREEN INK-BLUE PAPER-RED PAPER-GREEN
 PAPER-BLUE), taken on the editor's thread for a drawing thread to use; NIL
 when the theme gives no colours for them (the terminal's own, or none), the
-pages then shown as they are."
-  (multiple-value-bind (fg bg) (tuatara.display:resolve-face-spec :default)
-    (let ((ink (tuatara.display:colour-hex fg)) (paper (tuatara.display:colour-hex bg)))
-      (when (and ink paper)
-        (multiple-value-bind (fr fg* fb) (tuatara.display:parse-hex-colour ink)
-          (multiple-value-bind (br bg* bb) (tuatara.display:parse-hex-colour paper)
-            (list tuatara.display:*face-generation* fr fg* fb br bg* bb)))))))
+pages then shown as they are. Worked out again only once a face changed."
+  (let ((generation tuatara.display:*face-generation*))
+    (unless (eql (car *dark-colours*) generation)
+      (setf *dark-colours*
+            (cons generation
+                  (multiple-value-bind (fg bg) (tuatara.display:resolve-face-spec :default)
+                    (let ((ink (tuatara.display:colour-hex fg)) (paper (tuatara.display:colour-hex bg)))
+                      (when (and ink paper)
+                        (multiple-value-bind (fr fg* fb) (tuatara.display:parse-hex-colour ink)
+                          (multiple-value-bind (br bg* bb) (tuatara.display:parse-hex-colour paper)
+                            (list generation fr fg* fb br bg* bb)))))))))
+    (cdr *dark-colours*)))
 
 (defun dark-image (image &optional (colours (dark-colours)))
   "IMAGE with its colours turned about: white as the theme's background, black
@@ -496,21 +505,59 @@ page takes little time."
       (tuatara.frontend:make-image (tuatara.frontend:image-width image) (tuatara.frontend:image-height image)
                                    channels to))))
 
-(defun pdf-view-shown-image (entry)
-  "The picture of ENTRY, one of a view's IMAGES, as it is shown: dark while
-*PDF-VIEW-DARK-PAGES* and the theme gives colours for it, the dark one made
-with it when it was drawn, or made again here when the theme's colours
-changed since."
-  (if (and *pdf-view-dark-pages* (dark-colours))
-      (let ((generation tuatara.display:*face-generation*))
-        (if (and (pdf-page-picture-dark entry) (eql (pdf-page-picture-dark-generation entry) generation))
-            (pdf-page-picture-dark entry)
-            (progn
-              (tuatara.runtime:debug-report :redisplay "pdf view: page ~d made dark for theme ~d"
-                                            (pdf-page-picture-page entry) generation)
-              (setf (pdf-page-picture-dark-generation entry) generation
-                    (pdf-page-picture-dark entry) (dark-image (pdf-page-picture-image entry))))))
-      (pdf-page-picture-image entry)))
+(define-record (pdf-picture-job (:include decoding-job) (:constructor make-pdf-picture-job (buffer make put))
+                                (:copier nil))
+  "A page's picture made again for BUFFER, a PDF's view, in the background
+\(PDF-PICTURE-LATER): MAKE, a function of none, makes it; PUT, a function of
+it, keeps it on the editor's thread once it is made."
+  (make nil :documentation "The function of none a PDF-PICTURE-JOB makes its picture with.")
+  (put nil :documentation "The function a PDF-PICTURE-JOB's picture is kept with, on the editor's thread.")
+  (result nil :documentation "The picture a PDF-PICTURE-JOB made, once done."))
+
+(tuatara.runtime:define-job-words pdf-picture-job
+  :doing "Colouring"
+  :description "Colouring a page of the PDF"
+  :verb "colour it"
+  :left-words "the page shown as it was")
+
+(defun pdf-picture-later (buffer make put)
+  "Make a picture of a page of BUFFER, a PDF's view, with MAKE, a function of
+none, in a job of BUFFER's, and keep it with PUT, a function of it, on the
+editor's thread once made, the page then shown again."
+  (tuatara.runtime:start-job-thread (make-pdf-picture-job buffer make put)
+                                    (lambda (job) (setf (pdf-picture-job-result job) (funcall make)))
+                                    :name "tuatara pdf page"))
+
+(defmethod tuatara.runtime:job-take-in ((job pdf-picture-job))
+  "Keep the picture made, and show the page again with it."
+  (let ((buffer (tuatara.runtime:job-buffer job)))
+    (when (and (eq (tuatara.runtime:job-status job) :done) (pdf-picture-job-result job))
+      (funcall (pdf-picture-job-put job) (pdf-picture-job-result job))
+      (when (pdf-view-of buffer)
+        (pdf-view-show buffer)))))
+
+(defun pdf-view-shown-image (buffer entry)
+  "The picture of ENTRY, one of the IMAGES of BUFFER's view, as it is shown:
+dark while *PDF-VIEW-DARK-PAGES* and the theme gives colours for it, the
+dark one made with it when it was drawn. When the theme's colours changed
+since, it is made again in the background (PDF-PICTURE-LATER), the page
+shown as it was meanwhile."
+  (let ((colours (and *pdf-view-dark-pages* (dark-colours))))
+    (if colours
+        (let ((generation (first colours))
+              (made (pdf-page-picture-dark-generation entry)))
+          (unless (or (eql made generation) (equal made (cons :making generation)))
+            (tuatara.runtime:debug-report :redisplay "pdf view: page ~d made dark for theme ~d"
+                                          (pdf-page-picture-page entry) generation)
+            (setf (pdf-page-picture-dark-generation entry) (cons :making generation))
+            (let ((image (pdf-page-picture-image entry)))
+              (pdf-picture-later buffer (lambda () (dark-image image colours))
+                                 (lambda (dark)
+                                   (when (equal (pdf-page-picture-dark-generation entry) (cons :making generation))
+                                     (setf (pdf-page-picture-dark-generation entry) generation
+                                           (pdf-page-picture-dark entry) dark))))))
+          (or (pdf-page-picture-dark entry) (pdf-page-picture-image entry)))
+        (pdf-page-picture-image entry))))
 
 ;;; Showing the page
 
@@ -536,7 +583,7 @@ from, the rows and columns scrolled kept within the page."
                        (pdf-view-images view))
           (setf (tuatara.buffer:buffer-local buffer :image) nil))
         (let* ((fitted (eql (pdf-page-picture-width entry) (pdf-view-width buffer)))
-               (image (pdf-view-marked-image view (pdf-view-shown-image entry) fitted)))
+               (image (pdf-view-marked-image buffer view (pdf-view-shown-image buffer entry) fitted)))
           (unless (eq image (tuatara.buffer:buffer-local buffer :image))
             (tuatara.runtime:debug-report :redisplay
                                           (concatenate 'string "pdf view: page ~d shown, picture ~d, ~d pixels wide"
@@ -706,7 +753,8 @@ question is about is left as it is until the question is answered
 (defun pdf-view-take-in-page (view job)
   "Take in the page JOB drew for VIEW: kept among VIEW's IMAGES, in place of
 one drawn as wide before; one that could not be drawn kept too, its picture
-NIL, so that it is not tried again and again, and said when it is the page shown."
+NIL, so that it is not tried again and again, and said when it is the page
+shown."
   (tuatara.runtime:debug-report :job "pdf view: page ~d drawn ~d pixels wide~:[, nothing drawn~;, picture ~:*~d~]"
                                 (pdf-view-job-page job) (pdf-view-job-width job)
                                 (and (pdf-view-job-image job) (tuatara.frontend:image-id (pdf-view-job-image job))))
@@ -958,8 +1006,9 @@ support keys, then the global ones."
       (funcall command))))
 
 (defmacro define-pdf-view-command (name keys doc &body body)
-  "Define NAME, a command of a PDF's view documented by DOC, whose BODY runs on
-the pages, and which in the text does what KEYS do in any text (PDF-VIEW-USUAL)."
+  "Define NAME, a command of a PDF's view documented by DOC, whose BODY runs
+on the pages, and which in the text does what KEYS do in any text
+\(PDF-VIEW-USUAL)."
   `(define-command ,name ()
      ,doc
      (let* ((buffer (current-buffer)) (view (pdf-view-of buffer)))
@@ -1204,17 +1253,25 @@ text, search as \\`C-s' does in any text."
 (defparameter *pdf-view-mark-seconds* 1.5
   "How long a place shown on a PDF's page stays marked (PDF-VIEW-SHOW-PLACE).")
 
-(defun marked-image (image box)
+(defun marked-colours ()
+  "The colours a mark on a page is laid over in, as two values for
+MARKED-IMAGE: the background colours of the faces :pdf-view-mark and
+:default, as #RRGGBB or NIL; taken on the editor's thread."
+  (list (tuatara.display:colour-hex (nth-value 1 (tuatara.display:resolve-face-spec :pdf-view-mark)))
+        (tuatara.display:colour-hex (nth-value 1 (tuatara.display:resolve-face-spec :default)))))
+
+(defun marked-image (image box &optional (colours (marked-colours)))
   "A copy of IMAGE with BOX, (LEFT TOP RIGHT BOTTOM) as fractions of it from
 its top left, laid over in the background colour of the face :pdf-view-mark,
 the page showing through; turned about (reverse video) where the theme gives
-that face no colour."
+that face no colour. COLOURS are the faces' colours as MARKED-COLOURS gives
+them."
   (let* ((width (tuatara.frontend:image-width image))
          (height (tuatara.frontend:image-height image))
          (channels (tuatara.frontend:image-channels image))
          (pixels (copy-seq (tuatara.frontend:image-pixels image)))
-         (colour (tuatara.display:colour-hex (nth-value 1 (tuatara.display:resolve-face-spec :pdf-view-mark))))
-         (default (tuatara.display:colour-hex (nth-value 1 (tuatara.display:resolve-face-spec :default)))))
+         (colour (first colours))
+         (default (second colours)))
     (declare (type (simple-array (unsigned-byte 8) (*)) pixels))
     (destructuring-bind (left top right bottom) box
       (let ((x0 (max 0 (min (1- width) (floor (* left width)))))
@@ -1235,12 +1292,13 @@ that face no colour."
                                         do (setf (aref pixels i) (- 255 (aref pixels i)))))))))))
     (tuatara.frontend:make-image width height channels pixels)))
 
-(defun pdf-view-marked-image (view image fitted)
-  "IMAGE, the picture of the page VIEW shows, with the place marked on it laid
-over it while the mark lasts (MARKED-IMAGE), made once for each picture. The
-mark's moment begins when it is first shown, and again when first shown on a
-picture FITTED, drawn for the window as it is now, so that it ends even when
-that picture never comes."
+(defun pdf-view-marked-image (buffer view image fitted)
+  "IMAGE, the picture of the page VIEW, BUFFER's, shows, with the place marked
+on it laid over it while the mark lasts (MARKED-IMAGE), made once for each
+picture in the background (PDF-PICTURE-LATER), IMAGE alone shown meanwhile.
+The mark's moment begins when it is first shown, and again when first shown
+on a picture FITTED, drawn for the window as it is now, so that it ends even
+when that picture never comes."
   (let ((mark (pdf-view-marked view)))
     (cond ((not (and mark (eql (pdf-mark-page mark) (pdf-view-page view)))) image)
           ((eq image (pdf-mark-source mark)) (pdf-mark-image mark))
@@ -1249,7 +1307,13 @@ that picture never comes."
                      (pdf-mark-until mark) (+ (get-internal-real-time)
                                               (round (* *pdf-view-mark-seconds* internal-time-units-per-second)))))
              (setf (pdf-mark-source mark) image
-                   (pdf-mark-image mark) (marked-image image (pdf-mark-box mark)))))))
+                   (pdf-mark-image mark) image)
+             (let ((box (pdf-mark-box mark)) (colours (marked-colours)))
+               (pdf-picture-later buffer (lambda () (marked-image image box colours))
+                                  (lambda (marked)
+                                    (when (eq (pdf-mark-source mark) image)
+                                      (setf (pdf-mark-image mark) marked)))))
+             image))))
 
 (defun pdf-view-scroll-to-mark (view window columns rows)
   "Scroll VIEW, shown in WINDOW, so that its mark is in sight, once, its page
@@ -1275,10 +1339,10 @@ out of sight."
   "Turn BUFFER, a PDF's view, to PAGE and show the place on it from LEFT, TOP
 to RIGHT, BOTTOM, fractions of the page from its top left: scrolled into
 sight and marked for *PDF-VIEW-MARK-SECONDS* in the face :pdf-view-mark, laid
-over the page's picture. The place is the spot \\<pdf-view-mode>\\[pdf-view-show-source]
-starts from after. Where pictures are not shown, the view of the text goes to
-where the page begins. True when the place is marked, NIL when only the page
-is shown."
+over the page's picture. The place is the spot
+\\<pdf-view-mode>\\[pdf-view-show-source] starts from after. Where pictures
+are not shown, the view of the text goes to where the page begins. True when
+the place is marked, NIL when only the page is shown."
   (let ((view (pdf-view-of buffer)))
     (setf (pdf-view-spot view) (list page (/ (+ left right) 2) (/ (+ top bottom) 2)))
     (if (pdf-view-text-p buffer)
@@ -1325,8 +1389,9 @@ place down the page's text."
 (defun pdf-view-place-at (buffer column row)
   "The place on the page BUFFER, a PDF's view, shows at screen cell COLUMN,
 ROW, as three values: the page and the cell's middle as fractions of the page
-from its top left; it becomes the spot \\<pdf-view-mode>\\[pdf-view-show-source] starts from.
-NIL off the page, or where its picture is not shown."
+from its top left; it becomes the spot
+\\<pdf-view-mode>\\[pdf-view-show-source] starts from. NIL off the page, or
+where its picture is not shown."
   (let* ((view (pdf-view-of buffer))
          (window (window-at-cell column row))
          (image (and view (not (pdf-view-text-p buffer)) (tuatara.buffer:buffer-local buffer :image)))
@@ -1379,11 +1444,13 @@ size first. The PDF's words may be false: they are what it says."
     (message "Reading what ~a says of itself..." (tuatara.io:native-file-name path))))
 
 (define-major-mode pdf-attachments-mode special-mode
-  "The files embedded in a PDF (\\<pdf-view-mode>\\[pdf-view-attachments] in its view), one a line:
-\\<pdf-attachments-mode>\\[pdf-view-attachment-save] or \\`RET' on one saves it where you say, taken out of
-the PDF in the sandbox and never opened; \\[list-next-entry] and \\[list-previous-entry] go from one to the next.
-\\[search-filter-regex] narrows the list to the files whose lines match what is typed, as in
-every list, and the keys work on the file on the line. Read-only; \\`q' closes."
+  "The files embedded in a PDF (\\<pdf-view-mode>\\[pdf-view-attachments] in
+its view), one a line: \\<pdf-attachments-mode>\\[pdf-view-attachment-save] or
+\\`RET' on one saves it where you say, taken out of the PDF in the sandbox and
+never opened; \\[list-next-entry] and \\[list-previous-entry] go from one to
+the next. \\[search-filter-regex] narrows the list to the files whose lines
+match what is typed, as in every list, and the keys work on the file on the
+line. Read-only; \\`q' closes."
   :lighter "Embedded" :interactive nil)
 
 (defmethod list-entry-noun ((mode pdf-attachments-mode))
@@ -1416,7 +1483,8 @@ otherwise than the files are."
 
 (define-pdf-view-command pdf-view-attachments nil
   "List the files embedded in the PDF, in a buffer beside it, as its program
-reads them in the sandbox; there, \\<pdf-attachments-mode>\\[pdf-view-attachment-save] saves one."
+reads them in the sandbox; there,
+\\<pdf-attachments-mode>\\[pdf-view-attachment-save] saves one."
   (let ((path (pdf-view-path view))
         (detach (getf (find-pdf-decoder) :detach)))
     (pdf-view-task view buffer (format nil "Reading the files embedded in ~a" (tuatara.io:native-file-name path))
@@ -1475,14 +1543,14 @@ by search filters, the file on the line among those they leave."
                (shown (escape-controls name))
                (detach (getf (find-pdf-decoder) :detach))
                ;; nothing written beside an untrusted file: your download directory offered instead, made
-               ;; when it is not there, so that what is saved stays untrusted
-               (directory (if (untrusted-path-p (pdf-view-path view))
-                              (let ((downloads (tuatara.io:download-directory)))
-                                (if (ignoring-errors-reported ("making ~a" downloads)
-                                      (ensure-directories-exist (sb-ext:parse-native-namestring downloads)))
-                                    downloads
-                                    (opened-copies-directory)))
-                              (buffer-directory list)))
+               ;; only once a file is saved in it, so that what is saved stays untrusted
+               (downloads (and (untrusted-path-p (pdf-view-path view))
+                               (let ((downloads (tuatara.io:download-directory)))
+                                 (and (eq (tuatara.io:path-kind (tuatara.io:parent-path downloads)) :directory)
+                                      downloads))))
+               (directory (cond (downloads)
+                                ((untrusted-path-p (pdf-view-path view)) (opened-copies-directory))
+                                (t (buffer-directory list))))
                (typed (read-native-path (format nil "Save ~a to: " suggested) :kind :any
                                         :initial (concatenate 'string (abbreviated-path directory) suggested)
                                         :writing t))
@@ -1495,6 +1563,9 @@ by search filters, the file on the line among those they leave."
                      (or (not (tuatara.io:path-stamp target))
                          (yes-or-no-p* (format nil "Replace ~a?" (tuatara.io:native-file-name target))
                                        :details (format nil "~a exists." target))))
+            (when (and downloads (null (tuatara.io:path-stamp downloads)) (tuatara.io:path-within-p target downloads))
+              (ignoring-errors-reported ("making ~a" downloads)
+                (tuatara.io:make-directory downloads)))
             (pdf-view-task view list (format nil "Taking ~a out" shown)
                            (lambda (fd)
                              (multiple-value-bind (output outcome said)
@@ -1527,23 +1598,17 @@ by search filters, the file on the line among those they leave."
 
 (defun install-pdf-view ()
   "Bind the keys of a PDF's view, and have PDFs visited shown as their pages."
-  (define-keys *pdf-view-keymap* '(("l" pdf-view-next-page) ("C-f" pdf-view-next-page)
-                                   ("h" pdf-view-previous-page) ("C-b" pdf-view-previous-page)
-                                   ("<next>" pdf-view-next-page) ("<prior>" pdf-view-previous-page)
-                                   ("g h" pdf-view-first-page) ("g l" pdf-view-last-page)
-                                   ("g g" pdf-view-page-top) ("g e" pdf-view-page-end)
-                                   ("g p" pdf-view-goto-page)
-                                   ("j" pdf-view-scroll-down) ("C-n" pdf-view-scroll-down)
+  (define-keys *pdf-view-keymap* '(("l" pdf-view-next-page) ("C-f" pdf-view-next-page) ("h" pdf-view-previous-page)
+                                   ("C-b" pdf-view-previous-page) ("<next>" pdf-view-next-page)
+                                   ("<prior>" pdf-view-previous-page) ("g h" pdf-view-first-page)
+                                   ("g l" pdf-view-last-page) ("g g" pdf-view-page-top) ("g e" pdf-view-page-end)
+                                   ("g p" pdf-view-goto-page) ("j" pdf-view-scroll-down) ("C-n" pdf-view-scroll-down)
                                    ("k" pdf-view-scroll-up) ("C-p" pdf-view-scroll-up)
                                    ("<wheel-down>" pdf-view-scroll-by-wheel) ("<wheel-up>" pdf-view-scroll-by-wheel)
-                                   ("H" pdf-view-scroll-left) ("L" pdf-view-scroll-right)
-                                   ("=" pdf-view-zoom-in)
-                                   ("+" pdf-view-zoom-in)
-                                   ("-" pdf-view-zoom-out)
-                                   ("0" pdf-view-zoom-reset)
-                                   ("p" pdf-view-fit-page) ("w" pdf-view-fit-width)
-                                   ("T" pdf-view-toggle-text) ("d" pdf-view-toggle-dark)
-                                   ("i" pdf-view-facts) ("a" pdf-view-attachments)))
+                                   ("H" pdf-view-scroll-left) ("L" pdf-view-scroll-right) ("=" pdf-view-zoom-in)
+                                   ("+" pdf-view-zoom-in) ("-" pdf-view-zoom-out) ("0" pdf-view-zoom-reset)
+                                   ("p" pdf-view-fit-page) ("w" pdf-view-fit-width) ("T" pdf-view-toggle-text)
+                                   ("d" pdf-view-toggle-dark) ("i" pdf-view-facts) ("a" pdf-view-attachments)))
   (define-key *pdf-view-override-keymap* "C-s" 'pdf-view-search)
   (entry-list-keys 'pdf-attachments-mode "*PDF embedded files*")
   (define-key *pdf-attachments-keymap* "s" 'pdf-view-attachment-save)

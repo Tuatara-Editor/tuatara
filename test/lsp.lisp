@@ -2982,6 +2982,33 @@ which offers CAPABILITY and never answers: the buffer and the server."
       (is equal '(9 18) (mapcar #'tuatara.lsp::diagnostic-start (tuatara.lsp::diagnostics-near buffer 0 100)))
       (is equal '("✘1 ⚠1" :error) (tuatara.lsp::diagnostic-mode-line nil buffer)))))
 
+(define-test (lsp diagnostics-near-past-a-long-one)
+  ;; one diagnostic over the whole text does not make those near a window walk all the others; what is found
+  ;; near is every one touching, as a look at each finds
+  (let ((text (with-output-to-string (out) (dotimes (i 2000) (format out "line ~4,'0d~%" i)))))
+    (multiple-value-bind (buffer doc server) (one-doc-session text)
+      (let ((all (cons (tuatara.lsp::make-diagnostic 0 (length text) 2 "long" "kea")
+                       (loop for i below 2000
+                             collect (tuatara.lsp::make-diagnostic (* i 10) (+ (* i 10) (mod (* i 7) 25))
+                                                                   1 "e" "kea"))))
+            (state (sb-ext:seed-random-state 20)))
+        (tuatara.lsp::keep-diagnostics buffer (cons doc server) all)
+        (multiple-value-bind (near calls) (counting-calls (tuatara.lsp::placed-item)
+                                            (tuatara.lsp::diagnostics-near buffer 19000 19100))
+          (is = 13 (length near))
+          (true (< calls 200) "~d looked at" calls))
+        (dotimes (k 200)
+          (let* ((from (random (length text) state))
+                 (to (+ from (random 300 state))))
+            (is equal (remove-if-not (lambda (d)
+                                       (and (<= (tuatara.lsp::diagnostic-start d) to)
+                                            (>= (max (tuatara.lsp::diagnostic-end d)
+                                                     (1+ (tuatara.lsp::diagnostic-start d)))
+                                                from)))
+                                     (tuatara.lsp::buffer-diagnostics buffer))
+                (tuatara.lsp::diagnostics-near buffer from to)
+                "~d to ~d" from to)))))))
+
 (define-test (lsp diagnostics-list-made-once-a-tick)
   ;; what servers find, however often they say it, makes the list again no more than once a tick
   (multiple-value-bind (buffer doc server) (one-doc-session (format nil "alpha = 1~%"))
@@ -3055,6 +3082,35 @@ which offers CAPABILITY and never answers: the buffer and the server."
       (let ((kept (cdr (first (gethash path tuatara.lsp::*lsp-file-diagnostics*)))))
         (is = 100 (length kept))
         (is = 50 (count 1 kept :key (lambda (d) (tuatara.text:json-integer d "severity"))))))))
+
+(define-test (lsp file-diagnostics-kept-to-a-total)
+  ;; what is kept of files not open is held to a total, all files together: a file past it keeps its worst as
+  ;; room allows, and one sent again has its own room back
+  (with-test-directory (dir)
+    (let* ((root (namestring (ensure-directories-exist (merge-pathnames "proj/" dir))))
+           (server (fake-server root))
+           (tuatara.lsp::*lsp-most-diagnostics* 100)
+           (tuatara.lsp::*lsp-most-file-diagnostics* 250)
+           (tuatara.lsp::*lsp-file-diagnostics* (make-hash-table :test 'equal))
+           (range (tuatara.text:json-object "start" (tuatara.text:json-object "line" 0 "character" 0)
+                                            "end" (tuatara.text:json-object "line" 0 "character" 1)))
+           (items (coerce (loop for i below 100
+                                collect (tuatara.text:json-object "range" range "message" "m"
+                                                                  "severity" (if (< i 80) 2 1)))
+                          'vector)))
+      (flet ((kept (name) (length (cdr (first (gethash (namestring (merge-pathnames name root))
+                                                       tuatara.lsp::*lsp-file-diagnostics*)))))
+             (send (name)
+               (let ((path (namestring (merge-pathnames name root))))
+                 (alexandria:write-string-into-file "x" path :if-exists :supersede)
+                 (tuatara.lsp::keep-file-diagnostics server (tuatara.defaults::path-uri path) items))))
+        (send "a.py") (send "b.py") (send "c.py")
+        (is equal '(100 100 50) (mapcar #'kept '("a.py" "b.py" "c.py")))
+        (is = 20 (count 1 (cdr (first (gethash (namestring (merge-pathnames "c.py" root))
+                                               tuatara.lsp::*lsp-file-diagnostics*)))
+                        :key (lambda (d) (tuatara.text:json-integer d "severity"))))
+        (send "a.py")
+        (is = 100 (kept "a.py"))))))
 
 (define-test (lsp diagnostics-list-made-once-a-second)
   ;; changes coming one after another make the list of diagnostics again once a second, not for each
@@ -3414,6 +3470,31 @@ which offers CAPABILITY and never answers: the buffer and the server."
            (tuatara.lsp::lsp-forget-diagnostics buffer doc one)
            (is equal '(:c :d) (mapcar #'second (tuatara.buffer:buffer-local buffer 'tuatara.lsp::lsp-diagnostics))))
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (lsp pulled-result-id-forgotten)
+  ;; what a server was last asked for in a document is forgotten with what it found there, so that it is asked
+  ;; afresh when the document is opened in it again; the other server's is kept
+  (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "ids.py")))
+         (doc (tuatara.lsp::make-lsp-doc buffer nil "file:///tmp/ids.py"))
+         (one (stand-in-server "one" :ready))
+         (two (stand-in-server "two" :ready))
+         (ids (make-hash-table :test 'equal)))
+    (unwind-protect
+         (progn
+           (setf (gethash (list doc one :asked) ids) "1"
+                 (gethash (list doc two :asked) ids) "2"
+                 (tuatara.buffer:buffer-local buffer 'tuatara.lsp::lsp-diagnostic-ids) ids)
+           (tuatara.lsp::lsp-forget-diagnostics buffer doc one)
+           (false (gethash (list doc one :asked) ids))
+           (is equal "2" (gethash (list doc two :asked) ids)))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (lsp answer-taken-as-the-wait-ends)
+  ;; an answer the reading thread has taken as the time to wait ends is given, not a time out
+  (let* ((server (stand-in-server "taken" :ready))
+         (promise (tuatara.lsp::make-lsp-promise server 7)))
+    (sb-thread:make-thread (lambda () (sleep 0.2) (tuatara.lsp::keep-promise promise 5 nil)))
+    (is equal '(5 nil) (multiple-value-list (tuatara.lsp::lsp-promise-wait promise :seconds 0.05)))))
 
 (define-test (lsp last-line-folded)
   ;; a block ending on the last line of a text with no newline at its end is folded too

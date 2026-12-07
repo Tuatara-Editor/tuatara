@@ -191,22 +191,30 @@ would not run on HOST, a server of the kind MACHINE with the glibc GLIBC."
         (refuse "~a wants glibc ~{~a~^.~} or later and ~a has ~:[none that says so~;~:*~{~a~^.~}~]" name wanted host
                 glibc)))))
 
+(defparameter *server-manifest-most* 256
+  "The most lines the list of what was brought to a server may hold
+\(SERVER-MANIFEST).")
+
 (defun server-manifest (host)
   "What the list kept on HOST says was brought: each (NAME SUM), the lines
 that are not a plain name and a sum of 64 hex digits left out; empty when
-there is no list."
+there is no list. Refused when it holds more than *SERVER-MANIFEST-MOST*
+lines: it is written back whole, never in part."
   (let ((path (manifest-path)))
     (multiple-value-bind (code output said)
         (run-on-server host (list (format nil "cat -- ~a 2>/dev/null || [ ! -e ~a ]" path path)) :seconds 30)
       (let ((why (or (server-unreached-words host code said 30)
                      (and (not (eql code 0)) (format nil "the list of what was brought to ~a cannot be read" host)))))
         (when why (refuse "~a" why)))
-      (loop for line in (uiop:split-string output :separator '(#\Newline))
-            for count from 1 to 256
-            for parts = (uiop:split-string line :separator " ")
-            when (and (= (length parts) 2) (tuatara.lsp:language-server-program-name-p (first parts))
-                      (tuatara.text:lowercase-hex-p (second parts) 64))
-            collect parts))))
+      (let ((lines (uiop:split-string (string-right-trim '(#\Newline) output) :separator '(#\Newline))))
+        (when (> (length lines) *server-manifest-most*)
+          (refuse "The list of what was brought to ~a holds more than ~:d lines; nothing is changed by it"
+                  host *server-manifest-most*))
+        (loop for line in lines
+              for parts = (uiop:split-string line :separator " ")
+              when (and (= (length parts) 2) (tuatara.lsp:language-server-program-name-p (first parts))
+                        (tuatara.text:lowercase-hex-p (second parts) 64))
+                collect parts)))))
 
 (defun write-server-manifest (host entries)
   "Keep ENTRIES, (NAME SUM) each, as the list of what was brought to HOST,
@@ -263,22 +271,26 @@ there would not use what is in it."
                                   (:constructor make-server-program-job (buffer host program path))
                                   (:copier nil))
   "A language server taken to a trusted server or away from it: HOST, PROGRAM
-its name, PATH its full name here, NIL when it is being taken away; DOING
-says the step, SIZE the octets to send, SENT, a cons, those sent; UID the
-number of the account there; WORDS what is said at the end."
+its name, PATH its full name here, NIL when it is being taken away; STAGE
+the stage it is at, SIZE the octets to send, SENT, a cons, those sent; UID
+the number of the account there; WORDS what is said at the end."
   (host nil :documentation "The host the language server is taken to or away from.")
   (program nil :documentation "The name of the language server of SERVER-PROGRAM-JOB.")
   (path nil
         :documentation "The full name of the language server of SERVER-PROGRAM-JOB on this machine, NIL when it is
 being taken away.")
-  (doing "Starting" :documentation "The words saying the step SERVER-PROGRAM-JOB is at.")
+  (stage :starting
+        :documentation "The stage SERVER-PROGRAM-JOB is at: :STARTING, :CHECKING, :COPYING, :VERIFYING or
+:TAKING-AWAY.")
   (size 0 :documentation "How many octets SERVER-PROGRAM-JOB has to send.")
   (sent (list 0) :documentation "A cons holding how many octets SERVER-PROGRAM-JOB has sent.")
   (uid nil :documentation "The number of the account SERVER-PROGRAM-JOB works as on the host.")
   (words nil :documentation "What SERVER-PROGRAM-JOB says at its end."))
 
 (tuatara.runtime:define-job-words server-program-job
-    :doing (server-program-job-doing job)
+    :doing (ecase (server-program-job-stage job)
+             (:starting "Starting") (:checking "Checking") (:copying "Copying") (:verifying "Verifying")
+             (:taking-away "Taking away"))
     :description (format nil "~:[Taking away~;Bringing~] ~a on ~a" (server-program-job-path job)
                          (server-program-job-program job) (server-program-job-host job))
     :verb "bring it"
@@ -288,7 +300,7 @@ being taken away.")
 (defmethod tuatara.runtime:job-percent ((job server-program-job))
   "How much of the program has been sent."
   (let ((size (server-program-job-size job)))
-    (and (plusp size) (string= (server-program-job-doing job) "Copying")
+    (and (plusp size) (eq (server-program-job-stage job) :copying)
          (min 99 (floor (* 100 (car (server-program-job-sent job))) size)))))
 
 (defmethod tuatara.runtime:job-take-in ((job server-program-job))
@@ -335,7 +347,7 @@ of that list."
   (let ((host (server-program-job-host job))
         (name (server-program-job-program job))
         (placed nil))
-    (setf (server-program-job-doing job) "Copying" (server-program-job-size job) size)
+    (setf (server-program-job-stage job) :copying (server-program-job-size job) size)
     (write-server-manifest host (append entries (list (list name ours))))
     (unwind-protect
          (progn
@@ -348,7 +360,7 @@ of that list."
                                                    (eql (getf attributes :mtime) (getf found :mtime)))
                                         "it changed on the server while it was being brought"))
                           :vet (lambda (temporary)
-                                 (setf (server-program-job-doing job) "Verifying")
+                                 (setf (server-program-job-stage job) :verifying)
                                  (multiple-value-bind (sum why) (server-sum host temporary)
                                    (unless sum
                                      (refuse "~a was not put in place on ~a, what was there stays: ~a" name host why))
@@ -378,7 +390,7 @@ taken, never takes the name. The list of what was brought is put back."
     (unwind-protect
          (let ((size (tuatara.io:stamp-size (tuatara.io:fd-stamp fd local))))
            (when (> size *language-server-most-octets*) (refuse "~a is too large to bring" name))
-           (setf (server-program-job-doing job) "Checking")
+           (setf (server-program-job-stage job) :checking)
            (let ((real (tuatara.io:native-file-name (tuatara.io:real-path local))))
              (unless (uiop:string-prefix-p name real)
                (refuse "~a is a link to ~a, a program that starts it: it needs a self-contained build" name real)))
@@ -413,7 +425,7 @@ directory too once nothing is left in it."
                                                                   :require-match t)))))
              (setf (server-program-job-program job) (or name "nothing"))
              (when (member name names :test #'string=)
-               (setf (server-program-job-doing job) "Taking away")
+               (setf (server-program-job-stage job) :taking-away)
                (let ((path (brought-path name)))
                  (when (check-server-file host path name entries)
                    (remote-change host :remove path))

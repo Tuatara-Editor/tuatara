@@ -216,26 +216,14 @@ whether the buffer has changes not saved; the frontend fourth."
   ;; nor while cursors past their limit are written on the lines out of sight
   (with-test-directory (dir)
     (let* ((text (format nil "abc~%abc~%a~%abc~%"))
-           (path (put-file (merge-pathnames "s.txt" dir) text))
-           (f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 10))
-           (release nil)
-           (during '()))
-      (let ((tuatara-user:*cursors-limit* 2)
-            (tuatara.defaults::*rewrite-piece-hook* (lambda () (loop until release do (sleep 0.01)))))
-        (let ((scratch (tuatara.buffer:find-buffer "*scratch*"))) (when scratch (tuatara.buffer:kill-buffer scratch)))
-        (tuatara.buffer:make-buffer "*scratch*" :text "")
-        (tuatara.frontend.fake:fake-queue-keys f "l v j j j t i X C-g C-g C-x C-s")
-        (tuatara.frontend.fake:fake-queue-event
-         f (lambda ()
-             (setf during (list (file-text path) (tuatara.buffer:buffer-modified-p (tuatara.command:current-buffer)))
-                   release t)
-             (loop while (find-if #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*)
-                   do (sleep 0.01))))
-        (tuatara.frontend.fake:fake-queue-keys f "")
-        (tuatara.frontend.fake:fake-queue-keys f "C-x C-s")
-        (let* ((editor (tuatara.command:run-editor f :files (list path) :setup #'tuatara.defaults:install-defaults
-                                                     :buffer (tuatara.buffer:find-buffer "*scratch*")))
-               (b (session-buffer editor)))
+           (path (put-file (merge-pathnames "s.txt" dir) text)))
+      (multiple-value-bind (f editor during)
+          (cursors-write-held-session path "l v j j j t i X C-g C-g C-x C-s"
+                                      (lambda ()
+                                        (values (file-text path)
+                                                (tuatara.buffer:buffer-modified-p (tuatara.command:current-buffer))))
+                                      "C-x C-s")
+        (let ((b (session-buffer editor)))
           (unwind-protect
                (progn
                  (true (tuatara.frontend.fake:fake-frame-showing f "Not saved: the split is still writing at the other lines"))
@@ -245,6 +233,79 @@ whether the buffer has changes not saved; the frontend fourth."
                  (loop while (tuatara.io:saves-running) do (sleep 0.01))
                  (is string= (format nil "aXbc~%aXbc~%aX~%aXbc~%") (file-text path)))
             (tuatara.buffer:kill-buffer b)))))))
+
+(defun cursors-write-held-session (path keys during after)
+  "Run the editor on the file at PATH with *CURSORS-LIMIT* 2, type KEYS, then
+call DURING, a function of no arguments, while the cursors' writing on the
+lines out of sight is held; let it go on, wait for every job to end, and type
+AFTER. Returns the fake frontend, the editor and DURING's values as a list."
+  (let ((f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 10))
+        (release nil)
+        (seen '()))
+    (let ((tuatara-user:*cursors-limit* 2)
+          (tuatara.defaults::*rewrite-piece-hook* (lambda () (loop until release do (sleep 0.01)))))
+      (let ((scratch (tuatara.buffer:find-buffer "*scratch*"))) (when scratch (tuatara.buffer:kill-buffer scratch)))
+      (tuatara.buffer:make-buffer "*scratch*" :text "")
+      (tuatara.frontend.fake:fake-queue-keys f keys)
+      (tuatara.frontend.fake:fake-queue-event
+       f (lambda ()
+           (setf seen (multiple-value-list (funcall during))
+                 release t)
+           (loop while (find-if #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*)
+                 do (sleep 0.01))))
+      (tuatara.frontend.fake:fake-queue-keys f "")
+      (tuatara.frontend.fake:fake-queue-keys f after)
+      (values f
+              (tuatara.command:run-editor f :files (list path) :setup #'tuatara.defaults:install-defaults
+                                            :buffer (tuatara.buffer:find-buffer "*scratch*"))
+              seen))))
+
+(define-modal-test (split cursors-writing-goes-on-after-quit)
+  ;; C-g while the cursors past their limit are written on the lines out of sight lets the writing finish:
+  ;; every line gets what was typed
+  (with-test-directory (dir)
+    (let ((path (put-file (merge-pathnames "q.txt" dir) (format nil "abc~%abc~%a~%abc~%"))))
+      (let ((b (session-buffer (nth-value 1 (cursors-write-held-session path "l v j j j t i X C-g C-g C-g"
+                                                                        (constantly nil) "")))))
+        (unwind-protect
+             (is string= (format nil "aXbc~%aXbc~%aX~%aXbc~%") (tuatara.buffer:buffer-string b))
+          (tuatara.buffer:kill-buffer b))))))
+
+(define-modal-test (split cursors-writing-stopped-by-kill)
+  ;; the buffer killed while the cursors past their limit are written out of sight: the writing stops, the
+  ;; file is left as it was, and no job is left running
+  (with-test-directory (dir)
+    (let* ((text (format nil "abc~%abc~%a~%abc~%"))
+           (path (put-file (merge-pathnames "k.txt" dir) text)))
+      (multiple-value-bind (f editor during)
+          (cursors-write-held-session path "l v j j j t i X C-g C-g"
+                                      (lambda () (tuatara.buffer:kill-buffer (tuatara.command:current-buffer)))
+                                      "")
+        (declare (ignore f during))
+        (false (tuatara.buffer:find-buffer "k.txt"))
+        (false (find-if #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*))
+        (is string= text (file-text path))
+        (true editor)))))
+
+(define-modal-test (split cursors-typing-refused-where-not-writable)
+  ;; the typing verbs at cursors in a buffer that may not be written, and in a file opened safely, change
+  ;; nothing
+  (let ((two (format nil "foo~%foo~%")))
+    (dolist (verb '("i X" "a X" "c X" "o X"))
+      (multiple-value-bind (f editor)
+          (run-keys (format nil "M-x r e a d - o n l y - m o d e RET % s f o o RET ~a C-g C-g" verb)
+                    :text two :width 80 :height 10)
+        (is string= two (session-text editor) "~a in read-only" verb)
+        (true (tuatara.frontend.fake:fake-frame-showing f "read-only") "~a says so" verb)))
+    (with-test-directory (dir)
+      (let ((path (namestring (put-file (merge-pathnames "safe.txt" dir) two))))
+        (dolist (verb '("i X" "a X" "c X" "o X"))
+          (let ((editor (nth-value 1 (run-keys (format nil "C-u C-x C-f C-a C-k ~a RET % s f o o RET ~a C-g C-g"
+                                                       (key-string path) verb)
+                                               :width 80 :height 10))))
+            (is string= two (session-text editor) "~a in a safe visit" verb)
+            (tuatara.buffer:kill-buffer (session-buffer editor))))
+        (is string= two (file-text path))))))
 
 (define-modal-test (split split-wrapping)
   ;; a delimiter wraps every place, the split staying for more
@@ -1099,6 +1160,28 @@ end its lines with a carriage return and a newline."
     (let ((tuatara-user:*cursors-limit* 2))
       (let ((f (run-keys (list "l C-u 3 t" named) :text text :width 150 :height 10)))
         (true (tuatara.frontend.fake:fake-frame-showing f "Cursors past the limit move only alike"))))))
+
+(define-test (split past-limit-lookup-makes-nothing)
+  ;; asking whether a command named is answered as by its key, as every key asks, makes no garbage
+  (dolist (command '(forward-char upcase-word cursors-undo))
+    (tuatara.defaults::past-limit-named-p command)
+    (is = 0 (let ((before (sb-ext:get-bytes-consed)))
+              (dotimes (i 1000) (tuatara.defaults::past-limit-named-p command))
+              (- (sb-ext:get-bytes-consed) before))
+        "~a" command)))
+
+(define-test (split run-at-cursors-refuses-paragraphs-where-bound)
+  ;; a paragraph key moved elsewhere is refused in a mark run at the cursors where it is now
+  (let* ((normal tuatara.defaults::*tuatara-normal-keymap*)
+         (keys (tuatara.frontend:parse-key-sequence "m q"))
+         (old (tuatara.command:lookup-key normal keys :parents nil)))
+    (tuatara.command:define-key normal "m q" 'tuatara.defaults::select-paragraph)
+    (unwind-protect
+         (progn (tuatara.defaults::make-cursor-keymaps)
+                (is eq 'tuatara.defaults::cursors-run-refuse
+                    (tuatara.command:lookup-key tuatara.defaults::*cursor-run-keymap* keys :parents nil)))
+      (tuatara.command:define-key normal "m q" old)
+      (tuatara.defaults::make-cursor-keymaps))))
 
 (define-test (split delimiter-keys-where-free)
   (flet ((bound (keymap char) (tuatara.command:lookup-key keymap (list (list char)))))

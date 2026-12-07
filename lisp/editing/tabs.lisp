@@ -146,60 +146,6 @@ not before COLUMN."
               do (setf col (next-tab-stop col width)) (incf tabs))))
     (concatenate 'string (make-string tabs :initial-element #\Tab) (spaces (max 0 (- column col))))))
 
-;;; Naming a major mode
-
-(defun edit-distance (a b &optional most)
-  "How many letters must be put in, taken out, changed or swapped with the one
-beside them to make the string A into B (Damerau's distance, each letter
-changed once at most), case ignored. With MOST, a number past MOST in place of
-any distance greater than MOST, told from the lengths alone when they differ
-by more: a long name then costs nothing. Three rows of B's length are made."
-  (let ((la (length a)) (lb (length b)))
-    (if (and most (> (abs (- la lb)) most))
-        (1+ most)
-        (let ((before (make-array (1+ lb) :element-type 'fixnum :initial-element 0))
-              (above (make-array (1+ lb) :element-type 'fixnum))
-              (row (make-array (1+ lb) :element-type 'fixnum)))
-          (dotimes (j (1+ lb)) (setf (aref above j) j))
-          (loop for i from 1 to la
-                do (setf (aref row 0) i)
-                   (loop for j from 1 to lb
-                         do (let ((cost (if (char-equal (char a (1- i)) (char b (1- j))) 0 1)))
-                              (setf (aref row j) (min (1+ (aref above j)) (1+ (aref row (1- j)))
-                                                      (+ (aref above (1- j)) cost)))
-                              (when (and (> i 1) (> j 1)
-                                         (char-equal (char a (1- i)) (char b (- j 2)))
-                                         (char-equal (char a (- i 2)) (char b (1- j))))
-                                (setf (aref row j) (min (aref row j) (1+ (aref before (- j 2))))))))
-                   (when (and most (> (reduce #'min row) most))
-                     (return-from edit-distance (1+ most)))
-                   (rotatef before above row))
-          (aref above lb)))))
-
-(defun name-near-p (given text)
-  "True when TEXT is a letter or two from GIVEN, as a mistyping of it would be
-(EDIT-DISTANCE): one letter for a GIVEN of four letters or fewer, two for a
-longer one; TEXT the same as GIVEN, case ignored, counts too."
-  (let ((most (if (<= (length given) 4) 1 2)))
-    (<= (edit-distance given text most) most)))
-
-(defun mode-named (name)
-  "The major mode NAME stands for, matched by name from any package: the mode
-of that name, or the one of that name with -mode after it, as org stands for
-org-mode. Signals an error when there is none, naming the few modes whose
-names are a letter or two from it (NAME-NEAR-P)."
-  (let ((modes (mode-names)))
-    (or (find (symbol-name name) modes :key #'symbol-name :test #'string=)
-        (find (concatenate 'string (symbol-name name) "-MODE") modes :key #'symbol-name :test #'string=)
-        (let* ((given (string-downcase (symbol-name name)))
-               (near (loop for mode in modes
-                           for text = (string-downcase (symbol-name mode))
-                           when (or (name-near-p given text)
-                                    (and (uiop:string-suffix-p text "-mode")
-                                         (name-near-p given (subseq text 0 (- (length text) 5)))))
-                             collect text)))
-          (refuse "No major mode called ~a~@[; perhaps ~{~a~^, ~}~]." given (subseq near 0 (min 3 (length near))))))))
-
 ;;; Commands
 
 (define-command tab-to-tab-stop ()

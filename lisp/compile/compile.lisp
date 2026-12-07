@@ -1,5 +1,4 @@
-;;;; lisp/compile/compile.lisp --- Running a build or test command and stepping through the places its output names:
-;;;; compile.
+;;;; lisp/compile/compile.lisp --- Running a build command and stepping through the places its output names.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; M-x compile runs a command typed in the minibuffer with the shell, from the
@@ -433,11 +432,11 @@ them.")
         :documentation "A function of no arguments called once the output is in, for the compile asked for meanwhile."))
 
 (tuatara.runtime:define-job-words compile-job
-    :doing "Compiling"
-    :description (format nil "Compiling: ~a" (tuatara.text:one-line (compile-run-command (compile-job-run job))))
-    :verb "run the command"
-    :left-words "the output so far"
-    :at-exit :stop)
+  :doing "Compiling"
+  :description (format nil "Compiling: ~a" (tuatara.text:one-line (compile-run-command (compile-job-run job))))
+  :verb "run the command"
+  :left-words "the output so far"
+  :at-exit :stop)
 
 (defmethod tuatara.runtime:job-holds-queue-p ((job compile-job))
   "False: nothing else waits for a compile."
@@ -502,16 +501,17 @@ outlives it."
 to be taken away (OUTPUT-PAST-RETURNS), to the editor, waiting first while
 *COMPILE-WAITING-MOST* octets wait already (or until JOB is asked to stop);
 the editor woken when it took in all there was before."
-  (let ((wake nil))
+  (let ((wake nil)
+        ;; a large piece made a rope here, its lines counted on this thread before the lock the editor takes is
+        ;; held, to go into the buffer as it is; (:BACK N) as it is
+        (piece (if (and (not (consp octets)) (>= (length octets) *compile-rope-least*))
+                   (tuatara.text:octets->rope octets)
+                   octets)))
     (sb-thread:with-mutex ((compile-job-lock job))
       (loop while (and (> (compile-job-waiting job) *compile-waiting-most*)
                        (not (car (tuatara.runtime:job-cancel job))))
             do (tuatara.runtime:wait-on (compile-job-room job) (compile-job-lock job) 0.5))
-      ;; a large piece made a rope here, its lines counted on this thread, to go into the
-      ;; buffer as it is; (:BACK N) as it is
-      (push (if (and (not (consp octets)) (>= (length octets) *compile-rope-least*))
-                (tuatara.text:octets->rope octets) octets)
-            (compile-job-pieces job))
+      (push piece (compile-job-pieces job))
       (incf (compile-job-waiting job) (piece-size octets))
       (when (compile-job-asleep job)
         (setf (compile-job-asleep job) nil wake t)))
@@ -562,14 +562,16 @@ a string of their own (TUATARA.TEXT:OCTETS-STRING)."
 
 (defun scan-file-there-p (scan file)
   "True when FILE, named in a compile's output, is a file in the directory
-SCAN is in; looked up once for each name, as many as 4,096 kept."
+SCAN is in; looked up once for each name, as many as 4,096 kept, all of them
+forgotten when that many are, so that the names in use are kept again."
   (let* ((directory-number (or (first (output-scan-directory-numbers scan)) 0))
          (key (cons directory-number file))
          (there (output-scan-there scan))
          (known (gethash key there :unknown)))
     (if (eq known :unknown)
         (let ((found (compile-file-there-p (output-scan-run scan) file directory-number)))
-          (when (< (hash-table-count there) 4096) (setf (gethash key there) found))
+          (when (>= (hash-table-count there) 4096) (clrhash there))
+          (setf (gethash key there) found)
           found)
         known)))
 
@@ -732,7 +734,8 @@ time as it comes, each piece handed to the editor (HAND-OUTPUT) once its
 lines of note are found; a character cut by the end of a piece goes with
 the next. Past JOB's most octets (*COMPILE-OUTPUT-LIMIT*) the output is read
 on and counted, not kept. Once PROCESS, the command, has ended, what its
-programs still write is read for *COMPILE-OPEN-GRACE* seconds more, then
+programs still write is read for *COMPILE-OPEN-GRACE* seconds more (the time
+spent waiting for the editor to take output in not counted), then
 reading stops, the output said held open, however much is still written;
 stopped, reading stops once the command and its session have ended,
 whatever outside it holds the output open."
@@ -769,7 +772,10 @@ whatever outside it holds the output open."
                 (incf filled got)
                 (let ((ready (- filled (tuatara.text:octets-pending piece 0 filled))))
                   (when (or (plusp ready) (= filled (length piece)))
-                    (give (if (plusp ready) ready filled))))))
+                    ;; the grace counts the time spent reading, not that spent waiting for the editor
+                    (let ((before (get-internal-real-time)))
+                      (give (if (plusp ready) ready filled))
+                      (when ended-at (incf ended-at (- (get-internal-real-time) before))))))))
        ;; at every pass, written to or not: once the command has ended, the programs it
        ;; left are given a moment, and a compile stopped ends with its session
        (unless (sb-ext:process-alive-p process)
@@ -800,7 +806,7 @@ ended."
                        (not (sb-ext:process-alive-p process)))
              do (sleep 0.01))
        (read-compile-output job (sb-sys:fd-stream-fd (sb-ext:process-output process)) process)
-       (sb-ext:process-wait process)
+       (tuatara.io:wait-for-program process)
        (setf (compile-job-exit job) (list (sb-ext:process-status process) (sb-ext:process-exit-code process))
              (compile-job-ended job) (get-internal-real-time)))
      :job job :input nil :output :stream :error :output :directory (compile-run-directory run)
@@ -815,7 +821,7 @@ rope; none for (:BACK N), octets to take away."
         ((tuatara.text:rope-p piece) (tuatara.text:rope-octet-length piece))
         (t (length piece))))
 
-(defun joined-octets (pieces)
+(defun pieces-octets (pieces)
   "PIECES, octet vectors or ropes, one after another in one octet vector."
   (let ((all (make-array (reduce #'+ pieces :key #'piece-size) :element-type '(unsigned-byte 8))) (at 0))
     (dolist (piece pieces all)
@@ -831,7 +837,7 @@ one, so that the text is not cut into a leaf for each line written."
   (let ((ropes '()) (small '()))
     (flet ((join-small ()
              (when small
-               (push (tuatara.text:octets->rope (joined-octets (nreverse small))) ropes)
+               (push (tuatara.text:octets->rope (pieces-octets (nreverse small))) ropes)
                (setf small '()))))
       (dolist (piece pieces)
         (if (tuatara.text:rope-p piece)
@@ -868,7 +874,7 @@ the tree changes (TUATARA.BUFFER:BUFFER-INSERT)."
                          (tuatara.buffer:buffer-insert buffer end (if (and (null (rest run))
                                                                            (not (tuatara.text:rope-p (first run))))
                                                                       (first run)
-                                                                      (joined-octets run))))))))
+                                                                      (pieces-octets run))))))))
     (setf (tuatara.buffer:buffer-undo-stack buffer) '() (tuatara.buffer:buffer-redo-stack buffer) '())
     (tuatara.buffer:buffer-mark-saved buffer)
     (let ((end (tuatara.buffer:buffer-size buffer)))
@@ -1032,6 +1038,10 @@ that two never run at once. True when it started or is to start."
           ((not (y-or-n-p* "Stop the running compile?" :details "This one runs once it has ended."))
            (message "Not run: the compile running goes on")
            nil)
+          ;; the compile running may have ended while the question waited
+          ((null (setf before (compile-under-way buffer)))
+           (start-compile-now buffer command directory)
+           t)
           (t (setf (compile-job-then before) (lambda () (start-compile-now buffer command directory)))
              (when (tuatara.runtime:job-running-p before)
                (tuatara.runtime:job-stop before))

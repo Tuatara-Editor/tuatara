@@ -218,12 +218,41 @@ there is none before END or the paragraph's end (:B)."
                    ((eq class :l) (return 0))
                    ((member class '(:r :al)) (return 1))))))
 
+(defun first-strong-isolates (scratch n)
+  "Set the TYPES of each first-strong isolate (:FSI) among SCRATCH's first N
+characters to :RLI when the first letter inside it, the isolates within passed
+over, is written from right to left (:R or :AL), else to :LRI (rule X5c). An
+isolate with no end runs to the paragraph's end. MATCH must be filled in
+\(MATCHING-ISOLATES). Complexity: O(n), one pass from the end backwards."
+  (let ((classes (bidi-scratch-classes scratch)) (types (bidi-scratch-types scratch))
+        (match (bidi-scratch-match scratch))
+        ;; for each depth of matched isolates, the first strong level after the place reached: 0, 1, or -1 for none
+        (seen (bidi-scratch-stack scratch))
+        (depth 0))
+    (declare (type fixnum depth))
+    (setf (aref seen 0) -1)
+    (loop for i from (1- n) downto 0
+          for class = (svref classes i)
+          for matched = (>= (aref match i) 0)
+          do (cond ((eq class :b) (setf depth 0 (aref seen 0) -1))
+                   ((and (eq class :pdi) matched) (incf depth) (setf (aref seen depth) -1))
+                   ((isolate-initiator-p class)
+                    (let ((inside (aref seen depth)))
+                      (when (eq class :fsi) (setf (svref types i) (if (eql inside 1) :rli :lri))))
+                    (if matched
+                        (decf depth)
+                        ;; what follows an isolate with no end is inside it, out of sight of all before
+                        (setf (aref seen depth) -1)))
+                   ((eq class :l) (setf (aref seen depth) 0))
+                   ((member class '(:r :al)) (setf (aref seen depth) 1))))))
+
 (defun explicit-levels (scratch n paragraph-level)
   "Give each of SCRATCH's first N characters its embedding level in LEVELS as
 the embeddings, overrides and isolates around it say, and its class in
-TYPES as an override changes it (rules X1 to X8)."
+TYPES as an override changes it (rules X1 to X8). A first-strong isolate's
+TYPES must say whether it is taken as :RLI or :LRI (FIRST-STRONG-ISOLATES)."
   (let ((classes (bidi-scratch-classes scratch)) (types (bidi-scratch-types scratch))
-        (levels (bidi-scratch-levels scratch)) (match (bidi-scratch-match scratch))
+        (levels (bidi-scratch-levels scratch))
         (stack-level (bidi-scratch-stack-level scratch))
         (stack-override (bidi-scratch-stack-override scratch))
         (stack-isolate (bidi-scratch-stack-isolate scratch))
@@ -257,13 +286,8 @@ TYPES as an override changes it (rules X1 to X8)."
                      ((zerop overflow-isolates) (incf overflow-embeddings)))))
             ((:rli :lri :fsi)
              (setf (aref levels i) (top))
-             (overridden i)
-             (let* ((odd (case class
-                           (:rli t)
-                           (:lri nil)
-                           (t (let ((end (if (minusp (aref match i)) n (aref match i))))
-                                (eql 1 (first-strong-level classes (1+ i) end))))))
-                    (level (next-level odd)))
+             (let ((level (next-level (eq (svref types i) :rli))))
+               (overridden i)
                (cond ((and (<= level +bidi-max-depth+) (zerop overflow-isolates) (zerop overflow-embeddings))
                       (incf valid-isolates)
                       (push-entry level nil t))
@@ -481,6 +505,7 @@ garbage. Complexity: O(n), but for brackets O(n × 63)."
          (paragraph-level (or paragraph-level (first-strong-level classes 0 n) 0)))
     (replace types classes :end2 n)
     (matching-isolates scratch n)
+    (first-strong-isolates scratch n)
     (explicit-levels scratch n paragraph-level)
     (replace explicit levels :end2 n)
     (dotimes (run (level-runs scratch n))
@@ -743,10 +768,14 @@ lines.")
   "The most characters a paragraph of a text no longer shown keeps room for
 after a layout (FORGET-UNUSED-PARAGRAPHS): one larger is let go of.")
 
+(defun paragraph-octets-for (n)
+  "The octets a paragraph's arrays take with room for N characters, about: an
+offset, a class and a level for each."
+  (* (+ 8 8 1) n))
+
 (defun paragraph-octets (paragraph)
   "The octets PARAGRAPH's arrays take, about."
-  (+ (* 8 (length (bidi-paragraph-bytes paragraph))) (* 8 (length (bidi-paragraph-classes paragraph)))
-     (length (bidi-paragraph-levels paragraph))))
+  (paragraph-octets-for (length (bidi-paragraph-bytes paragraph))))
 
 (defun bidi-cache-octets (cache)
   "The octets what CACHE keeps takes, about: its paragraphs and the room they
@@ -815,7 +844,7 @@ CACHE's others for them."
   (let ((size (length (bidi-paragraph-bytes paragraph))))
     (when (> n size)
       (let ((size (max (floor (* 3 n) 2) (floor (* 3 size) 2) 64)))
-        (make-paragraph-room cache paragraph (- (* 17 size) (paragraph-octets paragraph)))
+        (make-paragraph-room cache paragraph (- (paragraph-octets-for size) (paragraph-octets paragraph)))
         (setf (bidi-paragraph-bytes paragraph) (replace (make-array size :element-type 'fixnum)
                                                         (bidi-paragraph-bytes paragraph) :end2 keep)
               (bidi-paragraph-classes paragraph) (make-array size :initial-element :l)
@@ -887,8 +916,10 @@ O(paragraphs kept) after."
                            (:l 0) (:r 1))))
              (stored (and inside (or (> (- from line-start) reach)
                                      (direction-controls-between-p rope line-start from)))))
-        (let ((room (octet-characters rope from to)))
-          (fill-paragraph cache (free-paragraph cache (* 26 room)) rope from to direction level stored room)))))
+        (let* ((room (octet-characters rope from to))
+               ;; its arrays made half as large again as its characters (PARAGRAPH-ROOM)
+               (paragraph (free-paragraph cache (paragraph-octets-for (floor (* 3 room) 2)))))
+          (fill-paragraph cache paragraph rope from to direction level stored room)))))
 
 ;;; Arabic letters joined, for a frontend that cannot join them itself
 

@@ -305,7 +305,7 @@ and \\[global-text-direction-mode] switches it while the editor runs."
   :example "'((org-mode . :right-to-left) (csv-mode . nil))"
   :values ((:auto "in the order read") (:right-to-left "right to left") (:left-to-right "left to right"))
   :values-doc "- :auto: the order they are read, each line from left to right or
-  from right to left as its first letter is written (the default).
+  from right to left as its first letter is written (the standard).
 - :right-to-left: the order they are read, every line from right to left,
   whatever its first letter.
 - :left-to-right: the order they are read, every line from left to right,

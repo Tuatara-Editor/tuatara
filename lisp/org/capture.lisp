@@ -270,12 +270,23 @@ says, \\[org-capture-kill] throws it away; either way you are back where you wer
 (define-key *org-capture-keymap* "C-c C-k" 'org-capture-kill)
 (define-key *org-capture-keymap* "C-c C-w" 'org-capture-refile)
 
+(defvar *org-agenda-main-file-asked* nil
+  "True while ORG-AGENDA-MAIN-FILE looks among the files the agenda's file
+functions give, so that a function asking for the main file is not asked again.")
+
 (defun org-agenda-main-file ()
   "The agenda's main file, a native path, which a capture template's # file:
-*org-agenda-files* names. It is the first of *ORG-AGENDA-FILES* when it is a
-file, else agenda.org in the directory it names or its pattern's directory."
-  (let* ((first (or (first *org-agenda-files*) "~/org/agenda.org"))
-         (path (tuatara.io:native (tuatara.io:expand-path first))))
+*org-agenda-files* names. It is the first of *ORG-AGENDA-FILES* (when that
+holds none, the first the agenda's file functions give) when it is a file, else
+agenda.org in the directory it names or its pattern's directory. Refused in
+words when the agenda has no file."
+  (let* ((first (or (first *org-agenda-files*)
+                    (and (not *org-agenda-main-file-asked*)
+                         (let ((*org-agenda-main-file-asked* t))
+                           (first (org-agenda-files-in-force))))
+                    (refuse "The agenda has no file: set *org-agenda-files*")))
+         (path (agenda-file-native first)))
+    (unless path (refuse "The agenda's first file, ~a, is no path" first))
     (multiple-value-bind (kind directory) (agenda-file-kind first path)
       (if (eq kind :file) path (tuatara.io:path-join directory "agenda.org")))))
 
@@ -466,10 +477,15 @@ back to where you were; with its template's clock, clock it."
 (define-command org-capture-refile (:cursors :once)
   "File the text of this *Capture* buffer under a heading chosen as
 \\<org-mode>\\[org-refile] chooses one, instead of where its template says."
-  (let ((capture (tuatara.buffer:buffer-local (current-buffer) 'org-capture)))
-    (unless capture (refuse "This is no capture buffer"))
-    (multiple-value-bind (target at) (org-read-refile-target "File the capture under: " (current-buffer))
-      (org-capture-finish target at))))
+  (org-capture-here)
+  (multiple-value-bind (target at) (org-read-refile-target "File the capture under: " (current-buffer))
+    (org-capture-finish target at)))
+
+(defun org-capture-here ()
+  "What the current *Capture* buffer's capture holds (its description, template
+target, clock settings and day, a property list); refused in words when the
+buffer is no capture buffer."
+  (or (tuatara.buffer:buffer-local (current-buffer) 'org-capture) (refuse "This is no capture buffer")))
 
 (defun org-capture-finish (&optional elsewhere elsewhere-at)
   "File the text of the current *Capture* buffer where its template says, or
@@ -477,9 +493,8 @@ under ELSEWHERE, a target (:olp FILE TITLE ...), the heading beginning at the
 character ELSEWHERE-AT of several with those titles; go back to where the
 capture began."
   (let* ((buffer (current-buffer))
-         (capture (tuatara.buffer:buffer-local buffer 'org-capture))
+         (capture (org-capture-here))
          (text (string-right-trim '(#\Space #\Tab #\Newline) (tuatara.buffer:buffer-string buffer))))
-    (unless capture (refuse "This is no capture buffer"))
     (destructuring-bind (&key description target clock-in clock-resume started day) capture
       (when elsewhere (setf target elsewhere))
       (if (zerop (length text))
@@ -498,6 +513,6 @@ capture began."
 (define-command org-capture-kill (:cursors :once)
   "Throw away what this *Capture* buffer holds, and go back to where you were."
   (let ((buffer (current-buffer)))
-    (unless (tuatara.buffer:buffer-local buffer 'org-capture) (refuse "This is no capture buffer"))
+    (org-capture-here)
     (org-capture-done buffer)
     (message "Capture thrown away")))

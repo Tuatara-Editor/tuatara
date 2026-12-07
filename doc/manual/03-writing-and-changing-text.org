@@ -335,7 +335,9 @@ Filling re-flows a paragraph so that no line is longer than the fill column,
 which is 80 as standard. The words stay in order, and the text that starts each
 line (an indent, a ~>~ for a quotation, a comment mark) is kept. Each item of a
 list is filled as a paragraph of its own, and its lines go on under its words,
-past the mark and any check box: =- [ ] a task= continues six columns in.
+past the mark and any check box: =- [ ] a task= continues six columns in. A
+line with no words, only such marks (a rule of hyphens =---=, a ~>~ alone in a
+quotation), ends a paragraph and is left as it is.
 
 *** Commands
 
@@ -476,6 +478,8 @@ stays. A line longer than 16 MiB would have its column tried on its first
 
 A selection of any size can be sorted by line, reversed or cleared of duplicate
 lines: past 32 MB or about four million lines the work goes to disk in pieces.
+A piece holds each of its lines whole, so a single line too long for the memory
+free (or of 4 GiB or more) stops the job before it starts, and nothing changes.
 =sort-paragraphs=, =sort-pages=, =sort-regexp-fields= and the sorts of records
 in a CSV file or a log work in memory alone, up to the same limits. Past them
 they say so and change nothing.

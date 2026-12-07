@@ -34,18 +34,18 @@ in order, for WITHIN-RANGES-P."
       (walk tree))
     (loop with from = 0
           do (multiple-value-bind (start end group-starts group-ends)
-                 (cl-ppcre:scan "(?im)^(?:\\*+ |[ \\t]*#\\+(begin|end)_(\\S+))" text :start from)
+                 (cl-ppcre:scan *org-block-line-scanner* text :start from)
                (unless start (return))
-               (let ((kind (and (aref group-starts 0) (subseq text (aref group-starts 0) (aref group-ends 0))))
-                     (name (and (aref group-starts 1)
-                                (string-downcase (subseq text (aref group-starts 1) (aref group-ends 1))))))
-                 (cond ((null kind)
-                        (when (laid-out-block-p open) (push (cons opened start) ranges))
-                        (setf open nil))
-                       ((string-equal kind "begin") (unless open (setf open name opened start)))
-                       ((equal name open) (setf open nil))))
+               (let* ((kind (and (aref group-starts 0) (subseq text (aref group-starts 0) (aref group-ends 0))))
+                      (name (and (aref group-starts 1)
+                                 (string-downcase (subseq text (aref group-starts 1) (aref group-ends 1)))))
+                      (now (org-block-open-after kind name open)))
+                 (cond ((and now (not open)) (setf opened start))
+                       ;; a headline ends a block not closed; the parse has the ones that were
+                       ((and open (null kind)) (push (cons opened start) ranges)))
+                 (setf open now))
                (setf from (max end (1+ start)))))
-    (when (laid-out-block-p open)
+    (when open
       (push (cons opened (length text)) ranges))
     ;; nested and overlapping parts made one, so that one range at most holds a place
     (let ((merged '()))
@@ -54,11 +54,6 @@ in order, for WITHIN-RANGES-P."
             (setf (car merged) (cons (caar merged) (max (cdar merged) (cdr range))))
             (push range merged)))
       (coerce (nreverse merged) 'simple-vector))))
-
-(defun laid-out-block-p (name)
-  "True when NAME, the name of a block as #+begin_NAME writes it in lower case,
-is of a block whose contents are not prose (*ORG-LAID-OUT-BLOCKS*)."
-  (and name (member name *org-laid-out-blocks* :test #'string=) t))
 
 (defun within-ranges-p (ranges position)
   "True when POSITION is within one of RANGES, a vector of (START . END) in

@@ -96,12 +96,20 @@ text as SPEC says counts its files again in the line under it."
 
 ;;; Finding, as a job of the list
 
-(define-record (rimu-search (:include tuatara.runtime:job) (:constructor make-rimu-search (buffer spec)) (:copier nil))
+(define-record (rimu-search (:include tuatara.runtime:job)
+                            (:constructor make-rimu-search
+                                (buffer spec &aux (name-test (let ((pattern (getf spec :pattern)))
+                                                               (if (and pattern (tuatara.syntax:case-fold-p pattern))
+                                                                   #'char-equal
+                                                                   #'char=)))))
+                            (:copier nil))
   "Files being found for the rimu list BUFFER, a job (TUATARA.RUNTIME:JOB):
-SPEC, what is searched for (RIMU-FOUND-P); SEEN, how many files were looked
-at; while duplicates are compared, the car of DONE the octets summed of
-TOTAL; LISTING, what was found, once done or stopped."
+SPEC, what is searched for (RIMU-FOUND-P); NAME-TEST, how a name's
+characters are compared with the pattern's, as its case says; SEEN, how many
+files were looked at; while duplicates are compared, the car of DONE the
+octets summed of TOTAL; LISTING, what was found, once done or stopped."
   (spec nil :documentation "What RIMU-SEARCH looks for, as RIMU-FOUND-P takes it.")
+  (name-test #'char= :documentation "How RIMU-SEARCH compares a name's characters with its pattern's.")
   (seen 0 :documentation "How many files RIMU-SEARCH has looked at.")
   (done (list 0)
         :documentation "A list whose car counts the octets summed so far while RIMU-SEARCH compares duplicates.")
@@ -129,8 +137,8 @@ through, from 0 to 99; NIL while they are counted."
                        (rimu-search-what (rimu-search-spec job)) (rimu-search-seen job))
   :verb (format nil "find ~a" (rimu-search-what (rimu-search-spec job)))
   :left-words (if (eq (getf (rimu-search-spec job) :kind) :duplicates)
-      "no duplicates listed"
-      "the files found so far listed")
+                  "no duplicates listed"
+                  "the files found so far listed")
   :at-exit :quiet)
 
 (defmethod tuatara.runtime:job-holds-queue-p ((job rimu-search))
@@ -144,8 +152,7 @@ is one JOB looks for by name or by text."
          (directory-p (uiop:string-suffix-p relative "/"))
          (name (tuatara.io:native-file-name relative)))
     (ecase (getf spec :kind)
-      (:name (let ((pattern (getf spec :pattern)))
-               (glob-match pattern name :test (if (tuatara.syntax:case-fold-p pattern) #'char-equal #'char=))))
+      (:name (glob-match (getf spec :pattern) name :test (rimu-search-name-test job)))
       (:text (and (not directory-p)
                   (lines-on-disk path relative (getf spec :directory) (getf spec :text)
                                  :cancel (rimu-search-cancel job) :most 1 :parallel nil))))))

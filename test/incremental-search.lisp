@@ -110,6 +110,15 @@
     ;; nor after C-g, or a search that found nothing
     (is = 0 (point-after "C-s b C-g C-s"))
     (is = 0 (point-after "C-s q RET C-s")))
+  ;; going on after RET keeps no history: nothing takes it back once the question is closed
+  (flet ((history-after (keys)
+           (let ((length nil))
+             (run-keys (list keys (lambda ()
+                                    (setf length (length (tuatara.defaults::search-state-history
+                                                          tuatara.defaults::*search-finished*)))))
+                       :text "xb yb zb")
+             length)))
+    (is = (history-after "C-s b RET") (history-after "C-s b RET C-s C-s C-s C-r")))
   ;; its matches stay lit after RET, the one C-s and C-r are on as the current one,
   ;; and after other keys too, till C-g
   (flet ((faces (keys)

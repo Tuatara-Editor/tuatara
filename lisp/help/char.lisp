@@ -155,8 +155,8 @@ marked."
                  (format out "  width        ~d column~:p~%" columns)))))
       (let ((face (face-shown-at buffer position)))
         (when face (format out "  face         ~(~s~)~%" face)))
-      (format out "  mode         ~(~a~)~@[, the language ~(~a~)~]~%" (type-of mode) (and language
-                                                                                          (language-name language)))
+      (format out "  mode         ~(~a~)~@[, the language ~(~a~)~]~%" (type-of mode)
+              (and language (language-name language)))
       (when (and syntax char)
         (let ((nodes (tuatara.syntax:node-ancestry syntax position end)))
           (when nodes

@@ -248,31 +248,39 @@ second line says how long the header is (\"data N\"), up to
 
 (defun journal-unread-why (fd path)
   "Why the journal open as file descriptor (FD), which READ-JOURNAL-HEADER does
-not read, is left alone, in words: an older release wrote it, or this release
-cannot read it. PATH names it in messages."
-  (let ((older (nth-value 1 (read-journal-header fd path))))
-    (if (and older (< older +journal-version+))
-        "an older release of Tuatara wrote it, which can put the file back"
-        "this release cannot read it")))
+not read, is left alone, in words: an older release wrote it, it is damaged,
+or this release cannot read it. PATH names it in messages."
+  (let ((version (nth-value 1 (read-journal-header fd path))))
+    (cond ((null version) "this release cannot read it")
+          ((< version +journal-version+) "an older release of Tuatara wrote it, which can put the file back")
+          ((= version +journal-version+) "it is damaged")
+          (t "this release cannot read it"))))
 
 (defun read-journal-header (fd path)
   "What the journal open as file descriptor (FD) says, as a property list:
 :DEV, :INO, :BORN (0 for none), :SIZE and :MTIME of the file it is of, :MADE,
 when the journal was made, :NEW, the length the save gave it, :DATA, where
 its octets begin, :TOKEN, the save's note in the state directory, and
-:RANGES, the stretches (START . END) of the file they are; NIL when it is not
-a journal this release reads, and then as a second value the version a
-journal of another release names in its heading, if it is one. PATH names it
+:RANGES, the stretches (START . END) of the file they are, in order and
+apart. NIL when it is not a journal this release reads, and then as a second
+value the version its heading names, if it has one: that of another release,
+or this release's for a journal damaged. A journal is damaged when a number
+is past what a file offset holds, its octets would begin inside the header or
+past +JOURNAL-HEADER-MOST+, or its ranges are out of order, past the file's
+larger length a page rounded up, or past the journal's own end. PATH names it
 in messages."
   (let* ((lines (journal-header-lines fd path))
-         (fields '()) (ranges '()))
+         (fields '()) (ranges '()) (taken (1+ (length (first lines)))))
     (flet ((numbers (line words)
              (let ((parts (uiop:split-string line :separator " ")))
                (and (= (length parts) (1+ words))
                     (let ((numbers (mapcar (lambda (part)
-                                             (tuatara.text:whole-number part :digits-only t :most-digits 30))
+                                             (tuatara.text:whole-number part :digits-only t :most-digits 19))
                                            (rest parts))))
-                      (and (every #'identity numbers) numbers))))))
+                      ;; each one an offset or a time the system takes: a signed 64-bit number
+                      (and (every (lambda (n) (and n (< n (ash 1 63)))) numbers) numbers)))))
+           (damaged ()
+             (return-from read-journal-header (values nil +journal-version+))))
       (unless (equal (first lines) (format nil "~a ~d" *journal-heading* +journal-version+))
         ;; a journal of another release: its version said
         (return-from read-journal-header
@@ -282,33 +290,44 @@ in messages."
                               line :start (length prefix) :digits-only t :most-digits 9
                                    :end (or (position-if-not #'tuatara.text:ascii-digit-p line :start (length prefix))
                                             (length line))))))))
-      (dolist (line (rest lines) nil)
+      (dolist (line (rest lines) (damaged))
+        (incf taken (1+ (length line)))
         (let* ((word (subseq line 0 (or (position #\Space line) (length line))))
                (key (cdr (assoc word
                                 '(("born" . :born) ("made" . :made) ("size" . :size) ("new" . :new) ("data" . :data)
                                   ("time" . :mtime))
                                 :test #'string=))))
           (cond ((string= word "end")
-                 (return (and (every (lambda (key) (getf fields key))
-                                     '(:dev :born :made :size :new :mtime :data :token))
-                              (list* :ranges (nreverse ranges) fields))))
+                 (unless (every (lambda (key) (getf fields key)) '(:dev :born :made :size :new :mtime :data :token))
+                   (damaged))
+                 (setf ranges (nreverse ranges))
+                 (let ((page (sb-posix:getpagesize)) (data (getf fields :data)))
+                   ;; its octets begin after the header and no later than its room
+                   (unless (and (<= taken data (* page (ceiling +journal-header-most+ page)))
+                                (loop for ((nil . end) next) on ranges
+                                      always (or (null next) (<= end (car next))))
+                                (<= (if ranges (cdar (last ranges)) 0)
+                                    (* page (ceiling (max (getf fields :size) (getf fields :new)) page)))
+                                (<= (+ data (if ranges (cdar (last ranges)) 0)) (stamp-size (fd-stamp fd path))))
+                     (damaged)))
+                 (return (list* :ranges ranges fields)))
                 ((string= word "token")
                  (let ((token (subseq line (min (length line) 6))))
-                   (unless (token-name-p token) (return nil))
+                   (unless (token-name-p token) (damaged))
                    (setf (getf fields :token) token)))
                 ((string= word "file")
                  (let ((n (numbers line 2)))
-                   (unless n (return nil))
+                   (unless n (damaged))
                    (setf (getf fields :dev) (first n) (getf fields :ino) (second n))))
                 (key
                  (let ((n (numbers line 1)))
-                   (unless n (return nil))
+                   (unless n (damaged))
                    (setf (getf fields key) (first n))))
                 ((string= word "range")
                  (let ((n (numbers line 2)))
-                   (unless (and n (< (first n) (second n))) (return nil))
+                   (unless (and n (< (first n) (second n))) (damaged))
                    (push (cons (first n) (second n)) ranges)))
-                (t (return nil))))))))
+                (t (damaged))))))))
 
 (defun journal-refusal (journal path target-stamp)
   "Why the journal open as file descriptor JOURNAL, at PATH, is not to be used

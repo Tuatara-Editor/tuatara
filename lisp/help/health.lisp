@@ -125,7 +125,7 @@ yet: the program loading grammars had ended and is started anew."
   "How FRONTEND draws with RENDERER, measured (FRONTEND-MEASURE-DRAWING); NIL
 when the measuring fails, which is noted in the debug log."
   (ignoring-errors-reported ("measuring drawing with ~(~a~)" renderer)
-                            (tuatara.frontend:frontend-measure-drawing frontend renderer)))
+    (tuatara.frontend:frontend-measure-drawing frontend renderer)))
 
 (defun start-health-check ()
   "Start checking every language's grammar and rules in the background, a
@@ -244,9 +244,11 @@ screen (COLUMN-TEXT) and one more."
   "DIRECTORIES as the report names them: each once, short (ABBREVIATED-PATH), those
 that are not there said so."
   (format nil "~{~a~^, ~}"
-          (mapcar (lambda (d) (format nil "~a~:[ (not there)~;~]" (abbreviated-path d) (probe-file d)))
+          (mapcar (lambda (d) (format nil "~a~:[ (not there)~;~]" (abbreviated-path d) (tuatara.io:path-kind d)))
                   (remove-duplicates directories :test #'equal :from-end t
-                                     :key (lambda (d) (namestring (or (probe-file d) d)))))))
+                                     :key (lambda (d)
+                                            (string-right-trim "/" (or (tuatara.io:real-path-or-parent d)
+                                                                       (tuatara.io:native d))))))))
 
 (defun health-put-words (words column width)
   "Add WORDS to the report, a space between each, the line broken before a
@@ -618,16 +620,15 @@ For each language, whether its tree-sitter grammar is found, and whether each
 set of its rules is there and works (colours, indentation, selection, other
 languages inside it, local names, definitions), with its formatter and
 language server; then each major mode with its language, comment marker, tabs
-and the files it is chosen for; then what failed, and why, settings holding
-a value they do not take among it. Where the init file
-and grammars are, how the editor reaches the clipboard, and whether the
-sandbox that shuts in the programs decoding files works (bubblewrap, bwrap:
-no network, no file but the one decoded), and which programs decode which
-files, come first. In a window, how fast it is drawn each way it can be
-\(GL, Vulkan: *GUI-RENDERER*), measured by a copy of Tuatara opened for a
-moment for each and holding a key down, and which way to use. In
-the report, \\<help-mode>\\[revert-buffer] checks again and \\[quit-window]
-closes it."
+and the files it is chosen for; then what failed, and why, settings holding a
+value they do not take among it. Where the init file and grammars are, how the
+editor reaches the clipboard, and whether the sandbox that shuts in the
+programs decoding files works (bubblewrap, bwrap: no network, no file but the
+one decoded), and which programs decode which files, come first. In a window,
+how fast it is drawn each way it can be \(GL, Vulkan: *GUI-RENDERER*),
+measured by a copy of Tuatara opened for a moment for each and holding a key
+down, and which way to use. In the report, \\<help-mode>\\[revert-buffer]
+checks again and \\[quit-window] closes it."
   (if (health-check-running)
       (message "Already checking; the report comes when it is ready")
       (take-in-soon (start-health-check) *health-wait* "Checking the languages' rules"

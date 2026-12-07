@@ -322,23 +322,23 @@ how many are saved or being saved."
       (say)
       started)))
 
+(defun changed-file-buffers (buffers)
+  "Those of BUFFERS that visit a file and have changes not saved, in order."
+  (remove-if-not (lambda (buffer) (and (tuatara.buffer:buffer-file buffer) (tuatara.buffer:buffer-modified-p buffer)))
+                 buffers))
+
 (defun save-buffers-where (test words)
   "Save each buffer visiting a file with changes not saved that TEST, a
 function of the buffer, is true of, and say WORDS of them as
 SAVE-BUFFERS-SAYING does; how many are saved or being saved."
-  (save-buffers-saying (remove-if-not (lambda (buffer) (and (tuatara.buffer:buffer-file buffer)
-                                                            (tuatara.buffer:buffer-modified-p buffer)
-                                                            (funcall test buffer)))
-                                      tuatara.buffer:*buffers*)
-                       words))
+  (save-buffers-saying (remove-if-not test (changed-file-buffers tuatara.buffer:*buffers*)) words))
 
 (define-command save-some-buffers (:cursors :once)
   "Save every buffer visiting a file with changes not saved, after asking once,
-the files named beside the question: the files a rename across a project
-changed, say. In a
-client of an editor running in the background, the client's own buffers."
-  (let ((changed (remove-if-not (lambda (b) (and (tuatara.buffer:buffer-file b) (tuatara.buffer:buffer-modified-p b)))
-                                (client-buffers))))
+the files named beside the question: after a rename across a project, the
+files it changed. In a client of an editor running in the background, the
+client's own buffers."
+  (let ((changed (changed-file-buffers (client-buffers))))
     (cond ((null changed) (message "(No files need saving)"))
           ((let ((*buffers-asked-about* changed)
                  (path-of (lambda (b) (abbreviated-path (buffer-visited-name b)))))
@@ -391,8 +391,8 @@ save to), every change then written to its auto-saved copy."
 buffers visiting files, and of those made by \\[new-empty-buffer]
 \(SAVE-BEFORE-GOING): y saves them, and stays when a save is refused or fails;
 n leaves them in auto-saved copies, which \\[recover-file] takes back; \\`C-g'
-stays. Other buffers without a file, such as
-the scratch buffers, are not asked about. In a client of an editor running in
+stays. Other buffers without a file, such as the scratch buffers, are not
+asked about. In a client of an editor running in
 the background, close that client alone, asking nothing but about its
 encrypted buffers, which close with it (CLOSE-CLIENT); its other buffers stay
 in the editor, for another client to take up, and the editor goes on."

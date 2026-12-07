@@ -841,6 +841,36 @@ with y hidden between them and after the last.")
     (with-records (f buffer path) ((list "C-x / s x RET" (line-start-of 1) "m v j j l y") :text *filter-test-pairs*)
       (is equal '("a1" "a3" "a5") tuatara.defaults::*killed-rectangle*)
       (true (tuatara.frontend.fake:fake-frame-showing f "Copied a rectangle of 3 rows, 2 lines hidden by the search filters left out")))
+    ;; cut, changed or written over, the rows of the hidden records are left as they are
+    (let ((cut (format nil "name,n~%,x~%b2,y~%,x~%b4,y~%,x~%b6,y~%"))
+          (changed (format nil "name,n~%Z,x~%b2,y~%Z,x~%b4,y~%Z,x~%b6,y~%")))
+      (setf tuatara.defaults::*killed-rectangle* nil)
+      (with-records (f buffer path) ((list "C-x / s x RET" (line-start-of 1) "m v j j l d") :text *filter-test-pairs*)
+        (is string= cut (tuatara.buffer:buffer-string buffer))
+        (is equal '("a1" "a3" "a5") tuatara.defaults::*killed-rectangle*))
+      (setf tuatara.defaults::*killed-rectangle* nil)
+      (with-records (f buffer path) ((list "C-x / s x RET" (line-start-of 1) "m v j j l c Z C-g C-g")
+                                     :text *filter-test-pairs*)
+        (is string= changed (tuatara.buffer:buffer-string buffer))
+        (is equal '("a1" "a3" "a5") tuatara.defaults::*killed-rectangle*))
+      (with-records (f buffer path) ((list "C-x / s x RET" (line-start-of 1) "m v j j l C-x r t Z RET")
+                                     :text *filter-test-pairs*)
+        (is string= changed (tuatara.buffer:buffer-string buffer)))
+      ;; cut in the background, the store holds the rows cut alone
+      (setf tuatara.defaults::*killed-rectangle* nil)
+      (let ((tuatara.defaults::*rewrite-threshold* 0))
+        (with-records (f buffer path) ((list "C-x / s x RET" (line-start-of 1) "m v j j l d"
+                                             (lambda ()
+                                               (loop repeat 200
+                                                     while (tuatara.runtime:jobs-of (tuatara.command:current-buffer)
+                                                                                    :running t)
+                                                     do (sleep 0.02))))
+                                       :text *filter-test-pairs*)
+          (is string= cut (tuatara.buffer:buffer-string buffer))
+          (is equal '("a1" "a3" "a5") (let ((kept tuatara.defaults::*killed-rectangle*))
+                                        (if (tuatara.defaults::rectangle-source-p kept)
+                                            (tuatara.defaults::source-texts kept)
+                                            kept))))))
     (with-records (f buffer path)
       ((list "C-x / s x RET" (line-start-of 1) "m v j j l M-w" (see-kill)) :text *filter-test-pairs*)
 (is string= (format nil "a1~%a3~%a5") *seen-kill*))
@@ -852,6 +882,25 @@ with y hidden between them and after the last.")
     (with-records (f buffer path) ((list (line-start-of 1) "V j j y" (see-kill)) :text *filter-test-pairs*)
       (is string= (format nil "a1,x~%b2,y~%a3,x~%") *seen-kill*)
       (false (tuatara.frontend.fake:fake-frame-showing f "left out")))))
+
+(define-test (search-filters rectangle-past-cursors-limit-leaves-hidden-rows)
+  ;; c on a rectangle taller than the cursors may be stores and empties the rows shown alone, those out of sight
+  ;; in the background too
+  (let ((tuatara-user:*cursors-limit* 2)
+        (tuatara-user:*split-limit-ask* nil))
+    (setf tuatara.defaults::*killed-rectangle* nil)
+    (with-records (f buffer path) ((list "C-x / s x RET" (line-start-of 1) "m v j j l c Z C-g C-g"
+                                         (lambda ()
+                                           (tuatara.runtime:wait-until
+                                            (lambda () (null (tuatara.runtime:jobs-of (tuatara.command:current-buffer)
+                                                                                      :running t)))
+                                            4)))
+                                   :text *filter-test-pairs*)
+      (is string= (format nil "name,n~%Z,x~%b2,y~%Z,x~%b4,y~%Z,x~%b6,y~%") (tuatara.buffer:buffer-string buffer))
+      (is equal '("a1" "a3" "a5") (let ((kept tuatara.defaults::*killed-rectangle*))
+                                    (if (tuatara.defaults::rectangle-source-p kept)
+                                        (tuatara.defaults::source-texts kept)
+                                        kept))))))
 
 (define-modal-test (search-filters copies-take-folds-whole)
   ;; a folded Org subtree is copied whole: folds are not search filters
@@ -1516,6 +1565,8 @@ tiny pieces, a few lines each, so that a small text exercises it."
       (setf tuatara.defaults::*search-lit* nil tuatara.defaults::*search-lit-shown* nil)
       (tuatara.buffer:kill-buffer other)))
   (is string= "(?<y>a)\\3\\\\1" (tuatara.defaults::shift-group-references "(?<y>a)\\1\\\\1" 2))
+  ;; a condition on a group's number names the group further on too
+  (is string= "(a)?(?(3)b|c)" (tuatara.defaults::shift-group-references "(a)?(?(1)b|c)" 2))
   ;; a set and \Q...\E hold no references, and a number past the groups is a character
   (is string= "[\\1](a)\\2\\Q\\1\\E\\12" (tuatara.defaults::shift-group-references "[\\1](a)\\1\\Q\\1\\E\\12" 1))
   ;; literal text lit as itself, letters beyond ASCII too

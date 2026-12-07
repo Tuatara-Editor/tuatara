@@ -97,27 +97,47 @@ as a second value for a text larger than *VC-GUTTER-MAX-BYTES*."
                   (tuatara.text:make-anchor version (tuatara.buffer:buffer-goto-line buffer last))
                   kind)))
 
-(defun hunk-marks (buffer hunks)
-  "Turn HUNKS into marks anchored in BUFFER's current version: a vector in
-order of place, or NIL for none. Where two would share a line, the first
-keeps it."
-  (let ((marks '()) (taken -1) (lines (tuatara.buffer:buffer-line-count buffer)))
-    (dolist (h hunks)
-      (destructuring-bind (old-start old-count new-start new-count) h
-        (declare (ignore old-start))
-        (multiple-value-bind (first last kind)
-            (let ((side-first (hunk-side-first new-start new-count)))
-              (if (zerop new-count)
-                  ;; a deletion is after line NEW-START: mark the line that follows the gap, or the last line
-                  (let ((line (min side-first (1- lines)))) (values line line :deleted))
-                  (values side-first
-                          (min (1- lines) (+ side-first new-count -1))
-                          (if (zerop old-count) :added :changed))))
-          (let ((first (max first (1+ taken))))
-            (when (<= first last)
-              (push (line-mark buffer first last kind) marks)
-              (setf taken last))))))
-    (and marks (coerce (nreverse marks) 'simple-vector))))
+(defun hunk-spans (rope hunks)
+  "HUNKS (DIFF-HUNKS) placed in ROPE's text: a list in order of place of
+\(FIRST LAST KIND), the offsets where the first and the last line each covers
+start. Where two would share a line, the first keeps it. For a thread of its
+own. Complexity: one pass over the text up to the last hunk's lines."
+  (let* ((size (tuatara.text:rope-octet-length rope))
+         (lines (1+ (tuatara.text:rope-count-newlines rope 0 size)))
+         (at-line 0) (at 0) (taken -1) (spans '()))
+    (flet ((line-start (line)
+             ;; lines are asked for in order: the walk goes on from the one before
+             (when (> line at-line)
+               (let ((end (tuatara.text:rope-nth-newline rope at size (- line at-line))))
+                 (setf at (if end (1+ end) size) at-line line)))
+             at))
+      (dolist (h hunks)
+        (destructuring-bind (old-start old-count new-start new-count) h
+          (declare (ignore old-start))
+          (multiple-value-bind (first last kind)
+              (let ((side-first (hunk-side-first new-start new-count)))
+                (if (zerop new-count)
+                    ;; a deletion is after line NEW-START: mark the line that follows the gap, or the last line
+                    (let ((line (min side-first (1- lines)))) (values line line :deleted))
+                    (values side-first
+                            (min (1- lines) (+ side-first new-count -1))
+                            (if (zerop old-count) :added :changed))))
+            (let ((first (max first (1+ taken))))
+              (when (<= first last)
+                (push (list (line-start first) (line-start last) kind) spans)
+                (setf taken last))))))
+      (nreverse spans))))
+
+(defun span-marks (version spans)
+  "SPANS (HUNK-SPANS) of the text at VERSION as marks anchored there, so that
+they stand where those lines are in every version after it: a vector in
+order of place, or NIL for none."
+  (and spans
+       (map 'simple-vector
+            (lambda (span)
+              (destructuring-bind (first last kind) span
+                (make-vc-mark (tuatara.text:make-anchor version first) (tuatara.text:make-anchor version last) kind)))
+            spans)))
 
 (define-record (vc-job (:include shown-text-job) (:constructor make-vc-job (buffer version)) (:copier nil))
   "The version-control marks of BUFFER's file worked out in the background
@@ -144,42 +164,59 @@ read as a slice (BUFFER-SLICE), which keeps the mapping while the job reads it."
     (start-shown-text-job
      (make-vc-job buffer nil) 'vc-refresh
      (lambda (job)
-       (let ((cancel (tuatara.runtime:job-cancel job)))
+       (let ((cancel (tuatara.runtime:job-cancel job))
+             (rope (vc-job-rope job)))
          (if compare
              (multiple-value-bind (committed too-large) (committed-line-hashes path :cancel cancel)
                (list (and (or committed too-large) t)
-                     (and committed (diff-hunks committed (rope-line-hashes (vc-job-rope job))))))
+                     (and committed (hunk-spans rope (diff-hunks committed (rope-line-hashes rope))))))
              (list (and (committed-id path :cancel cancel) t) nil))))
      :name "tuatara version control" :slice compare)))
 
 (defmethod tuatara.runtime:job-take-in ((job vc-job))
-  "Put in the marks worked out in the background when the buffer's text is
-still the one compared, else start again; a file git could not be asked
-about is left without marks."
+  "Put in the marks worked out in the background, anchored in the text
+compared, so that they stand where those lines are now; lines edited since
+are marked changed, as edits are. Only when what changed since cannot be
+told (the whole text put in anew) is the look started again. A file git
+could not be asked about is left without marks."
   (let ((buffer (vc-job-buffer job)))
     (when (shown-text-job-taken-p job 'vc-refresh)
-      (destructuring-bind (&optional tracked hunks) (vc-job-result job)
+      (destructuring-bind (&optional tracked spans) (vc-job-result job)
         (setf (tuatara.buffer:buffer-local buffer 'vc-tracked) (and tracked *vc-gutter-enabled* t))
         (when (tuatara.buffer:buffer-local buffer 'vc-tracked)
           (pushnew #'vc-note-edit (tuatara.buffer:buffer-change-functions buffer))
-          (if (eq (vc-job-version job) (tuatara.buffer:buffer-version buffer))
-              (setf (tuatara.buffer:buffer-local buffer 'vc-marks) (hunk-marks buffer hunks))
-              (vc-start-refresh buffer)))))))
+          (let* ((compared (vc-job-version job))
+                 (now (tuatara.buffer:buffer-version buffer))
+                 (stretches (if (eq compared now) '() (tuatara.text:changed-stretches compared now))))
+            (if (eq stretches :whole)
+                (vc-start-refresh buffer)
+                (progn
+                  (setf (tuatara.buffer:buffer-local buffer 'vc-marks) (span-marks compared spans))
+                  (when (and stretches (tuatara.buffer:buffer-indexed-p buffer))
+                    (setf (tuatara.buffer:buffer-local buffer 'vc-edited) t)
+                    (vc-mark-changed-lines buffer (touched-lines buffer (loop for (nil nil from to) in stretches
+                                                                              collect (cons from to)))))))))))))
 
-(defun touched-lines (buffer batch)
-  "The lines of BUFFER's text, as it is after BATCH, that BATCH's edits
-touched: a list of (FIRST . LAST) line ranges, from 0, in order, ranges that
-meet or touch joined. Complexity: O(edits × log lines)."
+(defun touched-lines (buffer stretches)
+  "The lines of BUFFER's text as it is now that STRETCHES reach, a list in
+order of (START . END) byte offsets in it: a list of (FIRST . LAST) line
+ranges, from 0, in order, ranges that meet or touch joined. Complexity:
+O(stretches × log lines)."
   (let ((size (tuatara.buffer:buffer-size buffer)) (ranges '()))
-    (loop for k from 0 below (tuatara.text:batch-edit-count batch)
-          for p of-type fixnum = (tuatara.text:batch-edit-position batch k)
-          do (let ((first (tuatara.buffer:buffer-line-number
-                           buffer (min size (max 0 (- p (tuatara.text:batch-edit-insert-length batch k))))))
-                   (last (tuatara.buffer:buffer-line-number buffer (min size p))))
+    (loop for (start . end) in stretches
+          do (let ((first (tuatara.buffer:buffer-line-number buffer (min size (max 0 start))))
+                   (last (tuatara.buffer:buffer-line-number buffer (min size end))))
                (if (and ranges (<= first (1+ (cdar ranges))))
                    (setf (cdar ranges) (max last (cdar ranges)))
                    (push (cons first last) ranges))))
     (nreverse ranges)))
+
+(defun batch-stretches (batch)
+  "Where the edits of BATCH reached in the text they made, a list in order of
+\(START . END) byte offsets, for TOUCHED-LINES."
+  (loop for k from 0 below (tuatara.text:batch-edit-count batch)
+        for p of-type fixnum = (tuatara.text:batch-edit-position batch k)
+        collect (cons (- p (tuatara.text:batch-edit-insert-length batch k)) p)))
 
 (declaim (inline first-mark-at-or-after))
 (defun first-mark-at-or-after (marks version byte edge)
@@ -210,32 +247,39 @@ Complexity: O(edits × log lines + marks met), and O(marks) more when new
 marks are put in among them."
   (when (and (tuatara.buffer:buffer-local buffer 'vc-tracked) (tuatara.buffer:buffer-indexed-p buffer))
     (setf (tuatara.buffer:buffer-local buffer 'vc-edited) t)
-    (let* ((version (tuatara.buffer:buffer-version buffer))
-           (marks (or (tuatara.buffer:buffer-local buffer 'vc-marks) #()))
-           (added '()))
-      ;; each range's lines no mark covers, marked, with the index among MARKS each goes before
-      (loop for (first . last) in (touched-lines buffer batch)
-            do (let ((high (first-mark-at-or-after marks version (line-after-start buffer last) #'vc-mark-anchor))
-                     (next first))
-                 (loop for j from (first-mark-at-or-after marks version (tuatara.buffer:buffer-goto-line buffer first)
-                                                          #'vc-mark-last)
-                         below high
-                       do (multiple-value-bind (from to) (mark-lines buffer (svref marks j))
-                            (when (< next from)
-                              (push (cons j (line-mark buffer next (1- from) :changed)) added))
-                            (setf next (max next (1+ to)))))
-                 (when (<= next last)
-                   (push (cons high (line-mark buffer next last :changed)) added))))
-      (when added
-        (let ((all (make-array (+ (length marks) (length added)))) (at 0) (from 0))
-          (loop for (index . mark) in (nreverse added)
-                do (replace all marks :start1 at :start2 from :end2 index)
-                   (incf at (- index from))
-                   (setf from index
-                         (svref all at) mark)
-                   (incf at))
-          (replace all marks :start1 at :start2 from)
-          (setf (tuatara.buffer:buffer-local buffer 'vc-marks) all))))))
+    (vc-mark-changed-lines buffer (touched-lines buffer (batch-stretches batch)))))
+
+(defun vc-mark-changed-lines (buffer ranges)
+  "Mark as changed the lines of RANGES, (FIRST . LAST) line ranges of BUFFER's
+text now in order (TOUCHED-LINES), that no mark covers yet. Complexity:
+O(ranges × log lines + marks met), and O(marks) more when new marks are put
+in among them."
+  (let* ((version (tuatara.buffer:buffer-version buffer))
+         (marks (or (tuatara.buffer:buffer-local buffer 'vc-marks) #()))
+         (added '()))
+    ;; each range's lines no mark covers, marked, with the index among MARKS each goes before
+    (loop for (first . last) in ranges
+          do (let ((high (first-mark-at-or-after marks version (line-after-start buffer last) #'vc-mark-anchor))
+                   (next first))
+               (loop for j from (first-mark-at-or-after marks version (tuatara.buffer:buffer-goto-line buffer first)
+                                                        #'vc-mark-last)
+                       below high
+                     do (multiple-value-bind (from to) (mark-lines buffer (svref marks j))
+                          (when (< next from)
+                            (push (cons j (line-mark buffer next (1- from) :changed)) added))
+                          (setf next (max next (1+ to)))))
+               (when (<= next last)
+                 (push (cons high (line-mark buffer next last :changed)) added))))
+    (when added
+      (let ((all (make-array (+ (length marks) (length added)))) (at 0) (from 0))
+        (loop for (index . mark) in (nreverse added)
+              do (replace all marks :start1 at :start2 from :end2 index)
+                 (incf at (- index from))
+                 (setf from index
+                       (svref all at) mark)
+                 (incf at))
+        (replace all marks :start1 at :start2 from)
+        (setf (tuatara.buffer:buffer-local buffer 'vc-marks) all)))))
 
 (defun vc-visible-marks (buffer from to)
   "The marks of BUFFER over its text from byte FROM to byte TO, worked out once

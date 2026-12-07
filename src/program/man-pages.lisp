@@ -197,6 +197,7 @@ sub-heading, then each setting with the first paragraph of its documentation."
     ("pdf-places" . "the page and zoom you left each PDF at")
     ("places" . "where point was in the files you visited")
     ("recent-files" . "the files you visited lately")
+    ("remote-left" . "new files a write left on another machine when the connection was lost, taken away next time")
     ("scratch" . "the text of the scratch buffers, kept while *scratch-text-kept* is on")
     ("ssh-servers" . "the machines whose daemons you trusted with more than keys and the screen, and with what")
     ("trusted" . "the projects you trusted to run their own programs: language servers, git's hooks, builds")
@@ -298,10 +299,11 @@ takes is a file name.")
 (defun completion-options ()
   "The options of *OPTION-HELP* that bash completes, each as a list of its
 name, the number of values that follow it and what they are (:FILES, :NONE or
-a list of choices). An option
-written with an optional =NAME is a name only."
+a list of choices). An option written with an optional =NAME is a name only.
+The options only the AppImage's launcher takes are left out: the completion is
+installed with the distributions' packages, whose program refuses them."
   (let (options)
-    (dolist (entry *option-help*)
+    (dolist (entry (remove :appimage *option-help* :key (lambda (entry) (getf entry :only))))
       (loop for (flag argument) in (getf entry :flags)
             unless (char= (char flag 0) #\+)
               do (let ((name (bare-flag flag))

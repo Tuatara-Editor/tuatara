@@ -322,6 +322,14 @@ package repository's tests load theirs."
       ;; a function of no package loaded is refused
       (fail (tuatara:sandbox-call 'car '() output) 'tuatara.runtime:refusal))))
 
+(define-test (sandbox-call memory-told-by-its-own-words)
+  ;; a failure whose words say something was exhausted is the failure it said, not a lack of memory; SBCL's own
+  ;; words of a heap exhausted are a lack of memory when nothing else was said
+  (false (tuatara.packages::sandbox-call-memory-p :failed "input exhausted" '(:failed . "input exhausted")))
+  (false (tuatara.packages::sandbox-call-memory-p :failed "the file's records exhausted" nil))
+  (true (tuatara.packages::sandbox-call-memory-p :failed "Heap exhausted during allocation: 0 bytes available" nil))
+  (true (tuatara.packages::sandbox-call-memory-p :failed "" '(:memory . "out of memory"))))
+
 (define-test (sandbox-call cancel-stops-it)
   ;; the run stopped from outside ends within moments, its sandbox gone; sandboxes others started (the syntax
   ;; helpers an editor session keeps for the Lisp's life) are not this run's

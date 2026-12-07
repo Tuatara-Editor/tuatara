@@ -91,7 +91,7 @@ none is left out; such a search is slower.
 - a whole number of files: 100000 as standard."
   :values (integer 1 *))
 
-(defun files-under (root &key (limit *indexed-files-most*) gitignore each past cancel directories hidden)
+(defun files-under (root &key (limit *indexed-files-most*) gitignore each past cancel directories hidden left-out)
   "The regular files in the directory ROOT and its subdirectories, as a list
 of (PATH . RELATIVE), RELATIVE the path from ROOT, by name within each
 directory. Symbolic links, to files or to directories, are left out, never
@@ -109,23 +109,32 @@ starting with a dot are walked too, each directory then read from the disk. With
 EACH, a function, it is called with the path and the relative path of each as it
 is found, and none are listed; CANCEL, a cons, stops the walk when its car turns
 true. Each directory is listed as DIRECTORY-LISTING lists it: from the index of
-a directory kept read, else from the disk."
-  (let ((found '()) (count 0) (more nil) (rules-of (make-hash-table :test 'equal)) (root (directory-name root)))
+a directory kept read, else from the disk. LEFT-OUT, a function, is called
+once the walk has gone through, with a row for each directory walked that left
+entries out (LEFT-OUT-ROW)."
+  (let ((found '()) (count 0) (more nil) (rules-of (make-hash-table :test 'equal)) (root (directory-name root))
+        (rows (and left-out (make-hash-table :test 'equal))))
     (setf (gethash root rules-of) (and gitignore (outer-gitignore-rules root)))
-    (flet ((give (path inside)
-             (cond ((< count limit)
-                    (incf count)
-                    (if each
-                        (funcall each path inside)
-                        (push (cons path inside) found)))
-                   (past (setf more t) (funcall past path inside))
-                   (t (return-from files-under (values (nreverse found) t)))))
-           (listing (directory)
-             (let ((listed (directory-listing directory :rules gitignore :hidden hidden)))
-               (when (and gitignore (index-directory-rules listed))
-                 (setf (gethash directory rules-of)
-                       (append (gethash directory rules-of) (index-directory-rules listed))))
-               (index-directory-entries listed))))
+    (labels ((give (path inside)
+               (cond ((< count limit)
+                      (incf count)
+                      (if each
+                          (funcall each path inside)
+                          (push (cons path inside) found)))
+                     (past (setf more t) (funcall past path inside))
+                     (t (return-from files-under (values (nreverse found) t)))))
+             (passed (directory)
+               ;; what the listing of DIRECTORY left out, and how many of its entries .gitignore files do
+               (let ((relative (subseq directory (length root))))
+                 (or (gethash relative rows) (setf (gethash relative rows) (cons '(0 0 0) 0)))))
+             (listing (directory)
+               (let ((listed (directory-listing directory :rules gitignore :hidden hidden)))
+                 (when rows
+                   (setf (car (passed directory)) (index-directory-passed listed)))
+                 (when (and gitignore (index-directory-rules listed))
+                   (setf (gethash directory rules-of)
+                         (append (gethash directory rules-of) (index-directory-rules listed))))
+                 (index-directory-entries listed))))
       (walk-directory root
                       (lambda (directory relative entry)
                         (when entry
@@ -134,7 +143,8 @@ a directory kept read, else from the disk."
                             (let ((path (concatenate 'string directory name))
                                   (inside (concatenate 'string relative name))
                                   (rules (gethash directory rules-of)))
-                              (unless (and rules (gitignored-p rules name path (eq kind :directory)))
+                              (if (and rules (gitignored-p rules name path (eq kind :directory)))
+                                (when rows (incf (cdr (passed directory))))
                                 (if (eq kind :directory)
                                     (let ((path (concatenate 'string path "/"))
                                           (inside (concatenate 'string inside "/")))
@@ -144,4 +154,28 @@ a directory kept read, else from the disk."
                                     (progn (unless (eq directories t) (give path inside))
                                            nil)))))))
                       :list #'listing :cancel cancel))
+    (when rows
+      (maphash (lambda (relative passed)
+                 (let ((row (left-out-row relative (car passed) (cdr passed))))
+                   (when row (funcall left-out row))))
+               rows))
     (values (nreverse found) more)))
+
+(defun left-out-row (relative passed ignored)
+  "The row of what a walk of files left out of the directory RELATIVE, its
+path from where the walk began: (RELATIVE HIDDEN BACKUPS LINKS IGNORED), the
+entries left out as hidden, as backups, as symbolic links (PASSED, those three
+as INDEX-DIRECTORY-PASSED gives them) and as .gitignore files say (IGNORED);
+NIL when none was."
+  (and (or (plusp ignored) (notevery #'zerop passed))
+       (cons relative (append passed (list ignored)))))
+
+(defun left-out-under (rows inside)
+  "How many entries ROWS, rows of what walks left out (LEFT-OUT-ROW), say were
+left out of the directory INSIDE and those under it (\"\" for all): a list of
+four counts, hidden, backups, symbolic links and those .gitignore files leave
+out."
+  (let ((sums (list 0 0 0 0)))
+    (dolist (row rows sums)
+      (when (uiop:string-prefix-p inside (first row))
+        (setf sums (mapcar #'+ sums (rest row)))))))

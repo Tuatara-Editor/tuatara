@@ -41,14 +41,16 @@ Tuatara nor your init file uses, ORG-KNOWN-KEYWORD, is kept as its text,
 words (symbols, as strings), ?x characters and ( lists ) of them, nested
 *DBLOCK-PARAMS-DEEPEST* deep at most, \(2 . ?t) a pair; a quote before one is
 passed over. NIL for what cannot be read."
-  (let ((i 0) (n (length text)))
+  (let ((i 0) (n (length text))
+        ;; markers no word of TEXT can read as, whatever keywords exist
+        (end (make-symbol "END")) (none (make-symbol "NONE")))
     (labels ((blank ()
                (loop while (and (< i n) (member (char text i) '(#\Space #\Tab #\Newline #\Return #\'))) do (incf i)))
              (item ()
-               ;; :END at the text's end, :NONE for a ), so that an empty list, NIL, is read as any value
+               ;; END at the text's end, NONE for a ), so that an empty list, NIL, is read as any value
                (blank)
                (if (>= i n)
-                   :end
+                   end
                    (let ((c (char text i)))
                      (cond ((char= c #\()
                             (incf i)
@@ -57,13 +59,13 @@ passed over. NIL for what cannot be read."
                                                    (if (and (< i n) (char/= (char text i) #\))) (item) (loop-finish)))
                                       into items
                                     finally (incf i)
-                                            (let ((items (remove-if (lambda (x) (member x '(:none :end))) items)))
+                                            (let ((items (remove-if (lambda (x) (member x (list none end))) items)))
                                               ;; (2 . ?t): a dotted pair
                                               (return (if (and (= (length items) 3) (equal (second items) "."))
                                                           (cons (first items) (third items))
                                                           items))))))
                            ((char= c #\))
-                            (incf i) :none)
+                            (incf i) none)
                            ((char= c #\")
                             (incf i)
                             (with-output-to-string (out)
@@ -96,8 +98,8 @@ passed over. NIL for what cannot be read."
                                       (t word)))))))))
       (ignoring-errors-reported ("reading the parameters of a dynamic block")
         (loop for item = (item)
-              until (eq item :end)
-              unless (eq item :none) collect item
+              until (eq item end)
+              unless (eq item none) collect item
               do (blank)
               while (< i n))))))
 
@@ -222,8 +224,7 @@ end of its #+END: line, where they stand now."
   "True when a dynamic block reads BUFFER, which shows the file at PATH, as
 edited: it is in Org mode, PATH names a file with a formatted name (an
 identifier, signature, title or keywords, NAME-PARTS), or its text is not
-mapped from disk, so taking it costs nothing. Any other file mapped from disk
-is read from disk, as saved."
+mapped from disk. Any other file mapped from disk is read from disk, as saved."
   (or (null (tuatara.buffer:buffer-mapping buffer))
       (typep (buffer-major-mode buffer) 'org-mode)
       (some #'identity (multiple-value-list (name-parts (tuatara.io:native-file-name path))))))
@@ -304,9 +305,10 @@ and says why."
                      (handling-errors-reported ("writing the dynamic block ~a" (getf params :name))
                          (funcall writer params)
                        (error (e) (message "The dynamic block ~a: ~a" (getf params :name) e) nil)))))
-          (setf (dblock-job-texts job) (append (dblock-job-texts job) (list (and (stringp new) new))))
+          (push (and (stringp new) new) (dblock-job-texts job))
           (incf (dblock-job-done job)))))
     (dblock-check-stop)
+    (setf (dblock-job-texts job) (nreverse (dblock-job-texts job)))
     (setf (dblock-job-status job) :done)))
 
 (defun dblock-start (parse blocks &key count)
@@ -595,7 +597,7 @@ for no bound), a time given alone counted whole."
 \(universal times) and what the caption says of it (the year 2026): today,
 yesterday, thisweek, lastweek, thismonth, lastmonth, thisyear, lastyear, today-N
 and the like, 2026, 2026-03, 2026-03-01, 2026-W10, untilnow. A week beginning on
-the day WSTART (Monday 1, Sunday 7) and a month on its day MSTART. NIL for a
+the day WSTART (1 for Monday to 7 or 0 for Sunday) and a month on its day MSTART. NIL for a
 block it does not know."
   (let* ((word (string-downcase (princ-to-string block)))
          (today (org-today now)))
@@ -770,15 +772,6 @@ minutes of them all."
                   (sum root)
                   (loop for child in (org-node-children tree)
                         when (eq (org-node-type child) 'headline) sum (sum child)))))))
-
-(defun org-link-search-words (title)
-  "TITLE as a link to its headline searches for it: statistics cookies ([2/3],
-[66%]) out, each run of blanks one space, none at either end."
-  (string-trim " " (cl-ppcre:regex-replace-all
-                    "[ \\t]+"
-                    (cl-ppcre:regex-replace-all (load-time-value (cl-ppcre:create-scanner *org-statistics-cookie-re*))
-                                                title " ")
-                    " ")))
 
 (defun clocktable-headline (title link link-path)
   "TITLE as a clock table's row shows it: with LINK, a link to the headline,
@@ -1236,7 +1229,8 @@ its buffer when it is open, else from the disk, read once for a table
                    (and parse (values (org-parse-tree parse) (org-parse-text parse)))))))
 
 (defun clocktable-week-start (params)
-  "The day a clock table's PARAMS begin the week on (:wstart), Sunday 0 to Saturday 6; Monday without one."
+  "The day a clock table's PARAMS begin the week on (:wstart, 1 for Monday to 7 or 0 for
+Sunday), as a number from 0 for Sunday to 6 for Saturday; Monday without one."
   (let ((w (getf params :wstart))) (if (integerp w) (mod w 7) 1)))
 
 (defun clocktable-month-start (params)

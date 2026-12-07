@@ -24,7 +24,7 @@ the word of a quoted word unquotes it. Either half of a pair will do: \\`)'
 wraps in ( and ). Nothing inside is escaped; a count is ignored. With no
 selection the key does nothing. On a rectangle, each row of the block is
 wrapped, or unwrapped when the pair stands outside every row. The pairs are
-*pair-delimiters*."
+*PAIR-DELIMITERS*."
   (let* ((key (editor-this-key *editor*))
          (char (and key (tuatara.frontend:key-base key))))
     (multiple-value-bind (start end) (selection-range)

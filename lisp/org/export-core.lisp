@@ -432,7 +432,7 @@ is an error, never its text printed."
   (let ((room (if *org-export* (org-export-macro-room *org-export*) *org-macro-limit*)))
     (unless (minusp room)
       (let ((value (%org-export-macro-text node room))
-            (growth (- (org-node-begin node) (- (org-node-end node) (org-node-post-blank node)))))
+            (growth (- (org-node-begin node) (org-node-written-end node))))
         (when (stringp value) (incf growth (length value)))
         (cond ((null value) nil)
               ((or (eq value :too-long) (> growth room))
@@ -644,7 +644,7 @@ left as they are. The parse of the text returned, its keywords those of
                (dolist (call (sort (copy-list calls) #'< :key (lambda (c) (org-node-begin (first c)))))
                  (destructuring-bind (node value) call
                    (let* ((begin (org-node-begin node))
-                          (end (- (org-node-end node) (org-node-post-blank node)))
+                          (end (org-node-written-end node))
                           (after (+ begin shift)))
                      (incf shift (- (length value) (- end begin)))
                      (push (list after (+ after (length value)) begin shift) moves))))
@@ -656,7 +656,7 @@ left as they are. The parse of the text returned, its keywords those of
                               (destructuring-bind (node value) call
                                 (write-string text out :start at :end (org-node-begin node))
                                 (write-string value out)
-                                (setf at (- (org-node-end node) (org-node-post-blank node)))))
+                                (setf at (org-node-written-end node))))
                             (write-string text out :start at)))))
         finally (return text)))
 
@@ -1108,7 +1108,7 @@ between the places LATEX-CODE-BREAK-P allows."
   "The text of NODE as the note writes it, from FROM (where it begins unless
 given) to its end, the blanks after it left out: what a back end writes,
 escaped its own way, for what it has no form of its own for."
-  (subseq *org-export-text* from (- (org-node-end node) (org-node-post-blank node))))
+  (subseq *org-export-text* from (org-node-written-end node)))
 
 (defun org-export-contents-text (node between)
   "The contents of NODE, text and objects, as BETWEEN writes them, the line
@@ -1128,23 +1128,24 @@ it: the text between them as TEXT, a function of a string, gives it, each
 object by OBJECT, a function of it and OUT, and the spaces after one as
 BLANK, a function of how many, gives them."
   (let ((p begin) (blanks 0))
-    (dolist (o objects)
-      (let ((*export-text-before* (cond ((and (> p begin) (plusp blanks)) #\Space)
-                                       ((> p begin) :object)
-                                       ((plusp p) (char *org-export-text* (1- p)))))
-            (*export-text-after* :object))
-        (write-string (funcall text (subseq *org-export-text* p (org-node-begin o))) out))
-      (funcall object o out)
-      (when (plusp (org-node-post-blank o))
-        (write-string (funcall blank (org-node-post-blank o)) out))
-      (setf blanks (org-node-post-blank o)
-            p (org-node-end o)))
-    (when (and p end (< p end))
-      (let ((*export-text-before* (cond ((and (> p begin) (plusp blanks)) #\Space)
-                                       ((> p begin) :object)
-                                       ((plusp p) (char *org-export-text* (1- p)))))
-            (*export-text-after* (and (< end (length *org-export-text*)) (char *org-export-text* end))))
-        (write-string (funcall text (subseq *org-export-text* p end)) out)))))
+    (flet ((before ()
+             ;; the character before the stretch of text from P: a space after an object's own, else the object
+             (cond ((and (> p begin) (plusp blanks)) #\Space)
+                   ((> p begin) :object)
+                   ((plusp p) (char *org-export-text* (1- p))))))
+      (dolist (o objects)
+        (let ((*export-text-before* (before))
+              (*export-text-after* :object))
+          (write-string (funcall text (subseq *org-export-text* p (org-node-begin o))) out))
+        (funcall object o out)
+        (when (plusp (org-node-post-blank o))
+          (write-string (funcall blank (org-node-post-blank o)) out))
+        (setf blanks (org-node-post-blank o)
+              p (org-node-end o)))
+      (when (and p end (< p end))
+        (let ((*export-text-before* (before))
+              (*export-text-after* (and (< end (length *org-export-text*)) (char *org-export-text* end))))
+          (write-string (funcall text (subseq *org-export-text* p end)) out))))))
 
 (defun replaced-type (path type)
   "PATH with the ending of its name (after its last dot) replaced by TYPE, or

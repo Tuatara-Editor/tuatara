@@ -519,3 +519,22 @@ the entry's last use 1000 seconds before now. Its copy on disk gone after."
     (let ((tuatara.defaults::*directory-indexes* (list outer inner)))
       (is eq listed (tuatara.defaults::indexed-directory-listing "/kiwi/kea/"))
       (false (tuatara.defaults::indexed-directory-listing "/kiwi/weka/")))))
+
+(define-test (cache let-go-at-exit-when-shared)
+  ;; an entry two buffers use is let go as the editor stops, its last use noted, though neither buffer is killed
+  (with-cache-kind ("test" "cache-test/")
+    (let* ((directory (tuatara.defaults::make-cache-entry "test" "shared" "Shared"))
+           (a (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "shared-a")
+                                          :file (tuatara.io:path-join directory "a.txt")))
+           (b (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "shared-b")
+                                          :file (tuatara.io:path-join directory "b.txt"))))
+      (unwind-protect
+           (progn
+             (true (tuatara.defaults::use-cache-directory directory a))
+             (true (tuatara.defaults::use-cache-directory directory b))
+             (tuatara.defaults::cache-at-exit nil)
+             (false (gethash directory tuatara.defaults::*cache-uses*)))
+        (tuatara.defaults::stop-using-cache-directory directory a)
+        (tuatara.defaults::stop-using-cache-directory directory b)
+        (tuatara.buffer:kill-buffer a)
+        (tuatara.buffer:kill-buffer b)))))

@@ -260,7 +260,11 @@ def main(argv):
     sources = Sources()
     roots = {Path(__file__).resolve().parent.parent, *(root.resolve() for root in report_roots(argv))}
     for root in sorted(roots):
-        for name in lisp_files(root):
+        try:
+            names = lisp_files(root)
+        except OSError:
+            continue  # report names the root and the reason
+        for name in names:
             try:
                 sources.read(root / name, f"{root.name}/{name}", (root / name).read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError):

@@ -380,3 +380,16 @@ FAKES put first on their PATH; skipped when there is no sftp-server here."
             (let ((there (put-program (merge-pathnames "gopls" directory) (format nil "#!/bin/sh~%"))))
               (sb-posix:chmod there #o755)
               (is string= there (tuatara.lsp::installed-program '("gopls"))))))))))
+
+(define-test (remote-files language-server-list-too-long-refused)
+  ;; a list of what was brought longer than it may be is refused whole, never read in part to be written back cut
+  (sb-int:encapsulate 'tuatara.defaults::run-on-server 'long-list
+                      (lambda (function &rest arguments)
+                        (declare (ignore function arguments))
+                        (values 0 (with-output-to-string (out)
+                                    (dotimes (i 300)
+                                      (format out "server~d ~a~%" i (make-string 64 :initial-element #\a))))
+                                "")))
+  (unwind-protect
+       (fail (tuatara.defaults::server-manifest "build.example") 'tuatara.runtime:refusal)
+    (sb-int:unencapsulate 'tuatara.defaults::run-on-server 'long-list)))

@@ -57,6 +57,21 @@ among them holds fewer at +OCTETS-PER-PIECE-LINE+ octets a line, though not
 fewer than 1,024 for that."
   (min *sort-piece-lines* (max 1024 (floor (heap-budget) (* workers +octets-per-piece-line+)))))
 
+(defun disk-pieces (rope start end size workers)
+  "The pieces (START END) of ROPE from START below END that WORKERS workers
+handle on disk at once: about SIZE octets each, cut at line starts, with at
+most PIECE-LINES lines. A piece holds its longest line whole, so a long line
+makes a larger one: refuses when a piece is larger than both SIZE and the
+heap's room (HEAP-BUDGET) shared among WORKERS, or holds 4 GiB or more, which
+a run's records cannot say."
+  (let* ((pieces (tuatara.text:rope-line-pieces rope start end size :lines (piece-lines workers)))
+         (largest (reduce #'max pieces :key (lambda (piece) (- (second piece) (first piece))) :initial-value 0))
+         (most (min (1- (ash 1 32)) (max size (floor (heap-budget) workers)))))
+    (when (> largest most)
+      (refuse "a line of the selection makes a piece of ~:d octets, more than the ~:d there is room for"
+              largest most))
+    pieces))
+
 (defvar *filter-piece* (* 8 1024 1024)
   "Octets of a large region each worker clears of duplicate lines at a time
 \(delete-duplicate-lines), or of a large file's records it matches search
@@ -796,7 +811,7 @@ discarded when JOB was stopped or a piece could not be sorted."
 piece at a time into run files, then merge them into an unnamed file: the rope
 over it, and how many lines there are. NIL when JOB was stopped."
   (let ((runs (sort-runs job rope
-                         (tuatara.text:rope-line-pieces rope start end *sort-piece* :lines (piece-lines (sort-workers)))
+                         (disk-pieces rope start end *sort-piece* (sort-workers))
                          key reverse crlf fold directory)))
     (when runs
       (with-scratch-file (fd directory)
@@ -873,7 +888,7 @@ Returns the rope and how many lines were deleted; NIL when JOB was stopped.
 The region counts four times in the job's progress: sorted, merged, and twice
 as it is written again (KEEP-PIECE)."
   (setf (sort-job-total job) (* 4 (max 1 (- end start))))
-  (let* ((pieces (tuatara.text:rope-line-pieces rope start end *sort-piece* :lines (piece-lines (sort-workers))))
+  (let* ((pieces (disk-pieces rope start end *sort-piece* (sort-workers)))
          (runs (sort-runs job rope pieces (list :line) nil crlf nil directory)))
     (unless runs (return-from dedupe-on-disk nil))
     (let* ((firsts (let ((at 0)) (map 'vector (lambda (run) (prog1 at (incf at (sort-run-lines run)))) runs)))
@@ -924,7 +939,7 @@ as it is written again (KEEP-PIECE)."
 file, the pieces from the last, each piece's lines from its last, the line ends
 staying where they were. The rope over it and how many lines there are; NIL
 when JOB was stopped."
-  (let* ((pieces (tuatara.text:rope-line-pieces rope start end *sort-piece* :lines (piece-lines)))
+  (let* ((pieces (disk-pieces rope start end *sort-piece* 1))
          ;; the line ends in order, first: place I keeps the end of line I
          (ends (let ((all '()))
                  (dolist (piece pieces (apply #'concatenate '(vector (unsigned-byte 2)) (nreverse all)))
@@ -1384,8 +1399,7 @@ says so; a large selection is handled in the background."
                               (adjacent
                                ;; lines repeat only next to each other: each piece alone, and the
                                ;; first line of a piece against the last of the one before
-                               (let ((pieces (tuatara.text:rope-line-pieces rope start end *filter-piece*
-                                                                           :lines (piece-lines (sort-workers nil)))))
+                               (let ((pieces (disk-pieces rope start end *filter-piece* (sort-workers nil))))
                                  (multiple-value-bind (kept count)
                                      (keep-pieces job rope pieces crlf directory
                                                   (lambda (index)

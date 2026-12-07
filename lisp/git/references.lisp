@@ -84,7 +84,7 @@ from ~/ made whole; NIL, said so, when it could not be given to git
                       address)))
     (if (git-address-p address)
         address
-        (progn (message "Not an address git is given: ~a" (escape-controls address)) nil))))
+        (progn (message "Not an address git is given: ~a" address) nil))))
 
 (define-command git-remote-add (:cursors :once)
   "Add a remote: a name asked for (origin when nothing is typed and there is
@@ -122,7 +122,7 @@ none) and its address; its branches are fetched with f e."
                                  (let ((address (git-read-address (format nil "Address of ~a: " remote) :initial old)))
                                    (when address
                                      (git-run "Setting the address" top (list "remote" "set-url" remote address)
-                                              (format nil "~a is at ~a now" remote (escape-controls address)))))))))))
+                                              (format nil "~a is at ~a now" remote address))))))))))
 
 (define-command git-remote-remove (:cursors :once)
   "Remove a remote, asked for, after asking: its branches here go with it."

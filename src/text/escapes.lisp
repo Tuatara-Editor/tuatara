@@ -87,9 +87,9 @@ true or NIL; :FOREGROUND or :BACKGROUND and NIL for the default colour, else
 an index of the 256-colour palette (the sixteen colours as 0 to 15); or
 :FOREGROUND-RGB or :BACKGROUND-RGB and the colour as the number #xRRGGBB. A
 colour may be written with semicolons (38;5;N, 38;2;R;G;B) or colons (38:5:N,
-38:2::R:G:B), an underline's style with colons (4:3 curly, 4:0 none). An
-underline's colour (58, with the parts a colour takes) and other parameters
-are passed over."
+38:2::R:G:B), an underline's style with colons (4:3 curly, 4:0 none); a
+double underline (21) is an underline. An underline's colour (58, with the
+parts a colour takes) and other parameters are passed over."
   (flet ((colour (code kind value)
            (funcall function
                     (if (eq kind :rgb)
@@ -114,8 +114,8 @@ are passed over."
                        (0 (funcall function :reset nil))
                        (1 (funcall function :bold t))
                        (3 (funcall function :italic t))
-                       (4 (funcall function :underline t))
-                       ((21 22) (funcall function :bold nil))
+                       ((4 21) (funcall function :underline t))
+                       (22 (funcall function :bold nil))
                        (23 (funcall function :italic nil))
                        (24 (funcall function :underline nil))
                        (39 (funcall function :foreground nil))

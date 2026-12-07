@@ -117,13 +117,14 @@ is killed or the editor left.")
   nil)
 
 (defmethod tuatara.runtime:job-take-in ((job git-job))
-  "Hand what the work gave to the job's THEN, or say how it ended; then call its AFTER."
-  (case (tuatara.runtime:job-status job)
-    (:done (apply (git-job-then job) (git-job-result job)))
-    (:failed (message "~a" (or (git-job-said job) (tuatara.runtime:job-ending-words job))))
-    (:stopped (unless (killed-job-buffer-p job)
-                (message "~a" (tuatara.runtime:job-ending-words job)))))
-  (when (git-job-after job) (funcall (git-job-after job))))
+  "Hand what the work gave to the job's THEN, or say how it ended; then call its AFTER, even when THEN failed."
+  (unwind-protect
+       (case (tuatara.runtime:job-status job)
+         (:done (apply (git-job-then job) (git-job-result job)))
+         (:failed (message "~a" (or (git-job-said job) (tuatara.runtime:job-ending-words job))))
+         (:stopped (unless (killed-job-buffer-p job)
+                     (message "~a" (tuatara.runtime:job-ending-words job)))))
+    (when (git-job-after job) (funcall (git-job-after job)))))
 
 (defun start-git-job (doing work then &key after quiet (buffer (current-buffer)))
   "Run WORK, a function of the job, on a thread of its own as a job of BUFFER
@@ -374,13 +375,11 @@ control character in it."
   "Ask for a branch, revision or remote with PROMPT, NAMES offered, DEFAULT
 when nothing is typed; NIL, said so, when the name could not be given to git
 \(GIT-NAME-P)."
-  (let ((name (if default
-                  (completing-read prompt names :require-match require-match :default default)
-                  (completing-read prompt names :require-match require-match))))
+  (let ((name (completing-read prompt names :require-match require-match :default default)))
     (if (git-name-p name)
         name
         (progn (message "~:[No name given~;Not a name git takes: ~:*~a~]"
-                        (and (plusp (length name)) (escape-controls name))) nil))))
+                        (and (plusp (length name)) name)) nil))))
 
 ;;; Menus, slim and full
 
@@ -760,10 +759,15 @@ its raw byte's character (TUATARA.TEXT:OCTETS-STRING), so that a patch made of
 these lines gives git the very octets the file holds."
   (git-parse-diff (tuatara.text:octets-string (git-job-octets job top (git-diff-arguments section paths)))))
 
+(defparameter *git-patch-options* (list "--no-color" "--no-ext-diff" "--src-prefix=a/" "--dst-prefix=b/")
+  "The options of a git diff whose text is read as a patch or given to git
+apply: no colours, no program of your own, and the names of the files after
+a/ and b/ whatever your settings say (diff.noprefix, diff.mnemonicPrefix).")
+
 (defun git-diff-arguments (section paths)
   "The arguments of git diff for the changes of SECTION (:UNMERGED, :UNSTAGED
-or :STAGED) of the files at PATHS."
-  (append (list "diff" "--no-color" "--no-ext-diff")
+or :STAGED) of the files at PATHS (*GIT-PATCH-OPTIONS*)."
+  (append (list "diff") *git-patch-options*
           (and (eq section :staged) (list "--cached" "-M"))
           (list "--")
           paths))
@@ -1229,10 +1233,10 @@ which a fetch, a push or a commit to it writes."
 
 (defun git-upstream-reference (job top directory)
   "On JOB's thread: the full name of the upstream of the branch checked out
-in the repository or worktree at TOP, git's own DIRECTORY, as git names it:
-refs/remotes/origin/main for a remote's branch, refs/heads/main for a branch
-of its own. NIL with HEAD detached, a branch with no upstream, or a name with
-an empty, . or .. part."
+in the repository or worktree at TOP, git's own DIRECTORY, as git names it
+\(refs/remotes/origin/main for a remote's branch, refs/heads/main for a
+branch of its own). NIL with HEAD detached, a branch with no upstream, or a
+name with an empty, . or .. part."
   (let ((branch (git-head-branch top (concatenate 'string directory "HEAD"))))
     (when branch
       (multiple-value-bind (text ok)
@@ -1250,8 +1254,7 @@ an empty, . or .. part."
   "The stamps of the files whose change means the repository changed
 \(GIT-WATCHED-PATHS of git's own DIRECTORY, the common one COMMON and
 UPSTREAM, a remote's branch named as origin/main), NIL for one not there.
-Obsolete since 0.90.51, and to be taken out of what tuatara.git exports at
-1.0: nothing outside the git interface needs it."
+Obsolete since 0.90.51, with nothing in its place; it goes at 1.0."
   (git-paths-stamps (git-watched-paths directory common
                                        (and upstream (concatenate 'string "refs/remotes/" upstream)))))
 
@@ -1398,7 +1401,7 @@ no sooner than *GIT-WATCH-SECONDS* after its last reading; a status shown
 again is looked at once; one a waiting question is about, once it is answered
 \(BUFFER-HELD-BY-QUESTION-P)."
   (declare (ignore editor))
-  (let ((soonest nil) (shown (git-statuses-shown)))
+  (let ((soonest nil) (reading nil) (shown (git-statuses-shown)))
     (when *git-watch-seconds*
       (dolist (buffer shown)
         (unless (member buffer *git-statuses-followed*)
@@ -1408,7 +1411,7 @@ again is looked at once; one a waiting question is about, once it is answered
       (setf *git-watching* (and *git-watch-seconds* t))
       (directories-followed-changed))
     (setf *git-statuses-followed* shown)
-    (dolist (buffer shown soonest)
+    (dolist (buffer shown (or soonest (and reading :waiting)))
       ;; a status a waiting question is about is read again once it is answered
       (when (and (tuatara.buffer:buffer-local buffer 'git-disk-changed) (not (buffer-held-by-question-p buffer)))
         (let ((paths (tuatara.buffer:buffer-local buffer 'git-watched-paths))
@@ -1416,10 +1419,11 @@ again is looked at once; one a waiting question is about, once it is answered
                         (- *git-watch-seconds*
                            (tuatara.runtime:seconds-since (or (tuatara.buffer:buffer-local buffer 'git-read-at) 0)))
                         0)))
-          (cond ((tuatara.buffer:buffer-local buffer 'git-reading) (setf soonest t))
+          ;; a reading under way wakes the editor as it ends, the tick looking again then
+          (cond ((tuatara.buffer:buffer-local buffer 'git-reading) (setf reading t))
                 ((and paths (equalp (git-paths-stamps paths) (tuatara.buffer:buffer-local buffer 'git-stamps)))
                  (setf (tuatara.buffer:buffer-local buffer 'git-disk-changed) nil))
-                ((plusp left) (unless (eq soonest t) (setf soonest (min left (or soonest left)))))
+                ((plusp left) (setf soonest (min left (or soonest left))))
                 (t (setf (tuatara.buffer:buffer-local buffer 'git-disk-changed) nil)
                    (git-refresh-status buffer))))))))
 
@@ -1577,7 +1581,7 @@ that are changes."
                                 sum (hunk-changes-among (and (< h (length hunks)) (aref hunks h)) numbers)))))
     (format nil "~:[~:[~d hunks~;the hunk~*~]~;~*~d line~:p~] of ~:[~d files~;~*~a~]"
             (plusp lines) (null (rest hunks)) (if (plusp lines) lines (length hunks))
-            (null (rest chosen)) (length chosen) (escape-controls (first (first chosen))))))
+            (null (rest chosen)) (length chosen) (first (first chosen)))))
 
 (defun git-hunks-patch (chosen section reverse)
   "The patch making the changes CHOSEN (GIT-HUNKS-CHOSEN) of SECTION of the
@@ -1603,7 +1607,7 @@ file git could not join is refused: it is staged whole once put right."
     (cond (conflicted
            (message "~a is in conflict: put it right, then ~
                      \\<git-status-mode>\\[git-stage] on its line stages it whole"
-                    (escape-controls conflicted)))
+                    conflicted))
           ((null patch) (message "No change among the lines selected"))
           (t (when (git-lines-selected-p (current-buffer)) (drop-selection))
              (git-run doing
@@ -1745,7 +1749,7 @@ file left as it is and why (LEFT, each (PATH WHY))."
   (let ((parts (append (and changed (list (format nil "reversed the changes of ~d file~:p" (length changed))))
                        (and moved (list (format nil "moved ~d file~:p to the trash" (length moved))))
                        (mapcar (lambda (file)
-                                 (format nil "left ~a as it is: ~a" (escape-controls (first file)) (second file)))
+                                 (format nil "left ~a as it is: ~a" (first file) (second file)))
                                left))))
     (if parts
         (let ((words (format nil "~{~a~^; ~}" parts)))
@@ -1778,7 +1782,7 @@ files of the section whose title it is, after asking, as \\[git-reverse] does."
           ((let ((trash (member section '(:untracked :ignored))))
              (yes-or-no-p* (format nil "~:[Reverse the changes of~;Move to the trash~] ~:[~*~a~;~d files~*~]~
                                         ~:[~;, staged and in the file~]?"
-                                   trash (rest files) (length files) (escape-controls (first (first files)))
+                                   trash (rest files) (length files) (first (first files))
                                    (and (not trash) (eq section :staged)))
                            :details (unless trash "It cannot be undone: git kept no copy of them.")))
            (let ((top (git-here)))
@@ -1819,7 +1823,7 @@ folded at first, and read once opened."
                                   (cond ((rest diff) (setf (gethash key shown) diff) (git-status-render status))
                                         ((git-diff-binary-p diff)
                                          (message "~a is binary: its changes are not shown as lines"
-                                                  (escape-controls (cdr key))))
+                                                  (cdr key)))
                                         (t (message "No changes to show")))))
                               :quiet t))))))
 
@@ -1853,7 +1857,7 @@ fold or unfold the section, as in every list in sections."
                         (nth (fourth entry)
                              (rest (gethash (cons (second entry) (third entry))
                                             (tuatara.buffer:buffer-local (current-buffer) 'git-shown)))))))
-         (cond ((not (tuatara.io:path-kind path :follow nil)) (message "~a is deleted" (escape-controls (third entry))))
+         (cond ((not (tuatara.io:path-kind path :follow nil)) (message "~a is deleted" (third entry)))
                ((eq (second entry) :unmerged)
                 ;; its conflicts shown, and point at the first
                 (let ((buffer (visit-path path)))

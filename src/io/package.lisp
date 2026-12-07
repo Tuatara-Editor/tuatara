@@ -28,7 +28,7 @@ elsewhere.")
    ;; what the system says about files
    #:stamp #:stamp-p #:path-stamp #:path-size #:fd-stamp #:stamp-kind #:make-stamp #:same-content-p
    #:stamp-dev #:stamp-ino #:stamp-size #:stamp-mtime #:stamp-nlink #:stamp-mode #:stamp-uid #:stamp-gid #:stamp-ctime
-   #:file-holes-p #:fd-holes-p
+   #:fd-holes-p
    #:same-stamped-file-p #:same-state-p #:symlink-target
    #:fd-file-system #:file-system-class #:mount-type-class #:path-class-from-mounts
    #:free-octets #:free-inodes #:set-path-mode #:umask-bits
@@ -47,18 +47,21 @@ elsewhere.")
    #:terminal-window-size #:set-terminal-window-size #:wait-for-fds #:open-named-pipe #:open-named-pipe-to-write
    #:close-named-pipe
    #:make-wake-pipe #:wake #:drain-wake-pipe #:close-wake-pipe
-   #:poll-fd #:socket-pair #:shut-socket #:listen-at #:accept-on #:connect-to #:peer-credentials #:peer-process
-   #:pidfd-process #:mount-namespace #:started-by-ssh-server-p #:+most-socket-path+ #:send-with-descriptors
+   #:poll-fd #:+pollin+ #:+pollpri+ #:+pollout+ #:+pollerr+
+   #:socket-pair #:shut-socket #:listen-at #:accept-on #:connect-to #:peer-credentials #:peer-process
+   #:pidfd-process #:open-pidfd #:mount-namespace #:started-by-ssh-server-p #:+most-socket-path+ #:send-with-descriptors
    #:receive-with-descriptors #:+most-descriptors+
    #:native #:remove-file #:touch-path #:make-symbolic-link #:make-hard-link #:copy-regular-file #:copy-open-file-to
    #:scratch-name #:percent-encoded #:url-path #:path-file-name #:percent-decoded #:percent-decoded-octets
    #:path-within-p #:real-path #:real-path-so-far #:real-path-or-parent #:really-within-p #:path-in-directories-p
    #:ensure-directories
    #:native-file-name #:native-file-stem #:native-file-type #:file-octets #:file-text #:home-directory-names
-   #:home-directory #:expand-path #:default-directory #:directory-pathname #:directory-entries #:list-directory #:listed
+   #:home-directory #:expand-path #:default-directory #:directory-pathname #:directory-entries #:directory-names
+   #:list-directory #:listed
    #:make-listed #:listed-p #:listed-name #:listed-octets #:listed-stamp #:listed-used #:listed-device #:listed-target
    #:listed-target-stamp #:listed-label #:read-entry-start #:call-with-entry #:call-with-file #:read-fd-start
-   #:octets-kind #:pdf-header-at #:openpgp-packet-header #:openpgp-packet-p #:octets-picture-size
+   #:octets-kind #:text-kind-p #:pdf-header-at #:openpgp-packet-header #:openpgp-packet-p #:octets-picture-size
+   #:file-picture-size
    #:tiff-octets-p #:tiff-entries #:box-contents-start #:octets-reader #:j2k-header #:jp2-header #:jxl-header
    #:jxl-file-header #:jpeg-segments #:box-children #:box-find #:*compound-file-signature*
    #:kind-name-disagrees-p #:name-kinds
@@ -73,9 +76,9 @@ elsewhere.")
    #:program-missing #:program-output #:program-environment #:*own-variables* #:program-variable
    #:own-directory #:variable-listed-p #:listed-environment #:host-program-environment #:start-program #:in-starter
    #:holding-starter #:call-with-program #:done-with-program #:end-unwanted-program #:user-shell #:session-command
-   #:session-leader #:session-processes #:signal-session #:process-unreaped-p #:filter-through-program
-   #:*program-said-limit* #:setpriv-command #:terminal-p #:desktop-p #:askpass-program #:*askpass-programs*
-   #:*restricted-variables* #:restricted-environment
+   #:session-leader #:session-processes #:signal-session #:process-unreaped-p #:wait-for-program
+   #:filter-through-program #:*program-said-limit* #:setpriv-command #:terminal-p #:desktop-p #:askpass-program
+   #:*askpass-programs* #:*restricted-variables* #:restricted-environment
    #:rename-path #:make-directory #:path-join #:parent-path #:copy-path-tree #:delete-tree #:move-path #:trash-path
    #:walk-directory #:tree-size #:remove-special-entries
    #:trash-for #:home-trash #:scratch-directory #:buffer-scratch-directory #:kind-words #:size-words
@@ -98,12 +101,13 @@ elsewhere.")
    #:zip-error
    #:*zip-largest-entry* #:*zip-largest-ratio*
    ;; memory outside Lisp
-   #:with-octets-sap #:with-foreign-memory #:sap-octets #:%read #:%free #:%send #:%realloc
+   #:with-octets-sap #:with-foreign-memory #:sap-octets #:foreign-grow #:foreign-free #:foreign-transfer
    ;; visiting, checking, saving, reverting
    #:*memory-read-limit* #:*lease-large-files* #:*clone-large-files* #:*snapshot-large-files* #:*snapshot-free-margin*
    #:open-for-reading #:open-for-writing #:open-file-text #:visit-file #:buffer-for-file #:copy-descriptor-to-scratch
    #:copy-descriptor
-   #:scratch-file-text #:safe-visit-p #:end-safe-visit #:safe-visit-reason #:host-visit-safely-reason #:binary-head-p
+   #:scratch-file-text #:safe-visit-p #:end-safe-visit #:safe-visit-reason #:safe-visit-kind #:host-visit-safely-reason
+   #:binary-head-p
    #:+binary-sample+ #:file-head #:call-with-file-heads #:open-examined
    #:buffer-arriving-p #:refuse-arriving-file #:note-disk-status #:index-job-of #:index-job-status
    #:index-progress #:start-indexing #:finish-indexing #:stop-indexing

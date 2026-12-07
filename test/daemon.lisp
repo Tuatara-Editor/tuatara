@@ -193,6 +193,19 @@ ended have: the frames shown, the one with no screen left out."
       (let ((tuatara.defaults::*runtime-directory* open))
         (fail (tuatara.defaults::daemon-directory) 'tuatara.runtime:refusal)))))
 
+(define-test (daemon outside-owner-read-once)
+  ;; the namespace's map of user ids is read once, however often a connection asks
+  (let ((reads 0))
+    (setf tuatara.defaults::*outside-owner* :unknown)
+    (sb-int:encapsulate 'uiop:read-file-string 'counting
+                        (lambda (function file &rest arguments)
+                          (when (equal (namestring file) "/proc/self/uid_map") (incf reads))
+                          (apply function file arguments)))
+    (unwind-protect
+         (is equal (tuatara.defaults::outside-owner) (tuatara.defaults::outside-owner))
+      (sb-int:unencapsulate 'uiop:read-file-string 'counting))
+    (is = 1 reads)))
+
 (define-test (daemon peer-refusals)
   ;; another user's program, or one in another mount namespace, is refused; the same user's in the same one taken
   (let ((uid (sb-posix:geteuid)) (here (tuatara.io:mount-namespace (sb-posix:getpid))))
@@ -433,6 +446,43 @@ ended have: the frames shown, the one with no screen left out."
             (true (wait-until (lambda () (not (tuatara.command:live-buffer-p buffer))) 10)
                   "closed with its client")))))))
 
+(define-test (daemon encrypted-save-closes-client-when-done)
+  ;; a refused save keeps the client; one going on in the background closes it only once done
+  (with-test-directory (dir)
+    (let ((file (namestring (put-file (merge-pathnames "secret.txt" dir) "the secret")))
+          (answer nil)
+          (ends '()))
+      (with-test-daemon (name)
+        (multiple-value-bind (local runner) (attach-test-client name :directory dir :files (list file))
+          (true (shows local "the secret"))
+          (let ((buffer (in-daemon (lambda ()
+                                     (let ((buffer (tuatara.defaults::buffer-visiting file)))
+                                       (setf (tuatara.buffer:buffer-local buffer :encrypted) (list :symmetric t))
+                                       buffer)))))
+            (type-keys local "i x")
+            (true (wait-until (lambda () (tuatara.buffer:buffer-modified-p buffer)) 10))
+            (sb-int:encapsulate 'tuatara.defaults::save-buffer-with-care 'answering
+                                (lambda (function saved &key then &allow-other-keys)
+                                  (declare (ignore function saved))
+                                  (when (and answer then) (push then ends))
+                                  answer))
+            (unwind-protect
+                 (progn
+                   (type-keys local "C-x C-c s")
+                   (is eq :late (client-ends runner 1) "kept, as the save was refused")
+                   (true (tuatara.command:live-buffer-p buffer))
+                   (setf answer t)
+                   (type-keys local "C-x C-c s")
+                   (true (wait-until (lambda () ends) 10))
+                   (is eq :late (client-ends runner 1) "kept while the save goes on")
+                   (true (tuatara.command:live-buffer-p buffer))
+                   (in-daemon (lambda ()
+                                (tuatara.buffer:buffer-mark-saved buffer)
+                                (funcall (first ends) buffer)))
+                   (is eql 0 (first (client-ends runner)))
+                   (false (tuatara.command:live-buffer-p buffer)))
+              (sb-int:unencapsulate 'tuatara.defaults::save-buffer-with-care 'answering))))))))
+
 (define-test (daemon stopped-from-a-client)
   ;; M-x daemon-quit asks once about the changes not saved, n leaving them; the other client exits 1, told why
   (with-test-directory (dir)
@@ -523,6 +573,22 @@ ended have: the frames shown, the one with no screen left out."
           (true (not (eq :late (sb-thread:join-thread thread :timeout 30 :default :late))))
           ;; the client closed its own once passed: the daemon's is the only one there was
           (true (pipe-ended-p in) "the daemon's copy of the descriptor is closed"))))))
+
+(define-test (daemon greeting-failed-closes-standard-input)
+  ;; a greeting that fails once the client's request is read closes the standard input it passed
+  (with-test-directory (dir)
+    (with-test-daemon (name)
+      (sb-int:encapsulate 'tuatara.defaults::live-client-count 'failing
+                          (lambda (function editor)
+                            (declare (ignore function editor))
+                            (error "A count that fails")))
+      (unwind-protect
+           (multiple-value-bind (in out) (sb-posix:pipe)
+             (multiple-value-bind (local runner) (attach-test-client name :directory dir :standard-input out)
+               (declare (ignore local))
+               (false (eq :late (client-ends runner)))
+               (true (pipe-ended-p in) "the daemon's copy of the descriptor is closed")))
+        (sb-int:unencapsulate 'tuatara.defaults::live-client-count 'failing)))))
 
 (define-test (daemon waits-for-a-client-to-ask)
   ;; with no client, what asks waits for one, its frame then; work that asks nothing runs meanwhile

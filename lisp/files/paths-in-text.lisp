@@ -168,10 +168,14 @@ editor (*TICK-FUNCTIONS*)."
 (defun path-around (buffer position)
   "The path in the text around POSITION of BUFFER, as typed, the word there
 made of what a path is made of (PATH-PART-P), a file: link's without its
-file:; NIL when there is none."
+file:. A file:// address is read as one (URI-PATH): its %XX escapes decoded,
+and none of a computer other than this one taken. NIL when there is none."
   (multiple-value-bind (start end) (word-bounds-at buffer position #'path-part-p *popup-reach*)
     (when (< start end)
-      (without-file-scheme (tuatara.buffer:buffer-string buffer :start start :end end)))))
+      (let ((word (tuatara.buffer:buffer-string buffer :start start :end end)))
+        (if (and (> (length word) 7) (string-equal "file://" word :end2 7))
+            (uri-path word)
+            (without-file-scheme word))))))
 
 (defun existing-path (typed buffer)
   "The native name of what TYPED, a path in the text of BUFFER, names, with

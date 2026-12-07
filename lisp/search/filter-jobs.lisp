@@ -270,16 +270,15 @@ before had not. O(entries), within that bound."
     (and carried t)))
 
 (defun work-out-filters (buffer filtering &optional from)
-  "Work out the filters of FILTERING, BUFFER's, not yet worked out for its
-whole list or its text: at once when that is quick (FILTER-QUICKLY-P), else
-in the background, what the filters match from the window's top shown
-meanwhile, and the whole shown narrowed again once they are done. When FROM
-holds what they left of the list before (FILTERS-HELD-FOR), that is carried
-over, at once for a list short enough (CARRY-FILTERS-NOW), else in the
-background (START-FILTER-JOB). What is shown is then what the last filter
-leaves. True when they are all worked
-out now. Work on the editor's thread held up by one line longer than
-TUATARA.RUNTIME:*SLOW-CALL-SECONDS*, a slow pattern, goes on in the
+  "Work out the filters of FILTERING, BUFFER's, not yet worked out for its whole
+list or its text: at once when that is quick (FILTER-QUICKLY-P), else in the
+background, what the filters match from the window's top shown meanwhile, and
+the whole shown narrowed again once they are done. When FROM holds what they
+left of the list before (FILTERS-HELD-FOR), that is carried over, at once for a
+list short enough (CARRY-FILTERS-NOW), else in the background
+\(START-FILTER-JOB). What is shown is then what the last filter leaves. True when
+they are all worked out now. Work on the editor's thread held up by one line
+longer than TUATARA.RUNTIME:*SLOW-CALL-SECONDS*, a slow pattern, goes on in the
 background (SLOW in FILTERING then)."
   (stop-filtering-job filtering)
   (setf (list-filtering-slow filtering) nil)

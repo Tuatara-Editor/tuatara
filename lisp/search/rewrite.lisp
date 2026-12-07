@@ -27,6 +27,20 @@ none.")
           :documentation "What JOB-MATCH-SHADING last told of a MATCH-REWRITE, (STRETCHES VERSION RANGES), kept
 while the stretches shown and the buffer's text (its version) stay the same; or NIL."))
 
+(define-record (block-scope (:constructor make-block-scope (top high left right wide crlf tab-width)) (:copier nil))
+  "A rectangle's rows as a split searches them, read as they come rather than
+gathered first: the lines starting from TOP below HIGH, between the columns
+LEFT and RIGHT on the screen (a tab TAB-WIDTH columns at most), or with WIDE
+their whole lines; carriage return and line feed (CRLF) when lines end with a
+carriage return and a newline."
+  (top 0 :documentation "The start of the first line of BLOCK-SCOPE.")
+  (high 0 :documentation "Where BLOCK-SCOPE ends: the lines read start below it.")
+  (left 0 :documentation "The column on the screen where BLOCK-SCOPE starts.")
+  (right 0 :documentation "The column on the screen where BLOCK-SCOPE ends.")
+  (wide nil :documentation "True when BLOCK-SCOPE takes whole lines.")
+  (crlf nil :documentation "True when a carriage return before a newline ends the lines of BLOCK-SCOPE.")
+  (tab-width 8 :documentation "The most columns a tab takes on the screen in BLOCK-SCOPE."))
+
 (defun hidden-left-words (count)
   "What is said of COUNT matches left alone because a fold hides them, after
 what a piece of work did: \"; N hidden in folds left alone\", or \"\" for none.
@@ -46,6 +60,17 @@ the replacement needs of each match, as TUATARA.SYNTAX:MATCHED-TEXT takes it
 \(REWRITE-EXPANDER)."
   (lambda (function from to halt)
     (stretch-matches function rope matcher from to (eql to high) texts halt high)))
+
+(defun shifted-mapper (mapper shift)
+  "MAPPER, a job's mapper (REWRITE) over one text, for another that is the same
+where its matches are but SHIFT octets further on: the pieces asked for are
+taken SHIFT back, and each match is told SHIFT further on. MAPPER itself when
+SHIFT is 0."
+  (if (zerop shift)
+      mapper
+      (lambda (function from to halt)
+        (funcall mapper (lambda (s e m g) (funcall function (+ s shift) (+ e shift) m g))
+                 (- from shift) (- to shift) halt))))
 
 (defun rewrite-expander (replacement regex fold &optional (newline (string #\Newline)))
   "A function of a match's TEXT and GROUPS giving its replacement as octets, the
@@ -246,23 +271,25 @@ what it will change in the text shown, as the text stands now
                              :high high :block block)))))))
 
 (defun start-rewrite (buffer line regex low high words flags &key slow mapper joins report block)
-  "Start replacing, or with the n flag counting, LINE's matches between LOW
-and HIGH of BUFFER, every one, in the
-background (see this file's header), and say so, that the pattern is slow on
-this text first when SLOW is true; the matches a fold hides are replaced too,
-the folds kept. MAPPER, when given, a function of what the replacement needs
-of each match (REWRITE-EXPANDER), gives the job's mapper in place of one over
-all the matches (REWRITE-MAPPER-FOR): those replaced in sight already are left
-as they are (MAPPER-AFTER-SIGHT). With JOINS true the job's change joins the
-newest change of BUFFER where the job was given, one change for undo with it,
-and REPORT says how it ended (as REWRITE takes it). With BLOCK, a large
-rectangle's scope (BLOCK-SCOPE) whose rows are the lines from LOW below HIGH,
-the matches are those in its columns (BLOCK-MAPPER). Returns the job, or
-:QUEUED when another job runs or waits in BUFFER: it then waits its turn
-\(QUEUE-IF-BUSY), LOW and HIGH followed meanwhile. A replacement in a text
-whose lines are still being counted, a large file just opened or the result of
-a replacement before it, waits its turn the same way until they are, the
-editor answering keys meanwhile."
+  "Start replacing, or with the n flag counting, LINE's matches between LOW and
+HIGH of BUFFER, every one, in the background, piece by piece as one scan would
+find them, the matches still to change shaded meanwhile, and say so, that the
+pattern is slow on this text first when SLOW is true; the matches a fold hides
+are replaced too, the folds kept. MAPPER, when given, a function of what the
+replacement needs of each match (REWRITE-EXPANDER), gives the job's mapper in
+place of one over all the matches (REWRITE-MAPPER-FOR): those replaced in sight
+already are left as they are (MAPPER-AFTER-SIGHT). It is made for the text as it
+is now, and for a job that waits its turn, for the text where it was given: when
+that text can no longer be told, the job finds every match in the text it begins
+on. With JOINS true the job's change joins the newest change of BUFFER where the
+job was given, one change for undo with it, and REPORT says how it ended (as
+REWRITE takes it). With BLOCK, a large rectangle's scope (BLOCK-SCOPE) whose
+rows are the lines from LOW below HIGH, the matches are those in its columns
+\(BLOCK-MAPPER). Returns the job, or :QUEUED when another job runs or waits in
+BUFFER: it then waits its turn (QUEUE-IF-BUSY), LOW and HIGH followed meanwhile.
+A replacement in a text whose lines are still being counted, a large file just
+opened or the result of a replacement before it, waits its turn the same way
+until they are, the editor answering keys meanwhile."
   (when (queue-if-busy buffer (rewrite-description line words flags)
                        (list (cons low :before) (cons high :after))
                        (lambda (low high)
@@ -289,7 +316,8 @@ editor answering keys meanwhile."
         (let* ((job (%make-match-rewrite
                      :buffer buffer :base (tuatara.buffer:buffer-version buffer) :rope rope
                      :low low :high high :words words :what (rewrite-description line words flags)
-                     :mapper (cond (mapper (funcall mapper texts))
+                     :mapper (cond ((and mapper (or (null *queued-job-since*) (eq since *queued-job-since*)))
+                                    (funcall mapper texts))
                                    (block (block-mapper rope matcher block texts))
                                    (t (rewrite-mapper-for rope matcher texts high)))
                      :joins (and joins since) :report report

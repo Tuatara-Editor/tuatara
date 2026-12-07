@@ -232,7 +232,7 @@ connection is closed, so that a handle of one connection is never used on the
 next. EXTENSIONS is the names of the extensions the server offers. REAL-PATHS
 is where paths lead there as asked once for this connection
 \(REMOTE-KEPT-REAL-PATH). LEFT is the new files a write left on the server,
-to be taken away once connected again. HANDLES-LEFT is the handles left open
+to be taken away once connected again (kept between sessions too). HANDLES-LEFT is the handles left open
 by work stopped while another held the connection, to be closed once it is
 held again. FD is NIL while no connection is open."
   (host "" :type string :read-only t :documentation "The machine LINK reaches, as ssh takes it.")
@@ -634,17 +634,67 @@ time the connection is free, stops there, connecting to nothing."
 
 ;;; Requests
 
+(defun left-temporary-p (path)
+  "True when PATH, a path on a server, begins with / and names a file as
+SFTP-REPLACE names the new file it writes beside another: a dot, that file's
+name, a dot, then one to thirteen capital letters and figures."
+  (and (plusp (length path)) (char= #\/ (char path 0))
+       (cl-ppcre:scan "^\\..+\\.[0-9A-Z]{1,13}$" path :start (1+ (position #\/ path :from-end t)))
+       t))
+
+(defun parse-left-temporary-line (line)
+  "The entry LINE of the list of new files left on servers writes, (HOST
+PATH), or NIL for a line that makes no sense: HOST a machine as ssh takes it
+\(HOST-REFUSAL), PATH a new file there named as SFTP-REPLACE names one
+\(LEFT-TEMPORARY-P), written as ESCAPE-PATH writes it. Fields after them are
+passed over (STATE-LINE-FIELDS)."
+  (let ((fields (state-line-fields line)))
+    (when (<= 2 (length fields))
+      (let ((host (first fields)) (path (unescape-path (second fields))))
+        (and (null (host-refusal host)) (left-temporary-p path) (list host path))))))
+
+(defun left-temporary-line (entry)
+  "The line of the list of new files left on servers for ENTRY, (HOST PATH)."
+  (state-fields-line (list (first entry) (escape-path (second entry)))))
+
+(defun left-temporary-name (entry)
+  "The name of the file ENTRY, (HOST PATH), of the list of new files left on
+servers is about, as it is written to visit it (REMOTE-NAME)."
+  (remote-name (first entry) (second entry)))
+
+(define-state-list *left-temporaries* "remote-left" 'parse-left-temporary-line 'left-temporary-line nil
+  :header (format nil "# The new files a write left on another machine beside the file it was to replace,~%~
+                       # the connection lost before they could be taken away: the machine as ssh takes it,~%~
+                       # and the path there. Each is taken away the next time Tuatara connects there.~%")
+  :path-of 'left-temporary-name :fields 2 :trust t
+  :line-key (lambda (line)
+              (let ((fields (state-line-fields line)))
+                (and (<= 2 (length fields)) (remote-name (first fields) (unescape-path (second fields)))))))
+
 (defun sftp-take-away-left (link)
   "Take away on LINK's server, just connected, each new file a write left
 beside the file it was to replace, the connection lost before it could be
-\(SFTP-REPLACE). One the server will not take away is let go of, noted in the
-debug log, and is there still, named as the file it was to replace with a dot
-before it and random letters after."
-  (loop for temporary = (pop (sftp-link-left link))
-        while temporary
-        do (handling-errors-reported ("taking away ~a, left by a write" (remote-name (sftp-link-host link) temporary))
-               (sftp-done link :remove (list temporary) temporary "remove")
-             (sftp-refusal () nil))))
+\(SFTP-REPLACE): those of this session, and those kept from an earlier one
+\(*LEFT-TEMPORARIES*). Only a plain file, not a link nor a directory, still
+named as SFTP-REPLACE names one (LEFT-TEMPORARY-P), is taken away; one gone,
+or no longer such a file, is left as it is and leaves the list. One the server
+will not take away, or will not say what it is, is noted in the debug log and
+tried again the next time a session connects there; it is there still, named
+as the file it was to replace with a dot before it and random letters after."
+  (let* ((host (sftp-link-host link))
+         (kept (loop for (from path) in (state-list-entries *left-temporaries*)
+                     when (string= from host) collect path))
+         (settled '()))
+    (dolist (temporary (remove-duplicates (append (shiftf (sftp-link-left link) '()) kept) :test #'string=))
+      (handling-errors-reported ("taking away ~a, left by a write" (remote-name host temporary))
+          (progn (when (and (left-temporary-p temporary)
+                            (eq :file (remote-kind (sftp-attributes link temporary :follow nil))))
+                   (sftp-done link :remove (list temporary) temporary "remove"))
+                 (push temporary settled))
+        (sftp-refusal () nil)))
+    (state-list-drop *left-temporaries* (loop for path in settled
+                                              when (member path kept :test #'string=)
+                                                collect (remote-name host path)))))
 
 (defun sftp-handle (link kind fields path operation)
   "A handle of LINK's server, from a request of KIND (:OPEN or :OPENDIR) with FIELDS."
@@ -786,8 +836,8 @@ longer wanted (*REMOTE-CANCEL*)."
        (when (eq answer :end) (return nil))
        (unless (eq answer :name) (tuatara.frontend:malformed "~(~a~) where names were asked for" answer))
        (dolist (entry names)
-         (let ((given (funcall function entry)))
-           (when given (return-from sftp-each-name given))))
+         (let ((found (funcall function entry)))
+           (when found (return-from sftp-each-name found))))
        (when (> (incf given (max 1 (length names))) most)
          (return :cut))
        (when (remote-cancelled-p) (error 'tuatara.runtime:job-stopped))
@@ -985,15 +1035,12 @@ attributes then, as SFTP-TAKE-ATTRIBUTES gives them."
         (let* ((attributes (sftp-attributes link path :handle handle))
                (arrival (sftp-arrival-opened link path attributes most arrival room))
                (asked (make-hash-table)))
-          (flet ((ask (offset length)
-                   (setf (gethash (sftp-put-packet link :read (list handle (list :u64 offset) length)) asked)
-                         (cons offset length)))
-                 (offsets () (loop for (offset) being the hash-values of asked collect offset)))
+          (flet ((offsets () (loop for (offset) being the hash-values of asked collect offset)))
             (flet ((top-up ()
                      (loop while (< (hash-table-count asked) +sftp-pieces-ahead+)
                            do (let ((offset (arrival-next arrival (offsets))))
                                 (unless offset (return))
-                                (ask offset (arrival-piece-length arrival offset)))))
+                                (sftp-ask-piece link handle asked offset (arrival-piece-length arrival offset)))))
                    (stopping ()
                      (or (remote-cancelled-p)
                          (car (tuatara.runtime:current-job-cancel))))
@@ -1009,25 +1056,13 @@ attributes then, as SFTP-TAKE-ATTRIBUTES gives them."
                                       (and (arrival-in-order arrival) (zerop (sftp-link-wanting link))))
                                   (not (stopping)))
                          (top-up))
-                    (sftp-flush link path "read")
-                    (multiple-value-bind (answer data id)
-                        (sftp-answer link (loop for id being the hash-keys of asked collect id) path "read")
-                      (destructuring-bind (offset . length) (gethash id asked)
-                        (remhash id asked)
-                        (case answer
-                          ;; the file is shorter now than it was as opened
-                          (:end (setf (arrival-end arrival) (min (arrival-end arrival) offset)))
-                          (:data (let ((got (- (cdr data) (car data))))
-                                   (unless (<= 1 got length)
-                                     (tuatara.frontend:malformed "~d octets where at most ~d were asked for"
-                                                                 got length))
-                                   (tuatara.io:write-octets fd (tuatara.frontend:inbox-octets (sftp-link-inbox link))
-                                                            :start (car data) :end (cdr data) :path path :at offset)
-                                   (arrival-add arrival offset (+ offset got))
-                                   ;; the rest of a piece the server gave short
-                                   (when (and (< got length) (not (stopping)))
-                                     (ask (+ offset got) (- length got)))))
-                          (t (tuatara.frontend:malformed "~(~a~) where data was asked for" answer)))))
+                    (sftp-take-piece link handle asked path
+                                     (lambda (offset octets start end)
+                                       (tuatara.io:write-octets fd octets :start start :end end :path path :at offset)
+                                       (arrival-add arrival offset (+ offset (- end start))))
+                                     ;; the file is shorter now than it was as opened
+                                     (lambda (offset) (setf (arrival-end arrival) (min (arrival-end arrival) offset)))
+                                     :rest (not (stopping)))
                     (when (zerop (hash-table-count asked))
                       (when on-piece (funcall on-piece))
                       (sftp-let-others-in link)))
@@ -1036,6 +1071,36 @@ attributes then, as SFTP-TAKE-ATTRIBUTES gives them."
               (when (< (arrival-end arrival) (arrival-size arrival))
                 (sftp-refuse link "read" path "it became shorter on the server while it was read"))))
           attributes))))))
+
+(defun sftp-ask-piece (link handle asked offset length)
+  "Ask LINK's server for LENGTH octets at OFFSET of the file open as HANDLE,
+the request kept in ASKED, a table of the requests not yet answered, as
+\(OFFSET . LENGTH) by its number; sent with the next flush."
+  (setf (gethash (sftp-put-packet link :read (list handle (list :u64 offset) length)) asked)
+        (cons offset length)))
+
+(defun sftp-take-piece (link handle asked path take ended &key (rest t))
+  "Send what was asked of LINK's server, wait for the answer to one of the
+requests in ASKED (SFTP-ASK-PIECE) for the file at PATH, open as HANDLE, and
+take it off ASKED. Data is given to TAKE, a function of the offset it is at,
+an octet vector and where in it the data begins and ends, once checked to be
+of one octet at least and no more than was asked; with REST, as standard, the
+rest of a piece given short is asked for again. The end of the file is given
+to ENDED, a function of the offset asked for. Anything else is malformed."
+  (sftp-flush link path "read")
+  (multiple-value-bind (answer data id)
+      (sftp-answer link (loop for id being the hash-keys of asked collect id) path "read")
+    (destructuring-bind (offset . length) (gethash id asked)
+      (remhash id asked)
+      (case answer
+        (:end (funcall ended offset))
+        (:data (let ((got (- (cdr data) (car data))))
+                 (unless (<= 1 got length)
+                   (tuatara.frontend:malformed "~d octets where at most ~d were asked for" got length))
+                 (funcall take offset (tuatara.frontend:inbox-octets (sftp-link-inbox link)) (car data) (cdr data))
+                 (when (and rest (< got length))
+                   (sftp-ask-piece link handle asked (+ offset got) (- length got)))))
+        (t (tuatara.frontend:malformed "~(~a~) where data was asked for" answer))))))
 
 (defun remote-read-stretches (host path stretches)
   "The octets of the file at PATH on HOST in each of STRETCHES, read through
@@ -1054,33 +1119,20 @@ job is asked to stop."
               collect (let ((octets (make-array (- end start) :element-type '(unsigned-byte 8)))
                             (asked (make-hash-table))
                             (next start))
-                        (flet ((ask (offset length)
-                                 (setf (gethash (sftp-put-packet link :read (list handle (list :u64 offset) length))
-                                                asked)
-                                       (cons offset length))))
-                          (loop
-                            (loop while (and (< next end) (< (hash-table-count asked) +sftp-pieces-ahead+))
-                                  do (let ((length (min +sftp-piece+ (- end next))))
-                                       (ask next length)
-                                       (incf next length)))
-                            (when (zerop (hash-table-count asked)) (return))
-                            (sftp-flush link path "read")
-                            (multiple-value-bind (answer data id)
-                                (sftp-answer link (loop for id being the hash-keys of asked collect id) path "read")
-                              (destructuring-bind (offset . length) (gethash id asked)
-                                (remhash id asked)
-                                (unless (eq answer :data)
-                                  (sftp-fail link "read" path "it ends before ~d" end))
-                                (let ((got (- (cdr data) (car data))))
-                                  (unless (<= 1 got length)
-                                    (tuatara.frontend:malformed "~d octets where at most ~d were asked for"
-                                                                got length))
-                                  (replace octets (tuatara.frontend:inbox-octets (sftp-link-inbox link))
-                                           :start1 (- offset start) :start2 (car data) :end2 (cdr data))
-                                  ;; the rest of a piece the server gave short
-                                  (when (< got length) (ask (+ offset got) (- length got))))))
-                            (when (remote-cancelled-p) (error 'tuatara.runtime:job-stopped))
-                            (tuatara.runtime:job-check-stop)))
+                        (loop
+                          (loop while (and (< next end) (< (hash-table-count asked) +sftp-pieces-ahead+))
+                                do (let ((length (min +sftp-piece+ (- end next))))
+                                     (sftp-ask-piece link handle asked next length)
+                                     (incf next length)))
+                          (when (zerop (hash-table-count asked)) (return))
+                          (sftp-take-piece link handle asked path
+                                           (lambda (offset inbox from to)
+                                             (replace octets inbox :start1 (- offset start) :start2 from :end2 to))
+                                           (lambda (offset)
+                                             (declare (ignore offset))
+                                             (sftp-fail link "read" path "it ends before ~d" end)))
+                          (when (remote-cancelled-p) (error 'tuatara.runtime:job-stopped))
+                          (tuatara.runtime:job-check-stop))
                         octets)))))))
 
 (defvar *sftp-octets-sent* nil
@@ -1210,8 +1262,8 @@ the work is being stopped, the new file is taken away once connected again
 stopped made (SFTP-REPLACE), HANDLE, when not NIL, open on it: closed first
 when the connection is good; when answers are still to come or the
 connection is gone, over a new connection, unless the work is being stopped.
-When it cannot be taken away now, it is once connected again
-\(SFTP-TAKE-AWAY-LEFT)."
+When it cannot be taken away now, it is once connected again, in this
+session or a later one (SFTP-TAKE-AWAY-LEFT)."
   (let ((taken nil))
     (if (and (sftp-link-fd link) (zerop (sftp-link-waiting link)))
         (when handle
@@ -1231,7 +1283,8 @@ When it cannot be taken away now, it is once connected again
     (unless (zerop (sftp-link-waiting link))
       (sftp-close link))
     (unless taken
-      (push temporary (sftp-link-left link)))))
+      (push temporary (sftp-link-left link))
+      (state-list-put *left-temporaries* (list (list (sftp-link-host link) temporary))))))
 
 (defun sftp-write-in-place (link path fd size check partly)
   "Write the SIZE octets of the file open as FD over the file at PATH on LINK's

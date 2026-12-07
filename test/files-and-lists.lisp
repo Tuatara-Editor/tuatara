@@ -476,3 +476,64 @@ which gives the directory, or :FAILED when it is refused."
     (true (ignored "**/b" "x/y/b"))
     (true (ignored "a/**" "a/x/y")))
   (is string= "a\\**b" (tuatara.defaults::gitignore-stars "a\\**b")))
+
+(define-test (files-and-lists file-address-at-point-read-as-one)
+  ;; a file:// address at point has its %XX read and names no other computer's file as this one's; a file: link
+  ;; loses only its file:
+  (dolist (case '(("see file:///tmp/a%20b.txt here" "/tmp/a b.txt") ("see file://server/share/x here" nil)
+                  ("see file://localhost/tmp/x here" "/tmp/x") ("see file:notes/a.org here" "notes/a.org")))
+    (destructuring-bind (text expected) case
+      (let ((b (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*address*") :text text)))
+        (unwind-protect (is equal expected (tuatara.defaults::path-around b 8) "~a" text)
+          (tuatara.buffer:kill-buffer b))))))
+
+(define-test (files-and-lists branch-point-makes-nothing)
+  ;; a delete in a question for a path looks at the entries' strings as they are, a directory's with its /,
+  ;; nothing made for each entry
+  (let ((candidates (mapcar #'tuatara.command:make-candidate '("report.txt" "reports/" "rest/" "report/"))))
+    (with-functions-replaced ((tuatara.defaults::path-question-entries (lambda (question text)
+                                                                          (declare (ignore question text))
+                                                                          candidates)))
+      (let ((tuatara.defaults::*asking-for-path* t))
+        (flet ((branch (name) (tuatara.defaults::branch-point name (tuatara.defaults::path-question-names "/x/")
+                                                                :key #'tuatara.command:candidate-string)))
+          (is = 2 (branch "report"))
+          (is = 0 (branch "x"))
+          (true (tuatara.defaults::path-question-entry-p "report" "/x/"))
+          (true (tuatara.defaults::path-question-entry-p "rest" "/x/"))
+          (false (tuatara.defaults::path-question-entry-p "res" "/x/"))
+          (is = 0 (loop repeat 3
+                        minimize (let ((before (sb-ext:get-bytes-consed)))
+                                   (dotimes (i 1000)
+                                     (tuatara.defaults::branch-point "report" candidates
+                                                                     :key #'tuatara.command:candidate-string))
+                                   (- (sb-ext:get-bytes-consed) before)))))))))
+
+(define-test (files-and-lists archive-paths-outermost)
+  ;; of the paths packed, one within a directory also given goes with the directory, one given twice once, in
+  ;; the order given; many paths are sorted out at once
+  (is equal '("/d/b" "/d/a/" "/d/c")
+      (tuatara.defaults::paths-outermost '("/d/b" "/d/a/" "/d/a/x" "/d/c" "/d/a/y/z" "/d/b/" "/d/a-b/../a")))
+  (let ((many (loop for i below 50000 collect (format nil "/d/f~d" i)))
+        (start (thread-cpu-time)))
+    (is = 50000 (length (tuatara.defaults::paths-outermost many)))
+    (true (< (- (thread-cpu-time) start) internal-time-units-per-second))))
+
+(define-test (files-and-lists files-of-every-text-kind-read)
+  ;; a search through files reads every kind of text: a script, a web page, XML, and notes beginning with the
+  ;; letters a binary kind's mark is made of; a file of such a kind, with a null among its octets, is left out
+  (with-test-directory (dir)
+    (flet ((file (name text) (namestring (put-file (merge-pathnames name dir) text)))
+           (read-p (path) (and (tuatara.defaults::read-text-file path) t)))
+      (dolist (case '(("a.sh" "#!/bin/sh~%echo needle~%") ("b.html" "<html><body>needle</body></html>~%")
+                      ("c.xml" "<?xml version=\"1.0\"?><a>needle</a>~%") ("d.txt" "true story with a needle~%")
+                      ("e.md" "# FASL files and a needle~%") ("f.txt" "MZ is the needle's maker~%")
+                      ("g.txt" "ID3 tags hold a needle~%") ("h.txt" "OTTO found the needle~%")))
+        (destructuring-bind (name text) case
+          (true (read-p (file name (format nil text))) "~a read" name)))
+      (dolist (text (list (format nil "true~c~cbinary" (code-char 0) (code-char 1))
+                          (format nil "MZ~c~cneedle" (code-char 0) (code-char 0))))
+        (false (read-p (file "binary.bin" text)) "~s left out" text))
+      (is eq nil (nth-value 1 (tuatara.io:octets-kind (tuatara.text:string-octets "true story, told in full"))))
+      (is eq :font (nth-value 1 (tuatara.io:octets-kind (tuatara.text:string-octets
+                                                          (format nil "true~c~c" (code-char 0) (code-char 9)))))))))

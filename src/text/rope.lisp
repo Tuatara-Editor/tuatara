@@ -1855,6 +1855,40 @@ of them, or BOUND (0). Complexity: O(log n + distance moved)."
   "True for an octet a blank line may hold (*BLANK-LINE-OCTETS*)."
   (= 1 (sbit (the simple-bit-vector **blank-line-octets**) octet)))
 
+(declaim (inline fill-block))
+(defun fill-block (rope block at size)
+  "Read ROPE's text from AT into BLOCK, SIZE octets of it or to its end, and
+return where what was read ends."
+  (declare (type octets block) (type fixnum at size))
+  (let ((end (min (rope-octet-length rope) (+ at size))))
+    (rope-copy-into rope at end block 0 t)
+    end))
+
+(defun block-newline-from (rope block from line block-start block-end size)
+  "The offset of the octet that ends the line of ROPE at LINE (LINE-END-OCTET-P)
+from FROM on, or the text's end, looked for in BLOCK, which holds ROPE's text
+from BLOCK-START below BLOCK-END and has room for SIZE octets, read on into
+BLOCK as needed: from LINE when it is after BLOCK-START, so that a line shorter
+than a block is in it whole, else from where the search has reached. Three
+values: the offset, and where the text BLOCK then holds starts and ends."
+  (declare (type octets block) (type fixnum from line block-start block-end size) (optimize speed))
+  (let ((total (rope-octet-length rope)))
+    (declare (type fixnum total))
+    (flet ((fill-from (at)
+             (declare (type fixnum at))
+             (setf block-start at block-end (fill-block rope block at size))))
+      (loop
+        (let ((hit (loop with avail of-type fixnum = (- block-end block-start)
+                         for k of-type fixnum from (- from block-start) below avail
+                         do (let ((b (aref block k)))
+                              (when (and (or (= b 10) (= b 13)) (block-line-end-p block k avail rope block-start))
+                                (return k))))))
+          (when hit (return (values (+ block-start (the fixnum hit)) block-start block-end)))
+          (when (>= block-end total) (return (values total block-start block-end)))
+          (if (> line block-start)
+              (fill-from line)
+              (progn (setf from block-end) (fill-from from))))))))
+
 (defun map-line-slices (function rope start end left right &key crlf octets width block (to-line-end t))
   "Call FUNCTION for each line of ROPE that starts at a byte offset in [START,
 END), START being a line start. It is called with the line's start, the byte
@@ -1900,9 +1934,7 @@ each octet. Complexity: O(END - START + the length of the last line)."
       (declare (type octets block))
       (labels ((fill-from (at)
                  (declare (type fixnum at))
-                 (setf block-start at
-                       block-end (min total (+ at size)))
-                 (rope-copy-into rope block-start block-end block 0 t))
+                 (setf block-start at block-end (fill-block rope block at size)))
                (read-on (pos at slice-start)
                  ;; the slice of the line at POS has reached the block's end at AT, the text going
                  ;; on: read from the line's start where the block began before it, else from the
@@ -1988,22 +2020,9 @@ each octet. Complexity: O(END - START + the length of the last line)."
                                     block block-start block-end)
                            (funcall function pos slice-start slice-end start-column column slice-end))
                        (return-from map-line-slices nil))
-                     (let* ((newline (let ((from slice-end))
-                                       (declare (type fixnum from))
-                                       (loop
-                                         (let ((hit (loop with avail of-type fixnum = (- block-end block-start)
-                                                          for k of-type fixnum from (- from block-start) below avail
-                                                          do (let ((b (aref block k)))
-                                                               (when (and (or (= b 10) (= b 13))
-                                                                          (ends-line-p k avail nil))
-                                                                 (return k))))))
-                                           (when hit (return (+ block-start (the fixnum hit))))
-                                           (when (>= block-end total) (return total))
-                                           ;; read on from the line's start, so that a line shorter than a
-                                           ;; block is in the block whole; a longer one, from where the search is
-                                           (if (> pos block-start)
-                                               (fill-from pos)
-                                               (progn (setf from block-end) (fill-from from)))))))
+                     (let* ((newline (multiple-value-bind (found from to)
+                                         (block-newline-from rope block slice-end pos block-start block-end size)
+                                       (setf block-start from block-end to) found))
                             (line-end (cond ((or (not crlf) (>= newline total) (<= newline slice-end)) newline)
                                             ((> newline block-start)
                                              (+ block-start (line-text-end block 0 (- newline block-start) crlf)))

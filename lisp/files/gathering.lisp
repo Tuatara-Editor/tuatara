@@ -29,16 +29,24 @@ semaphore signalled once it has finished (WAIT-FOR-GATHERING)."
   "Run WORK on a thread named NAME, called with a function that takes each
 thing found and the cancel cons (car true: stop). Returns the GATHERING, from
 which TAKE-GATHERED takes what was found, on the editor's thread; the editor
-is woken as things are found, every twentieth of a second at most, and when
-the work ends. WORK runs as stoppable work (TUATARA.RUNTIME:STOPPABLE-WORK):
-STOP-GATHERING ends it at once inside a stoppable call, a pattern slow on a
-text, and between such calls it looks at the cancel cons itself. With SLOW,
+is woken as things are found, every twentieth of a second at most, a thing
+found sooner told of once the twentieth is over, and when the work ends.
+WORK runs as stoppable work (TUATARA.RUNTIME:STOPPABLE-WORK): STOP-GATHERING
+ends it at once inside a stoppable call, a pattern slow on a text, and
+between such calls it looks at the cancel cons itself. With SLOW,
 seconds, a stoppable call taking longer ends the work too (GATHERING-SLOW-P)."
-  (let ((gathering (make-gathering))
-        (editor *editor*))
+  (let* ((gathering (make-gathering))
+         (editor *editor*)
+         (gap (floor internal-time-units-per-second 20))
+         (pending nil)
+         (timer nil))
     (flet ((wake ()
-             (setf (gathering-woken gathering) (get-internal-real-time))
+             (setf (gathering-woken gathering) (get-internal-real-time)
+                   pending nil)
              (when editor (wake-editor editor))))
+      ;; a thing given sooner than a twentieth after the last wake is told of when the twentieth is over, by a
+      ;; timer, so that it is not held back while the work finds nothing more
+      (setf timer (sb-ext:make-timer (lambda () (when pending (wake))) :name name :thread t))
       (tuatara.runtime:make-guarded-thread
        (lambda ()
          (unwind-protect
@@ -48,10 +56,14 @@ seconds, a stoppable call taking longer ends the work too (GATHERING-SLOW-P)."
                            (sb-thread:with-mutex ((gathering-lock gathering))
                              (push thing (gathering-found gathering))
                              (incf (gathering-count gathering)))
-                           (when (> (- (get-internal-real-time) (gathering-woken gathering))
-                                    (floor internal-time-units-per-second 20))
-                             (wake)))
+                           (let ((since (- (get-internal-real-time) (gathering-woken gathering))))
+                             (cond ((> since gap) (wake))
+                                   ((not pending)
+                                    (setf pending t)
+                                    (sb-ext:schedule-timer timer
+                                                           (/ (- gap since -1) internal-time-units-per-second))))))
                          (gathering-cancel gathering)))
+           (sb-ext:unschedule-timer timer)
            (setf (gathering-done gathering) t)
            (sb-thread:signal-semaphore (gathering-finished gathering))
            (wake)))

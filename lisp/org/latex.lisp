@@ -60,10 +60,16 @@ tables across pages (longtable) cannot be: a table is then kept whole.")
 
 ;;; Text
 
+(defun whole-word-p (string start end)
+  "True when STRING's part from START to END is a word on its own: no letter or
+digit right before or after it."
+  (and (or (zerop start) (not (tuatara.text:word-char-p (char string (1- start)))))
+       (or (>= end (length string)) (not (tuatara.text:word-char-p (char string end))))))
+
 (defun latex-escape (string &key (special-strings t) (newlines nil) (quotes nil))
   "STRING with the characters LaTeX gives meanings to written so they print
 as themselves; with SPECIAL-STRINGS, ... as an ellipsis, \\- as a place to
-hyphenate, and the words LaTeX and TeX as their logos; with NEWLINES, each
+hyphenate, and the words LaTeX and TeX (not inside a longer word) as their logos; with NEWLINES, each
 line break kept as one; with QUOTES, each straight quote as the opening or
 closing mark of the note's language (EXPORT-QUOTE-MARK-AT). A zero-width space,
 which in a note only keeps the text beside it from being read as markup, is
@@ -76,9 +82,11 @@ left out."
                     (write-string (export-quote-mark-at string i) out))
                    ((and special-strings (char= c #\\) (< (1+ i) n) (char= (char string (1+ i)) #\-))
                     (write-string "\\-" out) (incf i))
-                   ((and special-strings (char= c #\L) (<= (+ i 5) n) (string= "LaTeX" string :start2 i :end2 (+ i 5)))
+                   ((and special-strings (char= c #\L) (<= (+ i 5) n) (string= "LaTeX" string :start2 i :end2 (+ i 5))
+                        (whole-word-p string i (+ i 5)))
                     (write-string "\\LaTeX{}" out) (incf i 4))
-                   ((and special-strings (char= c #\T) (<= (+ i 3) n) (string= "TeX" string :start2 i :end2 (+ i 3)))
+                   ((and special-strings (char= c #\T) (<= (+ i 3) n) (string= "TeX" string :start2 i :end2 (+ i 3))
+                        (whole-word-p string i (+ i 3)))
                     (write-string "\\TeX{}" out) (incf i 2))
                    ((and special-strings (char= c #\.) (< (+ i 2) n) (string= "..." string :start2 i :end2 (+ i 3)))
                     (write-string "\\ldots{}" out) (incf i 2))
@@ -440,12 +448,13 @@ columns, :font in that type (\\small). With PLAIN, those two are not read."
   (let* ((value (string-right-trim '(#\Newline) value))
          (enhanced (org-export-enhanced *org-export*))
          (attributes (and node enhanced (not plain) (org-export-attributes node "latex")))
-         (columns (let ((c (getf attributes :columns))) (and c (whole-number c))))
+         (columns (let* ((c (getf attributes :columns)) (n (and c (whole-number c :most-digits 9))))
+                    (and n (< 1 n (1+ (export-most-columns))) n)))
          (font (let ((f (getf attributes :font))) (and f (plusp (length f)) f))))
-    (when (or (and columns (> columns 1)) font)
+    (when (or columns font)
       (let ((inner (with-output-to-string (s) (org-latex-verbatim value s :caption caption :node node :plain t))))
         (format out "~@[{~a~%~]~:[~*~a~;\\begin{multicols}{~d}~%~a\\end{multicols}~%~]~:[~;}~%~]"
-                font (and columns (> columns 1)) columns inner font)
+                font columns columns inner font)
         (return-from org-latex-verbatim)))
     (let ((block (cond (enhanced
                         (format nil "\\begin{Verbatim}[breaklines,breakautoindent=false,breakindent=1em,~
@@ -476,7 +485,7 @@ one opening it is.")
 when the document is done (ORG-LATEX-UNMARK)."
   (let ((marked (org-latex-marked *org-export*)))
     (vector-push-extend (cons (org-node-begin node)
-                              (max (org-node-begin node) (1- (- (org-node-end node) (org-node-post-blank node)))))
+                              (max (org-node-begin node) (1- (org-node-written-end node))))
                         marked)
     (format nil "~c~d~c" *org-latex-mark-open* (1- (fill-pointer marked)) *org-latex-mark-close*)))
 
@@ -1129,13 +1138,14 @@ description (ORG-EXPORT-LINK-KIND)."
         (:plain (write-string (or description (latex-escape value)) out))))))
 
 (defun org-latex-footnote (node out)
-  "Write the footnote reference NODE to OUT as \\footnote with its definition."
-  (let ((definition (org-export-footnote-text node #'org-latex-objects-text
-                                               (lambda (found)
-                                                 (string-trim '(#\Newline #\Space)
-                                                              (with-output-to-string (s)
-                                                                (org-latex-elements found s)))))))
-    (when (org-export-option "f")
+  "Write the footnote reference NODE to OUT as \\footnote with its definition;
+nothing when the export leaves footnotes out (#+OPTIONS: f:nil)."
+  (when (org-export-option "f")
+    (let ((definition (org-export-footnote-text node #'org-latex-objects-text
+                                                (lambda (found)
+                                                  (string-trim '(#\Newline #\Space)
+                                                               (with-output-to-string (s)
+                                                                 (org-latex-elements found s)))))))
       (format out "\\footnote{~a}" (or definition "")))))
 
 (defun org-latex-as-written (node)

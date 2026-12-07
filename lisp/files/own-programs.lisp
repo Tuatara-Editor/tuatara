@@ -157,8 +157,8 @@ copied into a new directory of its own in sandbox-copies/ in the cache
 \(NEW-PRIVATE-DIRECTORY), named by KIND and its place in PATHS from 1
 \(COPY-FILE-NAME), and the program sees them in *COPIES-PLACE*, read only.
 ARGUMENTS is a function given one argument for each group, the list of its
-copies' names as the program sees them, returning the program's arguments. PROGRAM is made
-ready as SHUT-IN-PROGRAM makes it, an AppImage unpacked first; DIRECTORIES
+copies' names as the program sees them, returning the program's arguments.
+PROGRAM is made ready as SHUT-IN-PROGRAM makes it, an AppImage unpacked first; DIRECTORIES
 are shown to it besides. The memory all the sandbox's programs may take
 together (*SANDBOX-TOTAL-MEMORY*) is raised to MEMORY for the run. Returns
 four values: what it printed, how it went and what it said, as SANDBOX-RUN

@@ -38,6 +38,8 @@ order, each typed one key every 150 ms:
   back          back to the file's buffer;
   save          the file saved;
   undo          the replacement undone.
+Beside them, replace_words gives those keys as the report shows them to a
+person, to be changed with them.
 
 emacs-writable has none: so-long does not make the gigantic table
 read-only, so the replace run leaves it out.
@@ -80,6 +82,7 @@ EDITORS = {
         "back": ctrl("x") + "b\r",
         "save": ctrl("x") + ctrl("s"),
         "undo": "\x1f",  # C-_
+        "replace_words": "M-x replace-string, fox, cat; C-x b hello; C-x b RET; C-x C-s; C-_",
     },
     # the same Emacs, run only on the files so-long makes read-only, which it
     # makes writable (C-x C-q) before typing
@@ -116,6 +119,7 @@ EDITORS = {
         "back": ":b#\r",
         "save": ":w\r",
         "undo": "u",
+        "replace_words": ":%s/fox/cat/g; :enew, i; Esc, :b#; :w; u",
     },
     "helix": {
         "name": "Helix",
@@ -135,6 +139,7 @@ EDITORS = {
         "back": "ga",
         "save": ":w\r",
         "undo": "u",
+        "replace_words": "%, s fox RET, c cat Esc, ,; :new, i; Esc, ga; :w; u",
     },
     "tuatara": {
         "name": "Tuatara",
@@ -154,5 +159,6 @@ EDITORS = {
         "back": ctrl("x") + "b\r",
         "save": ctrl("x") + ctrl("s"),
         "undo": "u",
+        "replace_words": "r r %fox/cat RET; C-x b hello, i; Esc, C-x b RET; C-x C-s; u",
     },
 }

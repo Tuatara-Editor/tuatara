@@ -62,14 +62,15 @@ each in turn in ELEMENTS, the oldest first."
 (define-record (lisp-scan (:constructor make-lisp-scan
                              (rope position &key on-element (elements-kept t)
                                                  (chunk (make-array 0 :element-type '(unsigned-byte 8)))
-                                                 (size (if rope (tuatara.text:rope-octet-length rope) 0))))
+                                                 (size (if rope (tuatara.text:rope-octet-length rope) 0))
+                                             &aux (chunk-end (length chunk))))
                          (:copier nil))
   "ROPE's Lisp, read from the start of a top-level form up to octet POSITION.
 STACK is the lists open there, the innermost first. PREFIX is where the marks
 before an expression not yet read begin, or NIL. INSIDE is :STRING when POSITION
 is inside a string that the octet DELIMITER ends and that began at STRING-START,
 :COMMENT when inside block comments nested DEPTH deep, else NIL. CHUNK holds
-ROPE's octets from CHUNK-START, read ahead. SIZE is where the text ends. With
+ROPE's octets from CHUNK-START, read ahead, up to CHUNK-END. SIZE is where the text ends. With
 no ROPE, CHUNK is the whole text. ON-ELEMENT, when given, is called with the
 start, the end and the depth of each complete expression. With ELEMENTS-KEPT
 NIL, the lists open are no LISP-FRAMEs on STACK but OPEN-COUNT pairs in OPENS,
@@ -93,7 +94,8 @@ the octet of each one's opening bracket, then where it starts, marks before the 
   (string-start 0 :type fixnum :documentation "Where the string reading stopped inside begins.")
   (depth 0 :type fixnum :documentation "How deeply the block comments reading stopped inside nest.")
   (chunk (make-array 0 :element-type '(unsigned-byte 8)) :type (simple-array (unsigned-byte 8) (*))
-         :documentation "Octets of the text read ahead.")
+         :documentation "Octets of the text read ahead, the array kept as more is read.")
+  (chunk-end 0 :type fixnum :documentation "How many octets of CHUNK hold the text read ahead.")
   (chunk-start 0 :type fixnum :documentation "The offset of the first octet read ahead."))
 
 (setf (documentation 'make-lisp-scan 'function) "A LISP-SCAN of ROPE about to read from POSITION, nothing open.")
@@ -111,6 +113,17 @@ itself, or a copy twice as long when it is full."
           (aref opens (1+ (* 2 count))) start)
     opens))
 
+(defun lisp-chunk-filled (rope chunk size base target)
+  "Read ROPE, SIZE octets long, from octet BASE as far as TARGET and a little
+past, at most +LISP-CHUNK+ octets, into CHUNK, or into a larger array when it
+is too short. Two values: the array and how many octets of it were read."
+  (declare (type (simple-array (unsigned-byte 8) (*)) chunk) (type fixnum size base target))
+  (let ((end (min +lisp-chunk+ (- size base) (+ (max 0 (- target base)) 4096))))
+    (when (< (length chunk) end)
+      (setf chunk (make-array (min +lisp-chunk+ (max end (* 2 (length chunk)))) :element-type '(unsigned-byte 8))))
+    (tuatara.text:rope-copy-into rope base (+ base end) chunk)
+    (values chunk end)))
+
 (defun advance-scan (scan target)
   "Read SCAN's text on to octet TARGET, or just past it when an expression or a
 comment runs over it, and return SCAN."
@@ -125,18 +138,19 @@ comment runs over it, and return SCAN."
          (open-count (lisp-scan-open-count scan))
          (prefix (lisp-scan-prefix scan))
          (chunk (lisp-scan-chunk scan))
+         (chunk-end (lisp-scan-chunk-end scan))
          (base (lisp-scan-chunk-start scan)))
-    (declare (type fixnum size i base open-count) (type (simple-array (unsigned-byte 8) (*)) chunk)
+    (declare (type fixnum size i base open-count chunk-end) (type (simple-array (unsigned-byte 8) (*)) chunk)
              (type (simple-array fixnum (*)) opens))
     (labels ((at (j)
                (declare (type fixnum j))
                (let ((k (- j base)))
                  (declare (type fixnum k))
                  (cond ((not (< -1 j size)) 0)
-                       ((< -1 k (length chunk)) (aref chunk k))
+                       ((< -1 k chunk-end) (aref chunk k))
                        (t
-                        (setf base (max 0 (- j 16))
-                              chunk (tuatara.text:rope-octets rope :start base :end (min size (+ base +lisp-chunk+))))
+                        (setf base (max 0 (- j 16)))
+                        (multiple-value-setq (chunk chunk-end) (lisp-chunk-filled rope chunk size base target))
                         (aref chunk (- j base))))))
              (element (start end)
                (declare (type fixnum start end))
@@ -238,6 +252,7 @@ comment runs over it, and return SCAN."
           (lisp-scan-open-count scan) open-count
           (lisp-scan-prefix scan) prefix
           (lisp-scan-chunk scan) chunk
+          (lisp-scan-chunk-end scan) chunk-end
           (lisp-scan-chunk-start scan) base)
     scan))
 

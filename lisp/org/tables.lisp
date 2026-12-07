@@ -101,13 +101,13 @@ the line of the character POSITION, or NIL."
   "How many columns MODEL's table has: the fields of its longest row."
   (or (loop for row in (org-table-rows model) unless (eq row :rule) maximize (length row)) 0))
 
-(defun org-string-columns (string)
+(defun org-string-columns (string &optional (descriptive *org-link-descriptive*))
   "How many columns STRING, a table's field, takes on screen: a link as its
 label ([[target][label]] as label, [[target]] as target), and a macro call
 with arguments as them ({{{R(John Otago)}}} as John Otago), while links are shown so
-\(*ORG-LINK-DESCRIPTIVE*)."
+\(DESCRIPTIVE, true by default when *ORG-LINK-DESCRIPTIVE* is)."
   (let ((shown string))
-    (when *org-link-descriptive*
+    (when descriptive
       (setf shown (org-links-as-labels shown))
       (when (search "{{{" shown)
         (setf shown (cl-ppcre:regex-replace-all *org-macro-call-re* shown "\\2"))))
@@ -148,13 +148,14 @@ aligned, :LEFT, :RIGHT or :CENTRE, as ORG-COLUMN-ALIGNMENT decides."
                                             unless (eq row :rule)
                                               collect (org-row-field row column)))))
 
-(defun org-table-render (model)
+(defun org-table-render (model &optional (descriptive *org-link-descriptive*))
   "MODEL's table aligned, as text, and where point goes in it, as a character
-after its BEGIN. Each field is measured once."
+after its BEGIN. Each field is measured once, links in it as labels when
+DESCRIPTIVE (a buffer's own choice, ORG-LINKS-DESCRIPTIVE-P)."
   (let* ((rows (loop for row in (org-table-rows model)
                      collect (if (eq row :rule) row (coerce row 'simple-vector))))
          (shown (loop for row in rows
-                      collect (if (eq row :rule) row (map 'simple-vector #'org-string-columns row))))
+                      collect (if (eq row :rule) row (map 'simple-vector (lambda (field) (org-string-columns field descriptive)) row))))
          (columns (org-table-columns model))
          (widths (loop for column below columns
                        collect (max 1 (loop for row in shown
@@ -211,7 +212,8 @@ undo, point where MODEL has it. Refused when the buffer changed since PARSE
 \(ORG-TABLE-ASK carries a table across a question), the table left as it is."
   (unless (eql (org-parse-version parse) (tuatara.buffer:buffer-version (org-parse-buffer parse)))
     (refuse "The table changed while you answered: it is left as it is"))
-  (multiple-value-bind (new point) (org-table-render model)
+  (multiple-value-bind (new point)
+      (org-table-render model (org-links-descriptive-p (org-parse-buffer parse)))
     (let ((begin (org-table-begin model)) (end (org-table-end model)))
       (when (org-table-formulas-changed model)
         (let ((formulas (org-table-formulas model)))

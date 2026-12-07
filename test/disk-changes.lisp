@@ -535,6 +535,40 @@ whose state changed, and those whose file changed again."
                  (false (tuatara.io::watch-wanted-p again)))))
         (tuatara.runtime:close-fd-quietly inotify)))))
 
+(define-test (files-changed-on-disk quiet-watcher-wakes-at-its-end)
+  ;; the watcher, quiet after a fault, wakes at the end of the quiet though a look is due only later
+  (is = 100 (tuatara.io::watcher-wakes-at 50 100 500))
+  (is = 100 (tuatara.io::watcher-wakes-at 50 100 70))
+  (is = 100 (tuatara.io::watcher-wakes-at 50 100 nil))
+  (is = 500 (tuatara.io::watcher-wakes-at 150 100 500))
+  (is eq nil (tuatara.io::watcher-wakes-at 150 100 nil)))
+
+(define-test (files-changed-on-disk directories-watched-one-way)
+  ;; a file visited by a link into a directory no watch can be had for is polled, yet the directory of the link
+  ;; stays watched when the directories watched whole change: both ways of working out the watches agree
+  (with-test-directory (dir)
+    (let* ((here (merge-pathnames "here/" dir))
+           (closed (merge-pathnames "closed/" dir))
+           (link (namestring (merge-pathnames "link.txt" here)))
+           (inotify (tuatara.io::inotify-open))
+           (directories (make-hash-table :test 'equal))
+           (wds (make-hash-table)))
+      (ensure-directories-exist here)
+      (ensure-directories-exist closed)
+      (put-file (merge-pathnames "f.txt" closed) "x")
+      (sb-posix:symlink (namestring (merge-pathnames "f.txt" closed)) link)
+      ;; passed through, never read: no watch can be had for it
+      (sb-posix:chmod (string-right-trim "/" (namestring closed)) #o100)
+      (unwind-protect
+           (let ((items (tuatara.io::rewatch '() (list (list :a-buffer link (tuatara.io:path-stamp link) :local))
+                                             inotify directories wds)))
+             (true (tuatara.io::watch-item-polled (first items)))
+             (true (gethash (namestring here) directories))
+             (tuatara.io::rewatch-directories '() '() inotify directories wds items)
+             (true (gethash (namestring here) directories) "the link's directory still watched"))
+        (sb-posix:chmod (string-right-trim "/" (namestring closed)) #o700)
+        (tuatara.runtime:close-fd-quietly inotify)))))
+
 (defun inotify-descriptors ()
   "How many file descriptors of this process are inotify instances."
   (count-if (lambda (link) (and link (search "inotify" link)))

@@ -107,32 +107,28 @@ one space when there were none."
 (defun rewritten-header (lines style title keywords)
   "LINES, the lines of a header of STYLE, with the title's line saying TITLE
 and the keywords' line KEYWORDS, a Markdown list of keywords under it left
-out; true as a second value when there was a keywords' line to write."
+out. A header with no keywords' line has one put after its title's line, and
+one with no title's line has both put at its top (after the --- that opens
+Markdown's)."
   (multiple-value-bind (title-prefix keywords-prefix) (header-line-prefixes style)
-    (let ((in-keywords nil) (written nil))
-      (values (loop for line in lines
-                    for kept = (cond ((and in-keywords (markdown-keyword-item-p line style)) nil)
-                                     ((header-prefix-p title-prefix line)
-                                      (setf in-keywords nil)
-                                      (header-field title-prefix line
-                                                    (if (eq style :markdown) (format nil "~s" title) title)))
-                                     ((header-prefix-p keywords-prefix line)
-                                      (setf written t in-keywords t)
-                                      (header-field keywords-prefix line keywords))
-                                     (t (setf in-keywords nil) line))
-                    when kept collect kept)
-              written))))
-
-(defun header-with-keywords-line (header style keywords)
-  "HEADER, the lines of a header of STYLE that has no keywords' line, with
-one saying KEYWORDS after the title's line; as it is with no title's line."
-  (multiple-value-bind (title-prefix keywords-prefix) (header-line-prefixes style)
-    (let ((at (position-if (lambda (line) (header-prefix-p title-prefix line)) header)))
-      (if at
-          (append (subseq header 0 (1+ at))
-                  (list (concatenate 'string keywords-prefix " " keywords))
-                  (subseq header (1+ at)))
-          header))))
+    (let* ((title (if (eq style :markdown) (format nil "~s" title) title))
+           (in-keywords nil) (titled nil) (written nil)
+           (header (loop for line in lines
+                         for kept = (cond ((and in-keywords (markdown-keyword-item-p line style)) nil)
+                                          ((header-prefix-p title-prefix line)
+                                           (setf in-keywords nil titled t)
+                                           (header-field title-prefix line title))
+                                          ((header-prefix-p keywords-prefix line)
+                                           (setf written t in-keywords t)
+                                           (header-field keywords-prefix line keywords))
+                                          (t (setf in-keywords nil) line))
+                         when kept collect kept))
+           (missing (append (unless titled (list (concatenate 'string title-prefix " " title)))
+                            (unless written (list (concatenate 'string keywords-prefix " " keywords)))))
+           (at (if titled
+                   (1+ (position-if (lambda (line) (header-prefix-p title-prefix line)) header))
+                   (if (eq style :markdown) 1 0))))
+      (append (subseq header 0 at) missing (subseq header at)))))
 
 (defun %text-with-header (text type title keywords identifier time)
   "TEXT-WITH-HEADER for TEXT whose lines end in line feeds alone."
@@ -142,11 +138,10 @@ one saying KEYWORDS after the title's line; as it is with no title's line."
            (end (header-lines-end lines style)))
       (if (zerop end)
           (concatenate 'string (formatted-file-header-text type title keywords identifier time) text)
-          (let ((keywords (header-keywords style (name-keywords keywords))))
-            (multiple-value-bind (header written) (rewritten-header (subseq lines 0 end) style title keywords)
-              (format nil "~{~a~^~%~}"
-                      (append (if written header (header-with-keywords-line header style keywords))
-                              (subseq lines end)))))))))
+          (format nil "~{~a~^~%~}"
+                  (append (rewritten-header (subseq lines 0 end) style title
+                                            (header-keywords style (name-keywords keywords)))
+                          (subseq lines end)))))))
 
 (defparameter *formatted-header-limit* (* 8 1024 1024)
   "The most octets of a file, or of the buffer visiting it, whose header
@@ -293,10 +288,16 @@ buffers visiting a file follow it."
   "Give files formatted names with other keywords, their titles kept, asked
 for once for them all: the current buffer's file, or in a list of a
 directory the marked files or the one on the line. Headers are written and
-saved as \\[rename-formatted] writes them."
+saved as \\[rename-formatted] writes them. No keywords given takes them off
+every file, asked first."
   (let ((paths (rename-formatted-targets)))
     (if (null paths)
         (message "No file to rename here")
-        (let ((keywords (read-keywords (format nil "Keywords of ~:[~d files~;~*~a~]: " (= 1 (length paths))
-                                               (length paths) (tuatara.io:native-file-name (first paths))))))
-          (rename-paths-formatted paths (lambda (path) (values (title-for-renaming path) keywords)))))))
+        (let* ((what (format nil "~:[~d files~;~*~a~]" (= 1 (length paths))
+                             (length paths) (tuatara.io:native-file-name (first paths))))
+               (keywords (read-keywords (format nil "Keywords of ~a: " what))))
+          (if (and (null keywords)
+                   (not (y-or-n-p* (format nil "Take the keywords off ~a?" what)
+                                   :details "No keywords were given; the files are renamed with none.")))
+              (message "Nothing renamed")
+              (rename-paths-formatted paths (lambda (path) (values (title-for-renaming path) keywords))))))))

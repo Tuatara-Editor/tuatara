@@ -125,20 +125,29 @@ time. Complexity: O(their length)."
                                (tuatara.text:rope-copy-into b from to two)
                                (not (mismatch one two :end1 (- to from) :end2 (- to from)))))))))
 
+(defparameter *export-compared-most* (* 4 1024 1024)
+  "The most octets of a note compared with what its export was made of, on
+the editor's thread, to tell whether the PDF is still current: a note
+changed since and larger is taken as changed, and made again in the
+background.")
+
 (defun org-export-current-p (kept buffer)
   "True when BUFFER's text is still what KEPT, an Org file's export, was
 made of: the whole text, or for a part exported alone each of its lines
 where it came from. The text as it was when the export was asked for is
-compared as it is kept, nothing copied, and at once while it is unchanged."
+compared as it is kept, nothing copied, and at once while it is unchanged;
+a note changed since of more than *EXPORT-COMPARED-MOST* octets is taken as
+changed, not read through."
   (let ((text (org-pdf-source-text kept))
         (origins (org-pdf-source-origins kept))
         (asked (org-pdf-source-rope kept))
         (now (tuatara.buffer:buffer-text buffer)))
     (or (eq asked now)
         (if (null origins)
-            (if asked
-                (ropes-same-p asked now)
-                (string= text (tuatara.text:rope-string now)))
+            (and (<= (tuatara.text:rope-octet-length now) *export-compared-most*)
+                 (if asked
+                     (ropes-same-p asked now)
+                     (string= text (tuatara.text:rope-string now))))
             (let ((lines (uiop:split-string text :separator '(#\Newline)))
                   (count (1+ (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-size buffer)))))
               (and (= (length lines) (length origins))
@@ -236,6 +245,15 @@ sandbox shows it."
              (and source (equal real (tuatara.io:real-path-or-parent source))))
          real)))
 
+(defun exported-source-line (kept shown line)
+  "The file and line to show for LINE of SHOWN, a file SOURCE-TO-SHOW gave
+(its real path), as two values: when SHOWN is the LaTeX file KEPT, an Org
+file's export (or NIL), wrote, the Org file and the line there that made
+it; else SHOWN and LINE."
+  (if (and kept shown (equal (tuatara.io:real-path-or-parent (synctex-path (org-pdf-source-tex kept))) shown))
+      (values (org-pdf-source-source kept) (org-pdf-source-line kept line))
+      (values shown line)))
+
 (defun org-latex-line (kept line)
   "The line of the LaTeX an Org file's export, KEPT (ORG-PDF-SOURCE), wrote
 for LINE (from 1) of the Org file: by its map of where each element's LaTeX
@@ -305,7 +323,8 @@ such PDF, or the file has changed since, the file is saved and the PDF made
 again first, in the background, the line shown once it is. In an Org file,
 \\[execute-extended-command] show-line-in-pdf does the same for the PDF
 \\[org-export-latex-pdf-buffer] made of it in this session, exported again
-alike when the note has changed. In the PDF,
+alike when the note has changed; a part exported alone (a subtree, the lines
+selected) that has changed is left for you to export again. In the PDF,
 \\<pdf-view-mode>\\[pdf-view-show-source] goes the other way. Where pictures
 are not shown, the PDF's text is turned to the page."
   (let* ((buffer (current-buffer))
@@ -338,9 +357,14 @@ are not shown, the PDF's text is turned to the page."
                                                           (user-count-number (1- line) :line))
                                                   (org-pdf-source-tex kept) (org-latex-line kept line)
                                                   (org-pdf-source-pdf kept) 'org-export-latex-pdf-buffer))))
-                    (if (org-export-current-p kept buffer)
-                        (show)
-                        (start-latex-export :view :enhanced (org-pdf-source-enhanced kept) :after #'show)))))))
+                    (cond ((org-export-current-p kept buffer) (show))
+                          ;; a part exported alone cannot be told again from what is selected now
+                          ((org-pdf-source-origins kept)
+                           (message "The part of ~a made into ~a has changed: export it again"
+                                    (tuatara.io:native-file-name file)
+                                    (tuatara.io:native-file-name (org-pdf-source-pdf kept))))
+                          (t (start-latex-export :view :enhanced (org-pdf-source-enhanced kept)
+                                                 :after #'show))))))))
       (t (message "Not a LaTeX or Org file")))))
 
 (defun show-source-of (buffer page fx fy)
@@ -362,10 +386,7 @@ file beside the PDF, or the Org file it was exported from in this session."
                    ((null file) (message "~a does not say what made page ~d" pdf-name page))
                    (t (let* ((kept (org-pdf-export pdf))
                              (shown (source-to-show file synctex tex (and kept (org-pdf-source-source kept)))))
-                        (multiple-value-bind (source at)
-                            (if (and kept shown (equal (synctex-path (org-pdf-source-tex kept)) shown))
-                                (values (org-pdf-source-source kept) (org-pdf-source-line kept line))
-                                (values shown line))
+                        (multiple-value-bind (source at) (exported-source-line kept shown line)
                           (if source
                               (progn (show-file-line source at :other t)
                                      (message "Page ~d: ~a line ~d" page (tuatara.io:native-file-name source)

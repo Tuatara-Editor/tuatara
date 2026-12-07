@@ -240,6 +240,31 @@ shown, by an ordinary change of the buffer."
           (true (search "a.txt:3: kiwi two" (session-text editor)))
           (is string= (format nil "alpha kiwi~%other~%kiwi two~%") (file-text a)))))))
 
+(define-test (search-results files-search-without-a-question)
+  ;; a search of files worked through its own functions, with no minibuffer: the lines of the input,
+  ;; none for one too short, searched again when switched to literal text
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "a.txt" dir) (format nil "alpha ki.i~%other~%kiwi two~%"))
+    (let ((results '()))
+      (flet ((lines-of (search input)
+               (tuatara.defaults::files-search-lines search input)
+               (loop repeat 250
+                     while (nth-value 1 (tuatara.defaults::files-search-take search))
+                     do (sleep 0.02))
+               (mapcar (lambda (candidate) (second (tuatara.command:candidate-value candidate)))
+                       (tuatara.defaults::files-search-lines search input))))
+        (run-keys (list (lambda ()
+                          (let ((search (tuatara.defaults::make-files-search dir)))
+                            (unwind-protect
+                                 (setf results
+                                       (list (lines-of search "ki")
+                                             (lines-of search "ki.i")
+                                             (tuatara.defaults::files-search-more-p search)
+                                             (progn (tuatara.defaults::files-search-toggle search)
+                                                    (lines-of search "ki.i"))))
+                              (tuatara.defaults::files-search-stop search)))))))
+      (is equal '(() (1 3) nil (1)) results))))
+
 (define-test (search-results cut-list-said-so)
   ;; lines listed past *search-files-lines-limit*: the list says it holds the first ones only, in its
   ;; text (so that a copy of it says so too), its header and the echo area; a whole list says nothing

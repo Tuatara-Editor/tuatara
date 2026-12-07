@@ -142,10 +142,9 @@ lines of the selection made at the time; in order, those beside each other
 made one, the lines search filters hide left out
 \(TUATARA.DISPLAY:SHOWN-PARTS)."
   (loop for (start . end) in (tuatara.text:merge-ranges
-                              (sort (append (coerce (banked-spans-now buffer) 'list)
-                                            (multiple-value-bind (start end) (selection-range)
-                                              (and start (< start end) (list (whole-lines-span buffer start end)))))
-                                    #'< :key #'car))
+                              (append (coerce (banked-spans-now buffer) 'list)
+                                      (multiple-value-bind (start end) (selection-range)
+                                        (and start (< start end) (list (whole-lines-span buffer start end))))))
         append (tuatara.display:shown-parts buffer start end)))
 
 (defun spend-banks (buffer spans)

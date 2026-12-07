@@ -135,13 +135,14 @@ window showing a buffer the session keeps."
                 lines))
         sections))
 
-(defun session-lines (editor)
+(defun session-lines (editor &optional (now (get-universal-time)))
   "The lines of the session of EDITOR, as SESSION-PATH keeps them: the buffers
 no frame shows and no client has, then a section for each frame of the
 editor's own (no client's), the one worked in first, then the sections read
 that no frame was opened for (*SESSION-SECTIONS-KEPT*). Then, in an editor
 running in the background, a section for each client that has buffers kept:
-a client line (its number, when it began and ended, its directory), the buffers
+a client line (its number, when it began and ended, NOW for one still running,
+its directory), the buffers
 of its own its frames do not show, and a frame section for each of its
 frames, or for those it had as it ended (*CLIENT-LAYOUTS*). The files opened
 safely that wait closed (*EVIDENCE-WAITING*) are kept with the buffers of
@@ -186,7 +187,7 @@ their group."
                                   (waiting-evidence client))))
             (when (or entries (layout-shows-entry-p layouts))
               (out "client ~d ~d ~d ~a" (client-number client) (client-began client)
-                   (or (client-ended client) (get-universal-time))
+                   (or (client-ended client) now)
                    (if (client-directory client) (escape-path (client-directory client)) "-"))
               (dolist (entry entries) (out "buffer ~a" (session-entry-words entry)))
               (mapc #'section layouts)
@@ -205,6 +206,11 @@ their group."
 
 (defvar *session-written* nil
   "The session's lines as written last, so that one not changed is not written again.")
+
+(defvar *session-time* nil
+  "The time the session written last gives the clients still running as their
+end, or NIL: the lines looked at are made with it, so that the time going on
+alone is no change.")
 
 (defvar *session-lock* (sb-thread:make-mutex :name "session")
   "Held while the session file is written, by the editor's thread or a thread of its own.")
@@ -247,9 +253,16 @@ done since the last look (*LAST-INPUT-TIME*): the editor sleeps then."
                     now)))
       (cond ((and *session-looked* (< *last-input-time* *session-looked*)) nil)
             ((< now due) (values (ceiling (- due now) internal-time-units-per-second)))
-            (t (let ((lines (ignoring-errors-reported ("gathering the session") (session-lines editor))))
+            (t (let* ((time (or *session-time* (get-universal-time)))
+                      (lines (ignoring-errors-reported ("gathering the session") (session-lines editor time))))
                  (setf *session-looked* now)
                  (when (and lines (not (equal lines *session-written*)))
+                   ;; changed: written with the time now as the end of the clients still running
+                   (let ((fresh (get-universal-time)))
+                     (unless (= fresh time)
+                       (setf lines (or (ignoring-errors-reported ("gathering the session") (session-lines editor fresh))
+                                       lines)))
+                     (setf *session-time* fresh))
                    (setf *session-written* lines)
                    (tuatara.runtime:make-guarded-thread (session-writer lines) :name "tuatara session"))
                  (session-interval)))))))

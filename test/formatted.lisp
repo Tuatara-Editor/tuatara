@@ -341,10 +341,10 @@ file sets them."
                (is = (length (format nil "first line~%the foo and the bar~%")) (tuatara.buffer:buffer-point buffer))))
            ;; M-r: literal text, the prompt saying so, and back to a regular expression
            (let ((f (run-keys '("C-x n g" :wait "f . o SPC a l" :wait) :width 100 :height 20)))
-             (true (fake-frame-showing* f "Regex search formatted files [1 file not searched]: "))
+             (true (fake-frame-showing* f "Regex search formatted files [1 file not searched; 2 left out]:"))
              (true (fake-frame-showing* f "foo alone")))
            (let ((f (run-keys '("C-x n g" :wait "M-r" :wait "f . o SPC a l" :wait) :width 100 :height 20)))
-             (true (fake-frame-showing* f "Literal search formatted files [1 file not searched]: "))
+             (true (fake-frame-showing* f "Literal search formatted files [1 file not searched; 2 left out]:"))
              (false (fake-frame-showing* f "foo alone")))
            (multiple-value-bind (f editor)
                (run-keys '("C-x n g" :wait "M-r f o o SPC a l" :wait "RET") :width 100 :height 20)
@@ -1009,14 +1009,7 @@ file sets them."
 
 (defun index-now (index result)
   "Put RESULT, what READ-DIRECTORY-INDEX gave, in place in INDEX, as the tick does."
-  (destructuring-bind (files corpora large directories unread) result
-    (setf (tuatara.defaults::directory-index-files index) files
-          (tuatara.defaults::directory-index-corpora index) corpora
-          (tuatara.defaults::directory-index-large index) large
-          (tuatara.defaults::directory-index-unread index) unread
-          (tuatara.defaults::directory-index-directories index) directories
-          (tuatara.defaults::directory-index-ready index) t)
-    index))
+  (tuatara.defaults::take-index-result index result))
 
 (define-test (formatted kept-read-as-it-changes)
   (with-test-directory (dir)
@@ -1466,7 +1459,13 @@ file sets them."
                  (true (search "* Summary" text))))
              (let ((tuatara.defaults::*note-templates-directory* nil))
                (is string= ""
-                   (tuatara.defaults::formatted-template-text (first (tuatara.defaults::formatted-templates))))))
+                   (tuatara.defaults::formatted-template-text (first (tuatara.defaults::formatted-templates)))))
+             ;; the directory set with no / at its end reads the same files
+             (let* ((tuatara.defaults::*note-templates-directory*
+                      (namestring (merge-pathnames "tuatara/note-templates" dir)))
+                    (templates (tuatara.defaults::formatted-templates)))
+               (is equal '("blank" "report") (mapcar #'first templates))
+               (true (search "* Summary" (tuatara.defaults::formatted-template-text (second templates))))))
         (if old (sb-posix:setenv "XDG_CONFIG_HOME" old 1) (sb-posix:unsetenv "XDG_CONFIG_HOME"))))))
 
 (define-modal-test (formatted insert-formatted-note-template)
@@ -1757,3 +1756,75 @@ file sets them."
                                             (tuatara.defaults::formatted-block-listing))
         (is = 2 (length files))
         (is = 1 listed)))))
+
+(define-test (formatted files-left-out-counted)
+  ;; a search of files says how many entries it left out, by kind, a directory counting as one: the same whether
+  ;; the files are read for it or a directory kept read has them, and only those under the directory searched
+  (with-test-directory (dir)
+    (let ((root (tuatara.defaults::directory-name dir)))
+      (flet ((at (name) (concatenate 'string root name))
+             (put (name text) (put-file (ensure-directories-exist (concatenate 'string root name)) text)))
+        (put "kept.txt" "kept")
+        (put ".hidden.txt" "hidden")
+        (put ".config/inside.txt" "in a hidden directory")
+        (put "kept.txt~" "a backup")
+        (sb-posix:symlink (at "kept.txt") (at "link.txt"))
+        (put ".gitignore" (format nil "build/~%*.log~%"))
+        (put "build/out.txt" "built")
+        (put "sub/run.log" "logged")
+        (put "sub/note.txt" "a note")
+        (put "sub/.cache" "hidden below")
+        (let ((rows '()))
+          (tuatara.defaults::files-under root :gitignore t :left-out (lambda (row) (push row rows)))
+          (is equal '(("" 3 1 1 1) ("sub/" 1 0 0 1)) (sort rows #'string< :key #'first) "rows of the walk")
+          (is equal '(4 1 1 2) (tuatara.defaults::left-out-under rows ""))
+          (is equal '(1 0 0 1) (tuatara.defaults::left-out-under rows "sub/")))
+        (let ((index (tuatara.defaults::make-directory-index root)))
+          (tuatara.defaults::take-index-result index (tuatara.defaults::read-directory-index index :all (* 1024 1024)
+                                                                                             4096))
+          (is equal '(("" 3 1 1 1) ("sub/" 1 0 0 1))
+              (sort (copy-list (tuatara.defaults::directory-index-left-out index)) #'string< :key #'first)
+              "rows of the index"))
+        (let ((gathering (tuatara.defaults::gather-file-texts root)) (rows '()))
+          (true (tuatara.defaults::wait-for-gathering gathering 10))
+          (dolist (thing (tuatara.defaults::take-gathered gathering))
+            (when (and (consp thing) (eq (first thing) :left-out)) (push (rest thing) rows)))
+          (is equal '(4 1 1 2) (tuatara.defaults::left-out-under rows "") "rows of a reading"))
+        (is string= "2 files not searched; 8 left out" (tuatara.defaults::found-lines-note 3 2000 2 nil '(4 1 1 2)))
+        (is string= "8 left out, files or directories: 4 hidden, 1 backup, 1 symbolic link, 2 as .gitignore files say"
+            (tuatara.defaults::found-lines-cut 3 2000 t 0 '(4 1 1 2)))
+        (false (tuatara.defaults::found-lines-cut 3 2000 t 0 '(0 0 0 0)))))))
+
+(define-test (formatted identifiers-taken-by-names-alone)
+  ;; the identifiers taken in a directory are read from the names alone, no entry examined
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "20260101T101010--a.txt" dir) "x")
+    (put-file (merge-pathnames "notes.txt" dir) "x")
+    (put-file (merge-pathnames "2026010xT101011--b.txt" dir) "x")
+    (let ((examined 0))
+      (sb-int:encapsulate 'tuatara.io::statx-octets 'counted
+                          (lambda (function &rest arguments) (incf examined) (apply function arguments)))
+      (let ((taken (unwind-protect (tuatara.defaults::identifiers-taken (namestring dir))
+                     (sb-int:unencapsulate 'tuatara.io::statx-octets 'counted))))
+        (is equal '("20260101T101010") (alexandria:hash-table-keys taken))
+        (is = 0 examined)))))
+
+(define-test (formatted gathering-tells-of-a-thing-given-soon-after-a-wake)
+  ;; a thing found just after the editor was woken is told of within a twentieth of a second or so, though the
+  ;; work then finds nothing for a while
+  (let ((wakes 0)
+        (release (sb-thread:make-semaphore)))
+    (with-functions-replaced ((tuatara.command:wake-editor (lambda (editor) (declare (ignore editor)) (incf wakes))))
+      (let* ((tuatara.command:*editor* :an-editor)
+             (gathering (tuatara.defaults::start-gathering "tuatara test soon after"
+                                                           (lambda (give cancel)
+                                                             (declare (ignore cancel))
+                                                             (funcall give 1)
+                                                             (funcall give 2)
+                                                             (sb-thread:wait-on-semaphore release :timeout 10)))))
+        (unwind-protect
+             (progn
+               (sleep 0.4)
+               (is = 2 wakes "~d wakes while the work waits" wakes))
+          (sb-thread:signal-semaphore release)
+          (tuatara.defaults::wait-for-gathering gathering 5))))))

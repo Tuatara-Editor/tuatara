@@ -149,7 +149,7 @@
   :grammar "elvish" :modes (elvish-mode) :indent 2 :queries "elvish")
 
 (define-major-mode dune-mode lisp-family-mode
-  "Dune build files, for OCaml."
+  "Dune build files, for OCaml. Only read and coloured here: nothing of it is evaluated."
   :lighter "Dune"
   :comment (";" ";;")
   :file-names ("dune-project" "dune"))
@@ -171,6 +171,7 @@
 (define-major-mode kconfig-mode prog-mode
   "Kconfig files: the configuration menus of the Linux kernel."
   :lighter "Kconfig"
+  :comment "#"
   :extensions ("Kconfig")
   :file-names ("Kconfig")
   :patterns ("/Kconfig\\.[^/]*$"))

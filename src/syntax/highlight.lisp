@@ -797,6 +797,12 @@ definition (such as \"variable.parameter\"), or NIL."
                          ((string= name "_") :left)))
                  (query-captures query)))))
 
+(defconstant +local-event-place+ 30
+  "How many bits below an event of LOCAL-HIGHLIGHTS the number of its
+definition or name used takes: the bit above tells a definition, the place
+in the text is above that. A place below 2^31 (+RANGE-KEY-BITS+) so fits a
+fixnum.")
+
 (defun local-highlights (query tree rope from start end face-of)
   "The colours QUERY, a language's rules for local names, gives the names in
 TREE (the tree of ROPE) from octet START below END that are defined earlier
@@ -836,20 +842,28 @@ holds them. Names are told apart by their octets: no text is made of them."
              (t (vector-push-extend s definitions) (vector-push-extend e definitions)
               (vector-push-extend (aref captures (* 4 i)) definitions))))))
      query tree rope from end)
+    ;; more than an event's number holds: no names coloured
+    (when (>= (max (floor (length definitions) 3) (floor (length references) 2)) (ash 1 +local-event-place+))
+      (return-from local-highlights (values '() resolved)))
     ;; the definitions and the names used shown, by place, a name used before
     ;; one defined at the same place, each as (place, 0 or 1, its number)
     (loop for i from 0 below (length definitions) by 3
-          do (vector-push-extend (logior (ash (aref definitions i) 33) (ash 1 32) (floor i 3)) events))
+          do (vector-push-extend (logior (ash (aref definitions i) (1+ +local-event-place+))
+                                         (ash 1 +local-event-place+) (floor i 3))
+                                 events))
     (loop for i from 0 below (length references) by 2
           for s = (aref references i) for e = (aref references (1+ i))
           when (and (< s end) (> e start) (not (gethash (range-key s e) left)))
-            do (vector-push-extend (logior (ash s 33) (floor i 2)) events))
-    (sort events #'<)
+            do (vector-push-extend (logior (ash s (1+ +local-event-place+)) (floor i 2)) events))
+    (let ((sorted (sort events #'<)))
+      (unless (eq sorted events) (replace events sorted)))
     ;; the scopes by where they open, the outer of two opening together first
     (loop for i from 0 below (floor (length scopes) 3) do (vector-push-extend i opens))
-    (sort opens (lambda (a b)
-                  (let ((sa (aref scopes (* 3 a))) (sb (aref scopes (* 3 b))))
-                    (or (< sa sb) (and (= sa sb) (> (aref scopes (+ 1 (* 3 a))) (aref scopes (+ 1 (* 3 b)))))))))
+    (let ((sorted (sort opens (lambda (a b)
+                                (let ((sa (aref scopes (* 3 a))) (sb (aref scopes (* 3 b))))
+                                  (or (< sa sb)
+                                      (and (= sa sb) (> (aref scopes (+ 1 (* 3 a))) (aref scopes (+ 1 (* 3 b)))))))))))
+      (unless (eq sorted opens) (replace opens sorted)))
     (values (sweep-local-names room rope roles face-of) resolved)))
 
 (defun sweep-local-names (room rope roles face-of)
@@ -885,8 +899,8 @@ nodes they are, and the definitions made in a scope are let go as it closes."
                (loop while (and (plusp (length stack)) (<= (aref stack (- (length stack) 2)) at))
                      do (close-scope))))
       (loop for event across events
-            for at = (ash event -33)
-            for index = (logand event #xffffffff)
+            for at = (ash event (- (1+ +local-event-place+)))
+            for index = (ldb (byte +local-event-place+ 0) event)
             do ;; open the scopes begun by here, closing those ended before each
                (loop while (and (< next (length opens)) (<= (aref scopes (* 3 (aref opens next))) at))
                      do (let ((scope (* 3 (aref opens next))))
@@ -895,7 +909,7 @@ nodes they are, and the definitions made in a scope are let go as it closes."
                           (vector-push-extend (aref scopes (+ scope 2)) stack)
                           (incf next)))
                (close-ended at)
-               (if (logbitp 32 event)
+               (if (logbitp +local-event-place+ event)
                    ;; a definition: bound in the innermost scope open, or outside them all
                    (let* ((s (aref definitions (* 3 index))) (e (aref definitions (+ 1 (* 3 index))))
                           (hash (name-hash rope s e)))
@@ -974,10 +988,10 @@ kept is put in front of what PLACE holds when it is done."
   "The colours kept for SYNTAX under KEY, a list compared with EQUAL, which
 may be made on the stack (a copy of it is what is kept); else those MAKE, a
 function of no arguments, works out, then kept with the *COLOURS-KEPT* - 1
-used most lately. Colours kept for an older tree of the
-text (a KEY beginning with its generation) are never asked for again: the
-latest of them give their room to the new ones (*SPARE-RANGES*), and the
-lists given out before are then no longer to be read."
+used most lately. Colours kept for an older tree of the text (a KEY beginning
+with its generation) are never asked for again: the latest of them give
+their room to the new ones (*SPARE-RANGES*), and the lists given out before
+are then no longer to be read."
   (keep-lately key
                (let* ((generation (syntax-generation syntax))
                       (old (find-if (lambda (entry)
@@ -1128,8 +1142,8 @@ START below END, parsed in HELPER."
 octets, in order, under QUERY: a list of the colours of each part, lists of
 \(START END FACE) ranges to paint in order, a part with none left out. It is
 NIL while there is no tree. The tree is made ready once for all the parts, so
-that their colours are of the same tree. FACES holds the
-face of each capture of QUERY by number (see RICH-HIGHLIGHTS).
+that their colours are of the same tree. FACES holds the face of each capture
+of QUERY by number (see RICH-HIGHLIGHTS).
 INJECTIONS, when given, is (RULES RESOLVE). RULES is the language's injection
 rules. RESOLVE is a function of a language's name as they name it. For a
 language this editor colours, it returns six values: its grammar, colouring

@@ -22,7 +22,10 @@
                         (uiop:split-string entry :separator '(#\Newline)))))
     (is string= "Exec=\"/opt/50%%/a\\\\\\\\b\\\\\"c\\\\`d\\\\$e f|g&h/tuatara\" --gui %F" line))
   ;; no word with a control character in it, which would end the line
-  (fail (tuatara.program::exec-argument (format nil "/opt/a~%Exec=evil")) 'tuatara.runtime:refusal))
+  (fail (tuatara.program::exec-argument (format nil "/opt/a~%Exec=evil")) 'tuatara.runtime:refusal)
+  ;; a path holding a key of the template stays as it is
+  (let ((entry (tuatara.program::desktop-entry :daemon :program "/opt/@TITLE@/@NAME@/tuatara" :name "work")))
+    (true (search "Exec=\"/opt/@TITLE@/@NAME@/tuatara\" --daemon=work" entry) "~a" entry)))
 
 (defun template-with-exec (name exec)
   "The template NAME of data/ as the scripts filled it before the program did,
@@ -666,6 +669,7 @@ and the Quicklisp directory."
                  (declare (ignore out))
                  (values code error))))
         (is = 0 (run "check" quicklisp))
+        (true (probe-file (format nil "~a/dists/quicklisp/.checked" quicklisp)) "a check that passed is stamped")
         (with-open-file (o (format nil "~a/dists/quicklisp/archives/two-1.tgz" quicklisp)
                            :direction :output :if-exists :append)
           (write-string "changed" o))
@@ -1110,6 +1114,46 @@ cat \"$file\"~%" (uiop:native-namestring answers)))
           (is = 1 status)
           (true (search "cannot be told" out) "~a" out))))))
 
+(define-test (tools grammar-source-check-reads-a-sourcehut-redirect)
+  ;; git.sr.ht answers a repository moved with a redirect: one to the same
+  ;; place, spelt in other case or with a / at its end, passes; one to
+  ;; another owner stops the check, named as it is
+  (with-test-directory (directory)
+    (let* ((repo (uiop:native-namestring (merge-pathnames "repo/" directory)))
+           (tools (merge-pathnames "tools/" directory))
+           (bin (merge-pathnames "bin/" directory))
+           (url "https://git.sr.ht/~owner/Grammar")
+           (commit (string-trim '(#\Newline)
+                                (bash-output (format nil "set -e
+git init -q '~a'; cd '~:*~a'
+git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one; git rev-parse HEAD" repo)))))
+      (ensure-directories-exist tools)
+      (dolist (script '("check-grammar-sources.sh" "grammar-build.sh" "fetch.sh"))
+        (uiop:copy-file (tools-script script) (merge-pathnames script tools)))
+      (write-test-file directory "syntax/grammars.tsv" (format nil "g	~a	~a	MIT~%" url commit))
+      (flet ((check (code target)
+               ;; curl writes what -w asks, as curl does, with the answer given here
+               (write-test-file bin "curl" (format nil "#!/bin/bash
+while [ $# -gt 0 ]; do [ \"$1\" = -w ] && format=\"$2\"; shift; done
+format=\"${format//'%{http_code}'/~a}\"; printf '%b' \"${format//'%{redirect_url}'/~a}\"~%" code target))
+               (bash-output "chmod +x \"$1\"" (uiop:native-namestring (merge-pathnames "curl" bin)))
+               (multiple-value-bind (out error status)
+                   (uiop:run-program (list "env" (format nil "PATH=~a:~a" (uiop:native-namestring bin) (uiop:getenv "PATH"))
+                                           "GIT_CONFIG_COUNT=1" "GIT_ALLOW_PROTOCOL=file"
+                                           (format nil "GIT_CONFIG_KEY_0=url.file://~a.insteadOf" repo)
+                                           (format nil "GIT_CONFIG_VALUE_0=~a" url)
+                                           "bash" (uiop:native-namestring (merge-pathnames "check-grammar-sources.sh" tools)))
+                                     :output :string :error-output nil :ignore-error-status t)
+                 (declare (ignore error))
+                 (values status out))))
+        (multiple-value-bind (status out) (check 200 "")
+          (is = 0 status "~a" out))
+        (multiple-value-bind (status out) (check 301 "https://git.sr.ht/~owner/grammar/")
+          (is = 0 status "~a" out))
+        (multiple-value-bind (status out) (check 301 "https://git.sr.ht/~other/grammar")
+          (is = 1 status)
+          (true (search "is now ~other/grammar (renamed" out) "~a" out))))))
+
 (define-test (tools archived-grammars-left-out)
   ;; a grammar whose repository is archived, with no source kept up in its
   ;; place, is left out; the mode of its files stays, with no language
@@ -1340,7 +1384,16 @@ printf 'Source: foo\\nChecksums-Sha256:\\n %s 4 foo_1.0.orig.tar.xz\\nFiles:\\n 
                                  :output nil :error-output :string :ignore-error-status t
                                  :environment (list (format nil "HOME=~a" (uiop:native-namestring directory))
                                                     "PATH=/usr/bin:/bin"))))
-        (true (search "is not an option" (nth-value 1 (install "--dark"))))))))
+        (true (search "--dark is not an option" (nth-value 1 (install "--dark"))))
+        ;; the word named is the one that does not fit, not the last of the line
+        (flet ((refused (&rest arguments)
+                 (nth-value 1 (uiop:run-program (list* "bash" (tools-script "install-desktop.sh") arguments)
+                                                :output nil :error-output :string :ignore-error-status t
+                                                :environment (list (format nil "HOME=~a"
+                                                                           (uiop:native-namestring directory))
+                                                                   "PATH=/usr/bin:/bin")))))
+          (true (search "extra is not an option" (refused "--remove" "extra" "last")))
+          (true (search "--frob is not an option" (refused "--frob" "x"))))))))
 
 (define-test (tools bundled-libraries-each-once)
   ;; the libraries the AppImage bundles are listed once each, a root library
@@ -1664,6 +1717,19 @@ print(harness.count_text(sys.argv[2], b'a'))"
       (true (search "r/a.lisp:13: y-or-n-p* 18, list" out) "~a" out)
       (false (search (format nil "~%r/b.lisp") out) "~a" out)
       (true (search "6 questions" out) "~a" out))))
+
+(define-test (tools long-prompts-names-a-directory-git-cannot-list)
+  ;; a directory that is no repository ends the check with the message and exit status 2, not a traceback
+  (with-test-directory (directory)
+    (write-test-file directory "r/a.lisp" (format nil "(in-package #:one)~%"))
+    (multiple-value-bind (out error status)
+        (uiop:run-program (list "python3" "-I" (tools-script "long-prompts.py")
+                                (uiop:native-namestring (merge-pathnames "r/" directory)))
+                          :output :string :error-output :string :ignore-error-status t
+                          :environment (list "GIT_CEILING_DIRECTORIES=/"))
+      (declare (ignore out))
+      (false (search "Traceback" error) "~a" error)
+      (true (= 2 status) "~a" status))))
 
 (define-test (tools health-lists-prompts-with-lists-and-explanations)
   ;; a list question inside a format prompt, and a prompt that explains before its question mark, are listed
@@ -1989,6 +2055,29 @@ fifty) and each seed of the others to be spoilt a few times.")
             (is eql 0 code "~a~%~a" output error)
             (true (search "spoiling T" output) "~a" output)
             (true (search "spoilt" output) "~a" output))))
+      (skip "the fuzzers run in SBCL, not in Tuatara's own program" (true t))))
+
+(define-test (tools fuzz-round-out-of-stack-kept)
+  ;; a round whose reader recurses without end fails the run with its octets kept, as an error does, in a process
+  ;; of its own as the fuzzers run
+  (if (string-equal "sbcl" (pathname-name sb-ext:*runtime-pathname*))
+      (with-test-directory (home)
+        (let ((root (sb-ext:native-namestring (asdf:system-source-directory :tuatara))))
+          (multiple-value-bind (output error code)
+              (uiop:run-program
+               (list "timeout" "600" "env" (format nil "FUZZ_ROOT=~a" root) "FUZZ_KIND=pdf" "FUZZ_ROUNDS=1"
+                     "FUZZ_SEED=1" (format nil "FUZZ_HOME=~a" (namestring home))
+                     (namestring sb-ext:*runtime-pathname*) "--dynamic-space-size" "2GB" "--non-interactive"
+                     "--no-userinit" "--no-sysinit" "--load" (format nil "~atools/fuzz-common.lisp" root)
+                     "--eval" (format nil "(setf tuatara.fuzz::*root* ~s)" (namestring home))
+                     "--eval" "(labels ((deep (n) (if (zerop n) 0 (1+ (deep (1+ n))))))
+                                (tuatara.fuzz:run-rounds
+                                 (lambda (round) (declare (ignore round)) (tuatara.text:make-octets 3))
+                                 (lambda (octets how round) (declare (ignore octets how round)) (deep 1))))")
+               :output :string :error-output :string :ignore-error-status t)
+            (is eql 1 code "~a~%~a" output error)
+            (true (search "FAILED at round 0" output) "~a~%~a" output error)
+            (true (probe-file (merge-pathnames "build/fuzz/pdf-failed-1-0.bin" home))))))
       (skip "the fuzzers run in SBCL, not in Tuatara's own program" (true t))))
 
 (define-test (tools source-starters-load-this-tree)
@@ -2353,6 +2442,35 @@ echo \"$(ulimit -t)|$ASAN_OPTIONS|$UBSAN_OPTIONS|${fuzz_held[*]}\"" (tools-scrip
           (sb-posix:chmod (format nil "~a/build/tuatara" root) #o755)
           (made name 10)
           (true (stale-p) name))))))
+
+(define-test (tools lisp-tools-share-one-cache)
+  ;; in_tree compiles into the tools' own cache unless the caller names one, so the scripts that load the tree
+  ;; keep out of the developer's cache; the pin scripts and reuse-index.sh name none
+  (let ((inside (tools-text "inside.sh")))
+    (true (search "XDG_CACHE_HOME=$HOME/.cache/tuatara-tools" inside)))
+  (dolist (name '("reuse-index.sh" "pin-kept-files.sh" "pin-sizes.sh" "pin-stable-surface.sh"))
+    (false (search "XDG_CACHE_HOME" (tools-text name)) name)))
+
+(define-test (tools image-stale-after-the-files-that-make-it)
+  ;; the program is made again after a change to what saves it as an image, each file on its own
+  (dolist (name '("tools/build-image.lisp" "tools/build-image.sh"))
+    (with-test-directory (directory)
+      (let ((root (string-right-trim "/" (uiop:native-namestring directory))))
+        (flet ((made (file seconds-ago)
+                 (let ((path (format nil "~a/~a" root file)))
+                   (ensure-directories-exist path)
+                   (with-open-file (o path :direction :output :if-exists :supersede) (write-line "" o))
+                   (uiop:run-program (list "touch" "-d" (format nil "@~d" (- (sb-posix:time) seconds-ago)) path))
+                   path)))
+          (made "src/core.lisp" 100)
+          (sb-posix:chmod (made "build/tuatara" 50) #o755)
+          (made name 10)
+          (is string= "stale"
+              (string-trim '(#\Newline)
+                           (bash-output (format nil ". '~a'; image_stale \"$1\" && echo stale || echo fresh"
+                                                (tools-script "inside.sh"))
+                                        root))
+              name))))))
 
 (define-test (tools toolbox-asked-only-from-the-account-environment)
   ;; every script that starts toolbox refuses first when the environment is not the account's own, and finds a

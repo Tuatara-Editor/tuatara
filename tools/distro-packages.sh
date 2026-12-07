@@ -172,9 +172,10 @@ ubuntu() {
   licences_note+=' (lisp/NAME/), of the terminal library (LICENSE-ghostty) and of what it compiles in'
   licences_note+=' (terminal/NAME/, terminal/licenses.tsv) and of each grammar (grammars/NAME/, grammars.tsv)'
   licences_note+=' are in /usr/share/licenses/tuatara/.'
-  podman exec "$container" sh -c "mkdir -p $deb/DEBIAN $deb/usr/share/doc/tuatara &&
-    { cat $deb/usr/share/licenses/tuatara/LICENSE
-      printf '\n%s\n' '$licences_note'; } > $deb/usr/share/doc/tuatara/copyright"
+  # the note on standard input, whatever it holds
+  podman exec -i "$container" sh -c "mkdir -p $deb/DEBIAN $deb/usr/share/doc/tuatara &&
+    { cat $deb/usr/share/licenses/tuatara/LICENSE; echo; cat; } > $deb/usr/share/doc/tuatara/copyright" \
+    <<<"$licences_note"
   podman exec -i "$container" sh -c "cat > $deb/DEBIAN/control" <<EOF
 Package: tuatara
 Version: $deb_version

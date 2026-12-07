@@ -487,6 +487,27 @@ Text.
     (false (search "  " (second gui)) "the paragraphs joined by one space")
     (false (search "Use it" (second version)) "an option with nothing to choose stays one line")))
 
+(define-test (html-export manual-text-reads-entities-as-core-does)
+  ;; a hexadecimal number and the manual's own names are read, a number no character has is left as written
+  (is string= "é – a<b &#xd800; &bogus;"
+      (funcall (manual-tool "plain-text") "<b>&#xE9;</b> &ndash; a&lt;b &#xD800; &bogus;")))
+
+(define-test (html-export chapter-links-skip-a-chapter-without-a-file)
+  ;; a chapter the outline lists before its file exists is no link of the chapters beside it
+  (unless (find-package "TUATARA.MANUAL-TABLES")
+    (load (asdf:system-relative-pathname :tuatara "tools/manual-tables.lisp")))
+  (with-test-directory (dir)
+    (alexandria:write-string-into-file (format nil "1. One~%2. Planned~%3. Three~%")
+                                       (merge-pathnames "OUTLINE.org" dir))
+    (write-test-file dir "01-one.org" "")
+    (write-test-file dir "03-three.org" "")
+    (let ((out (merge-pathnames "out/" dir)))
+      (funcall (find-symbol "EXPAND-CHAPTERS" "TUATARA.MANUAL-TABLES") dir out
+               (funcall (find-symbol "OUTLINE-CHAPTERS" "TUATARA.MANUAL-TABLES") dir) '())
+      (let ((one (alexandria:read-file-into-string (merge-pathnames "01-one.org" out))))
+        (true (search "Next: [[file:03-three.org][3. Three]]" one))
+        (false (search "NIL" one))))))
+
 (define-test (html-export a-long-table-split)
   (let* ((rows (loop for n from 1 to 7 collect (format nil "| ~d |" n)))
          (head (list "| H |" "|---|"))

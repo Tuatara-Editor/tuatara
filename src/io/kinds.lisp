@@ -328,7 +328,7 @@ is not among OCTETS."
                        while (and tag type n value)
                        collect (list tag type n value (+ entry 8))))
             int
-            (and count (funcall int (+ ifd 2 (* 12 (min count most))) 4)))))
+            (and count (funcall int (+ ifd 2 (* 12 count)) 4)))))
 
 (defun tiff-size (o)
   "The width and height of the first image of the TIFF (or TIFF-shaped raw)
@@ -584,6 +584,13 @@ plain text, and as a second value its kind."
            (values "HTML document" :html))
           ((and (>= (length start) 5) (string-equal "<?xml" start :end2 5)) (values "XML document" :xml)))))
 
+(defun text-kind-p (kind)
+  "True when KIND, the keyword OCTETS-KIND gives, is a kind of text: plain
+text (NIL), UTF-8 with a byte order mark, or one TEXT-WORDS tells (a script,
+a desktop launcher, a key or certificate, SVG, HTML, XML, PostScript, RTF).
+A search through files reads those and leaves out the rest."
+  (and (member kind '(nil :utf-8 :script :desktop :pem :postscript :rtf :svg :html :xml)) t))
+
 (defparameter *kind-extensions*
   '((:png "png") (:jpeg "jpg" "jpeg" "jpe" "jfif") (:gif "gif") (:webp "webp") (:bmp "bmp" "dib")
     (:tiff "tif" "tiff") (:raw "dng" "nef" "nrw" "cr2" "cr3" "crw" "arw" "orf" "rw2" "rwl" "pef" "srw" "raf" "mrw"
@@ -666,12 +673,49 @@ at HEADER: PDF document, version 1.7."
   (joined-words "PDF document"
                 (let ((v (octets-ascii octets (+ header 5) (+ header 8)))) (and v (format nil "version ~a" v)))))
 
+(defun letter-mark-kind (o)
+  "What the file whose first octets are O is when they begin with a mark made
+of letters alone (MZ, ID3, true, OggS and the like), as OCTETS-KIND tells it:
+a description and a keyword, or NIL. Such a mark counts only when O holds a
+null (BINARY-HEAD-P), since a text can begin with the same letters."
+  (flet ((is (prefix) (octets-at-p o prefix 0)))
+    (when (binary-head-p o)
+      (cond
+        ((is "8BPS") (values (joined-words "Photoshop image" (multiple-value-call #'size-words (psd-size o))) :psd))
+        ((is "gimp xcf") (values "GIMP image" :xcf))
+        ((and (is "BZh") (octet-at o 3) (<= 49 (octet-at o 3) 57)) (values "bzip2 compressed data" :bzip2))
+        ((is "hsqs") (values "SquashFS file system" :squashfs))
+        ((is "KDMV") (values "VMware disk image" :vmdk))
+        ((is "vhdxfile") (values "Hyper-V disk image" :vhdx))
+        ((is "MZ") (values (pe-words o) :pe))
+        ((is "# FASL") (values "compiled Lisp (SBCL)" :fasl))
+        ((is "ID3") (values "MP3 audio" :mp3))
+        ((is "OggS")
+         (values (cond ((octets-find o "OpusHead" :end 64) "Opus audio")
+                       ((octets-find o "vorbis" :end 64) "Ogg Vorbis audio")
+                       ((octets-find o "theora" :end 64) "Ogg Theora video")
+                       (t "Ogg data"))
+                 :ogg))
+        ((is "fLaC") (values "FLAC audio" :flac))
+        ((is "MThd") (values "MIDI music" :midi))
+        ((is "regf") (values "Windows registry hive" :registry))
+        ((is "!BDN") (values (case (octet-at o 10)
+                               ((14 15) "Outlook mailbox (ANSI, before 2003)")
+                               (23 "Outlook mailbox (Unicode)")
+                               (36 "Outlook mailbox (Unicode, 4 KB pages)") (t "Outlook mailbox"))
+                             :pst))
+        ((is "MDMP") (values "Windows memory dump" :minidump))
+        ((or (is "OTTO") (is "true") (is "ttcf") (is "wOFF") (is "wOF2")) (values "font" :font))))))
+
 (defun octets-kind (octets)
   "What the file whose first octets are OCTETS is, told by them alone: two
 values, a description in words (\"PNG image, 640 × 480, 8-bit RGBA\") and a
 keyword (:PNG); NIL for a file of plain text or of a kind not told. The more
-octets, up to 64 KB, the more kinds are told (a disc image's mark is 32 KB in)."
-  (let ((o octets) (raw nil) (pdf-at nil))
+octets, up to 64 KB, the more kinds are told (a disc image's mark is 32 KB in).
+A mark made of letters alone (MZ, ID3, true, OggS and the like) tells its kind
+only when the octets hold a null (BINARY-HEAD-P), so that a text beginning
+with those letters stays text (TEXT-KIND-P)."
+  (let ((o octets) (raw nil) (pdf-at nil) (words nil) (kind nil))
     (flet ((is (prefix &optional (at 0)) (octets-at-p o prefix at)))
       (cond
         ;; images
@@ -694,8 +738,6 @@ octets, up to 64 KB, the more kinds are told (a disc image's mark is 32 KB in)."
                (values (joined-words "TIFF image" (multiple-value-call #'size-words (tiff-size o))) :tiff))))
         ((and (is '(0 0 1 0)) (octets-integer o 4 2) (< 0 (octets-integer o 4 2) 256))
          (values (format nil "Windows icon, ~d image~:p" (octets-integer o 4 2)) :ico))
-        ((is "8BPS") (values (joined-words "Photoshop image" (multiple-value-call #'size-words (psd-size o))) :psd))
-        ((is "gimp xcf") (values "GIMP image" :xcf))
         ;; documents
         ((is "%PDF-") (values (pdf-words o 0) :pdf))
         ((is *compound-file-signature*)
@@ -717,7 +759,6 @@ octets, up to 64 KB, the more kinds are told (a disc image's mark is 32 KB in)."
                                                                            name)))))
                           (and name (format nil "was ~a" name))))
                  :gzip))
-        ((and (is "BZh") (octet-at o 3) (<= 49 (octet-at o 3) 57)) (values "bzip2 compressed data" :bzip2))
         ((is '(#xFD 55 122 88 90 0)) (values "xz compressed data" :xz))
         ((is '(#x28 #xB5 #x2F #xFD)) (values "Zstandard compressed data" :zstd))
         ((is '(4 34 77 24)) (values "LZ4 compressed data" :lz4))
@@ -728,13 +769,9 @@ octets, up to 64 KB, the more kinds are told (a disc image's mark is 32 KB in)."
         ((is #.(format nil "!<arch>~%")) (values (if (is "debian-binary" 8) "Debian package" "ar archive") :ar))
         ((is '(#xED #xAB #xEE #xDB)) (values "RPM package" :rpm))
         ((is "CD001" 32769) (values "ISO 9660 disc image" :iso))
-        ((is "hsqs") (values "SquashFS file system" :squashfs))
         ((is '(81 70 73 #xFB)) (values "QEMU disk image (qcow)" :qcow))
-        ((is "KDMV") (values "VMware disk image" :vmdk))
-        ((is "vhdxfile") (values "Hyper-V disk image" :vhdx))
         ;; programs
         ((is '(#x7F 69 76 70)) (values (elf-words o) :elf))
-        ((is "MZ") (values (pe-words o) :pe))
         ((or (is '(#xFE #xED #xFA #xCE)) (is '(#xFE #xED #xFA #xCF))
              (is '(#xCE #xFA #xED #xFE)) (is '(#xCF #xFA #xED #xFE)))
          (values "Mach-O program (macOS)" :mach-o))
@@ -744,7 +781,6 @@ octets, up to 64 KB, the more kinds are told (a disc image's mark is 32 KB in)."
                (values (format nil "Java class, version ~d" major) :java-class)
                (values "Mach-O universal program (macOS)" :mach-o))))
         ((is '(0 97 115 109)) (values "WebAssembly module" :wasm))
-        ((is "# FASL") (values "compiled Lisp (SBCL)" :fasl))
         ;; sound and video
         ((is "ftyp" 4) (multiple-value-bind (words kind) (ftyp-words o) (values words kind)))
         ((is '(#x1A #x45 #xDF #xA3))
@@ -753,31 +789,17 @@ octets, up to 64 KB, the more kinds are told (a disc image's mark is 32 KB in)."
         ((and (is "RIFF") (is "AVI " 8)) (values "AVI video" :avi))
         ((and (is "RIFF") (is "WAVE" 8)) (values "WAV audio" :wav))
         ((and (is "FORM") (or (is "AIFF" 8) (is "AIFC" 8))) (values "AIFF audio" :aiff))
-        ((or (is "ID3") (and (eql (octet-at o 0) #xFF) (member (octet-at o 1) '(#xFB #xF3 #xF2 #xFA))))
+        ((and (eql (octet-at o 0) #xFF) (member (octet-at o 1) '(#xFB #xF3 #xF2 #xFA)))
          (values "MP3 audio" :mp3))
-        ((is "OggS")
-         (values (cond ((octets-find o "OpusHead" :end 64) "Opus audio")
-                       ((octets-find o "vorbis" :end 64) "Ogg Vorbis audio")
-                       ((octets-find o "theora" :end 64) "Ogg Theora video")
-                       (t "Ogg data"))
-                 :ogg))
-        ((is "fLaC") (values "FLAC audio" :flac))
-        ((is "MThd") (values "MIDI music" :midi))
         ((or (is '(0 0 1 #xBA)) (is '(0 0 1 #xB3))) (values "MPEG video" :mpeg))
         ;; data kept by programs and systems
         ((is '(83 81 76 105 116 101 32 102 111 114 109 97 116 32 51 0)) (values "SQLite database" :sqlite))
         ((or (is '(#xD4 #xC3 #xB2 #xA1)) (is '(#xA1 #xB2 #xC3 #xD4))) (values "network capture (pcap)" :pcap))
         ((is '(10 13 13 10)) (values "network capture (pcapng)" :pcapng))
         ((is '(76 0 0 0 1 20 2 0)) (values "Windows shortcut" :lnk))
-        ((is "regf") (values "Windows registry hive" :registry))
-        ((is "!BDN") (values (case (octet-at o 10)
-                               ((14 15) "Outlook mailbox (ANSI, before 2003)")
-                               (23 "Outlook mailbox (Unicode)")
-                               (36 "Outlook mailbox (Unicode, 4 KB pages)") (t "Outlook mailbox"))
-                             :pst))
         ((is '(69 108 102 70 105 108 101 0)) (values "Windows event log" :evtx))
-        ((is "MDMP") (values "Windows memory dump" :minidump))
-        ((or (is '(0 1 0 0 0)) (is "OTTO") (is "true") (is "ttcf") (is "wOFF") (is "wOF2")) (values "font" :font))
+        ((multiple-value-setq (words kind) (letter-mark-kind o)) (values words kind))
+        ((is '(0 1 0 0 0)) (values "font" :font))
         ((openpgp-encrypted-p o) (values (if (is "-----")
                                              "OpenPGP encrypted message, armoured"
                                              "OpenPGP encrypted message") :openpgp))
@@ -805,6 +827,15 @@ give none: no picture, a camera's raw, or its size not among OCTETS."
   (let ((function (cdr (assoc (nth-value 1 (octets-kind octets)) *picture-size-functions*))))
     (multiple-value-bind (width height) (and function (funcall function octets))
       (if (and width height) (values width height) (values nil nil)))))
+
+(defun file-picture-size (path)
+  "The width and height in pixels of the picture at PATH as its file's first
+octets give them (OCTETS-PICTURE-SIZE), and its kind (OCTETS-KIND's keyword),
+as three values; NIL when it is no picture, cannot be read, or gives no size."
+  (let ((head (file-head path)))
+    (when head
+      (multiple-value-bind (width height) (octets-picture-size head)
+        (and width (values width height (nth-value 1 (octets-kind head))))))))
 
 (defun name-kinds (name)
   "The kinds of file (OCTETS-KIND's keywords) whose names usually end as

@@ -58,14 +58,21 @@ without #:."
   (:documentation "Signalled while a macro call is read to be expanded, when the
 text holds what must not be read: EXPANSION-REFUSED-WORDS says why."))
 
+(defparameter *expansion-longest-vector* 1024
+  "The largest count a macro call may give #( or #* to be expanded: the
+reader makes a vector that long however little text follows.")
+
 (defparameter *expansion-readtable*
   (let ((table (copy-readtable nil)))
-    (set-dispatch-macro-character #\# #\*
-                                  (lambda (stream character argument)
-                                    (if (and argument (> argument 1024))
-                                        (error 'expansion-refused :words "#* in it would make a vector too long")
-                                        (funcall (get-dispatch-macro-character #\# #\* nil) stream character argument)))
-                                  table)
+    (loop for (character words) in '((#\( "#( in it would make a vector too long")
+                                     (#\* "#* in it would make a vector too long"))
+          do (let ((words words) (standard (get-dispatch-macro-character #\# character table)))
+               (set-dispatch-macro-character #\# character
+                                             (lambda (stream character argument)
+                                               (if (and argument (> argument *expansion-longest-vector*))
+                                                   (error 'expansion-refused :words words)
+                                                   (funcall standard stream character argument)))
+                                             table)))
     (loop for (character words) in '((#\. "#. in it would run code as it is read")
                                      (#\S "#S in it would make a structure as it is read")
                                      (#\A "#A in it would make an array as it is read")
@@ -79,8 +86,9 @@ text holds what must not be read: EXPANSION-REFUSED-WORDS says why."))
     table)
   "The readtable a macro call is read with to be expanded: the standard one,
 but #., #S, #A and #P, which would run code or make objects as they are read,
-and #* with a count above 1024, which would make a huge vector,
-refuse the text instead.")
+and #( or #* with a count above *EXPANSION-LONGEST-VECTOR*, which would make a
+huge vector, refuse the text instead. The other counts the reader takes (#n=,
+#n# and the radix of #nR) make nothing as large as their number.")
 
 (defun refused-name-words (symbol)
   "Why a macro call that names SYMBOL anywhere in it is not expanded, or NIL
@@ -155,7 +163,7 @@ is not read."
                        (values nil absent)
                        (multiple-value-bind (form end) (read-from-string text)
                          (let ((seen (make-hash-table :test 'eq)) (names '()) (refusal nil))
-                           (labels ((refuse (words)
+                           (labels ((note-refusal (words)
                                       (or refusal (setf refusal words)))
                                     (take (x)
                                       ;; X with each name in it taken to PACKAGE's and looked at: a list or a
@@ -166,7 +174,7 @@ is not read."
                                                  (if status
                                                      (setf x found)
                                                      (pushnew x names))))
-                                             (refuse (refused-name-words x))
+                                             (note-refusal (refused-name-words x))
                                              x)
                                             ((or (numberp x) (characterp x) (stringp x) (bit-vector-p x)) x)
                                             ((gethash x seen) x)
@@ -186,8 +194,8 @@ is not read."
                                             ((sb-int:comma-p x)
                                              (setf (gethash x seen) t)
                                              (sb-int:unquote (take (sb-int:comma-expr x)) (sb-int:comma-kind x)))
-                                            (t (refuse (format nil "it holds ~(~a~), which is not looked into"
-                                                               (type-of x)))
+                                            (t (note-refusal (format nil "it holds ~(~a~), which is not looked into"
+                                                                    (type-of x)))
                                                x))))
                              (setf form (take form)))
                            (cond ((find-if-not #'blank-char-p text :start end)

@@ -69,7 +69,9 @@ FILE-CORPUS pieces. LARGE is the text files too large to keep within the
 limit or past the most files kept (*INDEXED-FILES-MOST*), each (RELATIVE
 PATH), which a search reads from disk (LINES-ON-DISK). UNREAD is the paths
 from ROOT of the files found to be no text or not readable, which a search
-leaves out. DIRECTORIES is those under it, watched on disk. READY is true
+leaves out. LEFT-OUT is a row for each directory under it that left entries
+out (LEFT-OUT-ROW): hidden ones, backups, symbolic links and those .gitignore
+files leave out. DIRECTORIES is those under it, watched on disk. READY is true
 once it has been read. READING is true while a thread reads it, and AGAIN
 when it is to be read once more after, the directories reported changed
 meanwhile in PENDING (:ALL for all). RESULT is what the thread read, until
@@ -91,6 +93,9 @@ or past the most kept, searched from disk.")
   (unread '()
           :documentation "The files of a DIRECTORY-INDEX found to be no text or
 not readable, by their paths from its root.")
+  (left-out '()
+            :documentation "A row for each directory under a DIRECTORY-INDEX's root that left entries out
+\(LEFT-OUT-ROW).")
   (directories '() :documentation "The directories under a DIRECTORY-INDEX's root, watched on disk.")
   (ready nil :documentation "True once a DIRECTORY-INDEX has been read.")
   (reading nil :documentation "True while a thread reads a DIRECTORY-INDEX.")
@@ -176,11 +181,17 @@ RULES (those from outside ROOT, OUTER-GITIGNORE-RULES), then those of the
                     (setf at (1+ slash))
                     (return rules)))))))
 
-(defun index-tree-forget (tree path)
-  "Take the directory PATH and every one under it out of TREE."
-  (let ((gone '()))
-    (maphash (lambda (key value) (declare (ignore value)) (when (uiop:string-prefix-p path key) (push key gone))) tree)
-    (dolist (key gone) (remhash key tree))))
+(defun index-tree-forget (tree paths)
+  "Take the directories PATHS and every one under them out of TREE, in one
+pass over it: O(TREE x PATHS) string tests, PATHS being those gone from one
+directory."
+  (when paths
+    (let ((gone '()))
+      (maphash (lambda (key value)
+                 (declare (ignore value))
+                 (when (some (lambda (path) (uiop:string-prefix-p path key)) paths) (push key gone)))
+               tree)
+      (dolist (key gone) (remhash key tree)))))
 
 (defun index-tree-update (tree changed root rules)
   "List again the directories CHANGED (native names) that TREE, which keeps
@@ -205,25 +216,26 @@ out may lie at any depth under it."
                      (before (funcall subdirectories old))
                      (after (funcall subdirectories new)))
                 (setf (gethash path tree) new)
-                (dolist (name (set-difference before after :test #'string=))
-                  (index-tree-forget tree (concatenate 'string path name "/")))
+                (index-tree-forget tree (mapcar (lambda (name) (concatenate 'string path name "/"))
+                                                (set-difference before after :test #'string=)))
                 (dolist (name (set-difference after before :test #'string=))
                   (index-tree-walk tree (concatenate 'string path name "/") rules)))
-              (progn (index-tree-forget tree path)
+              (progn (index-tree-forget tree (list path))
                      (index-tree-walk tree path above new))))))))
 
 (defun index-tree-files (tree root rules most)
-  "What TREE holds under ROOT, as four values: every file RULES and the
+  "What TREE holds under ROOT, as five values: every file RULES and the
 .gitignore files do not leave out, each (RELATIVE . STAMP); the same files
 as a search reads them, in the order SEARCH-FILES-AS-READ would read them,
 at most MOST of them, each (RELATIVE PATH STAMP); those past MOST, each
-\(RELATIVE PATH), to be searched from disk; and every directory, native
-names. A directory they leave out is not in TREE (INDEX-TREE-WALK). Nothing
-on disk is asked."
-  (let ((files '()) (texts '()) (count 0) (past '()) (directories '())
+\(RELATIVE PATH), to be searched from disk; every directory, native names;
+and a row for each directory that left entries out (LEFT-OUT-ROW). A
+directory they leave out is not in TREE (INDEX-TREE-WALK). Nothing on disk
+is asked."
+  (let ((files '()) (texts '()) (count 0) (past '()) (directories '()) (left-out '())
         (slash (load-time-value (coerce "/" 'simple-base-string))))
     (labels ((walk (path relative rules)
-               (let ((directory (gethash path tree)))
+               (let ((directory (gethash path tree)) (ignored 0))
                  (when directory
                    (push path directories)
                    (let ((rules (if (index-directory-rules directory)
@@ -232,15 +244,18 @@ on disk is asked."
                      (loop for (name kind stamp) in (index-directory-entries directory)
                            for full = (compact-join path name)
                            for inside = (compact-join relative name)
-                           do (if (eq kind :directory)
-                                  (walk (compact-join full slash) (compact-join inside slash) rules)
-                                  (unless (and rules (gitignored-p rules name full nil))
-                                    (push (cons inside stamp) files)
-                                    (if (< count most)
-                                        (progn (push (list inside full stamp) texts) (incf count))
-                                        (push (list inside full) past))))))))))
+                           do (cond ((and rules (gitignored-p rules name full (eq kind :directory)))
+                                     (incf ignored))
+                                    ((eq kind :directory)
+                                     (walk (compact-join full slash) (compact-join inside slash) rules))
+                                    (t (push (cons inside stamp) files)
+                                       (if (< count most)
+                                           (progn (push (list inside full stamp) texts) (incf count))
+                                           (push (list inside full) past))))))
+                   (let ((row (left-out-row relative (index-directory-passed directory) ignored)))
+                     (when row (push row left-out)))))))
       (walk (compact-name root) (coerce "" 'simple-base-string) rules))
-    (values (nreverse files) (nreverse texts) (nreverse past) (nreverse directories))))
+    (values (nreverse files) (nreverse texts) (nreverse past) (nreverse directories) left-out)))
 
 (defun index-pieces (texts old not-text root limit piece)
   "The pieces of an index's text for TEXTS (INDEX-TREE-FILES), as a vector of
@@ -537,8 +552,8 @@ of its files is read from them again."
   "Bring INDEX up to date on the thread reading it: the whole of its directory
 when it has not been read (CHANGED :ALL), else only the directories CHANGED,
 the text of only the files changed read from disk and only the pieces holding
-them made anew. Returns (FILES CORPORA LARGE DIRECTORIES UNREAD), as
-DIRECTORY-INDEX keeps them, its text in pieces of about PIECE octets, at most
+them made anew. Returns (FILES CORPORA LARGE DIRECTORIES UNREAD LEFT-OUT), as
+DIRECTORY-INDEX keeps them (TAKE-INDEX-RESULT), its text in pieces of about PIECE octets, at most
 LIMIT in all, those of at most MOST files: the files past them are among
 LARGE, searched from disk. With KEPT-ON-DISK, the pieces kept at the last
 session are taken first, at the start, and what changed is kept again after
@@ -568,18 +583,45 @@ the cache held in use, or NIL for none."
           (let ((tree (make-hash-table :test 'equal :synchronized t)))
             (index-tree-walk tree root outer)
             (setf (directory-index-tree index) tree))
-          (index-tree-update (directory-index-tree index) changed root outer)))
-    (multiple-value-bind (files texts past directories)
-        (index-tree-files (directory-index-tree index) root (outer-gitignore-rules root) most)
-      (multiple-value-bind (pieces large unread)
-          (index-pieces texts (directory-index-pieces index) (directory-index-not-text index) root limit piece)
-        (setf (directory-index-pieces index) pieces)
-        (when cache (ignoring-errors-reported ("keeping the index of ~a" root) (save-index index cache)))
-        (list (stable-sort files #'> :key (lambda (file) (if (cdr file) (tuatara.io:stamp-mtime (cdr file)) 0)))
-              (map 'simple-vector #'index-piece-corpus pieces)
-              (nconc large past)
-              directories
-              unread)))))
+          (index-tree-update (directory-index-tree index) changed root outer))
+      (multiple-value-bind (files texts past directories left-out)
+          (index-tree-files (directory-index-tree index) root outer most)
+        (multiple-value-bind (pieces large unread)
+            (index-pieces texts (directory-index-pieces index) (directory-index-not-text index) root limit piece)
+          (forget-gone-not-text (directory-index-not-text index) files)
+          (setf (directory-index-pieces index) pieces)
+          (when cache (ignoring-errors-reported ("keeping the index of ~a" root) (save-index index cache)))
+          (list (stable-sort files #'> :key (lambda (file) (if (cdr file) (tuatara.io:stamp-mtime (cdr file)) 0)))
+                (map 'simple-vector #'index-piece-corpus pieces)
+                (nconc large past)
+                directories
+                unread
+                left-out))))))
+
+(defun forget-gone-not-text (not-text files)
+  "Take out of NOT-TEXT, an index's table of the files found not to be text,
+those no longer among FILES, each (RELATIVE . STAMP): gone from disk, or now
+left out. O(FILES + NOT-TEXT)."
+  (when (plusp (hash-table-count not-text))
+    (let ((present (make-hash-table :test 'equal :size (length files))))
+      (dolist (file files) (setf (gethash (car file) present) t))
+      (maphash (lambda (relative stamp)
+                 (declare (ignore stamp))
+                 (unless (gethash relative present) (remhash relative not-text)))
+               not-text))))
+
+(defun take-index-result (index result)
+  "Put RESULT, what READ-DIRECTORY-INDEX gave, in place in INDEX, which is then
+ready; INDEX."
+  (destructuring-bind (files corpora large directories unread left-out) result
+    (setf (directory-index-files index) files
+          (directory-index-corpora index) corpora
+          (directory-index-large index) large
+          (directory-index-unread index) unread
+          (directory-index-left-out index) left-out
+          (directory-index-directories index) directories
+          (directory-index-ready index) t)
+    index))
 
 (defun start-reading-index (index &optional (changed :all))
   "Bring INDEX up to date on a thread of its own (READ-DIRECTORY-INDEX): the
@@ -657,14 +699,8 @@ directories asked for are looked at again only when the setting changes."
           (setf (directory-index-result index) nil
                 (directory-index-reading index) nil)
           (unless (eq result :failed)
-            (destructuring-bind (files corpora large directories unread) result
-              (setf (directory-index-files index) files
-                    (directory-index-corpora index) corpora
-                    (directory-index-large index) large
-                    (directory-index-unread index) unread
-                    (directory-index-directories index) directories
-                    (directory-index-ready index) t)
-              (directories-followed-changed)))
+            (take-index-result index result)
+            (directories-followed-changed))
           (when (directory-index-again index)
             (start-reading-index index (if (eq result :failed) :all (directory-index-pending index))))))
       ;; its copy on disk cleared: written again from the pieces held, nothing read again
@@ -710,6 +746,19 @@ root (\"\" for the root itself); NIL when there is none."
         (let ((root (directory-index-root index)))
           (when (and (directory-index-ready index) (uiop:string-prefix-p root wanted))
             (return (values index (subseq wanted (length root))))))))))
+
+(defun index-search-start (index inside)
+  "What a search of files under INSIDE, a path from INDEX's root (\"\" for all
+of it), starts from (MAKE-FILES-SEARCH), as five values: INDEX's pieces of
+text, as a list of FILE-CORPUS; its files too large to keep, each (RELATIVE
+PATH); how many files under INSIDE are no text or not readable; how many
+entries were left out under it (LEFT-OUT-UNDER); and the native name of its
+root."
+  (values (coerce (directory-index-corpora index) 'list)
+          (copy-list (directory-index-large index))
+          (count-if (lambda (relative) (uiop:string-prefix-p inside relative)) (directory-index-unread index))
+          (left-out-under (directory-index-left-out index) inside)
+          (directory-index-root index)))
 
 (defun indexed-files (directory)
   "The files under DIRECTORY as an index keeps them, each (RELATIVE . STAMP),

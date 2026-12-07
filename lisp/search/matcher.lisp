@@ -265,9 +265,13 @@ pkg:name)."
 
 (defun symbol-chars-pattern (&optional (buffer (current-buffer)))
   "A set, written as a pattern, of the characters SYMBOL-CHAR-P takes for a
-symbol's in BUFFER."
+symbol's in BUFFER: in Lisp every character but those LISP-NAME-PART-P
+refuses, each written by its code."
   (if (typep (buffer-major-mode buffer) 'lisp-mode)
-      "[^\\s()\"'`,;|]"
+      (load-time-value
+       (format nil "[^~{\\x~2,'0x~}]"
+               (loop for code below 256 unless (lisp-name-part-p (code-char code)) collect code))
+       t)
       "[\\p{L}\\p{Nd}_-]"))
 
 (defun search-quote (text regex &key whole (parsed t))

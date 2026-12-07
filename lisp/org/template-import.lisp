@@ -149,12 +149,19 @@ first, then what was noted (TEMPLATE-IMPORT-NOTE)."
   "\\[([^\\[\\]{}]{2,60})\\]|«([^«»{}]{2,60})»|<([^<>{}]{2,40})>"
   "Placeholder text in a template's text: [Enter name], «Name», <Version>.")
 
+(defparameter *template-placeholder-scanner* (cl-ppcre:create-scanner *template-placeholder*)
+  "Finds placeholder text (*TEMPLATE-PLACEHOLDER*) in a template's text.")
+
+(defparameter *template-placeholder-whole-scanner*
+  (cl-ppcre:create-scanner (format nil "^(?:~a)$" *template-placeholder*))
+  "Matches text that is placeholder text (*TEMPLATE-PLACEHOLDER*) and nothing else.")
+
 (defun template-placeholder-p (text)
   "True when TEXT, what a document has in a field, only shows where a value
 goes: [Enter name], «Name», <Version>, XXXX or 20XX in it, X X, ..., ___."
   (let ((text (string-trim '(#\Space #\Tab) (or text ""))))
     (or (zerop (length text))
-        (cl-ppcre:scan (format nil "^(?:~a)$" *template-placeholder*) text)
+        (cl-ppcre:scan *template-placeholder-whole-scanner* text)
         (cl-ppcre:scan "(?:^|[^A-Za-z])(?:X{2,}|x{3,})(?:[^A-Za-z]|$)" text)
         (cl-ppcre:scan "^[Xx](?:[\\s./:-]+[Xx])*$" text)
         (cl-ppcre:scan "^(?:\\.{3,}|…+|_{3,})$" text))))
@@ -208,7 +215,7 @@ template has them: a comment naming each and what it takes, then its keyword."
                      (empty
                       (format stream "# ~a~@[, as ~a~]~%#+~a:~%" words
                               (and example (not (string-equal example words))
-                                   (not (cl-ppcre:scan (format nil "^(?:~a)$" *template-placeholder*) example))
+                                   (not (cl-ppcre:scan *template-placeholder-whole-scanner* example))
                                    example)
                               key))
                      (t (format stream "# ~a~%#+~a: ~a~%" words key example))))))))))

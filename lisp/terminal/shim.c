@@ -15,7 +15,8 @@
  * (soft-wrapped rows not joined), the spaces at their ends left out: with
  * STYLED its colours and looks as SGR escape sequences, else plain text.
  * Into *OUT, *LENGTH octets the library allocated (free with
- * tuatara_terminal_text_free). Returns the library's result. */
+ * tuatara_terminal_text_free). Returns the library's result: the first that
+ * is not GHOSTTY_SUCCESS, nothing made then. */
 int tuatara_terminal_text(GhosttyTerminal terminal, int styled, uint8_t **out, size_t *length) {
   GhosttyFormatter formatter = NULL;
   GhosttyResult result = ghostty_formatter_terminal_new(NULL, &formatter, terminal);
@@ -23,11 +24,12 @@ int tuatara_terminal_text(GhosttyTerminal terminal, int styled, uint8_t **out, s
   GhosttyFormatterFormat emit = styled ? GHOSTTY_FORMATTER_FORMAT_VT : GHOSTTY_FORMATTER_FORMAT_PLAIN;
   GhosttyFormatterExtras extras = 0;
   bool unwrap = false, trim = true;
-  ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EMIT, &emit);
-  ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap);
-  ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_TRIM, &trim);
-  ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &extras);
-  result = ghostty_formatter_format_alloc(formatter, NULL, out, length);
+  /* an option the library refuses leaves nothing made: text formatted otherwise would not fit its rows */
+  result = ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EMIT, &emit);
+  if (result == GHOSTTY_SUCCESS) result = ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap);
+  if (result == GHOSTTY_SUCCESS) result = ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_TRIM, &trim);
+  if (result == GHOSTTY_SUCCESS) result = ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &extras);
+  if (result == GHOSTTY_SUCCESS) result = ghostty_formatter_format_alloc(formatter, NULL, out, length);
   ghostty_formatter_free(formatter);
   return result;
 }

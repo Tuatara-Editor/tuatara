@@ -217,7 +217,7 @@ three values."
 output, what CONTROL and ARGUMENTS say of LINK's connection."
   (let ((words (apply #'format nil control arguments)))
     (push words (ssh-link-notes link))
-    (format *error-output* "tuatara: ~a~%" (shown words))))
+    (say-why words)))
 
 (defun say-what-ssh-said (host said)
   "Say on the error output SAID, what ssh and the machine HOST wrote on its
@@ -228,27 +228,26 @@ ended by a carriage return and a newline, as ssh ends its own, ends there."
     (unless (zerop (length line))
       (format *error-output* "tuatara: ~a: ~a~%" host (shown line)))))
 
-(defun link-refusal (host code said name)
+(defun link-refusal (host code report name)
   "What a client says when the Tuatara on HOST, asked through ssh where the
 daemon NAME listens, ended with the exit code CODE (NIL: it did not answer
-in time) having said SAID, in words; NIL when it said where
-\(READ-DAEMON-REPORT) and is this build."
-  (let ((report (read-daemon-report said)))
-    (cond ((null code)
-           (format nil "~a did not say where its daemon listens within ~d seconds: the connection is given up"
-                   host *ssh-answer-seconds*))
-          ((eql code 255) (format nil "ssh lost its connection to ~a (it says why below)" host))
-          ((eql code 127) (format nil "~a has no tuatara on the PATH ssh's commands are run with there" host))
-          ((null report)
-           (format nil "the Tuatara on ~a is too old to be shown from another machine~:[~;, or could not say ~
-                        where its daemon listens (it says why below)~]: update it there" host (eql code 1)))
-          ((or (/= (getf report :protocol) tuatara.frontend:+protocol+)
-               (string/= (getf report :version) (tuatara:version-line)))
-           (format nil "the daemon ~a on ~a runs ~a; this is ~a: update one of them" name host
-                   (getf report :version) (tuatara:version-line)))
-          ((not (getf report :runs))
-           (format nil "no daemon named ~a runs on ~a: tuatara --client=~a:~a --start starts one"
-                   name host host name)))))
+in time) having said REPORT (READ-DAEMON-REPORT, NIL when it said nothing of
+the kind), in words; NIL when it said where and is this build."
+  (cond ((null code)
+         (format nil "~a did not say where its daemon listens within ~d seconds: the connection is given up"
+                 host *ssh-answer-seconds*))
+        ((eql code 255) (format nil "ssh lost its connection to ~a (it says why below)" host))
+        ((eql code 127) (format nil "~a has no tuatara on the PATH ssh's commands are run with there" host))
+        ((null report)
+         (format nil "the Tuatara on ~a is too old to be shown from another machine~:[~;, or could not say ~
+                      where its daemon listens (it says why below)~]: update it there" host (eql code 1)))
+        ((or (/= (getf report :protocol) tuatara.frontend:+protocol+)
+             (string/= (getf report :version) (tuatara:version-line)))
+         (format nil "the daemon ~a on ~a runs ~a; this is ~a: update one of them" name host
+                 (getf report :version) (tuatara:version-line)))
+        ((not (getf report :runs))
+         (format nil "no daemon named ~a runs on ~a: tuatara --client=~a:~a --start starts one"
+                 name host host name))))
 
 ;;; The ssh agent forwarded to a trusted server
 
@@ -337,14 +336,14 @@ it unlimited."
 
 (defun start-link-agent (link)
   "Start an ssh-agent of LINK's own, its socket in LINK's directory, and have
-ssh-add put your keys in it, asking for their passphrases as it does: the keys ssh -G names for LINK's machine
-\(IDENTITY-FILES), each use to be confirmed here (-c) and limited to
-the machines LINK's machine is trusted to use them for, where OpenSSH can
-\(AGENT-LIMITS). This agent is the one forwarded: the one you keep your
-keys in is neither shown to the machine nor changed. It ends with the
-client, killed or not (setpriv): without setpriv it is not started. NIL
-once done; else why not, in words, and what the program that failed said,
-as two values."
+ssh-add put your keys in it, asking for their passphrases as it does: the keys
+ssh -G names for LINK's machine (IDENTITY-FILES), each use to be confirmed here
+\(-c) and limited to the machines LINK's machine is trusted to use them for,
+where OpenSSH can (AGENT-LIMITS). This agent is the one forwarded: the one you
+keep your keys in is neither shown to the machine nor changed. It ends with the
+client, killed or not (setpriv): without setpriv it is not started. NIL once
+done; else why not, in words, and what the program that failed said, as two
+values."
   (let* ((host (ssh-link-host link))
          (agent (tuatara.io:system-program *ssh-agent-program*))
          (add (tuatara.io:system-program *ssh-add-program*))
@@ -469,7 +468,7 @@ said on the error output, when one is no file, larger than
   (let ((directory (getf (ssh-link-permissions link) :files))
         (host (ssh-link-host link)))
     (flet ((fail (control &rest arguments)
-             (format *error-output* "tuatara: ~a~%" (shown (apply #'format nil control arguments)))
+             (say-why (apply #'format nil control arguments))
              (return-from send-dropped-files nil)))
       (unless directory (fail "~a is not trusted with files dropped" host))
       ;; it goes into a command line there as it is: plain, as the trust was checked when read
@@ -510,18 +509,17 @@ dropped sent there, as its machine is trusted with them."
 (defun receive-dropped-file (asked &optional (input (sb-sys:make-fd-stream 0 :input t :element-type '(unsigned-byte 8)
                                                                                 :buffering :full)))
   "Write what INPUT, standard input as standard, gives, a file dropped on a
-window of a client on another machine, as ASKED says, SIZE:PATH: SIZE
-octets, at most *MOST-DROPPED-OCTETS*, at PATH here, a plain path
-\(PLAIN-PATH-P) from your home directory unless it is from the root. Its directory
-is made for you alone when it is not there, and must then be a directory of
-yours, no link, that no one else may write in (DIRECTORY-REFUSAL); the file is made for you
+window of a client on another machine, as ASKED says, SIZE:PATH: SIZE octets,
+at most *MOST-DROPPED-OCTETS*, at PATH here, a plain path (PLAIN-PATH-P) from
+your home directory unless it is from the root. Its directory is made for you
+alone when it is not there, and must then be a directory of yours, no link,
+that no one else may write in (DIRECTORY-REFUSAL); the file is made for you
 alone under a name nothing has yet (NAME-2 and on when NAME is taken), and
-never run. Fewer octets than SIZE, or more, or a failure to write them all
-\(the disk full), and the file is deleted. The
-exit code: 0, its path said on the standard output after dropped; 1, why
-said on the error output."
+never run. Fewer octets than SIZE, or more, or a failure to write them all (the
+disk full), and the file is deleted. The exit code: 0, its path said on the
+standard output after dropped; 1, why said on the error output."
   (flet ((fail (control &rest arguments)
-           (format *error-output* "tuatara: ~a~%" (shown (apply #'format nil control arguments)))
+           (say-why (apply #'format nil control arguments))
            (return-from receive-dropped-file 1)))
     (let* ((colon (position #\: asked))
            (size (and colon (tuatara.text:whole-number (subseq asked 0 colon))))
@@ -600,7 +598,7 @@ crashed is told to end before its directory is deleted."
                                      :seconds 10)))))
               (tuatara.defaults:make-owned-directory "ssh/" :base base))
           ((or tuatara.runtime:refusal tuatara.io:file-system-error) (condition)
-            (format *error-output* "tuatara: ~a~%" (shown (princ-to-string condition)))
+            (say-why condition)
             (return-from new-ssh-link nil)))
       (make-ssh-link host program directory lock (tuatara.defaults:server-permissions host)))))
 
@@ -617,7 +615,7 @@ daemon, or what it is trusted with not forwarded."
     (unwind-protect
          (multiple-value-bind (why said) (connect-ssh-link link name start)
            (if why
-               (progn (format *error-output* "tuatara: ~a~%" (shown why))
+               (progn (say-why why)
                       (when said (say-what-ssh-said host said)))
                (setf opened link)))
       (unless opened (close-ssh-link link)))
@@ -633,7 +631,7 @@ output."
     (unwind-protect
          (multiple-value-bind (why said) (start-master link)
            (if why
-               (progn (format *error-output* "tuatara: ~a~%" (shown why))
+               (progn (say-why why)
                       (when said (say-what-ssh-said host said))
                       1)
                (multiple-value-bind (code said complained)
@@ -764,12 +762,12 @@ as two values."
                                           :command (list* (link-tuatara link) (format nil "--daemon-socket=~a" name)
                                                           (and start (list "--start"))))
                  :ask t)
-      (let ((why (link-refusal host code said name)))
+      (let* ((report (read-daemon-report said))
+             (why (link-refusal host code report name)))
         (when why
-          (let ((found (and (eql (read-daemon-report said) nil) (integerp code) (not (member code '(127 255)))
+          (let ((found (and (null report) (integerp code) (not (member code '(127 255)))
                             (far-version-words link))))
-            (return-from connect-ssh-link (values (or found why) complained)))))
-      (let ((report (read-daemon-report said)))
+            (return-from connect-ssh-link (values (or found why) complained))))
         (setf (ssh-link-home link) (getf report :home))
         (when agent
           (setf (ssh-link-agent-there link) (getf report :agent))

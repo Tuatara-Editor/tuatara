@@ -350,12 +350,12 @@ click on a link, is dropped. True when it took KEY."
 
 ;;; Links
 
-(defparameter *terminal-url-scanner* (cl-ppcre:create-scanner (tuatara.syntax:url-pattern :file t))
+(defparameter *terminal-url-scanner* (tuatara.syntax:url-scanner :file t)
   "Finds a web or file address in a terminal's text, as far as RFC 3986 lets it go.")
 
 (defun text-urls (text)
   "The web and file addresses written in TEXT, as a list of (START END), by
-characters (TUATARA.SYNTAX:URL-PATTERN): an address's last full stop, comma,
+characters (TUATARA.SYNTAX:URL-SCANNER): an address's last full stop, comma,
 colon or quotation mark left out, and a closing bracket it does not open."
   (let ((found '()))
     (when (search "://" text)
@@ -692,10 +692,9 @@ is on."
                      (tuatara.buffer:buffer-line-count buffer))
             ;; a search asked for while it was being read: begun now, back from the cursor
             (when (shiftf (tuatara.buffer:buffer-local buffer 'terminal-search-wanted) nil)
-              (setf (editor-unread *editor*)
-                    (append (editor-unread *editor*)
-                            (list (tuatara.frontend:make-event :key
-                                                               :key (tuatara.frontend:make-key #\r :ctrl t)))))))))))
+              (defer-action (lambda ()
+                              (when (eq (current-buffer) buffer)
+                                (regex-search-backward))))))))))
 
 (defun terminal-tick (editor)
   "Tick function: colour programs' colours again when a theme has been put in
@@ -751,14 +750,39 @@ meanwhile kept by its emulator (BUFFER-HELD-BY-QUESTION-P)."
                    (when (terminal-typing-p buffer)
                      (let ((owed (follow-terminal-program buffer emulator)))
                        (when owed (again-in owed)))))
-                 (when (emulator-closed emulator)
-                   (let ((name (tuatara.buffer:buffer-name buffer))
-                         (process (emulator-process emulator)))
-                     (tuatara.buffer:kill-buffer buffer)
-                     (message "~a ended~@[ (exit ~d)~]" name
-                              (and process (eq (sb-ext:process-status process) :exited)
-                                   (sb-ext:process-exit-code process)))))))))
+                 (let ((ended (terminal-ended-p buffer emulator)))
+                   (case ended
+                     ((nil))
+                     (:soon (again-in 1/10))
+                     (t (let ((name (tuatara.buffer:buffer-name buffer))
+                              (process (emulator-process emulator)))
+                          (tuatara.buffer:kill-buffer buffer)
+                          (message "~a ended~@[ (exit ~d)~]" name
+                                   (and process (eq (sb-ext:process-status process) :exited)
+                                        (sb-ext:process-exit-code process)))))))))))
       again)))
+
+(defparameter *terminal-reap-wait* 1
+  "Seconds a terminal whose pseudo-terminal has closed waits for its program
+to be seen ended, so that how it ended can be said, before it is killed
+anyway.")
+
+(defun terminal-ended-p (buffer emulator)
+  "Whether the terminal BUFFER, EMULATOR's, is to be killed as its program
+has ended: true once the program has ended, whatever it left holding the
+pseudo-terminal; :SOON while the pseudo-terminal has closed but the program
+is not yet seen ended (for at most *TERMINAL-REAP-WAIT* seconds); NIL while
+it runs."
+  (let ((process (emulator-process emulator)))
+    (cond ((null process) (emulator-closed emulator))
+          ((not (sb-ext:process-alive-p process)) t)
+          ((not (emulator-closed emulator)) nil)
+          (t (let ((closed (or (tuatara.buffer:buffer-local buffer 'terminal-closed-at)
+                               (setf (tuatara.buffer:buffer-local buffer 'terminal-closed-at)
+                                     (get-internal-real-time)))))
+               (if (> (- (get-internal-real-time) closed) (* *terminal-reap-wait* internal-time-units-per-second))
+                   t
+                   :soon))))))
 
 (defun place-terminals ()
   "Have terminals shown where *TERMINAL-PLACE* and *TERMINAL-SIZE* say, their

@@ -262,17 +262,17 @@ garbage is made for them; BODY must not keep SAP."
 
 ;;; The system's C functions the editor calls itself
 
-(declaim (inline %accept4 %bind %closedir %connect %copy-file-range %execv %execve %fchmodat %fcntl %fdopendir
-                 %fgetxattr %getxattr %flistxattr %free %fsetxattr %fstatfs %fstatvfs %futimens %getgroups %getsockopt
-                 %inotify-add-watch %inotify-init1 %inotify-rm-watch %ioctl %ioctl-with-int %lgetxattr %linkat
-                 %linkat-named %listen %lsetxattr %memfd-create %memset %mkdirat %openat %pidfd-open %pidfd-send-signal
-                 %pipe2 %poll %pread %pwrite %read %readlinkat %realpath %realloc %recvmsg %renameat2
+(declaim (inline foreign-free %accept4 %bind %closedir %connect %copy-file-range %execv %execve %fchmodat %fcntl
+                 %fdopendir %fgetxattr %getxattr %flistxattr %fsetxattr %fstatfs %fstatvfs %futimens %getgroups
+                 %getsockopt %inotify-add-watch %inotify-init1 %inotify-rm-watch %ioctl %ioctl-with-int %lgetxattr
+                 %linkat %linkat-named %listen %lsetxattr %memfd-create %memset %mkdirat %openat %pidfd-open
+                 %pidfd-send-signal %pipe2 %poll %pread %pwrite %read %readlinkat %realpath %realloc %recvmsg %renameat2
                  %send %sendmsg %shutdown %socket %socketpair %statvfs %statx %strlen %symlinkat %sync-file-range
                  %unlinkat %utimensat %write))
 
 (define-c-function ("memset" %memset) :pointer (sap :pointer) (octet :int) (count :size))
 (define-c-function ("strlen" %strlen) :size (sap :pointer))
-(define-c-function ("free" %free) :void (sap :pointer))
+(define-c-function ("free" foreign-free) :void (sap :pointer))
 (define-c-function ("realloc" %realloc) :pointer (sap :pointer) (size :size))
 (define-c-function ("realpath" %realpath) :pointer (path :pointer) (resolved :pointer))
 (define-c-function ("statx" %statx) :int (dirfd :int) (path :pointer) (flags :int) (mask :uint) (buffer :pointer))
@@ -289,6 +289,7 @@ garbage is made for them; BODY must not keep SAP."
 (define-c-function ("unlinkat" %unlinkat) :int (dirfd :int) (path :pointer) (flags :int))
 (define-c-function ("renameat2" %renameat2) :int
   (from-dirfd :int) (from :pointer) (to-dirfd :int) (to :pointer) (flags :uint))
+(define-c-function ("fchmod" %fchmod) :int (fd :int) (mode :uint))
 (define-c-function ("fchmodat" %fchmodat) :int (dirfd :int) (path :pointer) (mode :uint) (flags :int))
 (define-c-function ("utimensat" %utimensat) :int (dirfd :int) (path :pointer) (times :pointer) (flags :int))
 (define-c-function ("futimens" %futimens) :int (fd :int) (times :pointer))
@@ -417,8 +418,11 @@ old time is told apart."
   (and (same-content-p a b) (= (stamp-ctime a) (stamp-ctime b))))
 
 (defconstant +at-fdcwd+ -100 "The directory a relative name is taken from: the current one.")
-(defconstant +o-directory+ #o200000 "open's O_DIRECTORY: only a directory is opened.")
-(defconstant +o-nofollow+ #o400000 "open's O_NOFOLLOW: a symbolic link is not followed, and not opened.")
+(defconstant +o-directory+ sb-posix:o-directory
+  "open's O_DIRECTORY, as this machine numbers it: only a directory is opened.")
+(defconstant +o-nofollow+ sb-posix:o-nofollow
+  "open's O_NOFOLLOW, as this machine numbers it: a symbolic link is not
+followed, and not opened.")
 (defconstant +o-path+ #o10000000
   "Linux's O_PATH, which sb-posix does not name: a descriptor that only names a
 file, so that it can be examined, nothing in it opened; a device or a named
@@ -431,16 +435,19 @@ link is examined or changed itself, never what it leads to.")
 on reaching it (an automount point, as under /net) is examined as it stands,
 nothing mounted.")
 
+(defun statx-time (buffer offset)
+  "The time in BUFFER, the octets statx filled, at OFFSET, in nanoseconds since 1970."
+  (+ (* (octets-signed (octets-integer buffer offset 8) 64) 1000000000)
+     (octets-integer buffer (+ offset 8) 4)))
+
 (defun statx-buffer-stamp (buffer)
   "The STAMP in BUFFER, the octets statx filled."
   (make-stamp (+ (ash (octets-integer buffer 136 4) 32) (octets-integer buffer 140 4)) ; dev major, minor
               (octets-integer buffer 32 8) (octets-integer buffer 40 8)
-              (+ (* (octets-signed (octets-integer buffer 112 8) 64) 1000000000)
-                 (octets-integer buffer 120 4))
+              (statx-time buffer 112)
               (octets-integer buffer 16 4) (octets-integer buffer 28 2)
               (octets-integer buffer 20 4) (octets-integer buffer 24 4)
-              (+ (* (octets-signed (octets-integer buffer 96 8) 64) 1000000000)
-                 (octets-integer buffer 104 4))))
+              (statx-time buffer 96)))
 
 (defun statx-flags (flags mount)
   "The flags statx is called with for FLAGS: AT_NO_AUTOMOUNT added, so that
@@ -483,11 +490,6 @@ Asking changes none of them."
     (when buffer
       (list :modified (statx-time buffer 112) :changed (statx-time buffer 96) :accessed (statx-time buffer 64)
             :born (statx-birth-time buffer)))))
-
-(defun statx-time (buffer offset)
-  "The time in BUFFER, the octets statx filled, at OFFSET, in nanoseconds since 1970."
-  (+ (* (octets-signed (octets-integer buffer offset 8) 64) 1000000000)
-     (octets-integer buffer (+ offset 8) 4)))
 
 (defun statx-birth-time (buffer)
   "The birth time in BUFFER, the octets statx filled, in nanoseconds since
@@ -845,20 +847,20 @@ True on success; NIL where the file system cannot (most cannot), for the
 caller to copy instead."
   (zerop (%ioctl-with-int dest #x40049409 source)))
 
-(defun copy-fd-range (source offset dest length)
+(defun copy-fd-range (source offset dest length &key (path "a file"))
   "Copy LENGTH octets of the open file SOURCE from OFFSET to the current offset
 of the open file DEST with copy_file_range, which lets the kernel, or a network
 file server, copy without passing the octets through the editor, and share
 blocks where it can. Returns how many it copied: LENGTH, or fewer when the
 kernel cannot copy these files (the caller then copies the rest itself, DEST's
-offset being after what was copied). Other failures signal."
+offset being after what was copied). Other failures signal, naming PATH."
   (let ((cell (make-array 8 :element-type '(unsigned-byte 8) :initial-element 0)) (done 0))
     (with-octets-sap (sap cell)
       (setf (sb-sys:sap-ref-64 sap 0) offset)
       (loop while (< done length)
             do (let ((copied (%copy-file-range source sap dest (sb-sys:int-sap 0) (- length done) 0)))
                  (cond ((plusp copied) (incf done copied))
-                       ((zerop copied) (error 'file-system-error :operation "copy from" :path "a file"
+                       ((zerop copied) (error 'file-system-error :operation "copy from" :path path
                                                                  :reason
                                                                  "it ended early; it changed while being copied"))
                        ((= (sb-alien:get-errno) sb-posix:eintr))
@@ -866,7 +868,7 @@ offset being after what was copied). Other failures signal."
                                 (list sb-posix:exdev sb-posix:einval sb-posix:enosys sb-posix:eopnotsupp
                                       sb-posix:ebadf sb-posix:eperm))
                         (return))
-                       (t (fail "copy" "a file"))))))
+                       (t (fail "copy" path))))))
     done))
 
 (defun write-sap (fd sap length &key (path "a file") at)
@@ -1163,7 +1165,7 @@ one, waiting for the device when WAIT is true."
           do (when (and cancel (car cancel)) (return-from copy-fd-pieces nil))
              (tuatara.text:file-read-pass-note pass (+ from done) (+ from done (min piece (- length done))))
              (let* ((n (min piece (- length done)))
-                    (at (+ done (copy-fd-range source (+ from done) dest n))))
+                    (at (+ done (copy-fd-range source (+ from done) dest n :path path))))
                (loop while (< at (+ done n))
                      do (unless buffer
                           (setf buffer (make-array (min n (* 4 1024 1024)) :element-type '(unsigned-byte 8))))
@@ -1183,6 +1185,20 @@ one, waiting for the device when WAIT is true."
 
 ;;; Waiting: poll, wake pipes and inotify
 
+(defconstant +pollin+ 1
+  "The event poll gives a file descriptor (FD) with something to read.")
+
+(defconstant +pollpri+ 2
+  "The event poll gives a file descriptor (FD) with something out of the
+ordinary to read: a file of the drives mounted when they change.")
+
+(defconstant +pollout+ 4
+  "The event poll gives a file descriptor (FD) that takes a write.")
+
+(defconstant +pollerr+ 8
+  "The event poll gives a file descriptor (FD) that failed, whatever was
+asked: a file of the drives mounted that changed, with +POLLPRI+.")
+
 (defun wait-for-fds (fds seconds)
   "Wait until one of the open files FDS (a list) has something to read, or
 SECONDS pass (NIL: as long as it takes). Returns those that have, NIL when the
@@ -1190,10 +1206,10 @@ time ran out, or :INTERRUPTED when a signal came first (a terminal resized)."
   (let* ((count (length fds))
          (cells (make-array (* 8 (max 1 count)) :element-type '(unsigned-byte 8) :initial-element 0)))
     (with-octets-sap (sap cells)
-      ;; struct pollfd: int fd; short events (POLLIN); short revents
+      ;; struct pollfd: int fd; short events; short revents
       (loop for fd in fds for at from 0 by 8
             do (setf (sb-sys:signed-sap-ref-32 sap at) fd
-                     (sb-sys:sap-ref-16 sap (+ at 4)) 1))
+                     (sb-sys:sap-ref-16 sap (+ at 4)) +pollin+))
       (let ((ready (%poll sap count (if seconds (max 0 (min 2000000000 (ceiling (* seconds 1000)))) -1))))
         (cond ((plusp ready)
                (loop for fd in fds for at from 0 by 8
@@ -1241,7 +1257,8 @@ a pipe already full is awake enough. Nothing is made on the heap."
 
 (defun poll-fd (fd events milliseconds)
   "Wait up to MILLISECONDS (a second at most) for file descriptor (FD) to have
-any of EVENTS \(POLLIN 1, POLLOUT 4); the events it has, 0 when none came.
+any of EVENTS, a LOGIOR of +POLLIN+, +POLLPRI+ and +POLLOUT+; the events it
+has (+POLLERR+ among them), 0 when none came.
 With MILLISECONDS NIL, wait until FD has one of them or is shut
 \(SHUT-SOCKET), however long that is."
   (declare (type (or null fixnum) milliseconds))
@@ -1253,6 +1270,39 @@ With MILLISECONDS NIL, wait until FD has one of them or is shut
       (if (plusp (%poll sap 1 (if milliseconds (max 0 (min 1000 milliseconds)) -1)))
           (sb-sys:sap-ref-16 sap 6)
           0))))
+
+(defun foreign-grow (sap room wanted)
+  "Foreign memory of at least WANTED octets holding what SAP's ROOM octets
+held (SAP freed; a null pointer for none), and its room, as two values; let go
+of with FOREIGN-FREE. A STORAGE-CONDITION when there is not enough."
+  (let* ((new (max wanted (* 2 room) 4096))
+         (got (%realloc sap new)))
+    (when (null-pointer-p got)
+      (error 'storage-condition))
+    (values got new)))
+
+(defun foreign-transfer (fd sap size direction deadline)
+  "Read (DIRECTION :READ) or write (:WRITE) SIZE octets at SAP over file
+descriptor (FD) by DEADLINE, an internal real time (NIL for none): T when
+done, :ENDED when FD ended or failed first, :LATE when the deadline came
+first, with the octets moved by then as a second value. FD may be one that
+does not wait (O_NONBLOCK)."
+  (let ((done 0))
+    (loop while (< done size)
+          do (let ((moved (if (eq direction :read)
+                              (%read fd (sb-sys:sap+ sap done) (- size done))
+                              (%send fd (sb-sys:sap+ sap done) (- size done) 16384)))) ; MSG_NOSIGNAL
+               (cond ((plusp moved) (incf done moved))
+                     ((zerop moved) (return-from foreign-transfer :ended))
+                     (t (let ((errno (sb-alien:get-errno)))
+                          (cond ((= errno sb-posix:eintr))
+                                ((= errno sb-posix:eagain)
+                                 (when (and deadline (tuatara.runtime:deadline-passed-p deadline))
+                                   (return-from foreign-transfer (values :late done)))
+                                 (poll-fd fd (if (eq direction :read) +pollin+ +pollout+)
+                                          (if deadline (tuatara.runtime:milliseconds-left deadline) 1000)))
+                                (t (return-from foreign-transfer :ended))))))))
+    t))
 
 ;;; Local sockets at a path: listening and connecting
 
@@ -1625,9 +1675,10 @@ renamed over another is then there after a power cut too."
   "Linux's O_NOATIME, which sb-posix does not name: reading does not change the
 file's access time. Allowed only on your own files.")
 
-(defconstant +o-tmpfile+ #o20200000
-  "Linux's O_TMPFILE, which sb-posix does not name: open a directory this way to
-get a new file with no name, freed when closed and unmapped, even after a crash.")
+(defconstant +o-tmpfile+ (logior #o20000000 +o-directory+)
+  "Linux's O_TMPFILE, which sb-posix does not name, as this machine numbers it:
+open a directory this way to get a new file with no name, freed when closed and
+unmapped, even after a crash.")
 
 (define-c-function ("getrandom" %getrandom) :long (sap :pointer) (count :size) (flags :uint))
 
@@ -1927,15 +1978,3 @@ from where you mean to."
        ;; SEEK_HOLE is 4: the first hole at or after 0, the file's end when it has none
        (let ((hole (handler-case (sb-posix:lseek fd 0 4) (sb-posix:syscall-error () nil))))
          (and hole (< hole (stamp-size stamp))))))
-
-(defun file-holes-p (path)
-  "True when the regular file at PATH, a link not followed, has holes
-\(FD-HOLES-P). Opened only when it is a regular file, never waited on; NIL
-when it cannot be opened or the system cannot tell."
-  (let ((fd (tuatara.runtime:ignoring-errors-reported ("opening ~a to look for holes" path)
-              (handler-case (sb-posix:open (native path)
-                                           (logior sb-posix:o-rdonly sb-posix:o-nonblock +o-nofollow+ +o-cloexec+))
-                (sb-posix:syscall-error () nil)))))
-    (when fd
-      (unwind-protect (fd-holes-p fd (fd-stamp fd path))
-        (sb-posix:close fd)))))

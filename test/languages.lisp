@@ -1290,3 +1290,25 @@ Text.
     (dolist (kind '("rules" "indents"))
       (let ((found (tuatara.defaults::syntax-directory kind)))
         (true (or (null found) (pathnamep found)) "~a: ~s" kind found)))))
+
+(define-test (languages slow-grammar-said-in-whole-seconds)
+  ;; a grammar given up as too slow is said with the time it had in words, never as "5. seconds"
+  (let ((buffer (tuatara.buffer:make-buffer "*slow said*" :text "fn main() {}"))
+        (tuatara.syntax:*syntax-time-limit* 5)
+        (tuatara.syntax:*syntax-time-per-megabyte* 0))
+    (unwind-protect
+         (progn
+           (tuatara.modes:set-major-mode buffer 'tuatara.defaults::rust-mode)
+           (let ((syntax (tuatara.syntax:buffer-syntax buffer)))
+             (setf (tuatara.syntax::syntax-broken syntax) :slow)
+             (with-messages-said (said)
+               (tuatara.syntax:host-say-syntax-slow (make-instance 'tuatara.defaults::defaults-host) syntax)
+               (true (search "(over 5 seconds)" (said)) "~a" (said)))))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (languages generated-modes-say-what-their-kind-says)
+  ;; Kconfig comments with #, and every mode of the Lisp family says its text is never evaluated
+  (is equal "#" (tuatara.modes:mode-comment-syntax 'tuatara.defaults::kconfig-mode))
+  (dolist (mode '(tuatara.defaults::dune-mode tuatara.defaults::yuck-mode tuatara.defaults::clojure-mode))
+    (true (search "nothing of it is evaluated" (tuatara.modes:mode-info-doc (tuatara.modes:find-mode mode)))
+          "~a" mode)))

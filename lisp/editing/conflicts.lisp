@@ -106,27 +106,47 @@ Complexity: O(END - START), little more than finding the newlines."
       (when (and (= end size) (>= column +conflict-marker-length+)) (found))
       t)))
 
+(defun conflict-assemble (markers)
+  "The whole conflicts the marker lines MARKERS make, in order, each a list
+\(START BASE SEPARATOR END) of the octets their marker lines start at, BASE NIL
+where there is none. MARKERS is a list in order of conses, each the character
+a marker line is made of and the octet it starts at. A conflict is a <<<<<<<
+line, then a ||||||| line or none, then =======, then >>>>>>>. A marker out of
+that order belongs to no conflict: a ======= line alone, a >>>>>>> line with
+no ======= before it; a <<<<<<< line begins again."
+  (let ((found '()) (first nil) (base nil) (separator nil))
+    (loop for (kind . at) in markers
+          do (case kind
+               (#\< (setf first at base nil separator nil))
+               (#\| (when (and first (not base) (not separator)) (setf base at)))
+               (#\= (when (and first (not separator)) (setf separator at)))
+               (#\> (when separator
+                      (push (list first base separator at) found)
+                      (setf first nil base nil separator nil)))))
+    (nreverse found)))
+
 (defun conflict-find-all (rope &key (start 0) (end (tuatara.text:rope-octet-length rope)) cancel)
   "The whole conflicts in ROPE from octet START below END, both lines'
-starts, in order, each (START BASE SEPARATOR END), the octets their marker
-lines start at, BASE NIL where there is none: a <<<<<<< line, then a
-||||||| line or none, then =======, then >>>>>>>. A marker out of that order
-belongs to no conflict: a ======= line alone, a >>>>>>> line with no =======
-before it; a <<<<<<< line begins again. NIL too when stopped by CANCEL
-\(CONFLICT-MAP-MARKERS)."
-  (let ((found '()) (first nil) (base nil) (separator nil))
-    (and (conflict-map-markers
-          rope
-          (lambda (kind at)
-            (case kind
-              (#\< (setf first at base nil separator nil))
-              (#\| (when (and first (not base) (not separator)) (setf base at)))
-              (#\= (when (and first (not separator)) (setf separator at)))
-              (#\> (when separator
-                     (push (list first base separator at) found)
-                     (setf first nil base nil separator nil)))))
-          :start start :end end :cancel cancel)
-         (nreverse found))))
+starts, in order, as CONFLICT-ASSEMBLE makes them from the marker lines there
+\(CONFLICT-MAP-MARKERS); NIL when stopped by CANCEL."
+  (let ((markers '()))
+    (and (conflict-map-markers rope (lambda (kind at) (push (cons kind at) markers))
+                               :start start :end end :cancel cancel)
+         (conflict-assemble (nreverse markers)))))
+
+(defun conflict-markers-in-lines (rope start end)
+  "The marker lines of ROPE whose lines start from octet START, a line's
+start, below END, in order, each a cons of the character it is made of and
+the octet it starts at, as CONFLICT-ASSEMBLE takes them.
+Only the first octets of each line are read, however long it is: for the few
+lines an edit touched. Complexity: O(lines × log lines)."
+  (let ((size (tuatara.text:rope-octet-length rope)) (found '()))
+    (loop for at = start then (1+ (tuatara.text:rope-line-end rope at))
+          while (and (< at end) (< at size))
+          do (let ((kind (code-char (tuatara.text:rope-octet rope at))))
+               (when (and (find kind "<|=>") (conflict-marker-line-p rope at kind))
+                 (push (cons kind at) found))))
+    (nreverse found)))
 
 (defun conflict-marker-line-p (rope at kind)
   "True when the line of ROPE starting at octet AT is a marker line of KIND,
@@ -240,8 +260,8 @@ marker line is left there that no conflict holds, look the buffer through
 again whole once its edits pause. A batch taking in a whole text at once (the
 file read again, or such a change undone) takes out the conflicts that no
 longer stand and has the buffer looked through again whole once its edits
-pause, up to *CONFLICT-MARKERS-MAX-BYTES*. Complexity: O(log conflicts + the
-lines touched + the conflicts among them); for a whole text, O(conflicts)."
+pause, up to *CONFLICT-MARKERS-MAX-BYTES*. Complexity: O(the lines touched ×
+log lines + the conflicts among them); for a whole text, O(conflicts)."
   (let ((rope (tuatara.buffer:buffer-text buffer))
         (version (tuatara.buffer:buffer-version buffer))
         (left-over nil))
@@ -261,20 +281,20 @@ lines touched + the conflicts among them); for a whole text, O(conflicts)."
                 (when broken
                   (setf (tuatara.buffer:buffer-local buffer 'conflict-list)
                         (remove-if (lambda (c) (member c broken)) conflicts)))))
-            (let ((markers '()))
-              (conflict-map-markers rope
-                                    (lambda (kind at) (declare (ignore kind)) (push at markers))
-                                    :start start
-                                    :end end)
+            (let ((markers (conflict-markers-in-lines rope start end)))
               (when markers
-                (conflict-put buffer version (conflict-find-all rope :start start :end end))
+                (conflict-put buffer version (conflict-assemble markers))
                 (multiple-value-bind (from below) (conflict-index-range buffer start end)
+                  ;; the marker lines the conflicts hold, in order as the markers are
                   (let ((held (loop for i from from below below
                                     nconc (multiple-value-bind (a b c d)
                                               (conflict-places buffer (svref (conflict-list buffer) i))
                                             (remove nil (list a b c d))))))
-                    (when (set-difference markers held)
-                      (setf left-over t)))))))))
+                    (loop for (nil . at) in markers
+                          do (loop while (and held (< (car held) at)) do (pop held))
+                             (unless (and held (= (car held) at))
+                               (setf left-over t)
+                               (return))))))))))
     (when left-over (pushnew buffer *conflict-rescans*))
     (when (member buffer *conflict-rescans*)
       (setf (tuatara.buffer:buffer-local buffer 'conflict-edited-at) (get-internal-real-time)))

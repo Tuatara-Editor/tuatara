@@ -138,7 +138,8 @@ the frontend and the editor."
       (let ((f (conflict-session dir text (list "M-<"))))
         (false (conflicts-of "a.txt"))
         (false (tuatara.frontend.fake:fake-frame-showing f "Conflicts"))
-        (false (tuatara.command:buffer-override-keymap (tuatara.buffer:find-buffer "a.txt")))))))
+        (false (tuatara.command:buffer-owned-keymap (tuatara.buffer:find-buffer "a.txt")
+                                                    'tuatara.defaults::conflicts))))))
 
 (define-test (conflicts sides-compared)
   ;; = shows how the two sides differ, named by their marker lines, as a diff shows changes,
@@ -351,7 +352,8 @@ the frontend and the editor."
       (true ends)
       (is string= (format nil "top~%ours one~%middle~%ours two~%end~%")
           (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "a.txt")))
-      (is eq own (tuatara.command:buffer-override-keymap (tuatara.buffer:find-buffer "a.txt"))))))
+      (is eq own (tuatara.command:buffer-owned-keymap (tuatara.buffer:find-buffer "a.txt") 'own-keys))
+      (false (tuatara.command:buffer-owned-keymap (tuatara.buffer:find-buffer "a.txt") 'tuatara.defaults::conflicts)))))
 
 (define-test (conflicts keys-beside-a-snippet)
   ;; a snippet filled in where the text holds conflicts: both keep their keys meanwhile, and whichever ends
@@ -423,3 +425,26 @@ the frontend and the editor."
                (is string= (tuatara.command::buffer-directory-name (tuatara.buffer:find-buffer "a.txt"))
                    (tuatara.command::buffer-directory-name shown)))
           (tuatara.buffer:kill-buffer shown))))))
+
+(define-test (conflicts edit-in-a-long-line-reads-its-start-only)
+  ;; an edit in a long line of a text with conflicts reads the first octets of the lines it touched,
+  ;; not the line through to its end; a marker line typed there is still found
+  (let* ((long (make-string (* 4 1024 1024) :initial-element #\a))
+         (text (format nil "~a~%<<<<<<< HEAD~%ours~%=======~%theirs~%>>>>>>> other~%" long))
+         (buffer (tuatara.buffer:make-buffer "*conflicts long line*" :text text))
+         (read 0))
+    (sb-int:encapsulate 'tuatara.text:rope-copy-into 'counted
+                        (lambda (function rope start end &rest more)
+                          (incf read (- end start))
+                          (apply function rope start end more)))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::conflict-put buffer (tuatara.buffer:buffer-version buffer)
+                                           (tuatara.defaults::conflict-find-all (tuatara.buffer:buffer-text buffer)))
+           (tuatara.defaults::conflict-watch buffer)
+           (setf read 0)
+           (tuatara.buffer:buffer-replace buffer 10 10 "x")
+           (true (< read 65536) "~:d octets read" read)
+           (is = 1 (length (tuatara.defaults::conflict-list buffer))))
+      (sb-int:unencapsulate 'tuatara.text:rope-copy-into 'counted)
+      (tuatara.buffer:kill-buffer buffer))))

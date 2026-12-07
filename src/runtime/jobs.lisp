@@ -131,16 +131,19 @@ it has been asked to stop. Elsewhere, nothing."
 gives it, each run of spaces its printer laid out one space; a few words of its
 kind when it cannot be printed (a lack of memory may leave none to print with).
 With HEADLINE, only its first words, up to its first stop, colon or
-parenthesis, in lower case: \"control stack exhausted\"."
+parenthesis, begun in lower case: \"control stack exhausted\"; the rest is
+left as it was written, a name or a character's code (<202E>) among it."
   (let ((words (cl-ppcre:regex-replace-all
                 "  +" (one-line (or (ignoring-errors-reported ("printing ~(~a~)" (type-of condition))
                                       (princ-to-string condition))
                                     (string-downcase (type-of condition))))
                 " ")))
     (if headline
-        (string-downcase (string-trim " "
-                                      (subseq words 0 (or (position-if (lambda (c) (find c ".:(")) words)
-                                                          (length words)))))
+        (let ((head (string-trim " " (subseq words 0 (or (position-if (lambda (c) (find c ".:(")) words)
+                                                         (length words))))))
+          (if (plusp (length head))
+              (concatenate 'string (string-downcase (subseq head 0 1)) (subseq head 1))
+              head))
         words)))
 
 ;;; What differs between kinds
@@ -197,7 +200,9 @@ question before it is stopped, or NIL: The file stays as it was.")
 in as any job is. By standard its CANCEL's car is set, which its work looks
 at between pieces, a call of it that does not look (a regular expression's
 matcher) is cut short (STOP-WORK), and the program it runs (its PROCESS), if
-any, is ended with every program that one started (END-PROGRAM).")
+any, is ended with every program that one started (END-PROGRAM). It is
+called on the editor's thread: a method asks and returns, never waiting for
+the work to end.")
   (:method ((job job))
     (stop-work (job-cancel job))
     (let ((process (job-process job)))
@@ -377,22 +382,27 @@ reached EVENT (started, ended), DETAILS, a string or NIL, said after it."
 (defun start-background-result (function name wake &optional cancel)
   "Call FUNCTION on a thread of its own named NAME, and return a cell whose car
 becomes what FUNCTION returns, or (:ERROR TEXT) when it fails, a lack of
-memory or stack too. WAKE (a function, or NIL) is called then to have the
-editor look. Nothing is kept when CANCEL, a cell, has turned true meanwhile.
-STOP-WORK on CANCEL also cuts short a call of FUNCTION's that does not look at
-it (STOPPABLE-WORK). FUNCTION runs as background work (CALL-AS-LONG-WORK)."
+memory or stack too, or no thread to be had. WAKE (a function, or NIL) is
+called then to have the editor look. Nothing is kept when CANCEL, a cell, has
+turned true meanwhile. STOP-WORK on CANCEL also cuts short a call of
+FUNCTION's that does not look at it (STOPPABLE-WORK). FUNCTION runs as
+background work (CALL-AS-LONG-WORK)."
   (let ((cell (list nil)))
-    (make-guarded-thread
-     (lambda ()
-       (let ((value (handling-errors-reported ("~a" name)
-                        (call-as-long-work
-                         (lambda ()
-                           (if cancel (stoppable-work (cancel) (funcall function)) (funcall function))))
-                      (serious-condition (condition) (list :error (failure-words condition :said t))))))
-         (unless (and cancel (car cancel))
-           (setf (car cell) value)
-           (when wake (funcall wake)))))
-     :name name)
+    (flet ((done (value)
+             (unless (and cancel (car cancel))
+               (setf (car cell) value)
+               (when wake (funcall wake)))))
+      (handling-errors-reported ("starting a thread for ~a" name)
+          (make-guarded-thread
+           (lambda ()
+             (done (handling-errors-reported ("~a" name)
+                       (call-as-long-work
+                        (lambda ()
+                          (if cancel (stoppable-work (cancel) (funcall function)) (funcall function))))
+                     (serious-condition (condition) (list :error (failure-words condition :said t))))))
+           :name name)
+        ;; no thread to be had (too many, no memory): failed at once
+        (serious-condition (condition) (done (list :error (failure-words condition :said t))))))
     cell))
 
 (define-record (background-work (:constructor make-background-work (key result cancel)) (:copier nil))

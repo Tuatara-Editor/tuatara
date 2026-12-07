@@ -44,7 +44,7 @@ down by whole lines: a run ending mid-line first takes the rest of that line."
       (if (continue-selection)
           (activate-mark-at (lines-down (tuatara.buffer:buffer-mark b) n))
           (let ((start (tuatara.buffer:buffer-line-start b (point))))
-            (select-bounds (current-buffer) start (lines-down start n)))))
+            (select-bounds b start (lines-down start n)))))
     (say-marked "Line")))
 
 (define-command mark-run-line-backward ()
@@ -61,7 +61,7 @@ run starting mid-line first takes the start of that line."
             (goto p)
             (setf (tuatara.buffer:buffer-mark-active-p b) t))
           (let ((start (tuatara.buffer:buffer-line-start b (point))))
-            (select-bounds (current-buffer) start (next-line-start b start))
+            (select-bounds b start (next-line-start b start))
             (let ((p start)) (dotimes (i (1- n)) (setf p (line-up p))) (goto p)))))
     (say-marked "Line")))
 
@@ -136,8 +136,7 @@ to.")
 \\<normal>\\[select-word] and the rest do.
 \\<*mark-run-keymap*>\\[backward-char] \\[next-line] \\[previous-line]
 \\[forward-char], \\[mark-run-line-start] \\[mark-run-line-end],
-\\[mark-run-buffer-start] \\`g e' and \\[mark-run-buffer-end] adjust or stretch
-it. \\[mark-run-line-forward] and \\[mark-run-line-backward] take whole lines;
+\\[mark-run-buffer-start] and \\[mark-run-buffer-end] adjust or stretch it. \\[mark-run-line-forward] and \\[mark-run-line-backward] take whole lines;
 \\[mark-run-exchange] swaps its ends; \\[mark-run-step-back] and
 \\[mark-run-step-forward] step through the run. \\[repeat] repeats; \\`v' and
 \\[mark-run-refuse] are refused; \\[mark-run-cancel] ends it.
@@ -237,7 +236,7 @@ marks the word at point (from a gap, the one ahead), and then
 \\[select-word-backward] selects three words.
 \\[backward-char] \\[next-line] \\[previous-line] \\[forward-char]
 move point without ending the run, \\[mark-run-line-start]
-\\[mark-run-line-end] \\[mark-run-buffer-start] \\`g e' stretch it to the
+\\[mark-run-line-end] \\[mark-run-buffer-start] \\[mark-run-buffer-end] stretch it to the
 line's or text's edges, \\[mark-run-line-forward] and
 \\[mark-run-line-backward] take whole lines, \\[mark-run-exchange] swaps
 its ends, \\[mark-run-step-back] and \\[mark-run-step-forward] step back and

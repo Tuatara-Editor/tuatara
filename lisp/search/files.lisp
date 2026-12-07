@@ -130,7 +130,8 @@ newline; the lines before MARKED were given already, and a match before ran
 on to CARRY when it is given. GIVE returns true to stop. NOTE-END, when
 given, is called with where each match of the first ends; HALT, when given,
 is asked now and then whether to give up. Each file is searched as a text of
-its own unless the first cannot tell (MATCHER-LINE-ALONE-P). Returns where
+its own unless the first cannot tell (MATCHER-LINE-ALONE-P); a file without
+the text every match of the first holds is passed over unread. Returns where
 the next line to give may start."
   (let ((first (first matchers))
         (others (rest matchers))
@@ -179,10 +180,22 @@ the next line to give may start."
             ;; no match can tell where a file begins or ends: the files searched as one text
             ((matcher-line-alone-p first)
              (scan-from from to (corpus-file-end corpus (corpus-file-at corpus (1- to))) 0))
-            ;; each file searched as a text of its own, the newline put after it never seen
+            ;; each file searched as a text of its own, the newline put after it never seen; the files
+            ;; without what every match holds passed over, looked for once through the whole stretch
             (t (loop with index = (corpus-file-at corpus from)
+                     with fixed = (and (eq (matcher-kind first) :regex)
+                                       (tuatara.syntax:regex-fixed-place-finder (matcher-scanner first)))
+                     with next = -1
+                     ;; a match starting before TO may hold its fixed text up to its file's end
+                     with reach = (corpus-file-end corpus (corpus-file-at corpus (1- to)))
                      while (and (< from to) (not done) (not (and halt (funcall halt))))
-                     do (let* ((end (corpus-file-end corpus index)) (text-end (- end added)))
+                     do (when (and fixed (> from next))
+                          (setf next (or (funcall fixed rope from reach halt) reach))
+                          (when (>= next reach) (loop-finish))
+                          (let ((holder (corpus-file-at corpus next)))
+                            (when (> holder index)
+                              (setf index holder from (aref starts holder)))))
+                        (let* ((end (corpus-file-end corpus index)) (text-end (- end added)))
                           (scan-from from (min to text-end) text-end (aref starts index))
                           (setf from end index (1+ index))))))
       marked)))
@@ -499,7 +512,8 @@ FILE-CORPUS given as it is read (GATHER-TEXT-FILE); the GATHERING. A text
 file too large for what is left of the limit, or past the most files read
 \(*INDEXED-FILES-MOST*), is given as (:LARGE RELATIVE PATH), to be searched
 from disk (LINES-ON-DISK); one that is no text, or cannot be read, as
-\(:UNREAD RELATIVE)."
+\(:UNREAD RELATIVE). Once all are read, each directory that left entries out
+is given as (:LEFT-OUT . ROW) (LEFT-OUT-ROW)."
   (let ((limit *search-files-limit*)
         (piece *search-files-piece*)
         (most *indexed-files-most*)
@@ -519,7 +533,8 @@ from disk (LINES-ON-DISK); one that is no text, or cannot be read, as
                              :each (lambda (path relative)
                                      (unless (or (car cancel) (gather-text-file gatherer relative path))
                                        (funcall give (list :unread relative))))
-                             :past (lambda (path relative) (large relative path)))
+                             :past (lambda (path relative) (large relative path))
+                             :left-out (lambda (row) (funcall give (cons :left-out row))))
            (gather-piece gatherer)))))))
 
 (defun make-corpus (texts size root)
@@ -606,11 +621,13 @@ back into their files."
 
 (define-keys *search-files-keymap* '(("C-c C-l" search-files-list)))
 
-(defun found-lines-cut (count most ended &optional (unread 0))
-  "What to say of COUNT lines found by a search of files when they are listed
-without all it may find, or NIL when they are all: the search stopped at MOST
-\(*SEARCH-FILES-LINES-LIMIT* when it began), or had not ENDED; and that UNREAD
-files were not searched, being no text or not readable, when there were any."
+(defun found-lines-cut (count most ended &optional (unread 0) (left-out '(0 0 0 0)))
+  "What to say of COUNT lines found by a search of files as they are listed,
+NIL when there is nothing to say: that it stopped at MOST
+\(*SEARCH-FILES-LINES-LIMIT* when it began), or had not ENDED; that UNREAD
+files were not searched, being no text or not readable, when there were any;
+and how many entries were LEFT-OUT, four counts as LEFT-OUT-UNDER gives them,
+when any were (LEFT-OUT-WORDS)."
   (let ((lines (cond ((>= count most)
                       (format nil "The first ~:d lines found only: the search stops there, and more may be found ~
 (*search-files-lines-limit* to see more)" count))
@@ -619,17 +636,32 @@ files were not searched, being no text or not readable, when there were any."
         (files (and (plusp unread)
                     (format nil "~:d file~:p not searched: no text (binary, UTF-16, a picture, an archive, ~
 encrypted) or not readable" unread))))
-    (cond ((and lines files) (format nil "~a. ~a" lines files))
-          (t (or lines files)))))
+    (let ((said (remove nil (list lines files (left-out-words left-out)))))
+      (and said (format nil "~{~a~^. ~}" said)))))
 
-(defun found-lines-note (count most unread &optional slow)
+(defun left-out-words (left-out)
+  "Words saying how many entries a search of files left out, LEFT-OUT, four
+counts as LEFT-OUT-UNDER gives them: hidden ones, backups, symbolic links and
+those .gitignore files leave out, a directory counting as one; NIL when none."
+  (and (some #'plusp left-out)
+       (destructuring-bind (hidden backups links ignored) left-out
+         (format nil "~:d left out, files or directories:~{ ~a~^,~}" (reduce #'+ left-out)
+                 (remove nil (list (and (plusp hidden) (format nil "~:d hidden" hidden))
+                                   (and (plusp backups) (format nil "~:d backup~:p" backups))
+                                   (and (plusp links) (format nil "~:d symbolic link~:p" links))
+                                   (and (plusp ignored) (format nil "~:d as .gitignore files say" ignored))))))))
+
+(defun found-lines-note (count most unread &optional slow (left-out '(0 0 0 0)))
   "What the question of a search of files says in brackets of the COUNT lines
 found so far: that they are the first MOST only, when the search stops
-there, that the pattern was given up as too SLOW on these files, and how
-many files, UNREAD, were not searched; NIL when none of these."
+there, that the pattern was given up as too SLOW on these files, how many
+files, UNREAD, were not searched, and how many entries were LEFT-OUT, four
+counts as LEFT-OUT-UNDER gives them; NIL when none of these."
   (let ((notes (remove nil (list (cond (slow "slow pattern: search stopped")
                                        ((>= count most) (format nil "first ~:d lines only" most)))
-                                 (and (plusp unread) (format nil "~:d file~:p not searched" unread))))))
+                                 (and (plusp unread) (format nil "~:d file~:p not searched" unread))
+                                 (and (some #'plusp left-out)
+                                      (format nil "~:d left out" (reduce #'+ left-out)))))))
     (and notes (format nil "~{~a~^; ~}" notes))))
 
 (define-record (file-pieces (:constructor make-file-pieces (corpora large read-all)) (:copier nil))
@@ -650,22 +682,25 @@ searched from disk; READ-ALL true once nothing more will come."
 
 (defun file-pieces-add (pieces new done)
   "Take NEW into PIECES, what a reading of files gave since (GATHER-FILE-TEXTS):
-each a FILE-CORPUS, (:LARGE RELATIVE PATH) for a file too large to keep, or
-(:UNREAD ...) for one not read; with DONE, nothing more will come. The thread
-waiting is woken. Returns how many files were not read."
-  (let ((unread 0))
+each a FILE-CORPUS, (:LARGE RELATIVE PATH) for a file too large to keep,
+\(:UNREAD ...) for one not read, or (:LEFT-OUT . ROW) for what a directory left
+out (LEFT-OUT-ROW); with DONE, nothing more will come. The thread waiting is
+woken. Returns how many files were not read, and the rows of what was left
+out."
+  (let ((unread 0) (left-out '()))
     (sb-thread:with-mutex ((file-pieces-lock pieces))
       (let ((corpora '()) (large '()))
         (dolist (thing new)
           (case (and (consp thing) (first thing))
             (:large (push (rest thing) large))
             (:unread (incf unread))
+            (:left-out (push (rest thing) left-out))
             (t (push thing corpora))))
         (setf (file-pieces-corpora pieces) (append (file-pieces-corpora pieces) (nreverse corpora))
               (file-pieces-large pieces) (append (file-pieces-large pieces) (nreverse large))))
       (when done (setf (file-pieces-read-all pieces) t))
       (when (or new done) (sb-thread:condition-broadcast (file-pieces-more pieces))))
-    unread))
+    (values unread left-out)))
 
 (defun file-pieces-wait (pieces index cancel)
   "The INDEX-th piece of PIECES, a FILE-CORPUS, waited for while more may come;
@@ -690,6 +725,191 @@ all is read."
     (and (not (file-pieces-read-all pieces))
          (loop for corpus in (file-pieces-corpora pieces) sum (length (file-corpus-paths corpus))))))
 
+(define-record (files-search (:constructor %make-files-search) (:copier nil))
+  "A search of files as words are typed (SEARCH-FILES-AS-READ), kept on the
+editor's thread: the files read meanwhile and the search of the input typed
+last, started, taken in and given up by FILES-SEARCH-START,
+FILES-SEARCH-TAKE and FILES-SEARCH-STOP. Only PIECES is shared with the
+searching thread. FOUND is the lines found, for FOUND-INPUT, which is not the
+input typed last while FRESH is true: the lines of the input before stay
+shown until the new search gives some, so that the list and the preview do
+not empty and fill again at every key."
+  (index nil :documentation "The index kept read the files are searched in, or NIL when they are read now.")
+  (inside "" :documentation "The path under the index's root the search is limited to, \"\" for all of it.")
+  (root-name "" :documentation "The native name of the directory the files are searched under.")
+  (reading nil :documentation "The reading of the files in the background (GATHER-FILE-TEXTS), or NIL.")
+  (pieces nil :documentation "The text read so far, a FILE-PIECES, all of it at once from an index.")
+  (editor nil :documentation "The editor whose thread the search belongs to, for the sign of its work.")
+  (most 0 :documentation "The most lines a search gives (*SEARCH-FILES-LINES-LIMIT* when it began).")
+  (unread 0 :documentation "How many files the reading or the index found no text or not readable.")
+  (unread-on-disk 0 :documentation "How many files searched from disk by the search of the input typed last were not.")
+  (left-out '(0 0 0 0) :documentation "How many entries were left out, four counts as LEFT-OUT-UNDER gives them.")
+  (searching nil :documentation "The search of the input typed last, a gathering, or NIL.")
+  (searched-input nil :documentation "The input and kind, (INPUT REGEX), of the search last started, or NIL.")
+  (found '() :documentation "The lines found, as candidates, for FOUND-INPUT.")
+  (found-input nil :documentation "The input and kind, (INPUT REGEX), the lines FOUND were found for, or NIL.")
+  (fresh nil :documentation "True until the search of the input typed last has given lines.")
+  (searched-all nil :documentation "True once the search of the input typed last has ended.")
+  (slow nil :documentation "True once that search was given up, its pattern too slow on these files.")
+  (regex t :documentation "True when what is typed is a regular expression's words, NIL for literal text.")
+  (toggled nil :documentation "True once REGEX was switched, till the lines are worked out again.")
+  (checked (list nil) :documentation "The input and kind last looked at and its problem, ((INPUT . REGEX) . PROBLEM)."))
+
+(setf (documentation '%make-files-search 'function) "Return a search of files (see FILES-SEARCH).")
+
+(defun make-files-search (root)
+  "A search of the files under ROOT, nothing typed yet: their text taken from
+the index kept read that holds ROOT (INDEX-SEARCH-START), else read in the
+background from now on (GATHER-FILE-TEXTS)."
+  (multiple-value-bind (index inside) (index-for root)
+    (if index
+        (multiple-value-bind (corpora large unread left-out root-name) (index-search-start index inside)
+          (%make-files-search :index index :inside inside :root-name root-name :editor *editor*
+                              :pieces (make-file-pieces corpora large t) :unread unread :left-out left-out
+                              :most *search-files-lines-limit*))
+        (%make-files-search :root-name (directory-name root) :reading (gather-file-texts root) :editor *editor*
+                            :pieces (make-file-pieces '() '() nil) :left-out (left-out-under '() "")
+                            :most *search-files-lines-limit*))))
+
+(defun files-search-problem (search input)
+  "Why INPUT, of the kind SEARCH reads now, cannot be searched for, or NIL
+\(SEARCH-INPUT-PROBLEM), worked out once for each input and kind."
+  (let ((key (cons input (files-search-regex search))) (checked (files-search-checked search)))
+    (if (equal (car checked) key)
+        (cdr checked)
+        (cdr (setf (files-search-checked search)
+                   (cons key (search-input-problem input (files-search-regex search))))))))
+
+(defun files-search-toggle (search)
+  "Switch SEARCH between a regular expression's words and literal text."
+  (setf (files-search-regex search) (not (files-search-regex search))
+        (files-search-toggled search) t))
+
+(defun %files-search-start (search input)
+  "Start SEARCH's search of INPUT on a thread of its own, stopping the one
+under way: each piece read is searched as it comes, then the files too large
+to keep, from disk, at most MOST lines in all."
+  (when (files-search-searching search) (stop-gathering (files-search-searching search)))
+  (let ((regex (files-search-regex search))
+        (index (files-search-index search))
+        (inside (files-search-inside search))
+        (pieces (files-search-pieces search))
+        (root-name (files-search-root-name search))
+        (editor (files-search-editor search))
+        (most (files-search-most search)))
+    (setf (files-search-searched-input search) (list input regex)
+          (files-search-fresh search) t
+          (files-search-searched-all search) nil
+          (files-search-slow search) nil
+          (files-search-unread-on-disk search) 0
+          (files-search-searching search)
+          (start-gathering
+           "tuatara searching files"
+           (lambda (give cancel)
+             (when index
+               (sb-ext:atomic-incf (car *index-searches*))
+               (note-sign-work :searching editor))
+             (unwind-protect
+                  (call-searching-index
+                   index
+                   (lambda ()
+                     (let ((count 0))
+                       (loop for i from 0
+                             for corpus = (file-pieces-wait pieces i cancel)
+                             while (and corpus (< count most))
+                             do (multiple-value-bind (from to) (corpus-range corpus inside)
+                                  (when from
+                                    (let ((lines (corpus-lines corpus input :regex regex :start from :end to
+                                                                            :most (- most count)
+                                                                            :stop (lambda () (car cancel)))))
+                                      (incf count (length lines))
+                                      (dolist (candidate (line-candidates corpus lines inside))
+                                        (funcall give candidate))))))
+                       ;; then the files too large to keep, from disk, once all is read
+                       (when (< count most)
+                         (multiple-value-bind (candidates skipped)
+                             (lines-on-disk-many (file-pieces-large-files pieces) root-name input
+                                                 :regex regex :cancel cancel :most (- most count) :inside inside)
+                           (dolist (candidate candidates)
+                             (funcall give candidate))
+                           (when (plusp skipped)
+                             (funcall give (list :unread skipped))))))))
+               (when index
+                 (sb-ext:atomic-decf (car *index-searches*))
+                 (note-sign-work :searching editor))))
+           :slow *search-files-slow-seconds*))))
+
+(defun files-search-take (search)
+  "Take in what SEARCH's reading and its search under way gave since. Three
+values: true when what the question shows changed, true while either still
+works, and while files are read, how many so far."
+  (let ((changed (shiftf (files-search-toggled search) nil)) (working nil)
+        (reading (files-search-reading search)) (searching (files-search-searching search)))
+    (when reading
+      (multiple-value-bind (new done) (take-gathered reading)
+        (multiple-value-bind (more-unread rows) (file-pieces-add (files-search-pieces search) new done)
+          (when (plusp more-unread)
+            (incf (files-search-unread search) more-unread)
+            (setf changed t))
+          (when rows
+            (setf (files-search-left-out search) (mapcar #'+ (files-search-left-out search) (left-out-under rows ""))
+                  changed t)))
+        (unless done (setf working t))))
+    (when searching
+      (multiple-value-bind (new done) (take-gathered searching)
+        ;; how many files searched from disk were not, given after the lines
+        (let ((note (find-if #'consp new)))
+          (when note
+            (setf (files-search-unread-on-disk search) (second note) changed t
+                  new (remove-if #'consp new))))
+        (cond (new
+               (setf (files-search-found search) (if (files-search-fresh search)
+                                                     new
+                                                     (append (files-search-found search) new))
+                     (files-search-found-input search) (files-search-searched-input search)
+                     (files-search-fresh search) nil
+                     changed t))
+              ;; the search ended with nothing: the lines before go too
+              ((and done (files-search-fresh search))
+               (setf (files-search-found search) '() (files-search-found-input search) nil
+                     (files-search-fresh search) nil changed t)))
+        (cond ((not done) (setf working t))
+              ((gathering-slow-p searching)
+               (unless (files-search-slow search) (setf (files-search-slow search) t changed t)))
+              (t (setf (files-search-searched-all search) t)))))
+    (values changed working (file-pieces-files-read (files-search-pieces search)))))
+
+(defun files-search-lines (search input)
+  "The lines SEARCH has found so far for INPUT, its search started when it is
+new: none, the search under way stopped, while INPUT is shorter than
+*SEARCH-FILES-MIN-INPUT* or cannot be searched for."
+  (cond ((or (< (length (string-trim " " input)) *search-files-min-input*)
+             (files-search-problem search input))
+         (when (files-search-searching search)
+           (stop-gathering (files-search-searching search))
+           (setf (files-search-searching search) nil))
+         (setf (files-search-searched-input search) nil (files-search-found search) '()
+               (files-search-found-input search) nil (files-search-fresh search) nil)
+         '())
+        (t
+         (unless (equal (list input (files-search-regex search)) (files-search-searched-input search))
+           (%files-search-start search input))
+         (files-search-found search))))
+
+(defun files-search-unread-count (search)
+  "How many files SEARCH did not search, being no text or not readable."
+  (+ (files-search-unread search) (files-search-unread-on-disk search)))
+
+(defun files-search-more-p (search)
+  "True when SEARCH's lines are not all there are: it stopped at MOST, or has not ended."
+  (or (>= (length (files-search-found search)) (files-search-most search))
+      (not (files-search-searched-all search))))
+
+(defun files-search-stop (search)
+  "Stop SEARCH's reading and its search under way."
+  (when (files-search-reading search) (stop-gathering (files-search-reading search)))
+  (when (files-search-searching search) (stop-gathering (files-search-searching search))))
+
 (defun search-files-as-read (root prompt &key preview)
   "Ask with PROMPT for words to find in the files under ROOT, read in the
 background meanwhile (GATHER-FILE-TEXTS), or kept read already
@@ -707,166 +927,54 @@ its files' text is searched. Files past the limits are searched from disk once
 the rest is (LINES-ON-DISK-MANY). Choosing, or leaving the question, stops the
 reading and the search. With PREVIEW, the file of the line selected is shown
 meanwhile, at that line, opened safely (CALL-WITH-WINDOW-PREVIEW)."
-  (declare (notinline directory-index-corpora directory-index-large directory-index-root directory-index-unread))
-  (multiple-value-bind (index inside) (index-for root)
-    (let* ((reading (and (null index) (gather-file-texts root)))
-           (inside (or inside ""))
-           ;; the files not searched, being no text or not readable: those of the reading or the index,
-           ;; and those of the files searched from disk by the search of the input typed last
-           (unread (if index
-                       (count-if (lambda (relative) (uiop:string-prefix-p inside relative))
-                                 (directory-index-unread index))
-                       0))
-           (unread-on-disk 0)
-           ;; the pieces of text read so far, the only state the searching thread shares; kept read
-           ;; (*INDEXED-DIRECTORIES*), all there at once
-           (pieces (make-file-pieces (if index (coerce (directory-index-corpora index) 'list) '())
-                                     (if index (copy-list (directory-index-large index)) '())
-                                     (null reading)))
-           (root-name (if index (directory-index-root index) (directory-name root)))
-           (editor *editor*)
-           ;; the rest is the editor thread's alone
-           ;; the search of the input typed last, and the lines found; FOUND-INPUT is the input
-           ;; and kind those lines were found for, which is not the input typed last while FRESH
-           (searching nil) (searched-input nil) (found '()) (found-input nil)
-           ;; true once the search of the input typed last has ended; the most lines it gives
-           (searched-all nil) (most *search-files-lines-limit*)
-           ;; true once that search was given up, its pattern too slow on these files
-           (slow nil)
-           ;; true once the lines found are to be listed in a buffer, not one of them visited
-           (listing nil)
-           ;; whether what is typed is a regular expression's words, else literal text;
-           ;; TOGGLED once it is switched, till the lines are worked out again
-           (regex t) (toggled nil)
-           ;; true until the search of the input typed last has given lines: the lines of
-           ;; the input before stay shown meanwhile, so that the list and the preview do
-           ;; not empty and fill again at every key
-           (fresh nil)
-           ;; the input and kind last looked at, and why it cannot be searched for: worked out once
-           (checked (list nil)))
-      (labels ((problem (input)
-                 (let ((key (cons input regex)))
-                   (if (equal (car checked) key)
-                       (cdr checked)
-                       (cdr (setf checked (cons key (search-input-problem input regex)))))))
-               (start-search (input)
-                 (when searching (stop-gathering searching))
-                 (setf searched-input (list input regex) fresh t searched-all nil slow nil unread-on-disk 0
-                       searching
-                       ;; the search reads only the kind it began with, not REGEX switched meanwhile
-                       (let ((regex regex))
-                         (start-gathering
-                          "tuatara searching files"
-                          (lambda (give cancel)
-                            (when index
-                              (sb-ext:atomic-incf (car *index-searches*))
-                              (note-sign-work :searching editor))
-                            (unwind-protect
-                                (call-searching-index
-                                 index
-                                 (lambda ()
-                                   (let ((count 0))
-                                     (loop for i from 0
-                                           for corpus = (file-pieces-wait pieces i cancel)
-                                           while (and corpus (< count most))
-                                           do (multiple-value-bind (from to) (corpus-range corpus inside)
-                                                (when from
-                                                  (let ((lines (corpus-lines corpus input
-                                                                             :regex regex :start from :end to
-                                                                             :most (- most count)
-                                                                             :stop (lambda () (car cancel)))))
-                                                    (incf count (length lines))
-                                                    (dolist (candidate (line-candidates corpus lines inside))
-                                                      (funcall give candidate))))))
-                                     ;; then the files too large to keep, from disk, once all is read
-                                     (when (< count most)
-                                       (multiple-value-bind (candidates skipped)
-                                           (lines-on-disk-many (file-pieces-large-files pieces)
-                                                               root-name input :regex regex :cancel cancel
-                                                               :most (- most count) :inside inside)
-                                         (dolist (candidate candidates)
-                                           (funcall give candidate))
-                                         (when (plusp skipped)
-                                           (funcall give (list :unread skipped))))))))
-                              (when index
-                                (sb-ext:atomic-decf (car *index-searches*))
-                                (note-sign-work :searching editor))))
-                          :slow *search-files-slow-seconds*))))
-               (take ()
-                 (let ((changed (shiftf toggled nil)) (working nil))
-                   (when reading
-                     (multiple-value-bind (new done) (take-gathered reading)
-                       (let ((more-unread (file-pieces-add pieces new done)))
-                         (when (plusp more-unread) (incf unread more-unread) (setf changed t)))
-                       (unless done (setf working t))))
-                   (when searching
-                     (multiple-value-bind (new done) (take-gathered searching)
-                       ;; how many files searched from disk were not, given after the lines
-                       (let ((note (find-if #'consp new)))
-                         (when note
-                           (setf unread-on-disk (second note) changed t
-                                 new (remove-if #'consp new))))
-                       (cond (new
-                              (setf found (if fresh new (append found new)) found-input searched-input
-                                    fresh nil changed t))
-                             ;; the search ended with nothing: the lines before go too
-                             ((and done fresh)
-                              (setf found '() found-input nil fresh nil changed t)))
-                       (cond ((not done) (setf working t))
-                             ((gathering-slow-p searching) (unless slow (setf slow t changed t)))
-                             (t (setf searched-all t)))))
-                   ;; while files are read: how many so far
-                   (values changed working (file-pieces-files-read pieces))))
-               (lines (input)
-                 (cond ((or (< (length (string-trim " " input)) *search-files-min-input*)
-                           (problem input))
-                        (when searching (stop-gathering searching) (setf searching nil))
-                        (setf searched-input nil found '() found-input nil fresh nil)
-                        '())
-                       (t
-                        (unless (equal (list input regex) searched-input)
-                          (start-search input))
-                        found))))
-        (unwind-protect
-             (let ((chosen (let ((*toggle-pattern-kind* (lambda () (setf regex (not regex) toggled t)))
-                                 (*list-found-lines* (lambda ()
-                                                       (if found
-                                                           (progn (setf listing t) (finish-minibuffer))
-                                                           (message "No lines found yet")))))
-                             (call-with-window-preview
-                              (lambda (candidate made)
-                                (destructuring-bind (path line offset &optional text) (candidate-value candidate)
-                                  (declare (ignore text))
-                                  (let ((buffer (preview-file-buffer path made)))
-                                    (when buffer
-                                      (values buffer (+ (tuatara.buffer:buffer-goto-line buffer (1- line)) offset))))))
-                              (lambda (show)
-                                (completing-read (lambda ()
-                                                   (pattern-prompt regex prompt
-                                                                   (or (problem (editor-minibuffer-text *editor*))
-                                                                       (found-lines-note (length found) most
-                                                                                         (+ unread unread-on-disk)
-                                                                                         slow))))
-                                                 #'lines
-                                                 :separator (code-char 0) :filter nil :require-match t
-                                                 :source #'take :keymap *search-files-keymap*
-                                                 :preview (and preview show)))))))
-               (when listing
-                 (show-search-results found (or (first found-input) "")
-                                      :cut (found-lines-cut (length found) most searched-all (+ unread unread-on-disk))
-                                      :more (or (>= (length found) most) (not searched-all))))
-               (when (consp chosen)
-                 ;; the lines found, for M-g n and M-g p to go on from the one chosen
-                 (let ((lines (map 'vector #'candidate-value found)))
-                   (use-places (make-found-lines lines
-                                                 (or (position chosen lines :test #'eq) 0)
-                                                 (or (first found-input) "")
-                                                 (or (>= (length lines) most) (not searched-all)))))
-                 (destructuring-bind (path line offset &optional text) chosen
-                   (declare (ignore text))
-                   (show-file-line path line :offset offset))))
-          (when reading (stop-gathering reading))
-          (when searching (stop-gathering searching)))))))
+  (let ((search (make-files-search root)) (listing nil))
+    (unwind-protect
+         (let ((chosen (let ((*toggle-pattern-kind* (lambda () (files-search-toggle search)))
+                             (*list-found-lines* (lambda ()
+                                                   (if (files-search-found search)
+                                                       (progn (setf listing t) (finish-minibuffer))
+                                                       (message "No lines found yet")))))
+                         (call-with-window-preview
+                          (lambda (candidate made)
+                            (destructuring-bind (path line offset &optional text) (candidate-value candidate)
+                              (declare (ignore text))
+                              (let ((buffer (preview-file-buffer path made)))
+                                (when buffer
+                                  (values buffer (+ (tuatara.buffer:buffer-goto-line buffer (1- line)) offset))))))
+                          (lambda (show)
+                            (completing-read (lambda ()
+                                               (pattern-prompt (files-search-regex search) prompt
+                                                               (or (files-search-problem
+                                                                    search (editor-minibuffer-text *editor*))
+                                                                   (found-lines-note
+                                                                    (length (files-search-found search))
+                                                                    (files-search-most search)
+                                                                    (files-search-unread-count search)
+                                                                    (files-search-slow search)
+                                                                    (files-search-left-out search)))))
+                                             (lambda (input) (files-search-lines search input))
+                                             :separator (code-char 0) :filter nil :require-match t
+                                             :source (lambda () (files-search-take search))
+                                             :keymap *search-files-keymap*
+                                             :preview (and preview show))))))
+               (found (files-search-found search))
+               (input (or (first (files-search-found-input search)) "")))
+           (when listing
+             (show-search-results found input
+                                  :cut (found-lines-cut (length found) (files-search-most search)
+                                                        (files-search-searched-all search)
+                                                        (files-search-unread-count search)
+                                                        (files-search-left-out search))
+                                  :more (files-search-more-p search)))
+           (when (consp chosen)
+             ;; the lines found, for M-g n and M-g p to go on from the one chosen
+             (let ((lines (map 'vector #'candidate-value found)))
+               (use-places (make-found-lines lines (or (position chosen lines :test #'eq) 0) input
+                                             (files-search-more-p search))))
+             (destructuring-bind (path line offset &optional text) chosen
+               (declare (ignore text))
+               (show-file-line path line :offset offset))))
+      (files-search-stop search))))
 
 (define-setting *project-root-markers* '(".git" ".project")
   "The names of the files or directories that mark the root of a project.
@@ -897,15 +1005,19 @@ found as it stands, spaces and all, and back.
 \\<minibuffer>\\[minibuffer-finish] visits the file at that line (the first,
 once all are read, unless you moved to one), and then \\[next-place] and
 \\[previous-place] go to the lines listed after it and before it; with
-*preview-file-search*, the file of the line selected is shown meanwhile, at
+*PREVIEW-FILE-SEARCH*, the file of the line selected is shown meanwhile, at
 that line, opened safely. \\<search-files>\\[search-files-list] lists the lines
 found in a buffer instead, to change them and write them back into their files.
 Hidden files and directories, backups, symbolic links, binary files and what
 .gitignore files exclude are left out; the access times of those read are not
-changed. The question says in brackets how many files were not searched,
-being no text (binary, UTF-16, a picture, an archive, encrypted) or not
-readable, and when the lines listed are only the first
-*SEARCH-FILES-LINES-LIMIT*, where the search stops."
+changed. Text in another encoding than UTF-8 is searched as the octets
+stored, so a letter outside ASCII is found only where it is written as UTF-8.
+The question says in brackets how many files were not searched, being no
+text (binary, UTF-16, a picture, an archive, encrypted) or not readable, how
+many files and directories were left out, and when the lines listed are only
+the first *SEARCH-FILES-LINES-LIMIT*, where the search stops; the list of
+lines found (\\<search-files>\\[search-files-list]) says how many were left
+out of each kind."
   (let* ((here (buffer-directory (current-buffer)))
          (root (if (prefix-argument)
                    (read-directory-path "Search files in: " :initial (abbreviated-path here))
@@ -919,6 +1031,6 @@ names are: every file under it, as search-in-files finds text in a directory;
 the lines with the words typed are listed as you type, the files read in the
 background meanwhile, \\<pattern>\\[search-toggle-regex] switching to literal text and back,
 and \\<minibuffer>\\[minibuffer-finish] visits one. With
-*preview-formatted-search*, the file of the line selected is shown meanwhile,
+*PREVIEW-FORMATTED-SEARCH*, the file of the line selected is shown meanwhile,
 at that line, opened safely."
   (search-files-as-read *formatted-file-directory* "search formatted files" :preview *preview-formatted-search*))

@@ -32,20 +32,6 @@ OWNER's keys are KEYMAP already. Returns KEYMAP."
                   (t (acons owner keymap owned)))))
     keymap))
 
-(defun buffer-override-keymap (buffer)
-  "The keymap consulted first of those BUFFER has for itself above its modes'
-keys while something there wants keys of its own (a snippet being filled in, a
-file waiting for its passphrase, a viewer's page keys), or NIL. Each gives
-and takes away its own with BUFFER-OWNED-KEYMAP, which is what to use."
-  (cdar (tuatara.buffer:buffer-local buffer :override-keymaps)))
-
-(defun (setf buffer-override-keymap) (keymap buffer)
-  "Give BUFFER KEYMAP above its modes' keys, or with NIL take it away, as the
-keys BUFFER-OVERRIDE-KEYMAP itself owns, the keys other owners gave left in
-force: the same as setting (BUFFER-OWNED-KEYMAP BUFFER 'BUFFER-OVERRIDE-KEYMAP).
-Better, give keys under an owner of your own with BUFFER-OWNED-KEYMAP."
-  (setf (buffer-owned-keymap buffer 'buffer-override-keymap) keymap))
-
 (defun mouse-key-window (editor key)
   "The window of EDITOR whose text KEY, a mouse key, happened over, or NIL for
 a key of the keyboard or one elsewhere (WINDOW-AT-CELL)."
@@ -635,15 +621,15 @@ inside a command that chose it, as \\[execute-extended-command] does."
 
 (defun call-with-guard (thunk what stop &key (quit "Quit") said naming trace-wanted shown)
   "Call THUNK, a function of no arguments, for WHAT, a name for messages, so
-that the editor carries on whatever it meets. C-g in it says QUIT (NIL to say
-nothing; :PASS lets it through to the caller). An error is said, Error in
-WHAT: and its words, or as SAID, a function of the words, has it. It is
-reported in debug mode's log with the calls under way within THUNK. These are made in the function named STOP, under
-the name NAMING, a function of no arguments, gives then, when given. Running
-out of memory or stack says Stopped and what ran out. The calls are captured
-in debug mode, or when TRACE-WANTED, a function of no arguments, says so, and
-SHOWN, when given, is called with the error and them. The value is NIL then,
-else what THUNK returns.
+that the editor carries on whatever it meets. \\`C-g' in it says QUIT (NIL to
+say nothing; :PASS lets it through to the caller). An error is said, Error in
+WHAT: and its words, or as SAID, a function of the words, has it. The report
+in debug mode's log carries the calls under way inside THUNK, cut at the call
+to the function named STOP, under the name NAMING, a function of no
+arguments, gives when given. Running out of memory or stack says Stopped and
+what ran out. The calls are captured in debug mode, or when TRACE-WANTED, a
+function of no arguments, says so, and SHOWN, when given, is called with the
+error and them. The value is NIL then, else what THUNK returns.
 Work in a buffer whose text is secret (TUATARA.RUNTIME:SECRET-BUFFER-P) counts
 as a secret at hand: the debug log gets no strings of it."
   (let ((trace nil)
@@ -776,15 +762,19 @@ a refusal) stops recorded keys that are playing."
 (define-command universal-argument (:cursors :once)
   "Begin a numeric prefix argument: \\[universal-argument] alone means 4,
 \\[universal-argument] \\[universal-argument] 16, digits after it give their number,
-a leading minus negates."
-  (setf (editor-collecting-prefix *editor*) t)
-  (set-prefix *editor* :fresh)
-  (echo "\\[universal-argument]-"))
+a leading minus negates. Given after a count, it multiplies the count by 4."
+  (let ((count (editor-prefix-argument *editor*)))
+    (setf (editor-collecting-prefix *editor*) t)
+    (cond ((integerp count)
+           (set-prefix *editor* (* count 4))
+           (echo "\\[universal-argument] ~a-" (* count 4)))
+          (t (set-prefix *editor* :fresh)
+             (echo "\\[universal-argument]-")))))
 
 (defun collect-prefix-key (editor key)
   "While \\[universal-argument] is collecting a numeric argument, absorb KEY if
-it is a digit, a minus sign or another \\[universal-argument]; return true
-when absorbed."
+it is a digit or a minus sign; return true when absorbed. Any other key ends
+the count, \\[universal-argument] again multiplying it as it runs."
   (let ((base (tuatara.frontend:key-base key))
         (arg (editor-prefix-argument editor)))
     (cond ((and (characterp base) (digit-char-p base)
@@ -802,10 +792,6 @@ when absorbed."
              t))
           ((and (eql base #\-) (not (tuatara.frontend:key-ctrl key)) (eq arg :fresh))
            (set-prefix editor :minus) (echo "\\[universal-argument] --") t)
-          ((and (eql base #\u) (tuatara.frontend:key-ctrl key) (not (tuatara.frontend:key-meta key)))
-           (set-prefix editor (if (integerp arg) (* arg 4) 16))
-           (setf (editor-collecting-prefix editor) t)
-           (echo "\\[universal-argument] ~a-" (editor-prefix-argument editor)) t)
           (t nil))))
 
 (defun repeat-binding (editor key)

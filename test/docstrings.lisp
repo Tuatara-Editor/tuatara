@@ -65,6 +65,15 @@ no role at all (exported but never defined) is reported too, since exporting it 
     (let ((missing (undocumented-symbols p)))
       (true (null missing) "~a: undocumented public symbols: ~{~a~^, ~}" (package-name p) missing))))
 
+(define-test (documentation exported-names-not-internal)
+  ;; a name another package may use is never marked internal with a %
+  (let ((marked '()))
+    (dolist (p (tuatara-packages))
+      (do-external-symbols (s p)
+        (when (and (eq (symbol-package s) p) (char= #\% (char (symbol-name s) 0)))
+          (push s marked))))
+    (false marked "exported with a %: ~{~s~^, ~}" marked)))
+
 (defparameter *borrowed-phrases*
   '("as emacs" "emacs's" "your emacs" "as helix" "helix's" "as kitty does" "as vim" "vim's")
   "Phrases that explain a thing by how another program behaves, which no
@@ -99,12 +108,19 @@ whose docstring holds one of PHRASES, any case, each with the phrase found."
     (true (null found) "Docstrings that say the user: ~{~a~^, ~}" found))
   (false (search "the user" (tuatara.defaults::peer-refusal (1+ (sb-posix:geteuid)) nil) :test #'char-equal)))
 
-(define-test (documentation csv-column-faces-count-from-zero)
-  (dotimes (n 8)
-    (let* ((face (tuatara.display:find-face (intern (format nil "CSV-COLUMN-~d" n) :keyword)))
-           (doc (tuatara.display:face-doc face)))
-      (true (search (format nil "columns ~d, ~d, ~d" n (+ n 8) (+ n 16)) doc)
-            "The face for column ~d says ~s" n doc))))
+(define-test (documentation csv-column-faces-number-as-the-mode-line)
+  ;; :csv-column-0 colours the 1st, 9th, 17th ... column: the count the mode line shows as standard
+  (flet ((ordinal (k)
+           (format nil "~d~a" k (if (<= 11 (mod k 100) 13)
+                                    "th"
+                                    (case (mod k 10) (1 "st") (2 "nd") (3 "rd") (t "th"))))))
+    (dotimes (n 8)
+      (let* ((face (tuatara.display:find-face (intern (format nil "CSV-COLUMN-~d" n) :keyword)))
+             (doc (tuatara.display:face-doc face)))
+        (true (search (format nil "the ~a, ~a, ~a ... column" (ordinal (+ n 1)) (ordinal (+ n 9)) (ordinal (+ n 17)))
+                      doc)
+              "The face for column ~d says ~s" n doc))))
+  (true (search "col 1 the first" (documentation 'tuatara.defaults::csv-mode 'function))))
 
 (defun own-settings ()
   "Every setting of Tuatara's own: the variables TUATARA-USER exports, a

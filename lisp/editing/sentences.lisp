@@ -114,14 +114,15 @@ it included."
               *abbreviations-read-back* made)))
     (values (first made) (third made))))
 
-(defun abbreviation-ends-p (char-at end)
+(defun abbreviation-ends-p (char-at end &optional (tree (abbreviations-read-back)))
   "True when the text before END ends in an abbreviation in force
 \(SENTENCE-ABBREVIATIONS-IN-FORCE) after a character that is no part of a
 word (no letter, digit or _), or the start of the text: CHAR-AT, a function
-of an index, gives the character there, NIL before the text. Reads no
-further back than the longest abbreviation, and makes nothing."
+of an index, gives the character there, NIL before the text. TREE is the
+abbreviations as ABBREVIATIONS-READ-BACK reads them back. Reads no further
+back than the longest abbreviation, and makes nothing."
   (declare (type function char-at) (type fixnum end))
-  (let ((node (abbreviations-read-back)) (i (1- end)))
+  (let ((node tree) (i (1- end)))
     (declare (type fixnum i))
     (loop
       (let* ((c (funcall char-at i))

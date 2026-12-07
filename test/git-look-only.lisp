@@ -204,6 +204,23 @@ since their commit."
                (false (tuatara.defaults::project-look-only-reason top))))
         (tuatara.defaults::state-list-drop tuatara.defaults::*trusted* (list real))))))
 
+(define-test (git trust-project-says-the-answer-kept)
+  ;; trust-project's y, then no at the question that confirms it, keeps the answer before and says so
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let* ((tuatara.defaults::*modal-editing* nil)
+           (tuatara-user:*untrusted-directories* '("/"))
+           (top (tuatara.git:repository-top (namestring dir))))
+      (with-looked-at-only (dir)
+        (let ((f (auto-save-session
+                  (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed (namestring (merge-pathnames "a.txt" dir))))
+                        "M-x t r u s t - p r o j e c t RET" (list :wait 0.1) "y" (list :wait 0.1)
+                        "n o RET" (list :wait 0.1))
+                  :width 160 :height 30)))
+          (true (tuatara.frontend.fake:fake-frame-showing f "is looked at only"))
+          (false (tuatara.frontend.fake:fake-frame-showing f "will be asked about again"))
+          (true (tuatara.defaults::project-look-only-p top)))))))
+
 (define-test (git look-only-list-fails-closed)
   ;; the list of projects looked at only is kept as every list is; a line of a later release naming a directory,
   ;; whatever fields follow, is still read, so that the directory stays looked at only
@@ -598,9 +615,7 @@ in the private cache, not those of other sessions sharing the cache."
           (plain (namestring (merge-pathnames "plain" dir))))
       (uiop:run-program (list "truncate" "-s" "8M" sparse))
       (alexandria:write-string-into-file (make-string 100000 :initial-element #\x) plain)
-      (true (tuatara.io:file-holes-p sparse))
-      (false (tuatara.io:file-holes-p plain))
-      ;; and on the file opened, which is what a copy then reads, whatever is at its name after
+      ;; on the file opened, which is what a copy then reads, whatever is at its name after
       (dolist (path (list sparse plain))
         (let ((fd (tuatara.io:open-for-reading path t :accept '(:regular) :follow nil)))
           (unwind-protect (is eq (eq path sparse) (tuatara.io:fd-holes-p fd (tuatara.io:fd-stamp fd path)))

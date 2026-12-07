@@ -49,7 +49,7 @@ with it. The candidates are made in the background with what they offer."
                        (let ((name (subseq revision 0 (position #\Space revision))))
                          (if (git-name-p name)
                              (funcall then name)
-                             (message "Not a name git takes: ~a" (escape-controls name)))))))))))
+                             (message "Not a name git takes: ~a" name))))))))))
 
 (defun git-sequence-step (what noun step top &key ask details)
   "Go on with, skip or stop (STEP :CONTINUE, :SKIP or :ABORT) what git is in
@@ -188,10 +188,10 @@ with COMMENT (GIT-COMMENT-STRING), or empty."
 
 (defun git-comment-string (job top &optional todo)
   "On JOB's thread: what begins a comment line of a message git wrote in the
-repository at TOP, or of TODO, a rebase's list: its core.commentString or
-core.commentChar, # when neither is set. With auto, # for a message, which
-git writes its comments in with #, and for TODO the first character of its
-last line, git's help at its end being comments."
+repository at TOP, or of TODO, a rebase's list. That is its
+core.commentString or core.commentChar, # when neither is set. With auto, it
+is # for a message, which git writes its comments in with #, and for TODO the
+first character of its last line, git's help at its end being comments."
   (let ((set (loop for name in '("core.commentString" "core.commentChar")
                    for (text ok) = (multiple-value-list (git-job-try job top (list "config" "--get" name)))
                    for value = (string-right-trim '(#\Newline) text)
@@ -429,11 +429,10 @@ there lists every action."
   "What is said after a step of a bisection: git's line naming the first bad
 commit, or the one saying how many are left to try, else its first line."
   (let ((lines (tuatara.text:split-words text '(#\Newline))))
-    (escape-controls
-     (or (find-if (lambda (l) (search "is the first" l)) lines)
-         (find-if (lambda (l) (uiop:string-prefix-p "Bisecting:" l)) lines)
-         (first lines)
-         "Done"))))
+    (or (find-if (lambda (l) (search "is the first" l)) lines)
+        (find-if (lambda (l) (uiop:string-prefix-p "Bisecting:" l)) lines)
+        (first lines)
+        "Done")))
 
 (define-command git-bisect-start (:cursors :once)
   "Begin looking for the commit that brought a fault in: a revision that has
@@ -531,12 +530,12 @@ the files with it, after asking: changes not committed are lost."
 to how a revision asked for has it, staged, after asking: its changes not
 committed are lost."
   (with-git-file (top path :missing "No file here to put back")
-    (git-ask-revision (format nil "Put ~a back to: " (escape-controls path)) top
+    (git-ask-revision (format nil "Put ~a back to: " path) top
                       (lambda (revision)
-                        (when (yes-or-no-p* (format nil "Put ~a back to ~a?" (escape-controls path) revision)
+                        (when (yes-or-no-p* (format nil "Put ~a back to ~a?" path revision)
                                             :details "Its changes not committed are lost.")
                           (git-run "Putting a file back" top (list "checkout" revision "--" path)
-                                   (format nil "Put ~a back to ~a" (escape-controls path) revision)))))))
+                                   (format nil "Put ~a back to ~a" path revision)))))))
 
 (commands-for-mode 'git-rebase-mode "a rebase's list" 'git-rebase-todo-finish 'git-rebase-todo-cancel)
 

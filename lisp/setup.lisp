@@ -262,9 +262,11 @@ together, input methods, recorded keys, search filters, rewrites and jobs."
 (defun install-file-features (editor)
   "Install the features of files, projects and the work on them into EDITOR:
 visiting and saving, git, language servers, places, servers, compiling,
-indexes and sorting."
+indexes and sorting; and the count of marked entries and the signs of work in
+the mode line."
   (install-files)
   (install-narrowing)
+  ;; here, as the order the mode line's parts are installed in decides the order they show in
   (install-list-marks)
   (install-recent-files)
   (install-auto-save)
@@ -289,6 +291,7 @@ indexes and sorting."
   (install-search-results)
   (install-state-lists)
   (install-indexes)
+  ;; here, after the recorded keys' part of the mode line, for the same reason
   (install-mode-line-signs)
   (install-sorting)
   (install-hex))

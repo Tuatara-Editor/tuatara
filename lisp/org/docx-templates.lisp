@@ -32,10 +32,7 @@ directory among yours (DOCX-TEMPLATES-DIRECTORY), never . or .., or for a path
 without .tex, DIRECTORY the note's own, where TEMPLATE-PATH-ALLOWED-P lets it
 be."
   (let ((dir (if (latex-template-path-p value)
-                 (let ((path (org-export-path value directory)))
-                   (concatenate 'string
-                                (if (uiop:string-suffix-p (string-downcase path) ".tex")
-                                    (subseq path 0 (- (length path) 4)) path) "/"))
+                 (concatenate 'string (nth-value 1 (template-pair-paths value directory)) "/")
                  (concatenate 'string (docx-templates-directory) value "/"))))
     (and (not (member value '("." "..") :test #'string=))
          (eq :regular (tuatara.io:path-kind (concatenate 'string dir "word/document.xml")))
@@ -744,25 +741,34 @@ ContentType=\"application/vnd.openxmlformats-~a+xml\"/>"
 (defun docx-template-other-parts (parts)
   "The parts of the template PARTS a Word document made from it takes as they
 are, its headers and footers filled, each with its own relations when the
-note adds pictures to it; the template's design for Tuatara left out."
-  (loop for (name . octets) in parts
-        ;; what the template says of its design for Tuatara, never in the document
-        unless (string= name *docx-template-design-file*)
-        append (if (docx-header-part-p name)
-                   ;; a picture in a header is named in the header's own relations
-                   (let ((saved (docx-relations *docx*)))
-                     (setf (docx-relations *docx*) '())
-                     (let* ((filled (docx-fill-xml (docx-part-text parts name)))
-                            (own (docx-relations *docx*))
-                            (rels-name (format nil "word/_rels/~a.rels" (subseq name 5))))
-                       (setf (docx-relations *docx*) saved)
-                       (cons (cons name filled)
-                             (and own
-                                  (list (cons rels-name
-                                              (docx-merge-into (or (docx-part-text parts rels-name)
-                                                                   (docx-relationships ""))
-                                                               "</Relationships>" (docx-relations-xml own))))))))
-                   (list (cons name octets)))))
+note adds pictures to it, those in place of the template's own relations of
+that header; the template's design for Tuatara left out."
+  (let ((made '()))
+    (let ((others
+            (loop for (name . octets) in parts
+                  ;; what the template says of its design for Tuatara, never in the document
+                  unless (string= name *docx-template-design-file*)
+                    append (if (docx-header-part-p name)
+                               ;; a picture in a header is named in the header's own relations
+                               (let ((saved (docx-relations *docx*)))
+                                 (setf (docx-relations *docx*) '())
+                                 (let* ((filled (docx-fill-xml (docx-part-text parts name)))
+                                        (own (docx-relations *docx*))
+                                        (rels-name (format nil "word/_rels/~a.rels" (subseq name 5))))
+                                   (setf (docx-relations *docx*) saved)
+                                   (cons (cons name filled)
+                                         (and own
+                                              (let ((merged (cons rels-name
+                                                                  (docx-merge-into
+                                                                   (or (docx-part-text parts rels-name)
+                                                                       (docx-relationships ""))
+                                                                   "</Relationships>" (docx-relations-xml own)))))
+                                                (push merged made)
+                                                (list merged))))))
+                               (list (cons name octets))))))
+      (remove-if (lambda (part)
+                   (and (find (car part) made :key #'car :test #'string=) (not (member part made :test #'eq))))
+                 others))))
 
 (defun docx-template-package (parts body)
   "The parts of a Word document made from the template PARTS, BODY the note's
@@ -789,8 +795,7 @@ note's, its relations and types with the pictures and links the note adds."
                                           (org-export-plain (or (org-export-keyword "AUTHOR") "")))))))
     ;; the content types first, as Word writes them; the template's other parts as they are; the note's pictures
     (append replaced
-            ;; a header's relations, when the note added to them, in place of the template's own
             (remove-duplicates (remove-if (lambda (part) (assoc (car part) replaced :test #'string=)) other-parts)
-                               :key #'car :test #'string=)
+                               :key #'car :test #'string= :from-end t)
             (loop for (name . octets) in (reverse (docx-media *docx*))
                   collect (cons (format nil "word/media/~a" name) octets)))))

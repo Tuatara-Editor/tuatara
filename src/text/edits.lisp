@@ -463,11 +463,12 @@ of raw bytes meet, or where a carriage return and a newline would meet
 nothing (SEALED-INSERTS-P). Edits within three octets of each other go
 together. A group grows over the unfinished octets before it and the
 continuation octets after it, and over a carriage return before it or a
-newline after it that would meet one it brings. Returns the edits to apply and, when they differ, a
-vector giving for each of EDITS the index of the one that holds it and where
-its own range starts within that one's. MEETING false says no two edits that
-insert meet, and EDGES false that none inserts nothing or octets beginning
-with a newline or ending with a carriage return (CHECK-EDITS finds out both)."
+newline after it that would meet one it brings. Returns the edits to apply
+and, when they differ, a vector giving for each of EDITS the index of the one
+that holds it and where its own range starts within that one's. MEETING false
+says no two edits that insert meet, and EDGES false that none inserts nothing
+or octets beginning with a newline or ending with a carriage return
+\(CHECK-EDITS finds out both)."
   (let ((n (length edits)))
     (if (or (zerop n)
             (and (zerop (node-invalid (rope-root rope))) (not (and meeting (joining-inserts-p edits)))
@@ -514,20 +515,20 @@ the edit joined octets around it into one; the edits as applied, a
 simple-vector; their positions likewise; the octets the edits as applied
 took away, one edit's after another (NIL when they took none), given with
 DELETED true or when they are not EDITS; and when they are not, a fixnum
-vector of where each of EDITS's own octets start among them (NIL when
-EDITS are as applied, their octets one after another). EDITS is a sequence
-of EDIT objects sorted by START and non-overlapping, left as they are;
-positions are byte offsets in ROPE at character boundaries. The edits as
-applied are EDITS themselves, unless octets an edit brings together form one
-character across its edges (WIDEN-EDITS): then they are edits widened to
-whole characters in both texts, so that their inverse (INVERSE-EDITS) does
-too. ROPE is unchanged. Edited file-backed spans
-become in-memory leaves; the rest of the file stays mapped. ROPE may be still
-uncounted, a file freshly opened: a span whose counts are unknown keeps the
-octets on either side of its edits as uncounted spans
-\(REBUILD-UNCOUNTED-SPAN), and the new rope is uncounted too, for INDEX-ROPE
-to count, given ROPE counted as donor. Complexity: O(number of edits +
-touched leaves + log n), and the octets taken away when they are wanted."
+vector of where each of EDITS's own octets start among them (NIL when EDITS
+are as applied, their octets one after another). EDITS is a sequence of EDIT
+objects sorted by START and non-overlapping, left as they are; positions are
+byte offsets in ROPE at character boundaries. The edits as applied are EDITS
+themselves, unless octets an edit brings together form one character across
+its edges (WIDEN-EDITS): then they are edits widened to whole characters in
+both texts, so that their inverse (INVERSE-EDITS) does too. ROPE is unchanged.
+Edited file-backed spans become in-memory leaves; the rest of the file stays
+mapped. ROPE may be still uncounted, a file freshly opened: a span whose
+counts are unknown keeps the octets on either side of its edits as uncounted
+spans (REBUILD-UNCOUNTED-SPAN), and the new rope is uncounted too, for
+INDEX-ROPE to count, given ROPE counted as donor. Complexity: O(number of
+edits + touched leaves + log n), and the octets taken away when they are
+wanted."
   (let* ((edits (coerce edits 'simple-vector))
          (n (length edits)))
     (multiple-value-bind (applied owners) (multiple-value-call #'widen-edits rope edits (check-edits rope edits))

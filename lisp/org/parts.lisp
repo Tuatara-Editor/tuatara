@@ -927,10 +927,8 @@ parse and the characters of the text), and the parts parsed here."
                            (dolist (child children)
                              (adopt (org-copy-node child (- start from) root)))
                            (push (list part start length root) places))
-                         (let* ((closes (char= #\Space (char text (+ from level))))
-                                (outermost (and closes
-                                                (position-if (lambda (entry) (>= (second entry) level)) open
-                                                             :from-end t)))
+                         (let* ((outermost (position-if (lambda (entry) (>= (second entry) level)) open
+                                                        :from-end t))
                                 (parent (progn (when outermost
                                                  (loop repeat (1+ outermost) do (close-subtree (pop open) start)))
                                                (if open (car (first open)) root)))

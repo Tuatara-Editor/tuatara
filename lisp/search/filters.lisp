@@ -137,21 +137,20 @@ entries it shows, headings aside, each worked out once."
 (define-record (list-filtering (:constructor make-list-filtering ()) (:copier nil))
   "How a list is narrowed. FILTERS are those kept, in the order they were added.
 APART is true when each is judged on the whole list and an entry is left when
-every one leaves it, in any order; NIL when each looks only at what those
-before it left, as grep | grep does. TYPING is the filter being typed at the
-search prompt, or NIL. SOURCE is the
-whole list (a LIST-SOURCE) while filters narrow it. SHOWN is the bits of the
-entries shown, or NIL for all. SHOWN-FROM is where in the whole list each entry
-the narrowed list shows is, in order. JOB is the filters being worked out in the
-background. The rest is what the list says of itself (SET-SEARCH-FILTERING):
-TEXT, NOUNS, HEADING, EMPTY-HEADINGS, DECORATION, SEARCHES, PARTS and
-LIGHT-PART. For a file of records, LINES is how many header lines it has, always
-shown: 0 for none. There SOURCE is the version of its text the filters were
-worked out for, SHOWN the runs of lines shown and TOTAL how many records it has,
-once known. While JOB works the filters out, SHOWN is what they match from the
-window's top. SLOW is true when it works them out because a pattern was too slow
-on this text for the editor's thread. DUE holds the filters whose job waits for
-typing to pause."
+every one leaves it, in any order; NIL when each looks only at what those before
+it left, as grep | grep does. TYPING is the filter being typed at the search
+prompt, or NIL. SOURCE is the whole list (a LIST-SOURCE) while filters narrow
+it. SHOWN is the bits of the entries shown, or NIL for all. SHOWN-FROM is where
+in the whole list each entry the narrowed list shows is, in order. JOB is the
+filters being worked out in the background. The rest is what the list says of
+itself (SET-SEARCH-FILTERING): TEXT, NOUNS, HEADING, EMPTY-HEADINGS, DECORATION,
+SEARCHES, PARTS and LIGHT-PART. For a file of records, LINES is how many header
+lines it has, always shown: 0 for none. There SOURCE is the version of its text
+the filters were worked out for, SHOWN the runs of lines shown and TOTAL how
+many records it has, once known. While JOB works the filters out, SHOWN is what
+they match from the window's top. SLOW is true when it works them out because a
+pattern was too slow on this text for the editor's thread. DUE holds the filters
+whose job waits for typing to pause."
   (filters '() :documentation "The filters kept on a list, in the order they were added.")
   (apart nil
          :documentation "True when each filter of a list is judged on the whole of it, NIL when on what those
@@ -400,15 +399,15 @@ same way (LINES-MATCHING with PIPED)."
 
 (defun work-out-filter (filtering filter source previous &optional progress)
   "Which entries of SOURCE, a LIST-SOURCE, FILTER leaves of those PREVIOUS
-leaves (bits, or NIL for all), as four values: their bits, how many they
-are, and when FILTERING's filters are APART how many entries of the whole
-list FILTER leaves on its own and their bits (NIL and NIL when they narrow in
-turn). The lines of the entries left are matched together (LIST-LINES-MATCHED),
-or every entry's line when FILTERING's filters are APART, a match running over
-several lines matching each of them; an entry shown on
-several lines in a row is matched by any of them, and left or not as a
-whole. PROGRESS, a function of no arguments, is called for each entry looked
-at. Headings are left for LIST-SHOWN-LINES. O(entries) matches."
+leaves (bits, or NIL for all), as four values: their bits, how many they are,
+and when FILTERING's filters are APART how many entries of the whole list FILTER
+leaves on its own and their bits (NIL and NIL when they narrow in turn). The
+lines of the entries left are matched together (LIST-LINES-MATCHED), or every
+entry's line when FILTERING's filters are APART, a match running over several
+lines matching each of them; an entry shown on several lines in a row is matched
+by any of them, and left or not as a whole. PROGRESS, a function of no
+arguments, is called for each entry looked at. Headings are left for
+LIST-SHOWN-LINES. O(entries) matches."
   (let* ((entries (list-source-entries source))
          (lines (list-source-entry-lines source))
          (total (length entries))

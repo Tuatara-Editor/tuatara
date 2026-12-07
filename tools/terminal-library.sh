@@ -139,7 +139,7 @@ cp "$out.new/lib/libghostty-vt.so.$version" "$out/libghostty-vt.so"
 rm -rf "$out/include"; cp -r "$out.new/include" "$out/include"
 cp "$sources/LICENSE" "$out/LICENSE-ghostty"
 rm -rf "$out/licenses"; cp -r "$licences" "$out/licenses"
-cc -o "$out.new/layout" -I"$out/include" "$root/lisp/terminal/layout.c"
+zig cc -o "$out.new/layout" -I"$out/include" "$root/lisp/terminal/layout.c"
 "$out.new/layout" > "$out/layout.sexp"
 # what the library takes in a way Lisp cannot pass (lisp/terminal/shim.c), beside it: its
 # calls into the library found when it is loaded, after the library

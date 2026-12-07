@@ -1,36 +1,41 @@
 ;;;; lisp/search/results.lisp --- The lines a search of files found, changed in place and written back into their files.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; M-s g's C-c C-l lists the lines found in a buffer of their own, path:line: text a line. C-x C-q there
-;;;; makes the text after path:line: changeable (a guard on every edit keeps the rest as it is, and a
-;;;; line a change would split or join), C-c C-c writes the lines changed into their files and C-c C-k
-;;;; throws the changes away. The writing is a job (TUATARA.RUNTIME:JOB) with a thread of its own that
-;;;; hands one file at a time to the editor's tick, where the file's buffer is changed, so that the
-;;;; editor is free between two files, M-x stop-job stops it, and the mode line shows it. A file open in
-;;;; a buffer is changed there, one step of its undo; any other is visited for the change and, when
-;;;; saved, left again. A line is written only when the file's line still holds the text that was found.
-;;;; A file that opens safely (evidence, a safe directory, a binary file), a project looked at only, a
-;;;; file that may not be written and a buffer that is read-only are refused, each line with the reason.
+;;;; M-s g's C-c C-l lists the lines found in a buffer of their own, path:line:
+;;;; text a line. C-x C-q there makes the text after path:line: changeable (a
+;;;; guard on every edit keeps the rest as it is, and a line a change would
+;;;; split or join), C-c C-c writes the lines changed into their files and C-c
+;;;; C-k throws the changes away. The writing is a job (TUATARA.RUNTIME:JOB)
+;;;; with a thread of its own that hands one file at a time to the editor's
+;;;; tick, where the file's buffer is changed, so that the editor is free
+;;;; between two files, M-x stop-job stops it, and the mode line shows it. A
+;;;; file open in a buffer is changed there, one step of its undo; any other is
+;;;; visited for the change and, when saved, left again. A line is written only
+;;;; when the file's line still holds the text that was found. A file that opens
+;;;; safely (evidence, a safe directory, a binary file), a project looked at
+;;;; only, a file that may not be written and a buffer that is read-only are
+;;;; refused, each line with the reason.
 
 (in-package #:tuatara.defaults)
 
 (define-setting *search-results-save-files* t
   "Whether the files that lines found by \\[search-in-files] are written back
-into are saved (\\[search-results-finish]).
-A file open with changes of yours not saved is never saved by it.
+into are saved (\\[search-results-finish]). A file open with changes of yours
+not saved is never saved by it.
 - t: they are saved, those that were not open too, closed again after (the
   standard).
-- nil: each changed file is left unsaved in a buffer of its own, for you to
-  look at and save (\\[save-buffer])."
+- nil: each changed file is left unsaved in a buffer of its own, for you to look
+  at and save (\\[save-buffer])."
   :values boolean)
 
 (define-record (result-line (:constructor make-result-line
                                 (path line prefix text
                                  &aux (prefix-octets (tuatara.text:string-octet-length prefix))))
                             (:copier nil))
-  "A line a search of files found, as listed, with the file's PATH, its LINE number from 1, the PREFIX
-shown before it (path:line: ), and its TEXT as found without the white space before it, NIL for a
-line that is not changed (cut short where it was listed, or holding a line break)."
+  "A line a search of files found, as listed, with the file's PATH, its LINE
+number from 1, the PREFIX shown before it (path:line: ), and its TEXT as found
+without the white space before it, NIL for a line that is not changed (cut short
+where it was listed, or holding a line break)."
   (path nil :documentation "The file a RESULT-LINE was found in.")
   (line nil :documentation "The number, from 1, of the line a RESULT-LINE stands for.")
   (prefix nil :documentation "The path:line: shown before a RESULT-LINE's text.")
@@ -38,25 +43,30 @@ line that is not changed (cut short where it was listed, or holding a line break
   (prefix-octets 0 :type fixnum :documentation "The octets of a RESULT-LINE's prefix."))
 
 (define-major-mode search-results-mode special-mode
-  "The lines a search of files found (\\[search-files-list]), one each as path:line: text.
-\\<search-results-mode>\\[list-visit] opens the file at the line; \\[search-results-edit] makes the text after
-the path and line number changeable; the keys of the lines being changed are those of
-\\<search-results-editing-mode>\\[search-results-finish] and \\[search-results-cancel]."
+  "The lines a search of files found (\\[search-files-list]), one each as
+path:line: text. \\<search-results-mode>\\[list-visit] opens the file at the
+line; \\[search-results-edit] makes the text after the path and line number
+changeable; the keys of the lines being changed are those of
+\\<search-results-editing-mode>\\[search-results-finish] and
+\\[search-results-cancel]."
   :lighter "Found" :interactive nil)
 
 (define-major-mode search-results-editing-mode fundamental-mode
-  "The lines a search of files found, being changed: type in the text after the path and line number with every
-key that changes text; the path and line number stay as they are, and a line is not split or
-joined. \\<search-results-editing-mode>\\[search-results-finish] writes the lines changed into their files, each only
-while it still holds what was found, \\[search-results-cancel] throws the changes away, and
-\\[list-visit] opens the file at the line."
+  "The lines a search of files found, being changed: type in the text after the
+path and line number with every key that changes text; the path and line number
+stay as they are, and a line is not split or joined.
+\\<search-results-editing-mode>\\[search-results-finish] writes the lines
+changed into their files, each only while it still holds what was found,
+\\[search-results-cancel] throws the changes away, and \\[list-visit] opens the
+file at the line."
   :lighter "Found*" :interactive nil)
 
 (defvar *search-results-keymap* (mode-keymap 'search-results-mode)
   "Keys of the lines a search of files found (search-results-mode's keymap).")
 
 (defvar *search-results-editing-keymap* (mode-keymap 'search-results-editing-mode)
-  "Keys of the lines found while they are changed (search-results-editing-mode's keymap).")
+  "Keys of the lines found while they are changed (search-results-editing-mode's
+keymap).")
 
 (defun results-editing-p (buffer)
   "True when the text of BUFFER, lines a search found, can be changed."
@@ -75,14 +85,16 @@ says the lines are not all the search may find, when they are not."
                       " \\<search-results-mode>\\[search-results-edit] makes the lines changeable")))))
 
 (defun results-header-line (buffer)
-  "Make the header of BUFFER, lines a search found, say how to go on as it is now."
+  "Make the header of BUFFER, lines a search found, say how to go on as it is
+now."
   (setf (tuatara.display:buffer-header-line buffer)
         (lambda (window) (declare (ignore window)) (results-header buffer))))
 
 (defun draw-results (buffer)
-  "Make all the lines found that BUFFER lists, as they were found or last written, its text, read-only,
-the lines no longer waiting to be written; when they are not all the search may find, a first line
-says so, in the text, so that it goes wherever the text goes."
+  "Make all the lines found that BUFFER lists, as they were found or last
+written, its text, read-only, the lines no longer waiting to be written; when
+they are not all the search may find, a first line says so, in the text, so that
+it goes wherever the text goes."
   (let ((entries (tuatara.buffer:buffer-local buffer 'results-all))
         (cut (tuatara.buffer:buffer-local buffer 'results-cut)))
     (setf (tuatara.buffer:buffer-local buffer 'results-editing) nil)
@@ -98,10 +110,11 @@ says so, in the text, so that it goes wherever the text goes."
     (results-header-line buffer)))
 
 (defun show-search-results (found words &key cut more)
-  "List the lines FOUND, candidates of a search of files for WORDS, in a buffer of their own and show
-it; the lines are also the places \\[next-place] goes through, MORE true when they are not all the search
-may find. CUT, words saying so, or that files were not searched, or NIL, heads the list and its header
-and is said in the echo area."
+  "List the lines FOUND, candidates of a search of files for WORDS, in a buffer
+of their own and show it; the lines are also the places \\[next-place] goes
+through, MORE true when they are not all the search may find. CUT, words saying
+so, or that files were not searched, or NIL, heads the list and its header and
+is said in the echo area."
   (let* ((entries (coerce (loop for candidate in found
                                 for (path line nil text) = (candidate-value candidate)
                                 for string = (candidate-string candidate)
@@ -136,9 +149,9 @@ and is said in the echo area."
 ;;; Changing the lines
 
 (defun guard-result-lines (buffer edits)
-  "Before-edit function (TUATARA.BUFFER:*BEFORE-EDIT-FUNCTIONS*): in a buffer of lines found that
-can be changed, refuse EDITS reaching outside the text of one line that can be changed, and any that
-puts a line break in it."
+  "Before-edit function (TUATARA.BUFFER:*BEFORE-EDIT-FUNCTIONS*): in a buffer of
+lines found that can be changed, refuse EDITS reaching outside the text of one
+line that can be changed, and any that puts a line break in it."
   (when (results-editing-p buffer)
     (loop for edit across edits
           for start = (tuatara.text:edit-start edit)
@@ -162,11 +175,12 @@ puts a line break in it."
       (setf (tuatara.buffer:buffer-point buffer) (min point (tuatara.buffer:buffer-size buffer))))))
 
 (define-command search-results-edit ()
-  "Make the text after the path and line number of the lines found changeable, with the keys
-that change text: the path and line number stay as they are, and a line is
-not split or joined. Then \\<search-results-editing-mode>\\[search-results-finish] writes the lines changed into
-their files and \\[search-results-cancel] throws the changes away; the keys that list,
-revert or leave are typed text meanwhile."
+  "Make the text after the path and line number of the lines found changeable,
+with the keys that change text: the path and line number stay as they are, and a
+line is not split or joined. Then
+\\<search-results-editing-mode>\\[search-results-finish] writes the lines
+changed into their files and \\[search-results-cancel] throws the changes away;
+the keys that list, revert or leave are typed text meanwhile."
   (let ((buffer (current-buffer)))
     (unless (results-editing-p buffer)
       (set-major-mode buffer 'search-results-editing-mode)
@@ -176,7 +190,8 @@ revert or leave are typed text meanwhile."
       (message "~a" (string-left-trim " " (results-header buffer))))))
 
 (define-command search-results-cancel ()
-  "Throw away the changes made to the lines found, and make them read-only again; the files are not touched."
+  "Throw away the changes made to the lines found, and make them read-only
+again; the files are not touched."
   (let ((buffer (current-buffer)))
     (cond ((tuatara.runtime:running-job buffer 'write-back-job)
            (message "Lines are being written: \\[stop-job] stops it first"))
@@ -185,8 +200,8 @@ revert or leave are typed text meanwhile."
              (message "Changes thrown away")))))
 
 (defun results-changes (buffer)
-  "The lines of BUFFER, lines found, whose text was changed, each (ENTRY . NEW-TEXT), in the order
-listed."
+  "The lines of BUFFER, lines found, whose text was changed, each (ENTRY .
+NEW-TEXT), in the order listed."
   (multiple-value-bind (entries lines) (list-shown-entries buffer)
     (loop for entry in entries
           for index across lines
@@ -199,9 +214,10 @@ listed."
             collect (cons entry now))))
 
 (defun changes-by-file (changes)
-  "CHANGES, each (ENTRY . NEW-TEXT), as the files they are for in the order listed, each (PATH . LINES), the
-lines each (NUMBER ENTRIES . TEXT) in the order of their numbers: a line listed twice is one, with both
-entries, TEXT :CONFLICT when the two were changed to different text."
+  "CHANGES, each (ENTRY . NEW-TEXT), as the files they are for in the order
+listed, each (PATH . LINES), the lines each (NUMBER ENTRIES . TEXT) in the order
+of their numbers: a line listed twice is one, with both entries, TEXT :CONFLICT
+when the two were changed to different text."
   (let ((files '()))
     (dolist (change changes)
       (let* ((entry (car change))
@@ -218,12 +234,14 @@ entries, TEXT :CONFLICT when the two were changed to different text."
 
 (define-record (write-back-job (:include tuatara.runtime:job) (:constructor make-write-back-job (buffer files))
                               (:copier nil))
-  "The lines changed in BUFFER, lines found, being written back into their files, a job
-\(TUATARA.RUNTIME:JOB). FILES is each (PATH . LINES) not handed over yet (CHANGES-BY-FILE). TOTAL is files
-in all. REQUEST is the file handed to the editor, and ANSWERED says when it has dealt with it. ROOTS is
-what is known of whether the projects are looked at only. SAVING is the buffers being saved, each (BUFFER
-LINES MADE DONE), and SAVED is signalled as each is done. WRITTEN is lines written in FILES-WRITTEN
-files, REFUSED the reasons the others were not, and LEFT what else is to say of a file, each a sentence."
+  "The lines changed in BUFFER, lines found, being written back into their
+files, a job (TUATARA.RUNTIME:JOB). FILES is each (PATH . LINES) not handed over
+yet (CHANGES-BY-FILE). TOTAL is files in all. REQUEST is the file handed to the
+editor, and ANSWERED says when it has dealt with it. ROOTS is what is known of
+whether the projects are looked at only. SAVING is the buffers being saved, each
+\(BUFFER LINES MADE DONE), and SAVED is signalled as each is done. WRITTEN is
+lines written in FILES-WRITTEN files, REFUSED the reasons the others were not,
+and LEFT what else is to say of a file, each a sentence."
   (files nil :documentation "The files of JOB, each (PATH . LINES), not handed over yet.")
   (total (length files) :documentation "How many files in all JOB writes back.")
   (request nil :documentation "The file JOB handed to the editor, NIL when none waits.")
@@ -250,13 +268,14 @@ files, REFUSED the reasons the others were not, and LEFT what else is to say of 
                                    (write-back-job-total job)))
 
 (defvar *evidence-look-wait-seconds* 60
-  "How long writing lines found back waits for a project to be looked through for evidence directories
-before it leaves the project's files unwritten.")
+  "How long writing lines found back waits for a project to be looked through
+for evidence directories before it leaves the project's files unwritten.")
 
 (defun look-only-reason-of (job root)
-  "Why the project at ROOT is only looked at (PROJECT-LOOK-ONLY-REASON), asked once for JOB, waiting while
-the directories under it are looked through for evidence directories, *EVIDENCE-LOOK-WAIT-SECONDS* at most,
-and then refusing; NIL when it is not."
+  "Why the project at ROOT is only looked at (PROJECT-LOOK-ONLY-REASON), asked
+once for JOB, waiting while the directories under it are looked through for
+evidence directories, *EVIDENCE-LOOK-WAIT-SECONDS* at most, and then refusing;
+NIL when it is not."
   (multiple-value-bind (kept found) (gethash root (write-back-job-roots job))
     (if found
         (and (stringp kept) kept)
@@ -272,9 +291,10 @@ and then refusing; NIL when it is not."
           reason))))
 
 (defun path-write-refusal (job path)
-  "Why lines found in the file at PATH, where it really is, are not written back into it, a phrase, or NIL:
-it is not there, it opens safely (evidence, a safe directory, a binary file), its project is only looked at,
-or you may not write it."
+  "Why lines found in the file at PATH, where it really is, are not written back
+into it, a phrase, or NIL: it is not there, it opens safely (evidence, a safe
+directory, a binary file), its project is only looked at, or you may not write
+it."
   (let ((safe (visit-safely-reason path))
         (root (project-root (tuatara.io:parent-path path))))
     (cond ((not (eq (tuatara.io:path-kind path) :regular)) "the file is not there")
@@ -284,10 +304,11 @@ or you may not write it."
           ((not (tuatara.io:writable-p path)) "you may not write it"))))
 
 (defun locate-lines (path numbers)
-  "Where the lines of the file at PATH numbered NUMBERS, ascending from 1, are, read a piece at a time on
-the job's thread: each (NUMBER START . END), octets, the line end left out. A line ends with a newline,
-a carriage return and a newline, or a carriage return alone, as a search of files counts them; a
-line the file has not is left out."
+  "Where the lines of the file at PATH numbered NUMBERS, ascending from 1, are,
+read a piece at a time on the job's thread: each (NUMBER START . END), octets,
+the line end left out. A line ends with a newline, a carriage return and a
+newline, or a carriage return alone, as a search of files counts them; a line
+the file has not is left out."
   (let ((fd (tuatara.io:open-for-reading path t :accept '(:regular)))
         (piece (make-array (* 4 1024 1024) :element-type '(unsigned-byte 8)))
         (found '()) (wanted numbers) (line 1) (line-start 0) (offset 0) (pending nil))
@@ -325,16 +346,17 @@ line the file has not is left out."
     (nreverse found)))
 
 (defun note-not-written (job path lines why)
-  "Keep among JOB's REFUSED that LINES, lines found each (NUMBER ...), were not written into the file at
-PATH, as listed, and WHY, a phrase; NIL."
+  "Keep among JOB's REFUSED that LINES, lines found each (NUMBER ...), were not
+written into the file at PATH, as listed, and WHY, a phrase; NIL."
   (dolist (line lines)
     (push (format nil "~a:~d not written: ~a" (abbreviated-path path) (user-count-number (1- (first line)) :line) why)
           (write-back-job-refused job))))
 
 (defun write-back-thread (job)
-  "The work of JOB, on its thread: for each file, ask whether it may be written, find its lines on disk, hand
-it to the editor's tick (WRITE-BACK-TICK) and wait for it to be dealt with, looking at whether it was
-asked to stop between the files; at the end wait for the saves to end."
+  "The work of JOB, on its thread: for each file, ask whether it may be written,
+find its lines on disk, hand it to the editor's tick (WRITE-BACK-TICK) and wait
+for it to be dealt with, looking at whether it was asked to stop between the
+files; at the end wait for the saves to end."
   (loop while (write-back-job-files job)
         do (tuatara.runtime:job-check-stop)
            (destructuring-bind (given . lines) (pop (write-back-job-files job))
@@ -372,9 +394,10 @@ asked to stop between the files; at the end wait for the saves to end."
            (sb-thread:wait-on-semaphore (write-back-job-saved job) :timeout 0.05)))
 
 (defun write-back-tick (editor)
-  "Tick function: deal with the file a job writing lines back has handed over, on the editor's thread,
-one for each time, none of a job asked to stop; while a question waiting in a frame is about a buffer,
-the file waits for it to be answered (BUFFER-HELD-BY-QUESTION-P), the job with it."
+  "Tick function: deal with the file a job writing lines back has handed over,
+on the editor's thread, one for each time, none of a job asked to stop; while a
+question waiting in a frame is about a buffer, the file waits for it to be
+answered (BUFFER-HELD-BY-QUESTION-P), the job with it."
   (declare (ignore editor))
   (dolist (job tuatara.runtime:*jobs*)
     ;; the file's buffer is found only as it is written: none is written while a question waits on a buffer
@@ -387,8 +410,9 @@ the file waits for it to be answered (BUFFER-HELD-BY-QUESTION-P), the job with i
             (sb-thread:signal-semaphore (write-back-job-answered job))))))))
 
 (defun buffer-write-refusal (buffer existing)
-  "Why lines found are not written into BUFFER, a phrase, or NIL: it is opened safely or read-only, or the
-file changed on disk since it was read (for a buffer EXISTING already)."
+  "Why lines found are not written into BUFFER, a phrase, or NIL: it is opened
+safely or read-only, or the file changed on disk since it was read (for a buffer
+EXISTING already)."
   (cond ((tuatara.io:safe-visit-p buffer) (format nil "it is opened safely, ~a" (tuatara.io:safe-visit-reason buffer)))
         ((buffer-read-only-p buffer) "its buffer is read-only")
         ((and existing (tuatara.io:file-disk-state buffer))
@@ -396,9 +420,11 @@ file changed on disk since it was read (for a buffer EXISTING already)."
           "the file changed on disk since its buffer read it (\\[revert-buffer] reads it again)"))))
 
 (defun line-write-edit (buffer entry text &optional start end)
-  "The edit that puts TEXT in the place of the line ENTRY was found on in BUFFER, keeping the white space
-before it; or why the line is not changed, a phrase, as a second value, when it no longer holds the text found.
-The line lies from the octet START to END when those are given, else it is found by its number."
+  "The edit that puts TEXT in the place of the line ENTRY was found on in
+BUFFER, keeping the white space before it; or why the line is not changed, a
+phrase, as a second value, when it no longer holds the text found. The line lies
+from the octet START to END when those are given, else it is found by its
+number."
   ;; a line that cannot be read as it was found (its file changed since) is one not written, the others go on
   (handling-errors-reported ("finding the line of ~a" (tuatara.buffer:buffer-name buffer))
       (progn (unless start
@@ -417,8 +443,8 @@ The line lies from the octet START to END when those are given, else it is found
     (error () (values nil "the line no longer holds the text found"))))
 
 (defun save-finished (job record)
-  "Note that the buffer of RECORD, one of JOB's SAVING, is saved: its lines count as written, and a buffer
-made for the purpose goes."
+  "Note that the buffer of RECORD, one of JOB's SAVING, is saved: its lines
+count as written, and a buffer made for the purpose goes."
   (destructuring-bind (buffer lines made &rest done) record
     (declare (ignore done))
     (setf (fourth record) t)
@@ -429,13 +455,15 @@ made for the purpose goes."
     (sb-thread:signal-semaphore (write-back-job-saved job))))
 
 (defun write-back-file (job given path located)
-  "Write the lines LOCATED, each ((NUMBER ENTRIES . TEXT) START END), into the file at PATH, where it really
-is (GIVEN as listed), for JOB: in its buffer, made for the purpose when none is open, as one step of its
-undo. A buffer with no changes of yours is the file as it is on disk, the lines found by their octets; one
-with changes is edited at its own line of that number and left unsaved, said. A line the file no longer
-holds as found is not written; what is not written, and why, is kept in JOB's REFUSED. The buffer is
-saved (*SEARCH-RESULTS-SAVE-FILES*), without a question: a save that would ask is refused, and the
-lines count as written once the save has ended."
+  "Write the lines LOCATED, each ((NUMBER ENTRIES . TEXT) START END), into the
+file at PATH, where it really is (GIVEN as listed), for JOB: in its buffer, made
+for the purpose when none is open, as one step of its undo. A buffer with no
+changes of yours is the file as it is on disk, the lines found by their octets;
+one with changes is edited at its own line of that number and left unsaved,
+said. A line the file no longer holds as found is not written; what is not
+written, and why, is kept in JOB's REFUSED. The buffer is saved
+\(*SEARCH-RESULTS-SAVE-FILES*), without a question: a save that would ask is
+refused, and the lines count as written once the save has ended."
   (let ((all (mapcar #'first located)))
     (multiple-value-bind (buffer existing)
         (handling-errors-reported ("visiting ~a to write lines back" path)
@@ -500,8 +528,8 @@ lines count as written once the save has ended."
             (tuatara.buffer:kill-buffer buffer)))))))
 
 (defmethod tuatara.runtime:job-take-in ((job write-back-job))
-  "Say what was written and what was not, and make the lines read-only once none of them is
-waiting to be written."
+  "Say what was written and what was not, and make the lines read-only once none
+of them is waiting to be written."
   (let* ((buffer (tuatara.runtime:job-buffer job))
          (refused (reverse (write-back-job-refused job)))
          (unsaved (loop for record in (write-back-job-saving job)
@@ -522,17 +550,20 @@ waiting to be written."
              (and (live-buffer-p buffer) (results-editing-p buffer)))))
 
 (define-command search-results-finish ()
-  "Write the lines changed here into their files. A line is written only while the file still holds
-the text that was found there; any other is not, and the reason is said. A file open in a buffer is
-changed there, so that undoing in it takes the change back; one with changes of yours not saved is
-changed at its own line of that number and left unsaved, said. Any other file is read for the purpose
-and closed again. The files are saved without a question (*SEARCH-RESULTS-SAVE-FILES*), with whatever
-a save does in that buffer's mode, and a save that would ask (the file changed on disk, write-protected)
-is refused. A file that opens safely, evidence among them, a file in a project looked at only, one
-that may not be written, a link reaching any of these, and a read-only buffer are refused. It goes on in
-the background, the editor free meanwhile, \\[stop-job] stopping it; lines written count as the text found,
-and those not written stay changed here. A line listed twice and changed to the same text is written
-once."
+  "Write the lines changed here into their files. A line is written only while
+the file still holds the text that was found there; any other is not, and the
+reason is said. A file open in a buffer is changed there, so that undoing in it
+takes the change back; one with changes of yours not saved is changed at its own
+line of that number and left unsaved, said. Any other file is read for the
+purpose and closed again. The files are saved without a question
+\(*SEARCH-RESULTS-SAVE-FILES*), with whatever a save does in that buffer's mode,
+and a save that would ask (the file changed on disk, write-protected) is
+refused. A file that opens safely, evidence among them, a file in a project
+looked at only, one that may not be written, a link reaching any of these, and a
+read-only buffer are refused. It goes on in the background, the editor free
+meanwhile, \\[stop-job] stopping it; lines written count as the text found, and
+those not written stay changed here. A line listed twice and changed to the same
+text is written once."
   (let ((buffer (current-buffer)))
     (cond ((tuatara.runtime:running-job buffer 'write-back-job) (message "Lines are being written already"))
           ((not (results-editing-p buffer))
@@ -544,8 +575,9 @@ once."
                                                      #'write-back-thread :name "tuatara writing lines found")))))))
 
 (defun install-search-results ()
-  "Give the lines found their keys, keep the text of the lines changeable apart from what a change must
-leave, and deal with the files a job writing lines back hands over."
+  "Give the lines found their keys, keep the text of the lines changeable apart
+from what a change must leave, and deal with the files a job writing lines back
+hands over."
   (define-keys *search-results-keymap* '(("RET" list-visit) ("C-x C-q" search-results-edit)))
   (define-keys *search-results-editing-keymap* '(("RET" list-visit) ("C-c C-c" search-results-finish)
                                                  ("C-c C-k" search-results-cancel)))

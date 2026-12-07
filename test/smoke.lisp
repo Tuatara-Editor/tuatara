@@ -90,7 +90,11 @@
     (false (search "--light" help))
     (true (search "--install-desktop" help)))
   (false (assoc "--dark" (tuatara.program::completion-options) :test #'string=))
-  (true (assoc "--gui" (tuatara.program::completion-options) :test #'string=)))
+  (true (assoc "--gui" (tuatara.program::completion-options) :test #'string=))
+  ;; the options of the AppImage's launcher alone are not offered where the program would refuse them
+  (false (assoc "--install-desktop" (tuatara.program::completion-options) :test #'string=))
+  (false (assoc "--remove-desktop" (tuatara.program::completion-options) :test #'string=))
+  (true (assoc "--dynamic-space-size" (tuatara.program::completion-options) :test #'string=)))
 
 (define-test (smoke init-file-options)
   ;; -c names the init file, anywhere among the options; -- ends them

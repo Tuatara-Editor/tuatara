@@ -57,7 +57,7 @@ keeps (*DAEMON-VARIABLES*)."
                      name tuatara.frontend:*starting-seconds* (daemon-log-path name))
              (return 1))
            ;; lines read into the stream's buffer together wait there, the descriptor read empty
-           (when (or (listen out) (plusp (tuatara.io:poll-fd (sb-sys:fd-stream-fd out) 1 1000)))
+           (when (or (listen out) (plusp (tuatara.io:poll-fd (sb-sys:fd-stream-fd out) tuatara.io:+pollin+ 1000)))
              (loop for c = (read-char-no-hang out nil :end)
                    while c
                    do (cond ((eq c :end)
@@ -102,8 +102,7 @@ no one asked (END-DAEMON-ON-TERMINATE). The exit code: 0 once it has stopped,
          (config (getf options :config))
          (daemon (handler-case (tuatara.defaults:open-daemon name)
                    (tuatara.runtime:refusal (condition)
-                     (format t "tuatara: ~a~%" condition)
-                     (finish-output)
+                     (say-why condition *standard-output*)
                      (return-from run-daemon 1)))))
     (let ((log (daemon-output name)))
       (sb-posix:dup2 log 2)
@@ -151,7 +150,7 @@ is not safe or a daemon could not be started, why said on the error output."
         (finish-output)
         0)
     (tuatara.runtime:refusal (condition)
-      (format *error-output* "tuatara: ~a~%" condition)
+      (say-why condition)
       1)))
 
 (defparameter *status-seconds* 2
@@ -217,7 +216,7 @@ directory is not safe, why said on the error output."
                                                  :silent)))))
         0)
     (tuatara.runtime:refusal (condition)
-      (format *error-output* "tuatara: ~a~%" (shown (princ-to-string condition)))
+      (say-why condition)
       1)))
 
 (defun client-arguments-p (arguments)
@@ -282,7 +281,7 @@ started first when none runs (START-DAEMON). NIL, why said on the error
 output unless QUIET, when there is none."
   (let ((path (handler-case (tuatara.defaults:daemon-path name "socket")
                 (tuatara.runtime:refusal (condition)
-                  (format *error-output* "tuatara: ~a~%" condition)
+                  (say-why condition)
                   (return-from connect-to-daemon nil)))))
     (or (tuatara.io:connect-to path)
         (and start (zerop (start-daemon name nil :quiet t)) (tuatara.io:connect-to path))
@@ -431,12 +430,12 @@ is one; its exit code, or :FALLBACK, as RUN-CLIENT gives them."
                (setf refused (refusal-words condition name (and link (ssh-link-host link))))
                (tuatara.frontend:shut-and-close fd)))
         (tuatara.runtime:close-fd-quietly input "the copy of the input"))
-      (cond (refused (format *error-output* "tuatara: ~a~%" (shown refused)) 1)
+      (cond (refused (say-why refused) 1)
             ((null code)
              (format *error-output* "tuatara: the daemon ~a~@[ on ~a~] ended; its log is ~:[~;there, ~]~a~%"
                      name (and link (ssh-link-host link)) link (daemon-log-path name))
              1)
-            (t (when words (format *error-output* "tuatara: ~a~%" (shown words)))
+            (t (when words (say-why words))
                code)))))
 
 (defun run-terminal-client (fd greeted options terminal input &key link)

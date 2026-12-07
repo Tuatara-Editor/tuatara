@@ -7,10 +7,11 @@
 (in-package #:tuatara.defaults)
 
 (defun shift-group-references (pattern by)
-  "PATTERN, a regular expression, with each back reference (\\1, \\12) naming
-the group BY further on, as it is when BY groups come before it in a longer
-pattern. A number more than PATTERN has groups is an octal character, kept
-as it is, and so is what a set ([...]) or \\Q...\\E holds."
+  "PATTERN, a regular expression, with each back reference (\\1, \\12) and
+each condition on a group's number ((?(1)...)) naming the group BY further
+on, as it is when BY groups come before it in a longer pattern. A number more
+than PATTERN has groups is an octal character, kept as it is, and so is what
+a set ([...]) or \\Q...\\E holds."
   (if (zerop by)
       pattern
       (let ((groups (tuatara.syntax:pattern-group-count pattern)) (n (length pattern)) (i 0))
@@ -28,6 +29,13 @@ as it is, and so is what a set ([...]) or \\Q...\\E holds."
                               (if (<= number groups)
                                   (format out "\\~d" (+ by number))
                                   (write-string pattern out :start i :end end))
+                              (setf i end)))
+                           ((and (char= c #\() (< (+ i 3) n) (string= "(?(" pattern :start2 i :end2 (+ i 3))
+                                 (digit-char-p (char pattern (+ i 3))))
+                            ;; a condition on a group's number
+                            (let* ((end (or (position-if-not #'digit-char-p pattern :start (+ i 3)) n))
+                                   (number (parse-integer pattern :start (+ i 3) :end end)))
+                              (format out "(?(~d" (if (<= 1 number groups) (+ by number) number))
                               (setf i end)))
                            ((and (char= c #\\) (< (1+ i) n))
                             (write-char c out) (write-char (char pattern (1+ i)) out) (incf i 2))

@@ -11,16 +11,18 @@
                 #:cr-newlines #:crlf-newlines #:lf-newlines #:next-line-start #:text-for-buffer)
   (:import-from #:tuatara.display #:define-face #:next-tab-stop #:set-face-attributes #:static-header-line)
   (:import-from #:tuatara.io #:crc32 #:directory-name #:fd-octets #:inflate #:walk-directory #:zip-entries
-                #:zip-entry-octets #:zip-error #:*zip-largest-entry* #:*zip-largest-ratio* #:zip-octets)
+                #:zip-entry-octets #:zip-error #:*zip-largest-entry* #:*zip-largest-ratio* #:zip-octets
+                #:+pollpri+ #:+pollerr+)
   (:import-from #:tuatara.runtime #:call-hook-function #:close-fd-quietly #:define-record #:define-setting
                 #:fd-for-program #:foreign-library-p #:handling-errors-reported #:hook-function-name
-                #:ignoring-errors-reported #:jobs-of #:put-back-misfit-settings #:refusal #:refuse #:reporting-errors
-                #:run-hook #:run-hook-until-done #:run-hook-until-success #:*secret-at-hand* #:set-setting
-                #:setting-in-force #:setting-value-fault #:setting-values-words #:settings-snapshot
+                #:ignoring-errors-reported #:jobs-of #:locked-table-entries #:put-back-misfit-settings #:refusal
+                #:refuse #:reporting-errors #:run-hook #:run-hook-until-done #:run-hook-until-success #:*secret-at-hand*
+                #:set-setting #:setting-in-force #:setting-value-fault #:setting-values-words #:settings-snapshot
                 #:user-count-index #:user-count-number #:with-fd-closed-on-error)
   (:import-from #:tuatara.text #:blank-char-p #:*blank-characters* #:blank-text-p #:ends-with-newline-p
-                #:ensure-final-newline #:+fnv-offset+ #:indentation-end #:letter-or-mark-p #:name-char-p
-                #:apostrophe-p #:ascii-digit-p #:number-formatter #:octets-integer #:octets-signed #:octets-text
+                #:edit-distance #:ensure-final-newline #:+fnv-offset+ #:indentation-end #:letter-or-mark-p
+                #:name-char-p #:apostrophe-p #:ascii-digit-p #:joined-text #:name-near-p #:number-formatter
+                #:octets-integer #:octets-signed #:octets-text
                 #:octets-words #:parse-decimal #:search-count #:space-or-tab-char-p #:spaces #:string-at-p
                 #:unescape-with #:string-line-end #:string-line-start #:text-lines
                 #:utf-16-text #:whole-number #:word-char-p #:xml-all-text #:xml-attribute #:xml-child #:xml-children
