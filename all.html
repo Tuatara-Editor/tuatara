@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.54, every chapter on one page</p>
+<p class="lead">for version 0.90.55, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-the-screen">
 <h1 id="01-the-screen--the-screen">The screen</h1>
@@ -1529,7 +1529,9 @@ mode <kbd>TAB</kbd> indents the line as the language does, which chapter 13 desc
 which is 80 as standard. The words stay in order, and the text that starts each
 line (an indent, a <kbd>&gt;</kbd> for a quotation, a comment mark) is kept. Each item of a
 list is filled as a paragraph of its own, and its lines go on under its words,
-past the mark and any check box: <code>- [ ] a task</code> continues six columns in.</p>
+past the mark and any check box: <code>- [ ] a task</code> continues six columns in. A
+line with no words, only such marks (a rule of hyphens <code>---</code>, a <kbd>&gt;</kbd> alone in a
+quotation), ends a paragraph and is left as it is.</p>
 <h3 id="03-writing-and-changing-text--commands-5"><span class="num">3.8.1</span> Commands</h3>
 <div class="tablewrap"><table>
 <thead>
@@ -1674,6 +1676,8 @@ stays. A line longer than 16 MiB would have its column tried on its first
 16 MiB alone, so then nothing is deleted, and the echo area says so.</p>
 <p>A selection of any size can be sorted by line, reversed or cleared of duplicate
 lines: past 32 MB or about four million lines the work goes to disk in pieces.
+A piece holds each of its lines whole, so a single line too long for the memory
+free (or of 4 GiB or more) stops the job before it starts, and nothing changes.
 <code>sort-paragraphs</code>, <code>sort-pages</code>, <code>sort-regexp-fields</code> and the sorts of records
 in a CSV file or a log work in memory alone, up to the same limits. Past them
 they say so and change nothing.</p>
@@ -1776,7 +1780,9 @@ paste brings both back, in order.</p>
 below) stays where it is in the buffer instead of being copied, and the echo
 area says so when you copy it. It stays good after you kill the buffer it came
 from. Text from an encrypted file never goes on the clipboard, and it leaves
-the ring when its buffer is closed.</p>
+the ring when its buffer is closed. A cut kept off the clipboard is still the
+one <kbd>C-y</kbd> pastes; what another program copied before it goes on the ring under
+it, for <kbd>M-y</kbd>.</p>
 <p>A cut that would take part of the text a folded heading hides shows the fold
 instead. Press the same key again to cut.</p>
 <h2 id="04-cutting-and-pasting--cutting-copying-and-pasting-with-the-emacs-keys"><span class="num">4.2</span> Cutting, copying and pasting with the Emacs keys</h2>
@@ -2385,7 +2391,9 @@ it has. The character under the cursor is part of the block, so three <kbd>l</kb
 sizes it. <kbd>y</kbd> copies the block, <kbd>d</kbd> cuts it and <kbd>c</kbd> cuts it and starts INSERT
 state with a cursor on every row, so that what you type goes on every line. <kbd>P</kbd>
 (non-modal: <kbd>C-x r y</kbd>) pastes the block back as a block, one row to a line.
-<kbd>m v</kbd> again, or <kbd>C-g</kbd>, ends the rectangle without doing anything.</p>
+<kbd>m v</kbd> again, or <kbd>C-g</kbd>, ends the rectangle without doing anything. Over lines
+that search filters hide, <kbd>y</kbd>, <kbd>d</kbd>, <kbd>c</kbd> and <kbd>C-x r t</kbd> take the rows shown
+only. The hidden rows are not changed and not kept.</p>
 <div class="try">
 <h3>Try it, with a price list</h3>
 <ol>
@@ -3073,12 +3081,14 @@ so the two agree.</p>
 <tr><td><code>:search-other</code></td><td>The other matches of the current search in view.</td></tr>
 <tr><td><code>:search-outside-scope</code></td><td>Text outside the scope of a search or replacement limited to a line or the region, faded so that the scope stands out.</td></tr>
 </tbody></table></div>
-<p>When a region is active, a search stays inside it, and the text outside is
-faded (<code>:search-outside-scope</code>) so that you can see the limit. Everything you
-type at <kbd>C-s</kbd> is the pattern, a <code>/</code>, a <code>%</code> or a <code>-</code> at the start too, so a
-search for <code>-foo</code> finds <code>-foo</code>. A search from many cursors (chapter 5) lets
-the cursors go first, as <kbd>C-g C-g</kbd> does, and their selections too, and then
-searches from the real cursor.</p>
+<p>When a region is active, a search stays inside it, and the text outside is faded
+(<code>:search-outside-scope</code>) so that you can see the limit. A pattern sees nothing
+past the region's end: there <code>$</code>, <code>\b</code>, <code>\z</code> and a look ahead match as at the
+end of the text, even in the middle of a line. Everything you type at <kbd>C-s</kbd> is
+the pattern, a <code>/</code>, a <code>%</code> or a <code>-</code> at the start too, so a search for <code>-foo</code>
+finds <code>-foo</code>. A search from many cursors (chapter 5) lets the cursors go first,
+as <kbd>C-g C-g</kbd> does, and their selections too, and then searches from the real
+cursor.</p>
 <h2 id="06-searching-and-replacing--replacing"><span class="num">6.2</span> Replacing</h2>
 <p>Replacing uses the same prompt as searching. In NORMAL state press <kbd>r r</kbd>
 (non-modal: <kbd>C-z r r</kbd>). The prompt reads <code>Regex replace on this line:</code>. Type the
@@ -3335,12 +3345,17 @@ searched there. A match never runs from one file into the next. <code>\A</code> 
 file before, and <code>foo\n</code> does not find a last line that has no line break
 after it.</p>
 <p>Files that are not text are not searched: binary files, UTF-16 text (it holds
-zero bytes), pictures, archives and encrypted files, and files you may not
-read. The question counts them in brackets, as in <code>[3 files not searched]</code>,
-and so does the first line of the list. At most <code>*search-files-lines-limit*</code>
-lines are listed. When the search stops there, the question says
-<code>[first 2,000 lines only]</code>, the first line of the list says so too, and
-<kbd>M-g n</kbd> says <code>Line 5 of the first 2,000 found</code>.</p>
+zero bytes), pictures, archives and encrypted files, and files you may not read.
+The question counts them in brackets, as in <code>[3 files not searched]</code>, and so
+does the first line of the list. It counts what it skipped too, as in
+<code>[12 left out]</code>, and the first line of the list says how many of each kind:
+hidden, backups, symbolic links and those <code>.gitignore</code> leaves out. A directory
+skipped counts as one. Text in another encoding than UTF-8, such as Latin-1, is
+searched as the bytes stored, so a letter outside ASCII is found only where it
+is written in UTF-8. At most <code>*search-files-lines-limit*</code> lines are listed. When
+the search stops there, the question says <code>[first 2,000 lines only]</code>, the first
+line of the list says so too, and <kbd>M-g n</kbd> says
+<code>Line 5 of the first 2,000 found</code>.</p>
 <p>Each key you type stops the search before it and starts a new one, even in
 the middle of a pattern that is slow on some line. A pattern that takes more
 than two seconds on one stretch of text, such as <code>^(a+)+$</code> on a long line it
@@ -3794,7 +3809,7 @@ not saved to its auto-saved copy, as <kbd>n</kbd> does above, and ends.</p>
 <tbody>
 <tr><td>none</td><td><kbd>C-x k</kbd></td><td><code>kill-buffer</code></td><td>Kill the current buffer, asking first when it has changes not saved.</td></tr>
 <tr><td>none</td><td><kbd>C-x p k</kbd></td><td><code>kill-project-buffers</code></td><td>Kill every buffer of the project the current buffer is in (a directory above it holding one of <strong>PROJECT-ROOT-MARKERS</strong>, .git or .project), its files, its directories listed (C-x d), and the buffers standing in them; after asking, saying how many are modified, each modified one asked about as it goes.</td></tr>
-<tr><td>none</td><td><kbd>C-x s</kbd></td><td><code>save-some-buffers</code></td><td>Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: the files a rename across a project changed, say.</td></tr>
+<tr><td>none</td><td><kbd>C-x s</kbd></td><td><code>save-some-buffers</code></td><td>Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: after a rename across a project, the files it changed.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-c</kbd></td><td><code>save-buffers-kill-editor</code></td><td>Exit the editor, asking first, once, whether to save the changes of the buffers visiting files, and of those made by C-x n e (SAVE-BEFORE-GOING): y saves them, and stays when a save is refused or fails; n leaves them in auto-saved copies, which M-x recover-file takes back; C-g stays.</td></tr>
 </tbody></table></div>
 <h2 id="07-buffers-and-sessions--recent-files-and-places"><span class="num">7.5</span> Recent files and places</h2>
@@ -4161,7 +4176,8 @@ says how a count is typed.</p>
 work with. You type <kbd>C-u</kbd>, then the number, then the key or command. In NORMAL
 state <kbd>C-u 5 j</kbd> moves five lines down. <kbd>C-u</kbd> alone means 4 and <kbd>C-u C-u</kbd> means
 16, and a minus sign makes the count negative, which turns many commands
-around. Chapter 2 shows counts with moves, and the other chapters name what a
+around. Bound to another key, <code>universal-argument</code> multiplies the count by 4
+each time in the same way. Chapter 2 shows counts with moves, and the other chapters name what a
 count does for their commands, such as how many cursors to add or how many
 lines to kill. The count is always taken by the command that follows it.</p>
 <p><kbd>.</kbd> (non-modal: <kbd>C-x z</kbd>) runs the last command again, with the count it had. It
@@ -4547,6 +4563,8 @@ follows it, <kbd>TAB</kbd> goes to the next link, and <kbd>B</kbd> comes back to
 came from. <kbd>h</kbd>, <kbd>j</kbd>, <kbd>k</kbd> and <kbd>l</kbd> move the cursor as in any text. <kbd>n</kbd> and <kbd>p</kbd>
 go to the next and the previous section, <kbd>r</kbd> lays the page out again if you
 changed the size of the window, and <kbd>q</kbd> closes it.</p>
+<p>A page has one buffer, <code>*Man ls(1)*, however it was asked for (=ls(1)</code> or
+<code>1 ls</code>); asking for <code>ls</code> alone shows a page already open in any section.</p>
 <p>If you open the source of a page, a file such as <code>tool.1</code>, <kbd>M-x man</kbd> offers
 that file first, so that you can see what you wrote as it will look.</p>
 <p>The page is made by the system's <code>man</code> and <code>groff</code>, run with no network and
@@ -4615,7 +4633,10 @@ says it is on, and <kbd>M-x debug-mode</kbd> again turns it off. <code>*debug-mo
 <code>t</code> turns it on when Tuatara starts, and <code>*debug-log-limit*</code> is how many lines
 <code>*Debug*</code> keeps. While nothing shows them, as in a daemon no client looks at,
 about 5,000 lines wait for <code>*Debug*</code>; the oldest are then left out and a line
-says how many, while the file keeps them all.</p>
+says how many, while the file keeps them all. A line of the file that goes
+on from the one before begins with a tab, and a control character in a
+report, as in a file's name, is written as <code>*Debug*</code> shows it (<code>^[</code> for
+escape), so the file can be read in a terminal safely.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -5158,7 +5179,8 @@ changed. The extension is kept. A buffer that shows the file follows the new
 name, and the list of recent files is updated.</p>
 <p><kbd>C-x n k</kbd> changes only the keywords. It keeps the titles and asks once for new
 keywords, which it gives to the file, or to every marked file when you use it
-in a directory listing. Use it to put a whole month of letters under <code>done</code>.</p>
+in a directory listing. Use it to put a whole month of letters under <code>done</code>.
+Giving no keywords takes them off every file, after a question.</p>
 <div class="try">
 <h3>Try it, with some notes</h3>
 <ol>
@@ -5299,6 +5321,12 @@ over, whatever the file now holds. Answer <code>yes</code> to write it whole.</p
 <p>When the server refuses the new file for another reason, such as a full disk or
 a quota, nothing is written in place. The save fails, the echo area says why,
 and the file on the server is as it was.</p>
+<p>If the connection is lost while the new file is being written, the file on the
+server is as it was, and the new file is left beside it, named as the file
+with a dot before it and random letters after. Tuatara takes it away the next
+time it connects to that server, in this session or a later one: it keeps the
+list in <code>remote-left</code> in its state directory. Only a plain file on that list
+that still has such a name is taken away, never a link or a directory.</p>
 <p>Tuatara keeps the file you work on as a copy under <code>~/.cache/tuatara/remote/</code>,
 which only you can read. The copy stays in the cache when you kill the buffer,
 so that opening the file again need not fetch it again (see &quot;The cache&quot; below).
@@ -5592,7 +5620,11 @@ Say no if you are not sure, since a wiped file cannot be recovered and a solid
 state disk may keep old copies anyway. <kbd>M-x wipe-file</kbd> does that wipe by itself.
 <kbd>M-x gpg-decrypt-file</kbd> writes a decrypted copy, after warning you that its text
 is then on disk: for one file to a name you give, for several to their names
-without <code>.gpg</code>. To read an encrypted file, open the <code>.gpg</code> file instead.</p>
+without <code>.gpg</code>. Of several that would get one name (<code>a.gpg</code> and <code>a.asc</code>), only
+the first is decrypted and the others are named as left out. To read an
+encrypted file, open the <code>.gpg</code> file instead. While its buffer still waits for
+the passphrase, or shows that it could not be decrypted, nothing is saved from
+it, so those words never take the place of the encrypted file.</p>
 <p>You can also encrypt part of a buffer. Select some text and use
 <kbd>M-x gpg-encrypt-region</kbd>. The text becomes a block that starts with
 <code>-----BEGIN PGP MESSAGE-----</code>. This is useful for one paragraph of a note that
@@ -5786,7 +5818,9 @@ for every file in that command. <kbd>--hex</kbd> opens them in the hex view inst
 text. A single <code>-</code> reads what another program sends: <code>ls | tuatara -</code> shows the
 output in a buffer called <code>*stdin*</code>. After <code>--</code>, every word is a file, so
 <code>tuatara -- -odd.txt</code> opens a file named <code>-odd.txt</code>. Options may stand anywhere
-before <code>--</code>. <kbd>--safe</kbd> and <kbd>--hex</kbd> hold for every file of the call.</p>
+before <code>--</code>. <kbd>--safe</kbd> and <kbd>--hex</kbd> hold for every file of the call, and are
+refused with <kbd>--diff</kbd>, <kbd>--merge</kbd> and <kbd>--tutor</kbd>, which open no files of their
+own.</p>
 <p><kbd>tuatara --tutor</kbd> starts in the tutor, chapter 8. <kbd>tuatara -Q</kbd>, or <kbd>--no-init</kbd>,
 starts without the init file and so without packages. What Tuatara keeps
 between sessions is kept apart for that run, and the real files are neither
@@ -6441,9 +6475,10 @@ it to <code>nil</code>, every deletion is for good, after asking twice.</p>
 <p><kbd>g t</kbd> lists the trash, as the buffer list lists buffers: a section for your
 own trash and a section for each drive that has one. The thing that was put
 in last is at the top, and each line says when it was deleted and where it
-was. In the list, <kbd>R</kbd> puts the marked things back where they were, <kbd>D</kbd>
-deletes them for good and <kbd>x</kbd> deletes those marked with <code>D</code>. <kbd>X</kbd> empties the
-whole trash and asks twice. <kbd>RET</kbd> opens a thing safely so that you can look
+was. In the list, <kbd>R</kbd> puts the marked things back where they were, in the
+background as a rimu operation that ends with <code>Put back 2 files; left alone:</code>
+and what was not put back, <kbd>D</kbd> deletes them for good and <kbd>x</kbd> deletes those
+marked with <code>D</code>. <kbd>X</kbd> empties the whole trash and asks twice. <kbd>RET</kbd> opens a thing safely so that you can look
 at it before you decide. <kbd>q</kbd> returns to your directory.</p>
 <p>A file that you trash on a USB stick goes to the stick's own trash and comes
 back to where it was. That is why the trash list has a section for each
@@ -7471,7 +7506,9 @@ are shown by their codes. Control characters and terminal escape sequences are
 shown as text, such as <code>^[</code>, and do nothing. The line and paragraph separators
 are shown by their codes, <code>&lt;2028&gt;</code> and <code>&lt;2029&gt;</code>, in every buffer, so that no
 text is drawn on the row below. A file name from elsewhere shows each of these
-by its code in lists, prompts and messages, the tags of a flag apart. Text
+by its code in lists, prompts and messages, the tags of a flag apart. So does
+what a program or an error says when it is kept to one line, in a message or
+the debug log, a line separator or a mark that turns text round among it. Text
 copied in Tuatara on another machine and pasted here loses only the marks that
 turn text round and the zero-width characters that belong to no language's
 text (U+200B, U+2060 to U+2064 and the byte-order mark). A soft hyphen or a
@@ -7506,8 +7543,24 @@ where you want to try changes in it. It is still never auto-saved, and <kbd>C-x
 C-s</kbd> never writes it to its file, here or on another machine: the echo area
 says so. <kbd>C-x C-w</kbd> saves it as another file, never as the file itself under
 another name: a link to it, a second name of it, or a path that leads to it
-another way is refused, and the echo area says the file was not written over.
-<kbd>M-x end-safe-visit</kbd> opens the file as usual: it gets its mode, its colours and
+another way is refused, and the echo area says the file was not written over.</p>
+<p>The buffer then visits the copy, and <kbd>C-x C-s</kbd> saves the copy. The file you
+first opened safely is still never written from it, under any name. What
+happens to the copy depends on what it holds:</p>
+<ul>
+<li>A copy of text asks <code>Keep the copy safe? (y or n)</code>. <kbd>y</kbd>, or <kbd>RET</kbd>, keeps it
+  opened safely, and editable where you may write it. <kbd>n</kbd> opens it as an
+  ordinary file: it gets its mode, and its file settings are read as
+  <code>*file-local-variables*</code> says. Answer <kbd>n</kbd> only when you trust what the text
+  says.</li>
+<li>A copy of a file's own bytes, a binary file or a file of evidence, is not
+  asked about. It stays opened safely, because it holds everything the file
+  held, macros included, and the echo area says so.</li>
+</ul>
+<p>The same question comes when you save an Office document read as text
+(chapter 16) with <kbd>C-x C-w</kbd>. That copy holds only the text, so the document's
+macros, links and pictures are left behind.</p>
+<p><kbd>M-x end-safe-visit</kbd> opens the file as usual: it gets its mode, its colours and
 version control, and it is editable if you may write the file. Your cursor
 position, your unsaved changes and your undo history stay as they are. A file
 with a view of its own, such as a PDF, a picture or an Outlook mailbox, is
@@ -7694,11 +7747,13 @@ byte shows). A copy that differs is taken away. Nothing is written over a file
 that is already there. Next to the copies is a log,
 <code>copied-from-evidence-DATE-TIME.log</code>, readable by you alone. It says for each
 file what it was, where it came from, its size, both sums and the time. A
-directory is not copied: mark the files in it.</p>
+control character in a name is written as <code>^J</code> and the like, so that each file
+keeps one line. A directory is not copied: mark the files in it.</p>
 <p>Saving a file of evidence under a new name in your work directory with <kbd>C-x C-w</kbd>
-is also a copy. The buffer then visits the copy. It is still opened safely,
-because the text is the evidence's, but the word <code>Evidence</code> is gone and you can
-edit it. Use <kbd>M-x end-safe-visit</kbd> when you decide it is safe to open as usual.</p>
+is also a copy, and nothing is asked. The buffer then visits the copy. It is
+still opened safely, because it holds the evidence's own bytes, but the word
+<code>Evidence</code> is gone, you can edit it, and <kbd>C-x C-s</kbd> saves the copy. Use
+<kbd>M-x end-safe-visit</kbd> when you decide it is safe to open as usual.</p>
 <h3 id="12-files-you-do-not-trust--what-the-guard-does-not-cover"><span class="num">12.3.4</span> What the guard does not cover</h3>
 <p>The guard is Tuatara's own. Be clear about its edges.</p>
 <ul>
@@ -7748,7 +7803,8 @@ with <code>chmod -R a-w evidence/</code>. Tuatara's guard does not replace it.</
    refused: the echo area says the file is opened safely and stays so, being
    evidence.</li>
 <li>Press <kbd>C-x C-w</kbd> and type <code>~/cases/2026-0001/work/report.txt</code> and <kbd>RET</kbd>. The
-   copy is written. The buffer is now the copy: <code>Evidence</code> is gone.</li>
+   copy is written, nothing asked. The buffer is now the copy: <code>Evidence</code> is
+   gone, <code>Safe</code> stays.</li>
 <li>Open the original again, and press <kbd>M-x copy-from-evidence</kbd>. Give
    <code>~/cases/2026-0001/work/more/</code> as the directory. Look in it with <kbd>C-x d</kbd> for the
    copy and the log.</li>
@@ -7856,7 +7912,8 @@ starts with nothing in its environment but its own, in a process group of its
 own, held to its own time and memory as a decoder outside is, and under the
 same refusal of system calls, so it cannot make a new room either. Within the
 room, Landlock holds each program to its own files: it reads the system's
-programs, libraries and settings (<code>/usr</code>, <code>/etc</code>), <code>/proc</code>, the few devices
+programs, libraries and settings (<code>/usr</code>, and of <code>/etc</code> only
+<code>ld.so.cache</code>, <code>alternatives</code> and <code>fonts</code>), <code>/proc</code>, the few devices
 every program needs and what it is given, and writes only in a new directory
 made for that one run, its home and its place for scratch files, and in an
 empty directory of its own when the package gives it one; no two runs share
@@ -9917,7 +9974,8 @@ typing <code>[</code> right after the bullet and its space (<code>- [</code>) ma
 <code>- [ ]</code>, and leaves the cursor after it, ready for the words. At <code>nil</code> the
 bracket is typed like any other character and you write the box yourself.</p>
 <p><kbd>C-c C-c</kbd> on the item's line ticks the box, which then reads <code>[X]</code>, or clears
-it again. In NORMAL state <kbd>RET</kbd> on the line goes round three states: empty,
+it again. A counter before the box, as in <code>1. [@3] [ ] Buy milk</code>, is left as it
+is, and <kbd>C-c C-c</kbd>, <kbd>RET</kbd> and the agenda find the box after it. In NORMAL state <kbd>RET</kbd> on the line goes round three states: empty,
 <code>[-]</code> for half done, and ticked.</p>
 <p><code>*org-return-cycles-checkboxes*</code> is the setting for <kbd>RET</kbd>. At <code>t</code>, the
 standard, <kbd>RET</kbd> in NORMAL state on an item with a box goes round the three
@@ -10287,6 +10345,8 @@ is shown as you type, so you can see that it is right before you press
 <tr><td><code>every second day</code></td><td>Every other day</td></tr>
 <tr><td><code>first monday every month</code></td><td>That day of each month</td></tr>
 </tbody></table></div>
+<p>A number after a full date is not read as a day: <code>2026-10-20 14</code> names no
+date, so write the time with its minutes, <code>2026-10-20 14:00</code>.</p>
 <p>A time from now is a number with a unit: <code>50m</code>, <code>1h3m</code>, <code>90m</code>, <code>2h</code>, <code>10s</code>
 or <code>1d</code>. It is written as the timestamp it comes to, rounded up to the next
 minute: at 22:37, <code>50m</code> gives <code>&lt;2026-11-25 Wed 23:28&gt;</code>. Here <code>m</code> is minutes,
@@ -10784,7 +10844,8 @@ where to file it. Six come with Tuatara.</p>
 <tr><td>none</td><td><kbd>j</kbd></td><td>An entry in your journal</td><td>In today's journal entry</td></tr>
 <tr><td>none</td><td><kbd>r</kbd></td><td>A reminder, after asking what and when</td><td>Under Reminders in your agenda file</td></tr>
 </tbody></table></div>
-<p>&quot;Your agenda file&quot; is the first file named in <code>*org-agenda-files*</code>. After
+<p>&quot;Your agenda file&quot; is the first file named in <code>*org-agenda-files*</code>, or,
+when that holds none, the first one the agenda's file functions give. After
 you choose a template, a window called <code>*Capture*</code> opens below, in INSERT
 state, with the template filled in. Its top line tells you the keys. Write
 what you have to say and finish with one of them.</p>
@@ -11128,6 +11189,7 @@ every link of the buffer as it is written, and the same key hides them again.</p
 <tr><td><code>[[file:chores.org]]</code></td><td>Another file</td></tr>
 <tr><td><code>[[file:chores.org::*Mow the lawn]]</code></td><td>A heading in another file</td></tr>
 <tr><td><code>[[https://orgmode.org][Org]]</code></td><td>A web page</td></tr>
+<tr><td><code>[[mailto:ann@example.org]]</code></td><td>The mail program, given only the fields <code>to</code>, <code>cc</code>, <code>bcc</code>, <code>subject</code>, <code>body</code> and <code>in-reply-to</code></td></tr>
 </tbody></table></div>
 <p>On the web page an export makes, a heading's <code>CUSTOM_ID</code> is its id as
 written, so a link from elsewhere to <code>page.html#beds</code> reaches it.</p>
@@ -11801,6 +11863,9 @@ as it is now.</p>
 <p>From an Org file, <kbd>M-x show-line-in-pdf</kbd> does the same for a PDF exported in
 this session, exporting it again the same way when the note has changed, and
 <kbd>C-c C-v</kbd> in the PDF then opens the Org file, not the LaTeX written from it.
+When only a subtree or the selected lines were exported and they have changed,
+it says so and leaves the export to you, as the part cannot be told again from
+what is selected now.
 There is no key for it in Org files.</p>
 <p>When the PDF was made some other way, without the note of where the lines
 went, Tuatara says so and names the command that makes the PDF again.
@@ -11899,8 +11964,14 @@ templates call it <code>\hide{...}</code>, add it:
 later. <kbd>M-x export-check-redactions</kbd> looks for every hidden text that also
 appears unhidden and lists the places. It finds a name split over two lines,
 tied with <code>~</code> or written with a no-break space, and each long word of a hidden
-name alone: hiding &quot;Dr Otago&quot; finds &quot;Otago&quot; written elsewhere. It looks in the background, so you can
-go on writing; the list comes when it is done. The export runs the same check in
+name alone: hiding &quot;Dr Otago&quot; finds &quot;Otago&quot; written elsewhere, and so does
+hiding &quot;Otago: the suspect&quot;, &quot;Otago/Smith&quot; or &quot;Smith-Otago&quot;. A name is found
+however it is written: with its letters composed or decomposed (Å as one
+character or as A and a ring), with a soft hyphen or a zero-width space in
+it, with a curly apostrophe, and in a LaTeX file with its letters written as
+commands (<code>J\&quot;org</code>, <code>\AA sa</code>) or broken by <code>\-</code>, <code>{}</code> or a comment at a
+line end. It looks in the background, so you can go on writing; the list
+comes when it is done. The export runs the same check in
 the background before it writes anything, and when it finds such a place
 it lists them and asks whether to go on. Only the enhanced export hides
 text. The plain export refuses a note that asks for it.</p>
@@ -13552,14 +13623,14 @@ line the header once more. If none of your files has a header, set
 <tr><th>Face</th><th>What it paints</th></tr>
 </thead>
 <tbody>
-<tr><td><code>:csv-column-0</code></td><td>Delimited data: columns 0, 8, 16 …</td></tr>
-<tr><td><code>:csv-column-1</code></td><td>Delimited data: columns 1, 9, 17 …</td></tr>
-<tr><td><code>:csv-column-2</code></td><td>Delimited data: columns 2, 10, 18 …</td></tr>
-<tr><td><code>:csv-column-3</code></td><td>Delimited data: columns 3, 11, 19 …</td></tr>
-<tr><td><code>:csv-column-4</code></td><td>Delimited data: columns 4, 12, 20 …</td></tr>
-<tr><td><code>:csv-column-5</code></td><td>Delimited data: columns 5, 13, 21 …</td></tr>
-<tr><td><code>:csv-column-6</code></td><td>Delimited data: columns 6, 14, 22 …</td></tr>
-<tr><td><code>:csv-column-7</code></td><td>Delimited data: columns 7, 15, 23 …</td></tr>
+<tr><td><code>:csv-column-0</code></td><td>Delimited data: the 1st, 9th, 17th …</td></tr>
+<tr><td><code>:csv-column-1</code></td><td>Delimited data: the 2nd, 10th, 18th …</td></tr>
+<tr><td><code>:csv-column-2</code></td><td>Delimited data: the 3rd, 11th, 19th …</td></tr>
+<tr><td><code>:csv-column-3</code></td><td>Delimited data: the 4th, 12th, 20th …</td></tr>
+<tr><td><code>:csv-column-4</code></td><td>Delimited data: the 5th, 13th, 21st …</td></tr>
+<tr><td><code>:csv-column-5</code></td><td>Delimited data: the 6th, 14th, 22nd …</td></tr>
+<tr><td><code>:csv-column-6</code></td><td>Delimited data: the 7th, 15th, 23rd …</td></tr>
+<tr><td><code>:csv-column-7</code></td><td>Delimited data: the 8th, 16th, 24th …</td></tr>
 <tr><td><code>:csv-separator</code></td><td>Delimited data coloured sparsely (set-colouring): the separators between fields.</td></tr>
 </tbody></table></div>
 <h2 id="16-data-pictures-and-pdfs--showing-only-some-records"><span class="num">16.2</span> Showing only some records</h2>
@@ -13899,7 +13970,9 @@ works out how much memory the drawing needs. A picture that needs more than
 <code>*picture-memory*</code> is not drawn, and the line above says how large it is and
 what it would take. The standard is 4 GB, enough for a photo of about 85
 million pixels. This guards against a small file that claims to be an enormous
-picture.</p>
+picture.
+A picture with a side over 32,767 pixels is not drawn, whether it comes from a
+file or from a window's editor.</p>
 <div class="try">
 <h3>Try it, with a holiday photo</h3>
 <ol>
@@ -14120,6 +14193,11 @@ writes what it finds as an outline: the headings of a Word document, the sheets
 and cells of a workbook, the slides of a presentation. That is the view for
 copying a paragraph out, or for searching a workbook for a number. It is
 read-only. <kbd>T</kbd> there goes back to the pages.</p>
+<p><kbd>C-x C-w</kbd> saves the text as a file of its own; the document is never written.
+It asks <code>Keep the copy safe? (y or n)</code>: <kbd>y</kbd>, or <kbd>RET</kbd>, keeps the copy opened
+safely, <kbd>n</kbd> opens it as an ordinary Org file, its file settings read as
+<code>*file-local-variables*</code> says. The copy holds only the text, so the
+document's macros, links and pictures are left behind (chapter 12).</p>
 <p>Without LibreOffice, the document opens as text straight away, and the echo
 area says why. You can ask for that always by setting <code>*office-view-pages*</code>
 to <code>nil</code>, which also means LibreOffice is never run. The older kinds of Office
@@ -14336,8 +14414,12 @@ screen high. If you were looking at <code>~/letters/council.txt</code>, the shel
 <code>~/letters/</code>. Type <code>ls</code> and you see your letters.</p>
 <p>Each <code>M-x terminal</code> opens another terminal, with a name of its own:
 <code>*terminal*</code>, <code>*terminal*&lt;2&gt;</code>, and so on. When the program ends, for example
-when you type <code>exit</code>, the buffer and its window go with it. Killing the
-buffer with <code>C-x k</code> ends the program too, without asking.</p>
+when you type <code>exit</code>, the buffer and its window go with it, and the echo area
+says how it ended. The buffer goes when the shell ends, also while a program the
+shell left running in the background (a job, or one started with <code>nohup</code>) still
+holds the terminal. That program is told that the terminal is gone, as a closed
+terminal window tells it. Killing the buffer
+with <code>C-x k</code> ends the program too, without asking.</p>
 <p>A terminal opened from a file you opened safely (chapter 12), or from a
 directory you listed as safe or as evidence, starts in your home directory
 instead. The shell's prompt and its helpers then read nothing from that
@@ -14868,7 +14950,8 @@ explains the safe visit.</p>
 <p>A <em>client</em> is one screen showing the daemon, with a frame of its own and
 buffers of its own. When you close a client, its buffers stay in the daemon.
 Another client can take them up. A client started while the daemon is still
-starting waits for it and says so.</p>
+starting waits for it and says so. One that is greeted while the daemon stops
+is told <code>The daemon is stopping</code>.</p>
 <h3 id="18-the-daemon-and-other-machines--names-for-several-daemons"><span class="num">18.1.2</span> Names for several daemons</h3>
 <p>You can run more than one daemon. Give each a name, made of letters, digits,
 <code>-</code> and <code>_</code>, at most forty characters long. A daemon with no name is called
@@ -15018,7 +15101,10 @@ press <kbd>C-c K</kbd>. That client stays until it ends. With <code>:all</code> 
 choose.</p>
 <p>The buffers of encrypted files are an exception. They close with their client,
 and what was copied from them goes too, so that their text does not outlive
-the person who opened them.</p>
+the person who opened them. One with changes not saved is asked about first:
+<kbd>s</kbd> saves it, <kbd>l</kbd> closes it without saving, <kbd>C-g</kbd> keeps the client. When the
+save is refused, the client stays; when it goes on in the background, the
+client closes once it is done.</p>
 <h3 id="18-the-daemon-and-other-machines--commands-and-settings-for-clients"><span class="num">18.2.2</span> Commands and settings for clients</h3>
 <div class="tablewrap"><table>
 <thead>
@@ -15875,8 +15961,9 @@ Its manual is at
 <a href="https://tuatara-editor.github.io/tuatara-csvdt/">tuatara-editor.github.io/tuatara-csvdt</a>.</p>
 <h3 id="19-packages--csv-columns"><span class="num">19.8.3</span> csv-columns</h3>
 <p>csv-columns rearranges the columns of every record the way awk's <code>print</code>
-does. <kbd>C-c r a</kbd> asks for the columns, counted from 0, so that <code>$0,$2,$1</code> swaps
-the second and third. It needs nothing installed. A large file is done in the
+does. <kbd>C-c r a</kbd> asks for the columns, numbered as <code>*column-number-start*</code>
+says, from 1 by default, so that <code>$1,$3,$2</code> swaps the second and third. It
+needs nothing installed. A large file is done in the
 background, and each run is one step to undo.
 Its manual is at
 <a href="https://tuatara-editor.github.io/tuatara-csv-columns/">tuatara-editor.github.io/tuatara-csv-columns</a>.</p>
@@ -16825,7 +16912,7 @@ October, and the calendar shows its month.</p>
 <p>Days that have something on them are marked. An agenda entry (chapter 14) marks
 its day, and a journal entry (the next section) underlines it. <kbd>RET</kbd> on a day
 opens what it is marked for. When a day has both, Tuatara asks which, and each
-answer is one key. <kbd>n</kbd> opens the journal entry for the day at the cursor, or
+answer is one key, or a number for an opener that has no key. <kbd>n</kbd> opens the journal entry for the day at the cursor, or
 makes it. <kbd>m</kbd> marks the days that have agenda entries and <kbd>u</kbd> takes the marks
 off. <kbd>p d</kbd> says which day of the year the cursor is on, and <kbd>p c</kbd> says the week
 and the ISO date.</p>
@@ -16862,7 +16949,7 @@ which is quicker if you have a large agenda:</p>
 <tr><td>none</td><td><kbd>g d</kbd></td><td><code>calendar-goto-date</code></td><td>Move point to a date asked for: 2026-12-24, 2026-12, or as any date asked for is read (tomorrow, fri, +3d, dec 24).</td></tr>
 <tr><td>none</td><td><kbd>M-x calendar-jump-back</kbd></td><td><code>calendar-jump-back</code></td><td>Go back to the day point was on before it last moved; again, and back to the day after once more.</td></tr>
 <tr><td>none</td><td><kbd>o</kbd>, <kbd>C-c o</kbd></td><td><code>calendar-other-month</code></td><td>Show the months around a month asked for, point on its first day: jan '27 (or jan 27, january 2027) for January 2027, jan for this year's, 2027-03, or a date (2027-03-14, fri, +3m) for its month.</td></tr>
-<tr><td>none</td><td><kbd>RET</kbd></td><td><code>calendar-open-day</code></td><td>Open what the day at point is marked for: its agenda, its journal entry, whichever it has (<strong>CALENDAR-DAY-OPENERS</strong>); with more than one, asked which, each by the key that opens it alone.</td></tr>
+<tr><td>none</td><td><kbd>RET</kbd></td><td><code>calendar-open-day</code></td><td>Open what the day at point is marked for: its agenda, its journal entry, whichever it has (<strong>CALENDAR-DAY-OPENERS</strong>); with more than one, asked which, each by the key that opens it alone, or by its number when it has none.</td></tr>
 <tr><td>none</td><td><kbd>n</kbd>, <kbd>C-c n</kbd></td><td><code>calendar-journal-entry</code></td><td>Open the journal's entry for the calendar's day at point, or make it: the calendar leaves its window, the entry shown where you were.</td></tr>
 <tr><td>none</td><td><kbd>m</kbd>, <kbd>C-c m</kbd></td><td><code>calendar-mark-days</code></td><td>Mark the days with agenda entries in the calendar (as standard, with <strong>CALENDAR-MARK-DAYS</strong>).</td></tr>
 <tr><td>none</td><td><kbd>u</kbd>, <kbd>C-c u</kbd></td><td><code>calendar-unmark</code></td><td>Take the marks off the calendar's days, until m puts them back.</td></tr>
@@ -17659,7 +17746,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x calendar-jump-back</kbd></td><td><code>calendar-jump-back</code></td><td>Go back to the day point was on before it last moved; again, and back to the day after once more.</td></tr>
 <tr><td>none</td><td><kbd>m</kbd>, <kbd>C-c m</kbd></td><td><code>calendar-mark-days</code></td><td>Mark the days with agenda entries in the calendar (as standard, with <strong>CALENDAR-MARK-DAYS</strong>).</td></tr>
 <tr><td>none</td><td><kbd>&lt;next&gt;</kbd></td><td><code>calendar-next-months</code></td><td>Show the months after those shown, as many as are shown (<strong>CALENDAR-MONTHS</strong>, three as standard); with a count, that many times as many.</td></tr>
-<tr><td>none</td><td><kbd>RET</kbd></td><td><code>calendar-open-day</code></td><td>Open what the day at point is marked for: its agenda, its journal entry, whichever it has (<strong>CALENDAR-DAY-OPENERS</strong>); with more than one, asked which, each by the key that opens it alone.</td></tr>
+<tr><td>none</td><td><kbd>RET</kbd></td><td><code>calendar-open-day</code></td><td>Open what the day at point is marked for: its agenda, its journal entry, whichever it has (<strong>CALENDAR-DAY-OPENERS</strong>); with more than one, asked which, each by the key that opens it alone, or by its number when it has none.</td></tr>
 <tr><td>none</td><td><kbd>o</kbd>, <kbd>C-c o</kbd></td><td><code>calendar-other-month</code></td><td>Show the months around a month asked for, point on its first day: jan '27 (or jan 27, january 2027) for January 2027, jan for this year's, 2027-03, or a date (2027-03-14, fri, +3m) for its month.</td></tr>
 <tr><td>none</td><td><kbd>&lt;prior&gt;</kbd></td><td><code>calendar-previous-months</code></td><td>Show the months before those shown, as many as are shown (<strong>CALENDAR-MONTHS</strong>, three as standard); with a count, that many times as many.</td></tr>
 <tr><td>none</td><td><kbd>p d</kbd></td><td><code>calendar-print-day-of-year</code></td><td>Say which day of its year the day at point is.</td></tr>
@@ -18416,7 +18503,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x C-s</kbd></td><td><code>save-buffer</code></td><td>Save the current buffer to its file, asking for one if it has none, as C-x C-f asks.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-c</kbd></td><td><code>save-buffers-kill-editor</code></td><td>Exit the editor, asking first, once, whether to save the changes of the buffers visiting files, and of those made by C-x n e (SAVE-BEFORE-GOING): y saves them, and stays when a save is refused or fails; n leaves them in auto-saved copies, which M-x recover-file takes back; C-g stays.</td></tr>
 <tr><td>none</td><td><kbd>M-x save-named-pattern</kbd></td><td><code>save-named-pattern</code></td><td>Save a pattern under a name, so that <code>[[:NAME:]]</code> stands for it in every regular expression searched for after, in this session and the next: the pattern is asked for as a filter's is, M-r switching between a regular expression and literal text, then its name, small letters and then digits too, and what it finds, in words.</td></tr>
-<tr><td>none</td><td><kbd>C-x s</kbd></td><td><code>save-some-buffers</code></td><td>Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: the files a rename across a project changed, say.</td></tr>
+<tr><td>none</td><td><kbd>C-x s</kbd></td><td><code>save-some-buffers</code></td><td>Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: after a rename across a project, the files it changed.</td></tr>
 <tr><td>none</td><td><kbd>&lt;wheel-up&gt;</kbd>, <kbd>&lt;wheel-down&gt;</kbd></td><td><code>scroll-by-wheel</code></td><td>Scroll the window under the mouse, else the selected one, as the mouse wheel turned: <strong>WHEEL-SCROLL-LINES</strong> lines on for &lt;wheel-down&gt;, back for &lt;wheel-up&gt;; that window's point stays in view.</td></tr>
 <tr><td>none</td><td><kbd>M-v</kbd>, <kbd>&lt;prior&gt;</kbd></td><td><code>scroll-down-command</code></td><td>Scroll the window backward by nearly a screenful: by the rows it shows, where long lines wrap.</td></tr>
 <tr><td>none</td><td><kbd>C-M-v</kbd></td><td><code>scroll-other-window</code></td><td>Scroll the next window forward by nearly a screenful, leaving the selected one as it is.</td></tr>

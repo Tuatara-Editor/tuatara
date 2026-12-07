@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -144,7 +144,9 @@ are shown by their codes. Control characters and terminal escape sequences are
 shown as text, such as <code>^[</code>, and do nothing. The line and paragraph separators
 are shown by their codes, <code>&lt;2028&gt;</code> and <code>&lt;2029&gt;</code>, in every buffer, so that no
 text is drawn on the row below. A file name from elsewhere shows each of these
-by its code in lists, prompts and messages, the tags of a flag apart. Text
+by its code in lists, prompts and messages, the tags of a flag apart. So does
+what a program or an error says when it is kept to one line, in a message or
+the debug log, a line separator or a mark that turns text round among it. Text
 copied in Tuatara on another machine and pasted here loses only the marks that
 turn text round and the zero-width characters that belong to no language's
 text (U+200B, U+2060 to U+2064 and the byte-order mark). A soft hyphen or a
@@ -179,8 +181,24 @@ where you want to try changes in it. It is still never auto-saved, and <kbd>C-x
 C-s</kbd> never writes it to its file, here or on another machine: the echo area
 says so. <kbd>C-x C-w</kbd> saves it as another file, never as the file itself under
 another name: a link to it, a second name of it, or a path that leads to it
-another way is refused, and the echo area says the file was not written over.
-<kbd>M-x end-safe-visit</kbd> opens the file as usual: it gets its mode, its colours and
+another way is refused, and the echo area says the file was not written over.</p>
+<p>The buffer then visits the copy, and <kbd>C-x C-s</kbd> saves the copy. The file you
+first opened safely is still never written from it, under any name. What
+happens to the copy depends on what it holds:</p>
+<ul>
+<li>A copy of text asks <code>Keep the copy safe? (y or n)</code>. <kbd>y</kbd>, or <kbd>RET</kbd>, keeps it
+  opened safely, and editable where you may write it. <kbd>n</kbd> opens it as an
+  ordinary file: it gets its mode, and its file settings are read as
+  <code>*file-local-variables*</code> says. Answer <kbd>n</kbd> only when you trust what the text
+  says.</li>
+<li>A copy of a file's own bytes, a binary file or a file of evidence, is not
+  asked about. It stays opened safely, because it holds everything the file
+  held, macros included, and the echo area says so.</li>
+</ul>
+<p>The same question comes when you save an Office document read as text
+(chapter 16) with <kbd>C-x C-w</kbd>. That copy holds only the text, so the document's
+macros, links and pictures are left behind.</p>
+<p><kbd>M-x end-safe-visit</kbd> opens the file as usual: it gets its mode, its colours and
 version control, and it is editable if you may write the file. Your cursor
 position, your unsaved changes and your undo history stay as they are. A file
 with a view of its own, such as a PDF, a picture or an Outlook mailbox, is
@@ -367,11 +385,13 @@ byte shows). A copy that differs is taken away. Nothing is written over a file
 that is already there. Next to the copies is a log,
 <code>copied-from-evidence-DATE-TIME.log</code>, readable by you alone. It says for each
 file what it was, where it came from, its size, both sums and the time. A
-directory is not copied: mark the files in it.</p>
+control character in a name is written as <code>^J</code> and the like, so that each file
+keeps one line. A directory is not copied: mark the files in it.</p>
 <p>Saving a file of evidence under a new name in your work directory with <kbd>C-x C-w</kbd>
-is also a copy. The buffer then visits the copy. It is still opened safely,
-because the text is the evidence's, but the word <code>Evidence</code> is gone and you can
-edit it. Use <kbd>M-x end-safe-visit</kbd> when you decide it is safe to open as usual.</p>
+is also a copy, and nothing is asked. The buffer then visits the copy. It is
+still opened safely, because it holds the evidence's own bytes, but the word
+<code>Evidence</code> is gone, you can edit it, and <kbd>C-x C-s</kbd> saves the copy. Use
+<kbd>M-x end-safe-visit</kbd> when you decide it is safe to open as usual.</p>
 <h3 id="what-the-guard-does-not-cover"><span class="num">12.3.4</span> What the guard does not cover</h3>
 <p>The guard is Tuatara's own. Be clear about its edges.</p>
 <ul>
@@ -421,7 +441,8 @@ with <code>chmod -R a-w evidence/</code>. Tuatara's guard does not replace it.</
    refused: the echo area says the file is opened safely and stays so, being
    evidence.</li>
 <li>Press <kbd>C-x C-w</kbd> and type <code>~/cases/2026-0001/work/report.txt</code> and <kbd>RET</kbd>. The
-   copy is written. The buffer is now the copy: <code>Evidence</code> is gone.</li>
+   copy is written, nothing asked. The buffer is now the copy: <code>Evidence</code> is
+   gone, <code>Safe</code> stays.</li>
 <li>Open the original again, and press <kbd>M-x copy-from-evidence</kbd>. Give
    <code>~/cases/2026-0001/work/more/</code> as the directory. Look in it with <kbd>C-x d</kbd> for the
    copy and the log.</li>
@@ -529,7 +550,8 @@ starts with nothing in its environment but its own, in a process group of its
 own, held to its own time and memory as a decoder outside is, and under the
 same refusal of system calls, so it cannot make a new room either. Within the
 room, Landlock holds each program to its own files: it reads the system's
-programs, libraries and settings (<code>/usr</code>, <code>/etc</code>), <code>/proc</code>, the few devices
+programs, libraries and settings (<code>/usr</code>, and of <code>/etc</code> only
+<code>ld.so.cache</code>, <code>alternatives</code> and <code>fonts</code>), <code>/proc</code>, the few devices
 every program needs and what it is given, and writes only in a new directory
 made for that one run, its home and its place for scratch files, and in an
 empty directory of its own when the package gives it one; no two runs share

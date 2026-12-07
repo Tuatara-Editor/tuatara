@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -246,12 +246,14 @@ so the two agree.</p>
 <tr><td><code>:search-other</code></td><td>The other matches of the current search in view.</td></tr>
 <tr><td><code>:search-outside-scope</code></td><td>Text outside the scope of a search or replacement limited to a line or the region, faded so that the scope stands out.</td></tr>
 </tbody></table></div>
-<p>When a region is active, a search stays inside it, and the text outside is
-faded (<code>:search-outside-scope</code>) so that you can see the limit. Everything you
-type at <kbd>C-s</kbd> is the pattern, a <code>/</code>, a <code>%</code> or a <code>-</code> at the start too, so a
-search for <code>-foo</code> finds <code>-foo</code>. A search from many cursors (chapter 5) lets
-the cursors go first, as <kbd>C-g C-g</kbd> does, and their selections too, and then
-searches from the real cursor.</p>
+<p>When a region is active, a search stays inside it, and the text outside is faded
+(<code>:search-outside-scope</code>) so that you can see the limit. A pattern sees nothing
+past the region's end: there <code>$</code>, <code>\b</code>, <code>\z</code> and a look ahead match as at the
+end of the text, even in the middle of a line. Everything you type at <kbd>C-s</kbd> is
+the pattern, a <code>/</code>, a <code>%</code> or a <code>-</code> at the start too, so a search for <code>-foo</code>
+finds <code>-foo</code>. A search from many cursors (chapter 5) lets the cursors go first,
+as <kbd>C-g C-g</kbd> does, and their selections too, and then searches from the real
+cursor.</p>
 <h2 id="replacing"><span class="num">6.2</span> Replacing</h2>
 <p>Replacing uses the same prompt as searching. In NORMAL state press <kbd>r r</kbd>
 (non-modal: <kbd>C-z r r</kbd>). The prompt reads <code>Regex replace on this line:</code>. Type the
@@ -508,12 +510,17 @@ searched there. A match never runs from one file into the next. <code>\A</code> 
 file before, and <code>foo\n</code> does not find a last line that has no line break
 after it.</p>
 <p>Files that are not text are not searched: binary files, UTF-16 text (it holds
-zero bytes), pictures, archives and encrypted files, and files you may not
-read. The question counts them in brackets, as in <code>[3 files not searched]</code>,
-and so does the first line of the list. At most <code>*search-files-lines-limit*</code>
-lines are listed. When the search stops there, the question says
-<code>[first 2,000 lines only]</code>, the first line of the list says so too, and
-<kbd>M-g n</kbd> says <code>Line 5 of the first 2,000 found</code>.</p>
+zero bytes), pictures, archives and encrypted files, and files you may not read.
+The question counts them in brackets, as in <code>[3 files not searched]</code>, and so
+does the first line of the list. It counts what it skipped too, as in
+<code>[12 left out]</code>, and the first line of the list says how many of each kind:
+hidden, backups, symbolic links and those <code>.gitignore</code> leaves out. A directory
+skipped counts as one. Text in another encoding than UTF-8, such as Latin-1, is
+searched as the bytes stored, so a letter outside ASCII is found only where it
+is written in UTF-8. At most <code>*search-files-lines-limit*</code> lines are listed. When
+the search stops there, the question says <code>[first 2,000 lines only]</code>, the first
+line of the list says so too, and <kbd>M-g n</kbd> says
+<code>Line 5 of the first 2,000 found</code>.</p>
 <p>Each key you type stops the search before it and starts a new one, even in
 the middle of a pattern that is slow on some line. A pattern that takes more
 than two seconds on one stretch of text, such as <code>^(a+)+$</code> on a long line it

@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -471,7 +471,8 @@ changed. The extension is kept. A buffer that shows the file follows the new
 name, and the list of recent files is updated.</p>
 <p><kbd>C-x n k</kbd> changes only the keywords. It keeps the titles and asks once for new
 keywords, which it gives to the file, or to every marked file when you use it
-in a directory listing. Use it to put a whole month of letters under <code>done</code>.</p>
+in a directory listing. Use it to put a whole month of letters under <code>done</code>.
+Giving no keywords takes them off every file, after a question.</p>
 <div class="try">
 <h3>Try it, with some notes</h3>
 <ol>
@@ -612,6 +613,12 @@ over, whatever the file now holds. Answer <code>yes</code> to write it whole.</p
 <p>When the server refuses the new file for another reason, such as a full disk or
 a quota, nothing is written in place. The save fails, the echo area says why,
 and the file on the server is as it was.</p>
+<p>If the connection is lost while the new file is being written, the file on the
+server is as it was, and the new file is left beside it, named as the file
+with a dot before it and random letters after. Tuatara takes it away the next
+time it connects to that server, in this session or a later one: it keeps the
+list in <code>remote-left</code> in its state directory. Only a plain file on that list
+that still has such a name is taken away, never a link or a directory.</p>
 <p>Tuatara keeps the file you work on as a copy under <code>~/.cache/tuatara/remote/</code>,
 which only you can read. The copy stays in the cache when you kill the buffer,
 so that opening the file again need not fetch it again (see &quot;The cache&quot; below).
@@ -905,7 +912,11 @@ Say no if you are not sure, since a wiped file cannot be recovered and a solid
 state disk may keep old copies anyway. <kbd>M-x wipe-file</kbd> does that wipe by itself.
 <kbd>M-x gpg-decrypt-file</kbd> writes a decrypted copy, after warning you that its text
 is then on disk: for one file to a name you give, for several to their names
-without <code>.gpg</code>. To read an encrypted file, open the <code>.gpg</code> file instead.</p>
+without <code>.gpg</code>. Of several that would get one name (<code>a.gpg</code> and <code>a.asc</code>), only
+the first is decrypted and the others are named as left out. To read an
+encrypted file, open the <code>.gpg</code> file instead. While its buffer still waits for
+the passphrase, or shows that it could not be decrypted, nothing is saved from
+it, so those words never take the place of the encrypted file.</p>
 <p>You can also encrypt part of a buffer. Select some text and use
 <kbd>M-x gpg-encrypt-region</kbd>. The text becomes a block that starts with
 <code>-----BEGIN PGP MESSAGE-----</code>. This is useful for one paragraph of a note that
@@ -1099,7 +1110,9 @@ for every file in that command. <kbd>--hex</kbd> opens them in the hex view inst
 text. A single <code>-</code> reads what another program sends: <code>ls | tuatara -</code> shows the
 output in a buffer called <code>*stdin*</code>. After <code>--</code>, every word is a file, so
 <code>tuatara -- -odd.txt</code> opens a file named <code>-odd.txt</code>. Options may stand anywhere
-before <code>--</code>. <kbd>--safe</kbd> and <kbd>--hex</kbd> hold for every file of the call.</p>
+before <code>--</code>. <kbd>--safe</kbd> and <kbd>--hex</kbd> hold for every file of the call, and are
+refused with <kbd>--diff</kbd>, <kbd>--merge</kbd> and <kbd>--tutor</kbd>, which open no files of their
+own.</p>
 <p><kbd>tuatara --tutor</kbd> starts in the tutor, chapter 8. <kbd>tuatara -Q</kbd>, or <kbd>--no-init</kbd>,
 starts without the init file and so without packages. What Tuatara keeps
 between sessions is kept apart for that run, and the real files are neither

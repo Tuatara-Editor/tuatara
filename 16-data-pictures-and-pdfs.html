@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -174,14 +174,14 @@ line the header once more. If none of your files has a header, set
 <tr><th>Face</th><th>What it paints</th></tr>
 </thead>
 <tbody>
-<tr><td><code>:csv-column-0</code></td><td>Delimited data: columns 0, 8, 16 …</td></tr>
-<tr><td><code>:csv-column-1</code></td><td>Delimited data: columns 1, 9, 17 …</td></tr>
-<tr><td><code>:csv-column-2</code></td><td>Delimited data: columns 2, 10, 18 …</td></tr>
-<tr><td><code>:csv-column-3</code></td><td>Delimited data: columns 3, 11, 19 …</td></tr>
-<tr><td><code>:csv-column-4</code></td><td>Delimited data: columns 4, 12, 20 …</td></tr>
-<tr><td><code>:csv-column-5</code></td><td>Delimited data: columns 5, 13, 21 …</td></tr>
-<tr><td><code>:csv-column-6</code></td><td>Delimited data: columns 6, 14, 22 …</td></tr>
-<tr><td><code>:csv-column-7</code></td><td>Delimited data: columns 7, 15, 23 …</td></tr>
+<tr><td><code>:csv-column-0</code></td><td>Delimited data: the 1st, 9th, 17th …</td></tr>
+<tr><td><code>:csv-column-1</code></td><td>Delimited data: the 2nd, 10th, 18th …</td></tr>
+<tr><td><code>:csv-column-2</code></td><td>Delimited data: the 3rd, 11th, 19th …</td></tr>
+<tr><td><code>:csv-column-3</code></td><td>Delimited data: the 4th, 12th, 20th …</td></tr>
+<tr><td><code>:csv-column-4</code></td><td>Delimited data: the 5th, 13th, 21st …</td></tr>
+<tr><td><code>:csv-column-5</code></td><td>Delimited data: the 6th, 14th, 22nd …</td></tr>
+<tr><td><code>:csv-column-6</code></td><td>Delimited data: the 7th, 15th, 23rd …</td></tr>
+<tr><td><code>:csv-column-7</code></td><td>Delimited data: the 8th, 16th, 24th …</td></tr>
 <tr><td><code>:csv-separator</code></td><td>Delimited data coloured sparsely (set-colouring): the separators between fields.</td></tr>
 </tbody></table></div>
 <h2 id="showing-only-some-records"><span class="num">16.2</span> Showing only some records</h2>
@@ -521,7 +521,9 @@ works out how much memory the drawing needs. A picture that needs more than
 <code>*picture-memory*</code> is not drawn, and the line above says how large it is and
 what it would take. The standard is 4 GB, enough for a photo of about 85
 million pixels. This guards against a small file that claims to be an enormous
-picture.</p>
+picture.
+A picture with a side over 32,767 pixels is not drawn, whether it comes from a
+file or from a window's editor.</p>
 <div class="try">
 <h3>Try it, with a holiday photo</h3>
 <ol>
@@ -742,6 +744,11 @@ writes what it finds as an outline: the headings of a Word document, the sheets
 and cells of a workbook, the slides of a presentation. That is the view for
 copying a paragraph out, or for searching a workbook for a number. It is
 read-only. <kbd>T</kbd> there goes back to the pages.</p>
+<p><kbd>C-x C-w</kbd> saves the text as a file of its own; the document is never written.
+It asks <code>Keep the copy safe? (y or n)</code>: <kbd>y</kbd>, or <kbd>RET</kbd>, keeps the copy opened
+safely, <kbd>n</kbd> opens it as an ordinary Org file, its file settings read as
+<code>*file-local-variables*</code> says. The copy holds only the text, so the
+document's macros, links and pictures are left behind (chapter 12).</p>
 <p>Without LibreOffice, the document opens as text straight away, and the echo
 area says why. You can ask for that always by setting <code>*office-view-pages*</code>
 to <code>nil</code>, which also means LibreOffice is never run. The older kinds of Office

@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -611,9 +611,10 @@ it to <code>nil</code>, every deletion is for good, after asking twice.</p>
 <p><kbd>g t</kbd> lists the trash, as the buffer list lists buffers: a section for your
 own trash and a section for each drive that has one. The thing that was put
 in last is at the top, and each line says when it was deleted and where it
-was. In the list, <kbd>R</kbd> puts the marked things back where they were, <kbd>D</kbd>
-deletes them for good and <kbd>x</kbd> deletes those marked with <code>D</code>. <kbd>X</kbd> empties the
-whole trash and asks twice. <kbd>RET</kbd> opens a thing safely so that you can look
+was. In the list, <kbd>R</kbd> puts the marked things back where they were, in the
+background as a rimu operation that ends with <code>Put back 2 files; left alone:</code>
+and what was not put back, <kbd>D</kbd> deletes them for good and <kbd>x</kbd> deletes those
+marked with <code>D</code>. <kbd>X</kbd> empties the whole trash and asks twice. <kbd>RET</kbd> opens a thing safely so that you can look
 at it before you decide. <kbd>q</kbd> returns to your directory.</p>
 <p>A file that you trash on a USB stick goes to the stick's own trash and comes
 back to where it was. That is why the trash list has a section for each

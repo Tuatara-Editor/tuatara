@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -570,8 +570,9 @@ Its manual is at
 <a href="https://tuatara-editor.github.io/tuatara-csvdt/">tuatara-editor.github.io/tuatara-csvdt</a>.</p>
 <h3 id="csv-columns"><span class="num">19.8.3</span> csv-columns</h3>
 <p>csv-columns rearranges the columns of every record the way awk's <code>print</code>
-does. <kbd>C-c r a</kbd> asks for the columns, counted from 0, so that <code>$0,$2,$1</code> swaps
-the second and third. It needs nothing installed. A large file is done in the
+does. <kbd>C-c r a</kbd> asks for the columns, numbered as <code>*column-number-start*</code>
+says, from 1 by default, so that <code>$1,$3,$2</code> swaps the second and third. It
+needs nothing installed. A large file is done in the
 background, and each run is one step to undo.
 Its manual is at
 <a href="https://tuatara-editor.github.io/tuatara-csv-columns/">tuatara-editor.github.io/tuatara-csv-columns</a>.</p>

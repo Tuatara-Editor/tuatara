@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -102,7 +102,8 @@ says how a count is typed.</p>
 work with. You type <kbd>C-u</kbd>, then the number, then the key or command. In NORMAL
 state <kbd>C-u 5 j</kbd> moves five lines down. <kbd>C-u</kbd> alone means 4 and <kbd>C-u C-u</kbd> means
 16, and a minus sign makes the count negative, which turns many commands
-around. Chapter 2 shows counts with moves, and the other chapters name what a
+around. Bound to another key, <code>universal-argument</code> multiplies the count by 4
+each time in the same way. Chapter 2 shows counts with moves, and the other chapters name what a
 count does for their commands, such as how many cursors to add or how many
 lines to kill. The count is always taken by the command that follows it.</p>
 <p><kbd>.</kbd> (non-modal: <kbd>C-x z</kbd>) runs the last command again, with the count it had. It
@@ -488,6 +489,8 @@ follows it, <kbd>TAB</kbd> goes to the next link, and <kbd>B</kbd> comes back to
 came from. <kbd>h</kbd>, <kbd>j</kbd>, <kbd>k</kbd> and <kbd>l</kbd> move the cursor as in any text. <kbd>n</kbd> and <kbd>p</kbd>
 go to the next and the previous section, <kbd>r</kbd> lays the page out again if you
 changed the size of the window, and <kbd>q</kbd> closes it.</p>
+<p>A page has one buffer, <code>*Man ls(1)*, however it was asked for (=ls(1)</code> or
+<code>1 ls</code>); asking for <code>ls</code> alone shows a page already open in any section.</p>
 <p>If you open the source of a page, a file such as <code>tool.1</code>, <kbd>M-x man</kbd> offers
 that file first, so that you can see what you wrote as it will look.</p>
 <p>The page is made by the system's <code>man</code> and <code>groff</code>, run with no network and
@@ -556,7 +559,10 @@ says it is on, and <kbd>M-x debug-mode</kbd> again turns it off. <code>*debug-mo
 <code>t</code> turns it on when Tuatara starts, and <code>*debug-log-limit*</code> is how many lines
 <code>*Debug*</code> keeps. While nothing shows them, as in a daemon no client looks at,
 about 5,000 lines wait for <code>*Debug*</code>; the oldest are then left out and a line
-says how many, while the file keeps them all.</p>
+says how many, while the file keeps them all. A line of the file that goes
+on from the one before begins with a tab, and a control character in a
+report, as in a file's name, is written as <code>*Debug*</code> shows it (<code>^[</code> for
+escape), so the file can be read in a terminal safely.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>

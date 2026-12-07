@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -321,7 +321,7 @@ not saved to its auto-saved copy, as <kbd>n</kbd> does above, and ends.</p>
 <tbody>
 <tr><td>none</td><td><kbd>C-x k</kbd></td><td><code>kill-buffer</code></td><td>Kill the current buffer, asking first when it has changes not saved.</td></tr>
 <tr><td>none</td><td><kbd>C-x p k</kbd></td><td><code>kill-project-buffers</code></td><td>Kill every buffer of the project the current buffer is in (a directory above it holding one of <strong>PROJECT-ROOT-MARKERS</strong>, .git or .project), its files, its directories listed (C-x d), and the buffers standing in them; after asking, saying how many are modified, each modified one asked about as it goes.</td></tr>
-<tr><td>none</td><td><kbd>C-x s</kbd></td><td><code>save-some-buffers</code></td><td>Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: the files a rename across a project changed, say.</td></tr>
+<tr><td>none</td><td><kbd>C-x s</kbd></td><td><code>save-some-buffers</code></td><td>Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: after a rename across a project, the files it changed.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-c</kbd></td><td><code>save-buffers-kill-editor</code></td><td>Exit the editor, asking first, once, whether to save the changes of the buffers visiting files, and of those made by C-x n e (SAVE-BEFORE-GOING): y saves them, and stays when a save is refused or fails; n leaves them in auto-saved copies, which M-x recover-file takes back; C-g stays.</td></tr>
 </tbody></table></div>
 <h2 id="recent-files-and-places"><span class="num">7.5</span> Recent files and places</h2>

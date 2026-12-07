@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -369,7 +369,8 @@ typing <code>[</code> right after the bullet and its space (<code>- [</code>) ma
 <code>- [ ]</code>, and leaves the cursor after it, ready for the words. At <code>nil</code> the
 bracket is typed like any other character and you write the box yourself.</p>
 <p><kbd>C-c C-c</kbd> on the item's line ticks the box, which then reads <code>[X]</code>, or clears
-it again. In NORMAL state <kbd>RET</kbd> on the line goes round three states: empty,
+it again. A counter before the box, as in <code>1. [@3] [ ] Buy milk</code>, is left as it
+is, and <kbd>C-c C-c</kbd>, <kbd>RET</kbd> and the agenda find the box after it. In NORMAL state <kbd>RET</kbd> on the line goes round three states: empty,
 <code>[-]</code> for half done, and ticked.</p>
 <p><code>*org-return-cycles-checkboxes*</code> is the setting for <kbd>RET</kbd>. At <code>t</code>, the
 standard, <kbd>RET</kbd> in NORMAL state on an item with a box goes round the three
@@ -739,6 +740,8 @@ is shown as you type, so you can see that it is right before you press
 <tr><td><code>every second day</code></td><td>Every other day</td></tr>
 <tr><td><code>first monday every month</code></td><td>That day of each month</td></tr>
 </tbody></table></div>
+<p>A number after a full date is not read as a day: <code>2026-10-20 14</code> names no
+date, so write the time with its minutes, <code>2026-10-20 14:00</code>.</p>
 <p>A time from now is a number with a unit: <code>50m</code>, <code>1h3m</code>, <code>90m</code>, <code>2h</code>, <code>10s</code>
 or <code>1d</code>. It is written as the timestamp it comes to, rounded up to the next
 minute: at 22:37, <code>50m</code> gives <code>&lt;2026-11-25 Wed 23:28&gt;</code>. Here <code>m</code> is minutes,
@@ -1236,7 +1239,8 @@ where to file it. Six come with Tuatara.</p>
 <tr><td>none</td><td><kbd>j</kbd></td><td>An entry in your journal</td><td>In today's journal entry</td></tr>
 <tr><td>none</td><td><kbd>r</kbd></td><td>A reminder, after asking what and when</td><td>Under Reminders in your agenda file</td></tr>
 </tbody></table></div>
-<p>&quot;Your agenda file&quot; is the first file named in <code>*org-agenda-files*</code>. After
+<p>&quot;Your agenda file&quot; is the first file named in <code>*org-agenda-files*</code>, or,
+when that holds none, the first one the agenda's file functions give. After
 you choose a template, a window called <code>*Capture*</code> opens below, in INSERT
 state, with the template filled in. Its top line tells you the keys. Write
 what you have to say and finish with one of them.</p>
@@ -1580,6 +1584,7 @@ every link of the buffer as it is written, and the same key hides them again.</p
 <tr><td><code>[[file:chores.org]]</code></td><td>Another file</td></tr>
 <tr><td><code>[[file:chores.org::*Mow the lawn]]</code></td><td>A heading in another file</td></tr>
 <tr><td><code>[[https://orgmode.org][Org]]</code></td><td>A web page</td></tr>
+<tr><td><code>[[mailto:ann@example.org]]</code></td><td>The mail program, given only the fields <code>to</code>, <code>cc</code>, <code>bcc</code>, <code>subject</code>, <code>body</code> and <code>in-reply-to</code></td></tr>
 </tbody></table></div>
 <p>On the web page an export makes, a heading's <code>CUSTOM_ID</code> is its id as
 written, so a link from elsewhere to <code>page.html#beds</code> reaches it.</p>
@@ -2253,6 +2258,9 @@ as it is now.</p>
 <p>From an Org file, <kbd>M-x show-line-in-pdf</kbd> does the same for a PDF exported in
 this session, exporting it again the same way when the note has changed, and
 <kbd>C-c C-v</kbd> in the PDF then opens the Org file, not the LaTeX written from it.
+When only a subtree or the selected lines were exported and they have changed,
+it says so and leaves the export to you, as the part cannot be told again from
+what is selected now.
 There is no key for it in Org files.</p>
 <p>When the PDF was made some other way, without the note of where the lines
 went, Tuatara says so and names the command that makes the PDF again.
@@ -2351,8 +2359,14 @@ templates call it <code>\hide{...}</code>, add it:
 later. <kbd>M-x export-check-redactions</kbd> looks for every hidden text that also
 appears unhidden and lists the places. It finds a name split over two lines,
 tied with <code>~</code> or written with a no-break space, and each long word of a hidden
-name alone: hiding &quot;Dr Otago&quot; finds &quot;Otago&quot; written elsewhere. It looks in the background, so you can
-go on writing; the list comes when it is done. The export runs the same check in
+name alone: hiding &quot;Dr Otago&quot; finds &quot;Otago&quot; written elsewhere, and so does
+hiding &quot;Otago: the suspect&quot;, &quot;Otago/Smith&quot; or &quot;Smith-Otago&quot;. A name is found
+however it is written: with its letters composed or decomposed (Å as one
+character or as A and a ring), with a soft hyphen or a zero-width space in
+it, with a curly apostrophe, and in a LaTeX file with its letters written as
+commands (<code>J\&quot;org</code>, <code>\AA sa</code>) or broken by <code>\-</code>, <code>{}</code> or a comment at a
+line end. It looks in the background, so you can go on writing; the list
+comes when it is done. The export runs the same check in
 the background before it writes anything, and when it finds such a place
 it lists them and asks whether to go on. Only the enhanced export hides
 text. The plain export refuses a note that asks for it.</p>

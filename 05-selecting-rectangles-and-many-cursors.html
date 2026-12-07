@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -384,7 +384,9 @@ it has. The character under the cursor is part of the block, so three <kbd>l</kb
 sizes it. <kbd>y</kbd> copies the block, <kbd>d</kbd> cuts it and <kbd>c</kbd> cuts it and starts INSERT
 state with a cursor on every row, so that what you type goes on every line. <kbd>P</kbd>
 (non-modal: <kbd>C-x r y</kbd>) pastes the block back as a block, one row to a line.
-<kbd>m v</kbd> again, or <kbd>C-g</kbd>, ends the rectangle without doing anything.</p>
+<kbd>m v</kbd> again, or <kbd>C-g</kbd>, ends the rectangle without doing anything. Over lines
+that search filters hide, <kbd>y</kbd>, <kbd>d</kbd>, <kbd>c</kbd> and <kbd>C-x r t</kbd> take the rows shown
+only. The hidden rows are not changed and not kept.</p>
 <div class="try">
 <h3>Try it, with a price list</h3>
 <ol>

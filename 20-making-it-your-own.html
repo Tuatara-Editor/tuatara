@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -855,7 +855,7 @@ October, and the calendar shows its month.</p>
 <p>Days that have something on them are marked. An agenda entry (chapter 14) marks
 its day, and a journal entry (the next section) underlines it. <kbd>RET</kbd> on a day
 opens what it is marked for. When a day has both, Tuatara asks which, and each
-answer is one key. <kbd>n</kbd> opens the journal entry for the day at the cursor, or
+answer is one key, or a number for an opener that has no key. <kbd>n</kbd> opens the journal entry for the day at the cursor, or
 makes it. <kbd>m</kbd> marks the days that have agenda entries and <kbd>u</kbd> takes the marks
 off. <kbd>p d</kbd> says which day of the year the cursor is on, and <kbd>p c</kbd> says the week
 and the ISO date.</p>
@@ -892,7 +892,7 @@ which is quicker if you have a large agenda:</p>
 <tr><td>none</td><td><kbd>g d</kbd></td><td><code>calendar-goto-date</code></td><td>Move point to a date asked for: 2026-12-24, 2026-12, or as any date asked for is read (tomorrow, fri, +3d, dec 24).</td></tr>
 <tr><td>none</td><td><kbd>M-x calendar-jump-back</kbd></td><td><code>calendar-jump-back</code></td><td>Go back to the day point was on before it last moved; again, and back to the day after once more.</td></tr>
 <tr><td>none</td><td><kbd>o</kbd>, <kbd>C-c o</kbd></td><td><code>calendar-other-month</code></td><td>Show the months around a month asked for, point on its first day: jan '27 (or jan 27, january 2027) for January 2027, jan for this year's, 2027-03, or a date (2027-03-14, fri, +3m) for its month.</td></tr>
-<tr><td>none</td><td><kbd>RET</kbd></td><td><code>calendar-open-day</code></td><td>Open what the day at point is marked for: its agenda, its journal entry, whichever it has (<strong>CALENDAR-DAY-OPENERS</strong>); with more than one, asked which, each by the key that opens it alone.</td></tr>
+<tr><td>none</td><td><kbd>RET</kbd></td><td><code>calendar-open-day</code></td><td>Open what the day at point is marked for: its agenda, its journal entry, whichever it has (<strong>CALENDAR-DAY-OPENERS</strong>); with more than one, asked which, each by the key that opens it alone, or by its number when it has none.</td></tr>
 <tr><td>none</td><td><kbd>n</kbd>, <kbd>C-c n</kbd></td><td><code>calendar-journal-entry</code></td><td>Open the journal's entry for the calendar's day at point, or make it: the calendar leaves its window, the entry shown where you were.</td></tr>
 <tr><td>none</td><td><kbd>m</kbd>, <kbd>C-c m</kbd></td><td><code>calendar-mark-days</code></td><td>Mark the days with agenda entries in the calendar (as standard, with <strong>CALENDAR-MARK-DAYS</strong>).</td></tr>
 <tr><td>none</td><td><kbd>u</kbd>, <kbd>C-c u</kbd></td><td><code>calendar-unmark</code></td><td>Take the marks off the calendar's days, until m puts them back.</td></tr>

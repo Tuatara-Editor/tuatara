@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -52,8 +52,12 @@ screen high. If you were looking at <code>~/letters/council.txt</code>, the shel
 <code>~/letters/</code>. Type <code>ls</code> and you see your letters.</p>
 <p>Each <code>M-x terminal</code> opens another terminal, with a name of its own:
 <code>*terminal*</code>, <code>*terminal*&lt;2&gt;</code>, and so on. When the program ends, for example
-when you type <code>exit</code>, the buffer and its window go with it. Killing the
-buffer with <code>C-x k</code> ends the program too, without asking.</p>
+when you type <code>exit</code>, the buffer and its window go with it, and the echo area
+says how it ended. The buffer goes when the shell ends, also while a program the
+shell left running in the background (a job, or one started with <code>nohup</code>) still
+holds the terminal. That program is told that the terminal is gone, as a closed
+terminal window tells it. Killing the buffer
+with <code>C-x k</code> ends the program too, without asking.</p>
 <p>A terminal opened from a file you opened safely (chapter 12), or from a
 directory you listed as safe or as evidence, starts in your home directory
 instead. The shell's prompt and its helpers then read nothing from that

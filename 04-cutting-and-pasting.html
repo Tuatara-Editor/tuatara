@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -59,7 +59,9 @@ paste brings both back, in order.</p>
 below) stays where it is in the buffer instead of being copied, and the echo
 area says so when you copy it. It stays good after you kill the buffer it came
 from. Text from an encrypted file never goes on the clipboard, and it leaves
-the ring when its buffer is closed.</p>
+the ring when its buffer is closed. A cut kept off the clipboard is still the
+one <kbd>C-y</kbd> pastes; what another program copied before it goes on the ring under
+it, for <kbd>M-y</kbd>.</p>
 <p>A cut that would take part of the text a folded heading hides shows the fold
 instead. Press the same key again to cut.</p>
 <h2 id="cutting-copying-and-pasting-with-the-emacs-keys"><span class="num">4.2</span> Cutting, copying and pasting with the Emacs keys</h2>

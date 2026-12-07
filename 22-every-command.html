@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -111,7 +111,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x calendar-jump-back</kbd></td><td><code>calendar-jump-back</code></td><td>Go back to the day point was on before it last moved; again, and back to the day after once more.</td></tr>
 <tr><td>none</td><td><kbd>m</kbd>, <kbd>C-c m</kbd></td><td><code>calendar-mark-days</code></td><td>Mark the days with agenda entries in the calendar (as standard, with <strong>CALENDAR-MARK-DAYS</strong>).</td></tr>
 <tr><td>none</td><td><kbd>&lt;next&gt;</kbd></td><td><code>calendar-next-months</code></td><td>Show the months after those shown, as many as are shown (<strong>CALENDAR-MONTHS</strong>, three as standard); with a count, that many times as many.</td></tr>
-<tr><td>none</td><td><kbd>RET</kbd></td><td><code>calendar-open-day</code></td><td>Open what the day at point is marked for: its agenda, its journal entry, whichever it has (<strong>CALENDAR-DAY-OPENERS</strong>); with more than one, asked which, each by the key that opens it alone.</td></tr>
+<tr><td>none</td><td><kbd>RET</kbd></td><td><code>calendar-open-day</code></td><td>Open what the day at point is marked for: its agenda, its journal entry, whichever it has (<strong>CALENDAR-DAY-OPENERS</strong>); with more than one, asked which, each by the key that opens it alone, or by its number when it has none.</td></tr>
 <tr><td>none</td><td><kbd>o</kbd>, <kbd>C-c o</kbd></td><td><code>calendar-other-month</code></td><td>Show the months around a month asked for, point on its first day: jan '27 (or jan 27, january 2027) for January 2027, jan for this year's, 2027-03, or a date (2027-03-14, fri, +3m) for its month.</td></tr>
 <tr><td>none</td><td><kbd>&lt;prior&gt;</kbd></td><td><code>calendar-previous-months</code></td><td>Show the months before those shown, as many as are shown (<strong>CALENDAR-MONTHS</strong>, three as standard); with a count, that many times as many.</td></tr>
 <tr><td>none</td><td><kbd>p d</kbd></td><td><code>calendar-print-day-of-year</code></td><td>Say which day of its year the day at point is.</td></tr>
@@ -868,7 +868,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x C-s</kbd></td><td><code>save-buffer</code></td><td>Save the current buffer to its file, asking for one if it has none, as C-x C-f asks.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-c</kbd></td><td><code>save-buffers-kill-editor</code></td><td>Exit the editor, asking first, once, whether to save the changes of the buffers visiting files, and of those made by C-x n e (SAVE-BEFORE-GOING): y saves them, and stays when a save is refused or fails; n leaves them in auto-saved copies, which M-x recover-file takes back; C-g stays.</td></tr>
 <tr><td>none</td><td><kbd>M-x save-named-pattern</kbd></td><td><code>save-named-pattern</code></td><td>Save a pattern under a name, so that <code>[[:NAME:]]</code> stands for it in every regular expression searched for after, in this session and the next: the pattern is asked for as a filter's is, M-r switching between a regular expression and literal text, then its name, small letters and then digits too, and what it finds, in words.</td></tr>
-<tr><td>none</td><td><kbd>C-x s</kbd></td><td><code>save-some-buffers</code></td><td>Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: the files a rename across a project changed, say.</td></tr>
+<tr><td>none</td><td><kbd>C-x s</kbd></td><td><code>save-some-buffers</code></td><td>Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: after a rename across a project, the files it changed.</td></tr>
 <tr><td>none</td><td><kbd>&lt;wheel-up&gt;</kbd>, <kbd>&lt;wheel-down&gt;</kbd></td><td><code>scroll-by-wheel</code></td><td>Scroll the window under the mouse, else the selected one, as the mouse wheel turned: <strong>WHEEL-SCROLL-LINES</strong> lines on for &lt;wheel-down&gt;, back for &lt;wheel-up&gt;; that window's point stays in view.</td></tr>
 <tr><td>none</td><td><kbd>M-v</kbd>, <kbd>&lt;prior&gt;</kbd></td><td><code>scroll-down-command</code></td><td>Scroll the window backward by nearly a screenful: by the rows it shows, where long lines wrap.</td></tr>
 <tr><td>none</td><td><kbd>C-M-v</kbd></td><td><code>scroll-other-window</code></td><td>Scroll the next window forward by nearly a screenful, leaving the selected one as it is.</td></tr>

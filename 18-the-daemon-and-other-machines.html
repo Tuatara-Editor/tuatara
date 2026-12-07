@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.54</small>
+<small>for version 0.90.55</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -80,7 +80,8 @@ explains the safe visit.</p>
 <p>A <em>client</em> is one screen showing the daemon, with a frame of its own and
 buffers of its own. When you close a client, its buffers stay in the daemon.
 Another client can take them up. A client started while the daemon is still
-starting waits for it and says so.</p>
+starting waits for it and says so. One that is greeted while the daemon stops
+is told <code>The daemon is stopping</code>.</p>
 <h3 id="names-for-several-daemons"><span class="num">18.1.2</span> Names for several daemons</h3>
 <p>You can run more than one daemon. Give each a name, made of letters, digits,
 <code>-</code> and <code>_</code>, at most forty characters long. A daemon with no name is called
@@ -230,7 +231,10 @@ press <kbd>C-c K</kbd>. That client stays until it ends. With <code>:all</code> 
 choose.</p>
 <p>The buffers of encrypted files are an exception. They close with their client,
 and what was copied from them goes too, so that their text does not outlive
-the person who opened them.</p>
+the person who opened them. One with changes not saved is asked about first:
+<kbd>s</kbd> saves it, <kbd>l</kbd> closes it without saving, <kbd>C-g</kbd> keeps the client. When the
+save is refused, the client stays; when it goes on in the background, the
+client closes once it is done.</p>
 <h3 id="commands-and-settings-for-clients"><span class="num">18.2.2</span> Commands and settings for clients</h3>
 <div class="tablewrap"><table>
 <thead>
