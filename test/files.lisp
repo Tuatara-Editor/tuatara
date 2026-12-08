@@ -965,6 +965,67 @@ second value."
       (fail (tuatara.io:create-free-file (tuatara.io:path-join directory "gone/") (lambda (n) (format nil "x-~d" n)))
           tuatara.io:file-system-error))))
 
+(define-test (visiting-and-saving copy-to-free-name-unfinished-taken-away)
+  ;; a copy to a free name stopped, or failing part way, takes its own unfinished copy away again, never what was
+  ;; at the name before, nor a file put at its name meanwhile; an empty file is copied as one
+  (with-test-directory (dir)
+    (let* ((directory (tuatara.io:native dir))
+           (from (namestring (put-file (merge-pathnames "source.bin" dir) "contents")))
+           (empty (namestring (put-file (merge-pathnames "empty.bin" dir) "")))
+           (copy (tuatara.io:path-join directory "report (2).eml")))
+      (put-file (merge-pathnames "report.eml" dir) "already here")
+      (flet ((names () (sort (mapcar (lambda (p) (tuatara.io:native-file-name (namestring p)))
+                                     (directory (merge-pathnames "*.*" dir)))
+                             #'string<)))
+        ;; no clone, as a file system that shares no blocks has it: copied in pieces, the stop looked at
+        (sb-int:encapsulate 'tuatara.io::clone-fd 'no-clone (lambda (function &rest arguments)
+                                                              (declare (ignore function arguments))
+                                                              nil))
+        (unwind-protect
+             (progn
+               (false (tuatara.io:copy-to-free-name from directory "report.eml" :cancel (list t)))
+               (is equal '("empty.bin" "report.eml" "source.bin") (names))
+               ;; failing part way
+               (sb-int:encapsulate 'tuatara.io::copy-xattrs 'fail (lambda (function &rest arguments)
+                                                                    (declare (ignore function arguments))
+                                                                    (error "no attributes")))
+               (fail (tuatara.io:copy-to-free-name from directory "report.eml"))
+               (is equal '("empty.bin" "report.eml" "source.bin") (names))
+               ;; another file put at the copy's name meanwhile stays
+               (sb-int:encapsulate 'tuatara.io::copy-xattrs 'fail
+                                   (lambda (function &rest arguments)
+                                     (declare (ignore function arguments))
+                                     (rename-file copy (merge-pathnames "moved.eml" dir))
+                                     (put-file copy "someone else's")
+                                     (error "no attributes")))
+               (fail (tuatara.io:copy-to-free-name from directory "report.eml"))
+               (is string= "someone else's" (file-text copy))
+               (is string= "already here" (file-text (merge-pathnames "report.eml" dir)))
+               ;; nor one renamed onto its name between the copy being looked at and taken away
+               (delete-file copy)
+               (sb-int:encapsulate 'tuatara.io::copy-xattrs 'fail (lambda (function &rest arguments)
+                                                                    (declare (ignore function arguments))
+                                                                    (error "no attributes")))
+               (let ((swapped nil))
+                 (sb-int:encapsulate 'tuatara.io:path-stamp 'swap
+                                     (lambda (function path &rest more)
+                                       (prog1 (apply function path more)
+                                         (when (and (not swapped) (equal (tuatara.io:native path) copy) (probe-file copy))
+                                           (setf swapped t)
+                                           (rename-file copy (merge-pathnames "partial.eml" dir))
+                                           (put-file (merge-pathnames "theirs.eml" dir) "renamed onto it")
+                                           (rename-file (merge-pathnames "theirs.eml" dir) copy)))))
+                 (unwind-protect (fail (tuatara.io:copy-to-free-name from directory "report.eml"))
+                   (sb-int:unencapsulate 'tuatara.io:path-stamp 'swap))
+                 (when swapped
+                   (is string= "renamed onto it" (file-text copy)))))
+          (sb-int:unencapsulate 'tuatara.io::copy-xattrs 'fail)
+          (sb-int:unencapsulate 'tuatara.io::clone-fd 'no-clone))
+        ;; an empty file
+        (let ((made (tuatara.io:copy-to-free-name empty directory "nothing.txt")))
+          (is string= (tuatara.io:path-join directory "nothing.txt") made)
+          (is string= "" (file-text made)))))))
+
 (define-test (visiting-and-saving revert)
   (with-test-directory (dir)
     (let ((path (put-file (merge-pathnames "notes.txt" dir) "first")))

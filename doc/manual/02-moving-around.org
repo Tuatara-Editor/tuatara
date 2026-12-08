@@ -222,7 +222,7 @@ you give a count.
 ** To a line
 
 ~:~ asks for a line number in the minibuffer, and ~RET~ takes you to the start
-of that line. ~M-g g~ and ~M-g M-g~ do the same, and they work in both states.
+of that line. ~M-g g~ does the same, and it works in both states.
 The first line is 1, or 0 when =*line-number-start*= says so (chapter 20); a
 number past the last line takes you to the last.
 You may group the digits as the mode line does, =100,000,000=. The mark is left
@@ -244,7 +244,7 @@ start of the line and press ~l~ (non-modal: ~C-f~) with a count, as in
 
 | Modal | Non-modal          | Command     | What it does                       |
 |-------+--------------------+-------------+------------------------------------|
-| ~:~   | ~M-g g~, ~M-g M-g~ | =goto-line= | Asks for a line number and goes to the start of that line. In the hex view, asks for an offset. |
+| ~:~   | ~M-g g~            | =goto-line= | Asks for a line number and goes to the start of that line. In the hex view, asks for an offset. |
 
 ** Scrolling and recentring
 

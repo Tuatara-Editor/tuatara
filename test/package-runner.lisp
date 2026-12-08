@@ -115,26 +115,56 @@ each with how."
                        (walk form)))))))
     (sort found #'string<)))
 
-(defun test-package (name directory)
+(defun allow-package-under-test (directory)
+  "Let the tests list and open what is in DIRECTORY, the package repository
+under test, by its name and its true name (*REAL-HOME-ALLOWED*), as they may
+the tree being tested, but its private notes (.project, *REAL-HOME-KEPT-OUT*):
+a copy of a package anywhere in your home, a scratch one under ~/Temporary
+say, is tested as one beside the tree is. An error when DIRECTORY is your
+home or holds it."
+  (let ((name (tuatara.io:slash-ended (tuatara.io:clean-path (sb-ext:native-namestring directory)))))
+    (when (some (lambda (home) (uiop:string-prefix-p name (tuatara.io:slash-ended home))) *real-home-names*)
+      (error "~a holds your home: the tests are not let into it" name))
+    (flet ((allow (place)
+             (pushnew place *real-home-allowed* :test #'string=)
+             (pushnew (concatenate 'string place ".project/") *real-home-kept-out* :test #'string=)))
+      ;; its name first: finding its true name looks inside it
+      (allow name)
+      (let ((true (ignore-errors (sb-ext:native-namestring (truename name)))))
+        (when true
+          (allow (tuatara.io:slash-ended true)))))))
+
+(defun test-package (name directory &key (remove-directories t))
   "Test the package NAME of DIRECTORY, a package repository's top, against this
 source tree: load it as load-package loads one fetched anew, with its tests
 \(TUATARA.PACKAGES:LOAD-PACKAGE-FOR-TEST), say each name it uses outside
-Tuatara's API (OUTSIDE-API), then run its tests, the test of its name.
-Returns the exit code for the repository's test run: 0 when the package
-loads, keeps to the API and passes its tests, 1 otherwise."
-  (let ((refused (tuatara.packages:load-package-for-test name directory))
+Tuatara's API (OUTSIDE-API), then run its tests, the test of its name. The
+tests may reach DIRECTORY while this runs (ALLOW-PACKAGE-UNDER-TEST), not
+after. The tests' directories are taken away at the end unless
+REMOVE-DIRECTORIES is NIL. Returns the exit code for the repository's test
+run: 0 when the package loads, keeps to the API and passes its tests, 1
+otherwise."
+  (let ((allowed *real-home-allowed*)
+        (kept-out *real-home-kept-out*)
         (failed nil))
-    (cond (refused
-           (format t "~&~a is refused: ~a~%" name refused)
-           (setf failed t))
-          (t
-           (dolist (use (outside-api name directory))
-             (format t "~&~a uses ~a~%" name use)
-             (setf failed t))
-           (let ((test (find-symbol (string-upcase name) :tuatara.tests)))
-             (when (and test (not (eql (status (test test :report 'plain)) :passed)))
-               (setf failed t)))))
-    (remove-test-directories)
+    (unwind-protect
+         (progn
+           (allow-package-under-test directory)
+           (let ((refused (tuatara.packages:load-package-for-test name directory)))
+             (cond (refused
+                    (format t "~&~a is refused: ~a~%" name refused)
+                    (setf failed t))
+                   (t
+                    (dolist (use (outside-api name directory))
+                      (format t "~&~a uses ~a~%" name use)
+                      (setf failed t))
+                    (let ((test (find-symbol (string-upcase name) :tuatara.tests)))
+                      (when (and test (not (eql (status (test test :report 'plain)) :passed)))
+                        (setf failed t)))))))
+      (setf *real-home-allowed* allowed
+            *real-home-kept-out* kept-out))
+    (when remove-directories
+      (remove-test-directories))
     (if failed 1 0)))
 
 (define-test (package-runner loaded-checked-and-refused)
@@ -171,6 +201,46 @@ loads, keeps to the API and passes its tests, 1 otherwise."
            (true (stringp refused))
            (true (search "lacks" refused) "~a" refused))
       (when (find-package '#:runnerlack) (delete-package '#:runnerlack)))))
+
+(define-test (package-runner package-under-test-anywhere-in-home)
+  ;; a package repository in your home but not beside the tree, as a scratch copy is, named as a package's
+  ;; test/run.lisp names it: its tests reach it while they run, not its notes, and not after; your home itself
+  ;; is never let in
+  (with-test-directory (home)
+    (let ((dir (ensure-directories-exist (merge-pathnames "Temporary/work/runnerhome/" home)))
+          (reached nil))
+      (ensure-directories-exist (merge-pathnames "test/" dir))
+      (alexandria:write-string-into-file
+       (format nil "(defpackage #:runnerhome (:use #:cl #:tuatara))~%(in-package #:runnerhome)~%~
+                    (defun runnerhome-fine () (current-buffer))~%")
+       (merge-pathnames "runnerhome.lisp" dir))
+      (alexandria:write-string-into-file
+       (format nil "(in-package #:tuatara.tests)~%(define-test runnerhome (true (funcall 'runnerhome-reached)))~%")
+       (merge-pathnames "test.lisp" dir))
+      ;; HOME taken as your home for a while
+      (let ((*real-home-names* (cons (sb-ext:native-namestring home) *real-home-names*))
+            (*real-home-allowed* *real-home-allowed*)
+            (*real-home-kept-out* *real-home-kept-out*)
+            (clean (sb-ext:native-namestring dir)))
+        (setf (symbol-function 'runnerhome-reached)
+              (lambda ()
+                (setf reached (list (real-home-path-p (merge-pathnames "runnerhome.lisp" dir))
+                                    (real-home-path-p (merge-pathnames ".project/notes.org" dir))
+                                    (and (find clean *real-home-allowed* :test #'string=) t)))
+                t))
+        (true (real-home-path-p (merge-pathnames "runnerhome.lisp" dir)))
+        (unwind-protect
+             (is = 0 (test-package "runnerhome" (merge-pathnames "test/../" dir) :remove-directories nil))
+          (when (find-package '#:runnerhome) (delete-package '#:runnerhome))
+          (fmakunbound 'runnerhome-reached)
+          (when (parachute:find-test 'runnerhome :tuatara.tests)
+            (parachute:remove-test 'runnerhome :tuatara.tests)))
+        ;; while its tests ran: its files reached, by the clean name too, its notes not
+        (is equal '(nil t t) reached)
+        ;; after: fenced again
+        (true (real-home-path-p (merge-pathnames "runnerhome.lisp" dir)))
+        (fail (allow-package-under-test home))
+        (fail (allow-package-under-test (merge-pathnames "../" home)))))))
 
 (define-test (package-runner compiled-in-the-tests-own-cache)
   ;; a package tested, and every other thing the tests compile or keep, goes in the tests' own

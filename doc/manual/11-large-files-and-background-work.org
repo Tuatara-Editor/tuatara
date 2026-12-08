@@ -629,5 +629,5 @@ your own names.
 | See what is running, and how far      | ~C-x j~                           |
 | Stop the job in this buffer           | ~C-x J~                           |
 | Drop a job that waits                 | ~C-x j~, then ~d~ and ~x~         |
-| Take back a whole job                 | ~u~ (non-modal: ~C-/~)            |
+| Take back a whole job                 | ~u~ (non-modal: ~C-x u~)            |
 | Save one line of a huge file quickly  | =*ext4-save-in-place*=, on ext4        |

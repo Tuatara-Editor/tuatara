@@ -68,7 +68,7 @@ it works.
 3. Press ~M-x~ and type =sort lines=. The list shows =sort-lines= first, with
    its first line of help beside it. Press ~RET~.
 4. The four lines are in alphabetical order: =apples=, =bread=, =eggs=,
-   =milk=. Press ~C-/~ (modal: ~u~) to put them back.
+   =milk=. Press ~C-x u~ (modal: ~u~) to put them back.
 5. Press ~M-x~ and type =sbke=. The list shows =save-buffers-kill-editor=.
    Look at the key beside it, then press ~C-g~. Nothing ran.
 #+end_try

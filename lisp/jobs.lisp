@@ -461,12 +461,14 @@ waiting dropped once the exit is certain, those that only show something
   "Kill-buffer function: stop the jobs running in BUFFER and wait for them to
 end, so that none reads the buffer's text once its file is unmapped; one that
 does not stop in time (TUATARA.RUNTIME:*STOP-WAIT*) is left to end on its own,
-the file kept mapped for it (BUFFER-LENT-P). A save is not stopped here: it is
-waited for to the end as the buffer's file is let go."
+the file kept mapped for it (BUFFER-LENT-P). One that never reads the text
+\(TUATARA.RUNTIME:JOB-READS-TEXT-P) is told to stop and not waited for. A
+save is not stopped here: it is waited for to the end as the buffer's file
+is let go."
   (dolist (job (jobs-of buffer :running t))
-    (when (and (member (tuatara.runtime:job-at-exit job) '(:stop :quiet))
-               (not (tuatara.runtime:stop-and-settle job)))
-      (setf (tuatara.buffer:buffer-lent-p buffer) t))))
+    (when (member (tuatara.runtime:job-at-exit job) '(:stop :quiet))
+      (cond ((not (tuatara.runtime:job-reads-text-p job)) (tuatara.runtime:job-stop job))
+            ((not (tuatara.runtime:stop-and-settle job)) (setf (tuatara.buffer:buffer-lent-p buffer) t))))))
 
 (define-command stop-job (:cursors :once)
   "Stop the work running in the background in the current buffer, after

@@ -102,7 +102,7 @@ the frontend and the editor."
                               (list "M-< C-c ^ n" "C-c ^ u"
                                     (list :until (lambda () (setf after-first (tuatara.buffer:buffer-point (buffer)))))
                                     "C-c ^ l" (list :until (lambda () (setf gone (not (conflicts-of "a.txt")))))
-                                    "C-/" (list :until (lambda () (conflicts-of "a.txt")))))
+                                    "C-x u" (list :until (lambda () (conflicts-of "a.txt")))))
           (declare (ignore editor))
           (true (face-on-row-with f "<<<<<<< HEAD" :conflict-marker))
           (true (face-on-row-with f "ours one" :conflict-first))
@@ -315,7 +315,7 @@ the frontend and the editor."
                                 (list :until (lambda () (setf back (conflicts-of "a.txt"))))
                                 "M-< C-c ^ n"
                                 (lambda () (setf first-at (tuatara.buffer:buffer-point (buffer))))
-                                "C-/"
+                                "C-x u"
                                 (list :until (lambda () (setf gone (not (conflicts-of "a.txt")))))
                                 "C-x C-s"
                                 (lambda ()

@@ -1524,12 +1524,16 @@ change it; move off and the picture comes back.
 
 Pictures are drawn in the background, only those you can see, by the same
 program that draws a picture you open, shut in the sandbox. The size is read
-from the file first, so the rows are held at once and the text does not jump
-when the picture arrives. A picture on a network drive (NFS, SMB, sshfs and
-other FUSE drives) has its size read in the background too, so that a server
-that is slow or gone never holds up the editor: its link shows until the size
-is known, then the picture. One that cannot be read stays a link, and is
-tried again half a minute later. A file opened safely never shows its
+from the file's header first, in the background too, so that a drive that is
+asleep, or a network drive (NFS, SMB, sshfs and other FUSE drives) whose
+server is slow or gone, never holds up the editor. The link shows until the
+size is known, most often for a moment only; then the rows are held, and the
+text does not move again when the picture arrives. When reading the sizes
+takes longer than a second, the mode line's P lights until it is done. While
+the note is drawn, the files are looked at again every five seconds, those
+of each drive together, so a picture changed on disk is shown anew; on a
+network drive every half minute. One that cannot be read stays a link, and
+is tried again half a minute later. A file opened safely never shows its
 pictures.
 
 The =#+ATTR_ORG:= line above the link says how large the picture is and

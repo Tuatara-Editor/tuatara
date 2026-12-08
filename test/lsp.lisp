@@ -47,6 +47,30 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
     (false (nth-value 1 (gethash "left out" (tuatara.text:json-get back "params")))))
   (is string= "[1.5,true,false,null,[]]" (tuatara.text:json-write (list 1.5d0 t :false :null #()))))
 
+(define-test (lsp json-written-safely)
+  ;; control characters, line separators and direction controls are written as escapes, so that nothing written
+  ;; breaks a line or reads in another order; read back, each string is as it was
+  (let* ((odd (coerce (mapcar #'code-char '(#x41 #x0 #x1F #x7F #x85 #x9F #x2028 #x2029 #x202E #x2066 #x200F #x61C
+                                            #xE9 #x1F600 #x42))
+                      'string))
+         (text (tuatara.text:json-write (tuatara.text:json-object "text" odd "list" (vector odd 1 :false)))))
+    (true (every (lambda (c) (<= 32 (char-code c) 126)) (remove-if (lambda (c) (member (char-code c) '(#xE9 #x1F600)))
+                                                                   text))
+          "~s" text)
+    (dolist (escape '("\\u0000" "\\u001f" "\\u007f" "\\u0085" "\\u009f" "\\u2028" "\\u2029" "\\u202e" "\\u2066"
+                      "\\u200f" "\\u061c"))
+      (true (search escape text :test #'char-equal) "~a in ~a" escape text))
+    (let ((back (tuatara.text:json-read text)))
+      (is string= odd (tuatara.text:json-get back "text"))
+      (is string= odd (tuatara.text:json-get back "list" 0))
+      (is eq :false (tuatara.text:json-get back "list" 2))))
+  ;; an infinity or NaN is no JSON: refused, never written as Lisp
+  (fail (tuatara.text:json-write sb-ext:double-float-positive-infinity))
+  (fail (tuatara.text:json-write (list 1 (- sb-ext:single-float-positive-infinity))))
+  ;; half a surrogate pair is written as U+FFFD, as it is read
+  (is string= (format nil "\"a~cb\"" (code-char #xFFFD))
+      (tuatara.text:json-write (format nil "a~cb" (code-char #xD800)))))
+
 (define-test (lsp json-strings-cut-out)
   ;; a string with no escape is cut out of the text where it lies, nothing more made for it; one
   ;; with escapes has them written out, the text before and after the first kept
@@ -1429,7 +1453,7 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
                     "M-> s q r" "M-x c o m p l e t i o n - a t - p o i n t RET"
                     (list :until (lambda () (search "import sqrt" (text))) 5)
                     (list :until (lambda () (push (text) texts)))
-                    "C-/" (list :until (lambda () (push (text) texts)))
+                    "C-x u" (list :until (lambda () (push (text) texts)))
                     "M-> RET f l o o" "M-x c o m p l e t i o n - a t - p o i n t RET"
                     (list :until (lambda () (search "import floor" (text))) 5)
                     (list :until (lambda () (push (text) texts)))))

@@ -207,7 +207,7 @@ Sometimes you want a smaller file, to send someone only their own town's
 members. ~C-x / k~ asks the same two questions and then deletes every record
 that does not match, keeping the ones that do. ~C-x / d~ deletes the ones that
 match. Both act on the whole table, or on the lines you have selected if there
-is a selection. The header always stays. Each is one step for ~C-/~ (modal: ~u~)
+is a selection. The header always stays. Each is one step for ~C-x u~ (modal: ~u~)
 to undo, and nothing reaches the file until you save.
 
 When you are not sure of a pattern, try it with ~C-x / f~ first. You see what
@@ -258,7 +258,7 @@ for "the biggest sales first".
 Like every sorting command, these act on the lines you have selected and do
 nothing without a selection. To sort the whole table, select it all first with
 ~C-x h~. A sort is refused while a filter hides some of the lines, so press
-~C-x / r~ before you sort. A sort is one step to undo with ~C-/~ (modal: ~u~).
+~C-x / r~ before you sort. A sort is one step to undo with ~C-x u~ (modal: ~u~).
 
 #+begin_try Try it, with a shop's sales
 1. Press ~C-x C-f~, type =~/sales.csv= and press ~RET~. Press ~i~ and type

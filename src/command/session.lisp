@@ -236,10 +236,16 @@ show may have changed (PAINT-OTHER-FRAMES). Each event is handled guarded
         (woken t))
     (loop while (editor-running editor)
           do (let ((wait (take-in-background editor :woken woken))
-                   (began (get-internal-real-time)))
+                   (began (get-internal-real-time))
+                   (jobs tuatara.runtime:*jobs*))
                (unless (and (tuatara.frontend:frontend-input-pending-p (frame-frontend (editor-frame editor)))
                             (< (tuatara.runtime:milliseconds-since drawn) *frame-at-least-every*))
                  (redisplay-or-say editor)
+                 ;; a job begun as the frame was drawn (a picture's size read) is looked at as any other, every
+                 ;; *TICK-INTERVAL*: its progress shown, the sign of work lit, without waiting for a key
+                 (unless (eq jobs tuatara.runtime:*jobs*)
+                   (setf wait (if wait (min wait *tick-interval*) *tick-interval*)
+                         *background-work* t))
                  (setf drawn (get-internal-real-time))
                  (when tuatara.runtime:*debug-on*
                    (let ((spent (tuatara.runtime:milliseconds-since began)))

@@ -1558,7 +1558,7 @@
 
   ;; What the cache keeps for you to come back to (copies of files read from
   ;; other machines, mailboxes read by readpst) is cleared this long after
-  ;; you last used it, never while in use; M-x cache-manager shows it, and P
+  ;; you last used it, never while in use; M-x cache-manager shows it, and C-c p
   ;; there pins an entry, kept until you delete it. Not set: "1d".
   ;; (setf *cache-keep* "3d")
 

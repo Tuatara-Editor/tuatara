@@ -246,7 +246,7 @@ a keyword, with where it stood: (NAME . POSITION)."
       (is equal '("x foo y" 5 "") (deletes :lisp-mode "x (foo) y" (format nil "C-u - ~a" delete) 7))
       (is equal '("(foo" 0 "The brackets do not balance") (deletes :lisp-mode "(foo" delete))
       ;; both go in one step, undone together
-      (is equal '("x (foo) y" 2 "") (deletes :lisp-mode "x (foo) y" (format nil "~a C-/" delete) 2)))))
+      (is equal '("x (foo) y" 2 "") (deletes :lisp-mode "x (foo) y" (format nil "~a C-x u" delete) 2)))))
 
 ;;; Definitions
 

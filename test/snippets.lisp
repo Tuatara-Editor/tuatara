@@ -117,10 +117,10 @@
 (define-test (snippets undo-steps)
   (with-snippets (("fundamental-mode" "adjacent" (format nil "# key: aj~%# --~%${1:a}$2 $1")))
     ;; undone, the snippet gives its key back
-    (is string= "aj" (session-text (nth-value 1 (run-keys "a j TAB C-/" :text ""))))
+    (is string= "aj" (session-text (nth-value 1 (run-keys "a j TAB C-x u" :text ""))))
     ;; a field typed over is undone at once, its mirrors with it
-    (is string= "a a" (session-text (nth-value 1 (run-keys "a j TAB q q C-/" :text ""))))
-    (is string= "aj" (session-text (nth-value 1 (run-keys "a j TAB q q C-/ C-/" :text ""))))))
+    (is string= "a a" (session-text (nth-value 1 (run-keys "a j TAB q q C-x u" :text ""))))
+    (is string= "aj" (session-text (nth-value 1 (run-keys "a j TAB q q C-x u C-x u" :text ""))))))
 
 (define-test (snippets ends-choices-and-files)
   (with-snippets (("fundamental-mode" "zero" (format nil "# key: zp~%# --~%p${0:q}r${1:s}"))

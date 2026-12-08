@@ -115,7 +115,7 @@ ARGUMENTS are RUN-KEYS's."
     ;; undoing a change inside the lines being sorted asks too
     (with-questions (prompts nil)
       (multiple-value-bind (f editor)
-          (run-held (list (format nil "C-n i x C-g C-p C-a ~a M-x s o r t - l i n e s RET C-g C-/" *select-three*)
+          (run-held (list (format nil "C-n i x C-g C-p C-a ~a M-x s o r t - l i n e s RET C-g C-x u" *select-three*)
                          )
                     :text *guard-lines* :width 120)
         (is = 1 (length prompts) "~s" prompts)

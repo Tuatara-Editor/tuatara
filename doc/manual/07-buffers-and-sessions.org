@@ -446,7 +446,7 @@ passed.
 If Tuatara stops without your saving, whether because of a crash, a power cut or
 a quit without saving, the copy stays. When you open the file again, Tuatara
 tells you it holds changes that are newer than the file. ~M-x recover-file~
-takes them into the buffer, after asking. They arrive as one edit. ~C-/~ (modal:
+takes them into the buffer, after asking. They arrive as one edit. ~C-x u~ (modal:
 ~u~) takes it back if you change your mind, and ~C-x C-s~ writes it to the file
 if you do not.
 

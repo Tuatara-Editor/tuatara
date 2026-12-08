@@ -331,15 +331,14 @@ all of it.")
 (defparameter *non-modal-keys-left-out*
   '(backward-char forward-char next-line previous-line forward-word backward-word forward-sexp backward-sexp
     beginning-of-buffer end-of-buffer beginning-of-line end-of-line goto-line recenter
-    join-selected-lines delete-selection-or-char kill-line copy-selection-or-char yank-over-selection
-    yank-rectangle undo redo start-selection select-whole-buffer rectangle-mark-mode
+    kill-line yank-rectangle undo redo rectangle-mark-mode
     fill-paragraph delete-other-windows describe-bindings repeat
     tuatara-open-below tuatara-open-above
     tuatara-insert tuatara-insert-after tuatara-insert-line-start tuatara-insert-line-end tuatara-change
     tuatara-normal-return tuatara-normal-inert tuatara-normal-tab)
   "The commands of NORMAL state's keys that have no key under \\`C-z'. Most
 have a key of their own in every state (\\[forward-word], \\[undo],
-\\[copy-selection-or-char]); the others belong to modal editing alone: they
+\\[kill-line]); the others belong to modal editing alone: they
 enter INSERT state, or are keys that do nothing in the other states.")
 
 (defparameter *tuatara-prose-keys*

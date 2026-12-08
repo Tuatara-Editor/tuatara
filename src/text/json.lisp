@@ -29,8 +29,10 @@ a character's index.")
   "The most characters of a number in JSON read: a longer one is refused.")
 
 (defun json-object (&rest keys-and-values)
-  "A JSON object of KEYS-AND-VALUES, each key a string followed by its value;
-a key whose value is :OMIT is left out."
+  "A JSON object of KEYS-AND-VALUES, each key a string followed by its value,
+for JSON-WRITE to write: a hash table, as JSON-READ reads an object. A key
+whose value is :OMIT is left out, so that a key written only sometimes needs
+no test of its own: (json-object \"name\" name \"size\" (or size :omit))."
   (let ((object (make-hash-table :test 'equal)))
     (loop for (key value) on keys-and-values by #'cddr
           unless (eq value :omit)
@@ -344,11 +346,21 @@ is read. No value is made, only a key that holds an escape."
 (defun json-write (value &optional stream)
   "Write VALUE as JSON to STREAM, or return it as a string when STREAM is NIL.
 A hash table is written as an object (its keys strings, or symbols written in
-lower case), a vector or a list as an array, a string as a string, a number
-as a number, T and :TRUE as true, :FALSE as false, NIL and :NULL as null. A
-raw byte in a string (an octet of text that is not UTF-8) is written as
-U+FFFD, so that what is written is always UTF-8 and takes the same room in
-UTF-16."
+lower case; JSON-OBJECT makes one), a vector or a list as an array, a string
+as a string, a number as a number, T and :TRUE as true, :FALSE as false, NIL
+and :NULL as null; anything else, an infinity or NaN among them, is an error.
+JSON-READ reads back the same strings, integers, double floats, truths and
+nulls, objects as hash tables with string keys and arrays as vectors; a ratio
+or a single float comes back as the double float nearest it, and an object
+with two keys written alike (:A and \"a\") with one.
+In a string, control characters, the line and paragraph separators and the
+characters that change the direction text is drawn in (U+202E and the like)
+are written as \\u escapes, so that the text can be shown or logged without
+breaking a line or reading in another order. A raw byte (an octet of text
+that is not UTF-8) or half of a surrogate pair is written as U+FFFD, as
+JSON-READ reads one, so that what is written is always UTF-8 and takes the
+same room in UTF-16.
+Complexity: linear in the size of what is written."
   (if (null stream)
       (with-output-to-string (s) (json-write value s))
       (labels ((text (string)
@@ -361,8 +373,9 @@ UTF-16."
                             (#\Newline (write-string "\\n" stream))
                             (#\Return (write-string "\\r" stream))
                             (#\Tab (write-string "\\t" stream))
-                            (t (cond ((or (< code 32) (= code 127)) (format stream "\\u~4,'0x" code))
-                                     ((raw-byte-code-p code) (write-char (code-char #xFFFD) stream))
+                            (t (cond ((line-control-code-p code) (format stream "\\u~4,'0x" code))
+                                     ((or (raw-byte-code-p code) (<= #xD800 code #xDFFF))
+                                      (write-char (code-char #xFFFD) stream))
                                      (t (write-char c stream))))))
                  (write-char #\" stream))
                (out (value)
@@ -372,7 +385,9 @@ UTF-16."
                    ((eql :false) (write-string "false" stream))
                    (string (text value))
                    (integer (format stream "~d" value))
-                   (real (let ((*read-default-float-format* 'double-float))
+                   (real (when (and (floatp value) (or (sb-ext:float-infinity-p value) (sb-ext:float-nan-p value)))
+                           (error "~s cannot be written as JSON" value))
+                         (let ((*read-default-float-format* 'double-float))
                            (format stream "~f" (coerce value 'double-float))))
                    (hash-table
                     (write-char #\{ stream)

@@ -115,6 +115,17 @@ every editor session applies the startup theme, so tests about faces start clean
         (false (tuatara.display:face-attribute face :fg))
         (false (tuatara.display:face-attribute face :bg))))))
 
+(define-test (themes relative-luminance-of-components)
+  ;; black, white, mid grey made linear first, and each primary by its share; colour-lightness the same of a face's
+  ;; colour
+  (is = 0 (tuatara.display:relative-luminance 0 0 0))
+  (true (< (abs (- 1 (tuatara.display:relative-luminance 1 1 1))) 1e-6))
+  (true (< (abs (- 0.2140 (tuatara.display:relative-luminance 0.5 0.5 0.5))) 1e-3))
+  (true (< (abs (- 0.7152 (tuatara.display:relative-luminance 0 1 0))) 1e-6))
+  (true (< (abs (- 0.0722 (tuatara.display:relative-luminance 0 0 1))) 1e-6))
+  (is = (tuatara.display:relative-luminance (/ 128 255.0) (/ 64 255.0) 0)
+      (tuatara.display::colour-lightness "#804000")))
+
 (define-test (themes indexing-sign-follows-mode-line)
   ;; the sign at rest is a sixth of the way from the mode line's ground to its text, whatever the theme
   (with-theme-restored

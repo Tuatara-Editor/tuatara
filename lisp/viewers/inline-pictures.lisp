@@ -8,10 +8,11 @@
 ;;;; for a formula inside a line, in the columns it stands in, the text itself
 ;;;; unchanged. A picture's source says its size and draws its pixels
 ;;;; (PICTURE-SOURCE-SIZE, PICTURE-SOURCE-IMAGE): a file's size is read from
-;;;; its header first, so that the rows are held before its pixels come, which
-;;;; are drawn in the background by the program the image view uses, shut in
-;;;; the sandbox, only for the pictures in sight, and kept for each size they
-;;;; are shown at; a formula is drawn by LaTeX (lisp/export/formulas.lisp).
+;;;; its header in the background first, its line shown as text until then,
+;;;; so that the rows are held before its pixels come, which are drawn in the
+;;;; background by the program the image view uses, shut in the sandbox, only
+;;;; for the pictures in sight, and kept for each size they are shown at; a
+;;;; formula is drawn by LaTeX (lisp/export/formulas.lisp).
 ;;;; Point on it shows the text instead. A terminal that shows no pictures
 ;;;; shows a line saying what a file's picture is, and a formula as written.
 
@@ -103,9 +104,9 @@ of BUFFER's."))
 INLINE-PICTURE-CELLS asks (a formula at its own size, the frontend fitting
 it), or NIL while it is drawn in the background or could not be."))
 
-(defgeneric picture-source-words (source)
+(defgeneric picture-source-words (buffer source)
   (:documentation "The line a frontend that shows no pictures shows for SOURCE's
-picture, or NIL for its text as written."))
+picture, BUFFER's, or NIL for its text as written."))
 
 (defun inline-formula-p (picture)
   "True when PICTURE is a formula inside a line of text (FORMULA-INLINE)."
@@ -192,21 +193,38 @@ command just run was one of *PICTURE-SHOWING-COMMANDS*."
   "For each picture file looked at, (DUE STAMP KIND WIDTH HEIGHT): when it is
 to be looked at again (internal real time), its stamp when last looked at,
 and its kind and size as its header gives them (NIL when it is no picture,
-or gives none). STAMP is :FAILED, with no size, for one on a remote file
-system that could not be read (INLINE-PICTURE-SIZE).")
+or gives none). STAMP is :FAILED, with no size, for one whose size could not
+be read in the background (INLINE-PICTURE-SIZE).")
 
 (defparameter *inline-picture-sizes-kept* 1024
   "The most picture files whose size is kept (*INLINE-PICTURE-SIZES*): past
 them, those not looked at in the last minute are let go.")
 
+(defparameter *inline-picture-local-wait* 5
+  "How many seconds the size of a picture on a local file system is taken as
+last read before it is looked at again, while its window is drawn
+\(INLINE-PICTURE-SIZE).")
+
 (defparameter *inline-picture-remote-wait* 30
   "How many seconds the size of a picture on a remote file system is taken as
-last read, or as not to be read, before it is read again in the background
-\(INLINE-PICTURE-SIZE).")
+last read, or a picture whose size could not be read as not to be read,
+before it is read again (INLINE-PICTURE-SIZE).")
+
+(defparameter *inline-picture-quiet-seconds* 1
+  "How many seconds a job reading picture sizes runs before the mode line
+lights its sign of work for it: a quick one, the most often, never shows,
+one held up by a drive asleep or slow does.")
 
 (defvar *inline-picture-size-jobs* (make-hash-table :test 'equal)
   "The picture files whose size is being read in the background, each the job
 reading it (READ-PICTURE-SIZE-LATER), until that job is taken in.")
+
+(defvar *inline-picture-size-readers* (make-hash-table :test 'equal)
+  "The jobs reading picture sizes that may still be given more to read, each
+by (BUFFER . PLACE): the buffer it is of, and the directory whose pictures it
+reads for the first time, or the device (TUATARA.IO:STAMP-DEV) whose
+pictures read before it looks at again (READ-PICTURE-SIZE-LATER); until it
+is taken in.")
 
 (defun picture-head-size (path)
   "The kind (TUATARA.IO:OCTETS-KIND's keyword), width and height in pixels of
@@ -218,14 +236,17 @@ when it is no picture the image view draws, cannot be read, or gives no size."
 (defun keep-picture-size (path stamp size-of seconds)
   "Keep, for the picture file at PATH, that it was looked at now with STAMP
 \(NIL when it is not there, :FAILED when it could not be read), to be looked
-at again in SECONDS: the entry kept before stands while its stamp is the same,
-so that what is kept by it stays; otherwise a new one, its size what SIZE-OF,
-a function of none, gives. Those not looked at in the last minute are let go
-first when *INLINE-PICTURE-SIZES-KEPT* are kept. Returns the entry, as
-*INLINE-PICTURE-SIZES* has it."
+at again after between half and one and a half times SECONDS: at a tick of a
+clock shared by every picture, so that those read at about the same time are
+due together and looked at again by one job. The entry kept before stands
+while its stamp is the same, so that what is kept by it stays; otherwise a
+new one, its size what SIZE-OF, a function of none, gives. Those not looked
+at in the last minute are let go first when *INLINE-PICTURE-SIZES-KEPT* are
+kept. Returns the entry, as *INLINE-PICTURE-SIZES* has it."
   (let* ((kept (gethash path *inline-picture-sizes*))
          (now (get-internal-real-time))
-         (due (+ now (* seconds internal-time-units-per-second))))
+         (unit (* seconds internal-time-units-per-second))
+         (due (* unit (ceiling (+ now (floor unit 2)) unit))))
     (when (and (null kept) (>= (hash-table-count *inline-picture-sizes*) *inline-picture-sizes-kept*))
       (let ((old (- now (* 60 internal-time-units-per-second))))
         (loop for key being the hash-keys of *inline-picture-sizes* using (hash-value entry)
@@ -239,67 +260,172 @@ first when *INLINE-PICTURE-SIZES-KEPT* are kept. Returns the entry, as
   "The kind (TUATARA.IO:OCTETS-KIND's keyword), width and height in pixels of
 the picture at PATH, as three values, from its file's first octets; NIL when
 there is none, it is no picture the image view draws, or its header gives no
-size. Read again when its file changes, looked at no more than once a second.
-On a remote file system (PATH-MOUNT-CLASS) it is read in the background, in a
-job of BUFFER's (READ-PICTURE-SIZE-LATER), what was read before given
-meanwhile, NIL at first, and looked at no more than once in
-*INLINE-PICTURE-REMOTE-WAIT* seconds; one that could not be read there
-gives NIL."
+size. The file is never looked at here: its size is read in the background,
+in a job of BUFFER's (READ-PICTURE-SIZE-LATER), what was read before given
+meanwhile, NIL at first; not asked for again for a while once
+\\[keyboard-quit] stopped its reading (PICTURE-SIZE-STOPPED-P). It is read
+again when its file changes, looked at while it is drawn no more than once
+in *INLINE-PICTURE-LOCAL-WAIT* seconds, or *INLINE-PICTURE-REMOTE-WAIT* on a
+remote file system; one that could not be read gives NIL.
+Complexity: constant, a look in a table."
   (let ((kept (gethash path *inline-picture-sizes*)))
     (unless (or (and kept (< (get-internal-real-time) (first kept)))
-                (gethash path *inline-picture-size-jobs*))
-      (if (eq (path-mount-class path) :remote)
-          (read-picture-size-later path buffer (and kept (second kept)))
-          (setf kept (keep-picture-size path (tuatara.io:path-stamp path :failure nil)
-                                        (lambda () (picture-head-size path)) 1))))
+                (gethash path *inline-picture-size-jobs*)
+                (picture-size-stopped-p buffer path))
+      (read-picture-size-later path buffer (and kept (second kept))))
     (values-list (cddr kept))))
 
 (define-record (inline-picture-size-job (:include decoding-job)
-                                       (:constructor make-inline-picture-size-job (buffer path known))
+                                       (:constructor make-inline-picture-size-job (buffer place wanted))
                                        (:copier nil))
-  "The size of the picture file PATH being read for BUFFER, on a remote file
-system (READ-PICTURE-SIZE-LATER): KNOWN, the stamp kept of it before, or NIL;
-RESULT, once done, (STAMP . SIZE), SIZE as PICTURE-HEAD-SIZE gives it, or
-:SAME when the file is unchanged since KNOWN."
-  (path nil :documentation "The picture file INLINE-PICTURE-SIZE-JOB reads the size of.")
-  (known nil :documentation "The stamp of the file kept before INLINE-PICTURE-SIZE-JOB began, or NIL.")
-  (result nil :documentation "What INLINE-PICTURE-SIZE-JOB found, once done."))
+  "The sizes of picture files being read for BUFFER, one after another
+\(READ-PICTURE-SIZE-LATER): those of the directory PLACE (a string) read for
+the first time, or those of the device PLACE (an integer) looked at again.
+WANTED, those left to read, each (PATH . KNOWN), KNOWN the stamp kept of it
+before or NIL, to which more are added while OPEN; READING, the one being
+read; FOUND, those read, each (PATH STAMP CLASS . SIZE), CLASS the file
+system's (TUATARA.IO:FILE-SYSTEM-CLASS), SIZE as PICTURE-HEAD-SIZE gives it
+or :SAME when the file is unchanged since KNOWN."
+  (place nil :documentation "The directory or device whose pictures INLINE-PICTURE-SIZE-JOB reads the sizes of.")
+  (wanted nil :documentation "The pictures INLINE-PICTURE-SIZE-JOB has still to read, each (PATH . KNOWN).")
+  (open t :documentation "True while INLINE-PICTURE-SIZE-JOB takes more pictures to read.")
+  (reading nil :documentation "The picture INLINE-PICTURE-SIZE-JOB is reading now, or NIL.")
+  (lock (sb-thread:make-mutex :name "picture sizes")
+   :documentation "The mutex that guards the WANTED, OPEN and READING of INLINE-PICTURE-SIZE-JOB.")
+  (paths nil :documentation "Every picture INLINE-PICTURE-SIZE-JOB was given, on the editor's thread.")
+  (found nil :documentation "What INLINE-PICTURE-SIZE-JOB has read, each (PATH STAMP CLASS . SIZE)."))
 
 (tuatara.runtime:define-job-words inline-picture-size-job
   :doing "Measuring"
-  :description (format nil "Reading the size of ~a" (tuatara.io:native-file-name (inline-picture-size-job-path job)))
-  :verb "read its size"
-  :left-words "the picture shown as its text")
+  :description (let ((place (inline-picture-size-job-place job)))
+                 (if (stringp place)
+                     (format nil "Reading the sizes of pictures in ~a" place)
+                     "Looking again at the pictures shown"))
+  :verb "read their sizes"
+  :left-words "the pictures shown as their text")
+
+(defmethod tuatara.runtime:job-holds-queue-p ((job inline-picture-size-job))
+  "False: other work on the buffer need not wait while picture sizes are read."
+  nil)
+
+(defmethod tuatara.runtime:job-reads-text-p ((job inline-picture-size-job))
+  "False: it reads picture files, never its buffer's text, so killing the
+buffer does not wait for it."
+  nil)
+
+(defmethod tuatara.runtime:job-shows-processing-p ((job inline-picture-size-job))
+  "True once JOB has run *INLINE-PICTURE-QUIET-SECONDS*: reading picture sizes
+shows as work under way in the mode line only when a drive holds it up."
+  (> (- (get-internal-real-time) (tuatara.runtime:job-started job))
+     (* *inline-picture-quiet-seconds* internal-time-units-per-second)))
 
 (defun read-picture-size-later (path buffer known)
-  "Read the size of the picture file at PATH, on a remote file system, in a
-job of BUFFER's (NIL for none), KNOWN the stamp kept of it before (or NIL),
-its header read again only when the file changed; its windows are drawn
-again with the picture once it is taken in. One job for PATH at a time
-\(*INLINE-PICTURE-SIZE-JOBS*)."
-  (let ((job (make-inline-picture-size-job buffer path (and (tuatara.io:stamp-p known) known))))
-    (setf (gethash path *inline-picture-size-jobs*) job)
-    (tuatara.runtime:start-job-thread
-     job
-     (lambda (job)
-       (let ((stamp (tuatara.io:path-stamp path)))
-         (setf (inline-picture-size-job-result job)
-               (cons stamp (cond ((null stamp) nil)
-                                 ((equalp stamp (inline-picture-size-job-known job)) :same)
-                                 (t (picture-head-size path)))))))
-     :name "tuatara picture size")))
+  "Read the size of the picture file at PATH in a job of BUFFER's (NIL for
+none), KNOWN the stamp kept of it before (or NIL), its header read again only
+when the file changed; its windows are drawn again with the picture once it
+is taken in. The pictures of one directory read for the first time are read
+one after another by one job, those asked for while it runs given to it; so
+are those of one device read before and looked at again, what was known of
+them shown meanwhile. A drive that does not answer holds up only its own
+pictures, and a frame asking for many starts a thread for each directory or
+device. One job for PATH at a time (*INLINE-PICTURE-SIZE-JOBS*)."
+  (let* ((key (cons buffer (if (tuatara.io:stamp-p known) (tuatara.io:stamp-dev known) (tuatara.io:parent-path path))))
+         (entry (cons path (and (tuatara.io:stamp-p known) known)))
+         (job (gethash key *inline-picture-size-readers*)))
+    (unless (and job (sb-thread:with-mutex ((inline-picture-size-job-lock job))
+                       (when (inline-picture-size-job-open job)
+                         (push entry (inline-picture-size-job-wanted job))
+                         t)))
+      (setf job (make-inline-picture-size-job buffer (cdr key) (list entry))
+            (gethash key *inline-picture-size-readers*) job)
+      (tuatara.runtime:start-job-thread job #'read-wanted-picture-sizes :name "tuatara picture size"))
+    (push path (inline-picture-size-job-paths job))
+    (setf (gethash path *inline-picture-size-jobs*) job)))
+
+(defun read-wanted-picture-sizes (job)
+  "Read, on JOB's thread, the size of each picture JOB, an
+INLINE-PICTURE-SIZE-JOB, is given, until none is left or it is stopped; it
+then takes no more. A file that cannot be examined has the class of its
+directory's file system, or, when that cannot be examined either (a server
+gone), the class the drives mounted give it (MOUNT-PLACE-CLASSES), told
+without looking at anything on a remote file system."
+  (flet ((next ()
+           (sb-thread:with-mutex ((inline-picture-size-job-lock job))
+             (setf (inline-picture-size-job-reading job)
+                   (or (pop (inline-picture-size-job-wanted job))
+                       (setf (inline-picture-size-job-open job) nil))))))
+    (unwind-protect
+         (loop for (path . known) = (next)
+               while path
+               do (let ((stamp (tuatara.io:path-stamp path :failure nil)))
+                    (push (list* path stamp
+                                 (let ((magic (tuatara.io:path-file-system
+                                               (if stamp path (tuatara.io:parent-path path)))))
+                                   (if (or magic stamp)
+                                       (tuatara.io:file-system-class magic)
+                                       (tuatara.io:path-class-from-mounts path (mount-place-classes))))
+                                 (cond ((null stamp) nil)
+                                       ((equalp stamp known) :same)
+                                       (t (picture-head-size path))))
+                          (inline-picture-size-job-found job)))
+                  (tuatara.runtime:job-check-stop))
+      ;; stopped or failed part way: it takes no more, and says which it was reading
+      (sb-thread:with-mutex ((inline-picture-size-job-lock job))
+        (setf (inline-picture-size-job-open job) nil)))))
 
 (defmethod tuatara.runtime:job-take-in ((job inline-picture-size-job))
-  "Keep the size read of the picture, or, when its file could not be read or
-the job was stopped (\\[keyboard-quit]), that it failed: the picture shows as
-its text then, until it is tried again after *INLINE-PICTURE-REMOTE-WAIT*
-seconds. The windows show it at the next frame."
-  (let ((path (inline-picture-size-job-path job))
-        (result (inline-picture-size-job-result job)))
-    (remhash path *inline-picture-size-jobs*)
-    (keep-picture-size path (if (and result (eq (tuatara.runtime:job-status job) :done)) (car result) :failed)
-                       (lambda () (and (listp (cdr result)) (cdr result)))
-                       *inline-picture-remote-wait*)))
+  "Keep the sizes read, each to be looked at again after
+*INLINE-PICTURE-LOCAL-WAIT* seconds, or *INLINE-PICTURE-REMOTE-WAIT* on a
+remote file system (KEEP-PICTURE-SIZE); one found unchanged whose size was
+let go meanwhile is read again at once. Those left unread keep what was known
+of them. When the job was stopped (\\[keyboard-quit], its buffer killed), its
+buffer does not ask for them again until its text changes or
+*INLINE-PICTURE-REMOTE-WAIT* seconds have gone (PICTURE-SIZE-STOPPED-P); any
+other buffer may. When it failed, or belongs to no buffer, the one it was
+reading is tried again after *INLINE-PICTURE-REMOTE-WAIT* seconds. The
+windows show them at the next frame."
+  (let* ((buffer (tuatara.runtime:job-buffer job))
+         (key (cons buffer (inline-picture-size-job-place job)))
+         (stopped (and buffer (eq (tuatara.runtime:job-status job) :stopped) (tuatara.buffer:live-buffer-p buffer)))
+         (reading (car (inline-picture-size-job-reading job)))
+         (left (and stopped (make-hash-table :test 'equal))))
+    (when (eq (gethash key *inline-picture-size-readers*) job)
+      (remhash key *inline-picture-size-readers*))
+    (flet ((mine-p (path)
+             (when (eq (gethash path *inline-picture-size-jobs*) job)
+               (remhash path *inline-picture-size-jobs*)
+               t)))
+      (dolist (found (inline-picture-size-job-found job))
+        (destructuring-bind (path stamp class . size) found
+          (when (and (mine-p path)
+                     (not (and (eq size :same) (not (equalp stamp (second (gethash path *inline-picture-sizes*)))))))
+            (keep-picture-size path stamp (lambda () (and (listp size) size))
+                               (if (eq class :remote) *inline-picture-remote-wait* *inline-picture-local-wait*)))))
+      (dolist (path (inline-picture-size-job-paths job))
+        (when (mine-p path)
+          (cond (left (setf (gethash path left) t))
+                ((equal path reading)
+                 (let ((kept (second (gethash path *inline-picture-sizes*))))
+                   (keep-picture-size path (if (tuatara.io:stamp-p kept) kept :failed) (constantly nil)
+                                      *inline-picture-remote-wait*)))))))
+    (when (and left (plusp (hash-table-count left)))
+      (setf (tuatara.buffer:buffer-local buffer :picture-sizes-stopped)
+            (list* (tuatara.buffer:buffer-version buffer)
+                   (tuatara.runtime:deadline-in *inline-picture-remote-wait*)
+                   left)))))
+
+(defun picture-size-stopped-p (buffer path)
+  "True when the size of the picture file at PATH is not to be read for BUFFER
+now: a job reading it there was stopped (\\[keyboard-quit]), and BUFFER's
+text has not changed since, nor *INLINE-PICTURE-REMOTE-WAIT* seconds gone."
+  (let ((mark (and buffer (tuatara.buffer:buffer-local buffer :picture-sizes-stopped))))
+    (when mark
+      (destructuring-bind (version deadline . paths) mark
+        (if (and (eql version (tuatara.buffer:buffer-version buffer))
+                 (not (tuatara.runtime:deadline-passed-p deadline)))
+            (gethash path paths)
+            (progn (setf (tuatara.buffer:buffer-local buffer :picture-sizes-stopped) nil)
+                   nil))))))
 
 (defun inline-picture-asked-width (picture own room)
   "How many pixels wide PICTURE is asked to be, OWN its own width and ROOM the
@@ -455,16 +581,17 @@ one with what the fold hides; NIL when there is none (a
 
 (defmethod picture-source-size (buffer (source string))
   "A file's kind and size from its header (INLINE-PICTURE-SIZE), read in a
-job of BUFFER's on a remote file system; NIL for a file whose picture could
-not be drawn (INLINE-PICTURE-FAILED-P), so that its line is shown as
-written rather than as blank rows."
+job of BUFFER's; NIL until then, and for a file whose picture could not be
+drawn (INLINE-PICTURE-FAILED-P), so that its line is shown as written rather
+than as blank rows."
   (unless (inline-picture-failed-p source)
     (inline-picture-size source buffer)))
 
-(defmethod picture-source-words ((source string))
-  "A file's name and its size, [picture: diagram.png, 800×600]; NIL when its
-file gives no size."
-  (multiple-value-bind (kind width height) (inline-picture-size source)
+(defmethod picture-source-words (buffer (source string))
+  "A file's name and its size, [picture: diagram.png, 800×600], the size read
+in a job of BUFFER's (INLINE-PICTURE-SIZE); NIL until then, and when its file
+gives no size."
+  (multiple-value-bind (kind width height) (inline-picture-size source buffer)
     (and kind (format nil "[picture: ~a, ~d×~d]" (escape-controls (tuatara.io:native-file-name source)) width height))))
 
 (defun inline-picture-replacements (buffer start end)
@@ -481,7 +608,7 @@ gives no size yet is shown as its text."
       (loop for picture in (inline-pictures-found buffer start end)
             for source = (inline-picture-source picture)
             for text = (and (inline-picture-shown-p buffer picture)
-                            (cond ((not images) (picture-source-words source))
+                            (cond ((not images) (picture-source-words buffer source))
                                   ((inline-formula-p picture)
                                    (let ((columns (nth-value 2 (inline-picture-cells buffer picture nil))))
                                      (and columns (spaces (ceiling columns)))))

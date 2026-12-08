@@ -128,7 +128,10 @@ editor."
                          (logand width 255) 1 1 #x11 0 #xFF #xD9)
                    'tuatara.text:octets)))
     (is equal '(16 8) (multiple-value-list (tuatara.io::jpeg-size (jpeg 8 16))))
-    (false (tuatara.io::jpeg-size (jpeg 0 16)))))
+    (false (tuatara.io::jpeg-size (jpeg 0 16))))
+  ;; the markers that begin a frame are SOF0 to SOF15, less DHT, JPG and DAC among them
+  (is equal '(#xC0 #xC1 #xC2 #xC3 #xC5 #xC6 #xC7 #xC9 #xCA #xCB #xCD #xCE #xCF)
+      (loop for marker from 0 to 255 when (tuatara.io:jpeg-frame-marker-p marker) collect marker)))
 
 (define-test (image-view large-photo)
   ;; a photo of 108 megapixels (12000 x 9000, a phone's at full size) drawn as any: decoded

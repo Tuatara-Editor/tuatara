@@ -65,7 +65,7 @@ behind.
    line. Press ~v~, then ~w w~. The first words of the line are selected. Press
    ~C-g~ to let go. 3. Press ~V~. The whole line is selected. Press ~J~
    (non-modal: ~C-z J~). The line below is selected too. Press ~d~. Both lines
-   are cut. Press ~u~ (non-modal: ~C-/~) to undo. 4. Press ~V~ on the second
+   are cut. Press ~u~ (non-modal: ~C-x u~) to undo. 4. Press ~V~ on the second
    line, then ~K~: the line above joins the selection. Press ~C-g~. (~K~ alone,
    with nothing selected, only moves up.) 5. Press ~%~. The whole buffer is
    selected. Press ~C-g~.
@@ -75,10 +75,10 @@ behind.
 
 | Modal    | Non-modal        | Command                                       | What it does                      |
 |----------+------------------+-----------------------------------------------+-----------------------------------|
-| ~v~      | none             | =start-selection=                             | Starts a selection at the cursor. Any move stretches it. |
+| ~v~      | ~C-z v~          | =start-selection=                             | Starts a selection at the cursor. Any move stretches it. |
 | ~V~      | ~C-z V~          | =select-lines=                                | Selects the cursor's line. Pressed with a line selection live, it lets go. |
 | ~J~, ~K~ | ~C-z J~, ~C-z K~ | =select-next-line= and =select-previous-line= | Move down or up a line, adding it to a line selection. Without one they only move. |
-| ~%~      | none             | =select-whole-buffer=                         | Selects everything, the cursor at the start. |
+| ~%~      | ~C-z %~          | =select-whole-buffer=                         | Selects everything, the cursor at the start. |
 | none     | ~C-x h~          | =mark-whole-buffer=                           | The same with the Emacs keys, the cursor at the start and the mark at the end. |
 
 With a line selection, ~j~ and ~k~ (non-modal: ~C-n~, ~C-p~) move a
@@ -197,8 +197,8 @@ keys grow it from where it is, use =mark-run-adopt=.
    =fresh bread and butter from the shop=. Press ~C-g~ and ~g g g h~.
 2. Press ~M~. The first word, =fresh=, is selected. Press ~w~ (non-modal: ~M-f~)
    twice. Now =fresh bread and= is selected.
-3. Press ~u~ (non-modal: ~C-/~). One step goes back. Press ~U~ (non-modal:
-   ~C-?~) and it is forward again.
+3. Press ~u~ (non-modal: ~C-x u~). One step goes back. Press ~U~ (non-modal:
+   ~C-x U~) and it is forward again.
 4. Press ~M~ to end the run.
 #+end_try
 
@@ -302,7 +302,7 @@ only. The hidden rows are not changed and not kept.
 3. Press ~y~. The echo area says it copied a rectangle of four rows. Press
    ~g e~ and ~P~ (non-modal: ~M->~, ~C-x r y~). The prices are pasted again at
    the end of the last line, one row to a line, below it. Press ~u~ (non-modal:
-   ~C-/~) to undo.
+   ~C-x u~) to undo.
 4. Press ~g g g h~ and ~l~ eight times, then ~m v j j j l l l~ and ~d~. The
    prices are cut. Press ~g g g h~ and ~P~. The column of prices has moved
    to the front of the lines. Press ~u~ twice to bring it all back.
@@ -332,7 +332,7 @@ width, and ~C-f~ and ~C-n~ (modal: ~l~, ~j~) size it.
 1. Open =~/prices.txt= again. Press ~g g g h~ and ~m v j j j~. The block is
    the first column of the four lines.
 2. Press ~C-x r N~. The lines are numbered 1 to 4 and the text moves over.
-   Press ~u~ (non-modal: ~C-/~).
+   Press ~u~ (non-modal: ~C-x u~).
 3. Make the block again and press ~C-x r t~. Type =- = and press ~RET~. Every
    line now starts with a dash and a space, which take the place of its first
    letter. Press ~u~.
@@ -386,7 +386,7 @@ keys that change text say so and change nothing until you widen it.
 
 Press ~i~ and type, and the text appears at every cursor. Press ~C-g~ and you
 are back in NORMAL state with the cursors still there. Press ~C-g~ again and
-the cursors end. One ~u~ (non-modal: ~C-/~) takes back what was done at all of
+the cursors end. One ~u~ (non-modal: ~C-x u~) takes back what was done at all of
 them. An undo while you are still typing ends the cursors first, so that it too
 takes back all you typed, at every cursor.
 
@@ -396,7 +396,7 @@ takes back all you typed, at every cursor.
    =Tane Napier= and =Mere Taupo=. Press ~C-g~, then ~g g~.
 2. Press ~t t t~. There are four cursors, one on each line. Press ~i~, type
    =- = and press ~C-g~. Each name has a dash in front. Press ~C-g~ to end the
-   cursors. Press ~u~ (non-modal: ~C-/~) to take the dashes back.
+   cursors. Press ~u~ (non-modal: ~C-x u~) to take the dashes back.
 3. Press ~g g t t t~ then ~DEL~. The last cursor goes and three remain.
    Press ~C-g~ twice.
 4. Press ~g g t t t~, then ~m w~. Each cursor selects the word it is on. Press
@@ -489,7 +489,7 @@ In every other case each cursor gets the whole kill.
 
 ~M~ at the cursors starts a mark run at each one. Each run begins as the
 word at its cursor, or as the selection it had. ~w~ (non-modal: ~M-f~) then adds
-a word to every run at once, and ~u~ (non-modal: ~C-/~) takes the last step back
+a word to every run at once, and ~u~ (non-modal: ~C-x u~) takes the last step back
 at all of them.
 
 *** Limits
@@ -605,7 +605,7 @@ cursor. A search with ~C-s~ or ~C-r~ from the cursors lets them go first, as
 | ~C-g~              | none      | =cursors-quit=   | Lets go of the matches, then ends the cursors. |
 
 What you type at one match appears at all of them, and the writing is one
-change, so ~u~ (non-modal: ~C-/~) takes it all back. Case is ignored when
+change, so ~u~ (non-modal: ~C-x u~) takes it all back. Case is ignored when
 the pattern has no capital letter. As you type the pattern, the number of
 matches it will take shows before the prompt: for ~f~, the matches it can go
 to, for ~s~ every match in what is searched.
@@ -653,7 +653,7 @@ them changes nothing. To work on each row's whole line, replace with ~C-u r r~
    and what you can do.
 3. Press ~(~. Each number is wrapped in brackets. Press ~u~.
 4. Press ~V~, then ~s~, type =,= and press ~RET~. Press ~c~, type =;= and press
-   ~C-g~. The commas are now semicolons. Press ~u~ (non-modal: ~C-/~).
+   ~C-g~. The commas are now semicolons. Press ~u~ (non-modal: ~C-x u~).
 5. Press ~%~ and ~s~, type =pancake=, press ~RET~ and then ~i~. Type =*= and
    press ~C-g~. The word =Pancakes= has a star in front of it. Press ~u~.
 6. Press ~C-g~ and ~g g~, then ~f~, type =pan= and press ~RET~. The cursor

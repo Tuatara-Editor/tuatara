@@ -207,7 +207,7 @@ shfmt for shell scripts. The section on language servers covers it.
    =12=, and the last line says the command finished with exit code 0.
 5. Press ~g g~ and ~j~ (non-modal: ~M-<~, ~C-n~) to reach the =for= line. Press
    ~I~, type four blanks and press ~C-g~. The line sits too far in. Press ~>~.
-   It moves back to where the language wants it. Press ~u~ (non-modal: ~C-/~) to
+   It moves back to where the language wants it. Press ~u~ (non-modal: ~C-x u~) to
    undo that.
 6. Try the tab setting. Press ~M-x~, type =indent-with-tabs-mode= and press ~RET~.
    Press ~g g~, ~j j~ to reach the =total= line, ~I~, type four blanks and
@@ -322,7 +322,7 @@ The second line is indented one level.
 5. Press ~M-x~, type =auto-close-mode= and press ~RET~. On a new line type
    =[=. You get =[]= with the cursor between. Type =1= and then =]=. The
    closing bracket is stepped over and you have =[1]=. Press ~u~ (non-modal:
-   ~C-/~) until the line is gone, and run the command again to switch pairing
+   ~C-x u~) until the line is gone, and run the command again to switch pairing
    off.
 6. Press ~C-x C-s~ to save.
 #+end_try
@@ -549,7 +549,7 @@ one's documentation beside the list. Typing narrows the list. ~C-n~ and ~C-p~
 choose, ~TAB~ or ~RET~ puts the chosen name in, and ~C-g~ closes the list. In
 Lisp it offers the names of Lisp, and elsewhere what the server offers. A name
 not yet imported comes with its import line when the server gives one, and one
-~u~ (non-modal: ~C-/~) takes both back. Because
+~u~ (non-modal: ~C-x u~) takes both back. Because
 =*tab-key-action*= is =:complete=, ~TAB~ also completes when the line is
 already indented right.
 
@@ -566,7 +566,7 @@ Renaming a function by searching for its name and replacing it is a classic way
 to break a program. The same letters may be in a string or a comment, and you
 miss the files you did not open. ~C-c R~ (=lsp-rename=) asks the server instead.
 It asks for the new name, then changes only the real uses, in every file of the
-project. Each file's changes are one step for ~u~ (non-modal: ~C-/~) to take
+project. Each file's changes are one step for ~u~ (non-modal: ~C-x u~) to take
 back, and nothing is saved until you save (~C-x s~ saves them all). A file
 open with changes not saved that the server was never given is left alone,
 and the echo area says so: what the server worked out is of the file as saved.
@@ -620,7 +620,7 @@ formatter's own is found. A file with no project around it, lying directly in
 your home directory, is formatted from its text alone: the home directory is
 never shown to it. If no formatter is installed the language server lays
 the code out, and if neither is there Tuatara indents each line by its own
-rules. The whole change is one step: ~u~ (non-modal: ~C-/~) takes all of it
+rules. The whole change is one step: ~u~ (non-modal: ~C-x u~) takes all of it
 back. ~C-c F~ (=format-region=) does the same for the selected lines.
 
 To choose another formatter for a language, set =*language-formatters*= in the
@@ -663,7 +663,7 @@ the steps still show what Tuatara says.
 4. Press ~C-c h~. The window shows what the server knows of the function. Press
    ~C-x 1~ (modal: ~F~) when you have read it.
 5. Press ~C-c R~, type =total_of= and press ~RET~. The name changes in both
-   places. Press ~u~ (non-modal: ~C-/~) to undo both at once.
+   places. Press ~u~ (non-modal: ~C-x u~) to undo both at once.
 6. In the =return= line, press ~A~ and type =x=, then ~C-g~, to make a
    mistake. After a moment an =E= shows beside the line and the mode line counts
    =1=. Press ~C-c l~ to list it, ~RET~ to go there, and ~u~ to take the mistake
@@ -730,7 +730,7 @@ directory so that you can change it, and yours takes the place of Tuatara's.
 3. Two comment lines appear. The first has =What this file does= ready to be
    typed over. Type =Adds up some numbers=, and press ~TAB~. The cursor is on
    the line after, which is where =$0= was.
-4. Press ~C-g~ and ~u~ (non-modal: ~C-/~) until the lines are gone. Delete the
+4. Press ~C-g~ and ~u~ (non-modal: ~C-x u~) until the lines are gone. Delete the
    snippet file if you do not want to keep it.
 #+end_try
 
@@ -817,7 +817,7 @@ In =*compile*=, ~RET~ on a line opens that place.
    code.
 4. Press ~M-g n~. The cursor goes to line 3 of =sum.py=, and the echo area shows
    the line from the output.
-5. Press ~u~ (non-modal: ~C-/~) to take the =x= away, ~C-x C-s~, then ~M-x~,
+5. Press ~u~ (non-modal: ~C-x u~) to take the =x= away, ~C-x C-s~, then ~M-x~,
    ~compile~ and ~RET~, and ~RET~ again to run the command offered. The output
    is =12=.
 #+end_try
@@ -865,7 +865,7 @@ each one in a single step, and each step goes on to the next conflict.
 | none  | ~C-c ^ b~ | Keep the base, the lines from before either change.    |
 | none  | ~C-c ^ =~ | Show how the two sides differ, in a buffer of its own. |
 
-Every choice is one step for ~u~ (non-modal: ~C-/~), so a wrong choice is easy
+Every choice is one step for ~u~ (non-modal: ~C-x u~), so a wrong choice is easy
 to take back.
 
 How the merge began, which branch is which, and how to finish it afterwards, is
@@ -886,7 +886,7 @@ in chapter 15. This chapter only covers the file.
 4. Press ~C-c ^ =~. A buffer shows the lines only one side has. Press ~q~ to
    close it.
 5. Press ~C-c ^ l~. The marker lines and the first side are gone, and
-   =name = "Hemi"= stays. Press ~u~ (non-modal: ~C-/~) and the conflict is back.
+   =name = "Hemi"= stays. Press ~u~ (non-modal: ~C-x u~) and the conflict is back.
    Press ~C-c ^ a~ to keep both lines instead, and ~u~ again.
 #+end_try
 

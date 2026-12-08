@@ -441,6 +441,30 @@ Text.
   (is string= "naming a case (=[[:upper:]]=, =\\p{Lu}=) heeds"
       (funcall (find-symbol "PLAIN-BACKSLASHES" "TUATARA.MANUAL-TABLES") "naming a case ([[:upper:]], \\p{Lu}) heeds")))
 
+(define-test (html-export check-lines-give-the-help-of-checks)
+  ;; a "#+check: NAME" line is left out of the chapter, and the paragraph after it is the help of that check, as
+  ;; plain words, in the order of the chapter; a lone ~ (a home directory) is no mark, a line that starts a
+  ;; heading or a directive is no paragraph, and no check lines left delete an old file
+  (unless (find-package "TUATARA.MANUAL-TABLES")
+    (load (asdf:system-relative-pathname :tuatara "tools/manual-tables.lisp")))
+  (with-test-directory (directory)
+    (let ((from (merge-pathnames "07-checks.org" directory))
+          (to (merge-pathnames "out/07-checks.org" directory))
+          (checks (merge-pathnames "checks.sexp" directory)))
+      (write-test-file directory "07-checks.org"
+                       (format nil "* Checks~%*** Odd~%#+check: Odd~%~%It looks at =x=, ~~C-c a~~ and~%~
+                                    [[file:a.org][a link]].~%~%More.~%*** Even~%#+check: Even~%Short.~%~
+                                    *** Home~%#+check: Home~%Keeps ~~/.cache and =y=.~%~
+                                    #+check: Bare~%*** Next~%#+check: Last~%"))
+      (is equal '(("Odd" "It looks at x, C-c a and a link.") ("Even" "Short.") ("Home" "Keeps ~/.cache and y.")
+                  ("Bare" "") ("Last" ""))
+          (funcall (find-symbol "EXPAND-CHAPTER" "TUATARA.MANUAL-TABLES") from to '() ""))
+      (false (search "#+check" (alexandria:read-file-into-string to)))
+      (true (search "It looks at =x=" (alexandria:read-file-into-string to)))
+      (write-test-file directory "checks.sexp" "old")
+      (funcall (find-symbol "WRITE-CHECKS" "TUATARA.MANUAL-TABLES") checks '())
+      (false (probe-file checks)))))
+
 (define-test (html-export package-manual-named-by-its-main-file)
   ;; a package's repository checked out under another directory name (a branch's) is still the package: its name
   ;; and the Tuatara it needs come from the file at its top that says what it needs

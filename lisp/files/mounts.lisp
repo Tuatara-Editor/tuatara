@@ -75,6 +75,15 @@ another file, as a test has it). Nothing is read."
                       *mounts-info-file*))
           t))))
 
+(defun mount-place-classes ()
+  "The drives mounted (*MOUNTS-INFO-FILE*), in the order they were mounted, as
+TUATARA.IO:PATH-CLASS-FROM-MOUNTS takes them: each (PLACE . CLASS), CLASS
+:PSEUDO, :REMOTE or :LOCAL by the type of its file system. Read anew at each
+call, nothing kept, so that it may be called from any thread."
+  (loop for (nil nil place type) in (ignoring-errors-reported ("reading the drives mounted") (mounts-shown))
+        collect (cons (if (string= place "/") place (string-right-trim "/" place))
+                      (if type (tuatara.io:mount-type-class type) :local))))
+
 (defun path-mount-class (path)
   "How files on the file system holding the file at PATH are handled,
 :PSEUDO, :REMOTE or :LOCAL, as TUATARA.IO:FILE-SYSTEM-CLASS has it, links
@@ -89,12 +98,7 @@ constant while the class stands."
         (now (get-internal-real-time)))
     (cond ((or (zerop (car kept)) (mounts-changed-p))
            (setf kept (setf *mount-classes*
-                            (list* now
-                                   (loop for (nil nil place type)
-                                           in (ignoring-errors-reported ("reading the drives mounted") (mounts-shown))
-                                         collect (cons (if (string= place "/") place (string-right-trim "/" place))
-                                                       (if type (tuatara.io:mount-type-class type) :local)))
-                                   now (make-hash-table :test 'equal)))))
+                            (list* now (mount-place-classes) now (make-hash-table :test 'equal)))))
           ((> (- now (third kept)) (* *mount-classes-kept* internal-time-units-per-second))
            (setf (third kept) now
                  (cdddr kept) (make-hash-table :test 'equal))))

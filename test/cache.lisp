@@ -124,7 +124,7 @@ entries and their directory gone after."
              (progn
                (auto-save-session (list (format nil "M-x ~a RET" (typed-keys "cache-manager"))
                                         (list :until (on "A free entry"))
-                                        "P"
+                                        "C-c p"
                                         (list :until (lambda () (tuatara.defaults::cache-entry-pinned
                                                                  (tuatara.defaults::cache-entry-at free)))))
                                   :width 160)

@@ -68,7 +68,7 @@ cursor, and the region grows as you move away from it.
    word =eggs= is cut and the line is empty. Press ~C-k~ again. The empty line
    goes, and =bread= is now on the first line.
 3. Press ~C-y~. The cuts come back as one, =eggs= and its line end, in front
-   of =bread=. Press ~C-/~ (modal: ~u~) to undo that.
+   of =bread=. Press ~C-x u~ (modal: ~u~) to undo that.
 4. Press ~C-SPC~, then ~C-n~ (modal: ~j~). The region covers the first line.
    Press ~M-w~. The echo area says =Copied= and nothing is removed.
 5. Press ~M->~ (modal: ~g e~) to go to the end, then ~C-y~. The copied line is
@@ -100,10 +100,10 @@ cursor, or on as many characters as the number you gave first.
 
 | Modal | Non-modal | Command                    | What it does                          |
 |-------+-----------+----------------------------+---------------------------------------|
-| ~d~   | none      | =delete-selection-or-char= | Cuts the selection and keeps it. With no selection it deletes the character and keeps nothing, because a character under the cursor is a typo being fixed. A line selection is widened to whole lines. |
+| ~d~   | ~C-z d~   | =delete-selection-or-char= | Cuts the selection and keeps it. With no selection it deletes the character and keeps nothing, because a character under the cursor is a typo being fixed. A line selection is widened to whole lines. |
 | ~c~   | none      | =tuatara-change=           | Cuts the selection and starts INSERT state. With no selection it deletes the character, unkept, and starts INSERT state. |
-| ~y~   | none      | =copy-selection-or-char=   | Copies the selection, or the character. A line selection is copied with its line end, so that it pastes as a line of its own. |
-| ~p~   | none      | =yank-over-selection=      | Pastes the newest cut, or what another program copied since. It replaces the selection if there is one. A number pastes that many copies. The replaced text is not kept. |
+| ~y~   | ~C-z y~   | =copy-selection-or-char=   | Copies the selection, or the character. A line selection is copied with its line end, so that it pastes as a line of its own. |
+| ~p~   | ~C-z p~   | =yank-over-selection=      | Pastes the newest cut, or what another program copied since. It replaces the selection if there is one. A number pastes that many copies. The replaced text is not kept. |
 | ~D~   | ~C-k~     | =kill-line=                | Cuts to the end of the line, as ~C-k~ does. |
 | ~P~   | ~C-x r y~ | =yank-rectangle=           | Pastes the last rectangle cut or copied from a rectangle. See chapter 5. |
 
@@ -118,7 +118,7 @@ If the kill ring is empty, ~p~ says so and changes nothing.
    to select it and ~d~ to cut it. The line is gone. 3. Press ~k~ (non-modal:
    ~C-p~) to go up, ~g h~ (non-modal: ~C-a~) to go to the start of the line,
    then ~p~. The thanks line is pasted above =See you at Easter.= Press ~u~
-   (non-modal: ~C-/~) to undo it. 4. Press ~V~, then ~y~. The echo area says
+   (non-modal: ~C-x u~) to undo it. 4. Press ~V~, then ~y~. The echo area says
    =Copied=. Press ~g g p~. The copy is pasted above =Dear Hana,=. Press ~u~ to
    undo it. 5. Press ~g g D~. The text of the first line is cut and the line
    stays, empty. Press ~u~ to bring it back. The text that ~D~ (non-modal:
@@ -247,7 +247,7 @@ show over banked lines in their own colours.
 | ~m DEL~, ~m <delete>~ | ~C-z m DEL~, ~C-z m <delete>~ | =bank-clear=           | Lets go of every banked line in the buffer. The text is not changed. |
 
 With lines banked, ~y~ copies them as one cut and ~d~ cuts them as one cut and
-one change, so that one ~u~ (non-modal: ~C-/~) puts them back. ~p~ puts the
+one change, so that one ~u~ (non-modal: ~C-x u~) puts them back. ~p~ puts the
 newest cut in place of them, as one change. Each of the three takes the banked
 lines out of the bank. A cut too large to paste over banked lines is refused,
 and the echo area gives its size.
@@ -287,4 +287,4 @@ there, and a middle click does the same with the primary selection
 When you paste into the terminal that Tuatara itself runs in, with that
 terminal's own paste key, =insert-pasted-text= puts the text in at the cursor
 as text. None of it is taken for keys or commands. Its line ends become the
-buffer's, and one ~u~ (non-modal: ~C-/~) takes it all back. It has no key.
+buffer's, and one ~u~ (non-modal: ~C-x u~) takes it all back. It has no key.

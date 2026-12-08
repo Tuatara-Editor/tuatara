@@ -142,6 +142,7 @@ next day."
     tuatara.modes:fundamental-mode special-mode text-mode org-mode org-agenda-mode
     ;; colours, as themes derive their shades
     tuatara.display:colour-components tuatara.display:colour-hex tuatara.display:mix-colours
+    tuatara.display:relative-luminance
     ;; the editor and its buffers
     current-buffer tuatara.command:selected-window-buffer message buffer-list tuatara.command:prefix-argument
     package-file load-package-file tuatara.command:add-gutter-provider tuatara.command:buffer-mode-named-p
@@ -229,6 +230,7 @@ next day."
     ;; evidence, and the places nothing is written in
     tuatara.io:writing-refusal tuatara.io:writing-refused copy-file-checked tuatara.io:percent-decoded-octets file-kind
     tuatara.io:octets-kind tuatara.io:octets-picture-size tuatara.io:kind-name-disagrees-p tuatara.io:+binary-sample+
+    tuatara.io:jpeg-frame-marker-p
     tuatara.io:*compound-file-signature*
     ;; octets, text and dates
     tuatara.text:octets tuatara.text:octets-at-p tuatara.text:octets-search tuatara.text:octets-integer
@@ -245,7 +247,8 @@ next day."
     tuatara.io:fd-octets tuatara.io:file-octets tuatara.text:xml-escape tuatara.text:xml-attribute
     tuatara.text:xml-children tuatara.text:xml-root tuatara.text:xml-local-name tuatara.text:xml-local-children
     tuatara.text:xml-find-all tuatara.text:xml-all-text tuatara.text:json-read tuatara.text:json-get
-    tuatara.text:json-items tuatara.text:json-integer tuatara.text:json-text tuatara.dates:format-time
+    tuatara.text:json-items tuatara.text:json-integer tuatara.text:json-text tuatara.text:json-write
+    tuatara.text:json-object tuatara.dates:format-time
     tuatara.dates:valid-date-p tuatara.dates:time-words tuatara.dates:short-time-words tuatara.dates:utc-time-words
     iso-date-time tuatara.dates:*short-month-names* tuatara.dates:*short-weekday-names*
     tuatara.dates:*month-names* tuatara.dates:*weekday-names*

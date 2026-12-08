@@ -77,13 +77,19 @@ markers are looked at."
                             (when result (return result)))
                           (incf at (+ 2 length)))))))))
 
+(defun jpeg-frame-marker-p (marker)
+  "True when MARKER, the octet after #xFF that names a JPEG segment, begins a
+frame (start of frame, SOF0 to SOF15: #xC0 to #xCF), whose header gives the
+picture's size and how it is coded; NIL for DHT (#xC4), JPG (#xC8) and DAC
+\(#xCC), which share that range, and for any other marker."
+  (and (<= #xC0 marker #xCF) (not (member marker '(#xC4 #xC8 #xCC)))))
+
 (defun jpeg-size (o)
   "The width and height of the JPEG image whose first octets are O, as two
 values, from its first frame header; NIL when that is not among O, or gives
 a width or height of 0 (a height told only later in the file)."
   (let ((size (jpeg-segments o (lambda (marker start end)
-                                 (and (member marker
-                                              '(#xC0 #xC1 #xC2 #xC3 #xC5 #xC6 #xC7 #xC9 #xCA #xCB #xCD #xCE #xCF))
+                                 (and (jpeg-frame-marker-p marker)
                                       (<= (+ start 5) end)
                                       (list (octets-integer o (+ start 3) 2 :big-endian t)
                                             (octets-integer o (+ start 1) 2 :big-endian t)))))))

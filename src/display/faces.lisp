@@ -539,16 +539,22 @@ known; NIL when COLOUR is no colour."
   (and (colour-components colour)
        (or (mix-colours colour (face-attribute :default :bg) *softer-shade-fraction*) colour)))
 
+(defun relative-luminance (red green blue)
+  "How light the sRGB colour of RED, GREEN and BLUE, each from 0 to 1, looks:
+its relative luminance, as WCAG and sRGB define it, from 0 for black to 1 for
+white. Each component is made linear first, so that mid grey (0.5) gives
+about 0.21, not 0.5."
+  (flet ((linear (c)
+           (if (<= c 0.04045) (/ c 12.92) (expt (/ (+ c 0.055) 1.055) 2.4))))
+    (+ (* 0.2126 (linear red)) (* 0.7152 (linear green)) (* 0.0722 (linear blue)))))
+
 (defun colour-lightness (colour)
   "How light COLOUR, as faces take colours, looks, from 0 for black to 1 for
-white (its relative luminance); NIL when it is no colour."
+white (its RELATIVE-LUMINANCE); NIL when it is no colour."
   (let ((rgb (colour-components colour)))
     (and rgb
-         (flet ((linear (component)
-                  (let ((c (/ component 255.0)))
-                    (if (<= c 0.04045) (/ c 12.92) (expt (/ (+ c 0.055) 1.055) 2.4)))))
-           (destructuring-bind (r g b) rgb
-             (+ (* 0.2126 (linear r)) (* 0.7152 (linear g)) (* 0.0722 (linear b))))))))
+         (destructuring-bind (r g b) rgb
+           (relative-luminance (/ r 255.0) (/ g 255.0) (/ b 255.0))))))
 
 (defun readable-text-colour (ground)
   "Of the window's text and ground colours (the :default face's), the one

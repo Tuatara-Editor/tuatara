@@ -2882,7 +2882,7 @@ help left out."
         (fresh)
         (run-keys "SPC a a t C-c C-t" :width 100 :height 20)
         (true (search "* WAIT Call Ngaio" (text)))
-        (dolist (undo '("u" "C-_"))
+        (dolist (undo '("u" "C-x u"))
           (fresh)
           (let ((f (run-keys (format nil "SPC a a t C-c C-t ~a" undo) :width 100 :height 20)))
             (is string= (format nil "* TODO Call Ngaio~%") (text) "~a" undo)

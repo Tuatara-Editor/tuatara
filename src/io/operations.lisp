@@ -433,14 +433,36 @@ into DIRECTORY as COPY-REGULAR-FILE does, as a new file called NAME, or
 where that is taken NAME with (2), (3) and so on before its ending
 \(NUMBERED-NAME): never over anything there, the name taken in one step
 \(CREATE-FREE-FILE). Returns the copy's path; NIL when CANCEL, a cons, had a
-true car first (the copy then holds part of it)."
+true car first. A copy stopped so, or by an error part way, is taken away
+again, unless another file stands at its name by then; nothing that was
+there before is ever touched. An empty file is copied as one."
   (call-with-file from (lambda (in path size)
                          (declare (ignore path size))
                          (let ((stamp (regular-fd-stamp in (native from))))
                            (call-with-free-file directory name
                                                 (lambda (out path)
-                                                  (and (copy-open-contents in stamp out path :cancel cancel) path)))))
+                                                  (let ((done nil))
+                                                    (unwind-protect
+                                                         (setf done (and (copy-open-contents in stamp out path
+                                                                                             :cancel cancel)
+                                                                         path))
+                                                      (unless done
+                                                        (remove-own-partial-copy out path))))))))
                   :operation "copy"))
+
+(defun remove-own-partial-copy (fd path)
+  "Take away the file at PATH, part of a copy left unfinished, when it is still
+the one open as file descriptor (FD), the copy's own. It is first moved to a
+name of its own beside it and looked at there, so that a file another
+program put at PATH meanwhile is only ever moved back, never removed. A
+failure is reported in the debug log, not signalled, so that it never hides
+why the copy stopped."
+  (tuatara.runtime:ignoring-errors-reported ("taking away the unfinished copy ~a" path)
+    (let ((aside (path-join (parent-path path) (concatenate 'string ".unfinished-" (random-name)))))
+      (rename-checked path aside)
+      (if (same-stamped-file-p (fd-stamp fd path) (path-stamp aside :follow nil :failure nil))
+          (remove-file aside)
+          (rename-checked aside path)))))
 
 (defun call-with-free-file (directory name function)
   "Make a new file in DIRECTORY called NAME, or where that is taken NAME with

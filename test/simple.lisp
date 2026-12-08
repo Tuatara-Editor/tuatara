@@ -296,8 +296,8 @@ EXPECTED), ~% a newline; what Emacs 30 does with sentence-end-double-space NIL."
                    "~s then ~a" text keys)))))
 
 (define-test (simple beyond-the-cases)
-  ;; RET: the trailing spaces go with the new line end as one step, so C-/ takes both back
-  (multiple-value-bind (f editor) (session-in :text-mode "some text   " "M-x n e w l i n e RET C-/" :point 12)
+  ;; RET: the trailing spaces go with the new line end as one step, so C-x u takes both back
+  (multiple-value-bind (f editor) (session-in :text-mode "some text   " "M-x n e w l i n e RET C-x u" :point 12)
     (declare (ignore f))
     (is string= "some text   " (session-text editor)))
   ;; inside a string the spaces stay
@@ -1223,7 +1223,7 @@ stands around takes it off).")
                     (is string= result (session-text editor))
                     (is = 1 edits "~a: ~:d edits" keys edits)))
       (sb-int:unencapsulate 'tuatara.buffer::buffer-edit 'edits))
-    (is string= text (session-text (nth-value 1 (run-keys "C-x h M-^ C-/" :text text)))))
+    (is string= text (session-text (nth-value 1 (run-keys "C-x h M-^ C-x u" :text text)))))
   (is string= (format nil "a b c~%d")
       (session-text (nth-value 1 (run-keys "C-u 2 M-x j o i n - s e l e c t e d - l i n e s RET"
                                            :text (format nil "a~%  b~%c~%d"))))))

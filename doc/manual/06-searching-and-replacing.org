@@ -244,7 +244,7 @@ line, and the same after ~%~ every =tui= in the buffer. At cursors, it is every
 match in each cursor's selection, or on its line when it selects nothing. The
 line's line break counts as part of it, so =x\n/= joins the line to the next; so
 does each cursor's line when the cursors select nothing, an empty one too. A
-replacement is a single change, so one ~u~ (non-modal: ~C-/~) takes the whole
+replacement is a single change, so one ~u~ (non-modal: ~C-x u~) takes the whole
 thing back, however many places it changed.
 
 
@@ -356,7 +356,7 @@ takes the whole replacement back.
    break, =Yours, Aroha=. Press ~C-g~ and ~g g~.
 2. Press ~j~ (non-modal: ~C-n~) to move to the second line, then ~r r~ and type
    =tui/kea=, then ~RET~. Both tui on the line change, and Tui keeps its
-   capital. Press ~u~ (non-modal: ~C-/~) to take it back.
+   capital. Press ~u~ (non-modal: ~C-x u~) to take it back.
 3. Press ~%~ to select the whole letter, then ~r r~ and type =tui/kea=, ~RET~.
    Every tui of the letter changes, and the third one keeps its capital:
    =Kea are rare=. The echo area says =Replaced 3 occurrences on 1 line=.
@@ -414,7 +414,7 @@ that part of each entry alone, and an entry without it is no match.
 
 Two keys delete instead of hide. ~C-x / k~ keeps the records that match and
 deletes the others. ~C-x / d~ deletes the ones that match. Both can be undone
-with ~u~ (non-modal: ~C-/~). ~C-x / t~ makes the first line of a file of records
+with ~u~ (non-modal: ~C-x u~). ~C-x / t~ makes the first line of a file of records
 its header, or a record like the rest, and ~C-x / L~ keeps the header at the top
 of the window as the rest scrolls.
 

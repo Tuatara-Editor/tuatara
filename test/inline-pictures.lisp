@@ -909,46 +909,356 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
     (dotimes (i tuatara.defaults::*inline-picture-sizes-kept*)
       (setf (gethash (format nil "/nonexistent/~d.png" i) tuatara.defaults::*inline-picture-sizes*)
             (list long-ago nil)))
-    (tuatara.defaults::inline-picture-size "/nonexistent/new.png")
+    (tuatara.defaults::keep-picture-size "/nonexistent/new.png" nil (constantly nil) 1)
     (is = 1 (hash-table-count tuatara.defaults::*inline-picture-sizes*))))
 
-(define-test (inline-pictures remote-size-read-in-background)
-  ;; a picture on a remote file system: its file is never looked at on the editor's thread while frames are
-  ;; drawn, its size read in a job, the picture shown once that is taken in
+(defmacro with-mounted-remote ((dir) &body body)
+  "Run BODY with the drives mounted (*MOUNTS-INFO-FILE*) saying DIR is an NFS
+mount, for every thread, as a server's would be."
+  `(let* ((place (string-right-trim "/" (sb-ext:native-namestring (truename ,dir))))
+          (info (put-file (merge-pathnames "mountinfo" ,dir)
+                          (format nil "1 0 0:900 / / rw - ext4 /dev/x rw~%2 1 0:901 / ~a rw - nfs4 h:/ rw~%" place)))
+          (before tuatara.defaults::*mounts-info-file*))
+     (setf tuatara.defaults::*mounts-info-file* (namestring info))
+     (unwind-protect (progn ,@body)
+       (setf tuatara.defaults::*mounts-info-file* before))))
+
+(defmacro with-pictures-remote ((dir) &body body)
+  "Run BODY with every file in DIR on NFS as far as Tuatara can tell: the file
+system the system reports for it (TUATARA.IO:PATH-FILE-SYSTEM) and the drives
+mounted (WITH-MOUNTED-REMOTE) both say so."
+  `(let ((place (sb-ext:native-namestring (truename ,dir))))
+     (sb-int:encapsulate 'tuatara.io:path-file-system 'pictures-remote
+                         (lambda (function path &rest more)
+                           (if (uiop:string-prefix-p place (tuatara.io:slash-ended (tuatara.io:native path)))
+                               #x6969
+                               (apply function path more))))
+     (unwind-protect (with-mounted-remote (,dir) ,@body)
+       (sb-int:unencapsulate 'tuatara.io:path-file-system 'pictures-remote))))
+
+(define-test (inline-pictures size-read-in-background)
+  ;; a picture's file, on a local file system or a remote one, is never looked at on the editor's thread while
+  ;; frames are drawn: its size is read in a job, the picture shown once that is taken in, looked at again after
+  ;; five seconds or so, on a remote one after half a minute or so
+  (with-plain-org
+    (with-test-directory (dir)
+      (let* ((picture (picture-file dir "pic.png" 200 100))
+             (main sb-thread:*current-thread*)
+             (looked '()))
+        (flet ((watch (name)
+                 (sb-int:encapsulate name 'picture-looked-at
+                                     (lambda (function path &rest more)
+                                       (when (and (eq sb-thread:*current-thread* main)
+                                                  (search "pic.png" (tuatara.io:native path)))
+                                         (push (list name path) looked))
+                                       (apply function path more))))
+               (session ()
+                 (let ((f (picture-session dir *picture-note* "C-x T p" :cell-pixels '(10 20))))
+                   (is equal '() looked)
+                   (is = 1 (length (tuatara.frontend.fake:fake-images f)))
+                   (is equal '("Above" "" "" "" "" "" "Below") (subseq (screen-lines f) 0 7))
+                   (/ (- (first (gethash picture tuatara.defaults::*inline-picture-sizes*)) (get-internal-real-time))
+                      internal-time-units-per-second))))
+          (watch 'tuatara.io:path-stamp)
+          (watch 'tuatara.io:file-head)
+          (unwind-protect
+               (progn
+                 (true (<= 2 (session) 8))
+                 (with-pictures-remote (dir)
+                   (true (<= 14 (session) 46))))
+            (sb-int:unencapsulate 'tuatara.io:path-stamp 'picture-looked-at)
+            (sb-int:unencapsulate 'tuatara.io:file-head 'picture-looked-at)))))))
+
+(define-test (inline-pictures size-read-never-answered)
+  ;; a picture whose header is never read, its drive not answering: the editor goes on, the line shown as
+  ;; written, nothing drawn
   (with-plain-org
     (with-test-directory (dir)
       (picture-file dir "pic.png" 200 100)
-      (with-test-directory (other)
-        (let* ((place (string-right-trim "/" (sb-ext:native-namestring (truename dir))))
-               (info (put-file (merge-pathnames "mountinfo" other)
-                               (format nil "1 0 0:900 / / rw - ext4 /dev/x rw~%2 1 0:901 / ~a rw - nfs4 h:/ rw~%"
-                                       place)))
-               (main sb-thread:*current-thread*)
-               (looked '()))
-          (flet ((watch (name)
-                   (sb-int:encapsulate name 'remote-picture
-                                       (lambda (function path &rest more)
-                                         (when (and (eq sb-thread:*current-thread* main)
-                                                    (search "pic.png" (tuatara.io:native path)))
-                                           (push (list name path) looked))
-                                         (apply function path more)))))
-            (watch 'tuatara.io:path-stamp)
-            (watch 'tuatara.io:file-head)
-            (unwind-protect
-                 (let ((tuatara.defaults::*mounts-info-file* (namestring info))
-                       (tuatara.defaults::*mount-classes* (cons 0 '())))
-                   (let ((f (picture-session dir *picture-note* "C-x T p" :cell-pixels '(10 20))))
-                     (is equal '() looked)
-                     (is = 1 (length (tuatara.frontend.fake:fake-images f)))
-                     (is equal '("Above" "" "" "" "" "" "Below") (subseq (screen-lines f) 0 7))))
-              (sb-int:unencapsulate 'tuatara.io:path-stamp 'remote-picture)
-              (sb-int:unencapsulate 'tuatara.io:file-head 'remote-picture))))
-        ;; on a local one it is read at once, for the first frame to hold its rows
-        (let ((tuatara.defaults::*mount-classes* (cons 0 '())))
-          (clrhash tuatara.defaults::*inline-picture-sizes*)
-          (is equal '(:png 200 100)
-              (multiple-value-list (tuatara.defaults::inline-picture-size
-                                    (namestring (merge-pathnames "pic.png" dir))))))))))
+      (let* ((file (namestring (merge-pathnames "notes.org" dir)))
+             (f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 16 :cell-pixels '(10 20)))
+             (main sb-thread:*current-thread*)
+             (answer (sb-thread:make-semaphore))
+             (asked nil)
+             (seen nil)
+             (start (get-internal-real-time)))
+        (alexandria:write-string-into-file *picture-note* file :if-exists :supersede)
+        (clrhash tuatara.defaults::*inline-picture-images*)
+        (clrhash tuatara.defaults::*inline-picture-sizes*)
+        (sb-int:encapsulate 'tuatara.io:file-head 'never-answered
+                            (lambda (function path &rest more)
+                              (when (and (not (eq sb-thread:*current-thread* main))
+                                         (search "pic.png" (tuatara.io:native path)))
+                                (setf asked t)
+                                (sb-thread:wait-on-semaphore answer :timeout 30))
+                              (apply function path more)))
+        (unwind-protect
+             (progn
+               (queue-test-keys f (list "C-x T p" (lambda () (loop repeat 200 until asked do (sleep 0.01)))
+                                        :tick "C-l"
+                                        (lambda ()
+                                          ;; seen while the read still hangs, then let it end
+                                          (setf seen (list (subseq (screen-lines f) 0 3)
+                                                           (length (tuatara.frontend.fake:fake-images f))
+                                                           (- (get-internal-real-time) start)))
+                                          (sb-thread:signal-semaphore answer 10))))
+               (without-grammar-questions
+                 (tuatara.command:run-editor f :files (list file) :setup #'tuatara.defaults:install-defaults))
+               (true asked)
+               (destructuring-bind (lines images elapsed) seen
+                 (is equal '("Above" "[[file:pic.png]]" "Below") lines)
+                 (is = 0 images)
+                 (true (< elapsed (* 10 internal-time-units-per-second)))))
+          (sb-thread:signal-semaphore answer 10)
+          (sb-int:unencapsulate 'tuatara.io:file-head 'never-answered)
+          (forget-file-buffers))))))
+
+(defun mode-line-p-lit-p (f)
+  "True when the last frame F painted shows the sign of work, P, lit (:mode-line-sign)."
+  (destructuring-bind (spans . row-faces) (or (first (tuatara.frontend.fake::fake-face-history f)) '(#()))
+    (declare (ignore row-faces))
+    (let ((screen (or (first (tuatara.frontend.fake::fake-history f)) #())))
+      (loop for row-spans across spans
+            for row across screen
+            thereis (loop for (start nil face) in row-spans
+                          thereis (and (< start (length row)) (char= #\P (char row start))
+                                       (if (listp face) (member :mode-line-sign face) (eq face :mode-line-sign))))))))
+
+(define-test (inline-pictures size-read-held-up-lights-sign)
+  ;; a size read held up by a drive, the editor left alone: the mode line's sign of work stays dark while it is
+  ;; quick, and is lit once it has run longer than a second, the frame painted then without a key
+  (with-plain-org
+    (with-test-directory (dir)
+      (picture-file dir "pic.png" 200 100)
+      (let* ((file (namestring (merge-pathnames "notes.org" dir)))
+             (f (tuatara.frontend.fake:make-fake-frontend :width 40 :height 16 :cell-pixels '(10 20)))
+             (main sb-thread:*current-thread*)
+             (answer (sb-thread:make-semaphore))
+             (asked (sb-thread:make-semaphore))
+             (seen '()))
+        (alexandria:write-string-into-file *picture-note* file :if-exists :supersede)
+        (clrhash tuatara.defaults::*inline-picture-images*)
+        (clrhash tuatara.defaults::*inline-picture-sizes*)
+        (sb-int:encapsulate 'tuatara.io:file-head 'held-up
+                            (lambda (function path &rest more)
+                              (when (and (not (eq sb-thread:*current-thread* main))
+                                         (search "pic.png" (tuatara.io:native path)))
+                                (sb-thread:signal-semaphore asked)
+                                (sb-thread:wait-on-semaphore answer :timeout 30))
+                              (apply function path more)))
+        ;; what the window shows half a second after the read began, and 1.6 seconds after; then it is let end
+        (let ((watcher (sb-thread:make-thread
+                        (lambda ()
+                          (when (sb-thread:wait-on-semaphore asked :timeout 20)
+                            (sleep 0.5)
+                            (push (mode-line-p-lit-p f) seen)
+                            (sleep 1.1)
+                            (push (mode-line-p-lit-p f) seen))
+                          (sb-thread:signal-semaphore answer 10))
+                        :name "watching the sign")))
+          (unwind-protect
+               (progn
+                 (queue-test-keys f "C-x T p")
+                 (without-grammar-questions
+                   (tuatara.command:run-editor f :files (list file) :setup #'tuatara.defaults:install-defaults))
+                 (sb-thread:join-thread watcher :default nil)
+                 (is equal '(t nil) seen))
+            (sb-thread:signal-semaphore answer 10)
+            (sb-int:unencapsulate 'tuatara.io:file-head 'held-up)
+            (forget-file-buffers)))))))
+
+(defmacro with-picture-tables (&body body)
+  "Run BODY with tables of picture sizes and of the jobs reading them of its own."
+  `(let ((tuatara.defaults::*inline-picture-sizes* (make-hash-table :test 'equal))
+         (tuatara.defaults::*inline-picture-size-jobs* (make-hash-table :test 'equal))
+         (tuatara.defaults::*inline-picture-size-readers* (make-hash-table :test 'equal)))
+     ,@body))
+
+(defun picture-size-jobs ()
+  "The jobs reading picture sizes now, each once."
+  (remove-duplicates (loop for job being the hash-values of tuatara.defaults::*inline-picture-size-jobs* collect job)))
+
+(defun take-in-picture-size-jobs (&optional (jobs (picture-size-jobs)))
+  "Wait for JOBS, the jobs reading picture sizes now unless given, to end, and take them in."
+  (dolist (job jobs)
+    (loop repeat 1000 while (tuatara.runtime:job-running-p job) do (sleep 0.01)))
+  (tuatara.runtime:take-in-jobs (lambda (job) (member job jobs))))
+
+(define-test (inline-pictures sizes-looked-at-again-by-one-job)
+  ;; pictures of several directories read before are looked at again together, by one job for each device,
+  ;; on a coarse clock
+  (with-test-directory (dir)
+    (with-picture-tables
+      (let ((paths (loop for name in '("a/" "b/" "c/" "d/")
+                         collect (picture-file (ensure-directories-exist (merge-pathnames name dir)) "p.png" 20 10))))
+        (dolist (path paths)
+          (setf (gethash path tuatara.defaults::*inline-picture-sizes*)
+                (list 0 (tuatara.io:path-stamp path) :png 20 10)))
+        ;; the last as if on another drive
+        (let ((stamp (tuatara.io:path-stamp (fourth paths))))
+          (setf (second (gethash (fourth paths) tuatara.defaults::*inline-picture-sizes*))
+                (tuatara.io:make-stamp (1+ (tuatara.io:stamp-dev stamp)) (tuatara.io:stamp-ino stamp)
+                                       (tuatara.io:stamp-size stamp) (tuatara.io:stamp-mtime stamp) 1 0 0 0)))
+        (dolist (path paths)
+          (is equal '(:png 20 10) (multiple-value-list (tuatara.defaults::inline-picture-size path))))
+        (is = 2 (length (picture-size-jobs)))
+        (take-in-picture-size-jobs)
+        ;; due again together, at a tick of the clock half a wait away or more
+        (let ((dues (loop for path in paths collect (first (gethash path tuatara.defaults::*inline-picture-sizes*))))
+              (unit (* tuatara.defaults::*inline-picture-local-wait* internal-time-units-per-second)))
+          (is = 1 (length (remove-duplicates dues)))
+          (is = 0 (mod (first dues) unit))
+          (true (>= (- (first dues) (get-internal-real-time)) (floor unit 3))))))))
+
+(defmacro with-picture-reads-held ((held release begun &optional interruptible) &body body)
+  "Run BODY with the header of every picture whose name holds HELD, a string,
+read on another thread only once RELEASE, a semaphore, is signalled, that
+thread meanwhile not to be interrupted, as one stuck in the system; with
+INTERRUPTIBLE it then ends there when its job was asked to stop, as a read
+that notices the stop. BEGUN, a semaphore, is signalled as each such read
+begins."
+  `(progn
+     (sb-int:encapsulate 'tuatara.io:file-head 'held
+                         (lambda (function path &rest more)
+                           (when (search ,held (tuatara.io:native path))
+                             (sb-thread:signal-semaphore ,begun)
+                             (sb-sys:without-interrupts
+                               (sb-thread:wait-on-semaphore ,release :timeout 10))
+                             (when ,interruptible
+                               (tuatara.runtime:job-check-stop)))
+                           (apply function path more)))
+     (unwind-protect (progn ,@body)
+       (sb-thread:signal-semaphore ,release 10)
+       (sb-int:unencapsulate 'tuatara.io:file-head 'held))))
+
+(define-test (inline-pictures size-unchanged-but-let-go-read-again)
+  ;; a picture found unchanged whose size was let go while it was looked at again is read again, never kept
+  ;; with no size
+  (with-test-directory (dir)
+    (with-picture-tables
+      (let ((path (picture-file dir "p.png" 20 10)))
+        (setf (gethash path tuatara.defaults::*inline-picture-sizes*) (list 0 (tuatara.io:path-stamp path) :png 20 10))
+        (tuatara.defaults::inline-picture-size path)
+        (let ((jobs (picture-size-jobs)))
+          (loop repeat 1000 while (tuatara.runtime:job-running-p (first jobs)) do (sleep 0.01))
+          (remhash path tuatara.defaults::*inline-picture-sizes*)
+          (take-in-picture-size-jobs jobs))
+        (tuatara.defaults::inline-picture-size path)
+        (take-in-picture-size-jobs)
+        (is equal '(:png 20 10) (multiple-value-list (tuatara.defaults::inline-picture-size path)))))))
+
+(define-test (inline-pictures size-job-stopped-takes-no-more)
+  ;; a job stopped part way takes no more pictures, and those it had not come to are asked for again, not taken
+  ;; as failed
+  (with-test-directory (dir)
+    (with-picture-tables
+      (let ((held (picture-file dir "held.png" 20 10))
+            (next (picture-file dir "next.png" 20 10))
+            (later (picture-file dir "later.png" 20 10))
+            (release (sb-thread:make-semaphore))
+            (begun (sb-thread:make-semaphore)))
+        (with-picture-reads-held ("held.png" release begun)
+          (tuatara.defaults::inline-picture-size held)
+          (let ((job (first (picture-size-jobs))))
+            (sb-thread:wait-on-semaphore begun :timeout 5)
+            (tuatara.defaults::inline-picture-size next)
+            (setf (car (tuatara.runtime:job-cancel job)) t)
+            (sb-thread:signal-semaphore release)
+            (loop repeat 1000 while (tuatara.runtime:job-running-p job) do (sleep 0.01))
+            ;; ended, not yet taken in: a picture asked for now goes to a job of its own
+            (tuatara.defaults::inline-picture-size later)
+            (false (eq job (gethash later tuatara.defaults::*inline-picture-size-jobs*)))
+            (take-in-picture-size-jobs (list job))
+            (is equal '(:png 20 10) (cddr (gethash held tuatara.defaults::*inline-picture-sizes*)))
+            (false (gethash next tuatara.defaults::*inline-picture-sizes*))
+            (false (gethash next tuatara.defaults::*inline-picture-size-jobs*))))
+        (take-in-picture-size-jobs)))))
+
+(define-test (inline-pictures size-failing-fast-on-remote-waits)
+  ;; a picture on a remote file system that cannot be examined is tried again after half a minute or so, not after
+  ;; five seconds: as its directory's file system says, or, when that cannot be examined either (the server gone),
+  ;; as the drives mounted say
+  (with-test-directory (dir)
+    (with-picture-tables
+      (flet ((wait-of (path)
+               (tuatara.defaults::inline-picture-size path)
+               (take-in-picture-size-jobs)
+               (/ (- (first (gethash path tuatara.defaults::*inline-picture-sizes*)) (get-internal-real-time))
+                  internal-time-units-per-second)))
+        (with-pictures-remote (dir)
+          (true (>= (wait-of (namestring (merge-pathnames "gone.png" dir))) 14)))
+        (with-mounted-remote (dir)
+          (true (>= (wait-of (namestring (merge-pathnames "gone-too/p.png" dir))) 14)))))))
+
+(define-test (inline-pictures size-stopped-not-asked-again-there)
+  ;; pictures whose reading C-g stopped are not asked for again in that buffer until its text changes, so that
+  ;; the stop holds; another buffer showing them reads them, the one being read too
+  (with-test-directory (dir)
+    (with-picture-tables
+      (let ((held (picture-file dir "held.png" 20 10))
+            (next (picture-file dir "next.png" 20 10))
+            (one (tuatara.buffer:make-buffer "sizes stopped one"))
+            (two (tuatara.buffer:make-buffer "sizes stopped two"))
+            (release (sb-thread:make-semaphore))
+            (begun (sb-thread:make-semaphore)))
+        (unwind-protect
+             (progn
+               (with-picture-reads-held ("held.png" release begun t)
+                 (tuatara.defaults::inline-picture-size held one)
+                 (sb-thread:wait-on-semaphore begun :timeout 5)
+                 (tuatara.defaults::inline-picture-size next one)
+                 (let ((job (first (picture-size-jobs))))
+                   (tuatara.runtime:job-stop job)
+                   (sb-thread:signal-semaphore release)
+                   (loop repeat 1000 while (tuatara.runtime:job-running-p job) do (sleep 0.01))
+                   (take-in-picture-size-jobs (list job))))
+               ;; not asked again in the buffer it was stopped in
+               (dolist (path (list held next))
+                 (tuatara.defaults::inline-picture-size path one)
+                 (false (gethash path tuatara.defaults::*inline-picture-size-jobs*) "~a" path))
+               ;; read for another buffer, the one being read when it stopped too
+               (dolist (path (list held next))
+                 (tuatara.defaults::inline-picture-size path two)
+                 (true (gethash path tuatara.defaults::*inline-picture-size-jobs*) "~a" path))
+               (take-in-picture-size-jobs)
+               (is equal '(:png 20 10) (multiple-value-list (tuatara.defaults::inline-picture-size held two)))
+               ;; the buffer changed: asked again there
+               (tuatara.buffer:buffer-insert one 0 "x")
+               (false (tuatara.defaults::picture-size-stopped-p one next)))
+          (take-in-picture-size-jobs)
+          (tuatara.buffer:kill-buffer one)
+          (tuatara.buffer:kill-buffer two))))))
+
+(define-test (inline-pictures size-job-not-waited-for-on-kill)
+  ;; killing a buffer whose picture size is being read does not wait for a read stuck in the system
+  (with-test-directory (dir)
+    (with-picture-tables
+      (let ((path (picture-file dir "held.png" 20 10))
+            (buffer (tuatara.buffer:make-buffer "size job killed"))
+            (release (sb-thread:make-semaphore))
+            (begun (sb-thread:make-semaphore)))
+        (with-picture-reads-held ("held.png" release begun)
+          (tuatara.defaults::inline-picture-size path buffer)
+          (sb-thread:wait-on-semaphore begun :timeout 5)
+          (let ((start (get-internal-real-time)))
+            (tuatara.defaults::settle-jobs buffer)
+            (true (< (- (get-internal-real-time) start) (* 1/2 internal-time-units-per-second)))
+            (tuatara.buffer:kill-buffer buffer)))
+        (take-in-picture-size-jobs)))))
+
+(define-test (inline-pictures size-words-read-in-a-job-of-the-buffer)
+  ;; where pictures are not shown, the line naming a picture has its size read in a job of the buffer
+  (with-test-directory (dir)
+    (with-picture-tables
+      (let ((path (picture-file dir "p.png" 20 10))
+            (buffer (tuatara.buffer:make-buffer "size words")))
+        (unwind-protect
+             (progn
+               (false (tuatara.defaults::picture-source-words buffer path))
+               (is eq buffer (tuatara.runtime:job-buffer (first (picture-size-jobs))))
+               (take-in-picture-size-jobs)
+               (is string= "[picture: p.png, 20×10]" (tuatara.defaults::picture-source-words buffer path)))
+          (tuatara.buffer:kill-buffer buffer))))))
 
 (define-test (inline-pictures float-gone-meanwhile)
   ;; a picture the text goes round, begun above the window's start, gone by the time the frame is drawn:

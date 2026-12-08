@@ -571,8 +571,8 @@ abc")
   (flet ((text-of (keys)
            (let ((tuatara.defaults::*modal-editing* nil))
              (session-text (nth-value 1 (run-keys keys :text ""))))))
-    (is string= "" (text-of "x y DEL a C-/"))
-    (is string= "" (text-of (format nil "M-x ~a RET ~a RET x y DEL a C-/"
+    (is string= "" (text-of "x y DEL a C-x u"))
+    (is string= "" (text-of (format nil "M-x ~a RET ~a RET x y DEL a C-x u"
                                     (key-string "set-input-method") (key-string "swedish-postfix"))))))
 
 (define-test (objects input-method-descriptions-whole)
@@ -601,7 +601,7 @@ abc")
       ;; the digraphs: &e' é, & alone and keys that start none as typed
       (is string= "é&#" (typed "& e ' & #" "rfc1345"))
       ;; one undo step with the typing around it
-      (is string= "" (typed "h a a r C-/"))
+      (is string= "" (typed "h a a r C-x u"))
       ;; a count types the key itself
       (is string= "aaa" (typed "C-u 3 a"))
       ;; C-\ turns it off and on again

@@ -736,9 +736,9 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
   ;; what one command changed is taken back by one undo, however many changes it made
   (let ((tuatara-user:*modal-editing* nil))
     (is string= (format nil "abc~%  def~%")
-        (session-text (nth-value 1 (run-keys "C-n M-^ C-/" :text (format nil "abc~%  def~%")))))
+        (session-text (nth-value 1 (run-keys "C-n M-^ C-x u" :text (format nil "abc~%  def~%")))))
     (is string= (format nil "a b c")
-        (session-text (nth-value 1 (run-keys "C-x h M-x d e l e t e - t r a i l i n g - w h i t e s p a c e RET C-/"
+        (session-text (nth-value 1 (run-keys "C-x h M-x d e l e t e - t r a i l i n g - w h i t e s p a c e RET C-x u"
                                              :text (format nil "a b c")))))))
 
 (define-modal-test (command mode-line-groups-digits)
@@ -860,7 +860,7 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
     (declare (ignore editor))
     (true (search " TUATARA[N] PD [*] *scratch*" (tuatara.frontend.fake:fake-screen-line f 6))))
   ;; undoing back to the text as it was: [-] again
-  (multiple-value-bind (f editor) (run-keys "i x C-g C-/" :text "abc")
+  (multiple-value-bind (f editor) (run-keys "i x C-g C-x u" :text "abc")
     (is string= "abc" (session-text editor))
     (true (search " TUATARA[N] PD [-] *scratch*" (tuatara.frontend.fake:fake-screen-line f 6))))
   ;; read-only wins

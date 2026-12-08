@@ -55,8 +55,8 @@ line and column numbers a person sees start, refusals and the reports of debug m
            #:host-end-program
            #:*job-buffer-name* #:job-buffer-name #:job-stopped #:job-running-p #:job-check-stop
            #:job-percent #:job-doing #:define-job-words #:job-state-words #:job-description #:job-verb #:job-left-words
-           #:job-consequence #:job-stop #:job-holds-queue-p #:job-shows-processing-p #:job-kind #:job-at-exit
-           #:job-take-in
+           #:job-consequence #:job-stop #:job-holds-queue-p #:job-reads-text-p #:job-shows-processing-p
+           #:job-kind #:job-at-exit #:job-take-in
            #:job-guarded-spans #:*job-taken-in* #:span-touched-p #:job-guards #:guard-touched #:job-guard-question
            #:job-guard-refusal
            #:job-ending-words #:job-stop-question #:part-percent #:running-percent #:running-job #:two-phase-percent

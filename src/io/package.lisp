@@ -30,7 +30,7 @@ elsewhere.")
    #:stamp-dev #:stamp-ino #:stamp-size #:stamp-mtime #:stamp-nlink #:stamp-mode #:stamp-uid #:stamp-gid #:stamp-ctime
    #:fd-holes-p
    #:same-stamped-file-p #:same-state-p #:symlink-target
-   #:fd-file-system #:file-system-class #:mount-type-class #:path-class-from-mounts
+   #:fd-file-system #:path-file-system #:file-system-class #:mount-type-class #:path-class-from-mounts
    #:free-octets #:free-inodes #:set-path-mode #:umask-bits
    #:read-only-mount-p #:can-give-owner-p #:writable-p #:nearest-directory #:writing-refused #:host-writing-refusal
    #:writing-refusal
@@ -61,7 +61,7 @@ elsewhere.")
    #:make-listed #:listed-p #:listed-name #:listed-octets #:listed-stamp #:listed-used #:listed-device #:listed-target
    #:listed-target-stamp #:listed-label #:read-entry-start #:call-with-entry #:call-with-file #:read-fd-start
    #:octets-kind #:text-kind-p #:pdf-header-at #:openpgp-packet-header #:openpgp-packet-p #:octets-picture-size
-   #:file-picture-size
+   #:jpeg-frame-marker-p #:file-picture-size
    #:tiff-octets-p #:tiff-entries #:box-contents-start #:octets-reader #:j2k-header #:jp2-header #:jxl-header
    #:jxl-file-header #:jpeg-segments #:box-children #:box-find #:*compound-file-signature*
    #:kind-name-disagrees-p #:name-kinds

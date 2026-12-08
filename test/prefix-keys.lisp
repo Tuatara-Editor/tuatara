@@ -49,7 +49,7 @@ editing off."
 (define-test (prefix-keys left-out-have-their-own-key)
   (let ((editor (nth-value 1 (run-keys ""))))
     ;; one key for a command: C-z w does not exist, M-f is that key
-    (loop for keys in '("w" "b" "h" "j" "k" "l" "v" "d" "D" "y" "p" "P" "u" "U" "%" "F" "g g" "g e" "g h" "g l" "g j"
+    (loop for keys in '("w" "b" "h" "j" "k" "l" "D" "P" "u" "U" "F" "g g" "g e" "g h" "g l"
                         "g Q" "z z" "." ":" "?" "m v" "o" "O" "i" "a" "I" "A" "c" "RET" "DEL" "<delete>")
           do (false (global-binding editor (format nil "C-z ~a" keys)) "C-z ~a" keys))
     (is equal "forward-word" (global-binding editor "M-f"))
@@ -90,6 +90,9 @@ editing off."
            (to (line column modal)
              (format nil "~{~a~^ ~}" (append (make-list line :initial-element (if modal "j" "C-n"))
                                              (make-list column :initial-element (if modal "l" "C-f"))))))
+      ;; the grammar loads in the background on first use: wait, for a bounded time, until it is there
+      (loop repeat 120 until (tuatara.syntax:find-grammar "rust") do (sleep 0.25))
+      (true (tuatara.syntax:find-grammar "rust") "the Rust grammar is loaded")
       (dolist (modal '(nil t))
         (let ((tuatara.defaults::*modal-editing* modal)
               (to (to 1 20 modal)))
@@ -264,3 +267,27 @@ the selection, and the last row of the screen."
       (tuatara.command:define-key mode "C-c v w" 'mode-command)
       (tuatara.command:define-key mode "C-c v w" nil)
       (false (lookup "C-c v w")))))
+
+(define-test (prefix-keys one-non-modal-key-for-a-command)
+  (let ((editor (nth-value 1 (run-keys ""))))
+    ;; undo, redo and go to line keep one key each outside the modal layer
+    (loop for keys in '("C-/" "C-_" "C-?" "M-_" "C-M-_" "M-g M-g")
+          do (false (global-binding editor keys) "~a" keys))
+    (is equal "undo" (global-binding editor "C-x u"))
+    (is equal "redo" (global-binding editor "C-x U"))
+    (is equal "goto-line" (global-binding editor "M-g g"))
+    ;; a terminal cannot send C-M-/, so complete-word has a key under C-z too
+    (is equal "complete-word" (global-binding editor "C-z M-/"))
+    ;; the NORMAL commands that have no other key are under C-z
+    (loop for (keys command) in '(("y" "copy-selection-or-char") ("d" "delete-selection-or-char")
+                                  ("p" "yank-over-selection") ("v" "start-selection") ("%" "select-whole-buffer")
+                                  ("g j" "join-selected-lines"))
+          do (is equal command (global-binding editor (format nil "C-z ~a" keys)) "C-z ~a" keys))))
+
+(define-test (prefix-keys calendar-week-and-back-keys)
+  (run-keys "")
+  (let ((keymap (tuatara.modes:mode-keymap 'tuatara.defaults::calendar-mode)))
+    (flet ((bound (keys) (string-downcase (symbol-name (tuatara.command:lookup-key
+                                                        keymap (tuatara.frontend:parse-key-sequence keys))))))
+      (is equal "calendar-beginning-of-week" (bound "C-c a"))
+      (is equal "calendar-jump-back" (bound "C-c l")))))

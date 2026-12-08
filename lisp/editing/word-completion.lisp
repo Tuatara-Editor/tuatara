@@ -282,9 +282,10 @@ the case typed is kept."
 (define-command complete-word ()
   "List the words in the buffers that start with the text before point beside
 the cursor, the nearest first, each with the buffer it is in when that is not
-this one; \\[expand-word] puts them in one after another. A plain terminal sends
-this key as C-M-_, which is redo there; \\[completion-at-point] (C-M-i) lists
-the words as well where the major mode has no completion of its own. Typing
+this one; \\[expand-word] puts them in one after another. A terminal does
+not tell \\`C-M-/' from other keys; \\`C-z M-/' does the same there.
+\\[completion-at-point] (C-M-i) lists the words as well where the major mode
+has no completion of its own. Typing
 narrows the list; \\<popup>\\[popup-next] and \\[popup-previous] choose,
 \\[popup-insert] or \\`TAB' put the chosen one in, \\[popup-quit] closes it.
 When one word alone fits, it goes in at once."

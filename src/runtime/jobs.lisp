@@ -235,6 +235,13 @@ turn behind it, from when it starts until it is taken in. A save, a list's
 files copied and the like let others start beside them.")
   (:method ((job job)) t))
 
+(defgeneric job-reads-text-p (job)
+  (:documentation "True when JOB may read its buffer's text, so that killing the
+buffer stops it and waits for it to end before the buffer's file is let go;
+NIL for work on other files alone (a picture's size read), which is stopped
+without waiting.")
+  (:method ((job job)) t))
+
 (defgeneric job-kind (job)
   (:documentation "The kind of work JOB does, as jobs that have ended are taken in
 together: a type every job of that kind is of.")

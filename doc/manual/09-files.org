@@ -290,7 +290,7 @@ buffer. It asks first when the buffer has changes you have not saved. The
 file is read in the background, so a slow drive never holds you up, and the
 text comes in once it is read; if you edit the buffer meanwhile, your edit is
 kept and the file is not taken. The
-reading is one step in the undo history, so ~C-/~ (modal: ~u~) takes it back if
+reading is one step in the undo history, so ~C-x u~ (modal: ~u~) takes it back if
 you made a mistake. Point and the window stay on the same text, so you do not
 lose your place. If the file only grew, only the new part is added.
 
@@ -333,8 +333,8 @@ which writes yours over it.
 2. In a terminal, run =echo "Add a pinch of salt" >> ~/recipe.txt=.
 3. Go back to Tuatara. The echo area, and the mode line, say that
    =recipe.txt= changed on disk, and that ~M-x revert-buffer~ reads it again.
-4. Run ~M-x revert-buffer~. The new line is there. Press ~C-/~ (modal: ~u~) and
-   it is gone again, since a revert is one step of undo. Press ~M-_~ (modal:
+4. Run ~M-x revert-buffer~. The new line is there. Press ~C-x u~ (modal: ~u~) and
+   it is gone again, since a revert is one step of undo. Press ~C-x U~ (modal:
    ~U~) to bring it back.
 5. Run ~M-x follow-file~. The mode line says =Following=. Run
    =echo "Serve warm" >> ~/recipe.txt= in the terminal again. The line appears
@@ -819,7 +819,7 @@ the list may take a moment to fill. In the list:
 
 - ~RET~ opens the entry: a copy of a file by opening the file on its server, so
   the copy is used if the file is unchanged, and a mailbox by listing it again.
-- ~p~ pins the entry on the line, or the marked ones, or unpins them.
+- ~C-c p~ pins the entry on the line, or the marked ones, or unpins them.
 - ~d~ marks an entry for deletion, and ~x~ deletes those marked, after asking.
   An entry in use is never deleted, and the question says how many are left.
 - ~r~ lists the cache again, and ~q~ closes the list.
@@ -832,7 +832,7 @@ is followed through a link. A pin can keep only a directory in the cache.
    ~C-x k~ to close it.
 2. Run ~M-x cache-manager~. Under =Copies of files on other machines= is
    =/ssh:pinetree:notes.txt=, with =until= and a time one day from now.
-3. Press ~p~. The line now says =pinned=. Press ~p~ again to unpin it.
+3. Press ~C-c p~. The line now says =pinned=. Press ~C-c p~ again to unpin it.
 4. Press ~RET~. The file opens, and the echo area says =kept copy from=, the
    time, and how the copy was compared with the file on pinetree.
 5. Press ~C-x k~, then ~M-x cache-manager~ again. Move to the line, press ~d~ and

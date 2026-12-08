@@ -19,7 +19,7 @@ that has no key and can only be run by name with ~M-x~.
 ** The two states
 
 In NORMAL state the letter keys are commands. ~d~ deletes, ~u~ (non-modal:
-~C-/~) undoes, ~i~ starts typing. In INSERT state the letter keys write text.
+~C-x u~) undoes, ~i~ starts typing. In INSERT state the letter keys write text.
 Most of your time goes to NORMAL state, where you choose what to change, and you
 go into INSERT state only to type. Figure 3.1 shows how the two connect.
 
@@ -45,7 +45,7 @@ so a buffer you left in INSERT state is still in it when you come back to it.
 
 Everything you type between the key that starts INSERT state and the key that
 ends it is one step for undo, line breaks included. If you type two lines and
-press ~u~ (non-modal: ~C-/~), both go.
+press ~u~ (non-modal: ~C-x u~), both go.
 
 *** Commands for starting to type
 
@@ -90,7 +90,7 @@ twenty equals signs.
 
 Characters you type and delete one after another, in either state, join into one
 step for undo. After typing "weekend" and deleting the "d" with ~DEL~, one ~u~
-(non-modal: ~C-/~) takes back all of it.
+(non-modal: ~C-x u~) takes back all of it.
 
 #+begin_try Try it, with a letter
 1. Press ~C-x C-f~, type =~/letter.txt= and press ~RET~. The file is new, so
@@ -100,8 +100,8 @@ step for undo. After typing "weekend" and deleting the "d" with ~DEL~, one ~u~
 3. Press ~DEL~ three times. The last letters of the name go.
 4. Press ~C-g~. The mode line shows =TUATARA[N]= again. Press ~DEL~ once more.
    Nothing happens, because ~DEL~ changes no text in NORMAL state.
-5. Press ~u~ (non-modal: ~C-/~). All the typing goes in one step and the buffer
-   is empty again. Press ~U~ (non-modal: ~C-?~) and all of it comes back.
+5. Press ~u~ (non-modal: ~C-x u~). All the typing goes in one step and the buffer
+   is empty again. Press ~U~ (non-modal: ~C-x U~) and all of it comes back.
 6. Press ~A~ to type at the end of the line. Type =oha.=, which finishes
    the name again. Press ~C-g~.
 7. Press ~C-x C-s~ to save.
@@ -155,7 +155,7 @@ explains, and then ~d~. Press ~m w~ again before ~d~ to take one more word.
 |-------+----------------------+----------------------------+------------------------|
 | none  | ~DEL~                | =delete-backward-char=     | Deletes the character before the cursor. A number deletes that many. |
 | none  | ~C-d~, ~<delete>~    | =delete-char=              | Deletes the character after the cursor. A negative number deletes backwards. |
-| ~d~   | none                 | =delete-selection-or-char= | In NORMAL state. Cuts the selection, or deletes the characters under the cursor. A line selection takes the whole lines. |
+| ~d~   | ~C-z d~              | =delete-selection-or-char= | In NORMAL state. Cuts the selection, or deletes the characters under the cursor. A line selection takes the whole lines. |
 | ~D~   | ~C-k~                | =kill-line=                | Cuts the rest of the line. At the end of a line, or with only spaces and tabs after the cursor, it cuts the line break too, which joins the next line on. A number cuts to the start of the line that many lines on, 0 cuts back to the start of the line, and a negative number cuts back that many lines. ~D~ is for NORMAL state. |
 | none  | ~C-S-<backspace>~    | =kill-whole-line=          | Cuts the whole line and its line break. A number cuts that many lines. |
 | none  | ~M-z~                | =zap-up-to-char=           | Cuts up to, and not including, the next character you type. |
@@ -173,7 +173,7 @@ opens first, and the same key pressed again deletes.
 starts INSERT state. Without one, it deletes the character under the cursor and
 starts INSERT state. A line selection keeps its final line break, so what you
 type takes the place of the line's words and the line stays a line. The cut and
-what you type after it are one step for undo, so ~u~ (non-modal: ~C-/~) puts
+what you type after it are one step for undo, so ~u~ (non-modal: ~C-x u~) puts
 back the old text whole.
 
 To replace a word, select it with ~m w~ (non-modal: ~C-z m w~), press ~c~, type
@@ -188,7 +188,7 @@ ring over it, and chapter 4 describes it.
 2. The flour should come before the milk. The cursor is on the last line. Press
    ~C-x C-t~. The flour line and the milk line trade places.
 3. Press ~g g~ (non-modal: ~M-<~) to go to the top, then ~M-u~. The title
-   becomes =PANCAKES=. Press ~u~ (non-modal: ~C-/~) and it is =Pancakes= again.
+   becomes =PANCAKES=. Press ~u~ (non-modal: ~C-x u~) and it is =Pancakes= again.
 4. Press ~j~ (non-modal: ~C-n~) to go to the eggs line. Press ~d~. The first
    letter goes. Press ~.~. The next letter goes. Press ~u~ twice.
 5. Press ~g h~ (non-modal: ~C-a~) to go to the start of the line, then
@@ -219,7 +219,7 @@ ring over it, and chapter 4 describes it.
 | none  | ~C-x C-t~ | =transpose-lines=     | Swaps this line with the one before it. A number carries the line that many lines on, and a negative number carries it back. |
 | none  | ~C-M-t~   | =transpose-sexps=     | Swaps the balanced pieces about the cursor, such as two bracketed groups. Chapter 13 says more about it. |
 | none  | ~M-^~     | =join-line=           | Joins this line to the one before it. The line break goes, and the spaces around it become one space, or none before a closing bracket or after an opening one. With a number first, joins the next line to this one. With a selection, joins all the lines it touches. |
-| ~g j~ | none      | =join-selected-lines= | In NORMAL state. Pulls the next line up onto this one. A number pulls that many. With a selection, joins the lines it touches into one. |
+| ~g j~ | ~C-z g j~ | =join-selected-lines= | In NORMAL state. Pulls the next line up onto this one. A number pulls that many. With a selection, joins the lines it touches into one. |
 
 A number of 0 given to a transpose command swaps the thing at the cursor with
 the thing at the mark.
@@ -229,7 +229,7 @@ the thing at the mark.
 Every change can be undone, back to the file as you opened it. Nothing is let
 go unless you set =*undo-limit*=. Undo also covers work Tuatara does in the
 background. A replacement or a sort of a large file is one step, and it stands
-where you gave it: while it runs you can keep typing, and ~u~ (non-modal: ~C-/~)
+where you gave it: while it runs you can keep typing, and ~u~ (non-modal: ~C-x u~)
 takes back your edits first and then the background job.
 
 When an undo or a redo leaves the text shorter, the window moves back so that
@@ -240,12 +240,12 @@ paste in a short file shows the whole file again from its first line.
 
 | Modal | Non-modal             | Command              | What it does                       |
 |-------+-----------------------+----------------------+------------------------------------|
-| ~u~   | ~C-x u~, ~C-/~, ~C-_~ | =undo=               | Undoes the last change. In a narrowed buffer a change outside the part shown is undone too, and the echo area says so. |
-| ~U~   | ~M-_~, ~C-?~, ~C-M-_~ | =redo=               | Redoes the last change you undid. The cursor goes after the text that comes back. |
+| ~u~   | ~C-x u~               | =undo=               | Undoes the last change. In a narrowed buffer a change outside the part shown is undone too, and the echo area says so. |
+| ~U~   | ~C-x U~               | =redo=               | Redoes the last change you undid. The cursor goes after the text that comes back. |
 | ~.~   | ~C-x z~               | =repeat=             | Runs the last command again, with the number it had. |
 | none  | ~C-u~                 | =universal-argument= | Starts a number for the next command. See "Repeat counts". |
 
-~u~ and ~U~ (non-modal: ~C-/~, ~C-?~) work in NORMAL state. The other keys work
+~u~ and ~U~ (non-modal: ~C-x u~, ~C-x U~) work in NORMAL state. The other keys work
 in both states.
 
 =repeat= is the key for "do that again". If the last command acted on a
@@ -448,7 +448,7 @@ Tuatara never waits on it. With a number, a sort runs in descending order.
 4. Select the five lines again with ~g g~, ~V~ and ~J~ four times, as the sort
    ended the selection. Press ~M-x~, type =delete-duplicate-lines= and press
    ~RET~. The second =eggs= goes, and the echo area says one line was deleted.
-5. Press ~u~ (non-modal: ~C-/~) twice to get the original list back.
+5. Press ~u~ (non-modal: ~C-x u~) twice to get the original list back.
 6. Select the lines again, run =flush-lines=, type =e= and press ~RET~. Every
    line with an =e= in it goes, so only =milk= is left. Press ~u~.
 #+end_try
@@ -519,7 +519,7 @@ are kept. In INSERT state the first ~C-g~ only leaves INSERT state.
    lines are numbered. The last play meets the end of the buffer when it
    moves down, so the echo area says =Stopped after 3 of 4 plays: End of
    buffer=, but the number is already in.
-4. Press ~u~ (non-modal: ~C-/~) four times. The four plays are taken back one at
+4. Press ~u~ (non-modal: ~C-x u~) four times. The four plays are taken back one at
    a time.
 #+end_try
 

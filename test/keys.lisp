@@ -34,7 +34,7 @@ the editor TUATARA.COMMAND:*EDITOR* is bound to."
       ;; the keys every list has, from special-mode's keymap under its own
       (is string= "r" (keys "\\<help-mode>\\[revert-buffer]"))
       ;; the fewest keys when there are several
-      (is string= "C-/" (keys "\\[undo]"))
+      (is string= "C-x u" (keys "\\[undo]"))
       ;; a key sequence as it is, and quoting
       (is string= "type C-u 3 M-u" (keys "type \\`C-u 3 M-u'"))
       (is string= "not \\`a key!' here" (keys "not \\`a key!' here"))

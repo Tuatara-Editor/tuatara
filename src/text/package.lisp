@@ -4,7 +4,7 @@
 (defpackage #:tuatara.text
   (:use #:cl #:alexandria)
   (:import-from #:tuatara.runtime #:define-record #:one-line #:control-code-p #:define-c-function #:+o-cloexec+
-                #:duplicate-fd)
+                #:line-control-code-p #:duplicate-fd)
   (:documentation "The text model: a rope of UTF-8 leaves with cached counts, mapped files, edit
 batches, versions and anchors.")
   (:export #:escape-sequence-end #:sgr-parameters #:sgr-changes #:c1-control-p #:xml-entity #:xml-tag-end

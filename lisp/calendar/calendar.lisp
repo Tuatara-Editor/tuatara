@@ -630,7 +630,7 @@ others are worked out for it since, or marks were taken off meanwhile."
 (define-command calendar-open-day (:cursors :once)
   "Open what the day at point is marked for: its agenda, its journal entry,
 whichever it has (*CALENDAR-DAY-OPENERS*); with more than one, asked which, each
-by the key that opens it alone, or by its number when it has none."
+by the shortest key that opens it alone, or by its number when it has none."
   (let* ((day (calendar-cursor-date))
          (marked (tuatara.buffer:buffer-local (current-buffer) 'calendar-marked))
          (openers (loop for opener in (reverse *calendar-day-openers*)
@@ -642,7 +642,8 @@ by the key that opens it alone, or by its number when it has none."
           (t (let* ((keymaps (list (mode-keymap 'calendar-mode)))
                     ;; an opener with no key of its own answered by its number
                     (keys (loop for (nil command) in openers for n from 1
-                                collect (or (first (where-is command keymaps)) (princ-to-string n))))
+                                collect (or (first (sort (copy-list (where-is command keymaps)) #'< :key #'length))
+                                            (princ-to-string n))))
                     (key (read-key-choice (format nil "Open on ~a:" (calendar-date-words day))
                                           (loop for k in keys for (nil nil what) in openers
                                                 collect (cons k what)))))
@@ -759,6 +760,7 @@ colour."
                           ("M-}" calendar-forward-month) ("M-{" calendar-backward-month)
                           ("]" calendar-forward-year) ("[" calendar-backward-year)
                           ("C-e" calendar-end-of-week)
+                          ("C-c a" calendar-beginning-of-week) ("C-c l" calendar-jump-back)
                           ("M-a" calendar-beginning-of-month) ("M-e" calendar-end-of-month)
                           ("M-<" calendar-beginning-of-year) ("M->" calendar-end-of-year)
                           (">" calendar-scroll-left) ("<" calendar-scroll-right)

@@ -838,5 +838,5 @@ stops, clear what is old now and then, and give the list of the cache its keys."
   (pushnew 'cache-at-exit *exit-functions*)
   (pushnew 'clear-old-cache-tick *tick-functions*)
   (entry-list-keys 'cache-list-mode "the list of the cache (\\[cache-manager])")
-  (define-key (mode-keymap 'cache-list-mode) "P" 'cache-toggle-pin)
+  (define-key (mode-keymap 'cache-list-mode) "C-c p" 'cache-toggle-pin)
   (commands-for-mode 'cache-list-mode "the list of the cache (\\[cache-manager])" 'cache-toggle-pin))

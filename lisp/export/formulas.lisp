@@ -121,8 +121,9 @@ frontend fits it into the cells it is given."
   (declare (ignore width height))
   (car (formula-entry buffer source)))
 
-(defmethod picture-source-words ((source formula))
+(defmethod picture-source-words (buffer (source formula))
   "Where pictures cannot be shown, a formula is shown as written."
+  (declare (ignore buffer))
   nil)
 
 ;;; Drawing them, in the background

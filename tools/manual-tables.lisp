@@ -267,30 +267,70 @@ FILE-NAME) or NIL, written at the top and the bottom of a chapter."
              (format nil "~a: [[file:~a][~d. ~a]]" word (third chapter) (first chapter) (second chapter)))))
     (format nil "~{~a~^ | ~}" (remove nil (list (link "Previous" previous) (link "Next" next))))))
 
+(defun plain-org (text)
+  "TEXT, a paragraph of Org, as plain words: each link as its description, and
+=code= and ~key~ without their marks."
+  (cl-ppcre:regex-replace-all "(?<![^\\s(])([=~])([^=~\\s][^=~\\s]*(?: [^=~\\s]+)*?)\\1(?![^\\s.,;:!?)])"
+                              (cl-ppcre:regex-replace-all "\\[\\[[^]]*\\]\\[([^]]*)\\]\\]" text "\\1")
+                              "\\2"))
+
+(defun first-paragraph (lines)
+  "The first paragraph of LINES, a list of lines, as one string of plain words: the
+lines from the first that is not blank to the next blank one, joined by a space. A line that
+starts a heading, a directive or a table ends it, and is no paragraph of its own: none is \"\"."
+  (let ((paragraph (loop for line in (member-if (lambda (line) (plusp (length (string-trim " " line)))) lines)
+                         for text = (string-trim " " line)
+                         until (or (zerop (length text))
+                                   (find (char text 0) "*|")
+                                   (uiop:string-prefix-p "#+" text))
+                         collect text)))
+    (plain-org (format nil "~{~a~^ ~}" paragraph))))
+
 (defun expand-chapter (from to tables links)
   "Copy the chapter FROM to TO, each line \"#+table: KIND NAME ...\" replaced by
 the rows of TABLES for those names in that order, and the line LINKS, of links to
-the chapters on either side, put under the title lines and at the end."
+the chapters on either side, put under the title lines and at the end. A line
+\"#+check: NAME\" is left out of the copy; the paragraph after it is the help
+of the check NAME. Return those, as a list of (NAME PARAGRAPH) in the order of
+the chapter."
   (ensure-directories-exist to)
-  (with-open-file (out to :direction :output :if-exists :supersede :external-format :utf-8)
-    (let ((header t))
-      (dolist (line (uiop:read-file-lines from :external-format :utf-8))
-        (when (and header (not (uiop:string-prefix-p "#+" line)))
-          (setf header nil)
-          (format out "~%~a~%" links))
-        (if (uiop:string-prefix-p "#+table: " line)
-            (destructuring-bind (heads rows) (table-rows line from tables)
-              (write-table out heads rows))
-            (write-line line out)))
-      (format out "~%~a~%" links))))
+  (let ((checks '()))
+    (with-open-file (out to :direction :output :if-exists :supersede :external-format :utf-8)
+      (let ((header t))
+        (loop for (line . after) on (uiop:read-file-lines from :external-format :utf-8)
+              do (when (and header (not (uiop:string-prefix-p "#+" line)))
+                   (setf header nil)
+                   (format out "~%~a~%" links))
+                 (cond ((uiop:string-prefix-p "#+check: " line)
+                        (push (list (string-trim " " (subseq line (length "#+check: "))) (first-paragraph after))
+                              checks))
+                       ((uiop:string-prefix-p "#+table: " line)
+                        (destructuring-bind (heads rows) (table-rows line from tables)
+                          (write-table out heads rows)))
+                       (t (write-line line out)))))
+      (format out "~%~a~%" links))
+    (nreverse checks)))
 
 (defun expand-chapters (dir out chapters tables)
   "Copy each of CHAPTERS, as OUTLINE-CHAPTERS lists them and that have a file, from DIR to OUT with
-EXPAND-CHAPTER, each linked to the one before it and the one after it in the list."
+EXPAND-CHAPTER, each linked to the one before it and the one after it in the list. Return the checks
+they name (EXPAND-CHAPTER), in the order of the chapters."
   (loop for (previous chapter next) on (cons nil (remove nil chapters :key #'third))
         while chapter
-        do (expand-chapter (merge-pathnames (third chapter) dir) (merge-pathnames (third chapter) out) tables
-                           (nav-line previous next))))
+        append (expand-chapter (merge-pathnames (third chapter) dir) (merge-pathnames (third chapter) out) tables
+                               (nav-line previous next))))
+
+(defun write-checks (path checks)
+  "Write CHECKS, a list of (NAME PARAGRAPH), to PATH as Lisp data a package reads
+with the reader's evaluation off; for none, an old file at PATH is deleted."
+  (if (null checks)
+      (uiop:delete-file-if-exists path)
+      (with-open-file (out path :direction :output :if-exists :supersede :external-format :utf-8)
+        (with-standard-io-syntax
+          (let ((*print-right-margin* 100))
+            (format out ";;; Made by tools/manual-tables.lisp from the \"#+check:\" lines of the manual; do not edit.~%")
+            (prin1 checks out)
+            (terpri out))))))
 
 (defun name-tokens (text)
   "The names TEXT mentions: each run of letters, digits and the characters - * :
@@ -360,6 +400,6 @@ commands, settings and faces."
         (write-file (merge-pathnames (format nil "~a.org" kind) out) (third spec)
                     (mapcar (lambda (row) (cells (fourth spec) row))
                             (cdr (assoc kind tables :test #'string=))))))
-    (expand-chapters dir out written tables)
+    (write-checks (merge-pathnames "checks.sexp" out) (expand-chapters dir out written tables))
     (report-missing (remove "options" tables :key #'car :test #'string=)
                     (mapcar (lambda (chapter) (merge-pathnames (third chapter) dir)) written))))

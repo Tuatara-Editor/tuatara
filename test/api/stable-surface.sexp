@@ -2,7 +2,7 @@
 ;; ARGUMENTS (REQUIRED OPTIONAL KEYS REST OTHER-KEYS); (:setting NAME); (:init NAME KIND ARGUMENTS), the init
 ;; file's functions and macros; (:keywords LOAD-PACKAGE KEYWORDS); (:flag OPTION), the command line's
 ;; options; (:command PACKAGE NAME).
-(:version "0.90.55")
+(:version "0.90.56")
 (:api "*BUFFERS-ASKED-ABOUT*" :variable)
 (:api "*BUILD*" :variable)
 (:api "*BUILT-AT*" :variable)
@@ -226,13 +226,16 @@
 (:api "JOB-STATUS" :function (1 nil nil nil nil))
 (:api "JOB-TAKE-IN" :function (1 nil nil nil nil))
 (:api "JOBS-OF" :function (1 nil ("RUNNING") nil nil))
+(:api "JPEG-FRAME-MARKER-P" :function (1 nil nil nil nil))
 (:api "JPEG-METADATA" :function (1 nil nil nil nil))
 (:api "JPEG-SEGMENTS" :function (2 nil nil nil nil))
 (:api "JSON-GET" :function (1 nil nil t nil))
 (:api "JSON-INTEGER" :function (1 nil nil t nil))
 (:api "JSON-ITEMS" :function (1 nil nil t nil))
+(:api "JSON-OBJECT" :function (0 nil nil t nil))
 (:api "JSON-READ" :function (1 nil ("END" "START") nil nil))
 (:api "JSON-TEXT" :function (1 nil nil t nil))
+(:api "JSON-WRITE" :function (1 ("STREAM") nil nil nil))
 (:api "KEEP-LIST-MARKS" :function (2 nil nil nil nil))
 (:api "KEEP-MENU-OPEN" :function (0 nil nil nil nil))
 (:api "KILL-BUFFER" :function (1 nil nil nil nil))
@@ -411,6 +414,7 @@
 (:api "REFILTER-SEARCH-FILTERS" :function (1 nil nil nil nil))
 (:api "REFUSAL" :name)
 (:api "REFUSE" :function (1 nil nil t nil))
+(:api "RELATIVE-LUMINANCE" :function (3 nil nil nil nil))
 (:api "REMOTE-COPY-ORIGIN" :function (1 nil nil nil nil))
 (:api "REMOVE-FILE" :function (1 nil nil nil nil))
 (:api "RENDER-PIECES" :function (2 nil ("ENTRIES" "FIRST-LINE" "KEY" "KEYS" "MARK-KEY" "POINT" "REDRAW" "REFILL") nil nil))

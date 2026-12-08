@@ -287,11 +287,11 @@ are rewritten at once."
     ;; the filter stands in the undo history where it began: the edit made meanwhile is
     ;; undone first, then the filter
     (multiple-value-bind (f editor)
-        (run-keys-in-turns '("C-x h M-x f l u s h - l i n e s RET d r o p RET M-< i x C-g" "C-/") :text text :width 120)
+        (run-keys-in-turns '("C-x h M-x f l u s h - l i n e s RET d r o p RET M-< i x C-g" "C-x u") :text text :width 120)
       (declare (ignore f))
       (is string= (lines-text "keep" "keep too" "end") (session-text editor)))
     (multiple-value-bind (f editor)
-        (run-keys-in-turns '("C-x h M-x f l u s h - l i n e s RET d r o p RET M-< i x C-g" "C-/ C-/")
+        (run-keys-in-turns '("C-x h M-x f l u s h - l i n e s RET d r o p RET M-< i x C-g" "C-x u C-x u")
                            :text text
                            :width 120)
       (declare (ignore f))
@@ -313,7 +313,7 @@ are rewritten at once."
     (let ((f (run-keys "C-x h M-x f l u s h - l i n e s RET d r o p RET" :text text :width 120)))
       (true (tuatara.frontend.fake:fake-frame-showing f "Deleted 2 matching lines"))
       (false (tuatara.frontend.fake:fake-frame-showing f "Deleted 2 matching lines in")))
-    (is string= text (session-text (nth-value 1 (run-keys "C-x h M-x f l u s h - l i n e s RET d r o p RET C-/"
+    (is string= text (session-text (nth-value 1 (run-keys "C-x h M-x f l u s h - l i n e s RET d r o p RET C-x u"
                                                           :text text :width 120))))
     (true (tuatara.frontend.fake:fake-frame-showing
            (run-keys (list (lambda ()

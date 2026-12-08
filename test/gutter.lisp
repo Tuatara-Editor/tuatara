@@ -255,7 +255,7 @@ background, are in; return the frontend and the editor."
                                            (tuatara.buffer:buffer-local (visited) 'tuatara.defaults::vc-marks)))
                                    "C-n C-e y C-n C-e z" (list :wait 0.1)
                                    (list :until (lambda () (equal (kinds) '(:changed :changed :changed))))
-                                   "C-/ C-/" (list :wait 0.1)
+                                   "C-x u C-x u" (list :wait 0.1)
                                    (list :until #'settled)
                                    (list :until (lambda () (setf kinds (kinds)) (equal kinds '(:changed nil nil)))))))
         (is equal '(:changed nil nil) kinds)))))
