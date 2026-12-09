@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.55</small>
+<small>for version 0.90.56</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -225,7 +225,7 @@ you give a count.</p>
 </tbody></table></div>
 <h2 id="to-a-line"><span class="num">2.7</span> To a line</h2>
 <p><kbd>:</kbd> asks for a line number in the minibuffer, and <kbd>RET</kbd> takes you to the start
-of that line. <kbd>M-g g</kbd> and <kbd>M-g M-g</kbd> do the same, and they work in both states.
+of that line. <kbd>M-g g</kbd> does the same, and it works in both states.
 The first line is 1, or 0 when <code>*line-number-start*</code> says so (chapter 20); a
 number past the last line takes you to the last.
 You may group the digits as the mode line does, <code>100,000,000</code>. The mark is left
@@ -245,7 +245,7 @@ start of the line and press <kbd>l</kbd> (non-modal: <kbd>C-f</kbd>) with a coun
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>:</kbd></td><td><kbd>M-g g</kbd>, <kbd>M-g M-g</kbd></td><td><code>goto-line</code></td><td>Asks for a line number and goes to the start of that line. In the hex view, asks for an offset.</td></tr>
+<tr><td><kbd>:</kbd></td><td><kbd>M-g g</kbd></td><td><code>goto-line</code></td><td>Asks for a line number and goes to the start of that line. In the hex view, asks for an offset.</td></tr>
 </tbody></table></div>
 <h2 id="scrolling-and-recentring"><span class="num">2.8</span> Scrolling and recentring</h2>
 <p>The keys that scroll the window and put the cursor's line in the middle are

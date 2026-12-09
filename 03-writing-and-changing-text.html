@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.55</small>
+<small>for version 0.90.56</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -35,7 +35,7 @@ and x, <kbd>RET</kbd> is Return, <kbd>DEL</kbd> is Backspace. The tables say &qu
 that has no key and can only be run by name with <kbd>M-x</kbd>.</p>
 <h2 id="the-two-states"><span class="num">3.1</span> The two states</h2>
 <p>In NORMAL state the letter keys are commands. <kbd>d</kbd> deletes, <kbd>u</kbd> (non-modal:
-<kbd>C-/</kbd>) undoes, <kbd>i</kbd> starts typing. In INSERT state the letter keys write text.
+<kbd>C-x u</kbd>) undoes, <kbd>i</kbd> starts typing. In INSERT state the letter keys write text.
 Most of your time goes to NORMAL state, where you choose what to change, and you
 go into INSERT state only to type. Figure 3.1 shows how the two connect.</p>
 <figure id="fig-states">
@@ -58,7 +58,7 @@ go into INSERT state only to type. Figure 3.1 shows how the two connect.</p>
 so a buffer you left in INSERT state is still in it when you come back to it.</p>
 <p>Everything you type between the key that starts INSERT state and the key that
 ends it is one step for undo, line breaks included. If you type two lines and
-press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>), both go.</p>
+press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>), both go.</p>
 <h3 id="commands-for-starting-to-type"><span class="num">3.1.1</span> Commands for starting to type</h3>
 <div class="tablewrap"><table>
 <thead>
@@ -98,7 +98,7 @@ a key puts the character in that many times, so <kbd>C-u 20 =</kbd> types a row 
 twenty equals signs.</p>
 <p>Characters you type and delete one after another, in either state, join into one
 step for undo. After typing &quot;weekend&quot; and deleting the &quot;d&quot; with <kbd>DEL</kbd>, one <kbd>u</kbd>
-(non-modal: <kbd>C-/</kbd>) takes back all of it.</p>
+(non-modal: <kbd>C-x u</kbd>) takes back all of it.</p>
 <div class="try">
 <h3>Try it, with a letter</h3>
 <ol>
@@ -109,8 +109,8 @@ step for undo. After typing &quot;weekend&quot; and deleting the &quot;d&quot; w
 <li>Press <kbd>DEL</kbd> three times. The last letters of the name go.</li>
 <li>Press <kbd>C-g</kbd>. The mode line shows <code>TUATARA[N]</code> again. Press <kbd>DEL</kbd> once more.
    Nothing happens, because <kbd>DEL</kbd> changes no text in NORMAL state.</li>
-<li>Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>). All the typing goes in one step and the buffer
-   is empty again. Press <kbd>U</kbd> (non-modal: <kbd>C-?</kbd>) and all of it comes back.</li>
+<li>Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>). All the typing goes in one step and the buffer
+   is empty again. Press <kbd>U</kbd> (non-modal: <kbd>C-x U</kbd>) and all of it comes back.</li>
 <li>Press <kbd>A</kbd> to type at the end of the line. Type <code>oha.</code>, which finishes
    the name again. Press <kbd>C-g</kbd>.</li>
 <li>Press <kbd>C-x C-s</kbd> to save.</li>
@@ -166,7 +166,7 @@ explains, and then <kbd>d</kbd>. Press <kbd>m w</kbd> again before <kbd>d</kbd> 
 <tbody>
 <tr><td>none</td><td><kbd>DEL</kbd></td><td><code>delete-backward-char</code></td><td>Deletes the character before the cursor. A number deletes that many.</td></tr>
 <tr><td>none</td><td><kbd>C-d</kbd>, <kbd>&lt;delete&gt;</kbd></td><td><code>delete-char</code></td><td>Deletes the character after the cursor. A negative number deletes backwards.</td></tr>
-<tr><td><kbd>d</kbd></td><td>none</td><td><code>delete-selection-or-char</code></td><td>In NORMAL state. Cuts the selection, or deletes the characters under the cursor. A line selection takes the whole lines.</td></tr>
+<tr><td><kbd>d</kbd></td><td><kbd>C-z d</kbd></td><td><code>delete-selection-or-char</code></td><td>In NORMAL state. Cuts the selection, or deletes the characters under the cursor. A line selection takes the whole lines.</td></tr>
 <tr><td><kbd>D</kbd></td><td><kbd>C-k</kbd></td><td><code>kill-line</code></td><td>Cuts the rest of the line. At the end of a line, or with only spaces and tabs after the cursor, it cuts the line break too, which joins the next line on. A number cuts to the start of the line that many lines on, 0 cuts back to the start of the line, and a negative number cuts back that many lines. <kbd>D</kbd> is for NORMAL state.</td></tr>
 <tr><td>none</td><td><kbd>C-S-&lt;backspace&gt;</kbd></td><td><code>kill-whole-line</code></td><td>Cuts the whole line and its line break. A number cuts that many lines.</td></tr>
 <tr><td>none</td><td><kbd>M-z</kbd></td><td><code>zap-up-to-char</code></td><td>Cuts up to, and not including, the next character you type.</td></tr>
@@ -182,7 +182,7 @@ opens first, and the same key pressed again deletes.</p>
 starts INSERT state. Without one, it deletes the character under the cursor and
 starts INSERT state. A line selection keeps its final line break, so what you
 type takes the place of the line's words and the line stays a line. The cut and
-what you type after it are one step for undo, so <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) puts
+what you type after it are one step for undo, so <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) puts
 back the old text whole.</p>
 <p>To replace a word, select it with <kbd>m w</kbd> (non-modal: <kbd>C-z m w</kbd>), press <kbd>c</kbd>, type
 the new word and press <kbd>C-g</kbd>. To replace the end of a line, press <kbd>D</kbd>
@@ -197,7 +197,7 @@ ring over it, and chapter 4 describes it.</p>
 <li>The flour should come before the milk. The cursor is on the last line. Press
    <kbd>C-x C-t</kbd>. The flour line and the milk line trade places.</li>
 <li>Press <kbd>g g</kbd> (non-modal: <kbd>M-&lt;</kbd>) to go to the top, then <kbd>M-u</kbd>. The title
-   becomes <code>PANCAKES</code>. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) and it is <code>Pancakes</code> again.</li>
+   becomes <code>PANCAKES</code>. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) and it is <code>Pancakes</code> again.</li>
 <li>Press <kbd>j</kbd> (non-modal: <kbd>C-n</kbd>) to go to the eggs line. Press <kbd>d</kbd>. The first
    letter goes. Press <kbd>.</kbd>. The next letter goes. Press <kbd>u</kbd> twice.</li>
 <li>Press <kbd>g h</kbd> (non-modal: <kbd>C-a</kbd>) to go to the start of the line, then
@@ -232,7 +232,7 @@ ring over it, and chapter 4 describes it.</p>
 <tr><td>none</td><td><kbd>C-x C-t</kbd></td><td><code>transpose-lines</code></td><td>Swaps this line with the one before it. A number carries the line that many lines on, and a negative number carries it back.</td></tr>
 <tr><td>none</td><td><kbd>C-M-t</kbd></td><td><code>transpose-sexps</code></td><td>Swaps the balanced pieces about the cursor, such as two bracketed groups. Chapter 13 says more about it.</td></tr>
 <tr><td>none</td><td><kbd>M-^</kbd></td><td><code>join-line</code></td><td>Joins this line to the one before it. The line break goes, and the spaces around it become one space, or none before a closing bracket or after an opening one. With a number first, joins the next line to this one. With a selection, joins all the lines it touches.</td></tr>
-<tr><td><kbd>g j</kbd></td><td>none</td><td><code>join-selected-lines</code></td><td>In NORMAL state. Pulls the next line up onto this one. A number pulls that many. With a selection, joins the lines it touches into one.</td></tr>
+<tr><td><kbd>g j</kbd></td><td><kbd>C-z g j</kbd></td><td><code>join-selected-lines</code></td><td>In NORMAL state. Pulls the next line up onto this one. A number pulls that many. With a selection, joins the lines it touches into one.</td></tr>
 </tbody></table></div>
 <p>A number of 0 given to a transpose command swaps the thing at the cursor with
 the thing at the mark.</p>
@@ -240,7 +240,7 @@ the thing at the mark.</p>
 <p>Every change can be undone, back to the file as you opened it. Nothing is let
 go unless you set <code>*undo-limit*</code>. Undo also covers work Tuatara does in the
 background. A replacement or a sort of a large file is one step, and it stands
-where you gave it: while it runs you can keep typing, and <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>)
+where you gave it: while it runs you can keep typing, and <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>)
 takes back your edits first and then the background job.</p>
 <p>When an undo or a redo leaves the text shorter, the window moves back so that
 no rows stay empty below its end while lines are hidden above: undoing a long
@@ -251,12 +251,12 @@ paste in a short file shows the whole file again from its first line.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>u</kbd></td><td><kbd>C-x u</kbd>, <kbd>C-/</kbd>, <kbd>C-_</kbd></td><td><code>undo</code></td><td>Undoes the last change. In a narrowed buffer a change outside the part shown is undone too, and the echo area says so.</td></tr>
-<tr><td><kbd>U</kbd></td><td><kbd>M-_</kbd>, <kbd>C-?</kbd>, <kbd>C-M-_</kbd></td><td><code>redo</code></td><td>Redoes the last change you undid. The cursor goes after the text that comes back.</td></tr>
+<tr><td><kbd>u</kbd></td><td><kbd>C-x u</kbd></td><td><code>undo</code></td><td>Undoes the last change. In a narrowed buffer a change outside the part shown is undone too, and the echo area says so.</td></tr>
+<tr><td><kbd>U</kbd></td><td><kbd>C-x U</kbd></td><td><code>redo</code></td><td>Redoes the last change you undid. The cursor goes after the text that comes back.</td></tr>
 <tr><td><kbd>.</kbd></td><td><kbd>C-x z</kbd></td><td><code>repeat</code></td><td>Runs the last command again, with the number it had.</td></tr>
 <tr><td>none</td><td><kbd>C-u</kbd></td><td><code>universal-argument</code></td><td>Starts a number for the next command. See &quot;Repeat counts&quot;.</td></tr>
 </tbody></table></div>
-<p><kbd>u</kbd> and <kbd>U</kbd> (non-modal: <kbd>C-/</kbd>, <kbd>C-?</kbd>) work in NORMAL state. The other keys work
+<p><kbd>u</kbd> and <kbd>U</kbd> (non-modal: <kbd>C-x u</kbd>, <kbd>C-x U</kbd>) work in NORMAL state. The other keys work
 in both states.</p>
 <p><code>repeat</code> is the key for &quot;do that again&quot;. If the last command acted on a
 selection, the selection is made again first, as large as before, from the
@@ -458,7 +458,7 @@ Tuatara never waits on it. With a number, a sort runs in descending order.</p>
 <li>Select the five lines again with <kbd>g g</kbd>, <kbd>V</kbd> and <kbd>J</kbd> four times, as the sort
    ended the selection. Press <kbd>M-x</kbd>, type <code>delete-duplicate-lines</code> and press
    <kbd>RET</kbd>. The second <code>eggs</code> goes, and the echo area says one line was deleted.</li>
-<li>Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) twice to get the original list back.</li>
+<li>Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) twice to get the original list back.</li>
 <li>Select the lines again, run <code>flush-lines</code>, type <code>e</code> and press <kbd>RET</kbd>. Every
    line with an <code>e</code> in it goes, so only <code>milk</code> is left. Press <kbd>u</kbd>.</li>
 </ol>
@@ -530,7 +530,7 @@ are kept. In INSERT state the first <kbd>C-g</kbd> only leaves INSERT state.</p>
    lines are numbered. The last play meets the end of the buffer when it
    moves down, so the echo area says =Stopped after 3 of 4 plays: End of
    buffer</code>, but the number is already in.</li>
-<li>Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) four times. The four plays are taken back one at
+<li>Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) four times. The four plays are taken back one at
    a time.</li>
 </ol>
 </div>

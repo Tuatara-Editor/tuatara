@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.55</small>
+<small>for version 0.90.56</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.55, every chapter on one page</p>
+<p class="lead">for version 0.90.56, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-the-screen">
 <h1 id="01-the-screen--the-screen">The screen</h1>
@@ -1043,7 +1043,7 @@ you give a count.</p>
 </tbody></table></div>
 <h2 id="02-moving-around--to-a-line"><span class="num">2.7</span> To a line</h2>
 <p><kbd>:</kbd> asks for a line number in the minibuffer, and <kbd>RET</kbd> takes you to the start
-of that line. <kbd>M-g g</kbd> and <kbd>M-g M-g</kbd> do the same, and they work in both states.
+of that line. <kbd>M-g g</kbd> does the same, and it works in both states.
 The first line is 1, or 0 when <code>*line-number-start*</code> says so (chapter 20); a
 number past the last line takes you to the last.
 You may group the digits as the mode line does, <code>100,000,000</code>. The mark is left
@@ -1063,7 +1063,7 @@ start of the line and press <kbd>l</kbd> (non-modal: <kbd>C-f</kbd>) with a coun
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>:</kbd></td><td><kbd>M-g g</kbd>, <kbd>M-g M-g</kbd></td><td><code>goto-line</code></td><td>Asks for a line number and goes to the start of that line. In the hex view, asks for an offset.</td></tr>
+<tr><td><kbd>:</kbd></td><td><kbd>M-g g</kbd></td><td><code>goto-line</code></td><td>Asks for a line number and goes to the start of that line. In the hex view, asks for an offset.</td></tr>
 </tbody></table></div>
 <h2 id="02-moving-around--scrolling-and-recentring"><span class="num">2.8</span> Scrolling and recentring</h2>
 <p>The keys that scroll the window and put the cursor's line in the middle are
@@ -1222,7 +1222,7 @@ and x, <kbd>RET</kbd> is Return, <kbd>DEL</kbd> is Backspace. The tables say &qu
 that has no key and can only be run by name with <kbd>M-x</kbd>.</p>
 <h2 id="03-writing-and-changing-text--the-two-states"><span class="num">3.1</span> The two states</h2>
 <p>In NORMAL state the letter keys are commands. <kbd>d</kbd> deletes, <kbd>u</kbd> (non-modal:
-<kbd>C-/</kbd>) undoes, <kbd>i</kbd> starts typing. In INSERT state the letter keys write text.
+<kbd>C-x u</kbd>) undoes, <kbd>i</kbd> starts typing. In INSERT state the letter keys write text.
 Most of your time goes to NORMAL state, where you choose what to change, and you
 go into INSERT state only to type. Figure 3.1 shows how the two connect.</p>
 <figure id="03-writing-and-changing-text--fig-states">
@@ -1245,7 +1245,7 @@ go into INSERT state only to type. Figure 3.1 shows how the two connect.</p>
 so a buffer you left in INSERT state is still in it when you come back to it.</p>
 <p>Everything you type between the key that starts INSERT state and the key that
 ends it is one step for undo, line breaks included. If you type two lines and
-press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>), both go.</p>
+press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>), both go.</p>
 <h3 id="03-writing-and-changing-text--commands-for-starting-to-type"><span class="num">3.1.1</span> Commands for starting to type</h3>
 <div class="tablewrap"><table>
 <thead>
@@ -1285,7 +1285,7 @@ a key puts the character in that many times, so <kbd>C-u 20 =</kbd> types a row 
 twenty equals signs.</p>
 <p>Characters you type and delete one after another, in either state, join into one
 step for undo. After typing &quot;weekend&quot; and deleting the &quot;d&quot; with <kbd>DEL</kbd>, one <kbd>u</kbd>
-(non-modal: <kbd>C-/</kbd>) takes back all of it.</p>
+(non-modal: <kbd>C-x u</kbd>) takes back all of it.</p>
 <div class="try">
 <h3>Try it, with a letter</h3>
 <ol>
@@ -1296,8 +1296,8 @@ step for undo. After typing &quot;weekend&quot; and deleting the &quot;d&quot; w
 <li>Press <kbd>DEL</kbd> three times. The last letters of the name go.</li>
 <li>Press <kbd>C-g</kbd>. The mode line shows <code>TUATARA[N]</code> again. Press <kbd>DEL</kbd> once more.
    Nothing happens, because <kbd>DEL</kbd> changes no text in NORMAL state.</li>
-<li>Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>). All the typing goes in one step and the buffer
-   is empty again. Press <kbd>U</kbd> (non-modal: <kbd>C-?</kbd>) and all of it comes back.</li>
+<li>Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>). All the typing goes in one step and the buffer
+   is empty again. Press <kbd>U</kbd> (non-modal: <kbd>C-x U</kbd>) and all of it comes back.</li>
 <li>Press <kbd>A</kbd> to type at the end of the line. Type <code>oha.</code>, which finishes
    the name again. Press <kbd>C-g</kbd>.</li>
 <li>Press <kbd>C-x C-s</kbd> to save.</li>
@@ -1353,7 +1353,7 @@ explains, and then <kbd>d</kbd>. Press <kbd>m w</kbd> again before <kbd>d</kbd> 
 <tbody>
 <tr><td>none</td><td><kbd>DEL</kbd></td><td><code>delete-backward-char</code></td><td>Deletes the character before the cursor. A number deletes that many.</td></tr>
 <tr><td>none</td><td><kbd>C-d</kbd>, <kbd>&lt;delete&gt;</kbd></td><td><code>delete-char</code></td><td>Deletes the character after the cursor. A negative number deletes backwards.</td></tr>
-<tr><td><kbd>d</kbd></td><td>none</td><td><code>delete-selection-or-char</code></td><td>In NORMAL state. Cuts the selection, or deletes the characters under the cursor. A line selection takes the whole lines.</td></tr>
+<tr><td><kbd>d</kbd></td><td><kbd>C-z d</kbd></td><td><code>delete-selection-or-char</code></td><td>In NORMAL state. Cuts the selection, or deletes the characters under the cursor. A line selection takes the whole lines.</td></tr>
 <tr><td><kbd>D</kbd></td><td><kbd>C-k</kbd></td><td><code>kill-line</code></td><td>Cuts the rest of the line. At the end of a line, or with only spaces and tabs after the cursor, it cuts the line break too, which joins the next line on. A number cuts to the start of the line that many lines on, 0 cuts back to the start of the line, and a negative number cuts back that many lines. <kbd>D</kbd> is for NORMAL state.</td></tr>
 <tr><td>none</td><td><kbd>C-S-&lt;backspace&gt;</kbd></td><td><code>kill-whole-line</code></td><td>Cuts the whole line and its line break. A number cuts that many lines.</td></tr>
 <tr><td>none</td><td><kbd>M-z</kbd></td><td><code>zap-up-to-char</code></td><td>Cuts up to, and not including, the next character you type.</td></tr>
@@ -1369,7 +1369,7 @@ opens first, and the same key pressed again deletes.</p>
 starts INSERT state. Without one, it deletes the character under the cursor and
 starts INSERT state. A line selection keeps its final line break, so what you
 type takes the place of the line's words and the line stays a line. The cut and
-what you type after it are one step for undo, so <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) puts
+what you type after it are one step for undo, so <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) puts
 back the old text whole.</p>
 <p>To replace a word, select it with <kbd>m w</kbd> (non-modal: <kbd>C-z m w</kbd>), press <kbd>c</kbd>, type
 the new word and press <kbd>C-g</kbd>. To replace the end of a line, press <kbd>D</kbd>
@@ -1384,7 +1384,7 @@ ring over it, and chapter 4 describes it.</p>
 <li>The flour should come before the milk. The cursor is on the last line. Press
    <kbd>C-x C-t</kbd>. The flour line and the milk line trade places.</li>
 <li>Press <kbd>g g</kbd> (non-modal: <kbd>M-&lt;</kbd>) to go to the top, then <kbd>M-u</kbd>. The title
-   becomes <code>PANCAKES</code>. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) and it is <code>Pancakes</code> again.</li>
+   becomes <code>PANCAKES</code>. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) and it is <code>Pancakes</code> again.</li>
 <li>Press <kbd>j</kbd> (non-modal: <kbd>C-n</kbd>) to go to the eggs line. Press <kbd>d</kbd>. The first
    letter goes. Press <kbd>.</kbd>. The next letter goes. Press <kbd>u</kbd> twice.</li>
 <li>Press <kbd>g h</kbd> (non-modal: <kbd>C-a</kbd>) to go to the start of the line, then
@@ -1419,7 +1419,7 @@ ring over it, and chapter 4 describes it.</p>
 <tr><td>none</td><td><kbd>C-x C-t</kbd></td><td><code>transpose-lines</code></td><td>Swaps this line with the one before it. A number carries the line that many lines on, and a negative number carries it back.</td></tr>
 <tr><td>none</td><td><kbd>C-M-t</kbd></td><td><code>transpose-sexps</code></td><td>Swaps the balanced pieces about the cursor, such as two bracketed groups. Chapter 13 says more about it.</td></tr>
 <tr><td>none</td><td><kbd>M-^</kbd></td><td><code>join-line</code></td><td>Joins this line to the one before it. The line break goes, and the spaces around it become one space, or none before a closing bracket or after an opening one. With a number first, joins the next line to this one. With a selection, joins all the lines it touches.</td></tr>
-<tr><td><kbd>g j</kbd></td><td>none</td><td><code>join-selected-lines</code></td><td>In NORMAL state. Pulls the next line up onto this one. A number pulls that many. With a selection, joins the lines it touches into one.</td></tr>
+<tr><td><kbd>g j</kbd></td><td><kbd>C-z g j</kbd></td><td><code>join-selected-lines</code></td><td>In NORMAL state. Pulls the next line up onto this one. A number pulls that many. With a selection, joins the lines it touches into one.</td></tr>
 </tbody></table></div>
 <p>A number of 0 given to a transpose command swaps the thing at the cursor with
 the thing at the mark.</p>
@@ -1427,7 +1427,7 @@ the thing at the mark.</p>
 <p>Every change can be undone, back to the file as you opened it. Nothing is let
 go unless you set <code>*undo-limit*</code>. Undo also covers work Tuatara does in the
 background. A replacement or a sort of a large file is one step, and it stands
-where you gave it: while it runs you can keep typing, and <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>)
+where you gave it: while it runs you can keep typing, and <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>)
 takes back your edits first and then the background job.</p>
 <p>When an undo or a redo leaves the text shorter, the window moves back so that
 no rows stay empty below its end while lines are hidden above: undoing a long
@@ -1438,12 +1438,12 @@ paste in a short file shows the whole file again from its first line.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>u</kbd></td><td><kbd>C-x u</kbd>, <kbd>C-/</kbd>, <kbd>C-_</kbd></td><td><code>undo</code></td><td>Undoes the last change. In a narrowed buffer a change outside the part shown is undone too, and the echo area says so.</td></tr>
-<tr><td><kbd>U</kbd></td><td><kbd>M-_</kbd>, <kbd>C-?</kbd>, <kbd>C-M-_</kbd></td><td><code>redo</code></td><td>Redoes the last change you undid. The cursor goes after the text that comes back.</td></tr>
+<tr><td><kbd>u</kbd></td><td><kbd>C-x u</kbd></td><td><code>undo</code></td><td>Undoes the last change. In a narrowed buffer a change outside the part shown is undone too, and the echo area says so.</td></tr>
+<tr><td><kbd>U</kbd></td><td><kbd>C-x U</kbd></td><td><code>redo</code></td><td>Redoes the last change you undid. The cursor goes after the text that comes back.</td></tr>
 <tr><td><kbd>.</kbd></td><td><kbd>C-x z</kbd></td><td><code>repeat</code></td><td>Runs the last command again, with the number it had.</td></tr>
 <tr><td>none</td><td><kbd>C-u</kbd></td><td><code>universal-argument</code></td><td>Starts a number for the next command. See &quot;Repeat counts&quot;.</td></tr>
 </tbody></table></div>
-<p><kbd>u</kbd> and <kbd>U</kbd> (non-modal: <kbd>C-/</kbd>, <kbd>C-?</kbd>) work in NORMAL state. The other keys work
+<p><kbd>u</kbd> and <kbd>U</kbd> (non-modal: <kbd>C-x u</kbd>, <kbd>C-x U</kbd>) work in NORMAL state. The other keys work
 in both states.</p>
 <p><code>repeat</code> is the key for &quot;do that again&quot;. If the last command acted on a
 selection, the selection is made again first, as large as before, from the
@@ -1645,7 +1645,7 @@ Tuatara never waits on it. With a number, a sort runs in descending order.</p>
 <li>Select the five lines again with <kbd>g g</kbd>, <kbd>V</kbd> and <kbd>J</kbd> four times, as the sort
    ended the selection. Press <kbd>M-x</kbd>, type <code>delete-duplicate-lines</code> and press
    <kbd>RET</kbd>. The second <code>eggs</code> goes, and the echo area says one line was deleted.</li>
-<li>Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) twice to get the original list back.</li>
+<li>Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) twice to get the original list back.</li>
 <li>Select the lines again, run <code>flush-lines</code>, type <code>e</code> and press <kbd>RET</kbd>. Every
    line with an <code>e</code> in it goes, so only <code>milk</code> is left. Press <kbd>u</kbd>.</li>
 </ol>
@@ -1717,7 +1717,7 @@ are kept. In INSERT state the first <kbd>C-g</kbd> only leaves INSERT state.</p>
    lines are numbered. The last play meets the end of the buffer when it
    moves down, so the echo area says =Stopped after 3 of 4 plays: End of
    buffer</code>, but the number is already in.</li>
-<li>Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) four times. The four plays are taken back one at
+<li>Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) four times. The four plays are taken back one at
    a time.</li>
 </ol>
 </div>
@@ -1799,7 +1799,7 @@ cursor, and the region grows as you move away from it.</p>
    word <code>eggs</code> is cut and the line is empty. Press <kbd>C-k</kbd> again. The empty line
    goes, and <code>bread</code> is now on the first line.</li>
 <li>Press <kbd>C-y</kbd>. The cuts come back as one, <code>eggs</code> and its line end, in front
-   of <code>bread</code>. Press <kbd>C-/</kbd> (modal: <kbd>u</kbd>) to undo that.</li>
+   of <code>bread</code>. Press <kbd>C-x u</kbd> (modal: <kbd>u</kbd>) to undo that.</li>
 <li>Press <kbd>C-SPC</kbd>, then <kbd>C-n</kbd> (modal: <kbd>j</kbd>). The region covers the first line.
    Press <kbd>M-w</kbd>. The echo area says <code>Copied</code> and nothing is removed.</li>
 <li>Press <kbd>M-&gt;</kbd> (modal: <kbd>g e</kbd>) to go to the end, then <kbd>C-y</kbd>. The copied line is
@@ -1833,10 +1833,10 @@ cursor, or on as many characters as the number you gave first.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>d</kbd></td><td>none</td><td><code>delete-selection-or-char</code></td><td>Cuts the selection and keeps it. With no selection it deletes the character and keeps nothing, because a character under the cursor is a typo being fixed. A line selection is widened to whole lines.</td></tr>
+<tr><td><kbd>d</kbd></td><td><kbd>C-z d</kbd></td><td><code>delete-selection-or-char</code></td><td>Cuts the selection and keeps it. With no selection it deletes the character and keeps nothing, because a character under the cursor is a typo being fixed. A line selection is widened to whole lines.</td></tr>
 <tr><td><kbd>c</kbd></td><td>none</td><td><code>tuatara-change</code></td><td>Cuts the selection and starts INSERT state. With no selection it deletes the character, unkept, and starts INSERT state.</td></tr>
-<tr><td><kbd>y</kbd></td><td>none</td><td><code>copy-selection-or-char</code></td><td>Copies the selection, or the character. A line selection is copied with its line end, so that it pastes as a line of its own.</td></tr>
-<tr><td><kbd>p</kbd></td><td>none</td><td><code>yank-over-selection</code></td><td>Pastes the newest cut, or what another program copied since. It replaces the selection if there is one. A number pastes that many copies. The replaced text is not kept.</td></tr>
+<tr><td><kbd>y</kbd></td><td><kbd>C-z y</kbd></td><td><code>copy-selection-or-char</code></td><td>Copies the selection, or the character. A line selection is copied with its line end, so that it pastes as a line of its own.</td></tr>
+<tr><td><kbd>p</kbd></td><td><kbd>C-z p</kbd></td><td><code>yank-over-selection</code></td><td>Pastes the newest cut, or what another program copied since. It replaces the selection if there is one. A number pastes that many copies. The replaced text is not kept.</td></tr>
 <tr><td><kbd>D</kbd></td><td><kbd>C-k</kbd></td><td><code>kill-line</code></td><td>Cuts to the end of the line, as <kbd>C-k</kbd> does.</td></tr>
 <tr><td><kbd>P</kbd></td><td><kbd>C-x r y</kbd></td><td><code>yank-rectangle</code></td><td>Pastes the last rectangle cut or copied from a rectangle. See chapter 5.</td></tr>
 </tbody></table></div>
@@ -1852,7 +1852,7 @@ cursor, or on as many characters as the number you gave first.</p>
    to select it and <kbd>d</kbd> to cut it. The line is gone. 3. Press <kbd>k</kbd> (non-modal:
    <kbd>C-p</kbd>) to go up, <kbd>g h</kbd> (non-modal: <kbd>C-a</kbd>) to go to the start of the line,
    then <kbd>p</kbd>. The thanks line is pasted above <code>See you at Easter.</code> Press <kbd>u</kbd>
-   (non-modal: <kbd>C-/</kbd>) to undo it. 4. Press <kbd>V</kbd>, then <kbd>y</kbd>. The echo area says
+   (non-modal: <kbd>C-x u</kbd>) to undo it. 4. Press <kbd>V</kbd>, then <kbd>y</kbd>. The echo area says
    <code>Copied</code>. Press <kbd>g g p</kbd>. The copy is pasted above <code>Dear Hana,</code>. Press <kbd>u</kbd> to
    undo it. 5. Press <kbd>g g D</kbd>. The text of the first line is cut and the line
    stays, empty. Press <kbd>u</kbd> to bring it back. The text that <kbd>D</kbd> (non-modal:
@@ -1984,7 +1984,7 @@ show over banked lines in their own colours.</p>
 <tr><td><kbd>m DEL</kbd>, <kbd>m &lt;delete&gt;</kbd></td><td><kbd>C-z m DEL</kbd>, <kbd>C-z m &lt;delete&gt;</kbd></td><td><code>bank-clear</code></td><td>Lets go of every banked line in the buffer. The text is not changed.</td></tr>
 </tbody></table></div>
 <p>With lines banked, <kbd>y</kbd> copies them as one cut and <kbd>d</kbd> cuts them as one cut and
-one change, so that one <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) puts them back. <kbd>p</kbd> puts the
+one change, so that one <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) puts them back. <kbd>p</kbd> puts the
 newest cut in place of them, as one change. Each of the three takes the banked
 lines out of the bank. A cut too large to paste over banked lines is refused,
 and the echo area gives its size.</p>
@@ -2026,7 +2026,7 @@ there, and a middle click does the same with the primary selection
 <p>When you paste into the terminal that Tuatara itself runs in, with that
 terminal's own paste key, <code>insert-pasted-text</code> puts the text in at the cursor
 as text. None of it is taken for keys or commands. Its line ends become the
-buffer's, and one <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes it all back. It has no key.</p>
+buffer's, and one <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes it all back. It has no key.</p>
 </section>
 <section class="chapter" id="05-selecting-rectangles-and-many-cursors">
 <h1 id="05-selecting-rectangles-and-many-cursors--selecting-rectangles-and-many-cursors">Selecting, rectangles and many cursors</h1>
@@ -2084,7 +2084,7 @@ behind.</p>
    line. Press <kbd>v</kbd>, then <kbd>w w</kbd>. The first words of the line are selected. Press
    <kbd>C-g</kbd> to let go. 3. Press <kbd>V</kbd>. The whole line is selected. Press <kbd>J</kbd>
    (non-modal: <kbd>C-z J</kbd>). The line below is selected too. Press <kbd>d</kbd>. Both lines
-   are cut. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to undo. 4. Press <kbd>V</kbd> on the second
+   are cut. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to undo. 4. Press <kbd>V</kbd> on the second
    line, then <kbd>K</kbd>: the line above joins the selection. Press <kbd>C-g</kbd>. (<kbd>K</kbd> alone,
    with nothing selected, only moves up.) 5. Press <kbd>%</kbd>. The whole buffer is
    selected. Press <kbd>C-g</kbd>.</li>
@@ -2096,10 +2096,10 @@ behind.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>v</kbd></td><td>none</td><td><code>start-selection</code></td><td>Starts a selection at the cursor. Any move stretches it.</td></tr>
+<tr><td><kbd>v</kbd></td><td><kbd>C-z v</kbd></td><td><code>start-selection</code></td><td>Starts a selection at the cursor. Any move stretches it.</td></tr>
 <tr><td><kbd>V</kbd></td><td><kbd>C-z V</kbd></td><td><code>select-lines</code></td><td>Selects the cursor's line. Pressed with a line selection live, it lets go.</td></tr>
 <tr><td><kbd>J</kbd>, <kbd>K</kbd></td><td><kbd>C-z J</kbd>, <kbd>C-z K</kbd></td><td><code>select-next-line</code> and <code>select-previous-line</code></td><td>Move down or up a line, adding it to a line selection. Without one they only move.</td></tr>
-<tr><td><kbd>%</kbd></td><td>none</td><td><code>select-whole-buffer</code></td><td>Selects everything, the cursor at the start.</td></tr>
+<tr><td><kbd>%</kbd></td><td><kbd>C-z %</kbd></td><td><code>select-whole-buffer</code></td><td>Selects everything, the cursor at the start.</td></tr>
 <tr><td>none</td><td><kbd>C-x h</kbd></td><td><code>mark-whole-buffer</code></td><td>The same with the Emacs keys, the cursor at the start and the mark at the end.</td></tr>
 </tbody></table></div>
 <p>With a line selection, <kbd>j</kbd> and <kbd>k</kbd> (non-modal: <kbd>C-n</kbd>, <kbd>C-p</kbd>) move a
@@ -2110,11 +2110,11 @@ NORMAL state to let go of any selection.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>v</kbd></td><td>none</td><td><code>start-selection</code></td><td>Start a selection at point: any motion extends it.</td></tr>
+<tr><td><kbd>v</kbd></td><td><kbd>C-z v</kbd></td><td><code>start-selection</code></td><td>Start a selection at point: any motion extends it.</td></tr>
 <tr><td><kbd>V</kbd></td><td><kbd>C-z V</kbd></td><td><code>select-lines</code></td><td>Start a line selection anchored on the current line, or cancel a live one.</td></tr>
 <tr><td><kbd>J</kbd></td><td><kbd>C-z J</kbd></td><td><code>select-next-line</code></td><td>Move down, extending the line selection if one is active.</td></tr>
 <tr><td><kbd>K</kbd></td><td><kbd>C-z K</kbd></td><td><code>select-previous-line</code></td><td>Move up, extending the line selection if one is active.</td></tr>
-<tr><td><kbd>%</kbd></td><td>none</td><td><code>select-whole-buffer</code></td><td>Select the whole buffer: point at the start, the mark at the end.</td></tr>
+<tr><td><kbd>%</kbd></td><td><kbd>C-z %</kbd></td><td><code>select-whole-buffer</code></td><td>Select the whole buffer: point at the start, the mark at the end.</td></tr>
 <tr><td>none</td><td><kbd>C-SPC</kbd></td><td><code>set-mark-command</code></td><td>Set the mark at point and activate the region (C-SPC).</td></tr>
 <tr><td>none</td><td><kbd>C-x C-x</kbd></td><td><code>exchange-point-and-mark</code></td><td>Swap point and mark.</td></tr>
 <tr><td>none</td><td><kbd>C-x h</kbd></td><td><code>mark-whole-buffer</code></td><td>Select the whole buffer: mark at the end, point at the start; where point was goes on the mark ring, with the mark before.</td></tr>
@@ -2265,8 +2265,8 @@ keys grow it from where it is, use <code>mark-run-adopt</code>.</p>
    <code>fresh bread and butter from the shop</code>. Press <kbd>C-g</kbd> and <kbd>g g g h</kbd>.</li>
 <li>Press <kbd>M</kbd>. The first word, <code>fresh</code>, is selected. Press <kbd>w</kbd> (non-modal: <kbd>M-f</kbd>)
    twice. Now <code>fresh bread and</code> is selected.</li>
-<li>Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>). One step goes back. Press <kbd>U</kbd> (non-modal:
-   <kbd>C-?</kbd>) and it is forward again.</li>
+<li>Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>). One step goes back. Press <kbd>U</kbd> (non-modal:
+   <kbd>C-x U</kbd>) and it is forward again.</li>
 <li>Press <kbd>M</kbd> to end the run.</li>
 </ol>
 </div>
@@ -2407,7 +2407,7 @@ only. The hidden rows are not changed and not kept.</p>
 <li>Press <kbd>y</kbd>. The echo area says it copied a rectangle of four rows. Press
    <kbd>g e</kbd> and <kbd>P</kbd> (non-modal: <kbd>M-&gt;</kbd>, <kbd>C-x r y</kbd>). The prices are pasted again at
    the end of the last line, one row to a line, below it. Press <kbd>u</kbd> (non-modal:
-   <kbd>C-/</kbd>) to undo.</li>
+   <kbd>C-x u</kbd>) to undo.</li>
 <li>Press <kbd>g g g h</kbd> and <kbd>l</kbd> eight times, then <kbd>m v j j j l l l</kbd> and <kbd>d</kbd>. The
    prices are cut. Press <kbd>g g g h</kbd> and <kbd>P</kbd>. The column of prices has moved
    to the front of the lines. Press <kbd>u</kbd> twice to bring it all back.</li>
@@ -2440,7 +2440,7 @@ width, and <kbd>C-f</kbd> and <kbd>C-n</kbd> (modal: <kbd>l</kbd>, <kbd>j</kbd>)
 <li>Open <code>~/prices.txt</code> again. Press <kbd>g g g h</kbd> and <kbd>m v j j j</kbd>. The block is
    the first column of the four lines.</li>
 <li>Press <kbd>C-x r N</kbd>. The lines are numbered 1 to 4 and the text moves over.
-   Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>).</li>
+   Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>).</li>
 <li>Make the block again and press <kbd>C-x r t</kbd>. Type =- = and press <kbd>RET</kbd>. Every
    line now starts with a dash and a space, which take the place of its first
    letter. Press <kbd>u</kbd>.</li>
@@ -2499,7 +2499,7 @@ the part shown. If it is narrowed while cursors stand outside that part, the
 keys that change text say so and change nothing until you widen it.</p>
 <p>Press <kbd>i</kbd> and type, and the text appears at every cursor. Press <kbd>C-g</kbd> and you
 are back in NORMAL state with the cursors still there. Press <kbd>C-g</kbd> again and
-the cursors end. One <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes back what was done at all of
+the cursors end. One <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes back what was done at all of
 them. An undo while you are still typing ends the cursors first, so that it too
 takes back all you typed, at every cursor.</p>
 <div class="try">
@@ -2510,7 +2510,7 @@ takes back all you typed, at every cursor.</p>
    <code>Tane Napier</code> and <code>Mere Taupo</code>. Press <kbd>C-g</kbd>, then <kbd>g g</kbd>.</li>
 <li>Press <kbd>t t t</kbd>. There are four cursors, one on each line. Press <kbd>i</kbd>, type
    =- = and press <kbd>C-g</kbd>. Each name has a dash in front. Press <kbd>C-g</kbd> to end the
-   cursors. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to take the dashes back.</li>
+   cursors. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to take the dashes back.</li>
 <li>Press <kbd>g g t t t</kbd> then <kbd>DEL</kbd>. The last cursor goes and three remain.
    Press <kbd>C-g</kbd> twice.</li>
 <li>Press <kbd>g g t t t</kbd>, then <kbd>m w</kbd>. Each cursor selects the word it is on. Press
@@ -2598,7 +2598,7 @@ kill that has as many lines as there are cursors, each cursor gets one line.
 In every other case each cursor gets the whole kill.</p>
 <p><kbd>M</kbd> at the cursors starts a mark run at each one. Each run begins as the
 word at its cursor, or as the selection it had. <kbd>w</kbd> (non-modal: <kbd>M-f</kbd>) then adds
-a word to every run at once, and <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes the last step back
+a word to every run at once, and <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes the last step back
 at all of them.</p>
 <h3 id="05-selecting-rectangles-and-many-cursors--limits"><span class="num">5.6.2</span> Limits</h3>
 <p>Every key but typing runs once at every cursor, so a great many cursors make
@@ -2758,7 +2758,7 @@ cursor. A search with <kbd>C-s</kbd> or <kbd>C-r</kbd> from the cursors lets the
 <tr><td><kbd>C-g</kbd></td><td>none</td><td><code>cursors-quit</code></td><td>Lets go of the matches, then ends the cursors.</td></tr>
 </tbody></table></div>
 <p>What you type at one match appears at all of them, and the writing is one
-change, so <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes it all back. Case is ignored when
+change, so <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes it all back. Case is ignored when
 the pattern has no capital letter. As you type the pattern, the number of
 matches it will take shows before the prompt: for <kbd>f</kbd>, the matches it can go
 to, for <kbd>s</kbd> every match in what is searched.</p>
@@ -2802,7 +2802,7 @@ them changes nothing. To work on each row's whole line, replace with <kbd>C-u r 
    and what you can do.</li>
 <li>Press <kbd>(</kbd>. Each number is wrapped in brackets. Press <kbd>u</kbd>.</li>
 <li>Press <kbd>V</kbd>, then <kbd>s</kbd>, type <code>,</code> and press <kbd>RET</kbd>. Press <kbd>c</kbd>, type <code>;</code> and press
-   <kbd>C-g</kbd>. The commas are now semicolons. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>).</li>
+   <kbd>C-g</kbd>. The commas are now semicolons. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>).</li>
 <li>Press <kbd>%</kbd> and <kbd>s</kbd>, type <code>pancake</code>, press <kbd>RET</kbd> and then <kbd>i</kbd>. Type <code>*</code> and
    press <kbd>C-g</kbd>. The word <code>Pancakes</code> has a star in front of it. Press <kbd>u</kbd>.</li>
 <li>Press <kbd>C-g</kbd> and <kbd>g g</kbd>, then <kbd>f</kbd>, type <code>pan</code> and press <kbd>RET</kbd>. The cursor
@@ -3103,7 +3103,7 @@ line, and the same after <kbd>%</kbd> every <code>tui</code> in the buffer. At c
 match in each cursor's selection, or on its line when it selects nothing. The
 line's line break counts as part of it, so <code>x\n/</code> joins the line to the next; so
 does each cursor's line when the cursors select nothing, an empty one too. A
-replacement is a single change, so one <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes the whole
+replacement is a single change, so one <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes the whole
 thing back, however many places it changed.</p>
 <p>While you type, Tuatara shows what will happen. Each match that is going away
 is lit as <code>:replace-going</code>, and the new text stands beside it in
@@ -3206,7 +3206,7 @@ takes the whole replacement back.</p>
    break, <code>Yours, Aroha</code>. Press <kbd>C-g</kbd> and <kbd>g g</kbd>.</li>
 <li>Press <kbd>j</kbd> (non-modal: <kbd>C-n</kbd>) to move to the second line, then <kbd>r r</kbd> and type
    <code>tui/kea</code>, then <kbd>RET</kbd>. Both tui on the line change, and Tui keeps its
-   capital. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to take it back.</li>
+   capital. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to take it back.</li>
 <li>Press <kbd>%</kbd> to select the whole letter, then <kbd>r r</kbd> and type <code>tui/kea</code>, <kbd>RET</kbd>.
    Every tui of the letter changes, and the third one keeps its capital:
    <code>Kea are rare</code>. The echo area says <code>Replaced 3 occurrences on 1 line</code>.
@@ -3271,7 +3271,7 @@ headers, offers those parts in place of its columns: the filter then looks at
 that part of each entry alone, and an entry without it is no match.</p>
 <p>Two keys delete instead of hide. <kbd>C-x / k</kbd> keeps the records that match and
 deletes the others. <kbd>C-x / d</kbd> deletes the ones that match. Both can be undone
-with <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>). <kbd>C-x / t</kbd> makes the first line of a file of records
+with <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>). <kbd>C-x / t</kbd> makes the first line of a file of records
 its header, or a record like the rest, and <kbd>C-x / L</kbd> keeps the header at the top
 of the window as the rest scrolls.</p>
 <p>You can still type in the lines you see. A change that would reach a hidden
@@ -3992,7 +3992,7 @@ passed.</p>
 <p>If Tuatara stops without your saving, whether because of a crash, a power cut or
 a quit without saving, the copy stays. When you open the file again, Tuatara
 tells you it holds changes that are newer than the file. <kbd>M-x recover-file</kbd>
-takes them into the buffer, after asking. They arrive as one edit. <kbd>C-/</kbd> (modal:
+takes them into the buffer, after asking. They arrive as one edit. <kbd>C-x u</kbd> (modal:
 <kbd>u</kbd>) takes it back if you change your mind, and <kbd>C-x C-s</kbd> writes it to the file
 if you do not.</p>
 <p>You can also see every copy that is waiting with <kbd>M-x auto-saves-manager</kbd>. The
@@ -4034,7 +4034,7 @@ you can point it at a directory on another drive. <code>*auto-save-idle*</code> 
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>M-x auto-saves-manager</kbd></td><td><code>auto-saves-manager</code></td><td>List the auto-saved copies of changes not saved (<strong>AUTO-SAVE-DIRECTORY</strong>), the newest first, those newer than their file in a section before the rest: after a crash or a quit without saving, what can be taken back.</td></tr>
-<tr><td>none</td><td><kbd>M-x recover-file</kbd></td><td><code>recover-file</code></td><td>Take into the current buffer the changes auto-saved for its file (<strong>AUTO-SAVE</strong>) after asking, as one edit: C-/ takes it back, a save writes it to the file.</td></tr>
+<tr><td>none</td><td><kbd>M-x recover-file</kbd></td><td><code>recover-file</code></td><td>Take into the current buffer the changes auto-saved for its file (<strong>AUTO-SAVE</strong>) after asking, as one edit: C-x u takes it back, a save writes it to the file.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -4155,7 +4155,7 @@ it works.</p>
 <li>Press <kbd>M-x</kbd> and type <code>sort lines</code>. The list shows <code>sort-lines</code> first, with
    its first line of help beside it. Press <kbd>RET</kbd>.</li>
 <li>The four lines are in alphabetical order: <code>apples</code>, <code>bread</code>, <code>eggs</code>,
-   <code>milk</code>. Press <kbd>C-/</kbd> (modal: <kbd>u</kbd>) to put them back.</li>
+   <code>milk</code>. Press <kbd>C-x u</kbd> (modal: <kbd>u</kbd>) to put them back.</li>
 <li>Press <kbd>M-x</kbd> and type <code>sbke</code>. The list shows <code>save-buffers-kill-editor</code>.
    Look at the key beside it, then press <kbd>C-g</kbd>. Nothing ran.</li>
 </ol>
@@ -5028,7 +5028,7 @@ buffer. It asks first when the buffer has changes you have not saved. The
 file is read in the background, so a slow drive never holds you up, and the
 text comes in once it is read; if you edit the buffer meanwhile, your edit is
 kept and the file is not taken. The
-reading is one step in the undo history, so <kbd>C-/</kbd> (modal: <kbd>u</kbd>) takes it back if
+reading is one step in the undo history, so <kbd>C-x u</kbd> (modal: <kbd>u</kbd>) takes it back if
 you made a mistake. Point and the window stay on the same text, so you do not
 lose your place. If the file only grew, only the new part is added.</p>
 <p>Opening the file again, with <kbd>C-x C-f</kbd> or with <kbd>RET</kbd> in a list such as the git
@@ -5066,8 +5066,8 @@ which writes yours over it.</p>
 <li>In a terminal, run <code>echo &quot;Add a pinch of salt&quot; &gt;&gt; ~/recipe.txt</code>.</li>
 <li>Go back to Tuatara. The echo area, and the mode line, say that
    <code>recipe.txt</code> changed on disk, and that <kbd>M-x revert-buffer</kbd> reads it again.</li>
-<li>Run <kbd>M-x revert-buffer</kbd>. The new line is there. Press <kbd>C-/</kbd> (modal: <kbd>u</kbd>) and
-   it is gone again, since a revert is one step of undo. Press <kbd>M-_</kbd> (modal:
+<li>Run <kbd>M-x revert-buffer</kbd>. The new line is there. Press <kbd>C-x u</kbd> (modal: <kbd>u</kbd>) and
+   it is gone again, since a revert is one step of undo. Press <kbd>C-x U</kbd> (modal:
    <kbd>U</kbd>) to bring it back.</li>
 <li>Run <kbd>M-x follow-file</kbd>. The mode line says <code>Following</code>. Run
    <code>echo &quot;Serve warm&quot; &gt;&gt; ~/recipe.txt</code> in the terminal again. The line appears
@@ -5521,7 +5521,7 @@ the list may take a moment to fill. In the list:</p>
 <ul>
 <li><kbd>RET</kbd> opens the entry: a copy of a file by opening the file on its server, so
   the copy is used if the file is unchanged, and a mailbox by listing it again.</li>
-<li><kbd>p</kbd> pins the entry on the line, or the marked ones, or unpins them.</li>
+<li><kbd>C-c p</kbd> pins the entry on the line, or the marked ones, or unpins them.</li>
 <li><kbd>d</kbd> marks an entry for deletion, and <kbd>x</kbd> deletes those marked, after asking.
   An entry in use is never deleted, and the question says how many are left.</li>
 <li><kbd>r</kbd> lists the cache again, and <kbd>q</kbd> closes the list.</li>
@@ -5535,7 +5535,7 @@ is followed through a link. A pin can keep only a directory in the cache.</p>
    <kbd>C-x k</kbd> to close it.</li>
 <li>Run <kbd>M-x cache-manager</kbd>. Under <code>Copies of files on other machines</code> is
    <code>/ssh:pinetree:notes.txt</code>, with <code>until</code> and a time one day from now.</li>
-<li>Press <kbd>p</kbd>. The line now says <code>pinned</code>. Press <kbd>p</kbd> again to unpin it.</li>
+<li>Press <kbd>C-c p</kbd>. The line now says <code>pinned</code>. Press <kbd>C-c p</kbd> again to unpin it.</li>
 <li>Press <kbd>RET</kbd>. The file opens, and the echo area says <code>kept copy from</code>, the
    time, and how the copy was compared with the file on pinetree.</li>
 <li>Press <kbd>C-x k</kbd>, then <kbd>M-x cache-manager</kbd> again. Move to the line, press <kbd>d</kbd> and
@@ -5549,7 +5549,7 @@ is followed through a link. A pin can keep only a directory in the cache.</p>
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>M-x cache-manager</kbd></td><td><code>cache-manager</code></td><td>List what the cache directory keeps to save time, by kind: copies of files read from other machines, mailboxes read by a package, search indexes, pictures of formulas and the rest (the logs and the compiled packages left out), with their sizes, when they were made and last used, whether they are pinned or when they are cleared (<strong>CACHE-KEEP</strong>), and whether they are in use.</td></tr>
-<tr><td>none</td><td><kbd>P</kbd>, <kbd>C-c P</kbd></td><td><code>cache-toggle-pin</code></td><td>Pin the marked entries of the list of the cache, or the one on the line, so that they are never cleared by themselves (<strong>CACHE-KEEP</strong>); entries all pinned already are unpinned.</td></tr>
+<tr><td>none</td><td><kbd>C-c p</kbd></td><td><code>cache-toggle-pin</code></td><td>Pin the marked entries of the list of the cache, or the one on the line, so that they are never cleared by themselves (<strong>CACHE-KEEP</strong>); entries all pinned already are unpinned.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -7379,7 +7379,7 @@ your own names.</p>
 <tr><td>See what is running, and how far</td><td><kbd>C-x j</kbd></td></tr>
 <tr><td>Stop the job in this buffer</td><td><kbd>C-x J</kbd></td></tr>
 <tr><td>Drop a job that waits</td><td><kbd>C-x j</kbd>, then <kbd>d</kbd> and <kbd>x</kbd></td></tr>
-<tr><td>Take back a whole job</td><td><kbd>u</kbd> (non-modal: <kbd>C-/</kbd>)</td></tr>
+<tr><td>Take back a whole job</td><td><kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>)</td></tr>
 <tr><td>Save one line of a huge file quickly</td><td><code>*ext4-save-in-place*</code>, on ext4</td></tr>
 </tbody></table></div>
 </section>
@@ -8332,7 +8332,7 @@ shfmt for shell scripts. The section on language servers covers it.</p>
    <code>12</code>, and the last line says the command finished with exit code 0.</li>
 <li>Press <kbd>g g</kbd> and <kbd>j</kbd> (non-modal: <kbd>M-&lt;</kbd>, <kbd>C-n</kbd>) to reach the <code>for</code> line. Press
    <kbd>I</kbd>, type four blanks and press <kbd>C-g</kbd>. The line sits too far in. Press <kbd>&gt;</kbd>.
-   It moves back to where the language wants it. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to
+   It moves back to where the language wants it. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to
    undo that.</li>
 <li>Try the tab setting. Press <kbd>M-x</kbd>, type <code>indent-with-tabs-mode</code> and press <kbd>RET</kbd>.
    Press <kbd>g g</kbd>, <kbd>j j</kbd> to reach the <code>total</code> line, <kbd>I</kbd>, type four blanks and
@@ -8468,7 +8468,7 @@ The second line is indented one level.</p>
 <li>Press <kbd>M-x</kbd>, type <code>auto-close-mode</code> and press <kbd>RET</kbd>. On a new line type
    <code>[</code>. You get <code>[]</code> with the cursor between. Type <code>1</code> and then <code>]</code>. The
    closing bracket is stepped over and you have <code>[1]</code>. Press <kbd>u</kbd> (non-modal:
-   <kbd>C-/</kbd>) until the line is gone, and run the command again to switch pairing
+   <kbd>C-x u</kbd>) until the line is gone, and run the command again to switch pairing
    off.</li>
 <li>Press <kbd>C-x C-s</kbd> to save.</li>
 </ol>
@@ -8737,7 +8737,7 @@ one's documentation beside the list. Typing narrows the list. <kbd>C-n</kbd> and
 choose, <kbd>TAB</kbd> or <kbd>RET</kbd> puts the chosen name in, and <kbd>C-g</kbd> closes the list. In
 Lisp it offers the names of Lisp, and elsewhere what the server offers. A name
 not yet imported comes with its import line when the server gives one, and one
-<kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes both back. Because
+<kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes both back. Because
 <code>*tab-key-action*</code> is <code>:complete</code>, <kbd>TAB</kbd> also completes when the line is
 already indented right.</p>
 <p>Without a server you can still complete from the words you already have. <kbd>M-/</kbd>
@@ -8751,7 +8751,7 @@ no completion of its own.</p>
 to break a program. The same letters may be in a string or a comment, and you
 miss the files you did not open. <kbd>C-c R</kbd> (<code>lsp-rename</code>) asks the server instead.
 It asks for the new name, then changes only the real uses, in every file of the
-project. Each file's changes are one step for <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to take
+project. Each file's changes are one step for <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to take
 back, and nothing is saved until you save (<kbd>C-x s</kbd> saves them all). A file
 open with changes not saved that the server was never given is left alone,
 and the echo area says so: what the server worked out is of the file as saved.</p>
@@ -8796,7 +8796,7 @@ formatter's own is found. A file with no project around it, lying directly in
 your home directory, is formatted from its text alone: the home directory is
 never shown to it. If no formatter is installed the language server lays
 the code out, and if neither is there Tuatara indents each line by its own
-rules. The whole change is one step: <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes all of it
+rules. The whole change is one step: <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes all of it
 back. <kbd>C-c F</kbd> (<code>format-region</code>) does the same for the selected lines.</p>
 <p>To choose another formatter for a language, set <code>*language-formatters*</code> in the
 init file. <code>*format-on-save*</code> names the languages formatted before each save, or
@@ -8836,7 +8836,7 @@ the steps still show what Tuatara says.</p>
 <li>Press <kbd>C-c h</kbd>. The window shows what the server knows of the function. Press
    <kbd>C-x 1</kbd> (modal: <kbd>F</kbd>) when you have read it.</li>
 <li>Press <kbd>C-c R</kbd>, type <code>total_of</code> and press <kbd>RET</kbd>. The name changes in both
-   places. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to undo both at once.</li>
+   places. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to undo both at once.</li>
 <li>In the <code>return</code> line, press <kbd>A</kbd> and type <code>x</code>, then <kbd>C-g</kbd>, to make a
    mistake. After a moment an <code>E</code> shows beside the line and the mode line counts
    <code>1</code>. Press <kbd>C-c l</kbd> to list it, <kbd>RET</kbd> to go there, and <kbd>u</kbd> to take the mistake
@@ -8864,7 +8864,7 @@ the steps still show what Tuatara says.</p>
 <tr><td>none</td><td><kbd>C-c h</kbd></td><td><code>lsp-describe-thing-at-point</code></td><td>Show what the language server knows of the thing at point (its type, its documentation) in <strong>Help</strong>, once it answers.</td></tr>
 <tr><td>none</td><td><kbd>C-M-i</kbd>, <kbd>M-TAB</kbd></td><td><code>completion-at-point</code></td><td>Complete the word at point from a list beside it.</td></tr>
 <tr><td>none</td><td><kbd>M-/</kbd></td><td><code>expand-word</code></td><td>Put in place of the start of the word before point the nearest word that starts with it, looked for in this buffer, then in the others (those shown first).</td></tr>
-<tr><td>none</td><td><kbd>C-M-/</kbd></td><td><code>complete-word</code></td><td>List the words in the buffers that start with the text before point beside the cursor, the nearest first, each with the buffer it is in when that is not this one; M-/ puts them in one after another.</td></tr>
+<tr><td>none</td><td><kbd>C-M-/</kbd>, <kbd>C-z M-/</kbd></td><td><code>complete-word</code></td><td>List the words in the buffers that start with the text before point beside the cursor, the nearest first, each with the buffer it is in when that is not this one; M-/ puts them in one after another.</td></tr>
 <tr><td>none</td><td><kbd>C-c R</kbd></td><td><code>lsp-rename</code></td><td>Rename the thing at point everywhere the language server knows it is used, the new name asked for: each file's changes one change undo takes back, nothing saved (C-x s saves them).</td></tr>
 <tr><td>none</td><td><kbd>C-c a</kbd></td><td><code>lsp-code-actions</code></td><td>Offer the language server's fixes and changes for the selection, or for point: those for what it found wrong there first; the one chosen is made.</td></tr>
 <tr><td>none</td><td><kbd>C-c o</kbd></td><td><code>lsp-organise-imports</code></td><td>Have the language server put the file's imports in order, as its own action for that does it (unused ones taken out, where it does that), once it answers, when the file is still as it was asked of.</td></tr>
@@ -8874,7 +8874,7 @@ the steps still show what Tuatara says.</p>
 <tr><td>none</td><td><kbd>C-c S</kbd></td><td><code>lsp-semantic-tokens-mode</code></td><td>Colour code as its language server sees it, or no longer: each name in the face of its kind (a parameter, a field, a macro), over the mode's colours.</td></tr>
 <tr><td>none</td><td><kbd>C-c K</kbd></td><td><code>lsp-code-lenses-mode</code></td><td>Show what language servers say of lines (3 references, Run test) faint at each line's end, or no longer; M-x lsp-code-lens runs one.</td></tr>
 <tr><td>none</td><td><kbd>C-c k</kbd></td><td><code>lsp-code-lens</code></td><td>Run what a language server says of the current line (a code lens: Run test, 3 references), chosen when there are several, as the server's own command.</td></tr>
-<tr><td>none</td><td><kbd>C-c f</kbd></td><td><code>format-buffer</code></td><td>Lay out the code of the current buffer as its language's formatter does (<strong>LANGUAGE-FORMATTERS</strong>, else the language's usual one: rustfmt, ruff, clang-format, shfmt…), in the background, shut in the sandbox; the change is one that C-/ takes back whole.</td></tr>
+<tr><td>none</td><td><kbd>C-c f</kbd></td><td><code>format-buffer</code></td><td>Lay out the code of the current buffer as its language's formatter does (<strong>LANGUAGE-FORMATTERS</strong>, else the language's usual one: rustfmt, ruff, clang-format, shfmt…), in the background, shut in the sandbox; the change is one that C-x u takes back whole.</td></tr>
 <tr><td>none</td><td><kbd>C-c F</kbd></td><td><code>format-region</code></td><td>Lay out the code selected as the language server does; with no server that lays out a part, each line selected indented as the mode indents it.</td></tr>
 </tbody></table></div>
 <h3 id="13-writing-code--settings-and-faces"><span class="num">13.7.8</span> Settings and faces</h3>
@@ -8965,7 +8965,7 @@ directory so that you can change it, and yours takes the place of Tuatara's.</p>
 <li>Two comment lines appear. The first has <code>What this file does</code> ready to be
    typed over. Type <code>Adds up some numbers</code>, and press <kbd>TAB</kbd>. The cursor is on
    the line after, which is where <code>$0</code> was.</li>
-<li>Press <kbd>C-g</kbd> and <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) until the lines are gone. Delete the
+<li>Press <kbd>C-g</kbd> and <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) until the lines are gone. Delete the
    snippet file if you do not want to keep it.</li>
 </ol>
 </div>
@@ -9055,7 +9055,7 @@ In <code>*compile*</code>, <kbd>RET</kbd> on a line opens that place.</p>
    code.</li>
 <li>Press <kbd>M-g n</kbd>. The cursor goes to line 3 of <code>sum.py</code>, and the echo area shows
    the line from the output.</li>
-<li>Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to take the <code>x</code> away, <kbd>C-x C-s</kbd>, then <kbd>M-x</kbd>,
+<li>Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to take the <code>x</code> away, <kbd>C-x C-s</kbd>, then <kbd>M-x</kbd>,
    <kbd>compile</kbd> and <kbd>RET</kbd>, and <kbd>RET</kbd> again to run the command offered. The output
    is <code>12</code>.</li>
 </ol>
@@ -9119,7 +9119,7 @@ each one in a single step, and each step goes on to the next conflict.</p>
 <tr><td>none</td><td><kbd>C-c ^ b</kbd></td><td>Keep the base, the lines from before either change.</td></tr>
 <tr><td>none</td><td><kbd>C-c ^ =</kbd></td><td>Show how the two sides differ, in a buffer of its own.</td></tr>
 </tbody></table></div>
-<p>Every choice is one step for <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>), so a wrong choice is easy
+<p>Every choice is one step for <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>), so a wrong choice is easy
 to take back.</p>
 <p>How the merge began, which branch is which, and how to finish it afterwards, is
 in chapter 15. This chapter only covers the file.</p>
@@ -9138,7 +9138,7 @@ in chapter 15. This chapter only covers the file.</p>
 <li>Press <kbd>C-c ^ =</kbd>. A buffer shows the lines only one side has. Press <kbd>q</kbd> to
    close it.</li>
 <li>Press <kbd>C-c ^ l</kbd>. The marker lines and the first side are gone, and
-   <code>name = &quot;Hemi&quot;</code> stays. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) and the conflict is back.
+   <code>name = &quot;Hemi&quot;</code> stays. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) and the conflict is back.
    Press <kbd>C-c ^ a</kbd> to keep both lines instead, and <kbd>u</kbd> again.</li>
 </ol>
 </div>
@@ -10723,7 +10723,7 @@ entry in the setting is a pattern to copy.</p>
 <tr><td>none</td><td><kbd>g l</kbd></td><td><code>org-agenda-previous-view</code></td><td>Go back to the view or span the agenda showed before this one, point on the line it was on, as cd - goes back to the directory before: pressed again, return.</td></tr>
 <tr><td>none</td><td><kbd>L</kbd>, <kbd>C-c L</kbd></td><td><code>org-agenda-log-mode</code></td><td>List what was closed and clocked on each day too, or no longer; <strong>ORG-AGENDA-LOG-MODE</strong> says how the agenda starts.</td></tr>
 <tr><td>none</td><td><kbd>c</kbd>, <kbd>C-c c</kbd></td><td><code>org-agenda-goto-calendar</code></td><td>Show the calendar on the day of the agenda line at point.</td></tr>
-<tr><td>none</td><td><kbd>a</kbd>, <kbd>C-c a</kbd></td><td><code>org-calendar-goto-agenda</code></td><td>Show the agenda of the week holding the calendar's day at point, point on that day.</td></tr>
+<tr><td>none</td><td><kbd>a</kbd></td><td><code>org-calendar-goto-agenda</code></td><td>Show the agenda of the week holding the calendar's day at point, point on that day.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -10743,7 +10743,7 @@ entry in the setting is a pattern to copy.</p>
 <tr><td>none</td><td><kbd>C-c O</kbd></td><td><code>org-agenda-clock-out</code></td><td>Clock out, as C-c C-x O does, from the agenda: the clock's file saved at once when it is one of <strong>ORG-AGENDA-AUTOSAVE-FILES</strong>.</td></tr>
 <tr><td>none</td><td><kbd>C-c C</kbd></td><td><code>org-agenda-clock-cancel</code></td><td>Cancel the clock, as C-c C-x C does, from the agenda: the clock's file saved at once when it is one of <strong>ORG-AGENDA-AUTOSAVE-FILES</strong>.</td></tr>
 <tr><td>none</td><td><kbd>C-c J</kbd>, <kbd>C-x a j</kbd>, <kbd>C-c C-x J</kbd></td><td><code>org-clock-goto</code></td><td>Go to the task the clock runs on (C-c C-x J, in the agenda C-c J, from any buffer C-x a j): its file opened again when its buffer was killed; with none running, one left open in the agenda files, as after a restart, runs again (ORG-CLOCK-RUNNING).</td></tr>
-<tr><td>none</td><td><kbd>u</kbd>, <kbd>C-/</kbd>, <kbd>C-_</kbd></td><td><code>org-agenda-undo</code></td><td>Undo the last change made from this agenda, in the file it was made in, and draw the agenda again; when the file was changed there since, nothing is undone and you are told to undo in the file first.</td></tr>
+<tr><td>none</td><td><kbd>u</kbd>, <kbd>C-c u</kbd>, <kbd>C-x u</kbd></td><td><code>org-agenda-undo</code></td><td>Undo the last change made from this agenda, in the file it was made in, and draw the agenda again; when the file was changed there since, nothing is undone and you are told to undo in the file first.</td></tr>
 <tr><td>none</td><td><kbd>s</kbd>, <kbd>C-c s</kbd></td><td><code>org-agenda-save-all-buffers</code></td><td>Save the buffers of the agenda files (<strong>ORG-AGENDA-FILES</strong>, and those added to them) with changes not saved, those the agenda changed among them; other Org buffers are left as they are (M-x org-save-all-org-buffers saves them all).</td></tr>
 <tr><td>none</td><td><kbd>M-x org-save-all-org-buffers</kbd></td><td><code>org-save-all-org-buffers</code></td><td>Save every Org buffer with changes not saved: those the agenda changed among them, and any other.</td></tr>
 <tr><td>none</td><td><kbd>i</kbd>, <kbd>C-c i</kbd></td><td><code>org-capture-on-day</code></td><td>Capture, as C-x a c does, for the day at point in the calendar or on the agenda (the day of its line, or of the date above it), so that the agenda lists the entry that day: the template's %t and %T are that day's date, and a template with neither gets that date on the line after its heading.</td></tr>
@@ -11305,12 +11305,16 @@ cursor onto the picture's line and the link shows again, so that you can
 change it; move off and the picture comes back.</p>
 <p>Pictures are drawn in the background, only those you can see, by the same
 program that draws a picture you open, shut in the sandbox. The size is read
-from the file first, so the rows are held at once and the text does not jump
-when the picture arrives. A picture on a network drive (NFS, SMB, sshfs and
-other FUSE drives) has its size read in the background too, so that a server
-that is slow or gone never holds up the editor: its link shows until the size
-is known, then the picture. One that cannot be read stays a link, and is
-tried again half a minute later. A file opened safely never shows its
+from the file's header first, in the background too, so that a drive that is
+asleep, or a network drive (NFS, SMB, sshfs and other FUSE drives) whose
+server is slow or gone, never holds up the editor. The link shows until the
+size is known, most often for a moment only; then the rows are held, and the
+text does not move again when the picture arrives. When reading the sizes
+takes longer than a second, the mode line's P lights until it is done. While
+the note is drawn, the files are looked at again every five seconds, those
+of each drive together, so a picture changed on disk is shown anew; on a
+network drive every half minute. One that cannot be read stays a link, and
+is tried again half a minute later. A file opened safely never shows its
 pictures.</p>
 <p>The <code>#+ATTR_ORG:</code> line above the link says how large the picture is and
 where it stands, as Org reads it:</p>
@@ -13675,7 +13679,7 @@ record is refused, so a filter never changes what you cannot see.</p>
 members. <kbd>C-x / k</kbd> asks the same two questions and then deletes every record
 that does not match, keeping the ones that do. <kbd>C-x / d</kbd> deletes the ones that
 match. Both act on the whole table, or on the lines you have selected if there
-is a selection. The header always stays. Each is one step for <kbd>C-/</kbd> (modal: <kbd>u</kbd>)
+is a selection. The header always stays. Each is one step for <kbd>C-x u</kbd> (modal: <kbd>u</kbd>)
 to undo, and nothing reaches the file until you save.</p>
 <p>When you are not sure of a pattern, try it with <kbd>C-x / f</kbd> first. You see what
 would be kept, and nothing is lost if you got it wrong.</p>
@@ -13744,7 +13748,7 @@ for &quot;the biggest sales first&quot;.</p>
 <p>Like every sorting command, these act on the lines you have selected and do
 nothing without a selection. To sort the whole table, select it all first with
 <kbd>C-x h</kbd>. A sort is refused while a filter hides some of the lines, so press
-<kbd>C-x / r</kbd> before you sort. A sort is one step to undo with <kbd>C-/</kbd> (modal: <kbd>u</kbd>).</p>
+<kbd>C-x / r</kbd> before you sort. A sort is one step to undo with <kbd>C-x u</kbd> (modal: <kbd>u</kbd>).</p>
 <div class="try">
 <h3>Try it, with a shop's sales</h3>
 <ol>
@@ -16947,13 +16951,13 @@ which is quicker if you have a large agenda:</p>
 <tr><td>none</td><td><kbd>[</kbd>, <kbd>C-c [</kbd></td><td><code>calendar-backward-year</code></td><td>Move point a year back in the calendar; with a count, that many.</td></tr>
 <tr><td>none</td><td><kbd>.</kbd>, <kbd>C-c .</kbd></td><td><code>calendar-goto-today</code></td><td>Move point to today, the months around it shown.</td></tr>
 <tr><td>none</td><td><kbd>g d</kbd></td><td><code>calendar-goto-date</code></td><td>Move point to a date asked for: 2026-12-24, 2026-12, or as any date asked for is read (tomorrow, fri, +3d, dec 24).</td></tr>
-<tr><td>none</td><td><kbd>M-x calendar-jump-back</kbd></td><td><code>calendar-jump-back</code></td><td>Go back to the day point was on before it last moved; again, and back to the day after once more.</td></tr>
+<tr><td>none</td><td><kbd>C-c l</kbd></td><td><code>calendar-jump-back</code></td><td>Go back to the day point was on before it last moved; again, and back to the day after once more.</td></tr>
 <tr><td>none</td><td><kbd>o</kbd>, <kbd>C-c o</kbd></td><td><code>calendar-other-month</code></td><td>Show the months around a month asked for, point on its first day: jan '27 (or jan 27, january 2027) for January 2027, jan for this year's, 2027-03, or a date (2027-03-14, fri, +3m) for its month.</td></tr>
-<tr><td>none</td><td><kbd>RET</kbd></td><td><code>calendar-open-day</code></td><td>Open what the day at point is marked for: its agenda, its journal entry, whichever it has (<strong>CALENDAR-DAY-OPENERS</strong>); with more than one, asked which, each by the key that opens it alone, or by its number when it has none.</td></tr>
+<tr><td>none</td><td><kbd>RET</kbd></td><td><code>calendar-open-day</code></td><td>Open what the day at point is marked for: its agenda, its journal entry, whichever it has (<strong>CALENDAR-DAY-OPENERS</strong>); with more than one, asked which, each by the shortest key that opens it alone, or by its number when it has none.</td></tr>
 <tr><td>none</td><td><kbd>n</kbd>, <kbd>C-c n</kbd></td><td><code>calendar-journal-entry</code></td><td>Open the journal's entry for the calendar's day at point, or make it: the calendar leaves its window, the entry shown where you were.</td></tr>
 <tr><td>none</td><td><kbd>m</kbd>, <kbd>C-c m</kbd></td><td><code>calendar-mark-days</code></td><td>Mark the days with agenda entries in the calendar (as standard, with <strong>CALENDAR-MARK-DAYS</strong>).</td></tr>
 <tr><td>none</td><td><kbd>u</kbd>, <kbd>C-c u</kbd></td><td><code>calendar-unmark</code></td><td>Take the marks off the calendar's days, until m puts them back.</td></tr>
-<tr><td>none</td><td><kbd>M-x calendar-beginning-of-week</kbd></td><td><code>calendar-beginning-of-week</code></td><td>Move point to the start of the week it is in (<strong>CALENDAR-WEEK-START-DAY</strong>); on it, a week back.</td></tr>
+<tr><td>none</td><td><kbd>C-c a</kbd></td><td><code>calendar-beginning-of-week</code></td><td>Move point to the start of the week it is in (<strong>CALENDAR-WEEK-START-DAY</strong>); on it, a week back.</td></tr>
 <tr><td>none</td><td><kbd>C-e</kbd></td><td><code>calendar-end-of-week</code></td><td>Move point to the end of the week it is in; on it, a week on.</td></tr>
 <tr><td>none</td><td><kbd>M-a</kbd></td><td><code>calendar-beginning-of-month</code></td><td>Move point to the first day of its month.</td></tr>
 <tr><td>none</td><td><kbd>M-e</kbd></td><td><code>calendar-end-of-month</code></td><td>Move point to the last day of its month.</td></tr>
@@ -17722,14 +17726,14 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-c K</kbd></td><td><code>buffers-keep-client</code></td><td>Make the client whose group the cursor is in, in the buffer list, the one that stays when its last buffer is closed, in place of the one <strong>CLIENT-KEPT-WITHOUT-BUFFERS</strong> names, until it ends.</td></tr>
 <tr><td>none</td><td><kbd>s</kbd>, <kbd>C-c s</kbd></td><td><code>buffers-save</code></td><td>Save the marked buffers (&gt;) that have a file, or with none marked the buffer on the current line.</td></tr>
 <tr><td>none</td><td><kbd>M-x cache-manager</kbd></td><td><code>cache-manager</code></td><td>List what the cache directory keeps to save time, by kind: copies of files read from other machines, mailboxes read by a package, search indexes, pictures of formulas and the rest (the logs and the compiled packages left out), with their sizes, when they were made and last used, whether they are pinned or when they are cleared (<strong>CACHE-KEEP</strong>), and whether they are in use.</td></tr>
-<tr><td>none</td><td><kbd>P</kbd>, <kbd>C-c P</kbd></td><td><code>cache-toggle-pin</code></td><td>Pin the marked entries of the list of the cache, or the one on the line, so that they are never cleared by themselves (<strong>CACHE-KEEP</strong>); entries all pinned already are unpinned.</td></tr>
+<tr><td>none</td><td><kbd>C-c p</kbd></td><td><code>cache-toggle-pin</code></td><td>Pin the marked entries of the list of the cache, or the one on the line, so that they are never cleared by themselves (<strong>CACHE-KEEP</strong>); entries all pinned already are unpinned.</td></tr>
 <tr><td>none</td><td><kbd>C-x n a</kbd></td><td><code>calendar</code></td><td>Show the calendar: the month of today and the months either side, below the window you are in, point on today.</td></tr>
 <tr><td>none</td><td><kbd>&lt;left&gt;</kbd></td><td><code>calendar-backward-day</code></td><td>Move point a day back in the calendar; with a count, that many.</td></tr>
 <tr><td>none</td><td><kbd>M-{</kbd></td><td><code>calendar-backward-month</code></td><td>Move point a month back in the calendar, to the same day of the month (or its last); with a count, that many.</td></tr>
 <tr><td>none</td><td><kbd>&lt;up&gt;</kbd></td><td><code>calendar-backward-week</code></td><td>Move point a week back in the calendar; with a count, that many.</td></tr>
 <tr><td>none</td><td><kbd>[</kbd>, <kbd>C-c [</kbd></td><td><code>calendar-backward-year</code></td><td>Move point a year back in the calendar; with a count, that many.</td></tr>
 <tr><td>none</td><td><kbd>M-a</kbd></td><td><code>calendar-beginning-of-month</code></td><td>Move point to the first day of its month.</td></tr>
-<tr><td>none</td><td><kbd>M-x calendar-beginning-of-week</kbd></td><td><code>calendar-beginning-of-week</code></td><td>Move point to the start of the week it is in (<strong>CALENDAR-WEEK-START-DAY</strong>); on it, a week back.</td></tr>
+<tr><td>none</td><td><kbd>C-c a</kbd></td><td><code>calendar-beginning-of-week</code></td><td>Move point to the start of the week it is in (<strong>CALENDAR-WEEK-START-DAY</strong>); on it, a week back.</td></tr>
 <tr><td>none</td><td><kbd>M-&lt;</kbd></td><td><code>calendar-beginning-of-year</code></td><td>Move point to the first day of its year.</td></tr>
 <tr><td>none</td><td><kbd>M-e</kbd></td><td><code>calendar-end-of-month</code></td><td>Move point to the last day of its month.</td></tr>
 <tr><td>none</td><td><kbd>C-e</kbd></td><td><code>calendar-end-of-week</code></td><td>Move point to the end of the week it is in; on it, a week on.</td></tr>
@@ -17743,10 +17747,10 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x n A</kbd></td><td><code>calendar-here</code></td><td>Show the calendar in the window you are in, in place of its buffer, point on today; q brings that buffer back.</td></tr>
 <tr><td>none</td><td><kbd>p c</kbd></td><td><code>calendar-iso-print-date</code></td><td>Say the ISO date of the day at point: its day of the week, its week and its year.</td></tr>
 <tr><td>none</td><td><kbd>n</kbd>, <kbd>C-c n</kbd></td><td><code>calendar-journal-entry</code></td><td>Open the journal's entry for the calendar's day at point, or make it: the calendar leaves its window, the entry shown where you were.</td></tr>
-<tr><td>none</td><td><kbd>M-x calendar-jump-back</kbd></td><td><code>calendar-jump-back</code></td><td>Go back to the day point was on before it last moved; again, and back to the day after once more.</td></tr>
+<tr><td>none</td><td><kbd>C-c l</kbd></td><td><code>calendar-jump-back</code></td><td>Go back to the day point was on before it last moved; again, and back to the day after once more.</td></tr>
 <tr><td>none</td><td><kbd>m</kbd>, <kbd>C-c m</kbd></td><td><code>calendar-mark-days</code></td><td>Mark the days with agenda entries in the calendar (as standard, with <strong>CALENDAR-MARK-DAYS</strong>).</td></tr>
 <tr><td>none</td><td><kbd>&lt;next&gt;</kbd></td><td><code>calendar-next-months</code></td><td>Show the months after those shown, as many as are shown (<strong>CALENDAR-MONTHS</strong>, three as standard); with a count, that many times as many.</td></tr>
-<tr><td>none</td><td><kbd>RET</kbd></td><td><code>calendar-open-day</code></td><td>Open what the day at point is marked for: its agenda, its journal entry, whichever it has (<strong>CALENDAR-DAY-OPENERS</strong>); with more than one, asked which, each by the key that opens it alone, or by its number when it has none.</td></tr>
+<tr><td>none</td><td><kbd>RET</kbd></td><td><code>calendar-open-day</code></td><td>Open what the day at point is marked for: its agenda, its journal entry, whichever it has (<strong>CALENDAR-DAY-OPENERS</strong>); with more than one, asked which, each by the shortest key that opens it alone, or by its number when it has none.</td></tr>
 <tr><td>none</td><td><kbd>o</kbd>, <kbd>C-c o</kbd></td><td><code>calendar-other-month</code></td><td>Show the months around a month asked for, point on its first day: jan '27 (or jan 27, january 2027) for January 2027, jan for this year's, 2027-03, or a date (2027-03-14, fri, +3m) for its month.</td></tr>
 <tr><td>none</td><td><kbd>&lt;prior&gt;</kbd></td><td><code>calendar-previous-months</code></td><td>Show the months before those shown, as many as are shown (<strong>CALENDAR-MONTHS</strong>, three as standard); with a count, that many times as many.</td></tr>
 <tr><td>none</td><td><kbd>p d</kbd></td><td><code>calendar-print-day-of-year</code></td><td>Say which day of its year the day at point is.</td></tr>
@@ -17761,7 +17765,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x r c</kbd></td><td><code>clear-rectangle</code></td><td>Blank out the rectangle between the mark and point: its columns become spaces on each line, so that what comes after stays where it was; a line that ends inside the block is cut at its left column instead, leaving no spaces at its end, and a line shorter than the block is left alone.</td></tr>
 <tr><td>none</td><td><kbd>M-;</kbd></td><td><code>comment-dwim</code></td><td>Comment what suits where point is (M-;): with a region, its lines, or uncomment them when they all are (as M-x toggle-comment-lines-ret); on a line with a comment, go into it; on a blank line, begin a comment; after code, begin one at the line's end, at <strong>COMMENT-COLUMN</strong>.</td></tr>
 <tr><td>none</td><td><kbd>M-x compile</kbd></td><td><code>compile</code></td><td>Run a command asked for, a build or the tests (make -k, cargo build, pytest), with your shell from the root of the project the current buffer's file is in (see <strong>PROJECT-ROOT-MARKERS</strong>), or from its directory when it is in none, and show what it prints in <strong>compile</strong> as it comes, the editor free meanwhile.</td></tr>
-<tr><td>none</td><td><kbd>C-M-/</kbd></td><td><code>complete-word</code></td><td>List the words in the buffers that start with the text before point beside the cursor, the nearest first, each with the buffer it is in when that is not this one; M-/ puts them in one after another.</td></tr>
+<tr><td>none</td><td><kbd>C-M-/</kbd>, <kbd>C-z M-/</kbd></td><td><code>complete-word</code></td><td>List the words in the buffers that start with the text before point beside the cursor, the nearest first, each with the buffer it is in when that is not this one; M-/ puts them in one after another.</td></tr>
 <tr><td>none</td><td><kbd>C-M-i</kbd>, <kbd>M-TAB</kbd></td><td><code>completion-at-point</code></td><td>Complete the word at point from a list beside it.</td></tr>
 <tr><td>none</td><td><kbd>M-x conflict-keep-base</kbd></td><td><code>conflict-keep-base</code></td><td>Put the conflict point is in right by keeping its base, the lines after its ||||||| line, as they were before either side changed them, the sides and the marker lines taken away; then go to the next conflict.</td></tr>
 <tr><td>none</td><td><kbd>M-x conflict-keep-both-sides</kbd></td><td><code>conflict-keep-both-sides</code></td><td>Put the conflict point is in right by keeping both its sides, the first then the second, the base and the marker lines taken away; then go to the next conflict.</td></tr>
@@ -17773,7 +17777,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x conflict-show-sides-diff</kbd></td><td><code>conflict-show-sides-diff</code></td><td>Show how the two sides of the conflict point is in differ, in a buffer of their own in another window, which q closes: the lines only the first side has after -, those only the second has after +, three lines around each change, the sides named by their marker lines.</td></tr>
 <tr><td>none</td><td><kbd>M-x copy-from-evidence</kbd></td><td><code>copy-from-evidence</code></td><td>Copy files out of an evidence directory (<strong>EVIDENCE-DIRECTORIES</strong>) to a directory asked for, which may not be in one: in a rimu list the marked files, or the one on the line; elsewhere the file at point or the buffer's file, each of them in an evidence directory.</td></tr>
 <tr><td>none</td><td><kbd>C-x r M-w</kbd></td><td><code>copy-rectangle-as-kill</code></td><td>Copy the rectangle between the mark and point to the rectangle store that C-x r y pastes from, the text staying as it is.</td></tr>
-<tr><td><kbd>y</kbd></td><td>none</td><td><code>copy-selection-or-char</code></td><td>Copy the selection, or COUNT characters at point when nothing is selected.</td></tr>
+<tr><td><kbd>y</kbd></td><td><kbd>C-z y</kbd></td><td><code>copy-selection-or-char</code></td><td>Copy the selection, or COUNT characters at point when nothing is selected.</td></tr>
 <tr><td>none</td><td><kbd>M-=</kbd></td><td><code>count-words</code></td><td>Say how many lines, sentences, words and characters the selection has, or the whole buffer without one (the part shown of a narrowed one): &quot;Region has 2 lines, 2 sentences, 9 words, and 48 characters&quot;.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-s</kbd></td><td><code>csv-define-separator</code></td><td>Ask for the character that separates the fields of this buffer and show them separated by it.</td></tr>
 <tr><td>none</td><td><kbd>C-x T c</kbd></td><td><code>current-column-mode</code></td><td>Highlight the column point is in, down the window, in the current buffer, or stop: in the :current-column face (the :current-line face's colour unless set apart), over the backgrounds of the text (a source block's, the selection's) and under the line point is on, past the end of short lines too, in the selected window.</td></tr>
@@ -17822,7 +17826,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td><kbd>F</kbd></td><td><kbd>C-x 1</kbd></td><td><code>delete-other-windows</code></td><td>Make the selected window fill the screen, closing the others.</td></tr>
 <tr><td>none</td><td><kbd>M-x delete-pair</kbd></td><td><code>delete-pair</code></td><td>Delete the brackets or quote marks around the balanced expression after point: the character there, after any spaces and tabs, and the one that closes the expression it begins.</td></tr>
 <tr><td>none</td><td><kbd>C-x r d</kbd></td><td><code>delete-rectangle</code></td><td>Delete the rectangle between the mark and point, keeping it nowhere: the rectangle store keeps what it had.</td></tr>
-<tr><td><kbd>d</kbd></td><td>none</td><td><code>delete-selection-or-char</code></td><td>Delete the selection into the kill ring; without one, delete COUNT characters at point, which are not saved: a character under the cursor is a typo being fixed, not a cut.</td></tr>
+<tr><td><kbd>d</kbd></td><td><kbd>C-z d</kbd></td><td><code>delete-selection-or-char</code></td><td>Delete the selection into the kill ring; without one, delete COUNT characters at point, which are not saved: a character under the cursor is a typo being fixed, not a cut.</td></tr>
 <tr><td>none</td><td><kbd>M-x delete-trailing-whitespace</kbd></td><td><code>delete-trailing-whitespace</code></td><td>Delete the spaces and tabs at the end of every line, of the selection when there is one, else of the whole buffer (of the part shown of a narrowed one), and then the blank lines at its end too.</td></tr>
 <tr><td>none</td><td><kbd>C-x 0</kbd></td><td><code>delete-window</code></td><td>Close the selected window: its room goes to the window beside it, and the window used before it is selected.</td></tr>
 <tr><td><kbd>?</kbd></td><td><kbd>C-h b</kbd></td><td><code>describe-bindings</code></td><td>List every key binding in effect, keymap by keymap, each followed by the keymaps it falls through to.</td></tr>
@@ -17891,7 +17895,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>w</kbd>, <kbd>C-c w</kbd></td><td><code>font-list-copy</code></td><td>Copy the init-file line that chooses the font on the current line, to put in the init file (C-x C-f ~/.config/tuatara/init.lisp).</td></tr>
 <tr><td>none</td><td><kbd>RET</kbd></td><td><code>font-list-use</code></td><td>Show the window in the font on the current line of the list of fonts, for this session; w copies the line that chooses it for good.</td></tr>
 <tr><td>none</td><td><kbd>M-x forget-named-pattern</kbd></td><td><code>forget-named-pattern</code></td><td>Take away a pattern saved under a name (M-x save-named-pattern), chosen from those saved: <code>[[:NAME:]]</code> stands for nothing after, in this session and the next.</td></tr>
-<tr><td>none</td><td><kbd>C-c f</kbd></td><td><code>format-buffer</code></td><td>Lay out the code of the current buffer as its language's formatter does (<strong>LANGUAGE-FORMATTERS</strong>, else the language's usual one: rustfmt, ruff, clang-format, shfmt…), in the background, shut in the sandbox; the change is one that C-/ takes back whole.</td></tr>
+<tr><td>none</td><td><kbd>C-c f</kbd></td><td><code>format-buffer</code></td><td>Lay out the code of the current buffer as its language's formatter does (<strong>LANGUAGE-FORMATTERS</strong>, else the language's usual one: rustfmt, ruff, clang-format, shfmt…), in the background, shut in the sandbox; the change is one that C-x u takes back whole.</td></tr>
 <tr><td>none</td><td><kbd>C-c F</kbd></td><td><code>format-region</code></td><td>Lay out the code selected as the language server does; with no server that lays out a part, each line selected indented as the mode indents it.</td></tr>
 <tr><td>none</td><td><kbd>TAB</kbd></td><td><code>forward-button</code></td><td>Move point to the next button, from the last round to the first.</td></tr>
 <tr><td><kbd>l</kbd></td><td><kbd>C-f</kbd>, <kbd>&lt;right&gt;</kbd></td><td><code>forward-char</code></td><td>Move point forward one character (or the prefix argument's worth); in the hex view, one octet.</td></tr>
@@ -18079,7 +18083,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x global-soft-wrap-mode</kbd></td><td><code>global-soft-wrap-mode</code></td><td>Wrap long lines at a word's edge, at the fill column, in every buffer, or stop, while the editor runs (<strong>GLOBAL-SOFT-WRAP-MODE</strong> in the init file keeps it); a buffer that chose with C-x T l, and the modes <strong>SOFT-WRAP-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-spellcheck-mode</kbd></td><td><code>global-spellcheck-mode</code></td><td>Mark the words spelt wrong, in every buffer, or stop, while the editor runs (<strong>GLOBAL-SPELLCHECK-MODE</strong> in the init file keeps it); a buffer that chose with M-x spellcheck-mode, and the modes <strong>SPELLCHECK-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-text-direction-mode</kbd></td><td><code>global-text-direction-mode</code></td><td>Show right-to-left text in the order it is read, in every buffer, or stop, while the editor runs (<strong>GLOBAL-TEXT-DIRECTION-MODE</strong> in the init file keeps it); a buffer that chose with M-x text-direction-mode, and the modes <strong>TEXT-DIRECTION-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
-<tr><td><kbd>:</kbd></td><td><kbd>M-g g</kbd>, <kbd>M-g M-g</kbd></td><td><code>goto-line</code></td><td>Move point to the start of a line number read from the minibuffer, the first line numbered as <strong>LINE-NUMBER-START</strong> says (1 as standard), the mark left where it was unless the region is active; a number past the last line goes to the last, one below the first is refused.</td></tr>
+<tr><td><kbd>:</kbd></td><td><kbd>M-g g</kbd></td><td><code>goto-line</code></td><td>Move point to the start of a line number read from the minibuffer, the first line numbered as <strong>LINE-NUMBER-START</strong> says (1 as standard), the mark left where it was unless the region is active; a number past the last line goes to the last, one below the first is refused.</td></tr>
 <tr><td>none</td><td><kbd>M-x gpg-choose-encryption-keys</kbd></td><td><code>gpg-choose-encryption-keys</code></td><td>Choose again whom the encrypted file shown is encrypted to, or a passphrase, in the minibuffer: from its next save it is encrypted so.</td></tr>
 <tr><td>none</td><td><kbd>M-x gpg-copy-to-clipboard</kbd></td><td><code>gpg-copy-to-clipboard</code></td><td>Put the text copied last on the system clipboard, even text of an encrypted file, which is otherwise kept within Tuatara: other programs (clipboard managers among them) can then read it, and keep it.</td></tr>
 <tr><td>none</td><td><kbd>: d</kbd></td><td><code>gpg-decrypt-file</code></td><td>Decrypt the file shown (in a list of a directory, the files marked, or the one on the line; with C-u, or where there is none, one asked for) into its name without .gpg, for you alone, after asking once: the text is then on disk where it can be read.</td></tr>
@@ -18128,7 +18132,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x T i</kbd></td><td><code>invisible-characters-mode</code></td><td>Show the characters that draw nothing in the current buffer as their codes, or stop: the byte-order mark as &lt;FEFF&gt;, a zero-width space as &lt;200B&gt;, the soft hyphen, the joiners, the word joiner, the marks that set the direction text is drawn in and the tags the same way, in the :invisible-character face, each taking the columns its code takes.</td></tr>
 <tr><td>none</td><td><kbd>C-x j</kbd></td><td><code>jobs-manager</code></td><td>List the jobs in the background in <strong>Jobs</strong>, a section for each buffer: the job running there, with how far it has got, and those waiting their turn, in the order they will run, their text painted in the buffer meanwhile.</td></tr>
 <tr><td>none</td><td><kbd>M-^</kbd></td><td><code>join-line</code></td><td>Join this line to the one before it: the line end between them goes, and the spaces about it become one space, or none where a line begins or ends, before a closing bracket or after an opening one.</td></tr>
-<tr><td><kbd>g j</kbd></td><td>none</td><td><code>join-selected-lines</code></td><td>Pull the following line up onto this one, COUNT times; with a selection, join the lines it touches into one, or the line it touches and the next.</td></tr>
+<tr><td><kbd>g j</kbd></td><td><kbd>C-z g j</kbd></td><td><code>join-selected-lines</code></td><td>Pull the following line up onto this one, COUNT times; with a selection, join the lines it touches into one, or the line it touches and the next.</td></tr>
 <tr><td>none</td><td><kbd>M-x journal-new-entry</kbd></td><td><code>journal-new-entry</code></td><td>Make a new journal entry for today, whatever entries there are; with C-u, for a date asked for.</td></tr>
 <tr><td>none</td><td><kbd>C-x n j</kbd></td><td><code>journal-new-or-existing-entry</code></td><td>Open today's journal entry, or make it when there is none: in <strong>journal-directory</strong>, named and titled as <strong>journal-file-name</strong> and <strong>journal-title-format</strong> say, saved at once; with several for today, the one chosen.</td></tr>
 <tr><td><kbd>S</kbd></td><td><kbd>C-z S</kbd></td><td><code>jump-back</code></td><td>Rotate to the next stored position in the ring and jump there; press again to cycle.</td></tr>
@@ -18287,7 +18291,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-c C-q</kbd></td><td><code>org-agenda-set-tags</code></td><td>Set the tags of the entry on the agenda's line, asked for as C-c C-q asks them.</td></tr>
 <tr><td>none</td><td><kbd>RET</kbd></td><td><code>org-agenda-switch-to</code></td><td>Open the entry on the agenda's line in this window, point on its headline.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-t</kbd></td><td><code>org-agenda-todo</code></td><td>Change the TODO keyword of the entry on the agenda's line to its next, as C-c C-t does in its file: a task done is noted with CLOSED:, one that repeats moves on to its next date.</td></tr>
-<tr><td>none</td><td><kbd>u</kbd>, <kbd>C-/</kbd>, <kbd>C-_</kbd></td><td><code>org-agenda-undo</code></td><td>Undo the last change made from this agenda, in the file it was made in, and draw the agenda again; when the file was changed there since, nothing is undone and you are told to undo in the file first.</td></tr>
+<tr><td>none</td><td><kbd>u</kbd>, <kbd>C-c u</kbd>, <kbd>C-x u</kbd></td><td><code>org-agenda-undo</code></td><td>Undo the last change made from this agenda, in the file it was made in, and draw the agenda again; when the file was changed there since, nothing is undone and you are told to undo in the file first.</td></tr>
 <tr><td>none</td><td><kbd>C-c W</kbd>, <kbd>C-x a w</kbd></td><td><code>org-agenda-week-view</code></td><td>Show the agenda of a week: the week of the day at point in the agenda, else this week.</td></tr>
 <tr><td>none</td><td><kbd>C-c Y</kbd>, <kbd>C-x a y</kbd></td><td><code>org-agenda-year-view</code></td><td>Show the agenda of a year: the year of the day at point in the agenda, else this year.</td></tr>
 <tr><td>none</td><td><kbd>M-x org-align-all-tags</kbd></td><td><code>org-align-all-tags</code></td><td>Put the tags of every headline of the buffer where <strong>ORG-TAGS-COLUMN</strong> says: by default one space after each one's text, in one step to undo.</td></tr>
@@ -18300,7 +18304,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x org-calendar-forward-month</kbd></td><td><code>org-calendar-forward-month</code></td><td>In Org's date prompt: the calendar's day a month on, written at the prompt as the same day of the month, or the month's last when it has fewer (31 January a month on is 28 February), as the calendar moves; +1m typed counts on past the month's end instead (3 March).</td></tr>
 <tr><td>none</td><td><kbd>M-x org-calendar-forward-week</kbd></td><td><code>org-calendar-forward-week</code></td><td>In Org's date prompt: the calendar's day a week on, written at the prompt.</td></tr>
 <tr><td>none</td><td><kbd>M-x org-calendar-forward-year</kbd></td><td><code>org-calendar-forward-year</code></td><td>In Org's date prompt: the calendar's day a year on, written at the prompt, so 29 February a year on is 28 February, as the calendar moves; +1y typed is 1 March.</td></tr>
-<tr><td>none</td><td><kbd>a</kbd>, <kbd>C-c a</kbd></td><td><code>org-calendar-goto-agenda</code></td><td>Show the agenda of the week holding the calendar's day at point, point on that day.</td></tr>
+<tr><td>none</td><td><kbd>a</kbd></td><td><code>org-calendar-goto-agenda</code></td><td>Show the agenda of the week holding the calendar's day at point, point on that day.</td></tr>
 <tr><td>none</td><td><kbd>M-x org-calendar-goto-today</kbd></td><td><code>org-calendar-goto-today</code></td><td>In Org's date prompt: the calendar on today, written at the prompt.</td></tr>
 <tr><td>none</td><td><kbd>C-c X</kbd></td><td><code>org-cancel-task</code></td><td>Cancel the task of the headline point is in: its keyword made CANCELLED, a done keyword that M-x org-todo and the other keys that go round the keywords pass over, noted with CLOSED: and when as a task done is.</td></tr>
 <tr><td>none</td><td><kbd>C-x a c</kbd></td><td><code>org-capture</code></td><td>Take a note, a task or a journal entry down from wherever you are: press the key of one of the capture templates (Tuatara's and yours, in <strong>CAPTURE-TEMPLATE-DIRECTORIES</strong>), answer what it asks, write in the <strong>Capture</strong> buffer and file it with C-c C-c (or throw it away with C-c C-k); you are back where you were.</td></tr>
@@ -18429,9 +18433,9 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-q</kbd></td><td><code>quoted-insert</code></td><td>Read the next key and put in the character it stands for, whatever that key does otherwise: C-q TAB a tab character where TAB puts spaces in, C-q C-l a form feed, C-q C-m a carriage return.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-q</kbd></td><td><code>read-only-mode</code></td><td>Make the current buffer read-only, or editable again if it is; with a count, read-only when it is positive, editable when it is zero or less.</td></tr>
 <tr><td><kbd>z z</kbd></td><td><kbd>C-l</kbd></td><td><code>recenter</code></td><td>Scroll so that the current line is in the middle of the window.</td></tr>
-<tr><td>none</td><td><kbd>M-x recover-file</kbd></td><td><code>recover-file</code></td><td>Take into the current buffer the changes auto-saved for its file (<strong>AUTO-SAVE</strong>) after asking, as one edit: C-/ takes it back, a save writes it to the file.</td></tr>
+<tr><td>none</td><td><kbd>M-x recover-file</kbd></td><td><code>recover-file</code></td><td>Take into the current buffer the changes auto-saved for its file (<strong>AUTO-SAVE</strong>) after asking, as one edit: C-x u takes it back, a save writes it to the file.</td></tr>
 <tr><td><kbd>m v</kbd></td><td><kbd>C-x r SPC</kbd></td><td><code>rectangle-mark-mode</code></td><td>Start a rectangle: the block of columns between point and the mark on each line from one to the other; any motion sizes it, and its corner can stand past the end of a short line.</td></tr>
-<tr><td><kbd>U</kbd></td><td><kbd>C-?</kbd>, <kbd>M-_</kbd>, <kbd>C-M-_</kbd></td><td><code>redo</code></td><td>Redo the last undone change: the cursor goes after what it makes again, but for a change made in the background (a large replacement, a sort), after which it stays where it is.</td></tr>
+<tr><td><kbd>U</kbd></td><td><kbd>C-x U</kbd></td><td><code>redo</code></td><td>Redo the last undone change: the cursor goes after what it makes again, but for a change made in the background (a large replacement, a sort), after which it stays where it is.</td></tr>
 <tr><td>none</td><td><kbd>C-r</kbd></td><td><code>regex-search-backward</code></td><td>Search backward as you type for a regular expression; keys, replacing, the limit on matches of more than 4 KB and the cursors let go as in regex-search-forward.</td></tr>
 <tr><td>none</td><td><kbd>M-x regex-search-backward-thorough</kbd></td><td><code>regex-search-backward-thorough</code></td><td>Search backward as regex-search-backward does, finding every match of up to a megabyte whole however many lines it spans, with the cost and the limit of regex-search-forward-thorough: a match of more than a megabyte is still cut short, or missed when it needs text further on.</td></tr>
 <tr><td>none</td><td><kbd>C-s</kbd></td><td><code>regex-search-forward</code></td><td>Search forward as you type for a regular expression (Perl-compatible regular expression (PCRE) syntax); a pattern without upper-case letters ignores case, unless it names a case: <code>[[:upper:]]</code>, <code>[[:lower:]]</code>, <code>\p{Lu}</code>, <code>\p{Ll}</code> and <code>\p{Lt}</code> heed it, as a capital letter does.</td></tr>
@@ -18560,7 +18564,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td><kbd>m y</kbd></td><td><kbd>C-z m y</kbd></td><td><code>select-test-inside</code></td><td>Select the body of the test around point: a Rust function marked #[test], a Python function whose name begins with test, a Go TestX or BenchmarkX, and the tests of Zig, Elixir, Dart, Julia and others, as the language's rules know them.</td></tr>
 <tr><td><kbd>m T</kbd></td><td><kbd>C-z m T</kbd></td><td><code>select-type</code></td><td>Select all of the type around point.</td></tr>
 <tr><td><kbd>m t</kbd></td><td><kbd>C-z m t</kbd></td><td><code>select-type-inside</code></td><td>Select the body of the type around point: the fields, variants or items of a Rust struct, enum, union, trait or impl; in Lisp, what follows the name in a defclass, defstruct, define-condition or deftype.</td></tr>
-<tr><td><kbd>%</kbd></td><td>none</td><td><code>select-whole-buffer</code></td><td>Select the whole buffer: point at the start, the mark at the end.</td></tr>
+<tr><td><kbd>%</kbd></td><td><kbd>C-z %</kbd></td><td><code>select-whole-buffer</code></td><td>Select the whole buffer: point at the start, the mark at the end.</td></tr>
 <tr><td>none</td><td><kbd>C-M-k</kbd></td><td><code>select-window-above</code></td><td>Select the window above the selected one: the one over point's column.</td></tr>
 <tr><td>none</td><td><kbd>C-M-j</kbd></td><td><code>select-window-below</code></td><td>Select the window below the selected one: the one under point's column.</td></tr>
 <tr><td>none</td><td><kbd>C-M-h</kbd></td><td><code>select-window-left</code></td><td>Select the window to the left of the selected one: the one beside point's line.</td></tr>
@@ -18627,7 +18631,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x split-wrap</kbd></td><td><code>split-wrap</code></td><td>Wrap every place of the split in the pair of the delimiter asked for, or take the pair off where it stands outside every place already.</td></tr>
 <tr><td>none</td><td><kbd>M-x split-wrap-key</kbd></td><td><code>split-wrap-key</code></td><td>Wrap every place of the split in the pair of the delimiter pressed, or take it off; see split-wrap.</td></tr>
 <tr><td>none</td><td><kbd>C-x (</kbd></td><td><code>start-recording-keys</code></td><td>Begin recording the keys you type, the answers typed to questions too, until C-x ); C-x e then plays them again, as if typed once more: C-x ( C-s date RET C-k C-x ) records a search for date and a kill there, and each play searches for date again and kills from where it found it.</td></tr>
-<tr><td><kbd>v</kbd></td><td>none</td><td><code>start-selection</code></td><td>Start a selection at point: any motion extends it.</td></tr>
+<tr><td><kbd>v</kbd></td><td><kbd>C-z v</kbd></td><td><code>start-selection</code></td><td>Start a selection at point: any motion extends it.</td></tr>
 <tr><td>none</td><td><kbd>C-x J</kbd>, <kbd>C-c C-k</kbd></td><td><code>stop-job</code></td><td>Stop the work running in the background in the current buffer, after asking.</td></tr>
 <tr><td>none</td><td><kbd>C-x )</kbd></td><td><code>stop-recording-keys</code></td><td>End the recording C-x ( began: the keys typed since, but those of this command, become the keys C-x e plays.</td></tr>
 <tr><td>none</td><td><kbd>C-x r t</kbd></td><td><code>string-rectangle</code></td><td>Replace the rectangle between the mark and point with a text read in the minibuffer, on each of its lines; with no width, the text goes in at its column on each line.</td></tr>
@@ -18692,7 +18696,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x tuatara-version</kbd></td><td><code>tuatara-version</code></td><td>Say which Tuatara this is: its version, the commit it was built from and when, the Steel Bank Common Lisp (SBCL) it runs on, and where it shows (a window, the terminal).</td></tr>
 <tr><td>none</td><td><kbd>M-x turn-off-grammar</kbd></td><td><code>turn-off-grammar</code></td><td>Turn off the grammar of a language, asked for (the current buffer's first): its files are no longer coloured or parsed, nor text in it inside other files, in later sessions too, and no file asks to turn it on again; M-x turn-on-grammar turns it on again.</td></tr>
 <tr><td>none</td><td><kbd>M-x turn-on-grammar</kbd></td><td><code>turn-on-grammar</code></td><td>Turn on the grammar of a language, asked for (the current buffer's first when its grammar is off): its files are coloured and parsed from now on, and text in it inside other files, in later sessions too.</td></tr>
-<tr><td><kbd>u</kbd></td><td><kbd>C-/</kbd>, <kbd>C-_</kbd>, <kbd>C-x u</kbd></td><td><code>undo</code></td><td>Undo the last change.</td></tr>
+<tr><td><kbd>u</kbd></td><td><kbd>C-x u</kbd></td><td><code>undo</code></td><td>Undo the last change.</td></tr>
 <tr><td>none</td><td><kbd>C-u</kbd></td><td><code>universal-argument</code></td><td>Begin a numeric prefix argument: C-u alone means 4, C-u C-u 16, digits after it give their number, a leading minus negates.</td></tr>
 <tr><td>none</td><td><kbd>M-x up-list</kbd></td><td><code>up-list</code></td><td>Move forward out of the bracketed group around point, past its closing bracket; out of a string first to its end.</td></tr>
 <tr><td>none</td><td><kbd>M-x upcase-dwim</kbd></td><td><code>upcase-dwim</code></td><td>Put the region in upper case, or with none the next word, as upcase-word does.</td></tr>
@@ -18713,7 +18717,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-,</kbd>, <kbd>C-c D</kbd></td><td><code>xref-go-back</code></td><td>Go back to where M-.</td></tr>
 <tr><td>none</td><td><kbd>C-M-,</kbd></td><td><code>xref-go-forward</code></td><td>Go forward again to where M-, came back from.</td></tr>
 <tr><td>none</td><td><kbd>C-y</kbd></td><td><code>yank</code></td><td>Insert the most recently killed text at point, or what another program copied to the system clipboard since, its lines ending as the buffer's do.</td></tr>
-<tr><td><kbd>p</kbd></td><td>none</td><td><code>yank-over-selection</code></td><td>Paste the last kill COUNT times, replacing the selection if there is one, its lines ending as the buffer's do; what another program copied to the system clipboard since counts as the last kill.</td></tr>
+<tr><td><kbd>p</kbd></td><td><kbd>C-z p</kbd></td><td><code>yank-over-selection</code></td><td>Paste the last kill COUNT times, replacing the selection if there is one, its lines ending as the buffer's do; what another program copied to the system clipboard since counts as the last kill.</td></tr>
 <tr><td><kbd>P</kbd></td><td><kbd>C-x r y</kbd></td><td><code>yank-rectangle</code></td><td>Paste the rectangle store (what y, d or c last took from a rectangle) as a block of columns: from point, one row a line, or over a selected rectangle of as many rows in its place.</td></tr>
 <tr><td>none</td><td><kbd>M-x zap-to-char</kbd></td><td><code>zap-to-char</code></td><td>Kill up to and including the next character typed after it; with a count N, to the Nth, back when N is negative.</td></tr>
 <tr><td>none</td><td><kbd>M-z</kbd></td><td><code>zap-up-to-char</code></td><td>Kill up to, but not including, the next character typed after it; with a count N, to the Nth, back when N is negative.</td></tr>

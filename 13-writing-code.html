@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.55</small>
+<small>for version 0.90.56</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -225,7 +225,7 @@ shfmt for shell scripts. The section on language servers covers it.</p>
    <code>12</code>, and the last line says the command finished with exit code 0.</li>
 <li>Press <kbd>g g</kbd> and <kbd>j</kbd> (non-modal: <kbd>M-&lt;</kbd>, <kbd>C-n</kbd>) to reach the <code>for</code> line. Press
    <kbd>I</kbd>, type four blanks and press <kbd>C-g</kbd>. The line sits too far in. Press <kbd>&gt;</kbd>.
-   It moves back to where the language wants it. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to
+   It moves back to where the language wants it. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to
    undo that.</li>
 <li>Try the tab setting. Press <kbd>M-x</kbd>, type <code>indent-with-tabs-mode</code> and press <kbd>RET</kbd>.
    Press <kbd>g g</kbd>, <kbd>j j</kbd> to reach the <code>total</code> line, <kbd>I</kbd>, type four blanks and
@@ -361,7 +361,7 @@ The second line is indented one level.</p>
 <li>Press <kbd>M-x</kbd>, type <code>auto-close-mode</code> and press <kbd>RET</kbd>. On a new line type
    <code>[</code>. You get <code>[]</code> with the cursor between. Type <code>1</code> and then <code>]</code>. The
    closing bracket is stepped over and you have <code>[1]</code>. Press <kbd>u</kbd> (non-modal:
-   <kbd>C-/</kbd>) until the line is gone, and run the command again to switch pairing
+   <kbd>C-x u</kbd>) until the line is gone, and run the command again to switch pairing
    off.</li>
 <li>Press <kbd>C-x C-s</kbd> to save.</li>
 </ol>
@@ -630,7 +630,7 @@ one's documentation beside the list. Typing narrows the list. <kbd>C-n</kbd> and
 choose, <kbd>TAB</kbd> or <kbd>RET</kbd> puts the chosen name in, and <kbd>C-g</kbd> closes the list. In
 Lisp it offers the names of Lisp, and elsewhere what the server offers. A name
 not yet imported comes with its import line when the server gives one, and one
-<kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes both back. Because
+<kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes both back. Because
 <code>*tab-key-action*</code> is <code>:complete</code>, <kbd>TAB</kbd> also completes when the line is
 already indented right.</p>
 <p>Without a server you can still complete from the words you already have. <kbd>M-/</kbd>
@@ -644,7 +644,7 @@ no completion of its own.</p>
 to break a program. The same letters may be in a string or a comment, and you
 miss the files you did not open. <kbd>C-c R</kbd> (<code>lsp-rename</code>) asks the server instead.
 It asks for the new name, then changes only the real uses, in every file of the
-project. Each file's changes are one step for <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to take
+project. Each file's changes are one step for <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to take
 back, and nothing is saved until you save (<kbd>C-x s</kbd> saves them all). A file
 open with changes not saved that the server was never given is left alone,
 and the echo area says so: what the server worked out is of the file as saved.</p>
@@ -689,7 +689,7 @@ formatter's own is found. A file with no project around it, lying directly in
 your home directory, is formatted from its text alone: the home directory is
 never shown to it. If no formatter is installed the language server lays
 the code out, and if neither is there Tuatara indents each line by its own
-rules. The whole change is one step: <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes all of it
+rules. The whole change is one step: <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes all of it
 back. <kbd>C-c F</kbd> (<code>format-region</code>) does the same for the selected lines.</p>
 <p>To choose another formatter for a language, set <code>*language-formatters*</code> in the
 init file. <code>*format-on-save*</code> names the languages formatted before each save, or
@@ -729,7 +729,7 @@ the steps still show what Tuatara says.</p>
 <li>Press <kbd>C-c h</kbd>. The window shows what the server knows of the function. Press
    <kbd>C-x 1</kbd> (modal: <kbd>F</kbd>) when you have read it.</li>
 <li>Press <kbd>C-c R</kbd>, type <code>total_of</code> and press <kbd>RET</kbd>. The name changes in both
-   places. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to undo both at once.</li>
+   places. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to undo both at once.</li>
 <li>In the <code>return</code> line, press <kbd>A</kbd> and type <code>x</code>, then <kbd>C-g</kbd>, to make a
    mistake. After a moment an <code>E</code> shows beside the line and the mode line counts
    <code>1</code>. Press <kbd>C-c l</kbd> to list it, <kbd>RET</kbd> to go there, and <kbd>u</kbd> to take the mistake
@@ -757,7 +757,7 @@ the steps still show what Tuatara says.</p>
 <tr><td>none</td><td><kbd>C-c h</kbd></td><td><code>lsp-describe-thing-at-point</code></td><td>Show what the language server knows of the thing at point (its type, its documentation) in <strong>Help</strong>, once it answers.</td></tr>
 <tr><td>none</td><td><kbd>C-M-i</kbd>, <kbd>M-TAB</kbd></td><td><code>completion-at-point</code></td><td>Complete the word at point from a list beside it.</td></tr>
 <tr><td>none</td><td><kbd>M-/</kbd></td><td><code>expand-word</code></td><td>Put in place of the start of the word before point the nearest word that starts with it, looked for in this buffer, then in the others (those shown first).</td></tr>
-<tr><td>none</td><td><kbd>C-M-/</kbd></td><td><code>complete-word</code></td><td>List the words in the buffers that start with the text before point beside the cursor, the nearest first, each with the buffer it is in when that is not this one; M-/ puts them in one after another.</td></tr>
+<tr><td>none</td><td><kbd>C-M-/</kbd>, <kbd>C-z M-/</kbd></td><td><code>complete-word</code></td><td>List the words in the buffers that start with the text before point beside the cursor, the nearest first, each with the buffer it is in when that is not this one; M-/ puts them in one after another.</td></tr>
 <tr><td>none</td><td><kbd>C-c R</kbd></td><td><code>lsp-rename</code></td><td>Rename the thing at point everywhere the language server knows it is used, the new name asked for: each file's changes one change undo takes back, nothing saved (C-x s saves them).</td></tr>
 <tr><td>none</td><td><kbd>C-c a</kbd></td><td><code>lsp-code-actions</code></td><td>Offer the language server's fixes and changes for the selection, or for point: those for what it found wrong there first; the one chosen is made.</td></tr>
 <tr><td>none</td><td><kbd>C-c o</kbd></td><td><code>lsp-organise-imports</code></td><td>Have the language server put the file's imports in order, as its own action for that does it (unused ones taken out, where it does that), once it answers, when the file is still as it was asked of.</td></tr>
@@ -767,7 +767,7 @@ the steps still show what Tuatara says.</p>
 <tr><td>none</td><td><kbd>C-c S</kbd></td><td><code>lsp-semantic-tokens-mode</code></td><td>Colour code as its language server sees it, or no longer: each name in the face of its kind (a parameter, a field, a macro), over the mode's colours.</td></tr>
 <tr><td>none</td><td><kbd>C-c K</kbd></td><td><code>lsp-code-lenses-mode</code></td><td>Show what language servers say of lines (3 references, Run test) faint at each line's end, or no longer; M-x lsp-code-lens runs one.</td></tr>
 <tr><td>none</td><td><kbd>C-c k</kbd></td><td><code>lsp-code-lens</code></td><td>Run what a language server says of the current line (a code lens: Run test, 3 references), chosen when there are several, as the server's own command.</td></tr>
-<tr><td>none</td><td><kbd>C-c f</kbd></td><td><code>format-buffer</code></td><td>Lay out the code of the current buffer as its language's formatter does (<strong>LANGUAGE-FORMATTERS</strong>, else the language's usual one: rustfmt, ruff, clang-format, shfmt…), in the background, shut in the sandbox; the change is one that C-/ takes back whole.</td></tr>
+<tr><td>none</td><td><kbd>C-c f</kbd></td><td><code>format-buffer</code></td><td>Lay out the code of the current buffer as its language's formatter does (<strong>LANGUAGE-FORMATTERS</strong>, else the language's usual one: rustfmt, ruff, clang-format, shfmt…), in the background, shut in the sandbox; the change is one that C-x u takes back whole.</td></tr>
 <tr><td>none</td><td><kbd>C-c F</kbd></td><td><code>format-region</code></td><td>Lay out the code selected as the language server does; with no server that lays out a part, each line selected indented as the mode indents it.</td></tr>
 </tbody></table></div>
 <h3 id="settings-and-faces"><span class="num">13.7.8</span> Settings and faces</h3>
@@ -858,7 +858,7 @@ directory so that you can change it, and yours takes the place of Tuatara's.</p>
 <li>Two comment lines appear. The first has <code>What this file does</code> ready to be
    typed over. Type <code>Adds up some numbers</code>, and press <kbd>TAB</kbd>. The cursor is on
    the line after, which is where <code>$0</code> was.</li>
-<li>Press <kbd>C-g</kbd> and <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) until the lines are gone. Delete the
+<li>Press <kbd>C-g</kbd> and <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) until the lines are gone. Delete the
    snippet file if you do not want to keep it.</li>
 </ol>
 </div>
@@ -948,7 +948,7 @@ In <code>*compile*</code>, <kbd>RET</kbd> on a line opens that place.</p>
    code.</li>
 <li>Press <kbd>M-g n</kbd>. The cursor goes to line 3 of <code>sum.py</code>, and the echo area shows
    the line from the output.</li>
-<li>Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to take the <code>x</code> away, <kbd>C-x C-s</kbd>, then <kbd>M-x</kbd>,
+<li>Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to take the <code>x</code> away, <kbd>C-x C-s</kbd>, then <kbd>M-x</kbd>,
    <kbd>compile</kbd> and <kbd>RET</kbd>, and <kbd>RET</kbd> again to run the command offered. The output
    is <code>12</code>.</li>
 </ol>
@@ -1012,7 +1012,7 @@ each one in a single step, and each step goes on to the next conflict.</p>
 <tr><td>none</td><td><kbd>C-c ^ b</kbd></td><td>Keep the base, the lines from before either change.</td></tr>
 <tr><td>none</td><td><kbd>C-c ^ =</kbd></td><td>Show how the two sides differ, in a buffer of its own.</td></tr>
 </tbody></table></div>
-<p>Every choice is one step for <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>), so a wrong choice is easy
+<p>Every choice is one step for <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>), so a wrong choice is easy
 to take back.</p>
 <p>How the merge began, which branch is which, and how to finish it afterwards, is
 in chapter 15. This chapter only covers the file.</p>
@@ -1031,7 +1031,7 @@ in chapter 15. This chapter only covers the file.</p>
 <li>Press <kbd>C-c ^ =</kbd>. A buffer shows the lines only one side has. Press <kbd>q</kbd> to
    close it.</li>
 <li>Press <kbd>C-c ^ l</kbd>. The marker lines and the first side are gone, and
-   <code>name = &quot;Hemi&quot;</code> stays. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) and the conflict is back.
+   <code>name = &quot;Hemi&quot;</code> stays. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) and the conflict is back.
    Press <kbd>C-c ^ a</kbd> to keep both lines instead, and <kbd>u</kbd> again.</li>
 </ol>
 </div>

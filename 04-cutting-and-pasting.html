@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.55</small>
+<small>for version 0.90.56</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -78,7 +78,7 @@ cursor, and the region grows as you move away from it.</p>
    word <code>eggs</code> is cut and the line is empty. Press <kbd>C-k</kbd> again. The empty line
    goes, and <code>bread</code> is now on the first line.</li>
 <li>Press <kbd>C-y</kbd>. The cuts come back as one, <code>eggs</code> and its line end, in front
-   of <code>bread</code>. Press <kbd>C-/</kbd> (modal: <kbd>u</kbd>) to undo that.</li>
+   of <code>bread</code>. Press <kbd>C-x u</kbd> (modal: <kbd>u</kbd>) to undo that.</li>
 <li>Press <kbd>C-SPC</kbd>, then <kbd>C-n</kbd> (modal: <kbd>j</kbd>). The region covers the first line.
    Press <kbd>M-w</kbd>. The echo area says <code>Copied</code> and nothing is removed.</li>
 <li>Press <kbd>M-&gt;</kbd> (modal: <kbd>g e</kbd>) to go to the end, then <kbd>C-y</kbd>. The copied line is
@@ -112,10 +112,10 @@ cursor, or on as many characters as the number you gave first.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>d</kbd></td><td>none</td><td><code>delete-selection-or-char</code></td><td>Cuts the selection and keeps it. With no selection it deletes the character and keeps nothing, because a character under the cursor is a typo being fixed. A line selection is widened to whole lines.</td></tr>
+<tr><td><kbd>d</kbd></td><td><kbd>C-z d</kbd></td><td><code>delete-selection-or-char</code></td><td>Cuts the selection and keeps it. With no selection it deletes the character and keeps nothing, because a character under the cursor is a typo being fixed. A line selection is widened to whole lines.</td></tr>
 <tr><td><kbd>c</kbd></td><td>none</td><td><code>tuatara-change</code></td><td>Cuts the selection and starts INSERT state. With no selection it deletes the character, unkept, and starts INSERT state.</td></tr>
-<tr><td><kbd>y</kbd></td><td>none</td><td><code>copy-selection-or-char</code></td><td>Copies the selection, or the character. A line selection is copied with its line end, so that it pastes as a line of its own.</td></tr>
-<tr><td><kbd>p</kbd></td><td>none</td><td><code>yank-over-selection</code></td><td>Pastes the newest cut, or what another program copied since. It replaces the selection if there is one. A number pastes that many copies. The replaced text is not kept.</td></tr>
+<tr><td><kbd>y</kbd></td><td><kbd>C-z y</kbd></td><td><code>copy-selection-or-char</code></td><td>Copies the selection, or the character. A line selection is copied with its line end, so that it pastes as a line of its own.</td></tr>
+<tr><td><kbd>p</kbd></td><td><kbd>C-z p</kbd></td><td><code>yank-over-selection</code></td><td>Pastes the newest cut, or what another program copied since. It replaces the selection if there is one. A number pastes that many copies. The replaced text is not kept.</td></tr>
 <tr><td><kbd>D</kbd></td><td><kbd>C-k</kbd></td><td><code>kill-line</code></td><td>Cuts to the end of the line, as <kbd>C-k</kbd> does.</td></tr>
 <tr><td><kbd>P</kbd></td><td><kbd>C-x r y</kbd></td><td><code>yank-rectangle</code></td><td>Pastes the last rectangle cut or copied from a rectangle. See chapter 5.</td></tr>
 </tbody></table></div>
@@ -131,7 +131,7 @@ cursor, or on as many characters as the number you gave first.</p>
    to select it and <kbd>d</kbd> to cut it. The line is gone. 3. Press <kbd>k</kbd> (non-modal:
    <kbd>C-p</kbd>) to go up, <kbd>g h</kbd> (non-modal: <kbd>C-a</kbd>) to go to the start of the line,
    then <kbd>p</kbd>. The thanks line is pasted above <code>See you at Easter.</code> Press <kbd>u</kbd>
-   (non-modal: <kbd>C-/</kbd>) to undo it. 4. Press <kbd>V</kbd>, then <kbd>y</kbd>. The echo area says
+   (non-modal: <kbd>C-x u</kbd>) to undo it. 4. Press <kbd>V</kbd>, then <kbd>y</kbd>. The echo area says
    <code>Copied</code>. Press <kbd>g g p</kbd>. The copy is pasted above <code>Dear Hana,</code>. Press <kbd>u</kbd> to
    undo it. 5. Press <kbd>g g D</kbd>. The text of the first line is cut and the line
    stays, empty. Press <kbd>u</kbd> to bring it back. The text that <kbd>D</kbd> (non-modal:
@@ -263,7 +263,7 @@ show over banked lines in their own colours.</p>
 <tr><td><kbd>m DEL</kbd>, <kbd>m &lt;delete&gt;</kbd></td><td><kbd>C-z m DEL</kbd>, <kbd>C-z m &lt;delete&gt;</kbd></td><td><code>bank-clear</code></td><td>Lets go of every banked line in the buffer. The text is not changed.</td></tr>
 </tbody></table></div>
 <p>With lines banked, <kbd>y</kbd> copies them as one cut and <kbd>d</kbd> cuts them as one cut and
-one change, so that one <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) puts them back. <kbd>p</kbd> puts the
+one change, so that one <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) puts them back. <kbd>p</kbd> puts the
 newest cut in place of them, as one change. Each of the three takes the banked
 lines out of the bank. A cut too large to paste over banked lines is refused,
 and the echo area gives its size.</p>
@@ -305,7 +305,7 @@ there, and a middle click does the same with the primary selection
 <p>When you paste into the terminal that Tuatara itself runs in, with that
 terminal's own paste key, <code>insert-pasted-text</code> puts the text in at the cursor
 as text. None of it is taken for keys or commands. Its line ends become the
-buffer's, and one <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes it all back. It has no key.</p>
+buffer's, and one <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes it all back. It has no key.</p>
 <div class="node end"><span>Previous: <a href="03-writing-and-changing-text.html">Writing and changing text</a></span><span>Next: <a href="05-selecting-rectangles-and-many-cursors.html">Selecting, rectangles and many cursors</a></span><span>Up: <a href="index.html">Contents</a></span></div>
 </article>
 </main>

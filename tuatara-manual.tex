@@ -1,4 +1,4 @@
-% Created 2026-12-02 Wed 07:44 with Tuatara, template article
+% Created 2026-12-08 Tue 08:56 with Tuatara, template article
 % Intended LaTeX compiler: xelatex
 %
 % The enhanced export's own look, for a note that sets none of its own
@@ -1971,7 +1971,9 @@ Filling re-flows a paragraph so that no line is longer than the fill column,
 which is 80 as standard. The words stay in order, and the text that starts each
 line (an indent, a \texttt{>} for a quotation, a comment mark) is kept. Each item of a
 list is filled as a paragraph of its own, and its lines go on under its words,
-past the mark and any check box: \texttt{- [ ] a task} continues six columns in.
+past the mark and any check box: \texttt{- [ ] a task} continues six columns in. A
+line with no words, only such marks (a rule of hyphens \texttt{---}, a \texttt{>} alone in a
+quotation), ends a paragraph and is left as it is.
 
 \subsubsection{Commands}
 \label{sec:87}
@@ -2149,6 +2151,8 @@ stays. A line longer than 16 MiB would have its column tried on its first
 
 A selection of any size can be sorted by line, reversed or cleared of duplicate
 lines: past 32 MB or about four million lines the work goes to disk in pieces.
+A piece holds each of its lines whole, so a single line too long for the memory
+free (or of 4 GiB or more) stops the job before it starts, and nothing changes.
 \texttt{sort-\codebreak{}paragraphs}, \texttt{sort-\codebreak{}pages}, \texttt{sort-\codebreak{}regexp-\codebreak{}fields} and the sorts of records
 in a CSV file or a log work in memory alone, up to the same limits. Past them
 they say so and change nothing.
@@ -2275,7 +2279,9 @@ A cut that is too large for the system clipboard (see \texttt{*clipboard-\codebr
 below) stays where it is in the buffer instead of being copied, and the echo
 area says so when you copy it. It stays good after you kill the buffer it came
 from. Text from an encrypted file never goes on the clipboard, and it leaves
-the ring when its buffer is closed.
+the ring when its buffer is closed. A cut kept off the clipboard is still the
+one \texttt{C-y} pastes; what another program copied before it goes on the ring under
+it, for \texttt{M-y}.
 
 A cut that would take part of the text a folded heading hides shows the fold
 instead. Press the same key again to cut.
@@ -3003,7 +3009,9 @@ it has. The character under the cursor is part of the block, so three \texttt{l}
 sizes it. \texttt{y} copies the block, \texttt{d} cuts it and \texttt{c} cuts it and starts INSERT
 state with a cursor on every row, so that what you type goes on every line. \texttt{P}
 (non-modal: \texttt{C-x r y}) pastes the block back as a block, one row to a line.
-\texttt{m v} again, or \texttt{C-g}, ends the rectangle without doing anything.
+\texttt{m v} again, or \texttt{C-g}, ends the rectangle without doing anything. Over lines
+that search filters hide, \texttt{y}, \texttt{d}, \texttt{c} and \texttt{C-x r t} take the rows shown
+only. The hidden rows are not changed and not kept.
 
 \begin{try}
 \textbf{Try it, with a price list}
@@ -3823,12 +3831,14 @@ none & \texttt{M-x forget-\codebreak{}named-\codebreak{}pattern} & \texttt{forge
 \bottomrule
 \end{xltabular}
 
-When a region is active, a search stays inside it, and the text outside is
-faded (\texttt{:search-\codebreak{}outside-\codebreak{}scope}) so that you can see the limit. Everything you
-type at \texttt{C-s} is the pattern, a \texttt{/}, a \texttt{\%} or a \texttt{-} at the start too, so a
-search for \texttt{-foo} finds \texttt{-foo}. A search from many cursors (chapter 5) lets
-the cursors go first, as \texttt{C-g C-g} does, and their selections too, and then
-searches from the real cursor.
+When a region is active, a search stays inside it, and the text outside is faded
+(\texttt{:search-\codebreak{}outside-\codebreak{}scope}) so that you can see the limit. A pattern sees nothing
+past the region’s end: there \texttt{\$}, \texttt{\textbackslash{}b}, \texttt{\textbackslash{}z} and a look ahead match as at the
+end of the text, even in the middle of a line. Everything you type at \texttt{C-s} is
+the pattern, a \texttt{/}, a \texttt{\%} or a \texttt{-} at the start too, so a search for \texttt{-foo}
+finds \texttt{-foo}. A search from many cursors (chapter 5) lets the cursors go first,
+as \texttt{C-g C-g} does, and their selections too, and then searches from the real
+cursor.
 
 \subsection{Replacing}
 \label{sec:144}
@@ -4136,12 +4146,17 @@ file before, and \texttt{foo\textbackslash{}n} does not find a last line that ha
 after it.
 
 Files that are not text are not searched: binary files, UTF-16 text (it holds
-zero bytes), pictures, archives and encrypted files, and files you may not
-read. The question counts them in brackets, as in \texttt{[3 files not searched]},
-and so does the first line of the list. At most \texttt{*search-\codebreak{}files-\codebreak{}lines-\codebreak{}limit*}
-lines are listed. When the search stops there, the question says
-\texttt{[first 2,000 lines only]}, the first line of the list says so too, and
-\texttt{M-g n} says \texttt{Line 5 of the first 2,000 found}.
+zero bytes), pictures, archives and encrypted files, and files you may not read.
+The question counts them in brackets, as in \texttt{[3 files not searched]}, and so
+does the first line of the list. It counts what it skipped too, as in
+\texttt{[12 left out]}, and the first line of the list says how many of each kind:
+hidden, backups, symbolic links and those \texttt{.gitignore} leaves out. A directory
+skipped counts as one. Text in another encoding than UTF-8, such as Latin-1, is
+searched as the bytes stored, so a letter outside ASCII is found only where it
+is written in UTF-8. At most \texttt{*search-\codebreak{}files-\codebreak{}lines-\codebreak{}limit*} lines are listed. When
+the search stops there, the question says \texttt{[first 2,000 lines only]}, the first
+line of the list says so too, and \texttt{M-g n} says
+\texttt{Line 5 of the first 2,000 found}.
 
 Each key you type stops the search before it and starts a new one, even in
 the middle of a pattern that is slow on some line. A pattern that takes more
@@ -4683,7 +4698,7 @@ not saved to its auto-saved copy, as \texttt{n} does above, and ends.
 \endhead
 none & \texttt{C-x k} & \texttt{kill-\codebreak{}buffer} & Kill the current buffer, asking first when it has changes not saved.\\
 none & \texttt{C-x p k} & \texttt{kill-\codebreak{}project-\codebreak{}buffers} & Kill every buffer of the project the current buffer is in (a directory above it holding one of \textbf{PROJECT-ROOT-MARKERS}, .git or .project), its files, its directories listed (C-x d), and the buffers standing in them; after asking, saying how many are modified, each modified one asked about as it goes.\\
-none & \texttt{C-x s} & \texttt{save-\codebreak{}some-\codebreak{}buffers} & Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: the files a rename across a project changed, say.\\
+none & \texttt{C-x s} & \texttt{save-\codebreak{}some-\codebreak{}buffers} & Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: after a rename across a project, the files it changed.\\
 none & \texttt{C-x C-c} & \texttt{save-\codebreak{}buffers-\codebreak{}kill-\codebreak{}editor} & Exit the editor, asking first, once, whether to save the changes of the buffers visiting files, and of those made by C-x n e (SAVE-BEFORE-GOING): y saves them, and stays when a save is refused or fails; n leaves them in auto-saved copies, which M-x recover-file takes back; C-g stays.\\
 \bottomrule
 \end{xltabular}
@@ -5138,7 +5153,8 @@ A count tells a command how many times to do its work, or gives it a number to
 work with. You type \texttt{C-u}, then the number, then the key or command. In NORMAL
 state \texttt{C-u 5 j} moves five lines down. \texttt{C-u} alone means 4 and \texttt{C-u C-u} means
 16, and a minus sign makes the count negative, which turns many commands
-around. Chapter 2 shows counts with moves, and the other chapters name what a
+around. Bound to another key, \texttt{universal-\codebreak{}argument} multiplies the count by 4
+each time in the same way. Chapter 2 shows counts with moves, and the other chapters name what a
 count does for their commands, such as how many cursors to add or how many
 lines to kill. The count is always taken by the command that follows it.
 
@@ -5613,6 +5629,9 @@ came from. \texttt{h}, \texttt{j}, \texttt{k} and \texttt{l} move the cursor as 
 go to the next and the previous section, \texttt{r} lays the page out again if you
 changed the size of the window, and \texttt{q} closes it.
 
+A page has one buffer, \texttt{*Man ls(1)*, however it was asked for (=ls(1)} or
+\texttt{1 ls}); asking for \texttt{ls} alone shows a page already open in any section.
+
 If you open the source of a page, a file such as \texttt{tool.1}, \texttt{M-x man} offers
 that file first, so that you can see what you wrote as it will look.
 
@@ -5695,7 +5714,10 @@ says it is on, and \texttt{M-x debug-\codebreak{}mode} again turns it off. \text
 \texttt{t} turns it on when Tuatara starts, and \texttt{*debug-\codebreak{}log-\codebreak{}limit*} is how many lines
 \texttt{*Debug*} keeps. While nothing shows them, as in a daemon no client looks at,
 about 5,000 lines wait for \texttt{*Debug*}; the oldest are then left out and a line
-says how many, while the file keeps them all.
+says how many, while the file keeps them all. A line of the file that goes
+on from the one before begins with a tab, and a control character in a
+report, as in a file’s name, is written as \texttt{*Debug*} shows it (\texttt{\textasciicircum{}[} for
+escape), so the file can be read in a terminal safely.
 
 \begin{xltabular}{\textwidth}{@{}l l l >{\raggedright\arraybackslash\hsize=1.000\hsize}X@{}}
 \toprule
@@ -6369,6 +6391,7 @@ name, and the list of recent files is updated.
 \texttt{C-x n k} changes only the keywords. It keeps the titles and asks once for new
 keywords, which it gives to the file, or to every marked file when you use it
 in a directory listing. Use it to put a whole month of letters under \texttt{done}.
+Giving no keywords takes them off every file, after a question.
 
 \begin{try}
 \textbf{Try it, with some notes}
@@ -6551,6 +6574,13 @@ over, whatever the file now holds. Answer \texttt{yes} to write it whole.
 When the server refuses the new file for another reason, such as a full disk or
 a quota, nothing is written in place. The save fails, the echo area says why,
 and the file on the server is as it was.
+
+If the connection is lost while the new file is being written, the file on the
+server is as it was, and the new file is left beside it, named as the file
+with a dot before it and random letters after. Tuatara takes it away the next
+time it connects to that server, in this session or a later one: it keeps the
+list in \texttt{remote-\codebreak{}left} in its state directory. Only a plain file on that list
+that still has such a name is taken away, never a link or a directory.
 
 Tuatara keeps the file you work on as a copy under \texttt{\textasciitilde{}/.\codebreak{}cache/\codebreak{}tuatara/\codebreak{}remote/},
 which only you can read. The copy stays in the cache when you kill the buffer,
@@ -6897,7 +6927,11 @@ Say no if you are not sure, since a wiped file cannot be recovered and a solid
 state disk may keep old copies anyway. \texttt{M-x wipe-\codebreak{}file} does that wipe by itself.
 \texttt{M-x gpg-\codebreak{}decrypt-\codebreak{}file} writes a decrypted copy, after warning you that its text
 is then on disk: for one file to a name you give, for several to their names
-without \texttt{.gpg}. To read an encrypted file, open the \texttt{.gpg} file instead.
+without \texttt{.gpg}. Of several that would get one name (\texttt{a.gpg} and \texttt{a.asc}), only
+the first is decrypted and the others are named as left out. To read an
+encrypted file, open the \texttt{.gpg} file instead. While its buffer still waits for
+the passphrase, or shows that it could not be decrypted, nothing is saved from
+it, so those words never take the place of the encrypted file.
 
 You can also encrypt part of a buffer. Select some text and use
 \texttt{M-x gpg-\codebreak{}encrypt-\codebreak{}region}. The text becomes a block that starts with
@@ -7133,7 +7167,9 @@ for every file in that command. \texttt{--hex} opens them in the hex view instea
 text. A single \texttt{-} reads what another program sends: \texttt{ls | tuatara -} shows the
 output in a buffer called \texttt{*stdin*}. After \texttt{--}, every word is a file, so
 \texttt{tuatara -- -odd.\codebreak{}txt} opens a file named \texttt{-odd.\codebreak{}txt}. Options may stand anywhere
-before \texttt{--}. \texttt{--safe} and \texttt{--hex} hold for every file of the call.
+before \texttt{--}. \texttt{--safe} and \texttt{--hex} hold for every file of the call, and are
+refused with \texttt{--diff}, \texttt{--merge} and \texttt{--tutor}, which open no files of their
+own.
 
 \texttt{tuatara --tutor} starts in the tutor, chapter 8. \texttt{tuatara -Q}, or \texttt{--no-\codebreak{}init},
 starts without the init file and so without packages. What Tuatara keeps
@@ -7943,9 +7979,10 @@ it to \texttt{nil}, every deletion is for good, after asking twice.
 \texttt{g t} lists the trash, as the buffer list lists buffers: a section for your
 own trash and a section for each drive that has one. The thing that was put
 in last is at the top, and each line says when it was deleted and where it
-was. In the list, \texttt{R} puts the marked things back where they were, \texttt{D}
-deletes them for good and \texttt{x} deletes those marked with \texttt{D}. \texttt{X} empties the
-whole trash and asks twice. \texttt{RET} opens a thing safely so that you can look
+was. In the list, \texttt{R} puts the marked things back where they were, in the
+background as a rimu operation that ends with \texttt{Put back 2 files; left alone:}
+and what was not put back, \texttt{D} deletes them for good and \texttt{x} deletes those
+marked with \texttt{D}. \texttt{X} empties the whole trash and asks twice. \texttt{RET} opens a thing safely so that you can look
 at it before you decide. \texttt{q} returns to your directory.
 
 A file that you trash on a USB stick goes to the stick’s own trash and comes
@@ -9217,7 +9254,9 @@ are shown by their codes. Control characters and terminal escape sequences are
 shown as text, such as \texttt{\textasciicircum{}[}, and do nothing. The line and paragraph separators
 are shown by their codes, \texttt{<2028>} and \texttt{<2029>}, in every buffer, so that no
 text is drawn on the row below. A file name from elsewhere shows each of these
-by its code in lists, prompts and messages, the tags of a flag apart. Text
+by its code in lists, prompts and messages, the tags of a flag apart. So does
+what a program or an error says when it is kept to one line, in a message or
+the debug log, a line separator or a mark that turns text round among it. Text
 copied in Tuatara on another machine and pasted here loses only the marks that
 turn text round and the zero-width characters that belong to no language’s
 text (U+200B, U+2060 to U+2064 and the byte-order mark). A soft hyphen or a
@@ -9257,6 +9296,26 @@ C-s} never writes it to its file, here or on another machine: the echo area
 says so. \texttt{C-x C-w} saves it as another file, never as the file itself under
 another name: a link to it, a second name of it, or a path that leads to it
 another way is refused, and the echo area says the file was not written over.
+
+The buffer then visits the copy, and \texttt{C-x C-s} saves the copy. The file you
+first opened safely is still never written from it, under any name. What
+happens to the copy depends on what it holds:
+
+\begin{itemize}
+\item A copy of text asks \texttt{Keep the copy safe? (y or n)}. \texttt{y}, or \texttt{RET}, keeps it
+  opened safely, and editable where you may write it. \texttt{n} opens it as an
+  ordinary file: it gets its mode, and its file settings are read as
+  \texttt{*file-\codebreak{}local-\codebreak{}variables*} says. Answer \texttt{n} only when you trust what the text
+  says.
+\item A copy of a file’s own bytes, a binary file or a file of evidence, is not
+  asked about. It stays opened safely, because it holds everything the file
+  held, macros included, and the echo area says so.
+\end{itemize}
+
+The same question comes when you save an Office document read as text
+(chapter 16) with \texttt{C-x C-w}. That copy holds only the text, so the document’s
+macros, links and pictures are left behind.
+
 \texttt{M-x end-\codebreak{}safe-\codebreak{}visit} opens the file as usual: it gets its mode, its colours and
 version control, and it is editable if you may write the file. Your cursor
 position, your unsaved changes and your undo history stay as they are. A file
@@ -9483,12 +9542,14 @@ byte shows). A copy that differs is taken away. Nothing is written over a file
 that is already there. Next to the copies is a log,
 \texttt{copied-\codebreak{}from-\codebreak{}evidence-\codebreak{}DATE-\codebreak{}TIME.\codebreak{}log}, readable by you alone. It says for each
 file what it was, where it came from, its size, both sums and the time. A
-directory is not copied: mark the files in it.
+control character in a name is written as \texttt{\textasciicircum{}J} and the like, so that each file
+keeps one line. A directory is not copied: mark the files in it.
 
 Saving a file of evidence under a new name in your work directory with \texttt{C-x C-w}
-is also a copy. The buffer then visits the copy. It is still opened safely,
-because the text is the evidence’s, but the word \texttt{Evidence} is gone and you can
-edit it. Use \texttt{M-x end-\codebreak{}safe-\codebreak{}visit} when you decide it is safe to open as usual.
+is also a copy, and nothing is asked. The buffer then visits the copy. It is
+still opened safely, because it holds the evidence’s own bytes, but the word
+\texttt{Evidence} is gone, you can edit it, and \texttt{C-x C-s} saves the copy. Use
+\texttt{M-x end-\codebreak{}safe-\codebreak{}visit} when you decide it is safe to open as usual.
 
 \subsubsection{What the guard does not cover}
 \label{sec:312}
@@ -9543,7 +9604,8 @@ with \texttt{chmod -R a-w evidence/}. Tuatara’s guard does not replace it.
    refused: the echo area says the file is opened safely and stays so, being
    evidence.
 \item Press \texttt{C-x C-w} and type \texttt{\textasciitilde{}/cases/\codebreak{}2026-0001/\codebreak{}work/\codebreak{}report.\codebreak{}txt} and \texttt{RET}. The
-   copy is written. The buffer is now the copy: \texttt{Evidence} is gone.
+   copy is written, nothing asked. The buffer is now the copy: \texttt{Evidence} is
+   gone, \texttt{Safe} stays.
 \item Open the original again, and press \texttt{M-x copy-\codebreak{}from-\codebreak{}evidence}. Give
    \texttt{\textasciitilde{}/cases/\codebreak{}2026-0001/\codebreak{}work/\codebreak{}more/} as the directory. Look in it with \texttt{C-x d} for the
    copy and the log.
@@ -9668,7 +9730,8 @@ starts with nothing in its environment but its own, in a process group of its
 own, held to its own time and memory as a decoder outside is, and under the
 same refusal of system calls, so it cannot make a new room either. Within the
 room, Landlock holds each program to its own files: it reads the system’s
-programs, libraries and settings (\texttt{/usr}, \texttt{/etc}), \texttt{/proc}, the few devices
+programs, libraries and settings (\texttt{/usr}, and of \texttt{/etc} only
+\texttt{ld.\codebreak{}so.\codebreak{}cache}, \texttt{alternatives} and \texttt{fonts}), \texttt{/proc}, the few devices
 every program needs and what it is given, and writes only in a new directory
 made for that one run, its home and its place for scratch files, and in an
 empty directory of its own when the package gives it one; no two runs share
@@ -12158,7 +12221,8 @@ typing \texttt{[} right after the bullet and its space (\texttt{- [}) makes the 
 bracket is typed like any other character and you write the box yourself.
 
 \texttt{C-c C-c} on the item’s line ticks the box, which then reads \texttt{[X]}, or clears
-it again. In NORMAL state \texttt{RET} on the line goes round three states: empty,
+it again. A counter before the box, as in \texttt{1. [@3] [ ] Buy milk}, is left as it
+is, and \texttt{C-c C-c}, \texttt{RET} and the agenda find the box after it. In NORMAL state \texttt{RET} on the line goes round three states: empty,
 \texttt{[-]} for half done, and ticked.
 
 \texttt{*org-\codebreak{}return-\codebreak{}cycles-\codebreak{}checkboxes*} is the setting for \texttt{RET}. At \texttt{t}, the
@@ -12625,6 +12689,9 @@ nothing, only \texttt{RET} & Today\\
 \texttt{first monday every month} & That day of each month\\
 \bottomrule
 \end{xltabular}
+
+A number after a full date is not read as a day: \texttt{2026-10-20 14} names no
+date, so write the time with its minutes, \texttt{2026-10-20 14:00}.
 
 A time from now is a number with a unit: \texttt{50m}, \texttt{1h3m}, \texttt{90m}, \texttt{2h}, \texttt{10s}
 or \texttt{1d}. It is written as the timestamp it comes to, rounded up to the next
@@ -13228,7 +13295,8 @@ none & \texttt{r} & A reminder, after asking what and when & Under Reminders in 
 \bottomrule
 \end{xltabular}
 
-“Your agenda file” is the first file named in \texttt{*org-\codebreak{}agenda-\codebreak{}files*}. After
+“Your agenda file” is the first file named in \texttt{*org-\codebreak{}agenda-\codebreak{}files*}, or,
+when that holds none, the first one the agenda’s file functions give. After
 you choose a template, a window called \texttt{*Capture*} opens below, in INSERT
 state, with the template filled in. Its top line tells you the keys. Write
 what you have to say and finish with one of them.
@@ -13651,7 +13719,7 @@ the place it leads to first and the words to show second:
 Tuatara shows only the words, in the colour of a link. \texttt{C-c C-x L} shows
 every link of the buffer as it is written, and the same key hides them again.
 
-\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash\hsize=0.605\hsize}X >{\raggedright\arraybackslash\hsize=1.395\hsize}X@{}}
+\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash\hsize=0.553\hsize}X >{\raggedright\arraybackslash\hsize=1.447\hsize}X@{}}
 \toprule
 \textbf{Written} & \textbf{Leads to}\\
 \midrule
@@ -13662,6 +13730,7 @@ every link of the buffer as it is written, and the same key hides them again.
 \texttt{[[file:\codebreak{}chores.\codebreak{}org]]} & Another file\\
 \texttt{[[file:\codebreak{}chores.\codebreak{}org::*Mow the lawn]]} & A heading in another file\\
 \texttt{[[https://\codebreak{}orgmode.\codebreak{}org][Org]]} & A web page\\
+\texttt{[[mailto:\codebreak{}ann@\codebreak{}example.\codebreak{}org]]} & The mail program, given only the fields \texttt{to}, \texttt{cc}, \texttt{bcc}, \texttt{subject}, \texttt{body} and \texttt{in-\codebreak{}reply-to}\\
 \bottomrule
 \end{xltabular}
 
@@ -14496,6 +14565,9 @@ as it is now.
 From an Org file, \texttt{M-x show-\codebreak{}line-\codebreak{}in-\codebreak{}pdf} does the same for a PDF exported in
 this session, exporting it again the same way when the note has changed, and
 \texttt{C-c C-v} in the PDF then opens the Org file, not the \LaTeX{} written from it.
+When only a subtree or the selected lines were exported and they have changed,
+it says so and leaves the export to you, as the part cannot be told again from
+what is selected now.
 There is no key for it in Org files.
 
 When the PDF was made some other way, without the note of where the lines
@@ -14616,8 +14688,14 @@ A box is of little use if the same name stands in plain text two pages
 later. \texttt{M-x export-\codebreak{}check-\codebreak{}redactions} looks for every hidden text that also
 appears unhidden and lists the places. It finds a name split over two lines,
 tied with \texttt{\textasciitilde{}} or written with a no-break space, and each long word of a hidden
-name alone: hiding “Dr Otago” finds “Otago” written elsewhere. It looks in the background, so you can
-go on writing; the list comes when it is done. The export runs the same check in
+name alone: hiding “Dr Otago” finds “Otago” written elsewhere, and so does
+hiding “Otago: the suspect”, “Otago/Smith” or “Smith-Otago”. A name is found
+however it is written: with its letters composed or decomposed (Å as one
+character or as A and a ring), with a soft hyphen or a zero-width space in
+it, with a curly apostrophe, and in a \LaTeX{} file with its letters written as
+commands (\texttt{J\textbackslash{}"org}, \texttt{\textbackslash{}AA sa}) or broken by \texttt{\textbackslash{}-}, \texttt{\{\}} or a comment at a
+line end. It looks in the background, so you can go on writing; the list
+comes when it is done. The export runs the same check in
 the background before it writes anything, and when it finds such a place
 it lists them and asks whether to go on. Only the enhanced export hides
 text. The plain export refuses a note that asks for it.
@@ -14642,7 +14720,7 @@ Each setup file is read once for an export, the first time it is named. A
 setup file named again, by the note or by another setup file, adds nothing the
 second time, so setup files that name each other cannot make an export read
 them over and over. Bibliography files are held to the same directories, and
-one named without an ending is looked for with \texttt{.bib} added, as Bib\TeX{} looks
+one named without an ending is looked for with \texttt{.bib} added, as BibTeX looks
 for it.
 
 {\footnotesize
@@ -16670,14 +16748,14 @@ none & \texttt{C-x / L} & \texttt{list-\codebreak{}toggle-\codebreak{}header-\co
 \textbf{Face} & \textbf{What it paints}\\
 \midrule
 \endhead
-\texttt{:csv-\codebreak{}column-0} & Delimited data: columns 0, 8, 16 \ldots{}\\
-\texttt{:csv-\codebreak{}column-1} & Delimited data: columns 1, 9, 17 \ldots{}\\
-\texttt{:csv-\codebreak{}column-2} & Delimited data: columns 2, 10, 18 \ldots{}\\
-\texttt{:csv-\codebreak{}column-3} & Delimited data: columns 3, 11, 19 \ldots{}\\
-\texttt{:csv-\codebreak{}column-4} & Delimited data: columns 4, 12, 20 \ldots{}\\
-\texttt{:csv-\codebreak{}column-5} & Delimited data: columns 5, 13, 21 \ldots{}\\
-\texttt{:csv-\codebreak{}column-6} & Delimited data: columns 6, 14, 22 \ldots{}\\
-\texttt{:csv-\codebreak{}column-7} & Delimited data: columns 7, 15, 23 \ldots{}\\
+\texttt{:csv-\codebreak{}column-0} & Delimited data: the 1st, 9th, 17th \ldots{}\\
+\texttt{:csv-\codebreak{}column-1} & Delimited data: the 2nd, 10th, 18th \ldots{}\\
+\texttt{:csv-\codebreak{}column-2} & Delimited data: the 3rd, 11th, 19th \ldots{}\\
+\texttt{:csv-\codebreak{}column-3} & Delimited data: the 4th, 12th, 20th \ldots{}\\
+\texttt{:csv-\codebreak{}column-4} & Delimited data: the 5th, 13th, 21st \ldots{}\\
+\texttt{:csv-\codebreak{}column-5} & Delimited data: the 6th, 14th, 22nd \ldots{}\\
+\texttt{:csv-\codebreak{}column-6} & Delimited data: the 7th, 15th, 23rd \ldots{}\\
+\texttt{:csv-\codebreak{}column-7} & Delimited data: the 8th, 16th, 24th \ldots{}\\
 \texttt{:csv-\codebreak{}separator} & Delimited data coloured sparsely (set-colouring): the separators between fields.\\
 \bottomrule
 \end{xltabular}
@@ -17098,6 +17176,8 @@ works out how much memory the drawing needs. A picture that needs more than
 what it would take. The standard is 4 GB, enough for a photo of about 85
 million pixels. This guards against a small file that claims to be an enormous
 picture.
+A picture with a side over 32,767 pixels is not drawn, whether it comes from a
+file or from a window’s editor.
 
 \begin{try}
 \textbf{Try it, with a holiday photo}
@@ -17365,6 +17445,12 @@ and cells of a workbook, the slides of a presentation. That is the view for
 copying a paragraph out, or for searching a workbook for a number. It is
 read-only. \texttt{T} there goes back to the pages.
 
+\texttt{C-x C-w} saves the text as a file of its own; the document is never written.
+It asks \texttt{Keep the copy safe? (y or n)}: \texttt{y}, or \texttt{RET}, keeps the copy opened
+safely, \texttt{n} opens it as an ordinary Org file, its file settings read as
+\texttt{*file-\codebreak{}local-\codebreak{}variables*} says. The copy holds only the text, so the
+document’s macros, links and pictures are left behind (chapter 12).
+
 Without LibreOffice, the document opens as text straight away, and the echo
 area says why. You can ask for that always by setting \texttt{*office-\codebreak{}view-\codebreak{}pages*}
 to \texttt{nil}, which also means LibreOffice is never run. The older kinds of Office
@@ -17624,8 +17710,12 @@ screen high. If you were looking at \texttt{\textasciitilde{}/letters/\codebreak
 
 Each \texttt{M-x terminal} opens another terminal, with a name of its own:
 \texttt{*terminal*}, \texttt{*terminal*<2>}, and so on. When the program ends, for example
-when you type \texttt{exit}, the buffer and its window go with it. Killing the
-buffer with \texttt{C-x k} ends the program too, without asking.
+when you type \texttt{exit}, the buffer and its window go with it, and the echo area
+says how it ended. The buffer goes when the shell ends, also while a program the
+shell left running in the background (a job, or one started with \texttt{nohup}) still
+holds the terminal. That program is told that the terminal is gone, as a closed
+terminal window tells it. Killing the buffer
+with \texttt{C-x k} ends the program too, without asking.
 
 A terminal opened from a file you opened safely (chapter 12), or from a
 directory you listed as safe or as evidence, starts in your home directory
@@ -18294,7 +18384,8 @@ explains the safe visit.
 A \emph{client} is one screen showing the daemon, with a frame of its own and
 buffers of its own. When you close a client, its buffers stay in the daemon.
 Another client can take them up. A client started while the daemon is still
-starting waits for it and says so.
+starting waits for it and says so. One that is greeted while the daemon stops
+is told \texttt{The daemon is stopping}.
 
 \subsubsection{Names for several daemons}
 \label{sec:524}
@@ -18480,7 +18571,10 @@ choose.
 
 The buffers of encrypted files are an exception. They close with their client,
 and what was copied from them goes too, so that their text does not outlive
-the person who opened them.
+the person who opened them. One with changes not saved is asked about first:
+\texttt{s} saves it, \texttt{l} closes it without saving, \texttt{C-g} keeps the client. When the
+save is refused, the client stays; when it goes on in the background, the
+client closes once it is done.
 
 \subsubsection{Commands and settings for clients}
 \label{sec:532}
@@ -19560,8 +19654,9 @@ Its manual is at
 \subsubsection{csv-columns}
 \label{sec:573}
 csv-columns rearranges the columns of every record the way awk’s \texttt{print}
-does. \texttt{C-c r a} asks for the columns, counted from 0, so that \texttt{\$0,\$2,\$1} swaps
-the second and third. It needs nothing installed. A large file is done in the
+does. \texttt{C-c r a} asks for the columns, numbered as \texttt{*column-\codebreak{}number-\codebreak{}start*}
+says, from 1 by default, so that \texttt{\$1,\$3,\$2} swaps the second and third. It
+needs nothing installed. A large file is done in the
 background, and each run is one step to undo.
 Its manual is at
 \href{https://tuatara-editor.github.io/tuatara-csv-columns/}{tuatara-editor.github.io/tuatara-csv-columns}.
@@ -20739,7 +20834,7 @@ October, and the calendar shows its month.
 Days that have something on them are marked. An agenda entry (chapter 14) marks
 its day, and a journal entry (the next section) underlines it. \texttt{RET} on a day
 opens what it is marked for. When a day has both, Tuatara asks which, and each
-answer is one key. \texttt{n} opens the journal entry for the day at the cursor, or
+answer is one key, or a number for an opener that has no key. \texttt{n} opens the journal entry for the day at the cursor, or
 makes it. \texttt{m} marks the days that have agenda entries and \texttt{u} takes the marks
 off. \texttt{p d} says which day of the year the cursor is on, and \texttt{p c} says the week
 and the ISO date.
@@ -20785,7 +20880,7 @@ none & \texttt{.}, \texttt{C-c .} & \texttt{calendar-\codebreak{}goto-\codebreak
 none & \texttt{g d} & \texttt{calendar-\codebreak{}goto-\codebreak{}date} & Move point to a date asked for: 2026-12-24, 2026-12, or as any date asked for is read (tomorrow, fri, +3d, dec 24).\\
 none & \texttt{M-x calendar-\codebreak{}jump-\codebreak{}back} & \texttt{calendar-\codebreak{}jump-\codebreak{}back} & Go back to the day point was on before it last moved; again, and back to the day after once more.\\
 none & \texttt{o}, \texttt{C-c o} & \texttt{calendar-\codebreak{}other-\codebreak{}month} & Show the months around a month asked for, point on its first day: jan ’27 (or jan 27, january 2027) for January 2027, jan for this year’s, 2027-03, or a date (2027-03-14, fri, +3m) for its month.\\
-none & \texttt{RET} & \texttt{calendar-\codebreak{}open-\codebreak{}day} & Open what the day at point is marked for: its agenda, its journal entry, whichever it has (\textbf{CALENDAR-DAY-OPENERS}); with more than one, asked which, each by the key that opens it alone.\\
+none & \texttt{RET} & \texttt{calendar-\codebreak{}open-\codebreak{}day} & Open what the day at point is marked for: its agenda, its journal entry, whichever it has (\textbf{CALENDAR-DAY-OPENERS}); with more than one, asked which, each by the key that opens it alone, or by its number when it has none.\\
 none & \texttt{n}, \texttt{C-c n} & \texttt{calendar-\codebreak{}journal-\codebreak{}entry} & Open the journal’s entry for the calendar’s day at point, or make it: the calendar leaves its window, the entry shown where you were.\\
 none & \texttt{m}, \texttt{C-c m} & \texttt{calendar-\codebreak{}mark-\codebreak{}days} & Mark the days with agenda entries in the calendar (as standard, with \textbf{CALENDAR-MARK-DAYS}).\\
 none & \texttt{u}, \texttt{C-c u} & \texttt{calendar-\codebreak{}unmark} & Take the marks off the calendar’s days, until m puts them back.\\
@@ -21768,7 +21863,7 @@ none & \texttt{n}, \texttt{C-c n} & \texttt{calendar-\codebreak{}journal-\codebr
 none & \texttt{M-x calendar-\codebreak{}jump-\codebreak{}back} & \texttt{calendar-\codebreak{}jump-\codebreak{}back} & Go back to the day point was on before it last moved; again, and back to the day after once more.\\
 none & \texttt{m}, \texttt{C-c m} & \texttt{calendar-\codebreak{}mark-\codebreak{}days} & Mark the days with agenda entries in the calendar (as standard, with \textbf{CALENDAR-MARK-DAYS}).\\
 none & \texttt{<next>} & \texttt{calendar-\codebreak{}next-\codebreak{}months} & Show the months after those shown, as many as are shown (\textbf{CALENDAR-MONTHS}, three as standard); with a count, that many times as many.\\
-none & \texttt{RET} & \texttt{calendar-\codebreak{}open-\codebreak{}day} & Open what the day at point is marked for: its agenda, its journal entry, whichever it has (\textbf{CALENDAR-DAY-OPENERS}); with more than one, asked which, each by the key that opens it alone.\\
+none & \texttt{RET} & \texttt{calendar-\codebreak{}open-\codebreak{}day} & Open what the day at point is marked for: its agenda, its journal entry, whichever it has (\textbf{CALENDAR-DAY-OPENERS}); with more than one, asked which, each by the key that opens it alone, or by its number when it has none.\\
 none & \texttt{o}, \texttt{C-c o} & \texttt{calendar-\codebreak{}other-\codebreak{}month} & Show the months around a month asked for, point on its first day: jan ’27 (or jan 27, january 2027) for January 2027, jan for this year’s, 2027-03, or a date (2027-03-14, fri, +3m) for its month.\\
 none & \texttt{<prior>} & \texttt{calendar-\codebreak{}previous-\codebreak{}months} & Show the months before those shown, as many as are shown (\textbf{CALENDAR-MONTHS}, three as standard); with a count, that many times as many.\\
 none & \texttt{p d} & \texttt{calendar-\codebreak{}print-\codebreak{}day-\codebreak{}of-\codebreak{}year} & Say which day of its year the day at point is.\\
@@ -22715,7 +22810,7 @@ none & \texttt{C-x w R} & \texttt{rotate-\codebreak{}windows-\codebreak{}back} &
 none & \texttt{C-x C-s} & \texttt{save-\codebreak{}buffer} & Save the current buffer to its file, asking for one if it has none, as C-x C-f asks.\\
 none & \texttt{C-x C-c} & \texttt{save-\codebreak{}buffers-\codebreak{}kill-\codebreak{}editor} & Exit the editor, asking first, once, whether to save the changes of the buffers visiting files, and of those made by C-x n e (SAVE-BEFORE-GOING): y saves them, and stays when a save is refused or fails; n leaves them in auto-saved copies, which M-x recover-file takes back; C-g stays.\\
 none & \texttt{M-x save-\codebreak{}named-\codebreak{}pattern} & \texttt{save-\codebreak{}named-\codebreak{}pattern} & Save a pattern under a name, so that \texttt{[[:\codebreak{}NAME:]]} stands for it in every regular expression searched for after, in this session and the next: the pattern is asked for as a filter’s is, M-r switching between a regular expression and literal text, then its name, small letters and then digits too, and what it finds, in words.\\
-none & \texttt{C-x s} & \texttt{save-\codebreak{}some-\codebreak{}buffers} & Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: the files a rename across a project changed, say.\\
+none & \texttt{C-x s} & \texttt{save-\codebreak{}some-\codebreak{}buffers} & Save every buffer visiting a file with changes not saved, after asking once, the files named beside the question: after a rename across a project, the files it changed.\\
 none & \texttt{<wheel-\codebreak{}up>}, \texttt{<wheel-\codebreak{}down>} & \texttt{scroll-\codebreak{}by-\codebreak{}wheel} & Scroll the window under the mouse, else the selected one, as the mouse wheel turned: \textbf{WHEEL-SCROLL-LINES} lines on for <wheel-down>, back for <wheel-up>; that window’s point stays in view.\\
 none & \texttt{M-v}, \texttt{<prior>} & \texttt{scroll-\codebreak{}down-\codebreak{}command} & Scroll the window backward by nearly a screenful: by the rows it shows, where long lines wrap.\\
 none & \texttt{C-M-v} & \texttt{scroll-\codebreak{}other-\codebreak{}window} & Scroll the next window forward by nearly a screenful, leaving the selected one as it is.\\

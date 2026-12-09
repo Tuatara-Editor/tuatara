@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.55</small>
+<small>for version 0.90.56</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -504,7 +504,7 @@ passed.</p>
 <p>If Tuatara stops without your saving, whether because of a crash, a power cut or
 a quit without saving, the copy stays. When you open the file again, Tuatara
 tells you it holds changes that are newer than the file. <kbd>M-x recover-file</kbd>
-takes them into the buffer, after asking. They arrive as one edit. <kbd>C-/</kbd> (modal:
+takes them into the buffer, after asking. They arrive as one edit. <kbd>C-x u</kbd> (modal:
 <kbd>u</kbd>) takes it back if you change your mind, and <kbd>C-x C-s</kbd> writes it to the file
 if you do not.</p>
 <p>You can also see every copy that is waiting with <kbd>M-x auto-saves-manager</kbd>. The
@@ -546,7 +546,7 @@ you can point it at a directory on another drive. <code>*auto-save-idle*</code> 
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>M-x auto-saves-manager</kbd></td><td><code>auto-saves-manager</code></td><td>List the auto-saved copies of changes not saved (<strong>AUTO-SAVE-DIRECTORY</strong>), the newest first, those newer than their file in a section before the rest: after a crash or a quit without saving, what can be taken back.</td></tr>
-<tr><td>none</td><td><kbd>M-x recover-file</kbd></td><td><code>recover-file</code></td><td>Take into the current buffer the changes auto-saved for its file (<strong>AUTO-SAVE</strong>) after asking, as one edit: C-/ takes it back, a save writes it to the file.</td></tr>
+<tr><td>none</td><td><kbd>M-x recover-file</kbd></td><td><code>recover-file</code></td><td>Take into the current buffer the changes auto-saved for its file (<strong>AUTO-SAVE</strong>) after asking, as one edit: C-x u takes it back, a save writes it to the file.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>

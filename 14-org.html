@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.55</small>
+<small>for version 0.90.56</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -1118,7 +1118,7 @@ entry in the setting is a pattern to copy.</p>
 <tr><td>none</td><td><kbd>g l</kbd></td><td><code>org-agenda-previous-view</code></td><td>Go back to the view or span the agenda showed before this one, point on the line it was on, as cd - goes back to the directory before: pressed again, return.</td></tr>
 <tr><td>none</td><td><kbd>L</kbd>, <kbd>C-c L</kbd></td><td><code>org-agenda-log-mode</code></td><td>List what was closed and clocked on each day too, or no longer; <strong>ORG-AGENDA-LOG-MODE</strong> says how the agenda starts.</td></tr>
 <tr><td>none</td><td><kbd>c</kbd>, <kbd>C-c c</kbd></td><td><code>org-agenda-goto-calendar</code></td><td>Show the calendar on the day of the agenda line at point.</td></tr>
-<tr><td>none</td><td><kbd>a</kbd>, <kbd>C-c a</kbd></td><td><code>org-calendar-goto-agenda</code></td><td>Show the agenda of the week holding the calendar's day at point, point on that day.</td></tr>
+<tr><td>none</td><td><kbd>a</kbd></td><td><code>org-calendar-goto-agenda</code></td><td>Show the agenda of the week holding the calendar's day at point, point on that day.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -1138,7 +1138,7 @@ entry in the setting is a pattern to copy.</p>
 <tr><td>none</td><td><kbd>C-c O</kbd></td><td><code>org-agenda-clock-out</code></td><td>Clock out, as C-c C-x O does, from the agenda: the clock's file saved at once when it is one of <strong>ORG-AGENDA-AUTOSAVE-FILES</strong>.</td></tr>
 <tr><td>none</td><td><kbd>C-c C</kbd></td><td><code>org-agenda-clock-cancel</code></td><td>Cancel the clock, as C-c C-x C does, from the agenda: the clock's file saved at once when it is one of <strong>ORG-AGENDA-AUTOSAVE-FILES</strong>.</td></tr>
 <tr><td>none</td><td><kbd>C-c J</kbd>, <kbd>C-x a j</kbd>, <kbd>C-c C-x J</kbd></td><td><code>org-clock-goto</code></td><td>Go to the task the clock runs on (C-c C-x J, in the agenda C-c J, from any buffer C-x a j): its file opened again when its buffer was killed; with none running, one left open in the agenda files, as after a restart, runs again (ORG-CLOCK-RUNNING).</td></tr>
-<tr><td>none</td><td><kbd>u</kbd>, <kbd>C-/</kbd>, <kbd>C-_</kbd></td><td><code>org-agenda-undo</code></td><td>Undo the last change made from this agenda, in the file it was made in, and draw the agenda again; when the file was changed there since, nothing is undone and you are told to undo in the file first.</td></tr>
+<tr><td>none</td><td><kbd>u</kbd>, <kbd>C-c u</kbd>, <kbd>C-x u</kbd></td><td><code>org-agenda-undo</code></td><td>Undo the last change made from this agenda, in the file it was made in, and draw the agenda again; when the file was changed there since, nothing is undone and you are told to undo in the file first.</td></tr>
 <tr><td>none</td><td><kbd>s</kbd>, <kbd>C-c s</kbd></td><td><code>org-agenda-save-all-buffers</code></td><td>Save the buffers of the agenda files (<strong>ORG-AGENDA-FILES</strong>, and those added to them) with changes not saved, those the agenda changed among them; other Org buffers are left as they are (M-x org-save-all-org-buffers saves them all).</td></tr>
 <tr><td>none</td><td><kbd>M-x org-save-all-org-buffers</kbd></td><td><code>org-save-all-org-buffers</code></td><td>Save every Org buffer with changes not saved: those the agenda changed among them, and any other.</td></tr>
 <tr><td>none</td><td><kbd>i</kbd>, <kbd>C-c i</kbd></td><td><code>org-capture-on-day</code></td><td>Capture, as C-x a c does, for the day at point in the calendar or on the agenda (the day of its line, or of the date above it), so that the agenda lists the entry that day: the template's %t and %T are that day's date, and a template with neither gets that date on the line after its heading.</td></tr>
@@ -1700,12 +1700,16 @@ cursor onto the picture's line and the link shows again, so that you can
 change it; move off and the picture comes back.</p>
 <p>Pictures are drawn in the background, only those you can see, by the same
 program that draws a picture you open, shut in the sandbox. The size is read
-from the file first, so the rows are held at once and the text does not jump
-when the picture arrives. A picture on a network drive (NFS, SMB, sshfs and
-other FUSE drives) has its size read in the background too, so that a server
-that is slow or gone never holds up the editor: its link shows until the size
-is known, then the picture. One that cannot be read stays a link, and is
-tried again half a minute later. A file opened safely never shows its
+from the file's header first, in the background too, so that a drive that is
+asleep, or a network drive (NFS, SMB, sshfs and other FUSE drives) whose
+server is slow or gone, never holds up the editor. The link shows until the
+size is known, most often for a moment only; then the rows are held, and the
+text does not move again when the picture arrives. When reading the sizes
+takes longer than a second, the mode line's P lights until it is done. While
+the note is drawn, the files are looked at again every five seconds, those
+of each drive together, so a picture changed on disk is shown anew; on a
+network drive every half minute. One that cannot be read stays a link, and
+is tried again half a minute later. A file opened safely never shows its
 pictures.</p>
 <p>The <code>#+ATTR_ORG:</code> line above the link says how large the picture is and
 where it stands, as Org reads it:</p>

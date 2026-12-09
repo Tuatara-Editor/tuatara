@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.55</small>
+<small>for version 0.90.56</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -77,7 +77,7 @@ behind.</p>
    line. Press <kbd>v</kbd>, then <kbd>w w</kbd>. The first words of the line are selected. Press
    <kbd>C-g</kbd> to let go. 3. Press <kbd>V</kbd>. The whole line is selected. Press <kbd>J</kbd>
    (non-modal: <kbd>C-z J</kbd>). The line below is selected too. Press <kbd>d</kbd>. Both lines
-   are cut. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to undo. 4. Press <kbd>V</kbd> on the second
+   are cut. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to undo. 4. Press <kbd>V</kbd> on the second
    line, then <kbd>K</kbd>: the line above joins the selection. Press <kbd>C-g</kbd>. (<kbd>K</kbd> alone,
    with nothing selected, only moves up.) 5. Press <kbd>%</kbd>. The whole buffer is
    selected. Press <kbd>C-g</kbd>.</li>
@@ -89,10 +89,10 @@ behind.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>v</kbd></td><td>none</td><td><code>start-selection</code></td><td>Starts a selection at the cursor. Any move stretches it.</td></tr>
+<tr><td><kbd>v</kbd></td><td><kbd>C-z v</kbd></td><td><code>start-selection</code></td><td>Starts a selection at the cursor. Any move stretches it.</td></tr>
 <tr><td><kbd>V</kbd></td><td><kbd>C-z V</kbd></td><td><code>select-lines</code></td><td>Selects the cursor's line. Pressed with a line selection live, it lets go.</td></tr>
 <tr><td><kbd>J</kbd>, <kbd>K</kbd></td><td><kbd>C-z J</kbd>, <kbd>C-z K</kbd></td><td><code>select-next-line</code> and <code>select-previous-line</code></td><td>Move down or up a line, adding it to a line selection. Without one they only move.</td></tr>
-<tr><td><kbd>%</kbd></td><td>none</td><td><code>select-whole-buffer</code></td><td>Selects everything, the cursor at the start.</td></tr>
+<tr><td><kbd>%</kbd></td><td><kbd>C-z %</kbd></td><td><code>select-whole-buffer</code></td><td>Selects everything, the cursor at the start.</td></tr>
 <tr><td>none</td><td><kbd>C-x h</kbd></td><td><code>mark-whole-buffer</code></td><td>The same with the Emacs keys, the cursor at the start and the mark at the end.</td></tr>
 </tbody></table></div>
 <p>With a line selection, <kbd>j</kbd> and <kbd>k</kbd> (non-modal: <kbd>C-n</kbd>, <kbd>C-p</kbd>) move a
@@ -103,11 +103,11 @@ NORMAL state to let go of any selection.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><kbd>v</kbd></td><td>none</td><td><code>start-selection</code></td><td>Start a selection at point: any motion extends it.</td></tr>
+<tr><td><kbd>v</kbd></td><td><kbd>C-z v</kbd></td><td><code>start-selection</code></td><td>Start a selection at point: any motion extends it.</td></tr>
 <tr><td><kbd>V</kbd></td><td><kbd>C-z V</kbd></td><td><code>select-lines</code></td><td>Start a line selection anchored on the current line, or cancel a live one.</td></tr>
 <tr><td><kbd>J</kbd></td><td><kbd>C-z J</kbd></td><td><code>select-next-line</code></td><td>Move down, extending the line selection if one is active.</td></tr>
 <tr><td><kbd>K</kbd></td><td><kbd>C-z K</kbd></td><td><code>select-previous-line</code></td><td>Move up, extending the line selection if one is active.</td></tr>
-<tr><td><kbd>%</kbd></td><td>none</td><td><code>select-whole-buffer</code></td><td>Select the whole buffer: point at the start, the mark at the end.</td></tr>
+<tr><td><kbd>%</kbd></td><td><kbd>C-z %</kbd></td><td><code>select-whole-buffer</code></td><td>Select the whole buffer: point at the start, the mark at the end.</td></tr>
 <tr><td>none</td><td><kbd>C-SPC</kbd></td><td><code>set-mark-command</code></td><td>Set the mark at point and activate the region (C-SPC).</td></tr>
 <tr><td>none</td><td><kbd>C-x C-x</kbd></td><td><code>exchange-point-and-mark</code></td><td>Swap point and mark.</td></tr>
 <tr><td>none</td><td><kbd>C-x h</kbd></td><td><code>mark-whole-buffer</code></td><td>Select the whole buffer: mark at the end, point at the start; where point was goes on the mark ring, with the mark before.</td></tr>
@@ -258,8 +258,8 @@ keys grow it from where it is, use <code>mark-run-adopt</code>.</p>
    <code>fresh bread and butter from the shop</code>. Press <kbd>C-g</kbd> and <kbd>g g g h</kbd>.</li>
 <li>Press <kbd>M</kbd>. The first word, <code>fresh</code>, is selected. Press <kbd>w</kbd> (non-modal: <kbd>M-f</kbd>)
    twice. Now <code>fresh bread and</code> is selected.</li>
-<li>Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>). One step goes back. Press <kbd>U</kbd> (non-modal:
-   <kbd>C-?</kbd>) and it is forward again.</li>
+<li>Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>). One step goes back. Press <kbd>U</kbd> (non-modal:
+   <kbd>C-x U</kbd>) and it is forward again.</li>
 <li>Press <kbd>M</kbd> to end the run.</li>
 </ol>
 </div>
@@ -400,7 +400,7 @@ only. The hidden rows are not changed and not kept.</p>
 <li>Press <kbd>y</kbd>. The echo area says it copied a rectangle of four rows. Press
    <kbd>g e</kbd> and <kbd>P</kbd> (non-modal: <kbd>M-&gt;</kbd>, <kbd>C-x r y</kbd>). The prices are pasted again at
    the end of the last line, one row to a line, below it. Press <kbd>u</kbd> (non-modal:
-   <kbd>C-/</kbd>) to undo.</li>
+   <kbd>C-x u</kbd>) to undo.</li>
 <li>Press <kbd>g g g h</kbd> and <kbd>l</kbd> eight times, then <kbd>m v j j j l l l</kbd> and <kbd>d</kbd>. The
    prices are cut. Press <kbd>g g g h</kbd> and <kbd>P</kbd>. The column of prices has moved
    to the front of the lines. Press <kbd>u</kbd> twice to bring it all back.</li>
@@ -433,7 +433,7 @@ width, and <kbd>C-f</kbd> and <kbd>C-n</kbd> (modal: <kbd>l</kbd>, <kbd>j</kbd>)
 <li>Open <code>~/prices.txt</code> again. Press <kbd>g g g h</kbd> and <kbd>m v j j j</kbd>. The block is
    the first column of the four lines.</li>
 <li>Press <kbd>C-x r N</kbd>. The lines are numbered 1 to 4 and the text moves over.
-   Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>).</li>
+   Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>).</li>
 <li>Make the block again and press <kbd>C-x r t</kbd>. Type =- = and press <kbd>RET</kbd>. Every
    line now starts with a dash and a space, which take the place of its first
    letter. Press <kbd>u</kbd>.</li>
@@ -492,7 +492,7 @@ the part shown. If it is narrowed while cursors stand outside that part, the
 keys that change text say so and change nothing until you widen it.</p>
 <p>Press <kbd>i</kbd> and type, and the text appears at every cursor. Press <kbd>C-g</kbd> and you
 are back in NORMAL state with the cursors still there. Press <kbd>C-g</kbd> again and
-the cursors end. One <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes back what was done at all of
+the cursors end. One <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes back what was done at all of
 them. An undo while you are still typing ends the cursors first, so that it too
 takes back all you typed, at every cursor.</p>
 <div class="try">
@@ -503,7 +503,7 @@ takes back all you typed, at every cursor.</p>
    <code>Tane Napier</code> and <code>Mere Taupo</code>. Press <kbd>C-g</kbd>, then <kbd>g g</kbd>.</li>
 <li>Press <kbd>t t t</kbd>. There are four cursors, one on each line. Press <kbd>i</kbd>, type
    =- = and press <kbd>C-g</kbd>. Each name has a dash in front. Press <kbd>C-g</kbd> to end the
-   cursors. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) to take the dashes back.</li>
+   cursors. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) to take the dashes back.</li>
 <li>Press <kbd>g g t t t</kbd> then <kbd>DEL</kbd>. The last cursor goes and three remain.
    Press <kbd>C-g</kbd> twice.</li>
 <li>Press <kbd>g g t t t</kbd>, then <kbd>m w</kbd>. Each cursor selects the word it is on. Press
@@ -591,7 +591,7 @@ kill that has as many lines as there are cursors, each cursor gets one line.
 In every other case each cursor gets the whole kill.</p>
 <p><kbd>M</kbd> at the cursors starts a mark run at each one. Each run begins as the
 word at its cursor, or as the selection it had. <kbd>w</kbd> (non-modal: <kbd>M-f</kbd>) then adds
-a word to every run at once, and <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes the last step back
+a word to every run at once, and <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes the last step back
 at all of them.</p>
 <h3 id="limits"><span class="num">5.6.2</span> Limits</h3>
 <p>Every key but typing runs once at every cursor, so a great many cursors make
@@ -751,7 +751,7 @@ cursor. A search with <kbd>C-s</kbd> or <kbd>C-r</kbd> from the cursors lets the
 <tr><td><kbd>C-g</kbd></td><td>none</td><td><code>cursors-quit</code></td><td>Lets go of the matches, then ends the cursors.</td></tr>
 </tbody></table></div>
 <p>What you type at one match appears at all of them, and the writing is one
-change, so <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>) takes it all back. Case is ignored when
+change, so <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes it all back. Case is ignored when
 the pattern has no capital letter. As you type the pattern, the number of
 matches it will take shows before the prompt: for <kbd>f</kbd>, the matches it can go
 to, for <kbd>s</kbd> every match in what is searched.</p>
@@ -795,7 +795,7 @@ them changes nothing. To work on each row's whole line, replace with <kbd>C-u r 
    and what you can do.</li>
 <li>Press <kbd>(</kbd>. Each number is wrapped in brackets. Press <kbd>u</kbd>.</li>
 <li>Press <kbd>V</kbd>, then <kbd>s</kbd>, type <code>,</code> and press <kbd>RET</kbd>. Press <kbd>c</kbd>, type <code>;</code> and press
-   <kbd>C-g</kbd>. The commas are now semicolons. Press <kbd>u</kbd> (non-modal: <kbd>C-/</kbd>).</li>
+   <kbd>C-g</kbd>. The commas are now semicolons. Press <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>).</li>
 <li>Press <kbd>%</kbd> and <kbd>s</kbd>, type <code>pancake</code>, press <kbd>RET</kbd> and then <kbd>i</kbd>. Type <code>*</code> and
    press <kbd>C-g</kbd>. The word <code>Pancakes</code> has a star in front of it. Press <kbd>u</kbd>.</li>
 <li>Press <kbd>C-g</kbd> and <kbd>g g</kbd>, then <kbd>f</kbd>, type <code>pan</code> and press <kbd>RET</kbd>. The cursor

@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.55</small>
+<small>for version 0.90.56</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -320,7 +320,7 @@ buffer. It asks first when the buffer has changes you have not saved. The
 file is read in the background, so a slow drive never holds you up, and the
 text comes in once it is read; if you edit the buffer meanwhile, your edit is
 kept and the file is not taken. The
-reading is one step in the undo history, so <kbd>C-/</kbd> (modal: <kbd>u</kbd>) takes it back if
+reading is one step in the undo history, so <kbd>C-x u</kbd> (modal: <kbd>u</kbd>) takes it back if
 you made a mistake. Point and the window stay on the same text, so you do not
 lose your place. If the file only grew, only the new part is added.</p>
 <p>Opening the file again, with <kbd>C-x C-f</kbd> or with <kbd>RET</kbd> in a list such as the git
@@ -358,8 +358,8 @@ which writes yours over it.</p>
 <li>In a terminal, run <code>echo &quot;Add a pinch of salt&quot; &gt;&gt; ~/recipe.txt</code>.</li>
 <li>Go back to Tuatara. The echo area, and the mode line, say that
    <code>recipe.txt</code> changed on disk, and that <kbd>M-x revert-buffer</kbd> reads it again.</li>
-<li>Run <kbd>M-x revert-buffer</kbd>. The new line is there. Press <kbd>C-/</kbd> (modal: <kbd>u</kbd>) and
-   it is gone again, since a revert is one step of undo. Press <kbd>M-_</kbd> (modal:
+<li>Run <kbd>M-x revert-buffer</kbd>. The new line is there. Press <kbd>C-x u</kbd> (modal: <kbd>u</kbd>) and
+   it is gone again, since a revert is one step of undo. Press <kbd>C-x U</kbd> (modal:
    <kbd>U</kbd>) to bring it back.</li>
 <li>Run <kbd>M-x follow-file</kbd>. The mode line says <code>Following</code>. Run
    <code>echo &quot;Serve warm&quot; &gt;&gt; ~/recipe.txt</code> in the terminal again. The line appears
@@ -813,7 +813,7 @@ the list may take a moment to fill. In the list:</p>
 <ul>
 <li><kbd>RET</kbd> opens the entry: a copy of a file by opening the file on its server, so
   the copy is used if the file is unchanged, and a mailbox by listing it again.</li>
-<li><kbd>p</kbd> pins the entry on the line, or the marked ones, or unpins them.</li>
+<li><kbd>C-c p</kbd> pins the entry on the line, or the marked ones, or unpins them.</li>
 <li><kbd>d</kbd> marks an entry for deletion, and <kbd>x</kbd> deletes those marked, after asking.
   An entry in use is never deleted, and the question says how many are left.</li>
 <li><kbd>r</kbd> lists the cache again, and <kbd>q</kbd> closes the list.</li>
@@ -827,7 +827,7 @@ is followed through a link. A pin can keep only a directory in the cache.</p>
    <kbd>C-x k</kbd> to close it.</li>
 <li>Run <kbd>M-x cache-manager</kbd>. Under <code>Copies of files on other machines</code> is
    <code>/ssh:pinetree:notes.txt</code>, with <code>until</code> and a time one day from now.</li>
-<li>Press <kbd>p</kbd>. The line now says <code>pinned</code>. Press <kbd>p</kbd> again to unpin it.</li>
+<li>Press <kbd>C-c p</kbd>. The line now says <code>pinned</code>. Press <kbd>C-c p</kbd> again to unpin it.</li>
 <li>Press <kbd>RET</kbd>. The file opens, and the echo area says <code>kept copy from</code>, the
    time, and how the copy was compared with the file on pinetree.</li>
 <li>Press <kbd>C-x k</kbd>, then <kbd>M-x cache-manager</kbd> again. Move to the line, press <kbd>d</kbd> and
@@ -841,7 +841,7 @@ is followed through a link. A pin can keep only a directory in the cache.</p>
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>M-x cache-manager</kbd></td><td><code>cache-manager</code></td><td>List what the cache directory keeps to save time, by kind: copies of files read from other machines, mailboxes read by a package, search indexes, pictures of formulas and the rest (the logs and the compiled packages left out), with their sizes, when they were made and last used, whether they are pinned or when they are cleared (<strong>CACHE-KEEP</strong>), and whether they are in use.</td></tr>
-<tr><td>none</td><td><kbd>P</kbd>, <kbd>C-c P</kbd></td><td><code>cache-toggle-pin</code></td><td>Pin the marked entries of the list of the cache, or the one on the line, so that they are never cleared by themselves (<strong>CACHE-KEEP</strong>); entries all pinned already are unpinned.</td></tr>
+<tr><td>none</td><td><kbd>C-c p</kbd></td><td><code>cache-toggle-pin</code></td><td>Pin the marked entries of the list of the cache, or the one on the line, so that they are never cleared by themselves (<strong>CACHE-KEEP</strong>); entries all pinned already are unpinned.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>

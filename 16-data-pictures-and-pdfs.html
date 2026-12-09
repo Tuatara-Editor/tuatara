@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.55</small>
+<small>for version 0.90.56</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -226,7 +226,7 @@ record is refused, so a filter never changes what you cannot see.</p>
 members. <kbd>C-x / k</kbd> asks the same two questions and then deletes every record
 that does not match, keeping the ones that do. <kbd>C-x / d</kbd> deletes the ones that
 match. Both act on the whole table, or on the lines you have selected if there
-is a selection. The header always stays. Each is one step for <kbd>C-/</kbd> (modal: <kbd>u</kbd>)
+is a selection. The header always stays. Each is one step for <kbd>C-x u</kbd> (modal: <kbd>u</kbd>)
 to undo, and nothing reaches the file until you save.</p>
 <p>When you are not sure of a pattern, try it with <kbd>C-x / f</kbd> first. You see what
 would be kept, and nothing is lost if you got it wrong.</p>
@@ -295,7 +295,7 @@ for &quot;the biggest sales first&quot;.</p>
 <p>Like every sorting command, these act on the lines you have selected and do
 nothing without a selection. To sort the whole table, select it all first with
 <kbd>C-x h</kbd>. A sort is refused while a filter hides some of the lines, so press
-<kbd>C-x / r</kbd> before you sort. A sort is one step to undo with <kbd>C-/</kbd> (modal: <kbd>u</kbd>).</p>
+<kbd>C-x / r</kbd> before you sort. A sort is one step to undo with <kbd>C-x u</kbd> (modal: <kbd>u</kbd>).</p>
 <div class="try">
 <h3>Try it, with a shop's sales</h3>
 <ol>
