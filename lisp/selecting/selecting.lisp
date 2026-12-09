@@ -473,12 +473,12 @@ INNER; see select-sexp-inside."
          (levels (+ (if state (cdr state) 0) (max 1 (prefix))))
          (pairs (expression-pairs b anchor levels)))
     (if (< (length pairs) levels)
-        (message "Not inside a balanced expression")
+        (progn (message "Not inside a balanced expression") (note-nothing-found))
         (destructuring-bind (open . close) (car (last pairs))
           (let ((start (if inner (1+ open) open))
                 (end (if inner (1- close) close)))
             (if (and inner (>= start end))
-                (message "Empty expression")
+                (progn (message "Empty expression") (note-nothing-found))
                 (progn
                   (fresh-selection b)
                   (setf (tuatara.buffer:buffer-mark b) end

@@ -300,7 +300,7 @@ state, while typing. Nothing in a buffer modal editing stays out of."
     ("g q" fill-region) ("g Q" fill-paragraph)
     (">" indent-selection-or-line)
     ("J" select-next-line) ("K" select-previous-line) ("F" delete-other-windows)
-    ("S" jump-back)
+    ("S" jump-back) ("R" cursors-bring-back)
     ("z z" recenter)
     ("z =" spellcheck-correct)
     ("z g" spellcheck-add-word)

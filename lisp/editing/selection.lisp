@@ -182,7 +182,7 @@ out."
                 (if found
                     (progn (select-bounds b (car found) (cdr found))
                            (message "Marked ~:[outer~;inner~] ~a" inner word))
-                    (message "No ~a around point" word)))))))))
+                    (progn (message "No ~a around point" word) (note-nothing-found))))))))))
 
 ;;; Growing, shrinking and moving the selection
 
@@ -255,7 +255,8 @@ server sees the code. With \\[universal-argument] N, N steps out;
                                     ((not (later-p asked)) (message "No syntax tree to select by"))))
                           asked)))
           ((not (grow-selection b (lambda (start end) (tuatara.syntax:select-node syntax start end :larger))))
-           (message "Nothing larger to select")))))
+           (message "Nothing larger to select")
+           (note-nothing-found)))))
 
 (define-command shrink-selection ()
   "Go back to the selection before the last \\[expand-selection], or else

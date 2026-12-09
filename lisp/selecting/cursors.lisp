@@ -438,6 +438,51 @@ one, in NORMAL state; said with WORDS, which name the position."
       (set-modal-state :normal buffer))
     (message "~a back, ~a" (string-capitalize (split-places-phrase split) :end 1) words)))
 
+;;; Cursors a motion finds nothing at
+
+(defun formation-of-states (split states)
+  "The cursors of SPLIT as STATES had them, each as CURSOR-STATE gives it, the
+text unchanged since, as a CURSORS-PLACE of places of its own. O(cursors)."
+  (let* ((b (split-buffer split))
+         (places (map 'simple-vector
+                      (lambda (state)
+                        (destructuring-bind (place cursor anchor line memory) state
+                          (declare (ignore place))
+                          (set-cursor b (make-place b cursor cursor) cursor anchor line memory)))
+                      states))
+         (primary (or (position (split-primary split) states :key #'first) 0)))
+    (make-cursors-place places (aref places primary) (split-column split))))
+
+(defun drop-cursors (split dropped states words)
+  "Drop the cursors of SPLIT at the places DROPPED, where a motion found
+nothing, keeping STATES, the cursors as they stood before it (CURSOR-STATE),
+for \\[cursors-bring-back]; settle the others and say, after WORDS (the
+motion's keys), how many moved and how many were dropped. As a motion that
+found nothing, it stops recorded keys being played (NOTE-COMMAND-FAILED).
+O(cursors)."
+  (let* ((b (split-buffer split))
+         (all (length (split-places split)))
+         (gone (let ((set (make-hash-table :test 'eq)))
+                 (dolist (place dropped set) (setf (gethash place set) t))))
+         (gone-p (lambda (place) (gethash place gone))))
+    (setf (tuatara.buffer:buffer-local b 'cursors-before-drop) (formation-of-states split states)
+          (split-places split) (remove-if gone-p (split-places split))
+          (split-order split) (remove-if gone-p (split-order split)))
+    (settle-cursors split)
+    (note-command-failed)
+    (message "~a: ~:d of ~a moved, ~:d without a match dropped"
+          words (- all (length dropped)) (places-phrase all) (length dropped))))
+
+(define-command cursors-bring-back (:cursors :once)
+  "Bring back the cursors as they stood before the last motion that dropped
+some for finding nothing there (\\<normal>\\[jump-to-match] with no match on a
+cursor's line), each with its selection, wherever the edits since have moved
+them, in place of the cursors there are now. Nothing in the text changes."
+  (let* ((b (current-buffer)) (entry (tuatara.buffer:buffer-local b 'cursors-before-drop)))
+    (if entry
+        (bring-back-cursors b entry "as before the last motion dropped some")
+        (message "No cursors were dropped here"))))
+
 (defun begin-cursor-split (buffer column)
   "A new split of cursors in BUFFER whose new cursors go to COLUMN, its keys
 made from those NORMAL state has now (BEGIN-SPLIT)."
@@ -1061,22 +1106,103 @@ say so after what the command itself said."
         (echo "~@[~a; ~]~a: cursors that met are one"
               (and said (string-right-trim "." said)) (places-phrase now))))))
 
+(defun call-at-cursor-finding (function refusals)
+  "Call FUNCTION, which runs a command at one cursor. Two values: what it
+returns, and whether the command found nothing there: T when it said so
+\(NOTE-NOTHING-FOUND), or with REFUSALS true, the REFUSAL it was refused
+with. Without REFUSALS a refusal is not caught."
+  (let ((*nothing-found* (list nil)))
+    (if refusals
+        (handler-case (let ((done (funcall function)))
+                        (values done (car *nothing-found*)))
+          (refusal (condition) (values nil condition)))
+        (let ((done (funcall function)))
+          (values done (car *nothing-found*))))))
+
+(defun cursor-drop-outcome (dropped all refusal changed)
+  "What becomes of the cursors after a command ran at ALL of them and found
+nothing at DROPPED of them, a count. When it found something at every
+cursor, they are kept (:KEEP). When it changed text, a refusal at any cursor,
+REFUSAL, is signalled again, so that the whole run is taken back; without one
+the cursors are kept. Otherwise those that found nothing are dropped (:DROP),
+or when none found anything, all are left as they were (:NONE)."
+  (cond ((zerop dropped) :keep)
+        (changed (when refusal (error refusal)) :keep)
+        ((< dropped all) :drop)
+        (t :none)))
+
+(defun command-keys-words (command)
+  "The keys just pressed, written out, for what is said of COMMAND run at the
+cursors, or COMMAND's name when they were none."
+  (if (plusp (length *this-command-keys*))
+      (tuatara.frontend:key-sequence-description *this-command-keys*)
+      (string-downcase (symbol-name command))))
+
+(defun replay-at-each (split order command arg edit &key finding continued yanked kills)
+  "Run COMMAND with prefix ARG at the cursors of SPLIT in ORDER, a list of
+places, one after another (REPLAY-AT, EDIT as it takes it), what it asks
+answered once (*ANSWER-REPLAY*) and only the last cursor's messages kept. With
+FINDING, a cursor where the command finds nothing is noted
+\(CALL-AT-CURSOR-FINDING), with FINDING :REFUSALS a refusal there too. CONTINUED
+and YANKED give each cursor its part of the kill before or the kill pasted, by
+place, and KILLS gathers what each kills. Four values: true when it changed text
+\(with FINDING, anywhere at all, even at a cursor where it then found nothing);
+true when it took the editor to another buffer (the cursors after the real one
+then left alone); the places it found nothing at; and the first refusal there."
+  (let* ((replay (cons nil nil)) (last (car (last order))) (any (eq edit :any)) (b (split-buffer split))
+         (version (tuatara.buffer:buffer-version b)) (changed nil) (left nil) (dropped '()) (refusal nil))
+    (let ((*answer-replay* replay))
+      (loop for place in order
+            do (setf (car replay) (reverse (cdr replay)))
+               (let ((*kills-gathered* (and any (list (and continued (gethash place continued))))))
+                 (multiple-value-bind (done found-nothing)
+                     (let ((*messages-kept* (and (eq place last) *messages-kept*)))
+                       (flet ((run ()
+                                (call-with-kill-first (and yanked (gethash place yanked))
+                                                      (lambda () (replay-at split place command arg edit)))))
+                         (if finding (call-at-cursor-finding #'run (eq finding :refusals)) (run))))
+                   (when (and any (car *kills-gathered*))
+                     (setf (gethash place kills) (car *kills-gathered*)))
+                   (when found-nothing
+                     (push place dropped)
+                     (when (and (typep found-nothing 'refusal) (null refusal))
+                       (setf refusal found-nothing)))
+                   (if (eq done :left) (setf left t) (when done (setf changed t)))))
+            until left))
+    (when (and finding (not (eq version (tuatara.buffer:buffer-version b))))
+      (setf changed t))
+    (values changed left dropped refusal)))
+
+(defun say-no-match-at-cursors (split refusal)
+  "Settle the cursors of SPLIT, put back as they were after a command found
+nothing at any of them, and say so, with the words of REFUSAL when it was
+refused. Returns NIL."
+  (setf (tuatara.buffer:buffer-mark-active-p (split-buffer split)) nil)
+  (settle-cursors split)
+  (note-command-failed)
+  (message "No match at any cursor~@[ (~a)~]"
+           (and refusal (tuatara.runtime:failure-words refusal :said t)))
+  nil)
+
 (defun run-at-cursors (split command arg &optional edit once-a-line)
   "Run COMMAND with prefix ARG at every cursor of SPLIT, or with ONCE-A-LINE at
 the first cursor of each line, an EDIT then letting go of every cursor's
-selection. EDIT is true for a command that changes text, :ANY for one that
-may (REPLAY-AT): that one runs at the real cursor first, and what it kills
-at the cursors is one kill of a part a cursor, joined to the parts of the
-kill before when that came from the cursors too; a paste (\\[yank]) of a kill
-made of a part a cursor gives each cursor its own part. Every cursor runs it
-or none does: when it fails at one, all are put back, and what it changed is
-taken back everywhere (CALL-AT-EVERY-CURSOR-OR-NONE). The changes are one change
-for undo. What the command asks for, a key or an answer typed in the
-minibuffer, is asked once (*ANSWER-REPLAY*). Only the last cursor's messages
-are kept. A command that takes the editor to another buffer runs at the real
-cursor alone, the cursors then left to end. Refused while a cursor is outside
-the part of the buffer shown, as when cursors were made before it was
-narrowed."
+selection. EDIT is true for a command that changes text, :ANY for one that may
+\(REPLAY-AT): that one runs at the real cursor first, and what it kills at the
+cursors is one kill of a part a cursor, joined to the parts of the kill before
+when that came from the cursors too; a paste (\\[yank]) of a kill made of a part
+a cursor gives each cursor its own part. Every cursor runs it or none does: when
+it fails at one, all are put back, and what it changed is taken back everywhere
+\(CALL-AT-EVERY-CURSOR-OR-NONE). But a motion or selection (EDIT NIL) refused at
+some cursors, or any command but one that changes text saying it found nothing
+there (NOTE-NOTHING-FOUND), drops those cursors (DROP-CURSORS); when it finds
+nothing at any, every cursor stays as it was, and that is said
+\\(CURSOR-DROP-OUTCOME). The changes are one change for undo. What the command
+asks for, a key or an answer typed in the minibuffer, is asked once
+\\(*ANSWER-REPLAY*). Only the last cursor's messages are kept. A command that
+takes the editor to another buffer runs at the real cursor alone, the cursors
+then left to end. Refused while a cursor is outside the part of the buffer
+shown, as when cursors were made before it was narrowed."
   ;; what another program copied comes first, so that the parts are those of the kill pasted
   (when (eq command 'yank) (take-in-clipboard))
   (let* ((b (split-buffer split))
@@ -1091,8 +1217,6 @@ narrowed."
          (order (if (and any (find primary places))
                     (cons primary (remove primary (coerce places 'list)))
                     (coerce places 'list)))
-         (last (car (last order)))
-         (replay (cons nil nil))
          (this (editor-this-command *editor*))
          (ring (editor-kill-ring *editor*))
          ;; the parts of a kill at the cursors before, each by its cursor: joined to by a kill
@@ -1101,33 +1225,33 @@ narrowed."
          (yanked (and (eq command 'yank) (parts-by-place (first ring) places)))
          (kills (and any (make-hash-table :test 'eq)))
          (count (length (split-places split)))
-         (changed nil)
-         (left nil))
+         (outcome :keep) (before nil)
+         (changed nil) (left nil) (dropped '()) (refusal nil))
     (when (eq edit t) (check-writable (split-buffer split)))
     (check-places-shown split)
+    ;; what any command changed is taken back with the cursors, a motion's too
     (call-at-every-cursor-or-none
-     split edit
+     split t
      (lambda (states since)
        (unwind-protect
-            (let ((*answer-replay* replay))
-              (loop for place in order
-                    do (setf (car replay) (reverse (cdr replay)))
-                       (let* ((*kills-gathered*
-                                (and any (list (and continued (gethash place continued)))))
-                              (done (let ((*messages-kept* (and (eq place last) *messages-kept*)))
-                                      (call-with-kill-first (and yanked (gethash place yanked))
-                                                            (lambda () (replay-at split place command arg edit))))))
-                         (when (and any (car *kills-gathered*))
-                           (setf (gethash place kills) (car *kills-gathered*)))
-                         (if (eq done :left) (setf left t) (when done (setf changed t))))
-                    until left))
+            (multiple-value-setq (changed left dropped refusal)
+              (replay-at-each split order command arg edit
+                              :finding (cond ((or (eq edit t) once-a-line) nil) (edit t) (t :refusals))
+                              :continued continued :yanked yanked :kills kills))
          (setf (editor-this-command *editor*) this))
-       (when (if any changed edit)
-         (tuatara.buffer:merge-undo-groups b since)
-         (setf (split-did split) :edited))
-       (when (and (split-running split) (not changed) (not (eq edit t)))
-         (push states (split-history split))
-         (setf (split-redo split) '()))))
+       (setf outcome (cursor-drop-outcome (if left 0 (length dropped)) (length order) refusal changed))
+       (if (eq outcome :none)
+           (dolist (state states) (apply #'set-cursor b state))
+           (progn
+             (when (eq outcome :drop) (setf before states))
+             (when (if any changed edit)
+               (tuatara.buffer:merge-undo-groups b since)
+               (setf (split-did split) :edited))
+             (when (and (split-running split) (not changed) (not (eq edit t)))
+               (push states (split-history split))
+               (setf (split-redo split) '()))))))
+    (when (eq outcome :none)
+      (return-from run-at-cursors (say-no-match-at-cursors split refusal)))
     ;; in another buffer now: the cursors end after the command (SPLIT-KEEP-P)
     (when left (return-from run-at-cursors nil))
     (setf (split-repeat split) (list :run command arg edit once-a-line))
@@ -1135,9 +1259,11 @@ narrowed."
       (kill-at-cursors places kills continued))
     (setf (tuatara.buffer:buffer-mark-active-p b) nil
           (split-last split) command)
-    ;; the cursors a line's first stood in for let go of their selections as it did
-    (if (and edit once-a-line) (deselect-cursors split) (settle-cursors split))
-    (when any (say-cursors-met split count))))
+    (cond ((eq outcome :drop) (drop-cursors split dropped before (command-keys-words command)))
+          ;; the cursors a line's first stood in for let go of their selections as it did
+          ((and edit once-a-line) (deselect-cursors split))
+          (t (settle-cursors split)))
+    (when any (say-cursors-met split (if (eq outcome :drop) (- count (length dropped)) count)))))
 
 (defparameter *cursor-replayed-commands*
   '(backward-char forward-char backward-word forward-word backward-sexp forward-sexp beginning-of-line
@@ -1624,10 +1750,12 @@ back and forward. The run's keys that would leave the line refuse."
            (tuatara.frontend:key-sequence-description *this-command-keys*)))
 
 (defun restore-cursors (split snapshot)
-  "Put SPLIT's cursors back as SNAPSHOT had them."
+  "Make SPLIT's cursors those SNAPSHOT had, as it had them: those a step
+dropped, or that met and became one, come back. O(cursors)."
   (let ((b (split-buffer split)))
+    (setf (split-places split) (map 'simple-vector #'first snapshot))
     (dolist (state snapshot)
-      (when (find (first state) (split-places split)) (apply #'set-cursor b state)))
+      (apply #'set-cursor b state))
     (setf (split-last split) 'mark-run-step-back)
     (settle-cursors split)))
 

@@ -838,24 +838,52 @@ regular expression when REGEX is true, kept up to date by COUNTER, for
 READ-PATTERN's COUNT (STRETCH-PATTERN-COUNT)."
   (stretch-pattern-count counter buffer stretches (split-regexp text regex) t :every t))
 
+(defun move-cursors-to-matches (split found regexp)
+  "Move each cursor of SPLIT to the start of its match in FOUND, a list
+beside the cursors of (START . END) or NIL, its selection following while one
+is being grown; drop those with none (DROP-CURSORS), saying what was done,
+REGEXP what \\<normal>\\[jump-to-match] looked for. O(cursors)."
+  (let* ((b (split-buffer split))
+         (states (and (some #'null found) (map 'list (lambda (place) (cursor-state b place)) (split-places split)))))
+    (loop with growing = (growing-selection-p b)
+          for place across (split-places split)
+          for match in found
+          when match
+            do (if growing
+                   ;; the selection follows, from where it is anchored
+                   (destructuring-bind (place cursor anchor line memory) (cursor-state b place)
+                     (declare (ignore cursor))
+                     (set-cursor b place (car match) anchor line memory))
+                   (set-cursor b place (car match) nil nil nil)))
+    (if states
+        (drop-cursors split
+                      (loop for place across (split-places split)
+                            for match in found
+                            unless match collect place)
+                      states
+                      (format nil "~a ~a" (command-keys-words 'jump-to-match) regexp))
+        (let ((all (length found)))
+          (settle-cursors split)
+          (message "Moved ~:d of ~a to ~a" all (places-phrase all) regexp)))))
+
 (define-command jump-to-match ()
   "Jump to the next match of a regexp after point, on the line at point or in
 what is selected, going round to the first there when none is after; with a
 count, as \\<normal>\\[universal-argument] 3 \\[jump-to-match], to the third.
 Point goes to the start of the match, selecting nothing, whatever its length;
-while a selection is being made with \\[start-selection] or \\[select-lines],
-it moves as a motion does, on the line, the selection following, at each
-cursor too.
-\\[jump-to-match] again goes on from there in the same text: the line, the
-selection, a rectangle's block or banked lines, as long as nothing was
-changed or selected meanwhile. From cursors, each moves to the next match in
-its own selection, or on its own line, a cursor with none staying where it
-is. As the regexp is typed, how many matches there are to go to shows before
-the prompt. Case is ignored when the regexp has no capital letter. A match a
-fold hides any of is passed over. The regexp is read as \\[split-selection]
-reads it, and a match is one that \\[split-selection] holds and
-\\[replace-regexp] replaces. The looking is cut short when it takes longer
-than a moment, saying so."
+while a selection is being made with \\[start-selection] or \\[select-lines], it
+moves as a motion does, on the line, the selection following, at each cursor
+too. \\[jump-to-match] again goes on from there in the same text: the line, the
+selection, a rectangle's block or banked lines, as long as nothing was changed
+or selected meanwhile. From cursors, each moves to the next match in its own
+selection, or on its own line; a cursor with none is dropped, the echo area
+saying how many moved and how many were dropped, and \\[cursors-bring-back]
+brings them back. With no match at any cursor, nothing changes. As the regexp is
+typed, how many matches there are to go to shows before the prompt. Case is
+ignored when the regexp has no capital letter. A match a fold hides any of is
+passed over. The regexp is read as \\[split-selection] reads it, and a match is
+one that \\[split-selection] holds and \\[replace-regexp] replaces. The looking
+is cut short when it takes longer than a moment, saying so."
   (let* ((b (current-buffer)) (counter (make-pattern-count)))
     (multiple-value-bind (targets stretches words ends) (jump-targets b)
       (let ((regexp (multiple-value-call #'split-regexp
@@ -875,24 +903,20 @@ than a moment, saying so."
                (why (note-command-failed) (message "Stopped looking for ~a ~a: it took too long" regexp words))
                ((notany #'identity found)
                 (note-command-failed)
-                (message "~:[No match~;~:*Fewer than ~d matches~] for ~a ~a" (and (> count 1) count) regexp words))
+                (if (split-here-p b)
+                    (message "~:[No match~;~:*Fewer than ~d matches~] at any cursor" (and (> count 1) count))
+                    (message "~:[No match~;~:*Fewer than ~d matches~] for ~a ~a" (and (> count 1) count) regexp words)))
                (t
-                (let ((split (and (split-here-p b) *split*)))
+                (let* ((split (and (split-here-p b) *split*))
+                       ;; each cursor that moves, with the scope it looked in and where its match ends
+                       (moved (if split
+                                  (loop for place across (split-places split)
+                                        for (nil . scope) in targets
+                                        for match in found
+                                        when match collect (list place scope (cdr match)))
+                                  (list (list nil (cdr (first targets)) (cdr (first found)))))))
                   (if split
-                      (progn
-                        (loop with growing = (growing-selection-p b)
-                              for place across (split-places split)
-                              for match in found
-                              when match
-                                do (if growing
-                                       ;; the selection follows, from where it is anchored
-                                       (destructuring-bind (place cursor anchor line memory) (cursor-state b place)
-                                         (declare (ignore cursor))
-                                         (set-cursor b place (car match) anchor line memory))
-                                       (set-cursor b place (car match) nil nil nil)))
-                        (settle-cursors split)
-                        (message "Moved ~:d of ~a to ~a" (count-if #'identity found)
-                                 (places-phrase (length found)) regexp))
+                      (move-cursors-to-matches split found regexp)
                       (progn
                         (unless (growing-selection-p b)
                           (fresh-selection b)
@@ -900,13 +924,10 @@ than a moment, saying so."
                         (goto (car (first found)))))
                   ;; the next jump goes on in the same scopes from where this one left them
                   (setf (tuatara.buffer:buffer-local b 'jump-state)
-                        (list (if split
-                                  (loop for place across (split-places split)
-                                        for (nil . scope) in targets
-                                        collect (cons (cursor-position b place) scope))
-                                  (list (cons (point) (cdr (first targets)))))
+                        (list (loop for (place scope) in moved
+                                    collect (cons (if place (cursor-position b place) (point)) scope))
                               stretches words (tuatara.buffer:buffer-version b) split
-                              (mapcar (lambda (match) (and match (cdr match))) found)))))))))))))
+                              (mapcar #'third moved)))))))))))))
 
 (defun hold-matches (buffer regexp scope words)
   "Find every match of REGEXP in SCOPE of BUFFER, the current one, stretches

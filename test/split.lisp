@@ -72,15 +72,90 @@
     (is string= (format nil "ab ab~%ab ab~%ab Xab") (split-text "m l j j m l g g f a RET f a RET f a RET i X C-g" text))
     (is string= (format nil "ab ab~%ab ab~%ab Xab")
         (split-text "m l j j m l g g f a b RET f a b RET f a b RET i X C-g" text)))
-  ;; cursors: each moves to the next match on its own line, or in its own selection, one without stays
+  ;; cursors: each moves to the next match on its own line, or in its own selection, one without is dropped
   (let ((text (format nil "ab ab~%ab ab~%xx")))
-    (is string= (format nil "aXb ab~%aXb ab~%Xxx") (split-text "t t f b RET i X C-g" text))
-    (is string= (format nil "ab aXb~%ab aXb~%Xxx") (split-text "t t f b RET f b RET i X C-g" text))
-    (true (search "Moved 2 of 3 cursors to b" (split-echo "t t f b RET" text))))
+    (is string= (format nil "aXb ab~%aXb ab~%xx") (split-text "t t f b RET i X C-g" text))
+    (is string= (format nil "ab aXb~%ab aXb~%xx") (split-text "t t f b RET f b RET i X C-g" text)))
   (let ((text (format nil "ab ab~%ab ab~%ab ab")))
     (is string= (format nil "aXb ab~%aXb ab~%ab ab") (split-text "t m w f b RET i X C-g" text))
     (is string= (format nil "ab aXb~%ab aXb~%ab ab") (split-text "w t m w f b RET i X C-g" text))
     (true (search "Moved 2 of 2 cursors" (split-echo "t m w f b RET" text)))))
+
+(define-modal-test (split cursors-without-a-match-are-dropped)
+  ;; f at cursors drops those with no match on their line, saying how many moved and how many were dropped
+  (let ((text (format nil "ab ab~%ab ab~%xx")))
+    (is string= (format nil "aXb ab~%aXb ab~%xx") (split-text "t t f b RET i X C-g" text))
+    (true (search "f b: 2 of 3 cursors moved, 1 without a match dropped" (split-echo "t t f b RET" text)))
+    ;; with no match at any cursor nothing changes
+    (is string= (format nil "Xab ab~%Xab ab~%Xxx") (split-text "t t f z RET i X C-g" text))
+    (true (search "No match at any cursor" (split-echo "t t f z RET" text)))))
+
+(define-modal-test (split dropped-cursors-come-back)
+  ;; R brings back the cursors as they stood before the motion that dropped some, after they ended too, and
+  ;; is no change for undo
+  (let ((text (format nil "ab ab~%ab ab~%xx")))
+    (is string= (format nil "Xab ab~%Xab ab~%Xxx") (split-text "t t f b RET R i X C-g" text))
+    (is string= (format nil "Xab ab~%Xab ab~%Xxx") (split-text "t t f b RET C-g C-g R i X C-g" text))
+    (is string= text (split-text "t t i Y C-g f b RET R u" text))
+    (true (search "3 cursors back" (split-echo "t t f b RET R" text)))
+    (true (search "No cursors were dropped here" (split-echo "R" text))))
+  ;; the same with modal editing off, under C-z
+  (is string= (format nil "Xab ab~%Xab ab~%Xxx")
+      (modal-off-text "C-z t C-z t C-z f b RET C-z R X" (format nil "ab ab~%ab ab~%xx"))))
+
+(define-modal-test (split selections-without-a-target-drop-their-cursors)
+  ;; a selection that finds nothing at a cursor drops it, refused there (m i) or saying so (m I); at none,
+  ;; every cursor stays
+  (let ((text (format nil "(ab)~%(cd)~%ef")))
+    (is string= (format nil "()~%()~%ef") (split-text "l t t m i ( d C-g" text))
+    (true (search "m i: 2 of 3 cursors moved, 1 without a match dropped" (split-echo "l t t m i (" text)))
+    (is string= (format nil "()~%()~%ef") (split-text "l t t m I d C-g" text))
+    (is string= (format nil "(b)~%(d)~%e") (split-text "l t t m i [ d C-g" text))
+    (true (search "No match at any cursor" (split-echo "l t t m i [" text)))))
+
+;; Lines beginning with these characters make CURSOR-FINDING-TEST-COMMAND refuse (#), type ! then refuse (!),
+;; say it found nothing (?), or move a character on (-); on any other it types x.
+(tuatara.command:define-command cursor-finding-test-command ()
+  "Do at point what the first character of its line says, for the tests of cursors a command finds nothing at."
+  (let* ((b (tuatara.command:current-buffer))
+         (here (tuatara.defaults::point))
+         (first (tuatara.buffer:buffer-char-at b (tuatara.buffer:buffer-line-start b here))))
+    (case first
+      (#\# (tuatara.runtime:refuse "Not here"))
+      (#\! (tuatara.buffer:buffer-insert b here "!") (tuatara.runtime:refuse "Not here either"))
+      (#\? (tuatara.defaults::note-nothing-found))
+      (#\- (tuatara.defaults::goto (1+ here)))
+      (t (tuatara.buffer:buffer-insert b here "x")))))
+
+(define-modal-test (split refusals-at-cursors-are-not-dropped)
+  ;; a command not known to be a motion that is refused at a cursor is refused at all, every cursor kept
+  (let ((cmd (format nil "M-x ~a RET" (key-string "cursor-finding-test-command"))))
+    (is string= (format nil "X-a~%X#a~%X-a") (split-text (format nil "t t ~a i X C-g" cmd) (format nil "-a~%#a~%-a"))))
+  ;; a motion run at the cursors that changed text and was refused at one is taken back everywhere, a refusal
+  ;; anywhere counting, not only at the last cursor that found nothing
+  (let ((tuatara.defaults::*cursor-replayed-commands*
+          (cons 'cursor-finding-test-command tuatara.defaults::*cursor-replayed-commands*))
+        (cmd (format nil "M-x ~a RET" (key-string "cursor-finding-test-command"))))
+    (is string= (format nil "ab~%!b~%cd") (split-text (format nil "t t ~a" cmd) (format nil "ab~%!b~%cd")))
+    (is string= (format nil "ab~%#b~%?b") (split-text (format nil "t t ~a" cmd) (format nil "ab~%#b~%?b")))))
+
+(define-modal-test (split mark-run-step-back-brings-dropped-cursors-back)
+  ;; a step back in a mark run at the cursors brings back the cursors its step dropped: v runs the test
+  ;; command in the run here, which finds nothing on the line beginning with ?
+  (let ((tuatara.defaults::*cursor-run-replayed-commands*
+          (cons 'cursor-finding-test-command tuatara.defaults::*cursor-run-replayed-commands*))
+        (tuatara.defaults::*mark-run-bindings*
+          (substitute '("v" cursor-finding-test-command) "v" tuatara.defaults::*mark-run-bindings*
+                      :key #'first :test #'equal)))
+    (unwind-protect
+         (progn
+           (tuatara.command:define-key tuatara.defaults::*mark-run-keymap* "v" 'cursor-finding-test-command)
+           (is string= (format nil "- b~%? b") (split-text "t M v u d C-g" (format nil "-a b~%?a b"))))
+      (tuatara.command:define-key tuatara.defaults::*mark-run-keymap* "v" 'tuatara.defaults::mark-run-refuse))))
+
+(define-modal-test (split fewer-matches-at-any-cursor)
+  ;; with a count, f at cursors says when no cursor has that many matches
+  (true (search "Fewer than 3 matches at any cursor" (split-echo "t C-u 3 f a RET" (format nil "a a~%a")))))
 
 (define-modal-test (split split-at-every-match)
   ;; s holds every match on the line at point, in a selection, banked lines, the whole buffer after %, each
@@ -1133,8 +1208,8 @@ end its lines with a carriage return and a newline."
         (true (tuatara.frontend.fake:fake-frame-showing f "Cursors past the limit move only alike"))))))
 
 (define-modal-test (split count-before-f-at-cursors)
-  ;; a count before f takes each cursor to that match on its line, going round it; one with none stays
-  (is string= (format nil "a1 a2 Qa3 a4~%b a b Qa b a~%Qno~%Qa x a~%")
+  ;; a count before f takes each cursor to that match on its line, going round it; one with none is dropped
+  (is string= (format nil "a1 a2 Qa3 a4~%b a b Qa b a~%no~%Qa x a~%")
       (split-text "t t t C-u 2 f a RET i Q C-g" (format nil "a1 a2 a3 a4~%b a b a b a~%no~%a x a~%"))))
 
 (define-modal-test (split once-command-reads-the-real-cursors-selection)
@@ -2225,7 +2300,7 @@ gives."
     (is string= (format nil "ab~%ab") (split-text "t v f a RET f a RET d" text))
     (is string= "" (split-text "t V f a RET d" text))
     (is string= (format nil " ab ab~%xb ab ab") (split-text "m w f a RET d" text))
-    (true (search "No match for a in the cursors' selections" (split-echo "t m w f a RET" text)))))
+    (true (search "No match at any cursor" (split-echo "t m w f a RET" text)))))
 
 (define-modal-test (split f-looks-in-a-selection-after-cursors-let-go)
   ;; v at cursors, then C-g C-g: a selection made after with C-SPC and motions is where f looks, not one it grows

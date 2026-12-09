@@ -2,7 +2,7 @@
 ;; ARGUMENTS (REQUIRED OPTIONAL KEYS REST OTHER-KEYS); (:setting NAME); (:init NAME KIND ARGUMENTS), the init
 ;; file's functions and macros; (:keywords LOAD-PACKAGE KEYWORDS); (:flag OPTION), the command line's
 ;; options; (:command PACKAGE NAME).
-(:version "0.90.56")
+(:version "0.90.57")
 (:api "*BUFFERS-ASKED-ABOUT*" :variable)
 (:api "*BUILD*" :variable)
 (:api "*BUILT-AT*" :variable)
@@ -728,6 +728,7 @@
 (:command "TUATARA.DEFAULTS" "CURSORS-APPEND")
 (:command "TUATARA.DEFAULTS" "CURSORS-APPEND-LINE")
 (:command "TUATARA.DEFAULTS" "CURSORS-BANK")
+(:command "TUATARA.DEFAULTS" "CURSORS-BRING-BACK")
 (:command "TUATARA.DEFAULTS" "CURSORS-CAPITALISE")
 (:command "TUATARA.DEFAULTS" "CURSORS-CHANGE")
 (:command "TUATARA.DEFAULTS" "CURSORS-COMMENT")

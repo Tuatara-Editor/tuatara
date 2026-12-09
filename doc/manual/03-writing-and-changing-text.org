@@ -502,7 +502,9 @@ line shows =Rec=.
 
 A number before ~C-x e~ plays that many times, and 0 plays until a play fails. A
 play fails when a command in it fails, a search finds nothing or a move cannot
-go on. ~e~ pressed straight after a play plays once more, and again, until you
+go on. A selection that finds nothing to select, such as ~m I~ away from any
+bracket, fails it too, and so does a motion at many cursors that drops some
+(chapter 5). ~e~ pressed straight after a play plays once more, and again, until you
 press another key. Each play is one step for undo. A long run shows its progress
 in the mode line as =Played 120/300=, and ~C-g~ stops it between two plays.
 ~C-g~ while recording gives the recording up, and the keys recorded before it

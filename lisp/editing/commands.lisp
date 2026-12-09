@@ -169,6 +169,19 @@ start (of the part shown, when it is narrowed), which the echo area says
     (message "~a" (edge-words forward (tuatara.buffer:buffer-narrowed-p (current-buffer))))
     (note-command-failed)))
 
+(defvar *nothing-found* nil
+  "While a command runs at one of many cursors, a list of one element, made
+true when the command finds nothing there to go to or select
+\(NOTE-NOTHING-FOUND), so that the cursor is dropped; NIL otherwise.")
+
+(defun note-nothing-found ()
+  "Say that the command running now found nothing to go to or select, as a
+search with no match: the command failed (NOTE-COMMAND-FAILED), and run at
+many cursors, the cursor it ran at is dropped."
+  (when *nothing-found*
+    (setf (car *nothing-found*) t))
+  (note-command-failed))
+
 (defun motion-place (by-line)
   "Where the cursor is, as a motion compares it before and after: in the hex
 view, its octet; with BY-LINE, the start of its line, or of its row where long

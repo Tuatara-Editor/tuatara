@@ -414,6 +414,7 @@ each cursor. The table lists the keys that need a word of explanation.
 |---------------------+-----------+-------------------------------------------------------|
 | ~t~, ~T~            | none      | Add one more cursor below or above.                   |
 | ~DEL~               | none      | Takes back the cursor added last.                     |
+| ~R~                 | ~C-z R~   | Bring back the cursors a motion dropped.              |
 | moves, ~m~ keys     | none      | Move or select at each cursor on its own line.        |
 | ~v~, ~V~            | none      | Start a selection at each, or select each cursor's line. |
 | ~i~, ~a~            | none      | Type before or after the character, or the selection. |
@@ -471,6 +472,31 @@ where standing cursors were before each move, whatever moved them, ~j~, ~w~ or
 it from, and ~S~ again one move further back. Typing at the cursors moves them
 too, but that is not kept as a move.
 
+*** Cursors a motion finds nothing at
+
+A motion that looks for something drops each cursor where it finds nothing,
+so that the next edit goes in only where you meant it. ~f~ drops the cursors
+with no match on their line or in their selection. The selections that look
+for a delimiter or a bracket (~m i~, ~m a~, ~m I~, ~m A~), the word, symbol
+and sentence keys of ~m~ and the mark run, the code selections (~M-o~ and the
+like) and ~z n~ and ~z p~ do the same where there is nothing to select or go
+to. The echo area says how many moved and how many were dropped:
+=f x: 5 of 8 cursors moved, 3 without a match dropped=. When no cursor finds
+anything, nothing changes and the echo area says =No match at any cursor=.
+Either way the motion counts as one that failed, so recorded keys being played
+stop there (chapter 3). Keys that change text keep to every cursor or none: if
+one is refused at a cursor, nothing is done at any.
+A motion that only reaches the end of its line or of the buffer, such as ~l~
+or ~W~, drops nothing.
+
+~R~ (non-modal: ~C-z R~) brings back the cursors as they stood before the last
+motion that dropped some, each with its selection, in place of the cursors
+there are then, even after those have ended. The places follow the edits made
+since, and bringing them back is no change for ~u~. ~.~ after a drop runs the
+motion again at the cursors that are left, and drops those it finds nothing at
+in turn; ~R~ then brings back the cursors as they stood before that. In a mark
+run, a step back brings back the cursors the step dropped.
+
 While you type at the cursors, what you type goes in at every cursor, and
 ~DEL~ and ~C-d~ delete as many characters at every other cursor as they took
 at yours. Any other command runs at every cursor, each as far into what was
@@ -520,7 +546,7 @@ state you are in. Those two replace any number of matches, in the background
 when there are many, and ~<up>~ at their prompt brings the pattern you typed
 for ~s~ back.
 
-#+table: commands add-cursor-below add-cursor-above drop-last-cursor align-cursors cursors-select cursors-select-lines cursors-insert cursors-append cursors-insert-line cursors-append-line cursors-open-below cursors-open-above cursors-line-end cursors-change cursors-delete cursors-kill-line cursors-copy cursors-yank cursors-indent cursors-comment cursors-upcase cursors-downcase cursors-capitalise cursors-undo cursors-redo cursors-repeat cursors-replay cursors-run-toggle cursors-run-step-back cursors-run-step-forward cursors-move-past-limit cursors-bank cursors-unbank
+#+table: commands add-cursor-below add-cursor-above drop-last-cursor cursors-bring-back align-cursors cursors-select cursors-select-lines cursors-insert cursors-append cursors-insert-line cursors-append-line cursors-open-below cursors-open-above cursors-line-end cursors-change cursors-delete cursors-kill-line cursors-copy cursors-yank cursors-indent cursors-comment cursors-upcase cursors-downcase cursors-capitalise cursors-undo cursors-redo cursors-repeat cursors-replay cursors-run-toggle cursors-run-step-back cursors-run-step-forward cursors-move-past-limit cursors-bank cursors-unbank
 
 #+table: settings *cursors-limit*
 
@@ -590,7 +616,8 @@ way, with ~m w~, a mouse drag, ~%~ or ~s~, is where ~f~ looks instead.
 
 With cursors (~t~ and ~T~ above), ~f~ moves each cursor to the next match in
 its own selection, or on its own line when it selects nothing; a cursor with
-no match stays where it is, and the echo area says how many moved. ~s~ puts a
+no match is dropped, as the section on cursors a motion finds nothing at says,
+and ~R~ brings it back. ~s~ puts a
 cursor at every match in each cursor's selection or line, in place of that
 cursor. A search with ~C-s~ or ~C-r~ from the cursors lets them go first, as
 ~C-g C-g~ does, their selections too, and searches from the real cursor.

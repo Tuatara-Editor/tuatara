@@ -472,7 +472,8 @@ one before; the count's worth. Says so when there is none within
               (setf at next))))
         (if found
             (goto (first found))
-            (return (message "No word spelt wrong ~:[before~;after~] point" forward)))))))
+            (return (progn (message "No word spelt wrong ~:[before~;after~] point" forward)
+                           (note-nothing-found))))))))
 
 (define-command spellcheck-next ()
   "Go to the next word spelt wrong after point (the count's worth), as
