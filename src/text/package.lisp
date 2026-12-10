@@ -18,7 +18,7 @@ batches, versions and anchors.")
    #:octets-ascii #:octets-search #:octets-find #:needle-at-p #:scan-chunk #:scan-chunk-backward
    #:+near-octets+
    #:command-words #:shell-quoted #:software-version-numbers #:software-version-at-least-p #:search-count #:spaces
-   #:octets-words
+   #:octets-words #:free-numbered-name
    #:utf-16-text #:octets-text #:make-octet-counter #:fold-content-line #:content-text-escaped #:content-parameter-text
    #:parse-decimal #:ascii-digit-p #:whole-number #:split-words #:number-formatter #:merge-ranges #:ranges-meet-p
    #:*blank-characters* #:blank-char-p #:apostrophe-p #:string-at-p #:unescape-with #:lowercase-hex-p #:+fnv-offset+

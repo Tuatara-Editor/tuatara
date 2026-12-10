@@ -41,7 +41,8 @@ summed so far; SUM, once done."
   (what nil :documentation "What HASH-JOB sums, as its messages name it.")
   (total 0 :documentation "How many octets HASH-JOB sums in all.")
   (done (list 0) :documentation "A list whose car counts the octets HASH-JOB has summed so far.")
-  (sum nil :documentation "The SHA-256 sum HASH-JOB computed, NIL until it is done."))
+  (sum nil :documentation "The SHA-256 sum HASH-JOB computed, NIL until it is done.")
+  (then nil :documentation "A function of HASH-JOB called as it is taken in, in place of saying its sum, or NIL."))
 
 (tuatara.runtime:define-job-words hash-job
   :at-exit :quiet
@@ -244,7 +245,7 @@ makes up as they are read."
                (message "~a is not a regular file: nothing summed" called)
                (setf started
                      (start-hash buffer (format nil "~a~:[~;, not the buffer's unsaved changes~]"
-                                                called (tuatara.buffer:buffer-modified-p buffer))
+                                                called (and buffer (tuatara.buffer:buffer-modified-p buffer)))
                                  (tuatara.io:stamp-size stamp) (setf source (file-source fd path))
                                  (lambda (sum)
                                    (if sum
@@ -262,14 +263,30 @@ makes up as they are read."
 holds, at least 4096 and at most *HASH-PIECE*."
   (make-array (max 4096 (min *hash-piece* size)) :element-type '(unsigned-byte 8)))
 
+(defvar *file-sums* (make-hash-table :test 'equal :synchronized t)
+  "The SHA-256 sums of files made this session, by what the system tells of
+the file summed (FILE-SUM-KEY).")
+
+(defun file-sum-key (stamp)
+  "What *FILE-SUMS* knows a file's sum by: its device, inode, size,
+modification time and change time (ctime) from STAMP, a list."
+  (list (tuatara.io:stamp-dev stamp) (tuatara.io:stamp-ino stamp) (tuatara.io:stamp-size stamp)
+        (tuatara.io:stamp-mtime stamp) (tuatara.io:stamp-ctime stamp)))
+
 (defun fd-sha256 (fd path &key (cancel (list nil)) (done (list 0)) buffer)
   "The SHA-256 sum, in hex, of the file open as file descriptor (FD) (PATH,
 for messages), read from its start at explicit offsets on the thread that
 asks, as FILE-SHA256 sums; NIL when it cannot be read or CANCEL's car turns
-true first."
-  (ignoring-errors-reported ("summing ~a" path)
-    (sum-source (file-source fd path) (or buffer (file-piece (tuatara.io:stamp-size (tuatara.io:fd-stamp fd path))))
-                :cancel cancel :done done)))
+true first. When the file is the same before and after, as the system tells
+\(SAME-STATE-P), the sum is kept for the session (KNOWN-FILE-SHA256)."
+  (let ((before (ignore-errors (tuatara.io:fd-stamp fd path))))
+    (ignoring-errors-reported ("summing ~a" path)
+      (let ((sum (sum-source (file-source fd path) (or buffer (file-piece (tuatara.io:stamp-size before)))
+                             :cancel cancel :done done))
+            (after (ignore-errors (tuatara.io:fd-stamp fd path))))
+        (when (and sum before after (tuatara.io:same-state-p before after))
+          (setf (gethash (file-sum-key before) *file-sums*) sum))
+        sum))))
 
 (defun file-sha256 (path &key (cancel (list nil)) (done (list 0)) buffer)
   "The SHA-256 sum, in hex, of the file at PATH as it is on disk, summed on the
@@ -354,12 +371,74 @@ are the same."
 (defmethod tuatara.runtime:job-take-in ((job hash-job))
   "Say how JOB, which has ended, went: show its sum, which *Messages* keeps, and
 put it on the kill ring; or say why there is none. Nothing is said once its
-buffer was killed."
-  (unless (killed-job-buffer-p job)
-    (ecase (hash-job-status job)
+buffer was killed. A job given a function to call instead (HASH-JOB-THEN)
+calls it."
+  (cond
+    ((hash-job-then job) (funcall (hash-job-then job) job))
+    ((killed-job-buffer-p job))
+    (t (ecase (hash-job-status job)
       (:done (kill-text (hash-job-sum job) :append nil)
              (message "SHA-256 of ~a: ~a (copied)" (hash-job-what job) (hash-job-sum job)))
-      ((:stopped :failed) (message "~a" (tuatara.runtime:job-ending-words job))))))
+      ((:stopped :failed) (message "~a" (tuatara.runtime:job-ending-words job)))))))
+
+(defun sha256-hex-p (text)
+  "True when TEXT is a SHA-256 sum as Tuatara writes one: 64 hexadecimal
+digits, 0 to 9 and small a to f, as a string."
+  (and (stringp text) (= 64 (length text))
+       (every (lambda (c) (or (char<= #\0 c #\9) (char<= #\a c #\f))) text)))
+
+(defun known-file-sha256 (stamp)
+  "The SHA-256 sum of the file whose STAMP (PATH-STAMP, FD-STAMP) this is, when
+it was summed this session and its device, inode, size, modification time and
+change time are as they were then; NIL otherwise. A file written again at its
+old size and given back its old modification time has a new change time, so
+its old sum is not given. FD-SHA256 and FILE-SHA256 keep the sums they make
+of a file unchanged while it was summed. Complexity: O(1)."
+  (values (gethash (file-sum-key stamp) *file-sums*)))
+
+(defun file-sha256-later (buffer path function &key as-read)
+  "Sum the file at PATH as it is on disk in the background, as a job of BUFFER
+\(its P sign lit on the mode line, how far it has got in per cent), then call
+FUNCTION on the editor's thread with the SHA-256 sum in hex; or with NIL and
+the words saying why when it could not be made: no regular file there, one
+that cannot be read, one that changed while it was summed, the job stopped
+\(\\[stop-job]). With AS-READ, also when the file on disk is no longer the
+one BUFFER read (its stamp then and now differ), so that the sum is never
+taken for the buffer's text when another program has changed the file. A
+file summed this session and not changed since is not read again
+\(KNOWN-FILE-SHA256). Nothing touches the file system on the calling thread,
+so a file on a mount that no longer answers holds nothing up. Returns at once.
+Complexity: O(the file's size) in the background, O(1) for a file summed
+before."
+  (let* ((name (tuatara.io:native path))
+         (read (and as-read buffer (tuatara.io:buffer-file-stamp buffer)))
+         (job (%make-hash-job :buffer buffer :what (tuatara.io:native-file-name name) :total 0))
+         (said nil))
+    (setf (hash-job-then job)
+          (lambda (job)
+            (funcall function (and (eq (hash-job-status job) :done) (hash-job-sum job))
+                     (or said (and (not (eq (hash-job-status job) :done))
+                                   (ignore-errors (tuatara.runtime:job-ending-words job)))))))
+    (tuatara.runtime:start-job-thread
+     job (tuatara.runtime:carry-settings
+          *hash-carried-settings*
+          (lambda (job)
+            (let ((stamp (tuatara.io:path-stamp name :failure nil)))
+              (cond ((not (and stamp (eq (tuatara.io:stamp-kind stamp) :regular)))
+                     (setf said (format nil "~a is not a regular file there" name)))
+                    ((and as-read (not (and read (tuatara.io:same-state-p read stamp))))
+                     (setf said (format nil "~a has changed on disk since it was read" name)))
+                    ((known-file-sha256 stamp)
+                     (setf (hash-job-sum job) (known-file-sha256 stamp)))
+                    (t (setf (hash-job-total job) (tuatara.io:stamp-size stamp))
+                       (let ((sum (file-sha256 name :cancel (hash-job-cancel job) :done (hash-job-done job))))
+                         (cond ((null sum))
+                               ((tuatara.io:same-state-p stamp (or (tuatara.io:path-stamp name :failure nil) stamp))
+                                (setf (hash-job-sum job) sum))
+                               (t (setf said (format nil "~a changed while being summed" name)))))))
+              (setf (hash-job-status job) (if (hash-job-sum job) :done :stopped)))))
+     :name "tuatara sum")
+    nil))
 
 (define-command sha256-sum (:cursors :once)
   "Show the SHA-256 sum of the file the buffer visits as it is on disk (of a

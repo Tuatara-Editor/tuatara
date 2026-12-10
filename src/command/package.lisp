@@ -112,7 +112,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:rectangle-live-p #:end-rectangle #:rectangle-point-column #:keep-rectangle-column
            #:rectangle-columns #:region-rectangle-rows #:*other-cursor-functions* #:*point-marked-functions*
            #:*answer-replay* #:*mode-line-place-functions*
-           #:*this-command-keys* #:*command-undo-since* #:*command-notes* #:editor-transient-fresh #:*dropped*
+           #:*this-command-keys* #:this-command-keys
+           #:*command-undo-since* #:*command-notes* #:editor-transient-fresh #:*dropped*
            #:*backtrace-on-error* #:host-show-backtrace #:*backtrace-frames* #:capture-backtrace
            ;; completing a word in the text
            #:complete-in-text #:complete-in-minibuffer #:popup-insert #:*popup-insert-functions* #:close-popup

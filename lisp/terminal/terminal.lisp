@@ -134,12 +134,6 @@ at most."
           faces
           (setf (gethash look (cdr known)) (look-faces look))))))
 
-(defvar *terminal-colour-faces* (make-hash-table :test 'eq :synchronized t)
-  "The faces made for colours programs in terminals chose (TERMINAL-COLOUR-FACE),
-each name with (KIND . COLOUR), so that they can be coloured again for the
-theme in force (RECOLOUR-TERMINAL-FACES); KIND :readable for the faces
-TERMINAL-READABLE-FACE made.")
-
 (defparameter *terminal-least-contrast* 3
   "The least contrast (TUATARA.DISPLAY:CONTRAST-RATIO) a program's text colour
 may have with the ground it chose, as shown; a cell below it is drawn in the
@@ -147,17 +141,12 @@ window's text or ground colour, whichever stands out more.")
 
 (defun terminal-readable-face (ground)
   "The face of the window's text or ground colour, whichever reads better on
-GROUND (TUATARA.DISPLAY:READABLE-TEXT-COLOUR), made the first time; NIL when
-neither is known. It is named by its colour, so that it holds in any theme."
+GROUND (TUATARA.DISPLAY:READABLE-TEXT-COLOUR), made the first time
+(COLOUR-FACE); NIL when neither is known. It is named by its colour, so that
+it holds in any theme."
   (let* ((colour (tuatara.display:readable-text-colour ground))
-         (hex (and colour (tuatara.display:colour-hex colour)))
-         (name (and hex (intern (string-upcase (format nil "TERMINAL-READABLE-~a" hex)) :keyword))))
-    (when name
-      (unless (tuatara.display:find-face name)
-        (setf (gethash name *terminal-colour-faces*) (cons :readable hex))
-        (tuatara.display:add-face name :doc "The text or ground colour a program's unreadable text is drawn in."
-                                       :fg hex))
-      name)))
+         (hex (and colour (tuatara.display:colour-hex colour))))
+    (and hex (colour-face :fg hex))))
 
 (defun look-faces (look)
   "The faces a cell of LOOK is shown in, made afresh (TERMINAL-FACES). Text
@@ -180,39 +169,17 @@ ground colour instead (TERMINAL-READABLE-FACE)."
                                      (:inverse :terminal-reverse) (:link :link)))
                                  attributes))))))
 
-(defun recolour-terminal-faces ()
-  "Colour again every face made for a program's colour, as the theme in force
-gives them: a theme put in force leaves them bare."
-  (loop for name being the hash-keys of *terminal-colour-faces* using (hash-value (kind . colour))
-        do (if (eq kind :readable)
-               (tuatara.display:add-face name :fg colour)
-               (terminal-colour-face kind colour))))
-
 (defun terminal-colour-face (kind colour)
   "A face of KIND, :fg or :bg, in COLOUR as a program in a terminal chose it
 \(an index of the 256-colour palette, or #rrggbb, taken to the nearest of
-4,096), made the first time, and again after a theme left it bare. The sixteen
-basic colours are the theme's (THEME-TERMINAL-COLOUR), else the terminal's own."
-  (let* ((colour (multiple-value-bind (red green blue) (tuatara.display:parse-hex-colour colour)
-                   (if red
-                       ;; to the nearest of 4,096 colours, so that a program's thousands of shades
-                       ;; make no more faces than that
-                       (tuatara.display:colour-hex (mapcar (lambda (c) (* 17 (round c 17))) (list red green blue)))
-                       colour)))
-         (name (intern (string-upcase (format nil "TERMINAL-~a-~a" kind colour)) :keyword))
-         (shown (or (and (integerp colour) (theme-terminal-colour colour)) colour)))
-    ;; made again when a theme put in force since has left it without its colour
-    (unless (and (tuatara.display:find-face name) (equal shown (tuatara.display:face-attribute name kind)))
-      (setf (gethash name *terminal-colour-faces*) (cons kind colour))
-      ;; a new colour's face moves no generation: every painter's cache and the looks' faces stay
-      (if (eq kind :fg)
-          (tuatara.display:add-face name :doc "A colour a program in a terminal chose for its text." :fg shown)
-          (tuatara.display:add-face name :doc "A colour a program in a terminal chose for its ground." :bg shown)))
-    name))
-
-(defvar *terminal-theme-generation* nil
-  "The theme generation (TUATARA.DISPLAY:*THEME-GENERATION*) the faces of
-programs' colours were last coloured for.")
+4,096), made the first time (COLOUR-FACE). The sixteen basic colours are the
+theme's (THEME-TERMINAL-COLOUR), else the terminal's own."
+  (colour-face kind (multiple-value-bind (red green blue) (tuatara.display:parse-hex-colour colour)
+                      (if red
+                          ;; to the nearest of 4,096 colours, so that a program's thousands of shades
+                          ;; make no more faces than that
+                          (tuatara.display:colour-hex (mapcar (lambda (c) (* 17 (round c 17))) (list red green blue)))
+                          colour))))
 
 ;;; A terminal's text with its escape sequences, its colours made faces
 
@@ -729,17 +696,13 @@ is on."
                                 (regex-search-backward))))))))))
 
 (defun terminal-tick (editor)
-  "Tick function: colour programs' colours again when a theme has been put in
-force, fit each terminal shown to its window, and show what its program
-changed while it is typed into; a terminal whose program has ended is
+  "Tick function: fit each terminal shown to its window, and show what its
+program changed while it is typed into; a terminal whose program has ended is
 killed, saying how it ended. Waits for the next wake, which a program's
 output brings, but for a terminal whose library was held (a picture being
 drawn), looked at again a moment later. A terminal a waiting question is
 about is left as it is until the question is answered, what its program does
 meanwhile kept by its emulator (BUFFER-HELD-BY-QUESTION-P)."
-  (unless (eql *terminal-theme-generation* tuatara.display:*theme-generation*)
-    (recolour-terminal-faces)
-    (setf *terminal-theme-generation* tuatara.display:*theme-generation*))
   (let ((again nil))
     (flet ((again-in (seconds) (setf again (if again (min again seconds) seconds))))
       (dolist (buffer (copy-list *terminal-buffers*))

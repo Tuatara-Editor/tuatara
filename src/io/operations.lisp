@@ -372,10 +372,12 @@ no regular file now."
 empty file open as OUT: its contents, its mode (but for setuid, setgid and
 sticky), modification time and extended attributes; TO-PATH for messages.
 True when all of it was copied; NIL when CANCEL, a cons, had a true car
-first (OUT then holds part of it). PROGRESS, when given, is told the octets
-copied so far, a clone's all at once."
-  (when (or (and (clone-fd in out) (progn (when progress (funcall progress (stamp-size stamp))) t))
-            (copy-fd-contents in out (stamp-size stamp) :path to-path :cancel cancel :progress progress))
+first (OUT then holds part of it, or nothing when it was true before the copy
+began, a clone too). PROGRESS, when given, is told the octets copied so far,
+a clone's all at once."
+  (when (and (not (and cancel (car cancel)))
+             (or (and (clone-fd in out) (progn (when progress (funcall progress (stamp-size stamp))) t))
+                 (copy-fd-contents in out (stamp-size stamp) :path to-path :cancel cancel :progress progress)))
     (copy-xattrs in out)
     (check-call (%fchmod out (logand (stamp-mode stamp) #o777)) "set the mode of" to-path)
     (check-call (set-fd-modification-time out (stamp-mtime stamp)) "set the time of" to-path)
@@ -463,6 +465,27 @@ why the copy stopped."
       (if (same-stamped-file-p (fd-stamp fd path) (path-stamp aside :follow nil :failure nil))
           (remove-file aside)
           (rename-checked aside path)))))
+
+(defun new-file-target (path verb &key type)
+  "Where a new file asked for as PATH, a native name, is to be written: two
+values, its directory and its name, .TYPE put after a name that lacks it when
+TYPE is given; or NIL and the words saying why nothing is VERB (\"written\",
+\"copied\"): no name given, no directory there, or one nothing may be written
+in (WRITING-REFUSAL). Looks at the directory, so it is called in the
+background for a path that may be slow to reach. The file is then made by
+CALL-WITH-FREE-FILE, never over one there."
+  (let* ((directory (and path (parent-path path)))
+         (name (and path (native-file-name path)))
+         (name (if (and type name (plusp (length name)) (not (string-equal (native-file-type name) type)))
+                   (concatenate 'string name "." type)
+                   name)))
+    (cond ((or (null path) (zerop (length name))) (values nil (format nil "No file named: nothing ~a" verb)))
+          ((not (eq :directory (path-kind directory)))
+           (values nil (format nil "~a is not a directory: nothing ~a" directory verb)))
+          (t (let ((refusal (writing-refusal directory)))
+               (if refusal
+                   (values nil (format nil "~a: nothing ~a" refusal verb))
+                   (values directory name)))))))
 
 (defun call-with-free-file (directory name function)
   "Make a new file in DIRECTORY called NAME, or where that is taken NAME with

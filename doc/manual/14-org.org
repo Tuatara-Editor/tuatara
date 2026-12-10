@@ -2405,6 +2405,7 @@ both, write Org's own forms.
 | The round of =C-c C-t=     | Skips =CANCELLED= and =CANCELED= (=*org-todo-keywords-not-cycled*=) | Not checked |
 | =:tangle= into a directory that is not there | An error, unless =:mkdirp yes= or =*code-files-make-directories*= says to make it | Made with =:mkdirp= non-nil |
 | Tangling, ~C-c C-v t~      | Lists the files and asks before it writes | Not checked |
+| =#+export_file_name:= ending in =/= | That directory, with the note's own name: =out/= writes =out/note.pdf= | A file with no name, =out/.html=, hidden in that directory |
 
 The settings are different, too. Org's are variables of Emacs set in its init
 file, and Tuatara reads only its own, with names of its own. A setting such as
@@ -2425,6 +2426,8 @@ What follows from the tables:
 - Leave the =formatted-= blocks out, or write the =denote-= names, if Emacs
   has no Denote.
 - Write =#+select_tags:= and =#+exclude_tags:= beside the =export_= forms.
+- Give =#+export_file_name:= a whole name, not a directory ending in =/=,
+  when Emacs exports the note.
 - Do not count on code, Lisp formulas or =(eval= macros: Emacs runs them and
   Tuatara does not.
 

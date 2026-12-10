@@ -983,3 +983,59 @@ are worked out again only once the faces have changed."
                                 *terminal-palette-roles*))
                 **terminal-colours** kept)))
       (svref (cdr kept) index))))
+
+;;; Faces of a colour, made as they are asked for
+
+(sb-ext:defglobal **colour-faces**
+    (vector (make-hash-table :test 'equal :synchronized t) (make-hash-table :test 'equal :synchronized t)
+            (make-hash-table :test 'equal :synchronized t) (make-hash-table :test 'equal :synchronized t))
+  "The faces COLOUR-FACE made, by kind: text colours, grounds, and the two
+again carried past a line's end. Each table maps a colour, as it was asked
+for, to the face's name.")
+
+(defun colour-face-shown (colour)
+  "The colour a face of COLOUR-FACE shows for COLOUR: one of the sixteen basic
+colours as the theme in force gives it (THEME-TERMINAL-COLOUR), else COLOUR
+itself."
+  (or (and (integerp colour) (theme-terminal-colour colour)) colour))
+
+(defun recolour-colour-faces ()
+  "Colour again every face COLOUR-FACE made, which a theme put in force leaves
+bare: called as each theme is put in force (*THEME-APPLIED-FUNCTIONS*), a
+theme without colours too, for these are colours a program or a person chose.
+Complexity: O(faces made)."
+  (loop for table across **colour-faces** for k from 0
+        do (let ((ground (logbitp 0 k)) (extend (logbitp 1 k)))
+             (maphash (lambda (colour name)
+                        (if ground
+                            (tuatara.display:add-face name :bg (colour-face-shown colour) :extend extend)
+                            (tuatara.display:add-face name :fg (colour-face-shown colour) :extend extend)))
+                      table))))
+
+(pushnew 'recolour-colour-faces tuatara.display:*theme-applied-functions*)
+
+(defun colour-face (kind colour &key extend)
+  "A face of KIND, :fg for text or :bg for its ground, in COLOUR as faces take
+colours: \"#rrggbb\", a name such as :red, or an index of the 256 colours, the
+sixteen basic ones as the theme in force gives them; another KIND is an error.
+With EXTEND the face is carried past the end of a line, so that a ground fills
+the line's row to the window's edge. Made the first time it is asked for, and
+coloured again as each theme is put in force. Under a theme without colours
+it keeps its colour: it is a colour a program or a person chose, not the
+theme's. Making one leaves alone what painters keep of the faces (ADD-FACE), so
+a face can be asked for while a window is drawn. Its name is the same in every
+theme and every session, so a text that keeps the name keeps the colour.
+Ranges painted in two such faces, one of each kind, show both. Complexity:
+O(1), and no garbage once the face is made."
+  (check-type kind (member :fg :bg))
+  (let ((table (svref **colour-faces** (+ (if (eq kind :bg) 1 0) (if extend 2 0)))))
+    (or (gethash colour table)
+        (let ((name (intern (string-upcase (format nil "COLOUR-~a~:[~;-EXTENDED~]-~a" kind extend colour))
+                            :keyword))
+              (shown (colour-face-shown colour)))
+          (if (eq kind :bg)
+              (tuatara.display:add-face name :doc (format nil "A ground of the colour ~a." colour)
+                                             :bg shown :extend (and extend t))
+              (tuatara.display:add-face name :doc (format nil "Text of the colour ~a." colour)
+                                             :fg shown :extend (and extend t)))
+          (setf (gethash colour table) name)))))

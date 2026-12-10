@@ -8,6 +8,8 @@
 ;;;; text after its place too, so that it is found again after the file was
 ;;;; changed above it. They live in one file of the state directory
 ;;;; (bookmarks), shared by sessions side by side, as the recent files are.
+;;;; M-x bookmark-export copies them out to a file of the same format, and
+;;;; M-x bookmark-import reads one in, as data alone.
 
 (in-package #:tuatara.defaults)
 
@@ -190,7 +192,9 @@ the marked bookmarks (the one on the line when none is) from their sections
 after asking, \\[list-execute] those marked for deletion, the sections holding
 them unfolded first; a bookmark in another category stays there.
 \\[bookmark-set-categories] says which categories the marked bookmarks or the
-one on the line are in, \\[bookmark-rename] renames one; \\[revert-buffer] lists
+one on the line are in, \\[bookmark-rename] renames one. \\[bookmark-export]
+copies the marked bookmarks (all of them when none is) out to a file,
+\\[bookmark-import] adds those of a file to yours; \\[revert-buffer] lists
 them again, marks kept, as the list does by itself while it is shown."
   :lighter "Bookmarks" :interactive nil)
 
@@ -417,6 +421,156 @@ in; a name another bookmark has already is taken from it after asking."
             (bookmarks-render (current-buffer))
             (message "Bookmark ~a is now ~a" (bookmark-name bookmark) name))))))
 
+;;; Bookmarks copied out to a file, and read in from one
+
+(defun bookmarks-file-text (bookmarks)
+  "The text of a file of BOOKMARKS, in their order, written as the bookmarks
+file of the state directory is (STATE-LIST-TEXT), so that a file of bookmarks
+copied out is a bookmarks file too. Complexity: O(BOOKMARKS)."
+  (state-list-text *bookmarks* bookmarks))
+
+(defun read-bookmarks-file (path)
+  "The bookmarks the file at PATH holds, a bookmarks file of any version
+\(BOOKMARKS-FILE-TEXT), read as data and nothing else (READ-COPIED-OUT-FILE),
+as two values: the bookmarks, in the file's order, the first of those of one
+name, and how many lines made none. A line makes one when PARSE-BOOKMARK-LINE
+reads it, its name, cleaned (BOOKMARK-CLEAN-NAME), not empty and its path
+beginning with /; comment lines (#) and lines of a kind a later release adds
+\(@) are passed over. NIL, with the words saying why, when the file is not
+read. Reads the file, so it is called in the background. Complexity: O(the
+file's size)."
+  (multiple-value-bind (fields lines) (read-copied-out-file path (state-version-line *bookmarks* 1))
+    (declare (ignore fields))
+    (if (stringp lines)
+        (values nil lines)
+        (let ((seen (make-hash-table :test 'equal)) (bookmarks '()) (bad 0))
+          (dolist (line lines)
+            (unless (member (char line 0) '(#\# #\@))
+              (let* ((read (ignore-errors (parse-bookmark-line line)))
+                     (name (and read (bookmark-clean-name (bookmark-name read)))))
+                (cond ((or (null read) (zerop (length name)) (char/= #\/ (char (bookmark-path read) 0))) (incf bad))
+                      ((gethash name seen))
+                      (t (setf (gethash name seen) t)
+                         (push (bookmark-record name (bookmark-path read) (bookmark-offset read) (bookmark-context read)
+                                                (bookmark-categories read) (bookmark-safe read))
+                               bookmarks))))))
+          (values (nreverse bookmarks) bad)))))
+
+(defun bookmark-renamed (bookmark name)
+  "BOOKMARK under NAME, all else kept."
+  (bookmark-record name (bookmark-path bookmark) (bookmark-offset bookmark) (bookmark-context bookmark)
+                   (bookmark-categories bookmark) (bookmark-safe bookmark)))
+
+(defun import-bookmarks (theirs bad ask)
+  "Add THEIRS, bookmarks read from a file (READ-BOOKMARKS-FILE), to yours,
+and return the words saying how many were added, skipped, replaced and
+renamed, and BAD, how many lines of the file made none. One of a name none of
+yours has is added. One of the name and place (file and octet) of one of
+yours is skipped. For one of the name of one of yours keeping another place,
+ASK is called with yours, theirs and the free name theirs would take beside
+yours (NAME<2> and so on: FREE-NUMBERED-NAME), and says :OURS to keep yours
+\(skipped), :THEIRS to have theirs take its place (replaced), or :BOTH to add
+theirs under that name (renamed). Everything is asked before anything
+changes, so that when ASK signals QUIT nothing has. Those added are put
+first, in their order; one replacing yours stands where yours stood. Called
+on the editor's thread. Complexity: O(THEIRS) and a question for each of the
+names both have that keep two places."
+  (let ((taken (make-hash-table :test 'equal)) (added '()) (replaced '()) (renamed 0) (skipped 0))
+    (dolist (bookmark (append (state-list-entries *bookmarks*) theirs))
+      (setf (gethash (bookmark-name bookmark) taken) t))
+    (dolist (their theirs)
+      (let ((ours (find-bookmark (bookmark-name their))))
+        (cond ((null ours) (push their added))
+              ((and (equal (bookmark-path ours) (bookmark-path their))
+                    (eql (bookmark-offset ours) (bookmark-offset their)))
+               (incf skipped))
+              (t (let ((free (tuatara.text:free-numbered-name (bookmark-name their)
+                                                              (lambda (name) (gethash name taken)))))
+                   (ecase (funcall ask ours their free)
+                     (:ours (incf skipped))
+                     (:theirs (push their replaced))
+                     (:both (setf (gethash free taken) t)
+                      (incf renamed)
+                      (push (bookmark-renamed their free) added))))))))
+    (state-list-replace *bookmarks* (reverse replaced))
+    (state-list-put *bookmarks* (reverse added))
+    (format nil "Bookmarks imported: ~d added, ~d skipped, ~d replaced, ~d renamed; ~d bad line~:p"
+            (- (length added) renamed) skipped (length replaced) renamed bad)))
+
+(defun bookmark-place-words (bookmark)
+  "Where BOOKMARK keeps its place, in words: its file and the octet."
+  (format nil "~a, octet ~:d" (abbreviated-path (bookmark-path bookmark)) (bookmark-offset bookmark)))
+
+(defun ask-bookmark-conflict (ours theirs free)
+  "Ask, answered by one key, what becomes of THEIRS, a bookmark read from a
+file whose name OURS, one of yours keeping another place, has: \\`k' keeps
+yours, :OURS; \\`t' takes theirs in its place, :THEIRS; \\`b' keeps both,
+theirs under FREE, :BOTH. Where each keeps its place is shown beside the
+question. \\`C-g' signals QUIT."
+  (let ((key (read-key-choice (format nil "Bookmark ~a differs:" (bookmark-name ours))
+                              (list (cons "k" "keep yours")
+                                    (cons "t" "take theirs in its place")
+                                    (cons "b" (format nil "keep both, theirs as ~a" free)))
+                              :details (format nil "Yours: ~a~%Theirs: ~a"
+                                               (bookmark-place-words ours) (bookmark-place-words theirs)))))
+    (cond ((string= key "k") :ours)
+          ((string= key "t") :theirs)
+          (t :both))))
+
+(defun bookmarks-to-export (buffer)
+  "The bookmarks \\[bookmark-export] copies out from BUFFER, the latest first:
+in the bookmark manager, those marked (>); with none marked, and elsewhere,
+all of them."
+  (let ((all (state-list-entries *bookmarks*))
+        (marked (and (typep (buffer-major-mode buffer) 'bookmarks-mode)
+                     (mapcar #'car (list-marked buffer :marked)))))
+    (if marked
+        (remove-if-not (lambda (bookmark) (member (bookmark-name bookmark) marked :test #'string=)) all)
+        all)))
+
+(define-command bookmark-export (:cursors :once)
+  "Copy bookmarks out to a new file you name, written as the bookmarks file
+of the state directory is, so that \\[bookmark-import] reads it back, here or
+on another machine: in the bookmark manager (\\[bookmark-manager]) those
+marked (>), with none marked and elsewhere all of them. It is never written
+over a file there: (2) and so on is put in its name instead. Nothing is
+written in an evidence directory (*EVIDENCE-DIRECTORIES*). It is written in
+the background."
+  (let ((bookmarks (bookmarks-to-export (current-buffer))))
+    (if (null bookmarks)
+        (message "No bookmarks to export (\\[bookmark-set] sets one)")
+        (let ((path (read-native-path (format nil "Export ~[~;1 bookmark~:;~:*~d bookmarks~] to: " (length bookmarks))
+                                      :kind :any :writing t)))
+          (if (null path)
+              (message "No file named: nothing written")
+              (copy-out-later nil path (lambda () (bookmarks-file-text bookmarks))))))))
+
+(define-command bookmark-import (:cursors :once)
+  "Add the bookmarks of a file you name, one \\[bookmark-export] wrote here
+or on another machine, to yours. The file is read as data and nothing else,
+in the background: a symbolic link, a directory or any other file that is not
+a regular one is refused, as is one too large, and a line that makes no
+bookmark is skipped and counted. A bookmark the same as one of yours, of its
+name and place, is skipped; one of a new name is added, its file kept even
+when it is not on this machine (the bookmark manager says it is gone). For
+one of the name of one of yours keeping another place you are asked: keep
+yours, take theirs in its place, or keep both, theirs called NAME<2> (the
+next number free). \\`C-g' there stops the import, nothing changed. The echo
+area then says how many were added, skipped, replaced and renamed, and how
+many lines were bad."
+  (let ((path (read-native-path "Import bookmarks from: " :kind :file)))
+    (when path
+      (work-later nil "reading bookmarks"
+                  (lambda () (multiple-value-list (read-bookmarks-file path)))
+                  (lambda (read)
+                    (destructuring-bind (theirs bad) read
+                      (if (stringp bad)
+                          (message "~a" bad)
+                          (defer-action
+                           (lambda ()
+                             (handler-case (message "~a" (import-bookmarks theirs bad #'ask-bookmark-conflict))
+                               (quit () (message "Import stopped: no bookmark changed"))))))))))))
+
 (defun install-bookmarks ()
   "Bind the bookmarks' keys under \\`C-x m': \\`C-x m m' sets one, \\`C-x m b'
 goes to one, \\`C-x m l' manages them (\\[bookmark-manager]), \\`C-x m d' deletes one;
@@ -424,7 +578,8 @@ and the manager's own."
   (define-keys *global-keymap* '(("C-x m m" bookmark-set) ("C-x m b" bookmark-jump) ("C-x m l" bookmark-manager)
                                  ("C-x m d" bookmark-delete)))
   (entry-list-keys 'bookmarks-mode "the bookmark manager (\\[bookmark-manager])")
-  (define-keys *bookmarks-keymap* '(("r" bookmark-rename) ("c" bookmark-set-categories))))
+  (define-keys *bookmarks-keymap* '(("r" bookmark-rename) ("c" bookmark-set-categories) ("e" bookmark-export)
+                                    ("i" bookmark-import))))
 
 (commands-for-mode 'bookmarks-mode "the bookmark manager (\\[bookmark-manager])"
                    'bookmark-rename 'bookmark-set-categories)

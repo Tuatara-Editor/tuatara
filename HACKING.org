@@ -536,6 +536,26 @@ package most often needs:
   =append-to-file= adds a line to a file in one write, so that sessions
   side by side never cut into each other's lines (a journal), and
   =call-with-state-lock= holds a file's lock while it is rewritten.
+  =new-file-target= says where a file asked for may be written, or in
+  words why not (no directory there, an evidence directory).
+- What is kept about a file of yours :: a state journal is a file in the
+  state directory (=private-state-directory=) of lines, each change a line
+  added: =state-journal-append= adds lines under the journal's lock,
+  =keep-state-journal-lines= does it in the background as a job of a
+  buffer, writes asked for meanwhile following in order (its =:base=
+  gives lines put first in every write until one is kept, such as those
+  read from a file copied out beside the file),
+  =state-journal-change= adds lines worked out from those there with no
+  session writing between, =state-journal-lines= reads it, and
+  =state-journal-compact= writes it again shorter once it has grown. An =@=
+  line (=state-journal-meta-line=, read by =state-journal-meta=) says what
+  the journal is for. Keyed by the file's sum, =file-sha256-later=, a copy
+  of the file anywhere finds what was kept, and a changed file nothing.
+  Every one of them takes and gives lines without their line ends.
+  =state-journal-settled= tells whether this session's writes have ended
+  and whether any ended since it was last asked, and
+  =forget-state-journal= deletes a journal once the write under way has
+  ended. outlook's labels are kept so.
   =write-private-copy= makes a private copy of a file in the cache.
   =copy-file-checked= copies a file and checks the copy's SHA-256
   against the original's.
@@ -592,7 +612,30 @@ package most often needs:
 - Sizes :: =octets-words= says a number of octets in words: 12.3 MB, or
   with =:compact= 4.1K for a narrow column.
 - Background work :: =start-job-thread=, =job-check-stop= and
-  =running-percent=: the editor never waits on a package.
+  =running-percent=: the editor never waits on a package. =work-later=
+  runs a function in the background and hands what it gave, or why it gave
+  nothing, to a function on the editor's thread.
+- Files from outside :: =copy-out-later= writes a file copied out, never
+  over one, in an evidence directory, beside the files it is about or
+  beside a file open in a safe visit; =copied-out-text= and
+  =read-copied-out-file= write and read a journal's lines copied out, read
+  as data. =file-octets-shown-p= says whether a buffer's text is its file's
+  own octets. =known-file-sha256= gives the session's sum of a file
+  unchanged since, =sha256-hex-p= tells one, and =file-text= with
+  =:follow nil= never reads through a link.
+- Painting a window's text :: =add-highlight-function= has a function of
+  the window's rows give ranges of text and the faces to paint them in, in
+  a layer (=:lasting= for what stays until taken away, under selections and
+  search matches); =window-buffer= gives the window's buffer,
+  =shown-ranges= with =:buffer= the text those rows show, hidden text left
+  out, and =buffer-known-line-number= and =buffer-known-line-position=
+  translate lines and octets without waiting for a large file's lines to
+  be counted. =remove-highlight-function= stops it. =colour-face= gives the
+  face of a colour of your own, a text colour or a ground (=:extend= to the
+  window's edge), made once and kept in every theme; =contrast-ratio=
+  measures two colours apart, and =face-attribute= reads a face's colour.
+  =unhidden-parts= gives the parts of a stretch of text that neither search
+  filters nor folds hide, for a command that acts only on the lines shown.
 - Lists narrowed by a search :: any list made with =render-pieces= and its
   entries is narrowed by =C-x / s= (=search-filter-regex=), the filters
   stacking; =set-search-filtering= gives more text of each entry to match

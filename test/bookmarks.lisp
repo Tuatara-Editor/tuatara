@@ -397,3 +397,174 @@
     (is string= (tabs "json" "on") (tuatara.defaults::print-grammar-answer (cons "json" t)))
     (is string= (tabs "json" "off") (tuatara.defaults::print-grammar-answer (cons "json" nil)))
     (is equal '("a" "b" "") (tuatara.defaults::state-line-fields (tuatara.defaults::state-fields-line '("a" "b" ""))))))
+
+(defun forget-all-bookmarks ()
+  "Forget every bookmark, and kill the bookmark manager."
+  (let ((list (tuatara.buffer:find-buffer "*Bookmarks*")))
+    (when list (tuatara.buffer:kill-buffer list)))
+  (dolist (name (tuatara.defaults::bookmark-names))
+    (tuatara.defaults::state-list-drop tuatara.defaults::*bookmarks* (list name))))
+
+(defun wait-for-unbuffered-jobs ()
+  "Wait, five seconds at most, for the jobs of no buffer to end."
+  (loop repeat 500 while (find-if #'tuatara.runtime:job-running-p (tuatara.runtime:jobs-of nil)) do (sleep 0.01)))
+
+(defun bookmarks-file (path text)
+  "Write TEXT to the file at PATH, a native name, and return PATH."
+  (alexandria:write-string-into-file text path)
+  path)
+
+(define-test (bookmarks exported-marked-or-all)
+  ;; e in the manager copies out the marked bookmarks, or all with none marked, never over a file there
+  (with-test-directory (dir)
+    (let* ((tuatara.defaults::*modal-editing* nil)
+           (out (namestring (merge-pathnames "out" dir)))
+           (keys (format nil "e ~a RET" (typed-keys out))))
+      (flet ((keep-three ()
+               (dolist (name '("x" "y" "z"))
+                 (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks*
+                                                   (list (bookmark-of name "/notes/a.txt"))))))
+        (unwind-protect
+             (progn
+               (keep-three)
+               ;; z, the latest, marked
+               (run-keys (list (concatenate 'string "C-x m l m " keys) #'wait-for-unbuffered-jobs :tick) :width 120)
+               (is equal '("z") (mapcar #'first (tuatara.defaults::read-bookmarks-file out)))
+               ;; none marked: all of them, into a new file beside the first
+               (forget-all-bookmarks)
+               (keep-three)
+               (run-keys (list (concatenate 'string "C-x m l " keys) #'wait-for-unbuffered-jobs :tick) :width 120)
+               (is equal '("z") (mapcar #'first (tuatara.defaults::read-bookmarks-file out)))
+               (is equal '("z" "y" "x") (mapcar #'first (tuatara.defaults::read-bookmarks-file
+                                                         (namestring (merge-pathnames "out (2)" dir)))))
+               ;; elsewhere, by M-x: all of them
+               (with-test-buffer (b "*elsewhere*" :text "x")
+                 (is equal '("z" "y" "x") (mapcar #'first (tuatara.defaults::bookmarks-to-export b)))))
+          (forget-all-bookmarks))))))
+
+(define-test (bookmarks export-refused-in-evidence)
+  ;; nothing is written in an evidence directory
+  (with-test-directory (dir)
+    (let* ((tuatara.defaults::*modal-editing* nil)
+           (evidence (namestring (ensure-directories-exist (merge-pathnames "evidence/" dir))))
+           (out (concatenate 'string evidence "out")))
+      (unwind-protect
+           (with-evidence-directories ((list evidence))
+             (wait-for-evidence-links)
+             (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (bookmark-of "x" "/notes/a.txt")))
+             (multiple-value-bind (f editor)
+                 (run-keys (list (format nil "M-x ~a RET ~a RET" (typed-keys "bookmark-export") (typed-keys out))
+                                 #'wait-for-unbuffered-jobs :tick :tick)
+                           :width 120)
+               (declare (ignore editor))
+               (true (tuatara.frontend.fake:fake-frame-showing f "nothing written")))
+             (is equal '() (tuatara.io:directory-entries evidence)))
+        (forget-all-bookmarks)))))
+
+(define-test (bookmarks exported-and-read-back)
+  ;; an export is a bookmarks file: read back by the import as by the state list, a later version's too
+  (with-test-directory (dir)
+    (let* ((bookmarks (list (list (format nil "a\\b~%c") "/tmp/x y/z.txt" 42 (format nil "after~%it") '("work") t)
+                            (list "plain" "/notes/p.txt" 0 "" '() nil)
+                            (list "raw" (format nil "/case/~c.bin" (code-char #xDCFF)) 3 "x" '() nil)))
+           (text (tuatara.defaults::bookmarks-file-text bookmarks))
+           (path (bookmarks-file (namestring (merge-pathnames "exported" dir)) "")))
+      (with-open-file (out path :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
+        (write-sequence (tuatara.text:string-octets text) out))
+      (true (uiop:string-prefix-p "# tuatara bookmarks 1" text))
+      (multiple-value-bind (read bad) (tuatara.defaults::read-bookmarks-file path)
+        (is equal bookmarks read)
+        (is = 0 bad))
+      (is equal bookmarks (tuatara.defaults::read-state-file tuatara.defaults::*bookmarks* path))
+      ;; a later release's file, with a field more and a line of a new kind
+      (let ((later (bookmarks-file (namestring (merge-pathnames "later" dir))
+                                   (format nil "# tuatara bookmarks 2~%5	n	/p	ctx		safe	MORE~%@new	kind~%"))))
+        (multiple-value-bind (read bad) (tuatara.defaults::read-bookmarks-file later)
+          (is equal '(("n" "/p" 5 "ctx" () t)) read)
+          (is = 0 bad))))))
+
+(defun import-answering (theirs answer &optional (bad 0))
+  "Import THEIRS with each question answered ANSWER, and return the words said
+and the questions asked, each (OURS THEIRS FREE)."
+  (let ((asked '()))
+    (values (tuatara.defaults::import-bookmarks theirs bad
+                                                (lambda (ours their free)
+                                                  (push (list ours their free) asked)
+                                                  (if (eq answer :quit) (error 'tuatara.runtime:quit) answer)))
+            (reverse asked))))
+
+(define-test (bookmarks imported-each-way)
+  ;; the same skipped, a new one added, one of a name you have asked about
+  (flet ((ours ()
+           (forget-all-bookmarks)
+           (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks*
+                                             (list (bookmark-of "same" "/x") (bookmark-of "differs" "/y")
+                                                   (bookmark-of "differs<2>" "/w"))))
+         (theirs () (list (bookmark-of "same" "/x") (bookmark-of "new" "/gone/n.txt")
+                          (tuatara.defaults::bookmark-record "differs" "/z" 5 "" '() nil))))
+    (unwind-protect
+         (progn
+           (ours)
+           (multiple-value-bind (words asked) (import-answering (theirs) :ours 2)
+             (is string= "Bookmarks imported: 1 added, 2 skipped, 0 replaced, 0 renamed; 2 bad lines" words)
+             (is = 1 (length asked))
+             (is string= "differs<3>" (third (first asked))))
+           (is equal '("new" "same" "differs" "differs<2>") (tuatara.defaults::bookmark-names))
+           (is equal "/y" (second (tuatara.defaults::find-bookmark "differs")))
+           (ours)
+           (is string= "Bookmarks imported: 1 added, 1 skipped, 1 replaced, 0 renamed; 0 bad lines"
+               (import-answering (theirs) :theirs))
+           (is equal '("new" "same" "differs" "differs<2>") (tuatara.defaults::bookmark-names))
+           (is equal "/z" (second (tuatara.defaults::find-bookmark "differs")))
+           (ours)
+           (is string= "Bookmarks imported: 1 added, 1 skipped, 0 replaced, 1 renamed; 0 bad lines"
+               (import-answering (theirs) :both))
+           (is equal "/y" (second (tuatara.defaults::find-bookmark "differs")))
+           (is equal "/z" (second (tuatara.defaults::find-bookmark "differs<3>")))
+           ;; C-g at a question: nothing changed
+           (ours)
+           (fail (import-answering (theirs) :quit) 'tuatara.runtime:quit)
+           (is equal '("same" "differs" "differs<2>") (tuatara.defaults::bookmark-names)))
+      (forget-all-bookmarks))))
+
+(define-test (bookmarks import-reads-data-only)
+  ;; bad lines skipped and counted; a link, a FIFO or a directory refused unread
+  (with-test-directory (dir)
+    (flet ((path (name) (namestring (merge-pathnames name dir))))
+      (let ((file (bookmarks-file (path "in")
+                                  (format nil "# tuatara bookmarks 1~%# a comment~%0	good	/g	x~%garbage~%12	name~%~
+                                               3	relative	notes/r.txt	x~%0		/no-name	x~%@later~%"))))
+        (multiple-value-bind (read bad) (tuatara.defaults::read-bookmarks-file file)
+          (is equal '("good") (mapcar #'first read))
+          (is = 4 bad))
+        (true (stringp (nth-value 1 (tuatara.defaults::read-bookmarks-file
+                                     (bookmarks-file (path "other") (format nil "# tuatara places 1~%0	g	/g~%"))))))
+        (sb-posix:symlink file (path "link"))
+        (sb-posix:mkfifo (path "fifo") #o600)
+        (ensure-directories-exist (merge-pathnames "d/" dir))
+        (dolist (name '("link" "fifo" "d"))
+          (multiple-value-bind (read words) (tuatara.defaults::read-bookmarks-file (path name))
+            (false read)
+            (true (search "not read" words) "~a" words)))))))
+
+(define-test (bookmarks imported-from-the-manager)
+  ;; i in the manager: asked about one of your names, theirs kept beside it; a file not here kept, said gone
+  (with-test-directory (dir)
+    (let* ((tuatara.defaults::*modal-editing* nil)
+           (missing (namestring (merge-pathnames "not-here.txt" dir)))
+           (file (bookmarks-file (namestring (merge-pathnames "in" dir))
+                                 (tuatara.defaults::bookmarks-file-text
+                                  (list (bookmark-of "mine" "/elsewhere") (bookmark-of "far" missing))))))
+      (unwind-protect
+           (progn
+             (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks* (list (bookmark-of "mine" "/here")))
+             (multiple-value-bind (f editor)
+                 (run-keys (list (format nil "C-x m l i ~a RET" (typed-keys file)) #'wait-for-unbuffered-jobs :tick
+                                 "b" #'wait-for-bookmark-kinds :tick)
+                           :width 120 :height 14)
+               (true (tuatara.frontend.fake:fake-frame-showing f "1 added, 0 skipped, 0 replaced, 1 renamed"))
+               (true (cl-ppcre:scan "far +gone" (session-text editor)) "~a" (session-text editor)))
+             (is equal "/here" (second (tuatara.defaults::find-bookmark "mine")))
+             (is equal "/elsewhere" (second (tuatara.defaults::find-bookmark "mine<2>")))
+             (is equal missing (second (tuatara.defaults::find-bookmark "far"))))
+        (forget-all-bookmarks)))))

@@ -1358,8 +1358,4 @@ does."
 
 (defun unique-buffer-name (base)
   "BASE, or BASE<2>, BASE<3>... whichever is not in use."
-  (if (find-buffer base)
-      (loop for i from 2
-            for name = (format nil "~a<~a>" base i)
-            unless (find-buffer name) return name)
-      base))
+  (tuatara.text:free-numbered-name base #'find-buffer))

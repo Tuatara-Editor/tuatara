@@ -421,11 +421,22 @@ included; else NIL."
 
 (defun buffer-known-line-number (buffer byte)
   "The line number, from 0, of BYTE in BUFFER when it is known without waiting:
-always once the lines are counted; while they are, where the count has passed
-\(COUNTED-LINE-NUMBER); else NIL."
+always once BUFFER's lines are counted; while a large file's lines are still
+being counted in the background, when the count has passed BYTE; else NIL.
+Never waits for the count. Complexity: O(log n)."
   (if (tuatara.buffer:buffer-indexed-p buffer)
       (tuatara.buffer:buffer-line-number buffer byte)
       (counted-line-number buffer byte)))
+
+(defun buffer-known-line-position (buffer line)
+  "The octet where line LINE, from 0, of BUFFER starts, when that is known
+without waiting: always once BUFFER's lines are counted; while a large file's
+lines are still being counted in the background, when the count has passed
+LINE; else NIL. NIL too past the last line, where BUFFER-GOTO-LINE would give
+the last line's start. Never waits for the count. Complexity: O(log n)."
+  (if (tuatara.buffer:buffer-indexed-p buffer)
+      (and (< -1 line (tuatara.buffer:buffer-line-count buffer)) (tuatara.buffer:buffer-goto-line buffer line))
+      (counted-line-start buffer line)))
 
 (defun counted-line-start (buffer line)
   "While BUFFER's lines are being counted: where line LINE, from 0, starts,

@@ -1634,6 +1634,12 @@ body's w:sectPr, the page Word then takes its own."
   ;; directory is asked first: no leaves it as it was, yes writes it
   (is string= "/tmp/x.tex"
       (tuatara.defaults::org-export-file-name (format nil "#+export_file_name: /tmp/x.conf~%") "/tmp/n.org"))
+  ;; a name ending in / is a directory: the export goes there under the note's own name
+  (is string= "/tmp/out/20261210T1200--report__work.tex"
+      (tuatara.defaults::org-export-file-name (format nil "#+export_file_name: /tmp/out/~%")
+                                              "/home/x/20261210T1200--report__work.org"))
+  (is string= "/home/x/out/n.tex"
+      (tuatara.defaults::org-export-file-name (format nil "#+export_file_name: out/~%") "/home/x/n.org"))
   (with-test-directory (dir)
     (let ((other (merge-pathnames "other/report.docx" dir))
           (file (merge-pathnames "notes/note.org" dir)))

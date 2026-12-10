@@ -176,7 +176,7 @@ list, has the frontend show pictures. Returns the frontend and the editor."
            (at (search "red-text" text :from-end t))
            (spans (tuatara.defaults::made-spans-between buffer at (+ at 8))))
       (true spans)
-      (true (find-if (lambda (span) (and (<= (first span) at) (member :terminal-fg-1 (third span)))) spans)))))
+      (true (find-if (lambda (span) (and (<= (first span) at) (member :colour-fg-1 (third span)))) spans)))))
 
 (define-test (terminal colours-follow-the-theme)
   ;; the sixteen basic colours are the theme's; with no theme, the terminal's own (the number)
@@ -189,15 +189,13 @@ list, has the frontend show pictures. Returns the frontend and the editor."
                  (tuatara.display:theme-role-colour (tuatara.display:find-theme 'tuatara.defaults::ao-dark)
                                                     'tuatara.defaults::red)
                  (tuatara.display:face-attribute face :fg))
-             ;; another theme put in force: bare, then coloured again for it
+             ;; another theme put in force: coloured again for it as it is
              (tuatara.display:apply-theme 'tuatara.defaults::ao-light)
-             (tuatara.terminal-emulator::recolour-terminal-faces)
              (is equal
                  (tuatara.display:theme-role-colour (tuatara.display:find-theme 'tuatara.defaults::ao-light)
                                                     'tuatara.defaults::red)
                  (tuatara.display:face-attribute face :fg))
              (tuatara.display:apply-theme nil)
-             (tuatara.terminal-emulator::recolour-terminal-faces)
              (is eql 1 (tuatara.display:face-attribute face :fg))
              ;; a colour beyond the sixteen, and one of 24 bits, as the program chose them
              (is eql 202 (tuatara.display:face-attribute (tuatara.terminal-emulator::terminal-colour-face :fg 202) :fg))
@@ -209,8 +207,7 @@ list, has the frontend show pictures. Returns the frontend and the editor."
                  (tuatara.terminal-emulator::terminal-colour-face :fg "#113355"))
              (isnt eq (tuatara.terminal-emulator::terminal-colour-face :fg "#123457")
                    (tuatara.terminal-emulator::terminal-colour-face :fg "#223457"))))
-      (tuatara.display:apply-theme theme)
-      (tuatara.terminal-emulator::recolour-terminal-faces))))
+      (tuatara.display:apply-theme theme))))
 
 (define-test (terminal colours-again-only-for-a-theme)
   ;; programs' colours are coloured again once a theme is put in force, not each time a face
@@ -220,7 +217,7 @@ list, has the frontend show pictures. Returns the frontend and the editor."
                      collect (tuatara.terminal-emulator::terminal-colour-face
                               :fg (format nil "#~2,'0x~2,'0x40" (* 17 (mod i 16)) (* 17 (floor i 16))))))
         (tuatara.terminal-emulator::*terminal-buffers* '()))
-    (sb-int:encapsulate 'tuatara.terminal-emulator::terminal-colour-face 'walked
+    (sb-int:encapsulate 'tuatara.display:add-face 'walked
                         (lambda (function &rest arguments) (incf walked) (apply function arguments)))
     (unwind-protect
          (progn
@@ -232,9 +229,8 @@ list, has the frontend show pictures. Returns the frontend and the editor."
                                                 :fg (tuatara.display:face-attribute :mode-line-sign-idle :fg))
            (tuatara.terminal-emulator::terminal-tick nil)
            (is = 0 walked "~d faces coloured again after a face changed" walked))
-      (sb-int:unencapsulate 'tuatara.terminal-emulator::terminal-colour-face 'walked)
-      (tuatara.display:apply-theme theme)
-      (tuatara.terminal-emulator::recolour-terminal-faces))))
+      (sb-int:unencapsulate 'tuatara.display:add-face 'walked)
+      (tuatara.display:apply-theme theme))))
 
 (defun test-look-faces (fg bg &optional inverse)
   "The faces TERMINAL-FACES gives a cell of palette colours FG and BG (NIL for the terminal's own), reversed when
@@ -256,20 +252,18 @@ INVERSE."
     (unwind-protect
          (dolist (name '(tuatara.defaults::ao-dark tuatara.defaults::ao-light))
            (tuatara.display:apply-theme name)
-           (tuatara.terminal-emulator::recolour-terminal-faces)
            (let ((faces (test-look-faces 4 2)))
              (true (>= (test-faces-contrast faces) 3) "~a: blue on green still ~,2f:1" name (test-faces-contrast faces))
              ;; the ground stays the program's
-             (is eq :terminal-bg-2 (second faces)))
+             (is eq :colour-bg-2 (second faces)))
            ;; a pair that reads well is as the program chose it
-           (is equal '(:terminal-fg-7 :terminal-bg-0) (test-look-faces 7 0))
+           (is equal '(:colour-fg-7 :colour-bg-0) (test-look-faces 7 0))
            ;; the terminal's own colour on either side: unknown, left alone
-           (is equal '(:terminal-fg-2) (test-look-faces 2 nil))
-           (is equal '(:terminal-bg-2) (test-look-faces nil 2))
+           (is equal '(:colour-fg-2) (test-look-faces 2 nil))
+           (is equal '(:colour-bg-2) (test-look-faces nil 2))
            ;; reversed video is left alone
-           (is eq :terminal-fg-4 (first (test-look-faces 4 2 t))))
-      (tuatara.display:apply-theme theme)
-      (tuatara.terminal-emulator::recolour-terminal-faces))))
+           (is eq :colour-fg-4 (first (test-look-faces 4 2 t))))
+      (tuatara.display:apply-theme theme))))
 
 (define-test (terminal readable-faces-cached-and-follow-the-theme)
   ;; the faces of a look are the same twice, and worked out again for the theme put in force
@@ -277,16 +271,13 @@ INVERSE."
     (unwind-protect
          (progn
            (tuatara.display:apply-theme 'tuatara.defaults::ao-dark)
-           (tuatara.terminal-emulator::recolour-terminal-faces)
            (let ((first (test-look-faces 4 2)))
              (is eq first (test-look-faces 4 2))
              (tuatara.display:apply-theme 'tuatara.defaults::ao-light)
-             (tuatara.terminal-emulator::recolour-terminal-faces)
              (let ((second (test-look-faces 4 2)))
                (isnt eq first second)
                (true (>= (test-faces-contrast second) 3)))))
-      (tuatara.display:apply-theme theme)
-      (tuatara.terminal-emulator::recolour-terminal-faces))))
+      (tuatara.display:apply-theme theme))))
 
 (define-test (terminal look-faces-bounded)
   ;; a program choosing a new true colour for every character fills the faces kept for looks no further than
@@ -340,7 +331,7 @@ INVERSE."
         (true (search (format nil "~%150~%") text))
         (true (>= lines 300))
         ;; the colours kept
-        (true (find-if (lambda (span) (member :terminal-fg-1 (third span))) spans))
+        (true (find-if (lambda (span) (member :colour-fg-1 (third span))) spans))
         ;; point where the program's cursor was: on the prompt after 300
         (true (> line 300)))
       ;; typing again: the screen as it is, not the history

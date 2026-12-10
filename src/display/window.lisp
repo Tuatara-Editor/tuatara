@@ -24,7 +24,7 @@ holding windows one above another or side by side."))
 
 (defclass window (area)
   ((buffer :initarg :buffer :reader window-buffer
-           :documentation "The buffer shown in the window.")
+           :documentation "The buffer WINDOW shows: changed with SETF, which shows another there.")
    (start :accessor window-start-anchor
           :documentation "An anchor holding the first byte shown: always a line start or a wrap point.")
    (point :initform nil :accessor window-point-anchor

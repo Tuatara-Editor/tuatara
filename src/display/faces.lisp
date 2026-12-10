@@ -334,6 +334,12 @@ before; the others stay."
     (loop for theme being the hash-values of *themes*
           when (string= (symbol-name (theme-name theme)) target) return theme)))
 
+(defvar *theme-applied-functions* '()
+  "Functions of no arguments called each time a theme is put in force
+\(APPLY-THEME), once its settings and yours apply and before the painters'
+faces are worked out again: to colour again faces made of colours of their
+own, which the theme leaves bare.")
+
 (defun apply-theme (name)
   "Make theme NAME the one in force: every face returns to its base, then the
 theme's settings apply, then your own (*USER-FACE-SETTINGS*). NIL leaves
@@ -352,6 +358,7 @@ out the theme. Returns the theme's name."
     (dolist (setting *user-face-settings*)
       (apply #'set-face-attributes (car setting) (cdr setting)))
     (setf *current-theme* (and theme (theme-name theme)))
+    (tuatara.runtime:run-hook *theme-applied-functions*)
     (incf *theme-generation*)
     (incf *face-generation*)
     *current-theme*))

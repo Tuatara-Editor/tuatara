@@ -390,6 +390,13 @@ as they were."
     (dolist (line (state-contents-unread contents))
       (write-line line out))))
 
+(defun state-list-text (list entries)
+  "The text of a file of LIST holding ENTRIES alone, in their order, as LIST's
+own file is written (STATE-FILE-TEXT): its version line, its header and a
+line for each entry. The file of a list copied out, which reads back as LIST's
+own file does. Complexity: O(ENTRIES)."
+  (state-file-text list (make-state-contents '() '() 1 (make-hash-table :test 'eq) '()) entries))
+
 (defun apply-state-changes (list entries changes &optional unread)
   "ENTRIES of LIST with CHANGES made to them in turn, the oldest first. Each
 change is one of these. \(:PUT NEW MOST) puts NEW first, takes out those of

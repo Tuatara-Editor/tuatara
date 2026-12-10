@@ -1534,3 +1534,50 @@ HEIGHT rows tall, found as the difference of two lengths of KEYS, the least of t
       (unwind-protect (tuatara.display:window-ensure-point-visible window)
         (sb-int:unencapsulate 'tuatara.display:host-tab-width 'counting))
       (true (<= asked 1) "the host was asked ~d times" asked))))
+
+(define-test (display unhidden-parts-leave-out-filters-and-folds)
+  ;; lines a filter hides and lines a fold hides are both left out; nothing hidden gives the whole stretch
+  (with-test-buffer (b "*unhidden*" :text (format nil "a~%b~%c~%d~%e~%f~%"))
+    (is equal '((0 . 12)) (tuatara:unhidden-parts b 0 12))
+    ;; the filter shows a, b, d, e and f (c hidden)
+    (hide-lines-but b '(0 4 6 12))
+    (is equal '((0 . 4) (6 . 12)) (tuatara:unhidden-parts b 0 12))
+    ;; a fold hides e
+    (tuatara.display:fold-region b 8 10)
+    (is equal (tuatara.display:shown-parts b 0 12) '((0 . 4) (6 . 12)) "the filters' parts as they were")
+    (is equal '((0 . 4) (6 . 8) (10 . 12)) (tuatara:unhidden-parts b 0 12))
+    (is equal '((10 . 12)) (tuatara:unhidden-parts b 8 12))
+    (tuatara.display:hide-ranges b nil)
+    (is equal '((0 . 8) (10 . 12)) (tuatara:unhidden-parts b 0 12))))
+
+(defvar *shown-ranges-seen* '()
+  "What TEST-NOTE-SHOWN-RANGES was given to see, the latest first.")
+
+(defun test-note-shown-ranges (editor window rows)
+  "A highlight function that paints nothing and keeps the name of WINDOW's buffer and the ranges ROWS show of it
+\(SHOWN-RANGES with :BUFFER) in *SHOWN-RANGES-SEEN*."
+  (declare (ignore editor))
+  (let ((buffer (tuatara:window-buffer window)))
+    (push (list (tuatara:buffer-name buffer) (tuatara:shown-ranges rows :buffer buffer)) *shown-ranges-seen*))
+  nil)
+
+(define-test (display shown-ranges-of-the-rows-drawn)
+  ;; a highlight function finds its window's buffer and the text the rows show, what a fold hides left out
+  (let ((*shown-ranges-seen* '()))
+    (tuatara:add-highlight-function 'test-note-shown-ranges :lasting)
+    (unwind-protect (run-keys (list (lambda () (tuatara.display:fold-region (tuatara:current-buffer) 4 12)) :tick)
+                              :text (format nil "kea~%tui~%ruru~%moa~%") :height 8)
+      (tuatara:remove-highlight-function 'test-note-shown-ranges))
+    (destructuring-bind (name ranges) (first *shown-ranges-seen*)
+      (is equal "*scratch*" name)
+      (is = 0 (car (first ranges)))
+      (false (find-if (lambda (range) (and (< (car range) 12) (> (cdr range) 4))) ranges) "~s" ranges))))
+
+(define-test (display line-number-known-without-waiting)
+  ;; a small text's lines are counted as it is made: the number is known at once
+  (with-test-buffer (b "*known-line*" :text (format nil "a~%b~%c~%"))
+    (is = 0 (tuatara:buffer-known-line-number b 0))
+    (is = 2 (tuatara:buffer-known-line-number b 4))
+    (is = 4 (tuatara:buffer-known-line-position b 2))
+    (is = 0 (tuatara:buffer-known-line-position b 0))
+    (false (tuatara:buffer-known-line-position b 9) "past the last line")))

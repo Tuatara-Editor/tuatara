@@ -95,7 +95,8 @@ elsewhere.")
    #:remove-file-if-there #:environment-without #:path-directory-and-name #:owner-name #:owner-group-name
    #:user-font-directories
    ;; new names, and what a program shut in came to
-   #:random-name #:numbered-name #:create-free-file #:copy-to-free-name #:call-with-free-file #:append-to-file
+   #:random-name #:numbered-name #:create-free-file #:copy-to-free-name #:new-file-target
+   #:call-with-free-file #:append-to-file
    ;; files read whole, zip archives
    #:fd-octets #:crc32 #:zip-octets #:zip-entries #:zip-entry-octets #:zip-locked-p #:inflate #:deflate #:zlib-deflate
    #:zip-error
@@ -111,7 +112,8 @@ elsewhere.")
    #:+binary-sample+ #:file-head #:call-with-file-heads #:open-examined
    #:buffer-arriving-p #:refuse-arriving-file #:note-disk-status #:index-job-of #:index-job-status
    #:index-progress #:start-indexing #:finish-indexing #:stop-indexing
-   #:counted-line-number #:buffer-known-line-number #:counted-line-start #:counted-lines #:file-isolation #:file-status
+   #:counted-line-number #:buffer-known-line-number #:buffer-known-line-position
+   #:counted-line-start #:counted-lines #:file-isolation #:file-status
    #:finish-snapshots #:snapshots
    #:check-file #:file-disk-state #:finish-leases #:leases-moving-p #:take-file-looks #:directory-class
    #:watch-files #:watch-directories #:take-directory-news #:*poll-interval* #:*settle-time* #:*burst-time*

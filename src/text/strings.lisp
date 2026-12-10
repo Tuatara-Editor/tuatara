@@ -432,6 +432,15 @@ number of fields."
           collect (octets-string octets :start from :end at)
         while (< at end)))
 
+(defun free-numbered-name (base taken)
+  "BASE, or BASE<2>, BASE<3> and so on, the first of them TAKEN, a function of
+a name, is false of. Complexity: O(the names tried)."
+  (if (funcall taken base)
+      (loop for i from 2
+            for name = (format nil "~a<~d>" base i)
+            unless (funcall taken name) return name)
+      base))
+
 (declaim (inline ascii-digit-p))
 (defun ascii-digit-p (char &optional (radix 10))
   "The weight of CHAR as a digit in RADIX (2 to 36) when it is an ASCII digit

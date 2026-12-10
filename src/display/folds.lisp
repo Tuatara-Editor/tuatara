@@ -371,7 +371,8 @@ JOIN octets apart joined: a screen of lines is one range, a line of megabytes
 cut short on screen (a minified script) only what of it shows. With SHOWN, a
 row's range ends where what it shows does, never at its line's end. With
 BUFFER, the buffer the rows show, what its search filters and its folds hide
-in the rows and between them is left out (SHOWN-PARTS, UNFOLDED-PARTS)."
+in the rows and between them is left out (UNHIDDEN-PARTS). Complexity: O(rows),
+and O(log n) in what is hidden for each range."
   (let ((ranges '()))
     (loop for row across rows
           for bytes = (row-bytes row)
@@ -389,7 +390,7 @@ in the rows and between them is left out (SHOWN-PARTS, UNFOLDED-PARTS)."
                    ((< start end) (push (cons start end) ranges))))
     (if buffer
         (loop for (start . end) in (nreverse ranges)
-              nconc (loop for (s . e) in (shown-parts buffer start end) nconc (unfolded-parts buffer s e)))
+              nconc (unhidden-parts buffer start end))
         (nreverse ranges))))
 
 (defun unfolded-parts (buffer start end)
@@ -404,6 +405,23 @@ inside."
           do (when (< at s) (push (cons at s) parts))
              (setf at (max at e)))
     (when (< at end) (push (cons at end) parts))
+    (nreverse parts)))
+
+(defun unhidden-parts (buffer start end)
+  "The parts of BUFFER's text from START below END that neither its search
+filters (SHOWN-PARTS) nor its folds (UNFOLDED-PARTS) hide, a list of (START .
+END) in order: all of it when nothing there is hidden. The lines shown are
+those that begin in a part. Complexity: O(log n) in the stretches hidden and
+the folds, and the ones inside."
+  (let ((shown (shown-parts buffer start end))
+        (unfolded (unfolded-parts buffer start end))
+        (parts '()))
+    ;; the two lists are in order and each part apart: walk them side by side
+    (loop while (and shown unfolded)
+          do (let ((from (max (car (first shown)) (car (first unfolded))))
+                   (to (min (cdr (first shown)) (cdr (first unfolded)))))
+               (when (< from to) (push (cons from to) parts))
+               (if (< (cdr (first shown)) (cdr (first unfolded))) (pop shown) (pop unfolded))))
     (nreverse parts)))
 
 (defun lines-left-out (buffer start end parts)

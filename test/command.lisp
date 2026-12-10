@@ -2431,3 +2431,20 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
                   :text (format nil "head~%tail~%"))
       (is string= (format nil "head~%tail~%") (session-text editor))
       (is string= "head" (tuatara.frontend.fake:fake-screen-line f 0)))))
+
+(defvar *command-keys-seen* nil
+  "The keys TEST-NOTE-COMMAND-KEYS was last run by.")
+
+(tuatara.command:define-command test-note-command-keys ()
+  "Keep the keys that ran this command in *COMMAND-KEYS-SEEN*: a command of the tests."
+  (setf *command-keys-seen* (tuatara:this-command-keys)))
+
+(define-test (command this-command-keys-said)
+  ;; a command finds the keys that ran it, written as help writes them; outside a command there are none
+  (setf *command-keys-seen* nil)
+  (run-keys (list (lambda ()
+                    (tuatara.command:define-key (tuatara.command:editor-global-keymap tuatara.command:*editor*)
+                                                "C-c Q 7" 'test-note-command-keys))
+                  "C-c Q 7"))
+  (is equal "C-c Q 7" *command-keys-seen*)
+  (false (tuatara:this-command-keys)))

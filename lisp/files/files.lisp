@@ -967,3 +967,18 @@ safely, and the evidence directories be marked (INSTALL-EVIDENCE)."
   (pushnew 'files-mode-line *mode-line-functions*)
   (pushnew 'safe-mode-line *mode-line-name-functions*)
   (install-evidence))
+
+(defun file-octets-shown-p (buffer)
+  "True when BUFFER's text is the octets of the file it visits, as they were
+read or last saved, a line of the text a line of the file; else NIL, with the
+words saying why as a second value: no file, a view made from the file (an
+Office document's text, a PDF's pages), its octets shown in hex, or text
+decrypted from it. A command that keeps something about a file's lines asks
+this first. Never touches the file system. Complexity: O(1)."
+  (cond ((null (tuatara.buffer:buffer-file buffer)) (values nil "this buffer visits no file"))
+        ((null (tuatara.io:buffer-file-stamp buffer))
+         (values nil "this buffer shows a view made from its file, not the file's own text"))
+        ((tuatara.buffer:hex-view-p buffer) (values nil "this buffer shows its file's octets in hex"))
+        ((or (tuatara.io:buffer-plaintext-p buffer) (tuatara.buffer:buffer-local buffer :encrypted))
+         (values nil "this buffer shows text decrypted from its file"))
+        (t t)))

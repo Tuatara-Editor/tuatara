@@ -694,3 +694,57 @@ was put in force. With HELD, a key waits to be handled while another is queued n
                                     :buffer (tuatara.buffer:make-buffer "*colours*"))
       (tuatara.buffer:kill-buffer (tuatara.buffer:find-buffer "*colours*"))
       (is equal '(tuatara.defaults::plain tuatara.defaults::ao-dark tuatara.defaults::plain) (reverse seen)))))
+
+(define-test (themes colour-face-one-for-each-colour-in-any-theme)
+  ;; a face for a colour is made once, keeps its name in every theme, and is coloured again once a theme is put in
+  ;; force; its two kinds paint together, and the extended ground reaches past the line's end
+  (let ((theme tuatara.display:*current-theme*))
+    (unwind-protect
+         (let ((text (tuatara:colour-face :fg "#123456"))
+               (ground (tuatara:colour-face :bg "#abcdef" :extend t)))
+           (is eq text (tuatara:colour-face :fg "#123456"))
+           (is eq :colour-fg-#123456 text)
+           (isnt eq ground (tuatara:colour-face :bg "#abcdef"))
+           (is equal "#123456" (tuatara:face-attribute text :fg))
+           (is equal "#abcdef" (tuatara:face-attribute ground :bg))
+           (true (tuatara:face-attribute ground :extend))
+           (tuatara.display:apply-theme 'tuatara.defaults::ao-light)
+           (is eq text (tuatara:colour-face :fg "#123456"))
+           (is equal "#123456" (tuatara:face-attribute text :fg))
+           (is equal "#abcdef" (tuatara:face-attribute ground :bg))
+           (true (tuatara:face-attribute ground :extend))
+           ;; one of the sixteen basic colours is the theme's
+           (is equal (tuatara.display:theme-role-colour (tuatara.display:find-theme 'tuatara.defaults::ao-light)
+                                                        'tuatara.defaults::red)
+               (tuatara:face-attribute (tuatara:colour-face :fg 1) :fg))
+           ;; asked for again once made: no garbage, counted once the other threads are quiet
+           (tuatara.bench::wait-for-others-quiet)
+           (let ((before (tuatara.bench::bytes-consed)))
+             (loop repeat 100000 do (tuatara:colour-face :fg "#123456"))
+             (let ((made (- (tuatara.bench::bytes-consed) before)))
+               (true (< made 4096) "~:d octets for 100,000 calls" made))))
+      (tuatara.display:apply-theme theme))))
+
+(define-test (themes contrast-ratio-for-packages)
+  (is = 21 (round (tuatara:contrast-ratio "#000000" "#ffffff")))
+  (is = 1 (round (tuatara:contrast-ratio "#777777" "#777777")))
+  (false (tuatara:contrast-ratio "#777777" "not a colour")))
+
+(define-test (themes colour-face-coloured-by-the-theme-switch)
+  ;; a painter that keeps a colour face's name and never asks again still shows its colour after a theme is put in
+  ;; force, a theme without colours too; a kind that is neither :fg nor :bg is an error
+  (let ((theme tuatara.display:*current-theme*)
+        (text (tuatara:colour-face :fg "#13579b"))
+        (ground (tuatara:colour-face :bg "#2468ac" :extend t)))
+    (unwind-protect
+         (dolist (name (list 'tuatara.defaults::ao-light 'tuatara.defaults::ao-dark
+                             (find-if (lambda (name) (tuatara.display::theme-colourless
+                                                      (tuatara.display:find-theme name)))
+                                      (alexandria:hash-table-keys tuatara.display::*themes*))))
+           (when name
+             (tuatara.display:apply-theme name)
+             (is equal "#13579b" (tuatara:face-attribute text :fg) "under ~(~a~)" name)
+             (is equal "#2468ac" (tuatara:face-attribute ground :bg) "under ~(~a~)" name)
+             (true (tuatara:face-attribute ground :extend))))
+      (tuatara.display:apply-theme theme))
+    (fail (tuatara:colour-face :ground "#2468ac"))))

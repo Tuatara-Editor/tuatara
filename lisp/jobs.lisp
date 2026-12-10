@@ -682,3 +682,49 @@ asked about first (GUARD-JOB-EDITS). The mode line's sign of the work
   (pushnew 'jobs-quit-query *quit-query-functions*)
   (pushnew 'guard-job-edits tuatara.buffer:*before-edit-functions*)
   (entry-list-keys 'jobs-mode "the list of jobs (\\[jobs-manager])"))
+
+;;; Work done in the background, then taken in on the editor's thread
+
+(define-record (later-job (:include tuatara.runtime:job) (:constructor make-later-job (buffer words work then failed))
+                          (:copier nil))
+  "WORK, a function of no arguments, run in the background for BUFFER; then
+THEN, a function of what it returned, on the editor's thread, or FAILED, a
+function of the words saying why it gave nothing (WORK-LATER)."
+  (words nil :documentation "What LATER-JOB is doing, in words: \"reading the colours\".")
+  (work nil :documentation "The function LATER-JOB runs in the background.")
+  (then nil :documentation "The function LATER-JOB calls on the editor's thread with what its work returned.")
+  (failed nil :documentation "The function LATER-JOB calls on the editor's thread with why its work gave
+nothing, or NIL.")
+  (result nil :documentation "What the work of LATER-JOB returned, once done."))
+
+(tuatara.runtime:define-job-words later-job
+  :at-exit :quiet
+  :doing (later-job-words job)
+  :description (later-job-words job)
+  :verb (later-job-words job)
+  :left-words "not done")
+
+(defun work-later (buffer words work then &key failed)
+  "Run WORK, a function of no arguments, in the background as a job of BUFFER
+\(NIL for none), WORDS saying what it does (\"reading the colours\") in the
+mode line's P sign and \\[jobs-manager]; then call THEN with what WORK
+returned, on the editor's thread. When WORK gives nothing (an error, the job
+stopped), FAILED is called there with the words saying why instead, and
+without FAILED they are said in the echo area. Neither is called once BUFFER
+has been killed. Returns the job, for TAKE-IN-SOON. Called on the editor's
+thread. Complexity: O(1); returns at once."
+  (tuatara.runtime:start-job-thread (make-later-job buffer words work then failed)
+                                    (lambda (job) (setf (later-job-result job) (funcall (later-job-work job))))
+                                    :name "tuatara work"))
+
+(defmethod tuatara.runtime:job-take-in ((job later-job))
+  "Give what JOB's work returned to the function waiting for it, or say why it
+gave nothing (WORK-LATER)."
+  (unless (killed-job-buffer-p job)
+    (if (eq (tuatara.runtime:job-status job) :done)
+        (funcall (later-job-then job) (later-job-result job))
+        (let ((words (format nil "~@(~a~) was not done: ~a" (later-job-words job)
+                             (or (ignore-errors (tuatara.runtime:job-ending-words job)) "it failed"))))
+          (if (later-job-failed job)
+              (funcall (later-job-failed job) words)
+              (message "~a" words))))))

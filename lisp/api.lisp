@@ -142,9 +142,15 @@ next day."
     tuatara.modes:fundamental-mode special-mode text-mode org-mode org-agenda-mode
     ;; colours, as themes derive their shades
     tuatara.display:colour-components tuatara.display:colour-hex tuatara.display:mix-colours
-    tuatara.display:relative-luminance
+    tuatara.display:relative-luminance tuatara.display:contrast-ratio tuatara.display:face-attribute colour-face
+    tuatara.display:readable-text-colour
+    ;; painting a window's text, and which of it is hidden
+    tuatara.command:add-highlight-function tuatara.command:remove-highlight-function tuatara.display:shown-ranges
+    tuatara.display:window-buffer tuatara.display:unhidden-parts tuatara.io:buffer-known-line-number
+    tuatara.io:buffer-known-line-position
     ;; the editor and its buffers
     current-buffer tuatara.command:selected-window-buffer message buffer-list tuatara.command:prefix-argument
+    tuatara.command:this-command-keys
     package-file load-package-file tuatara.command:add-gutter-provider tuatara.command:buffer-mode-named-p
     tuatara.buffer:make-buffer tuatara.buffer:find-buffer tuatara.buffer:kill-buffer tuatara.buffer:live-buffer-p
     tuatara.buffer:unique-buffer-name tuatara.buffer:buffer-name tuatara.buffer:buffer-file
@@ -198,7 +204,7 @@ next day."
     tuatara.runtime:thread-result tuatara.runtime:deadline-in tuatara.runtime:deadline-passed-p
     tuatara.runtime:job-take-in tuatara.runtime:wait-until
     tuatara.runtime:job-percent tuatara.runtime:job-state-words tuatara.runtime:job-status
-    tuatara.runtime:job-program-started tuatara.runtime:running-job take-in-soon heap-budget
+    tuatara.runtime:job-program-started tuatara.runtime:running-job take-in-soon heap-budget work-later
     ;; failures nothing can be done about, kept in the debug log, and failures said
     tuatara.runtime:ignoring-errors-reported tuatara.runtime:*secret-at-hand* tuatara.runtime:failure-words
     tuatara.runtime:refuse tuatara.runtime:refusal
@@ -226,7 +232,13 @@ next day."
     tuatara.io:remove-file tuatara.io:delete-tree tuatara.io:random-name tuatara.io:copy-to-free-name
     tuatara.io:call-with-free-file tuatara.io:append-to-file tuatara.io:call-with-state-lock
     tuatara.io:fit-name tuatara.io:percent-decoded tuatara.io:percent-encoded tuatara.io:file-text
-    tuatara.io:ensure-directories tuatara.io:ensure-private-directory
+    tuatara.io:ensure-directories tuatara.io:ensure-private-directory tuatara.io:new-file-target
+    ;; what is kept about a file of yours in the state directory, a line for each change, and the file's sum
+    state-journal-lines state-journal-append state-journal-change state-journal-compact state-journal-meta-line
+    state-journal-meta keep-state-journal-lines state-journal-settled forget-state-journal
+    file-sha256-later known-file-sha256 sha256-hex-p copied-out-text read-copied-out-file
+    state-journal-or-beside
+    copy-out-later file-octets-shown-p
     ;; evidence, and the places nothing is written in
     tuatara.io:writing-refusal tuatara.io:writing-refused copy-file-checked tuatara.io:percent-decoded-octets file-kind
     tuatara.io:octets-kind tuatara.io:octets-picture-size tuatara.io:kind-name-disagrees-p tuatara.io:+binary-sample+

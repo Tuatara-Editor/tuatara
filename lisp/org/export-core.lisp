@@ -1158,12 +1158,17 @@ no ending."
   "Where the Org note TEXT, a string or a rope, of FILE or NIL, says its export goes: its
 #+EXPORT_FILE_NAME as a full name ending in .tex whatever ending it gives (so
 that an export never writes over a file of another kind), or NIL when it gives
-none. Its #+ lines alone are read, as written: every export takes the name from
-here, so that the name a note is checked for is the name it is written to."
+none. A name ending in / is a directory: the export goes there under the
+note's own name (with no FILE, NIL). Its #+ lines alone are read, as written:
+every export takes the name from here, so that the name a note is checked for
+is the name it is written to."
   (with-org-note-keywords (text (and file (tuatara.io:parent-path file)) file)
-    (let ((name (org-export-keyword "EXPORT_FILE_NAME")))
-      (when (and name (plusp (length (string-trim " " name))))
-        (replaced-type (org-export-path (string-trim " " name)) "tex")))))
+    (let ((name (string-trim " " (or (org-export-keyword "EXPORT_FILE_NAME") ""))))
+      (cond ((zerop (length name)) nil)
+            ((char= (char name (1- (length name))) #\/)
+             (and file (replaced-type (org-export-path (concatenate 'string name (tuatara.io:native-file-name file)))
+                                      "tex")))
+            (t (replaced-type (org-export-path name) "tex"))))))
 
 (defun org-export-title ()
   "The title of the document being written: its #+TITLE: lines joined by

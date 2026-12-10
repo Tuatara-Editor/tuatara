@@ -501,14 +501,15 @@ FOLLOW): its name taken as it is, a [ or * in it only a character. With
 LIMIT, a FILE-SYSTEM-ERROR for a file of more octets than that (FD-OCTETS)."
   (call-with-file path (lambda (fd name size) (fd-octets fd name size limit)) :follow follow))
 
-(defun file-text (path &key limit too-large (missing nil missing-p) (replacement #\?))
+(defun file-text (path &key limit too-large (missing nil missing-p) (replacement #\?) (follow t))
   "The text of the file at PATH, read whole as UTF-8 (CALL-WITH-FILE), its
 name taken as it is, each octet that is not UTF-8 read as the character
 REPLACEMENT (? as standard). With LIMIT, a file of more octets than that is
 not read: what TOO-LARGE, a function of the file's name and its size, returns
 is returned instead, or without TOO-LARGE a FILE-SYSTEM-ERROR says so. With
 MISSING, that is returned when there is no file at PATH, rather than an
-error."
+error. With FOLLOW NIL, a symbolic link at PATH is refused, never followed,
+however it came there (CALL-WITH-FILE)."
   (let ((opened nil))
     (handler-bind ((file-system-error
                      (lambda (condition)
@@ -522,7 +523,8 @@ error."
                          (fd-octets fd name size limit
                                     (and too-large
                                          (lambda (size) (return-from file-text (funcall too-large name size)))))
-                         :replacement replacement))))))
+                         :replacement replacement))
+                      :follow follow))))
 
 (defun read-entry-start (directory octets limit)
   "The first LIMIT octets, or all when there are fewer, of the file whose name is

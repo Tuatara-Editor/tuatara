@@ -592,6 +592,13 @@ the function named STOP, a symbol, on left out."
 (defvar *this-command-keys* '()
   "The key specs of the sequence that ran the command running now.")
 
+(defun this-command-keys ()
+  "The keys that ran the command running now, written as help writes them
+\(\"C-c P 3\"), for a command bound to several keys that does what its last
+key says; NIL outside a command. A command run by its name (M-x) gets the
+keys that ran M-x. Complexity: O(keys)."
+  (and *this-command-keys* (tuatara.frontend:key-sequence-description *this-command-keys*)))
+
 (defvar *command-undo-since* nil
   "The buffer the command running now began in and its undo stack as it was
 when the command began, as (BUFFER . STACK): what one undo of the command goes

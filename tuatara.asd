@@ -5,7 +5,7 @@
   :description "Tuatara: a text editor for the terminal and the desktop, written and extended in Common Lisp."
   :author "Michael A Jones <yardquit@pm.me>"
   :license "GPL-3.0-or-later"
-  :version "0.90.59"
+  :version "0.90.60"
   :depends-on ("tuatara/core")
   :in-order-to ((test-op (test-op "tuatara/tests"))))
 
@@ -100,9 +100,10 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                (:module "files"   :serial t :components
                         ((:file "gathering") (:file "encrypted-names") (:file "visiting") (:file "standard-input")
                          (:file "files") (:file "trust") (:file "grammars") (:file "hash")
-                         (:file "private-directories") (:file "cache") (:file "outside-programs") (:file "external")
-                         (:file "own-programs") (:file "glob") (:file "gitignore") (:file "listing") (:file "walk")
-                         (:file "mounts") (:file "evidence") (:file "formatted") (:file "paths-in-text")
+                         (:file "private-directories") (:file "state-journals") (:file "cache")
+                         (:file "outside-programs") (:file "external") (:file "own-programs") (:file "glob")
+                         (:file "gitignore") (:file "listing") (:file "walk") (:file "mounts") (:file "evidence")
+                         (:file "formatted") (:file "paths-in-text")
                          (:file "rename-formatted") (:file "recent") (:file "auto-save") (:file "session")
                          (:file "wipe") (:file "archives") (:file "differences") (:file "merging") (:file "places")
                          (:file "file-places") (:file "bookmarks") (:file "file-local") (:file "next-place")))

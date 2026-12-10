@@ -598,6 +598,35 @@ and zooms kept for the next time."
           (setf tuatara-user:*untrusted-directories* untrusted)
           (pdf-forget))))))
 
+(define-test (pdf-view attachment-offered-beside-untrusted)
+  ;; the embedded file of a PDF from outside is offered beside it, and stays untrusted there
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "report.pdf" dir))
+          (saved (merge-pathnames "note.txt" dir))
+          (untrusted tuatara-user:*untrusted-directories*))
+      (alexandria:write-byte-vector-into-file (pdf-octets '("Hello") :attachment '("note.txt" "secret inside")) file)
+      (setf tuatara-user:*untrusted-directories* (list (namestring dir)))
+      (unwind-protect
+           (progn
+             (pdf-forget)
+             (pdf-session file "a" "C-x o s RET" :cell-pixels '(10 20) :width 160)
+             (true (loop repeat 200 thereis (probe-file saved) do (sleep 0.02)))
+             (true (tuatara.defaults::untrusted-path-p (namestring saved))))
+        (setf tuatara-user:*untrusted-directories* untrusted)
+        (pdf-forget)))))
+
+(define-test (pdf-view attachment-offered-away-from-evidence)
+  ;; a PDF in an evidence directory: its embedded file is offered elsewhere, one outside it beside it
+  (with-test-directory (dir)
+    (let ((file (namestring (merge-pathnames "report.pdf" dir)))
+          (evidence tuatara-user:*evidence-directories*))
+      (is string= (tuatara.io:native (namestring dir)) (tuatara.defaults::attachment-save-directory file))
+      (setf tuatara-user:*evidence-directories* (list (namestring dir)))
+      (unwind-protect
+           (let ((offered (tuatara.defaults::attachment-save-directory file)))
+             (false (tuatara.io:path-within-p offered (namestring dir)) "~a" offered))
+        (setf tuatara-user:*evidence-directories* evidence)))))
+
 (define-test (pdf-view embedded-files-narrowed)
   (with-test-directory (dir)
     (let ((file (merge-pathnames "report.pdf" dir)))
