@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.58</small>
+<small>for version 0.90.59</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.58, every chapter on one page</p>
+<p class="lead">for version 0.90.59, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-the-screen">
 <h1 id="01-the-screen--the-screen">The screen</h1>
@@ -2605,8 +2605,9 @@ motion that dropped some, each with its selection, in place of the cursors
 there are then, even after those have ended. The places follow the edits made
 since, and bringing them back is no change for <kbd>u</kbd>. <kbd>.</kbd> after a drop runs the
 motion again at the cursors that are left, and drops those it finds nothing at
-in turn; <kbd>R</kbd> then brings back the cursors as they stood before that. In a mark
-run, a step back brings back the cursors the step dropped.</p>
+in turn; <kbd>R</kbd> then brings back the cursors as they stood before that. <kbd>S</kbd> also
+goes back to them, every cursor where it stood before the motion, the dropped
+ones too. In a mark run, a step back brings back the cursors the step dropped.</p>
 <p>While you type at the cursors, what you type goes in at every cursor, and
 <kbd>DEL</kbd> and <kbd>C-d</kbd> delete as many characters at every other cursor as they took
 at yours. Any other command runs at every cursor, each as far into what was
