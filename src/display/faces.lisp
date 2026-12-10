@@ -556,6 +556,14 @@ white (its RELATIVE-LUMINANCE); NIL when it is no colour."
          (destructuring-bind (r g b) rgb
            (relative-luminance (/ r 255.0) (/ g 255.0) (/ b 255.0))))))
 
+(defun contrast-ratio (colour other)
+  "How far apart COLOUR and OTHER, as faces take colours, stand in lightness: the
+ratio WCAG gives, (lighter + 0.05) / (darker + 0.05) of their lightness
+\(COLOUR-LIGHTNESS), from 1 for the same lightness to 21 for black on white;
+NIL when either is no colour."
+  (let ((a (colour-lightness colour)) (b (colour-lightness other)))
+    (and a b (/ (+ (max a b) 0.05) (+ (min a b) 0.05)))))
+
 (defun readable-text-colour (ground)
   "Of the window's text and ground colours (the :default face's), the one
 that reads better on GROUND, as faces take colours: the one whose lightness

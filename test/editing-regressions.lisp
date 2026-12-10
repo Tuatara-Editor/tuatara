@@ -372,6 +372,31 @@ three runs."
             "~:d octets in 100 calls"
             (garbage-of (lambda () (tuatara.defaults::tutor-pattern-highlights b 0 size)))))))
 
+;; every data file a source file reads while it is compiled (#.(data-file-text NAME)) is a static file it
+;; depends on, so that changing the data file compiles the source file again
+(define-test (editing-regressions data-read-when-compiled-rebuilds)
+  (let ((scanner (cl-ppcre:create-scanner "#\\.\\(data-file-text \"([^\"]+)\"\\)"))
+        (checked 0))
+    (labels ((walk (component)
+               (typecase component
+                 (asdf:parent-component (mapc #'walk (asdf:component-children component)))
+                 (asdf:cl-source-file
+                  (cl-ppcre:do-register-groups (name)
+                      (scanner (uiop:read-file-string (asdf:component-pathname component)))
+                    (incf checked)
+                    (true (find-if (lambda (dependency)
+                                     (let ((found (asdf:find-component (asdf:component-parent component)
+                                                                       dependency)))
+                                       (and (typep found 'asdf:static-file)
+                                            (string= name (file-namestring (asdf:component-pathname found))))))
+                                   (asdf:component-sideway-dependencies component))
+                          "~a reads ~a when it is compiled but does not depend on it"
+                          (asdf:component-name component) name))))))
+      (dolist (name (asdf:registered-systems))
+        (when (and (uiop:string-prefix-p "tuatara" name) (not (search "test" name)))
+          (walk (asdf:find-system name)))))
+    (true (plusp checked))))
+
 (define-test (editing-regressions failing-preview-shows-nothing)
   ;; a preview whose showing fails shows nothing, its error never taken for a place
   (with-editor-session (editor)

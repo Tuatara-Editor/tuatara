@@ -112,6 +112,12 @@ keys do what they do without it: letters type themselves.
 Both open keys take a count: \`C-u 3' \[tuatara-open-below] opens three lines below and
 leaves you on the first of them, with two empty lines under it.
 
+In INSERT state, and in any buffer without the modal keys, the commands
+of NORMAL state are also there under \`C-z'.  \[select-word] selects a word in
+NORMAL state, and \`C-z' \[select-word] does it anywhere.  Commands that have a key of
+their own in every state, such as undo, are left out, and so are the
+ones that enter INSERT state.
+
 A character that is not on your keyboard has a code of its own, and
 \[list-digraphs] lists them all; Lesson 13 is the short way to type
 one.
@@ -250,7 +256,7 @@ do.  A selection you already have (from \[start-selection], \[select-lines] or t
 ADOPTED by \[mark-run-toggle] rather than dropped, and the object keys grow it from there.
 
 Any other key returns to NORMAL state and does its ordinary job in the
-same press, so \[mark-run-toggle] \`w' \`w' \[delete-selection-or-char] selects two words and deletes them with
+same press, so \[mark-run-toggle] \`w' \`w' \[delete-selection-or-char] selects three words and deletes them with
 no explicit exit.  Two presses are held back from that: a key that
 does nothing (one that is unbound) leaves the run standing, so a
 mistyped key costs nothing but a message, and \[select-lines] says to
@@ -414,8 +420,8 @@ it.  That is worth knowing before the next lesson, where it is how a
 whole set of banked lines gets swapped in one press.
 
 
-Lesson 8 -- banking, which was donkey.el's own idea
------------------------------------------------
+Lesson 8 -- banking lines
+-------------------------
 
 Most editors make you copy one stretch at a time.  Tuatara lets you set
 aside lines from anywhere in the buffer and act on all of them at once.
@@ -847,6 +853,10 @@ the line, or to the first there when none comes after.  Nothing is
 selected or held.  \[jump-to-match] again goes on to the next, while
 you have changed and selected nothing meanwhile.
 
+With cursors (Lesson 16), \[jump-to-match] takes each cursor to the next match
+in its own line or selection.  A cursor with no match is dropped, and
+the echo area says how many moved and how many were dropped.
+
 >> Press \[jump-to-match], type a and \`RET'.  The cursor jumps to the next
    a on its line.  Press \[jump-to-match], type a and \`RET' again for the
    one after it.
@@ -1059,10 +1069,127 @@ selections when they have them.
 
 A cursor never leaves its own line: a motion that would cross stops at
 the line's edge.  Cursors may share a line; two that meet, at one place
-or with selections that touch, become one.  A command that fails at one
-cursor is undone at all of them.  A key the
-cursors do not answer (\`j' and \`k' among them) ends them and does its
-ordinary job.
+or with selections that touch, become one.  A key the cursors do not
+answer (\`j' and \`k' among them) ends them and does its ordinary job.
+
+A motion or selection that finds nothing at a cursor drops that cursor
+and goes on at the others.  \[jump-to-match] is the usual case: a line without
+the character has no match.  The echo area says how many cursors moved
+and how many were dropped.  When no cursor finds anything, nothing
+changes at all.  \[cursors-bring-back] brings the dropped cursors back, as they stood
+before the motion; outside NORMAL state it is \`C-z' \[cursors-bring-back].  A command
+that the editor refuses at a cursor is undone at all of them.
+
+>> Put the cursor at the start of the first line below and press
+   \[add-cursor-below] twice.  Press \[jump-to-match], type p and \`RET'.  The cherry line
+   has no p, so its cursor is dropped: "2 of 3 cursors moved, 1 without
+   a match dropped".  Press \[cursors-bring-back] and all three cursors are back where
+   they stood.  Press \[tuatara-insert-line-start], type * and \`C-g' twice.
+
+   ----> apple pie
+   ----> plum tart
+   ----> cherry cake
+
+
+Lesson 17 -- undo, redo and repeat
+----------------------------------
+
+\[undo] takes back the last change, and \[redo] puts back what \[undo] took.
+\[repeat] does the last change again, where the cursor is now.  Each takes a
+count.
+
+>> Press \[delete-selection-or-char] once on the line below, then \[repeat] twice: three characters
+   are gone.  Press \[undo] to bring one back, and \[redo] to take it away again.
+
+   ----> abcdef
+
+
+Lesson 18 -- the rest of a line
+-------------------------------
+
+\[kill-line] deletes from the cursor to the end of the line.  At the end of a
+line it deletes the line break, which joins the next line on.  With a
+count it goes on over that many lines.  What it deletes can be pasted
+back with \[yank-over-selection].
+
+>> Press \[jump-to-match], type a comma and \`RET', then \[kill-line]: the rest of the
+   line goes, and \[undo] brings it back.
+
+   ----> keep this part, and lose the rest
+
+
+Lesson 19 -- going to a line and finding your place
+---------------------------------------------------
+
+\[goto-line] asks for a line number and goes to the start of that line.
+Lines count from 1.  \[recenter] scrolls so that the line you are on is in
+the middle of the window.  \[delete-other-windows] makes this window fill the screen and
+closes the others; the buffers stay.
+
+>> Press \[goto-line], type 1 and \`RET': the first line of the tutor.  Press
+   \[jump-back] to come back here, then \[recenter] to see this line in the middle.
+
+>> Press \[split-window-below] to split the window, then \[delete-other-windows] to have one again.
+
+
+Lesson 20 -- filling text
+-------------------------
+
+\[fill-paragraph] re-flows the paragraph at the cursor to the fill column.  It
+asks for the column and offers the usual one: \`RET' takes it, or type
+another number.  A count answers the question, so \`C-u 3 0' \[fill-paragraph] fills
+to 30.  \[fill-region] does the same for every paragraph a selection touches.
+
+>> Put the cursor in the lines below and press \`C-u 3 0' \[fill-paragraph].  Then
+   select the paragraph with \[select-paragraph], press \`C-u 5 0' \[fill-region], and
+   \`C-g'.
+
+   Short lines
+   that were
+   broken by hand
+   and want to be
+   one paragraph again.
+
+
+Lesson 21 -- spelling
+---------------------
+
+\[spellcheck-next] goes to the next word spelt wrong, and \[spellcheck-previous] to the one
+before.  \[spellcheck-correct] corrects the word at the cursor: choose a suggestion
+or type the word.  \[spellcheck-add-word] adds the word to your language's word list
+for good, and \[spellcheck-add-word-to-file] keeps it for this file only.
+
+>> Press \[spellcheck-next] until the cursor is on the word below that is spelt
+   wrong, then press \[spellcheck-correct] and choose the right word.
+
+   ----> This sentense has one mispelt word.
+
+
+Lesson 22 -- selecting by the shape of the code
+-----------------------------------------------
+
+In a source file the editor knows where functions, parameters and
+comments begin and end.  These keys select the thing around the cursor,
+and pressed again, the next one out.  The first of each pair takes what
+is inside, the second the whole of it:
+
+    \[select-function-inside] and \[select-function]   a function: its body, or all of it
+    \[select-parameter-inside] and \[select-parameter]   a parameter
+    \[select-type-inside] and \[select-type]   a type
+    \[select-comment-inside] and \[select-comment]   a comment
+    \[select-test-inside] and \[select-test]   a test
+    \[select-entry-inside] and \[select-entry]   an entry: a key and its value, or an item of a list
+    \[select-element-inside] and \[select-element]   an element of markup
+
+The tutor is plain text, so try them in a Lisp buffer.
+
+>> Select the line below with \[select-lines] and copy it with \[copy-selection-or-char].  Press
+   \`M-x', type lisp-scratch and press \`RET', then \[yank-over-selection].  Put the
+   cursor on the + and press \[select-function-inside]: the body is selected.  Press
+   \[select-function]: the whole function.  Put the cursor on the a in the
+   parameter list and press \[select-parameter-inside]: just a.  \`C-g'.
+
+   (defun add (a b) (+ a b))
 
 
 The other keys still work
@@ -1085,8 +1212,10 @@ In NORMAL state, four things differ:
   - Letters run commands instead of typing.  That is the whole idea.
   - Digits are not counts.  \`3 j' says "3 is undefined" and moves one
     line; \`C-u 3' \[next-line] moves down three.
-  - \`RET' does nothing in a buffer you are editing -- a stray newline in
-    NORMAL state is rarely what was meant.
+  - \`RET' and \`TAB' do nothing in a buffer you are editing -- a stray
+    newline or tab in NORMAL state is rarely what was meant.  Org
+    buffers are the exception: there \`RET' follows a link and \`TAB'
+    does what it does in INSERT state.
   - \`DEL' and \`<delete>' do nothing, so a slip cannot damage the
     buffer from NORMAL state.  Use \[delete-selection-or-char].
 
@@ -1105,9 +1234,10 @@ every match at once.  \`M-p' brings back what you typed before.
 \[describe-bindings] lists the bindings.
 
 Every buffer a program made for you (help, *Messages*, the buffer
-list) is a SUPPORT buffer. There \`h' \`j' \`k' \`l' and the \`SPC' leader are
-the modal keys, and every other key is the buffer's own.  The mode line says
-TUATARA[S].  \`C-x SPC' opens the leader too, in every buffer and state,
+list) is a SUPPORT buffer.  There the keys that move, select and copy
+work as in NORMAL state, \`?' lists the bindings and the \`SPC' leader is
+there; every other key is the buffer's own, or does nothing.  The mode
+line says TUATARA[S].  \`C-x SPC' opens the leader too, in every buffer and state,
 INSERT included.
 
 

@@ -1181,6 +1181,56 @@ end its lines with a carriage return and a newline."
   (is string= (format nil "fresh apple~%fresh pear~%fresh plum")
       (split-text "t t M w c f r e s h C-g C-g" (format nil "old red apple~%old green pear~%old blue plum"))))
 
+(define-modal-test (split tutor-commands-have-normal-keys)
+  ;; every command the tutor names by \[command] has a key where NORMAL state looks for one, which is what it shows
+  ;; (list-digraphs and tuatara-tutor are named by M-x on purpose)
+  (let ((names (remove-duplicates
+                (cl-ppcre:all-matches-as-strings "\\\\\\[[a-z-]+\\]" tuatara.defaults::*tuatara-tutor-text*)
+                :test #'string=))
+        (keymaps (tuatara.command::key-keymaps tuatara.defaults:*tuatara-normal-keymap*))
+        (unbound '()))
+    (dolist (name names)
+      (let ((command (tuatara.command:command-symbol (subseq name 2 (1- (length name))))))
+        (unless (or (member (symbol-name command) '("LIST-DIGRAPHS" "TUATARA-TUTOR") :test #'string=)
+                    (tuatara.command:command-key command keymaps))
+          (push name unbound))))
+    (is equal '() (sort unbound #'string<))))
+
+(define-modal-test (split tutor-lessons-do-what-they-say)
+  ;; the cursor exercise of Lesson 16, its lines and its echo messages taken from the tutor: f drops the cursor of
+  ;; the line without the character, R brings it back
+  (let* ((tutor (tuatara.defaults::tutor-text))
+         (start (search "----> apple pie" tutor :from-end t))
+         (lines (and start (format nil "~{~a~%~}"
+                                   (mapcar (lambda (line) (cl-ppcre:regex-replace "^\\s*----> " line ""))
+                                           (subseq (cl-ppcre:split "\\n" tutor :start start) 0 3)))))
+         (dropped "2 of 3 cursors moved, 1 without a match dropped"))
+    (true start "the exercise is in the tutor")
+    (true (search dropped (cl-ppcre:regex-replace-all "\\s+" tutor " ")))
+    (true (search dropped (split-echo "t t f p RET" lines)))
+    (true (search "3 cursors back" (split-echo "t t f p RET R" lines)))
+    (is string= (format nil "*apple pie~%*plum tart~%*cherry cake~%") (split-text "t t f p RET R I * C-g C-g" lines)))
+  ;; the statements the review found wrong are gone
+  (let ((tutor (tuatara.defaults::tutor-text)))
+    (false (search "fails at one cursor is undone" tutor))
+    (false (search "donkey" tutor))
+    (true (search "selects three words and deletes them" tutor)))
+  ;; Lesson 17: \[repeat] does the last change again, \[undo] and \[redo] take it back and put it back
+  (is string= "def" (split-text "d . ." "abcdef"))
+  (is string= "cdef" (split-text "d . . u" "abcdef"))
+  (is string= "def" (split-text "d . . u U" "abcdef"))
+  ;; Lesson 18: from the comma to the end of the line
+  (is string= "keep this part" (split-text "f , RET D" "keep this part, and lose the rest"))
+  ;; Lesson 19: to the first line and back
+  (is = 0 (session-point (nth-value 1 (run-keys ": 1 RET" :text (format nil "one~%two~%three~%")
+                                                           :width 60 :height 10))))
+  (is = 8 (session-point (nth-value 1 (run-keys "j j : 1 RET S" :text (format nil "one~%two~%three~%")
+                                                                 :width 60 :height 10))))
+  ;; Lesson 20: a count answers the column
+  (is string= (format nil "   Short lines that were~%   broken by hand and want to~%   be one paragraph again.~%")
+      (split-text "C-u 3 0 g Q"
+                  (format nil "   Short lines~%   that were~%   broken by hand~%   and want to be~%   one paragraph again.~%"))))
+
 (define-modal-test (split opening-lines)
   ;; o with a count: the cursor on the first new line, the rest blank below it
   (multiple-value-bind (f editor) (run-keys "C-u 3 o x C-g" :text (format nil "a~%b"))

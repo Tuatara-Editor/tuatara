@@ -134,27 +134,59 @@ at most."
           faces
           (setf (gethash look (cdr known)) (look-faces look))))))
 
-(defun look-faces (look)
-  "The faces a cell of LOOK is shown in, made afresh (TERMINAL-FACES)."
-  (destructuring-bind (&optional fg bg &rest attributes) (look-list look)
-    (remove nil (list* (and fg (terminal-colour-face :fg fg))
-                       (and bg (terminal-colour-face :bg bg))
-                       (mapcar (lambda (attribute)
-                                 (case attribute
-                                   (:bold :terminal-bold) (:italic :terminal-italic) (:underline :terminal-underline)
-                                   (:faint :terminal-dim) (:inverse :terminal-reverse) (:link :link)))
-                               attributes)))))
-
 (defvar *terminal-colour-faces* (make-hash-table :test 'eq :synchronized t)
   "The faces made for colours programs in terminals chose (TERMINAL-COLOUR-FACE),
 each name with (KIND . COLOUR), so that they can be coloured again for the
-theme in force (RECOLOUR-TERMINAL-FACES).")
+theme in force (RECOLOUR-TERMINAL-FACES); KIND :readable for the faces
+TERMINAL-READABLE-FACE made.")
+
+(defparameter *terminal-least-contrast* 3
+  "The least contrast (TUATARA.DISPLAY:CONTRAST-RATIO) a program's text colour
+may have with the ground it chose, as shown; a cell below it is drawn in the
+window's text or ground colour, whichever stands out more.")
+
+(defun terminal-readable-face (ground)
+  "The face of the window's text or ground colour, whichever reads better on
+GROUND (TUATARA.DISPLAY:READABLE-TEXT-COLOUR), made the first time; NIL when
+neither is known. It is named by its colour, so that it holds in any theme."
+  (let* ((colour (tuatara.display:readable-text-colour ground))
+         (hex (and colour (tuatara.display:colour-hex colour)))
+         (name (and hex (intern (string-upcase (format nil "TERMINAL-READABLE-~a" hex)) :keyword))))
+    (when name
+      (unless (tuatara.display:find-face name)
+        (setf (gethash name *terminal-colour-faces*) (cons :readable hex))
+        (tuatara.display:add-face name :doc "The text or ground colour a program's unreadable text is drawn in."
+                                       :fg hex))
+      name)))
+
+(defun look-faces (look)
+  "The faces a cell of LOOK is shown in, made afresh (TERMINAL-FACES). Text
+whose colour and ground (neither the terminal's own, the cell not reversed)
+stand less than *TERMINAL-LEAST-CONTRAST* apart is in the window's text or
+ground colour instead (TERMINAL-READABLE-FACE)."
+  (destructuring-bind (&optional fg bg &rest attributes) (look-list look)
+    (let ((fg-face (and fg (terminal-colour-face :fg fg)))
+          (bg-face (and bg (terminal-colour-face :bg bg))))
+      (when (and fg-face bg-face (not (member :inverse attributes)))
+        (let* ((ground (tuatara.display:face-attribute bg-face :bg))
+               (ratio (tuatara.display:contrast-ratio (tuatara.display:face-attribute fg-face :fg) ground)))
+          (when (and ratio (< ratio *terminal-least-contrast*))
+            (setf fg-face (or (terminal-readable-face ground) fg-face)))))
+      (remove nil (list* fg-face bg-face
+                         (mapcar (lambda (attribute)
+                                   (case attribute
+                                     (:bold :terminal-bold) (:italic :terminal-italic)
+                                     (:underline :terminal-underline) (:faint :terminal-dim)
+                                     (:inverse :terminal-reverse) (:link :link)))
+                                 attributes))))))
 
 (defun recolour-terminal-faces ()
   "Colour again every face made for a program's colour, as the theme in force
 gives them: a theme put in force leaves them bare."
-  (loop for (kind . colour) being the hash-values of *terminal-colour-faces*
-        do (terminal-colour-face kind colour)))
+  (loop for name being the hash-keys of *terminal-colour-faces* using (hash-value (kind . colour))
+        do (if (eq kind :readable)
+               (tuatara.display:add-face name :fg colour)
+               (terminal-colour-face kind colour))))
 
 (defun terminal-colour-face (kind colour)
   "A face of KIND, :fg or :bg, in COLOUR as a program in a terminal chose it
