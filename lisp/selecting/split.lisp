@@ -878,12 +878,13 @@ selection, a rectangle's block or banked lines, as long as nothing was changed
 or selected meanwhile. From cursors, each moves to the next match in its own
 selection, or on its own line; a cursor with none is dropped, the echo area
 saying how many moved and how many were dropped, and \\[cursors-bring-back]
-brings them back. With no match at any cursor, nothing changes. As the regexp is
-typed, how many matches there are to go to shows before the prompt. Case is
-ignored when the regexp has no capital letter. A match a fold hides any of is
-passed over. The regexp is read as \\[split-selection] reads it, and a match is
-one that \\[split-selection] holds and \\[replace-regexp] replaces. The looking
-is cut short when it takes longer than a moment, saying so."
+brings them back; \\[repeat] there asks for a regexp again and jumps once more
+at the cursors left. With no match at any cursor, nothing changes. As the
+regexp is typed, how many matches there are to go to shows before the prompt.
+Case is ignored when the regexp has no capital letter. A match a fold hides any
+of is passed over. The regexp is read as \\[split-selection] reads it, and a
+match is one that \\[split-selection] holds and \\[replace-regexp] replaces.
+The looking is cut short when it takes longer than a moment, saying so."
   (let* ((b (current-buffer)) (counter (make-pattern-count)))
     (multiple-value-bind (targets stretches words ends) (jump-targets b)
       (let ((regexp (multiple-value-call #'split-regexp
@@ -916,7 +917,8 @@ is cut short when it takes longer than a moment, saying so."
                                         when match collect (list place scope (cdr match)))
                                   (list (list nil (cdr (first targets)) (cdr (first found)))))))
                   (if split
-                      (move-cursors-to-matches split found regexp)
+                      (progn (move-cursors-to-matches split found regexp)
+                             (setf (split-repeat split) (list :verb 'jump-to-match (prefix-argument))))
                       (progn
                         (unless (growing-selection-p b)
                           (fresh-selection b)

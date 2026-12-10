@@ -377,9 +377,11 @@ Figure 5.3 shows four cursors made with three presses of ~t~.
 #+end_example
 
 A line shorter than the column gets its cursor at its end. If lines are
-selected, the first ~t~ puts one cursor on every selected line instead. At the
+selected, ~t~ or ~T~ puts one cursor on every selected line instead. At the
 start of each line when the selection was made with ~V~, or in the cursor's
-column otherwise. Lines that a fold or a search filter hides get no cursor,
+column otherwise. This holds at cursors too: when each selects its line with
+~V~, or one selects more than a line, ~t~ ends them and puts one cursor on
+every line they selected. Lines that a fold or a search filter hides get no cursor,
 even past the limit below. A narrowed buffer takes cursors only on the lines of
 the part shown. If it is narrowed while cursors stand outside that part, the
 keys that change text say so and change nothing until you widen it.
@@ -493,10 +495,11 @@ or ~W~, drops nothing.
 motion that dropped some, each with its selection, in place of the cursors
 there are then, even after those have ended. The places follow the edits made
 since, and bringing them back is no change for ~u~. ~.~ after a drop runs the
-motion again at the cursors that are left, and drops those it finds nothing at
-in turn; ~R~ then brings back the cursors as they stood before that. ~S~ also
-goes back to them, every cursor where it stood before the motion, the dropped
-ones too. In a mark run, a step back brings back the cursors the step dropped.
+motion again at the cursors that are left (after ~f~ it asks for the regexp
+again), and drops those it finds nothing at in turn; ~R~ then brings back the
+cursors as they stood before that. ~S~ also goes back to them, every cursor
+where it stood before the motion, the dropped ones too. In a mark run, a step
+back brings back the cursors the step dropped.
 
 While you type at the cursors, what you type goes in at every cursor, and
 ~DEL~ and ~C-d~ delete as many characters at every other cursor as they took

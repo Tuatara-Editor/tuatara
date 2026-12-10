@@ -586,31 +586,83 @@ the starts, and true when they are all there are."
   "With more than one line selected in BUFFER, put a cursor on every one of
 them a window shows (SELECTED-LINES; a line selection or a rectangle takes the
 line its end is at the start of), at point's column (at each line's start for
-a visual-line selection), the real one on point's line; the lines a fold or a
-search filter hides get none. Past the most cursors there may be
-(PLACE-LIMIT), those in sight stand and the others are written in the
-background once a verb is done (HOLD-VIRTUAL-CURSORS), or all of them are put
-when the question past the limit is answered yes (PAST-LIMIT-CHOICE). The
-lines are counted before a cursor is made. NIL, doing nothing, when no more
-than a line is selected."
+a visual-line selection), the real one on point's line (CURSORS-ON-LINES).
+NIL, doing nothing, when no more than a line is selected."
   (multiple-value-bind (start end)
       (selected-lines buffer :columns (or (line-selection-anchor buffer) (rectangle-live-p buffer)))
-    (when start
-      (let* ((cap (place-count-cap))
-             (starts nil))
-        (multiple-value-bind (rows exact)
-            (if (or (tuatara.buffer:buffer-local buffer :folds) (tuatara.display:hidden-bounds buffer))
-                (multiple-value-bind (shown all) (shown-line-starts buffer start end cap)
-                  (setf starts shown)
-                  (values (length shown) all))
-                (span-lines buffer start end cap))
-          (when (> rows 1)
-            (let ((column (if (line-selection-anchor buffer) 0 (tuatara.display:buffer-screen-column buffer (point))))
-                  (here (point-line buffer)))
-              (if (eq (past-limit-choice rows exact) :all)
-                  (line-cursors buffer start end column here rows starts)
-                  (message "~a" (hold-virtual-cursors buffer start end column here rows exact :shown (and starts t))))
-              t)))))))
+    (and start
+         (cursors-on-lines buffer (list (list start end))
+                           (if (line-selection-anchor buffer) 0 (tuatara.display:buffer-screen-column buffer (point)))
+                           (point-line buffer)))))
+
+(defun cursors-on-lines (buffer runs column here)
+  "Put a cursor on every line a window shows of RUNS in BUFFER, a list of
+\(START END) top first and apart, each START a line start and each run taking
+the lines that start before its END: at COLUMN on the screen, or at a shorter
+line's end, the real one on the line starting at HERE when that is one of
+them, else on the first. The lines a fold or a search filter hides get none.
+Past the most cursors there may be (PLACE-LIMIT), those in sight of one run
+stand and the others are written in the background once a verb is done
+\(HOLD-VIRTUAL-CURSORS), or all of them are put when the question past the
+limit is answered yes (PAST-LIMIT-CHOICE); over several runs nothing is put
+then. The lines are counted before a cursor is made. NIL, doing nothing, when
+there are no more than one."
+  (let ((cap (place-count-cap))
+        (start (first (first runs)))
+        (end (second (first (last runs))))
+        (starts nil))
+    (multiple-value-bind (rows exact)
+        (if (or (rest runs) (tuatara.buffer:buffer-local buffer :folds) (tuatara.display:hidden-bounds buffer))
+            (let ((all t) (count 0) (gathered '()))
+              (dolist (run runs)
+                (if (> count cap)
+                    (setf all nil)
+                    (multiple-value-bind (shown every)
+                        (shown-line-starts buffer (first run) (second run) (- cap count))
+                      (incf count (length shown))
+                      (push shown gathered)
+                      (unless every (setf all nil)))))
+              (setf starts (reduce #'append (nreverse gathered) :from-end t))
+              (values count all))
+            (span-lines buffer start end cap))
+      (when (> rows 1)
+        (unless (if starts (member here starts) (and (<= start here) (< here end)))
+          (setf here (if starts (first starts) start)))
+        (cond ((eq (past-limit-choice rows exact) :all)
+               (line-cursors buffer start end column here rows starts))
+              ((rest runs)
+               (message "No more than ~:d cursors may be put over lines apart" (place-limit)))
+              (t
+               (message "~a" (hold-virtual-cursors buffer start end column here rows exact :shown (and starts t)))))
+        t))))
+
+(defun cursors-on-lines-they-select (split)
+  "When a cursor of SPLIT selects more than one line, or several cursors each
+select their whole line, end the cursors and put one on every line they
+selected (CURSORS-ON-LINES): at each line's start when they select whole
+lines, else at the real cursor's column. NIL, leaving the cursors as they are,
+otherwise."
+  (let* ((b (split-buffer split))
+         (selecting (remove-if-not #'cursor-selecting-p (coerce (split-places split) 'list)))
+         (runs (let ((spans (sort (mapcar (lambda (place)
+                                            (multiple-value-bind (s e) (place-bounds b place)
+                                              (list (tuatara.buffer:buffer-line-start b s) e)))
+                                          selecting)
+                                  #'< :key #'first))
+                     (merged '()))
+                 (dolist (span spans (nreverse merged))
+                   (if (and merged (<= (first span) (second (first merged))))
+                       (setf (second (first merged)) (max (second span) (second (first merged))))
+                       (push span merged))))))
+    (when (or (some (lambda (run) (> (span-lines b (first run) (second run) 2) 1)) runs)
+              (and (rest runs) (every #'place-line selecting)))
+      (let* ((real (cursor-position b (split-primary split)))
+             (column (if (tuatara.buffer:buffer-local b 'linear-selection)
+                         (tuatara.display:buffer-screen-column b real)
+                         0))
+             (here (tuatara.buffer:buffer-line-start b real)))
+        (let-cursors-go b)
+        (cursors-on-lines b runs column here)))))
 
 (defun point-line (buffer)
   "The start of the line point is on in BUFFER, the line before when point is
@@ -640,14 +692,23 @@ screen or at a shorter line's end, the real one on the line starting at HERE."
   "The split of cursors in force in this buffer; refuses when there is none."
   (or (cursors-here) (refuse "No cursors here")))
 
+(defun cursors-over-selected-lines ()
+  "Put a cursor on every line selected in this buffer: the lines the cursors
+select when there are cursors (CURSORS-ON-LINES-THEY-SELECT), else point's
+\(CURSORS-ON-SELECTED-LINES). NIL, doing nothing, when no more than a line is
+selected."
+  (let ((split (cursors-here)))
+    (if split (cursors-on-lines-they-select split) (cursors-on-selected-lines (current-buffer)))))
+
 (define-command add-cursor-below ()
   "Add a cursor on the line below, at the same column. The first press makes
 cursors of point and the line below, each one after adds one below the last,
 and a count adds that many (negative, above). A shorter line gets its cursor
 at its end. With lines selected (\\<normal>\\[select-lines],
-\\[start-selection], or a rectangle), the first press puts a cursor on every
-one of them instead: at each line's start for \\[select-lines], else at
-point's column. Every cursor then does what the real one does: it moves,
+\\[start-selection], or a rectangle), a press puts a cursor on every one of
+them instead: at each line's start for \\[select-lines], else at point's
+column. When the cursors select lines, it ends them and puts one on every line
+they selected. Every cursor then does what the real one does: it moves,
 selects, types, deletes, copies and pastes on the keys below, a delimiter
 wraps, and any other key ends the cursors and does its own job. A cursor never
 leaves its line. Cursors may share a line, and become one only when they meet:
@@ -659,7 +720,7 @@ stand, and the others are written in the background as each verb is done at
 those; only these keys work then, the motions moving every cursor alike:
 \\{*virtual-cursor-keymap*}"
   (let ((count (prefix-argument)))
-    (unless (and (not (cursors-here)) (cursors-on-selected-lines (current-buffer)))
+    (unless (cursors-over-selected-lines)
       (add-cursors-beside (max 1 (abs (or count 1))) (and count (minusp count))))))
 
 (defun add-cursors-beside (n above)
@@ -726,12 +787,12 @@ narrowed. Counts BUFFER's lines first, as goto-line does."
 (define-command add-cursor-above ()
   "Add a cursor on the line above, at the same column: the first press makes
 cursors of point and the line above, each one after adds one above the
-first, and a count adds that many (negative, below). With lines selected, the
-first press puts a cursor on every one of them, as
+first, and a count adds that many (negative, below). With lines selected, by
+point or by the cursors, a press puts a cursor on every one of them, as
 \\<normal>\\[add-cursor-below] does. Cursors may share a line, and become one
 only when they meet. See add-cursor-below."
   (let ((count (prefix-argument)))
-    (cond ((and (not (cursors-here)) (cursors-on-selected-lines (current-buffer))))
+    (cond ((cursors-over-selected-lines))
           ((and count (minusp count))
            (set-prefix *editor* (- count) (prefix-count))
            (add-cursor-below))

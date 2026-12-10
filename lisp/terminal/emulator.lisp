@@ -1149,9 +1149,10 @@ drawn with, in the sandbox.")
   "How many PNG pictures a second the terminals' programs may have drawn, more
 at once up to as many as this in a second's worth. The rest are dropped.")
 
-(defvar *png-allowance* (list *terminal-png-decodes-per-second* (get-internal-real-time) nil)
+(defvar *png-allowance* (list *terminal-png-decodes-per-second* nil nil)
   "What the PNG pictures a program sends may still cost, as a list: the
-decodes left, when that was counted, and whether the dropping was logged.")
+decodes left, when that was counted (NIL before the first picture), and
+whether the dropping was logged.")
 
 (defvar *png-allowance-lock* (sb-thread:make-mutex :name "png allowance")
   "Guards *PNG-ALLOWANCE*, which the readers of every terminal draw on.")
@@ -1164,7 +1165,8 @@ picture dropped in a run is logged."
   (sb-thread:with-mutex (*png-allowance-lock*)
     (destructuring-bind (left counted logged) *png-allowance*
       (let* ((now (get-internal-real-time))
-             (earned (* *terminal-png-decodes-per-second* (/ (- now counted) internal-time-units-per-second)))
+             (earned (* *terminal-png-decodes-per-second*
+                        (/ (max 0 (- now (or counted now))) internal-time-units-per-second)))
              (left (min *terminal-png-decodes-per-second* (+ left earned))))
         (cond ((>= left 1)
                (setf *png-allowance* (list (1- left) now nil))

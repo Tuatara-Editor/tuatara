@@ -90,6 +90,12 @@
     (is string= (format nil "Xab ab~%Xab ab~%Xxx") (split-text "t t f z RET i X C-g" text))
     (true (search "No match at any cursor" (split-echo "t t f z RET" text)))))
 
+(define-modal-test (split jump-repeated-at-cursors)
+  ;; . after f at cursors asks for the regexp again and jumps once more at the cursors left
+  (let ((text (format nil "ab ab~%ab ab~%xx")))
+    (is string= (format nil "ab aXb~%ab aXb~%xx") (split-text "t t f b RET . b RET i X C-g" text))
+    (false (search "Nothing to repeat" (split-echo "t t f b RET . b RET" text)))))
+
 (define-modal-test (split dropped-cursors-come-back)
   ;; R brings back the cursors as they stood before the motion that dropped some, after they ended too, and
   ;; is no change for undo
@@ -2385,3 +2391,16 @@ gives."
     (is string= (format nil "Xab ab~%Xab ab~%Xxx") (split-text "t t f b RET S i X C-g" text))
     (true (search "3 cursors back" (split-echo "t t f b RET S" text)))
     (is string= (format nil "Xab ab~%Xab ab~%Xxx") (split-text "V J J t f b RET S i X C-g" text))))
+
+(define-modal-test (split add-cursor-over-lines-the-cursors-select)
+  ;; t or T over lines the cursors select puts a cursor on every one of those lines in place of the cursors there
+  ;; were, as it does over lines point selects (a v selection takes no line it ends at the start of); with no more
+  ;; than a line selected it adds one below or above
+  (let ((text (format nil "a1~%a2~%a3~%a4~%a5~%a6")))
+    (is string= (format nil "Xa1~%Xa2~%Xa3~%Xa4~%a5~%a6") (split-text "t V C-g V J J t i X C-g" text))
+    (is string= (format nil "Xa1~%Xa2~%Xa3~%Xa4~%a5~%a6") (split-text "t V J J t i X C-g" text))
+    (is string= (format nil "Xa1~%Xa2~%Xa3~%Xa4~%a5~%a6") (split-text "t V C-g V J J T i X C-g" text))
+    (is string= (format nil "Xa1~%Xa2~%Xa3~%a4~%a5~%a6") (split-text "t V C-g t i X C-g" text))
+    (is string= (format nil "Xa1~%Xa2~%a3~%a4~%a5~%a6") (split-text "t v j t i X C-g" text))
+    ;; cursors each selecting one line are lines selected too
+    (is string= (format nil "Xa1~%Xa2~%Xa3~%Xa4~%a5~%a6") (split-text "t t t V t i X C-g" text))))

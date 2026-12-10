@@ -226,6 +226,27 @@
              (is = 300 (found 1000 ""))))
       (tuatara.buffer:kill-buffer b))))
 
+(define-test (bookmarks long-context-cut-where-read)
+  ;; a bookmarks file from elsewhere with a context of any length: only its first characters are kept and
+  ;; looked for, so a jump never searches the buffer for a long one
+  (let* ((length tuatara.defaults::*file-place-context-length*)
+         (long (concatenate 'string (make-string 100000 :initial-element #\a) "b"))
+         (read (tuatara.defaults::parse-bookmark-line (format nil "0~cn~c/p~c~a" #\Tab #\Tab #\Tab long))))
+    (is = length (length (fourth read))))
+  (let ((b (tuatara.buffer:make-buffer "as" :text (format nil "~a~%here: the text after it, and more of it"
+                                                         (make-string (* 256 1024) :initial-element #\a)))))
+    (unwind-protect
+         (flet ((found (offset context)
+                  (tuatara.defaults::file-place-found b (tuatara.defaults::make-file-place "x" offset context nil))))
+           ;; found by its first characters, what follows them not looked for
+           (is = (1+ (* 256 1024))
+               (found 0 (format nil "here: the text after it, and more of it~a" (make-string 50 :initial-element #\z))))
+           ;; a context of a's and a b over a's: found at once, not after a search of minutes
+           (let ((start (get-internal-real-time)))
+             (found 7 (concatenate 'string (make-string 2000 :initial-element #\a) "b"))
+             (true (< (- (get-internal-real-time) start) (* 2 internal-time-units-per-second)))))
+      (tuatara.buffer:kill-buffer b))))
+
 (define-test (bookmarks gone-said-so)
   ;; a bookmark whose file is gone: said so, no new file made, the order kept
   (with-test-directory (dir)

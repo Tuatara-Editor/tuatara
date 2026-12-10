@@ -1397,6 +1397,14 @@ and letters."
       (true (<= 1 calls (+ 2 tuatara.terminal-emulator::*terminal-png-decodes-per-second*))
             "~d pictures were drawn of 200 sent" calls))))
 
+(define-test (terminal pictures-allowed-after-a-restart)
+  ;; the allowance counts from the first picture, not from when the saved image was built: a clock read before
+  ;; the start (later than now once the image's clock starts again) or none yet still lets the first be drawn
+  (dolist (counted (list nil (+ (get-internal-real-time) (* 60 internal-time-units-per-second))))
+    (let ((tuatara.terminal-emulator::*png-allowance*
+            (list tuatara.terminal-emulator::*terminal-png-decodes-per-second* counted nil)))
+      (true (tuatara.terminal-emulator::png-decode-allowed-p) "counted ~a" counted))))
+
 (define-test (terminal c1-controls-left-out)
   ;; a program's C1 controls and DEL never reach the history's text, nor what a C1 control begins
   (is equal '("abcd")

@@ -23,16 +23,17 @@ Every bookmark is kept whatever their number: none is ever dropped for it.
   "The bookmark LINE writes, (NAME PATH OFFSET CONTEXT CATEGORIES SAFE), or NIL
 for a line that makes no sense. A tab ends each field, and each is escaped
 \(ESCAPE-PATH). In order: the octet, the name, the path and the text after
-the place; then, when there are any, the categories with a comma between
-them, and the word safe for a file opened safely. Fields after those are
-passed over (STATE-LINE-FIELDS)."
+the place, of which the first *FILE-PLACE-CONTEXT-LENGTH* characters are kept
+\(PLACE-CONTEXT); then, when there are any, the categories with a comma
+between them, and the word safe for a file opened safely. Fields after those
+are passed over (STATE-LINE-FIELDS)."
   (let ((fields (state-line-fields line)))
     (when (and (<= 4 (length fields)) (digits-word-p (first fields)))
       (destructuring-bind (offset name path context &optional (categories "") (safe "") &rest later) fields
         (declare (ignore later))
         (let ((name (unescape-path name)) (path (unescape-path path)))
           (and (plusp (length name)) (plusp (length path))
-               (bookmark-record name path (parse-integer offset) (unescape-path context)
+               (bookmark-record name path (parse-integer offset) (place-context (unescape-path context))
                                 (category-list (unescape-path categories)) (string= safe "safe"))))))))
 
 (defun category-list (text)

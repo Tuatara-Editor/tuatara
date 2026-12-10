@@ -11,6 +11,11 @@
   "How many characters after a place it keeps, to find the place again once the
 text before it has changed.")
 
+(defun place-context (text)
+  "TEXT as a place keeps it to be found again by: its first
+*FILE-PLACE-CONTEXT-LENGTH* characters at most."
+  (subseq text 0 (min (length text) *file-place-context-length*)))
+
 (define-record (file-place (:constructor make-file-place (path offset context safe)) (:copier nil))
   "A place in the file or directory at PATH: the octet OFFSET in it, the text that
 followed it (CONTEXT), and SAFE when the file was opened safely."
@@ -40,7 +45,7 @@ its offset alone."
       (let* ((start (character-start buffer position))
              (limit (* 4 *file-place-context-length*))
              (text (tuatara.buffer:buffer-string buffer :start start :end (character-start buffer (+ start limit))))
-             (text (subseq text 0 (min (length text) *file-place-context-length*))))
+             (text (place-context text)))
         (subseq text 0 (or (position #\Tab text) (length text))))))
 
 (defun file-place-here (buffer &optional (position (tuatara.buffer:buffer-point buffer)))
@@ -53,8 +58,11 @@ was opened so; NIL for a buffer with no file or directory."
 (defun file-place-found (buffer place)
   "Where in BUFFER PLACE is now: its offset (or the start of the character it
 falls inside) when the text there still begins with its context, else the
-nearest place within a megabyte that does, else its offset (within the text)."
-  (let* ((context (file-place-context place))
+nearest place within a megabyte that does, else its offset (within the text).
+Only the first *FILE-PLACE-CONTEXT-LENGTH* characters of the context are looked
+for, however long a bookmarks file from elsewhere made it. Complexity:
+O(*FILE-PLACE-CONTEXT-LENGTH* x a megabyte) at most."
+  (let* ((context (place-context (file-place-context place)))
          (size (tuatara.buffer:buffer-size buffer))
          (offset (character-start buffer (file-place-offset place)))
          (limit (* 4 (length context)))
