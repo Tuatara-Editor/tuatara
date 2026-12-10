@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.57</small>
+<small>for version 0.90.58</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.57, every chapter on one page</p>
+<p class="lead">for version 0.90.58, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-the-screen">
 <h1 id="01-the-screen--the-screen">The screen</h1>
@@ -14763,6 +14763,12 @@ italic, underlined, faint and reversed text have a face each, listed below. The
 sixteen basic colours a program may choose follow your theme, so the output of
 <code>ls --color</code> looks at home next to your text. Colours beyond those sixteen
 are shown as the program asked, rounded to the nearest of 4,096.</p>
+<p>Text a program colours so that it hardly shows on its ground, such as the
+blue on green <code>ls</code> uses for a directory anyone may write to, is drawn in your
+theme's text or ground colour instead, whichever stands out more against that
+ground. This holds when the two colours are less than 3:1 apart in contrast, for
+every program and theme, and there is no setting. Reversed text, and cells where
+the program leaves either colour to the terminal, are shown as they are.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
