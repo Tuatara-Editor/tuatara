@@ -456,16 +456,19 @@ text unchanged since, as a CURSORS-PLACE of places of its own. O(cursors)."
 (defun drop-cursors (split dropped states words)
   "Drop the cursors of SPLIT at the places DROPPED, where a motion found
 nothing, keeping STATES, the cursors as they stood before it (CURSOR-STATE),
-for \\[cursors-bring-back]; settle the others and say, after WORDS (the
-motion's keys), how many moved and how many were dropped. As a motion that
-found nothing, it stops recorded keys being played (NOTE-COMMAND-FAILED).
-O(cursors)."
+for \\[cursors-bring-back] and as the newest place of the position ring for
+\\[jump-back]; settle the others and say, after WORDS (the motion's keys), how
+many moved and how many were dropped. As a motion that found nothing, it
+stops recorded keys being played (NOTE-COMMAND-FAILED). O(cursors)."
   (let* ((b (split-buffer split))
          (all (length (split-places split)))
+         (before (formation-of-states split states))
          (gone (let ((set (make-hash-table :test 'eq)))
                  (dolist (place dropped set) (setf (gethash place set) t))))
          (gone-p (lambda (place) (gethash place gone))))
-    (setf (tuatara.buffer:buffer-local b 'cursors-before-drop) (formation-of-states split states)
+    ;; fewer cursors after: TRACK-CURSORS keeps nothing of them, so the formation they left is kept here
+    (push-position b before)
+    (setf (tuatara.buffer:buffer-local b 'cursors-before-drop) before
           (split-places split) (remove-if gone-p (split-places split))
           (split-order split) (remove-if gone-p (split-order split)))
     (settle-cursors split)

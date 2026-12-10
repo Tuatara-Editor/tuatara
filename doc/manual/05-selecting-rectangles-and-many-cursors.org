@@ -494,8 +494,9 @@ motion that dropped some, each with its selection, in place of the cursors
 there are then, even after those have ended. The places follow the edits made
 since, and bringing them back is no change for ~u~. ~.~ after a drop runs the
 motion again at the cursors that are left, and drops those it finds nothing at
-in turn; ~R~ then brings back the cursors as they stood before that. In a mark
-run, a step back brings back the cursors the step dropped.
+in turn; ~R~ then brings back the cursors as they stood before that. ~S~ also
+goes back to them, every cursor where it stood before the motion, the dropped
+ones too. In a mark run, a step back brings back the cursors the step dropped.
 
 While you type at the cursors, what you type goes in at every cursor, and
 ~DEL~ and ~C-d~ delete as many characters at every other cursor as they took

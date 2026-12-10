@@ -2377,3 +2377,11 @@ gives."
   (let ((text (format nil "ab ab~%ab ab~%ab ab")))
     (is string= (format nil "Xab ab~%Xab ab~%Xab ab") (split-text "t t f b RET S i X C-g" text))
     (is string= (format nil "Xab ab~%Xab ab~%Xab ab") (split-text "t t C-s b RET S i X C-g" text))))
+
+(define-modal-test (split jump-back-after-cursors-were-dropped)
+  ;; f at cursors that drops some keeps where all of them stood, and S brings every one back there, the dropped
+  ;; ones too, from t alone or from t over selected lines
+  (let ((text (format nil "ab ab~%ab ab~%xx")))
+    (is string= (format nil "Xab ab~%Xab ab~%Xxx") (split-text "t t f b RET S i X C-g" text))
+    (true (search "3 cursors back" (split-echo "t t f b RET S" text)))
+    (is string= (format nil "Xab ab~%Xab ab~%Xxx") (split-text "V J J t f b RET S i X C-g" text))))

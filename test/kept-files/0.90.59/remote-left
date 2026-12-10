@@ -1,0 +1,6 @@
+# tuatara remote-left 1
+# The new files a write left on another machine beside the file it was to replace,
+# the connection lost before they could be taken away: the machine as ssh takes it,
+# and the path there. Each is taken away the next time Tuatara connects there.
+box	/srv/notes/.report.org.3KQ9ZP0A1B2C7
+me@build.example	/odd/.a\tb.txt.Z9
