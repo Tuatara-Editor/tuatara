@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.59</small>
+<small>for version 0.90.61</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -73,6 +73,8 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-M-a</kbd></td><td><code>beginning-of-defun</code></td><td>Move back to the start of the definition point is in, or of the one before; with a count, that many definitions back, or forward to the start of the ones after when negative.</td></tr>
 <tr><td><kbd>g h</kbd></td><td><kbd>C-a</kbd>, <kbd>&lt;home&gt;</kbd></td><td><code>beginning-of-line</code></td><td>Move point to the start of the current line; where long lines wrap at a word's edge (C-x T l), of the screen row it is on; in the hex view, of the row of octets.</td></tr>
 <tr><td>none</td><td><kbd>C-x m d</kbd></td><td><code>bookmark-delete</code></td><td>Forget a bookmark, chosen by its name.</td></tr>
+<tr><td>none</td><td><kbd>e</kbd>, <kbd>C-c e</kbd></td><td><code>bookmark-export</code></td><td>Copy bookmarks out to a new file you name, written as the bookmarks file of the state directory is, so that M-x bookmark-import reads it back, here or on another machine: in the bookmark manager (C-x m l) those marked (&gt;), with none marked and elsewhere all of them.</td></tr>
+<tr><td>none</td><td><kbd>i</kbd>, <kbd>C-c i</kbd></td><td><code>bookmark-import</code></td><td>Add the bookmarks of a file you name, one M-x bookmark-export wrote here or on another machine, to yours.</td></tr>
 <tr><td>none</td><td><kbd>C-x m b</kbd></td><td><code>bookmark-jump</code></td><td>Go to a bookmark, chosen by its name (each listed with its file): its file visited, point where it was set, found again when the text above it changed.</td></tr>
 <tr><td>none</td><td><kbd>C-x m l</kbd></td><td><code>bookmark-manager</code></td><td>Manage the bookmarks in a list, as the buffer list (C-x C-b) manages buffers, in sections: one for each category (C-x m m asks for them), its heading saying how many it holds, then one for the bookmarks in none; a bookmark in two categories is in both.</td></tr>
 <tr><td>none</td><td><kbd>r</kbd>, <kbd>C-c r</kbd></td><td><code>bookmark-rename</code></td><td>Give the bookmark on the current line another name, in every section it is in; a name another bookmark has already is taken from it after asking.</td></tr>

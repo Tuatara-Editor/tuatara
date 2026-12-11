@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.59</small>
+<small>for version 0.90.61</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.59, every chapter on one page</p>
+<p class="lead">for version 0.90.61, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-the-screen">
 <h1 id="01-the-screen--the-screen">The screen</h1>
@@ -2493,9 +2493,11 @@ at each place. This is the fast way to do the same small edit on many lines.</p>
 <figcaption>Figure 5.3. Cursors after <kbd>t t t</kbd> from the start of the first line. A cursor is shown as a vertical bar.</figcaption>
 </figure>
 <p>A line shorter than the column gets its cursor at its end. If lines are
-selected, the first <kbd>t</kbd> puts one cursor on every selected line instead. At the
+selected, <kbd>t</kbd> or <kbd>T</kbd> puts one cursor on every selected line instead. At the
 start of each line when the selection was made with <kbd>V</kbd>, or in the cursor's
-column otherwise. Lines that a fold or a search filter hides get no cursor,
+column otherwise. This holds at cursors too: when each selects its line with
+<kbd>V</kbd>, or one selects more than a line, <kbd>t</kbd> ends them and puts one cursor on
+every line they selected. Lines that a fold or a search filter hides get no cursor,
 even past the limit below. A narrowed buffer takes cursors only on the lines of
 the part shown. If it is narrowed while cursors stand outside that part, the
 keys that change text say so and change nothing until you widen it.</p>
@@ -2604,10 +2606,11 @@ or <kbd>W</kbd>, drops nothing.</p>
 motion that dropped some, each with its selection, in place of the cursors
 there are then, even after those have ended. The places follow the edits made
 since, and bringing them back is no change for <kbd>u</kbd>. <kbd>.</kbd> after a drop runs the
-motion again at the cursors that are left, and drops those it finds nothing at
-in turn; <kbd>R</kbd> then brings back the cursors as they stood before that. <kbd>S</kbd> also
-goes back to them, every cursor where it stood before the motion, the dropped
-ones too. In a mark run, a step back brings back the cursors the step dropped.</p>
+motion again at the cursors that are left (after <kbd>f</kbd> it asks for the regexp
+again), and drops those it finds nothing at in turn; <kbd>R</kbd> then brings back the
+cursors as they stood before that. <kbd>S</kbd> also goes back to them, every cursor
+where it stood before the motion, the dropped ones too. In a mark run, a step
+back brings back the cursors the step dropped.</p>
 <p>While you type at the cursors, what you type goes in at every cursor, and
 <kbd>DEL</kbd> and <kbd>C-d</kbd> delete as many characters at every other cursor as they took
 at yours. Any other command runs at every cursor, each as far into what was
@@ -3909,6 +3912,24 @@ bookmark under the cursor another name and <kbd>c</kbd> changes its categories. 
 bookmark whose file has gone is shown faint.</p>
 <p>A bookmark on a directory listing keeps the directory and the entry the cursor
 is on, so you can bookmark a directory you visit often.</p>
+<p>To take bookmarks to another machine, or to share them, press <kbd>e</kbd> in the
+manager. It asks for a file and writes the marked bookmarks there, or all of
+them when none is marked. The file is written in the same format as the
+bookmarks file Tuatara keeps, and never over a file already there: <code>(2)</code> is
+put in the name instead. Nothing is written in an evidence directory.</p>
+<p><kbd>i</kbd> in the manager reads such a file and adds its bookmarks to yours. The file
+is only read as data: a link, a directory or anything that is not a plain file
+is refused, and a line that makes no bookmark is skipped and counted. A
+bookmark you have already, with the same name and place, is skipped, and one
+with a new name is added. If the file has a bookmark with the name of one of
+yours but another place, you are asked about it: <kbd>k</kbd> keeps yours, <kbd>t</kbd> takes
+the one from the file, and <kbd>b</kbd> keeps both, the one from the file renamed
+<code>NAME&lt;2&gt;</code> (or the next free number). <kbd>C-g</kbd> at that question stops the import
+with nothing changed. The echo area then says how many bookmarks were added,
+skipped, replaced and renamed, and how many lines were bad. A bookmark whose
+file is not on this machine is kept, and the manager shows it as <code>gone</code>.
+Both work by <kbd>M-x</kbd> from anywhere too, as <code>bookmark-export</code> (all bookmarks)
+and <code>bookmark-import</code>.</p>
 <p>A bookmark can keep a place on another machine, such as
 <code>/ssh:server:/home/me/notes.txt</code> or a directory listed there. Going to it
 connects again when the connection has been closed, and the cursor goes to the
@@ -3941,6 +3962,8 @@ in place of how many are gone.</p>
 <tr><td>none</td><td><kbd>C-x m l</kbd></td><td><code>bookmark-manager</code></td><td>Manage the bookmarks in a list, as the buffer list (C-x C-b) manages buffers, in sections: one for each category (C-x m m asks for them), its heading saying how many it holds, then one for the bookmarks in none; a bookmark in two categories is in both.</td></tr>
 <tr><td>none</td><td><kbd>r</kbd>, <kbd>C-c r</kbd></td><td><code>bookmark-rename</code></td><td>Give the bookmark on the current line another name, in every section it is in; a name another bookmark has already is taken from it after asking.</td></tr>
 <tr><td>none</td><td><kbd>c</kbd>, <kbd>C-c c</kbd></td><td><code>bookmark-set-categories</code></td><td>Say which categories the bookmark on the current line is in, or the marked ones (&gt;) are, the sections holding them unfolded first: those used already offered, new ones typed, several apart by commas; the bookmark's own written in first, to change.</td></tr>
+<tr><td>none</td><td><kbd>e</kbd>, <kbd>C-c e</kbd></td><td><code>bookmark-export</code></td><td>Copy bookmarks out to a new file you name, written as the bookmarks file of the state directory is, so that M-x bookmark-import reads it back, here or on another machine: in the bookmark manager (C-x m l) those marked (&gt;), with none marked and elsewhere all of them.</td></tr>
+<tr><td>none</td><td><kbd>i</kbd>, <kbd>C-c i</kbd></td><td><code>bookmark-import</code></td><td>Add the bookmarks of a file you name, one M-x bookmark-export wrote here or on another machine, to yours.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -12220,6 +12243,7 @@ both, write Org's own forms.</p>
 <tr><td>The round of <code>C-c C-t</code></td><td>Skips <code>CANCELLED</code> and <code>CANCELED</code> (<code>*org-todo-keywords-not-cycled*</code>)</td><td>Not checked</td></tr>
 <tr><td><code>:tangle</code> into a directory that is not there</td><td>An error, unless <code>:mkdirp yes</code> or <code>*code-files-make-directories*</code> says to make it</td><td>Made with <code>:mkdirp</code> non-nil</td></tr>
 <tr><td>Tangling, <kbd>C-c C-v t</kbd></td><td>Lists the files and asks before it writes</td><td>Not checked</td></tr>
+<tr><td><code>#+export_file_name:</code> ending in <code>/</code></td><td>That directory, with the note's own name: <code>out/</code> writes <code>out/note.pdf</code></td><td>A file with no name, <code>out/.html</code>, hidden in that directory</td></tr>
 </tbody></table></div>
 <p>The settings are different, too. Org's are variables of Emacs set in its init
 file, and Tuatara reads only its own, with names of its own. A setting such as
@@ -12238,6 +12262,8 @@ directory (<code>*capture-template-directories*</code>).</p>
 <li>Leave the <code>formatted-</code> blocks out, or write the <code>denote-</code> names, if Emacs
   has no Denote.</li>
 <li>Write <code>#+select_tags:</code> and <code>#+exclude_tags:</code> beside the <code>export_</code> forms.</li>
+<li>Give <code>#+export_file_name:</code> a whole name, not a directory ending in <code>/</code>,
+  when Emacs exports the note.</li>
 <li>Do not count on code, Lisp formulas or <code>(eval</code> macros: Emacs runs them and
   Tuatara does not.</li>
 </ul>
@@ -17746,6 +17772,8 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-M-a</kbd></td><td><code>beginning-of-defun</code></td><td>Move back to the start of the definition point is in, or of the one before; with a count, that many definitions back, or forward to the start of the ones after when negative.</td></tr>
 <tr><td><kbd>g h</kbd></td><td><kbd>C-a</kbd>, <kbd>&lt;home&gt;</kbd></td><td><code>beginning-of-line</code></td><td>Move point to the start of the current line; where long lines wrap at a word's edge (C-x T l), of the screen row it is on; in the hex view, of the row of octets.</td></tr>
 <tr><td>none</td><td><kbd>C-x m d</kbd></td><td><code>bookmark-delete</code></td><td>Forget a bookmark, chosen by its name.</td></tr>
+<tr><td>none</td><td><kbd>e</kbd>, <kbd>C-c e</kbd></td><td><code>bookmark-export</code></td><td>Copy bookmarks out to a new file you name, written as the bookmarks file of the state directory is, so that M-x bookmark-import reads it back, here or on another machine: in the bookmark manager (C-x m l) those marked (&gt;), with none marked and elsewhere all of them.</td></tr>
+<tr><td>none</td><td><kbd>i</kbd>, <kbd>C-c i</kbd></td><td><code>bookmark-import</code></td><td>Add the bookmarks of a file you name, one M-x bookmark-export wrote here or on another machine, to yours.</td></tr>
 <tr><td>none</td><td><kbd>C-x m b</kbd></td><td><code>bookmark-jump</code></td><td>Go to a bookmark, chosen by its name (each listed with its file): its file visited, point where it was set, found again when the text above it changed.</td></tr>
 <tr><td>none</td><td><kbd>C-x m l</kbd></td><td><code>bookmark-manager</code></td><td>Manage the bookmarks in a list, as the buffer list (C-x C-b) manages buffers, in sections: one for each category (C-x m m asks for them), its heading saying how many it holds, then one for the bookmarks in none; a bookmark in two categories is in both.</td></tr>
 <tr><td>none</td><td><kbd>r</kbd>, <kbd>C-c r</kbd></td><td><code>bookmark-rename</code></td><td>Give the bookmark on the current line another name, in every section it is in; a name another bookmark has already is taken from it after asking.</td></tr>

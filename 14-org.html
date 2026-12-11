@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.59</small>
+<small>for version 0.90.61</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -2587,6 +2587,7 @@ both, write Org's own forms.</p>
 <tr><td>The round of <code>C-c C-t</code></td><td>Skips <code>CANCELLED</code> and <code>CANCELED</code> (<code>*org-todo-keywords-not-cycled*</code>)</td><td>Not checked</td></tr>
 <tr><td><code>:tangle</code> into a directory that is not there</td><td>An error, unless <code>:mkdirp yes</code> or <code>*code-files-make-directories*</code> says to make it</td><td>Made with <code>:mkdirp</code> non-nil</td></tr>
 <tr><td>Tangling, <kbd>C-c C-v t</kbd></td><td>Lists the files and asks before it writes</td><td>Not checked</td></tr>
+<tr><td><code>#+export_file_name:</code> ending in <code>/</code></td><td>That directory, with the note's own name: <code>out/</code> writes <code>out/note.pdf</code></td><td>A file with no name, <code>out/.html</code>, hidden in that directory</td></tr>
 </tbody></table></div>
 <p>The settings are different, too. Org's are variables of Emacs set in its init
 file, and Tuatara reads only its own, with names of its own. A setting such as
@@ -2605,6 +2606,8 @@ directory (<code>*capture-template-directories*</code>).</p>
 <li>Leave the <code>formatted-</code> blocks out, or write the <code>denote-</code> names, if Emacs
   has no Denote.</li>
 <li>Write <code>#+select_tags:</code> and <code>#+exclude_tags:</code> beside the <code>export_</code> forms.</li>
+<li>Give <code>#+export_file_name:</code> a whole name, not a directory ending in <code>/</code>,
+  when Emacs exports the note.</li>
 <li>Do not count on code, Lisp formulas or <code>(eval</code> macros: Emacs runs them and
   Tuatara does not.</li>
 </ul>

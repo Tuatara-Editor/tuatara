@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.59</small>
+<small>for version 0.90.61</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -484,9 +484,11 @@ at each place. This is the fast way to do the same small edit on many lines.</p>
 <figcaption>Figure 5.3. Cursors after <kbd>t t t</kbd> from the start of the first line. A cursor is shown as a vertical bar.</figcaption>
 </figure>
 <p>A line shorter than the column gets its cursor at its end. If lines are
-selected, the first <kbd>t</kbd> puts one cursor on every selected line instead. At the
+selected, <kbd>t</kbd> or <kbd>T</kbd> puts one cursor on every selected line instead. At the
 start of each line when the selection was made with <kbd>V</kbd>, or in the cursor's
-column otherwise. Lines that a fold or a search filter hides get no cursor,
+column otherwise. This holds at cursors too: when each selects its line with
+<kbd>V</kbd>, or one selects more than a line, <kbd>t</kbd> ends them and puts one cursor on
+every line they selected. Lines that a fold or a search filter hides get no cursor,
 even past the limit below. A narrowed buffer takes cursors only on the lines of
 the part shown. If it is narrowed while cursors stand outside that part, the
 keys that change text say so and change nothing until you widen it.</p>
@@ -595,10 +597,11 @@ or <kbd>W</kbd>, drops nothing.</p>
 motion that dropped some, each with its selection, in place of the cursors
 there are then, even after those have ended. The places follow the edits made
 since, and bringing them back is no change for <kbd>u</kbd>. <kbd>.</kbd> after a drop runs the
-motion again at the cursors that are left, and drops those it finds nothing at
-in turn; <kbd>R</kbd> then brings back the cursors as they stood before that. <kbd>S</kbd> also
-goes back to them, every cursor where it stood before the motion, the dropped
-ones too. In a mark run, a step back brings back the cursors the step dropped.</p>
+motion again at the cursors that are left (after <kbd>f</kbd> it asks for the regexp
+again), and drops those it finds nothing at in turn; <kbd>R</kbd> then brings back the
+cursors as they stood before that. <kbd>S</kbd> also goes back to them, every cursor
+where it stood before the motion, the dropped ones too. In a mark run, a step
+back brings back the cursors the step dropped.</p>
 <p>While you type at the cursors, what you type goes in at every cursor, and
 <kbd>DEL</kbd> and <kbd>C-d</kbd> delete as many characters at every other cursor as they took
 at yours. Any other command runs at every cursor, each as far into what was
