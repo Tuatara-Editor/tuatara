@@ -238,7 +238,7 @@ next day."
     state-journal-meta keep-state-journal-lines state-journal-settled forget-state-journal
     file-sha256-later known-file-sha256 sha256-hex-p copied-out-text read-copied-out-file
     state-journal-or-beside
-    copy-out-later file-octets-shown-p
+    copy-out-later copy-out-directory file-octets-shown-p
     ;; evidence, and the places nothing is written in
     tuatara.io:writing-refusal tuatara.io:writing-refused copy-file-checked tuatara.io:percent-decoded-octets file-kind
     tuatara.io:octets-kind tuatara.io:octets-picture-size tuatara.io:kind-name-disagrees-p tuatara.io:+binary-sample+

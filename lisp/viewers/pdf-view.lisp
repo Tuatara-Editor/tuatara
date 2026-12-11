@@ -1534,20 +1534,6 @@ your download directory when the PDF's directory is evidence
 the file on the line among those they leave."
   (visit-entry-at nil))
 
-(defun attachment-save-directory (pdf)
-  "The directory offered for saving a file embedded in the PDF at PDF: the
-PDF's own, unless it is evidence (*EVIDENCE-DIRECTORIES*); then your download
-directory, which may not be made yet, when the directory it lies in is there,
-else the directory of private copies. Asks the disk for each name of PDF's
-path. Complexity: O(the names in PDF's path)."
-  (let ((own (tuatara.io:parent-path pdf)))
-    (if (evidence-path-p own)
-        (let ((downloads (tuatara.io:download-directory)))
-          (if (eq (tuatara.io:path-kind (tuatara.io:parent-path downloads)) :directory)
-              downloads
-              (opened-copies-directory)))
-        own)))
-
 (defmethod visit-entry ((mode pdf-attachments-mode) list entry other)
   "Save ENTRY, the embedded file on the line of LIST, as
 \\[pdf-view-attachment-save] does, OTHER or not."
@@ -1558,7 +1544,7 @@ path. Complexity: O(the names in PDF's path)."
         (let* ((suggested (attachment-file-name name (format nil "attachment-~d" number)))
                (shown (escape-controls name))
                (detach (getf (find-pdf-decoder) :detach))
-               (directory (attachment-save-directory (pdf-view-path view)))
+               (directory (copy-out-directory (pdf-view-path view)))
                (typed (read-native-path (format nil "Save ~a to: " suggested) :kind :any
                                         :initial (concatenate 'string (abbreviated-path directory) suggested)
                                         :writing t))

@@ -1378,3 +1378,55 @@ or each entry with the directories it matches on disk, and those not read."
 setting changes made read-only."
   (pushnew 'evidence-mode-line *mode-line-name-functions*)
   (pushnew 'evidence-tick *tick-functions*))
+
+;;; Where copies out of a file go
+
+(define-setting *copy-out-directory* :beside
+  "Where a file made from one you have open is offered when that file is not
+evidence (*EVIDENCE-DIRECTORIES*): a file embedded in a PDF saved, the colours
+of its lines written out, and the like. You may name another place when asked.
+- :beside, as standard: the directory the file is in.
+- :downloads: your download directory (the one XDG_DOWNLOAD_DIR names in
+  user-dirs.dirs, else ~/Downloads/).
+- a directory, ~ standing for your home directory: \"~/Exports/\".
+Where nothing may be written there, your download directory is offered, else
+copied-out/ in the state directory, kept for you alone."
+  :values (or (member :beside :downloads) directory))
+
+(define-setting *copy-out-evidence-directory* :downloads
+  "Where a file made from one you have open is offered when that file is
+evidence (*EVIDENCE-DIRECTORIES*), where nothing is written: a file embedded
+in a PDF saved, the colours of its lines written out, and the like. You may
+name another place when asked.
+- :downloads, as standard: your download directory (the one XDG_DOWNLOAD_DIR
+  names in user-dirs.dirs, else ~/Downloads/).
+- a directory, ~ standing for your home directory: \"~/Cases/notes/\".
+Where nothing may be written there, copied-out/ in the state directory, kept
+for you alone, is offered."
+  :values (or (member :downloads) directory))
+
+(defun kept-copies-directory ()
+  "Where a file made from one you have open goes when nowhere else may be
+written: copied-out/ in the state directory, kept for you alone, never swept
+as the cache is; made when it is not there."
+  (private-state-directory "copied-out/"))
+
+(defun copy-out-directory (path)
+  "The directory offered for a file made from the file at PATH, a native name
+ending in /: as *COPY-OUT-DIRECTORY* says, or *COPY-OUT-EVIDENCE-DIRECTORY*
+when PATH is evidence; your download directory when nothing may be written
+there or PATH is NIL; else KEPT-COPIES-DIRECTORY. A directory offered is there
+and may be written in by you (TUATARA.IO:WRITABLE-P). Asks the disk about
+each name of PATH. Complexity: O(the names in PATH)."
+  (let* ((own (and path (tuatara.io:parent-path path)))
+         (choice (cond ((null own) :downloads)
+                       ((evidence-path-p own) *copy-out-evidence-directory*)
+                       (t *copy-out-directory*)))
+         (downloads (tuatara.io:download-directory)))
+    (flet ((usable (directory) (and directory (tuatara.io:writable-p directory) directory)))
+      (or (usable (case choice
+                    (:beside own)
+                    (:downloads downloads)
+                    (t (tuatara.io:slash-ended (tuatara.io:native (tuatara.io:expand-path choice))))))
+          (usable downloads)
+          (kept-copies-directory)))))

@@ -19,7 +19,8 @@ lookup of settings by major mode.")
     (tuatara.defaults::current-column "current-column-mode" "Current column" nil t)
     (tuatara.defaults::spellcheck "spellcheck-mode" "Spellcheck" nil t)
     (tuatara.defaults::invisible-characters "invisible-characters-mode" "Invisible characters" "Invisible" t)
-    (tuatara.defaults::line-numbers "display-line-numbers-mode" "Line numbers" nil :absolute))
+    (tuatara.defaults::line-numbers "display-line-numbers-mode" "Line numbers" nil :absolute)
+    (tuatara.defaults::colour-codes "colour-codes-mode" "Colour codes" nil t))
   "Each display toggle tested: its name, its command for the buffer, the label
 its messages begin with, the word the mode line shows while it is on (NIL for
 none), and the value it takes when its command switches it on.")
@@ -400,3 +401,47 @@ others, to every character from START below END."
   (let ((f (run-keys "M-x c s v - m o d e RET C-x T l" :text (make-string 100 :initial-element #\a) :width 60 :height 6)))
     (true (tuatara.frontend.fake:fake-frame-showing f "Soft wrap does not work"))
     (false (search "↪" (tuatara.frontend.fake:fake-screen-line f 1)))))
+
+(define-test (toggles colour-codes-shown-on-their-colour)
+  ;; each #RRGGBB and #RGB standing alone is painted on its colour, its text in the window's text or ground
+  ;; colour, whichever reads better; codes of other lengths, or within a word, are not
+  (let* ((text "a #ff0000 b #0F0 c #12345 d #abcdefg x#112233 #00000080 (#fefefe)")
+         (buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "colours"))))
+    (unwind-protect
+         (progn
+           (tuatara.buffer:buffer-insert buffer 0 text)
+           (let* ((ranges (tuatara.defaults::colour-codes-ranges buffer 0 (length text)))
+                  (grounds (loop for (start end face) in ranges
+                                 when (tuatara.display:face-attribute face :bg)
+                                   collect (list (subseq text start end) (tuatara.display:face-attribute face :bg)))))
+             (is equal '(("#ff0000" "#ff0000") ("#0F0" "#00ff00") ("#fefefe" "#fefefe"))
+                 (sort grounds #'< :key (lambda (g) (search (first g) text))))
+             (is = 6 (length ranges))
+             ;; the text on light grey and on red: the darker of the window's colours on the first, either way
+             (let ((on-light (find-if (lambda (range) (and (= (first range) (search "#fefefe" text))
+                                                           (tuatara.display:face-attribute (third range) :fg)))
+                                      ranges)))
+               (true on-light)
+               (is equal (let ((text (tuatara.display:face-attribute :default :fg))
+                               (paper (tuatara.display:face-attribute :default :bg)))
+                           (if (> (tuatara.display:contrast-ratio text "#fefefe")
+                                  (tuatara.display:contrast-ratio paper "#fefefe"))
+                               text paper))
+                   (tuatara.display:face-attribute (third on-light) :fg)))))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (toggles colour-codes-faces-bounded)
+  ;; past the most colours a session draws codes in, a new colour is left as it is: no face is made for it
+  (let* ((text "#100000 #200000 #300000 #100000")
+         (buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "colours")))
+         (tuatara.defaults::*colour-code-faces* (make-hash-table))
+         (tuatara.defaults::*colour-codes-most* 2))
+    (unwind-protect
+         (progn
+           (tuatara.buffer:buffer-insert buffer 0 text)
+           (let ((painted (remove-duplicates
+                           (loop for (start) in (tuatara.defaults::colour-codes-ranges buffer 0 (length text))
+                                 collect start))))
+             (is equal '(0 8 24) (sort painted #'<))
+             (is = 2 (hash-table-count tuatara.defaults::*colour-code-faces*))))
+      (tuatara.buffer:kill-buffer buffer))))

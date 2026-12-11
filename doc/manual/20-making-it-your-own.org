@@ -708,7 +708,7 @@ switches it off.
 The commands and what they show, with the keys they have, are in the table
 below. Some of them are shown in other chapters. Here they are together.
 
-#+table: commands current-line-mode current-column-mode soft-wrap-mode display-fill-column-mode centred-text-mode invisible-characters-mode text-direction-mode inline-pictures-mode global-current-line-mode global-soft-wrap-mode global-display-fill-column-mode global-centred-text-mode global-current-column-mode global-invisible-characters-mode global-text-direction-mode global-inline-pictures-mode
+#+table: commands current-line-mode current-column-mode colour-codes-mode soft-wrap-mode display-fill-column-mode centred-text-mode invisible-characters-mode text-direction-mode inline-pictures-mode global-current-line-mode global-soft-wrap-mode global-display-fill-column-mode global-centred-text-mode global-current-column-mode global-colour-codes-mode global-invisible-characters-mode global-text-direction-mode global-inline-pictures-mode
 
 Text that is written from right to left, such as Hebrew and Arabic, is
 shown in the order it is read. =text-direction-mode= is for the rare text
@@ -752,6 +752,11 @@ The pairs, each with what it shows:
 - =*global-current-column-mode*= and =*current-column-modes*= paint the column
   the cursor is in down the window. Off unless set:
   =(setf *current-column-modes* '((csv-mode . t)))= helps to read a table.
+- =*global-colour-codes-mode*= and =*colour-codes-modes*= draw each colour
+  written as =#RRGGBB= or =#RGB= on that colour, its text in the window's text
+  or ground colour, whichever reads better. A code inside a word, or of any
+  other length, is left alone. Off unless set, except in CSS, SCSS and Less
+  buffers: =(setf *colour-codes-modes* '((org-mode . t)))= adds Org notes.
 - =*global-invisible-characters-mode*= and =*invisible-characters-modes*=
   show characters that draw nothing as their codes, such as =<FEFF>= for a
   byte-order mark. Off unless set, but always on in a file opened safely.
@@ -769,7 +774,7 @@ The pairs, each with what it shows:
   Off unless set, and never in a file opened safely:
   =(setf *inline-pictures-modes* '((org-mode . t)))=.
 
-#+table: settings *global-current-line-mode* *current-line-modes* *global-soft-wrap-mode* *soft-wrap-modes* *soft-wrap-at-fill-column* *global-display-fill-column-mode* *display-fill-column-modes* *global-centred-text-mode* *centred-text-modes* *centred-text-width* *global-current-column-mode* *current-column-modes* *global-invisible-characters-mode* *invisible-characters-modes* *global-text-direction-mode* *text-direction-modes* *global-inline-pictures-mode* *inline-pictures-modes*
+#+table: settings *global-current-line-mode* *current-line-modes* *global-soft-wrap-mode* *soft-wrap-modes* *soft-wrap-at-fill-column* *global-display-fill-column-mode* *display-fill-column-modes* *global-centred-text-mode* *centred-text-modes* *centred-text-width* *global-current-column-mode* *current-column-modes* *global-colour-codes-mode* *colour-codes-modes* *global-invisible-characters-mode* *invisible-characters-modes* *global-text-direction-mode* *text-direction-modes* *global-inline-pictures-mode* *inline-pictures-modes*
 
 The faces paint the line, the column and the characters. The first three
 are the same colour unless you set them apart.

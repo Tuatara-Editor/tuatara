@@ -1194,3 +1194,33 @@ at the top shows it, without its line end."
          (is equal '("wc") (names c3))
          (is equal '("wd") (names nil)))))
    "wa" "wb" "wc" "wd"))
+
+(define-test (buffers section-detail-under-its-heading)
+  ;; a section's detail is on lines of their own under its heading, the section's entry on them, gone while it is
+  ;; folded
+  (let ((list (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "section details") :text ""))
+        (columns '(("Name"))))
+    (labels ((draw (buffer)
+               (tuatara.defaults::render-table-list
+                buffer columns '((:a "one" "two") (:b "three"))
+                (lambda (item mark section) (declare (ignore mark section)) (list item))
+                :sections t :section-title #'princ-to-string
+                :section-detail (lambda (section) (and (eq section :a) (format nil "kept in /tmp~%2 lines")))
+                :redraw #'draw :point :keep)))
+      (flet ((sections ()
+               (let ((text (tuatara.buffer:buffer-string list)))
+                 (subseq text (position-if (lambda (c) (member c '(#\▾ #\▸))) text)))))
+        (unwind-protect
+             (progn
+               (draw list)
+               (is string= (format nil "▾ A (2)~%  kept in /tmp~%  2 lines~%  one~%  two~%~%▾ B (1)~%  three~%")
+                   (sections))
+               ;; under the column titles, the heading's line and then the detail's, a line for each of its lines,
+               ;; the section's entry on each
+               (is equal '(:section :a) (tuatara.defaults::list-entry-at list (tuatara.buffer:buffer-goto-line list 3)))
+               (is equal '(:section :a) (tuatara.defaults::list-entry-at list (tuatara.buffer:buffer-goto-line list 4)))
+               (is equal '(:member "one" :a)
+                   (tuatara.defaults::list-entry-at list (tuatara.buffer:buffer-goto-line list 5)))
+               (tuatara.defaults::list-toggle-section list :a)
+               (is string= (format nil "▸ A (2)~%▾ B (1)~%  three~%") (sections)))
+          (tuatara.buffer:kill-buffer list))))))

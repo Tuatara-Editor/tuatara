@@ -354,6 +354,7 @@ gutter."
   (install-display-toggles)
   (install-current-line)
   (install-current-column)
+  (install-colour-codes)
   (install-spellcheck)
   (install-soft-wrap)
   (install-centred-text)

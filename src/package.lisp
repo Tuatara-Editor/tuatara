@@ -126,7 +126,8 @@ available unqualified, and the public API of TUATARA is used.")
            #:*global-current-line-mode* #:*global-soft-wrap-mode* #:*soft-wrap-modes* #:*centred-text-width*
            #:*centred-text-modes* #:*soft-wrap-at-fill-column* #:*soft-wrap-indicator*
            #:*global-display-fill-column-mode* #:*display-fill-column-modes* #:*current-line-modes*
-           #:*global-current-column-mode* #:*current-column-modes* #:*global-spellcheck-mode* #:*spellcheck-modes*
+           #:*global-current-column-mode* #:*current-column-modes* #:*global-colour-codes-mode* #:*colour-codes-modes*
+           #:*global-spellcheck-mode* #:*spellcheck-modes*
            #:*spellcheck-languages* #:*spellcheck-excluded-faces* #:*spellcheck-comment-faces*
            #:*spellcheck-string-faces* #:*global-centred-text-mode* #:*line-numbers-modes*
            #:*global-inline-pictures-mode* #:*inline-pictures-modes* #:*inline-picture-width* #:*formula-preamble*
@@ -145,6 +146,7 @@ available unqualified, and the public API of TUATARA is used.")
            #:*tui-pictures* #:*mouse* #:*tui-mouse* #:*tui-colours* #:*follow-desktop-style*
            ;; files you do not trust
            #:*open-dropped-files-safely* #:*untrusted-directories* #:*open-binary-files-safely* #:*evidence-directories*
+           #:*copy-out-directory* #:*copy-out-evidence-directory*
            ;; files on another machine
            #:*remote-seconds* #:*remote-preview-size-limit* #:*client-kept-without-buffers*))
 

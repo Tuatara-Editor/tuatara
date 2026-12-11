@@ -119,7 +119,7 @@ are set in that many columns, as ROWS are by their maker (SET-IN-PIECES)."
 (defun render-table-list (list columns items cells
                           &rest options
                           &key (marked-by (lambda (item section) (declare (ignore section)) item))
-                               sections section-title section-face section-note (keep-marks t)
+                               sections section-title section-face section-note section-detail (keep-marks t)
                           &allow-other-keys)
   "Fill LIST with a table (TABLE-HEADING-PIECES): the titles of COLUMNS over a
 row for each of ITEMS, its cells what CELLS, a function of the item, its mark
@@ -129,7 +129,8 @@ again alone when its mark changes. With SECTIONS, ITEMS
 are sections, each (SECTION . MEMBERS), under headings that fold
 \(SECTIONED-PIECES, a section holding sections in place of members as it says;
 SECTION-TITLE naming each, SECTION-FACE giving the face of its heading,
-SECTION-NOTE words after it in the colour of warnings), the titles and the rows
+SECTION-NOTE words after it in the colour of warnings, SECTION-DETAIL words on
+lines under it), the titles and the rows
 set in two columns, so that a row starts under the text of its heading.
 MARKED-BY, a function of an item and its section, gives what its mark is kept
 by; with KEEP-MARKS, the marks of items no longer listed are dropped. The other
@@ -155,7 +156,7 @@ text, so that \\[search-filter-show-records] can try a pattern on one column."
       (multiple-value-bind (entries rows)
           (if sections
               (sectioned-pieces list items section-title #'row :section-face section-face :section-note section-note
-                                :margin 2)
+                                :section-detail section-detail :margin 2)
               (values items (loop for item in items append (row item nil))))
         (apply #'render-made-table-list list columns rows texts first
                :entries entries :margin (if sections 2 0)
@@ -165,7 +166,8 @@ text, so that \\[search-filter-show-records] can try a pattern on one column."
                                  (and member (funcall marked-by member (third entry)))))
                              (lambda (entry) (funcall marked-by entry nil)))
                (loop for (name value) on options by #'cddr
-                     unless (member name '(:marked-by :sections :section-title :section-face :section-note :keep-marks))
+                     unless (member name '(:marked-by :sections :section-title :section-face :section-note
+                                           :section-detail :keep-marks))
                        append (list name value)))
         ;; how a row is made again by REDRAW-TABLE-ROWS
         (setf (tuatara.buffer:buffer-local list 'table-rows) (list columns cells marked-by sections))))))

@@ -382,6 +382,16 @@ file what it was, where it came from, its size, both sums and the time. A
 control character in a name is written as =^J= and the like, so that each file
 keeps one line. A directory is not copied: mark the files in it.
 
+A file made from one you have open, such as a file saved out of a PDF, is
+offered a place to go. For a file that is not evidence, the setting
+=*copy-out-directory*= says where: =:beside=, as it comes, is the directory
+the file is in, =:downloads= is your download directory, and a directory such
+as ="~/Exports/"= is that one. For a file of evidence, where nothing is
+written, =*copy-out-evidence-directory*= says: =:downloads=, as it comes, or a
+directory. You can name another place when asked. Where nothing may be written
+in the place chosen, your download directory is offered, and if that fails too,
+=copied-out/= in the state directory, kept for you alone.
+
 Saving a file of evidence under a new name in your work directory with ~C-x C-w~
 is also a copy, and nothing is asked. The buffer then visits the copy. It is
 still opened safely, because it holds the evidence's own bytes, but the word
@@ -448,7 +458,7 @@ with =chmod -R a-w evidence/=. Tuatara's guard does not replace it.
 
 #+table: commands describe-evidence copy-from-evidence
 
-#+table: settings *evidence-directories*
+#+table: settings *evidence-directories* *copy-out-directory* *copy-out-evidence-directory*
 
 #+table: faces :mode-line-evidence
 

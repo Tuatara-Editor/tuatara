@@ -620,10 +620,10 @@ and zooms kept for the next time."
   (with-test-directory (dir)
     (let ((file (namestring (merge-pathnames "report.pdf" dir)))
           (evidence tuatara-user:*evidence-directories*))
-      (is string= (tuatara.io:native (namestring dir)) (tuatara.defaults::attachment-save-directory file))
+      (is string= (tuatara.io:native (namestring dir)) (tuatara.defaults::copy-out-directory file))
       (setf tuatara-user:*evidence-directories* (list (namestring dir)))
       (unwind-protect
-           (let ((offered (tuatara.defaults::attachment-save-directory file)))
+           (let ((offered (tuatara.defaults::copy-out-directory file)))
              (false (tuatara.io:path-within-p offered (namestring dir)) "~a" offered))
         (setf tuatara-user:*evidence-directories* evidence)))))
 

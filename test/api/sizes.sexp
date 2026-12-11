@@ -8,6 +8,7 @@
 (:FUNCTION "lisp/gpg/encrypted.lisp" "gpg-run" 102)
 (:FUNCTION "lisp/help/health.lisp" "write-health-report" 144)
 (:FUNCTION "lisp/modes/lisp-indent.lisp" "advance-scan" 121)
+(:FUNCTION "lisp/modes/list-sections.lisp" "sectioned-pieces" 90)
 (:FUNCTION "lisp/org/docx-import.lisp" "docx-import" 87)
 (:FUNCTION "lisp/org/formatted-blocks.lisp" "org-regexp-to-ppcre" 98)
 (:FUNCTION "lisp/org/parts.lisp" "org-assemble" 97)

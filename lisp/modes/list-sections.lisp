@@ -117,7 +117,8 @@ in, as MAP-SET-IN-PIECES sets them."
         (map-set-in-pieces (lambda (piece) (push piece out)) pieces (spaces columns))
         (nreverse out))))
 
-(defun sectioned-pieces (list sections title row &key count after section-face section-note (margin 0))
+(defun sectioned-pieces (list sections title row
+                         &key count after section-face section-note section-detail (margin 0))
   "The lines of LIST for SECTIONS, each (SECTION . MEMBERS), as two values:
 their entries, for RENDER-PIECES, and their pieces. A section may hold sections
 in place of members, (SECTION :SECTIONS . SECTIONS), each the same way; every
@@ -143,7 +144,10 @@ section the same way, their pieces and their entries (\"... 3 more\"). An empty
 line follows each open section another comes after. SECTION-FACE, a function of
 a section, gives the face of its heading, :heading when it gives none.
 SECTION-NOTE, a function of a section, gives words shown after its heading in
-:warning, or NIL. The sections are kept for \\[list-toggle-all-folds], and
+:warning, or NIL. SECTION-DETAIL, a function of a section, gives words shown
+on lines of their own under its heading while it is open, a line for each of
+their lines, set in as its members are, in :list-note, each line the
+section's as its heading is, or NIL. The sections are kept for \\[list-toggle-all-folds], and
 while some are folded, every entry in order, those they hide too, for
 LIST-EVERY-ENTRY."
   (let* ((folded (list-folded list)) (filtered (list-filters-on-p list))
@@ -178,6 +182,12 @@ LIST-EVERY-ENTRY."
                         (let ((note (and section-note (funcall section-note section))))
                           (when note (push (cons (format nil " ~a" (escape-controls note)) :warning) pieces)))
                         (push (string #\Newline) pieces)
+                        (let ((detail (and section-detail (or open filtered) (funcall section-detail section))))
+                          (when detail
+                            (dolist (line (uiop:split-string detail :separator (string #\Newline)))
+                              (enter (section-entry section parent))
+                              (push (cons (format nil "~a  ~a" indent (escape-controls line)) :list-note) pieces)
+                              (push (string #\Newline) pieces))))
                         (if (or open filtered)
                             (if inner
                                 (put inner section (concatenate 'string indent "  "))

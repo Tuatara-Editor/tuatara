@@ -594,6 +594,13 @@
   ;; The column, in a colour of its own (:current-line's)
   ;; (set-face :current-column :bg "#1f2937")
 
+  ;; Each colour written as #RRGGBB or #RGB drawn on that colour, in every
+  ;; buffer. Not set: nil, but on in CSS, SCSS and Less buffers.
+  ;; (setf *global-colour-codes-mode* t)
+
+  ;; Colour codes by major mode, before the global setting.
+  ;; (setf *colour-codes-modes* '((lisp-mode . t) (org-mode . t)))
+
   ;; Long lines wrap at a word's edge in every buffer, as C-x T l does in one.
   ;; Not set: nil.
   ;; (setf *global-soft-wrap-mode* t)
@@ -1699,6 +1706,16 @@
   ;;       '("~/cases/*/evidence/"
   ;;         (:regex "^[0-9]{4}-[0-9]{4}$" :within "~/cases/"
   ;;          :then "evidence")))
+
+  ;; Where a file made from one you have open is offered (a file saved out of
+  ;; a PDF, for one): when that file is not evidence, :beside is the
+  ;; directory it is in, :downloads your download directory, or give a
+  ;; directory. For evidence, nothing is written beside it: :downloads or a
+  ;; directory. Where nothing may be written, the download directory is
+  ;; offered, else copied-out/ in Tuatara's state directory.
+  ;; Not set: :beside, and :downloads for evidence.
+  ;; (setf *copy-out-directory* "~/Exports/")
+  ;; (setf *copy-out-evidence-directory* "~/Cases/notes/")
 
   ;;; Clients of a daemon
 
