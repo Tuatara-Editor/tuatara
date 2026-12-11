@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.61</small>
+<small>for version 0.90.62</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.61, every chapter on one page</p>
+<p class="lead">for version 0.90.62, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-the-screen">
 <h1 id="01-the-screen--the-screen">The screen</h1>
@@ -7800,6 +7800,15 @@ that is already there. Next to the copies is a log,
 file what it was, where it came from, its size, both sums and the time. A
 control character in a name is written as <code>^J</code> and the like, so that each file
 keeps one line. A directory is not copied: mark the files in it.</p>
+<p>A file made from one you have open, such as a file saved out of a PDF, is
+offered a place to go. For a file that is not evidence, the setting
+<code>*copy-out-directory*</code> says where: <code>:beside</code>, as it comes, is the directory
+the file is in, <code>:downloads</code> is your download directory, and a directory such
+as <code>&quot;~/Exports/&quot;</code> is that one. For a file of evidence, where nothing is
+written, <code>*copy-out-evidence-directory*</code> says: <code>:downloads</code>, as it comes, or a
+directory. You can name another place when asked. Where nothing may be written
+in the place chosen, your download directory is offered, and if that fails too,
+<code>copied-out/</code> in the state directory, kept for you alone.</p>
 <p>Saving a file of evidence under a new name in your work directory with <kbd>C-x C-w</kbd>
 is also a copy, and nothing is asked. The buffer then visits the copy. It is
 still opened safely, because it holds the evidence's own bytes, but the word
@@ -7876,6 +7885,8 @@ with <code>chmod -R a-w evidence/</code>. Tuatara's guard does not replace it.</
 </thead>
 <tbody>
 <tr><td><code>*evidence-directories*</code></td><td><code>nil</code></td><td>a list, each a directory's path, (:name …) or (:regex …)</td><td>The directories whose files are evidence.</td></tr>
+<tr><td><code>*copy-out-directory*</code></td><td><code>:beside</code></td><td>:beside, :downloads, or a directory's name</td><td>Where a file made from one you have open is offered when that file is not evidence (<strong>EVIDENCE-DIRECTORIES</strong>): a file embedded in a PDF saved, the colours of its lines written out, and the like.</td></tr>
+<tr><td><code>*copy-out-evidence-directory*</code></td><td><code>:downloads</code></td><td>:downloads, or a directory's name</td><td>Where a file made from one you have open is offered when that file is evidence (<strong>EVIDENCE-DIRECTORIES</strong>), where nothing is written: a file embedded in a PDF saved, the colours of its lines written out, and the like.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -14130,7 +14141,10 @@ forms or scripts. This is useful when you wonder where a document came from.
 invoice may hold its own figures as a spreadsheet, for example. <kbd>a</kbd> lists the
 files embedded in the PDF in a buffer beside it. There, <kbd>n</kbd> and <kbd>p</kbd> move from
 one to the next, and <kbd>RET</kbd>, <kbd>l</kbd>, <kbd>o</kbd> or <kbd>s</kbd> saves the one on the line. Tuatara
-asks where to put it and writes it there as it is. It never opens or runs an
+asks where to put it and writes it there as it is. The place offered is the
+PDF's own directory, or your download directory when the PDF is evidence, as
+<code>*copy-out-directory*</code> and <code>*copy-out-evidence-directory*</code> say (chapter 12).
+It never opens or runs an
 embedded file. If the PDF has none, the echo area says so. A name can hold a
 line break, and a line of it can read as another file's: when the list has
 more such lines than the PDF has files, the echo area says that where one
@@ -16820,6 +16834,7 @@ below. Some of them are shown in other chapters. Here they are together.</p>
 <tbody>
 <tr><td>none</td><td><kbd>C-x T h</kbd></td><td><code>current-line-mode</code></td><td>Highlight the line point is on in the current buffer, or stop: every row of it, out to the window's edge, in the :current-line face, under the syntax colours and the selection, in the selected window.</td></tr>
 <tr><td>none</td><td><kbd>C-x T c</kbd></td><td><code>current-column-mode</code></td><td>Highlight the column point is in, down the window, in the current buffer, or stop: in the :current-column face (the :current-line face's colour unless set apart), over the backgrounds of the text (a source block's, the selection's) and under the line point is on, past the end of short lines too, in the selected window.</td></tr>
+<tr><td>none</td><td><kbd>M-x colour-codes-mode</kbd></td><td><code>colour-codes-mode</code></td><td>Show each colour written as #RRGGBB or #RGB in the current buffer on that colour, or stop: its text in the window's text or ground colour, whichever reads better on it.</td></tr>
 <tr><td>none</td><td><kbd>C-x T l</kbd></td><td><code>soft-wrap-mode</code></td><td>Wrap the long lines of the current buffer at a word's edge, or stop: a line longer than the window is shown on as many rows as it needs, at the fill column (C-x f), or the window's edge when that is nearer; the text is not changed.</td></tr>
 <tr><td>none</td><td><kbd>C-x T v</kbd></td><td><code>display-fill-column-mode</code></td><td>Mark the current buffer's fill column (C-x f) with a line down the window, or stop: the last column a filled line may reach, the 80th for a fill column of 80, painted in the :display-fill-column face over the text's backgrounds (a source block's, the selection's) and under the line point is on.</td></tr>
 <tr><td>none</td><td><kbd>C-x T o</kbd></td><td><code>centred-text-mode</code></td><td>Show the text of the current buffer in a column of <strong>CENTRED-TEXT-WIDTH</strong> columns in the middle of the window, blank margins either side, or as it was: for writing and reading with nothing else about.</td></tr>
@@ -16831,6 +16846,7 @@ below. Some of them are shown in other chapters. Here they are together.</p>
 <tr><td>none</td><td><kbd>M-x global-display-fill-column-mode</kbd></td><td><code>global-display-fill-column-mode</code></td><td>Mark the fill column with a line down the window, in every buffer, or stop, while the editor runs (<strong>GLOBAL-DISPLAY-FILL-COLUMN-MODE</strong> in the init file keeps it); a buffer that chose with C-x T v, and the modes <strong>DISPLAY-FILL-COLUMN-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-centred-text-mode</kbd></td><td><code>global-centred-text-mode</code></td><td>Show the text in a column in the middle of the window, in every buffer, or stop, while the editor runs (<strong>GLOBAL-CENTRED-TEXT-MODE</strong> in the init file keeps it); a buffer that chose with C-x T o, and the modes <strong>CENTRED-TEXT-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-current-column-mode</kbd></td><td><code>global-current-column-mode</code></td><td>Highlight the column point is in, down the window, in every buffer, or stop, while the editor runs (<strong>GLOBAL-CURRENT-COLUMN-MODE</strong> in the init file keeps it); a buffer that chose with C-x T c, and the modes <strong>CURRENT-COLUMN-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
+<tr><td>none</td><td><kbd>M-x global-colour-codes-mode</kbd></td><td><code>global-colour-codes-mode</code></td><td>Show colours written as #RRGGBB on their colour, in every buffer, or stop, while the editor runs (<strong>GLOBAL-COLOUR-CODES-MODE</strong> in the init file keeps it); a buffer that chose with M-x colour-codes-mode, and the modes <strong>COLOUR-CODES-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-invisible-characters-mode</kbd></td><td><code>global-invisible-characters-mode</code></td><td>Show the characters that draw nothing as their codes, &lt;FEFF&gt; for the byte-order mark, in every buffer, or stop, while the editor runs (<strong>GLOBAL-INVISIBLE-CHARACTERS-MODE</strong> in the init file keeps it); a buffer that chose with C-x T i, and the modes <strong>INVISIBLE-CHARACTERS-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-text-direction-mode</kbd></td><td><code>global-text-direction-mode</code></td><td>Show right-to-left text in the order it is read, in every buffer, or stop, while the editor runs (<strong>GLOBAL-TEXT-DIRECTION-MODE</strong> in the init file keeps it); a buffer that chose with M-x text-direction-mode, and the modes <strong>TEXT-DIRECTION-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-inline-pictures-mode</kbd></td><td><code>global-inline-pictures-mode</code></td><td>Show the pictures a buffer links to and its formulas among its lines, in every buffer, or stop, while the editor runs (<strong>GLOBAL-INLINE-PICTURES-MODE</strong> in the init file keeps it); a buffer that chose with C-x T p, and the modes <strong>INLINE-PICTURES-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
@@ -16873,6 +16889,11 @@ and plain text but not in CSV files, whatever the rest do:</p>
 <li><code>*global-current-column-mode*</code> and <code>*current-column-modes*</code> paint the column
   the cursor is in down the window. Off unless set:
   <code>(setf *current-column-modes* '((csv-mode . t)))</code> helps to read a table.</li>
+<li><code>*global-colour-codes-mode*</code> and <code>*colour-codes-modes*</code> draw each colour
+  written as <code>#RRGGBB</code> or <code>#RGB</code> on that colour, its text in the window's text
+  or ground colour, whichever reads better. A code inside a word, or of any
+  other length, is left alone. Off unless set, except in CSS, SCSS and Less
+  buffers: <code>(setf *colour-codes-modes* '((org-mode . t)))</code> adds Org notes.</li>
 <li><code>*global-invisible-characters-mode*</code> and <code>*invisible-characters-modes*</code>
   show characters that draw nothing as their codes, such as <code>&lt;FEFF&gt;</code> for a
   byte-order mark. Off unless set, but always on in a file opened safely.
@@ -16907,6 +16928,8 @@ and plain text but not in CSV files, whatever the rest do:</p>
 <tr><td><code>*centred-text-width*</code></td><td><code>80</code></td><td>a whole number, 1 or more</td><td>How many columns of text a buffer shows when its text is centred with M-x centred-text-mode.</td></tr>
 <tr><td><code>*global-current-column-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to highlight the column point is in, down the window, in every buffer (nil unless set); a buffer's own M-x current-column-mode, and the list for its major mode in <strong>CURRENT-COLUMN-MODES</strong>, say otherwise for it.</td></tr>
 <tr><td><code>*current-column-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers highlight the column point is in, down the window, or not: a list of (MODE .</td></tr>
+<tr><td><code>*global-colour-codes-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to show colours written as #RRGGBB on their colour, in every buffer (nil unless set); a buffer's own M-x colour-codes-mode, and the list for its major mode in <strong>COLOUR-CODES-MODES</strong>, say otherwise for it.</td></tr>
+<tr><td><code>*colour-codes-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers show colours written as #RRGGBB on their colour, or not: a list of (MODE .</td></tr>
 <tr><td><code>*global-invisible-characters-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to show the characters that draw nothing as their codes, &lt;FEFF&gt; for the byte-order mark, in every buffer (nil unless set); a buffer's own M-x invisible-characters-mode, and the list for its major mode in <strong>INVISIBLE-CHARACTERS-MODES</strong>, say otherwise for it.</td></tr>
 <tr><td><code>*invisible-characters-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers show the characters that draw nothing as their codes, &lt;FEFF&gt; for the byte-order mark, or not: a list of (MODE .</td></tr>
 <tr><td><code>*global-text-direction-mode*</code></td><td><code>:auto</code></td><td>nil, :auto, :right-to-left, :left-to-right</td><td>How lines holding right-to-left text are shown in buffers that have not chosen, and whose major mode <strong>TEXT-DIRECTION-MODES</strong> says nothing of.</td></tr>
@@ -17390,12 +17413,15 @@ type the word.</p>
 <tr><td><code>*client-kept-without-buffers*</code></td><td><code>:first</code></td><td>:first, :last, :all, nil</td><td>Which clients of a daemon stay when their last buffer is closed.</td></tr>
 <tr><td><code>*clipboard-size-limit*</code></td><td><code>8388608</code></td><td>a whole number, 0 or more</td><td>The most characters a kill may have and still go on the system clipboard.</td></tr>
 <tr><td><code>*code-files-make-directories*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether tangle-all-code-blocks makes the directories a file goes in.</td></tr>
+<tr><td><code>*colour-codes-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers show colours written as #RRGGBB on their colour, or not: a list of (MODE .</td></tr>
 <tr><td><code>*column-number-start*</code></td><td><code>1</code></td><td>0, 1</td><td>What the first column of a line is called wherever a column number is shown or typed: the mode line's C, the column of a +LINE:COLUMN on the command line, the columns in help, lists and messages, a CSV file's columns ($1 or $0 the first) in the mode line and in questions.</td></tr>
 <tr><td><code>*comment-column*</code></td><td><code>40</code></td><td>a whole number, 0 or more</td><td>The column a comment at the end of a line of code goes to: where M-x comment-dwim begins one, and, in Lisp, where indenting puts a line holding only a comment begun with one semicolon.</td></tr>
 <tr><td><code>*compile-command*</code></td><td><code>&quot;make -k &quot;</code></td><td>text</td><td>The command M-x compile offers the first time, before you have typed one; after that it offers the one typed last.</td></tr>
 <tr><td><code>*compile-output-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of a command's output M-x compile keeps in <strong>compile</strong>.</td></tr>
 <tr><td><code>*complete-paths*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the entries of a directory are listed beside the cursor when a slash is typed in a buffer after its name.</td></tr>
 <tr><td><code>*complete-paths-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers list a path's directory as it is typed, or not, whatever <strong>COMPLETE-PATHS</strong> says.</td></tr>
+<tr><td><code>*copy-out-directory*</code></td><td><code>:beside</code></td><td>:beside, :downloads, or a directory's name</td><td>Where a file made from one you have open is offered when that file is not evidence (<strong>EVIDENCE-DIRECTORIES</strong>): a file embedded in a PDF saved, the colours of its lines written out, and the like.</td></tr>
+<tr><td><code>*copy-out-evidence-directory*</code></td><td><code>:downloads</code></td><td>:downloads, or a directory's name</td><td>Where a file made from one you have open is offered when that file is evidence (<strong>EVIDENCE-DIRECTORIES</strong>), where nothing is written: a file embedded in a PDF saved, the colours of its lines written out, and the like.</td></tr>
 <tr><td><code>*csv-header*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the first line of the files CSV mode shows is their header, naming the columns.</td></tr>
 <tr><td><code>*csv-separator*</code></td><td><code>:detect</code></td><td>:detect, or a character</td><td>What separates the fields of the files CSV mode shows.</td></tr>
 <tr><td><code>*current-column-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers highlight the column point is in, down the window, or not: a list of (MODE .</td></tr>
@@ -17440,6 +17466,7 @@ type the word.</p>
 <tr><td><code>*git-slim-actions*</code></td><td><code>(tuatara.git::git-commit tuatara.git::gi...</code></td><td>a list, each a function</td><td>The actions the slim git menus show (<strong>GIT-MENUS</strong>).</td></tr>
 <tr><td><code>*git-watch-seconds*</code></td><td><code>2</code></td><td>nil, or a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The least time between two readings of a status on the screen when git changes its repository, from a terminal too (GIT-WATCH-TICK).</td></tr>
 <tr><td><code>*global-centred-text-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to show the text in a column in the middle of the window, in every buffer (nil unless set); a buffer's own M-x centred-text-mode, and the list for its major mode in <strong>CENTRED-TEXT-MODES</strong>, say otherwise for it.</td></tr>
+<tr><td><code>*global-colour-codes-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to show colours written as #RRGGBB on their colour, in every buffer (nil unless set); a buffer's own M-x colour-codes-mode, and the list for its major mode in <strong>COLOUR-CODES-MODES</strong>, say otherwise for it.</td></tr>
 <tr><td><code>*global-current-column-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to highlight the column point is in, down the window, in every buffer (nil unless set); a buffer's own M-x current-column-mode, and the list for its major mode in <strong>CURRENT-COLUMN-MODES</strong>, say otherwise for it.</td></tr>
 <tr><td><code>*global-current-line-mode*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether to highlight the line point is on, in every buffer (t unless set); a buffer's own M-x current-line-mode, and the list for its major mode in <strong>CURRENT-LINE-MODES</strong>, say otherwise for it.</td></tr>
 <tr><td><code>*global-display-fill-column-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to mark the fill column with a line down the window, in every buffer (nil unless set); a buffer's own M-x display-fill-column-mode, and the list for its major mode in <strong>DISPLAY-FILL-COLUMN-MODES</strong>, say otherwise for it.</td></tr>
@@ -17825,6 +17852,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x T o</kbd></td><td><code>centred-text-mode</code></td><td>Show the text of the current buffer in a column of <strong>CENTRED-TEXT-WIDTH</strong> columns in the middle of the window, blank margins either side, or as it was: for writing and reading with nothing else about.</td></tr>
 <tr><td>none</td><td><kbd>M-x check-health</kbd></td><td><code>check-health</code></td><td>Show what each language and major mode has here.</td></tr>
 <tr><td>none</td><td><kbd>C-x r c</kbd></td><td><code>clear-rectangle</code></td><td>Blank out the rectangle between the mark and point: its columns become spaces on each line, so that what comes after stays where it was; a line that ends inside the block is cut at its left column instead, leaving no spaces at its end, and a line shorter than the block is left alone.</td></tr>
+<tr><td>none</td><td><kbd>M-x colour-codes-mode</kbd></td><td><code>colour-codes-mode</code></td><td>Show each colour written as #RRGGBB or #RGB in the current buffer on that colour, or stop: its text in the window's text or ground colour, whichever reads better on it.</td></tr>
 <tr><td>none</td><td><kbd>M-;</kbd></td><td><code>comment-dwim</code></td><td>Comment what suits where point is (M-;): with a region, its lines, or uncomment them when they all are (as M-x toggle-comment-lines-ret); on a line with a comment, go into it; on a blank line, begin a comment; after code, begin one at the line's end, at <strong>COMMENT-COLUMN</strong>.</td></tr>
 <tr><td>none</td><td><kbd>M-x compile</kbd></td><td><code>compile</code></td><td>Run a command asked for, a build or the tests (make -k, cargo build, pytest), with your shell from the root of the project the current buffer's file is in (see <strong>PROJECT-ROOT-MARKERS</strong>), or from its directory when it is in none, and show what it prints in <strong>compile</strong> as it comes, the editor free meanwhile.</td></tr>
 <tr><td>none</td><td><kbd>C-M-/</kbd>, <kbd>C-z M-/</kbd></td><td><code>complete-word</code></td><td>List the words in the buffers that start with the text before point beside the cursor, the nearest first, each with the buffer it is in when that is not this one; M-/ puts them in one after another.</td></tr>
@@ -18137,6 +18165,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x git-worktree-move</kbd></td><td><code>git-worktree-move</code></td><td>Move a worktree, asked for, not the main one, to a directory asked for.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-worktree-status</kbd></td><td><code>git-worktree-status</code></td><td>Show the status of a worktree, asked for, as C-x g shows a repository's.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-centred-text-mode</kbd></td><td><code>global-centred-text-mode</code></td><td>Show the text in a column in the middle of the window, in every buffer, or stop, while the editor runs (<strong>GLOBAL-CENTRED-TEXT-MODE</strong> in the init file keeps it); a buffer that chose with C-x T o, and the modes <strong>CENTRED-TEXT-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
+<tr><td>none</td><td><kbd>M-x global-colour-codes-mode</kbd></td><td><code>global-colour-codes-mode</code></td><td>Show colours written as #RRGGBB on their colour, in every buffer, or stop, while the editor runs (<strong>GLOBAL-COLOUR-CODES-MODE</strong> in the init file keeps it); a buffer that chose with M-x colour-codes-mode, and the modes <strong>COLOUR-CODES-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-current-column-mode</kbd></td><td><code>global-current-column-mode</code></td><td>Highlight the column point is in, down the window, in every buffer, or stop, while the editor runs (<strong>GLOBAL-CURRENT-COLUMN-MODE</strong> in the init file keeps it); a buffer that chose with C-x T c, and the modes <strong>CURRENT-COLUMN-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-current-line-mode</kbd></td><td><code>global-current-line-mode</code></td><td>Highlight the line point is on, in every buffer, or stop, while the editor runs (<strong>GLOBAL-CURRENT-LINE-MODE</strong> in the init file keeps it); a buffer that chose with C-x T h, and the modes <strong>CURRENT-LINE-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 <tr><td>none</td><td><kbd>M-x global-display-fill-column-mode</kbd></td><td><code>global-display-fill-column-mode</code></td><td>Mark the fill column with a line down the window, in every buffer, or stop, while the editor runs (<strong>GLOBAL-DISPLAY-FILL-COLUMN-MODE</strong> in the init file keeps it); a buffer that chose with C-x T v, and the modes <strong>DISPLAY-FILL-COLUMN-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>

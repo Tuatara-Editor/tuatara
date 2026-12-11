@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.61</small>
+<small>for version 0.90.62</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -623,7 +623,10 @@ forms or scripts. This is useful when you wonder where a document came from.
 invoice may hold its own figures as a spreadsheet, for example. <kbd>a</kbd> lists the
 files embedded in the PDF in a buffer beside it. There, <kbd>n</kbd> and <kbd>p</kbd> move from
 one to the next, and <kbd>RET</kbd>, <kbd>l</kbd>, <kbd>o</kbd> or <kbd>s</kbd> saves the one on the line. Tuatara
-asks where to put it and writes it there as it is. It never opens or runs an
+asks where to put it and writes it there as it is. The place offered is the
+PDF's own directory, or your download directory when the PDF is evidence, as
+<code>*copy-out-directory*</code> and <code>*copy-out-evidence-directory*</code> say (chapter 12).
+It never opens or runs an
 embedded file. If the PDF has none, the echo area says so. A name can hold a
 line break, and a line of it can read as another file's: when the list has
 more such lines than the PDF has files, the echo area says that where one

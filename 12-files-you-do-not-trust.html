@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.61</small>
+<small>for version 0.90.62</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -387,6 +387,15 @@ that is already there. Next to the copies is a log,
 file what it was, where it came from, its size, both sums and the time. A
 control character in a name is written as <code>^J</code> and the like, so that each file
 keeps one line. A directory is not copied: mark the files in it.</p>
+<p>A file made from one you have open, such as a file saved out of a PDF, is
+offered a place to go. For a file that is not evidence, the setting
+<code>*copy-out-directory*</code> says where: <code>:beside</code>, as it comes, is the directory
+the file is in, <code>:downloads</code> is your download directory, and a directory such
+as <code>&quot;~/Exports/&quot;</code> is that one. For a file of evidence, where nothing is
+written, <code>*copy-out-evidence-directory*</code> says: <code>:downloads</code>, as it comes, or a
+directory. You can name another place when asked. Where nothing may be written
+in the place chosen, your download directory is offered, and if that fails too,
+<code>copied-out/</code> in the state directory, kept for you alone.</p>
 <p>Saving a file of evidence under a new name in your work directory with <kbd>C-x C-w</kbd>
 is also a copy, and nothing is asked. The buffer then visits the copy. It is
 still opened safely, because it holds the evidence's own bytes, but the word
@@ -463,6 +472,8 @@ with <code>chmod -R a-w evidence/</code>. Tuatara's guard does not replace it.</
 </thead>
 <tbody>
 <tr><td><code>*evidence-directories*</code></td><td><code>nil</code></td><td>a list, each a directory's path, (:name …) or (:regex …)</td><td>The directories whose files are evidence.</td></tr>
+<tr><td><code>*copy-out-directory*</code></td><td><code>:beside</code></td><td>:beside, :downloads, or a directory's name</td><td>Where a file made from one you have open is offered when that file is not evidence (<strong>EVIDENCE-DIRECTORIES</strong>): a file embedded in a PDF saved, the colours of its lines written out, and the like.</td></tr>
+<tr><td><code>*copy-out-evidence-directory*</code></td><td><code>:downloads</code></td><td>:downloads, or a directory's name</td><td>Where a file made from one you have open is offered when that file is evidence (<strong>EVIDENCE-DIRECTORIES</strong>), where nothing is written: a file embedded in a PDF saved, the colours of its lines written out, and the like.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>

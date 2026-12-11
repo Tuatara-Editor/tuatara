@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.61</small>
+<small>for version 0.90.62</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -79,12 +79,15 @@ type the word.</p>
 <tr><td><code>*client-kept-without-buffers*</code></td><td><code>:first</code></td><td>:first, :last, :all, nil</td><td>Which clients of a daemon stay when their last buffer is closed.</td></tr>
 <tr><td><code>*clipboard-size-limit*</code></td><td><code>8388608</code></td><td>a whole number, 0 or more</td><td>The most characters a kill may have and still go on the system clipboard.</td></tr>
 <tr><td><code>*code-files-make-directories*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether tangle-all-code-blocks makes the directories a file goes in.</td></tr>
+<tr><td><code>*colour-codes-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers show colours written as #RRGGBB on their colour, or not: a list of (MODE .</td></tr>
 <tr><td><code>*column-number-start*</code></td><td><code>1</code></td><td>0, 1</td><td>What the first column of a line is called wherever a column number is shown or typed: the mode line's C, the column of a +LINE:COLUMN on the command line, the columns in help, lists and messages, a CSV file's columns ($1 or $0 the first) in the mode line and in questions.</td></tr>
 <tr><td><code>*comment-column*</code></td><td><code>40</code></td><td>a whole number, 0 or more</td><td>The column a comment at the end of a line of code goes to: where M-x comment-dwim begins one, and, in Lisp, where indenting puts a line holding only a comment begun with one semicolon.</td></tr>
 <tr><td><code>*compile-command*</code></td><td><code>&quot;make -k &quot;</code></td><td>text</td><td>The command M-x compile offers the first time, before you have typed one; after that it offers the one typed last.</td></tr>
 <tr><td><code>*compile-output-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of a command's output M-x compile keeps in <strong>compile</strong>.</td></tr>
 <tr><td><code>*complete-paths*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the entries of a directory are listed beside the cursor when a slash is typed in a buffer after its name.</td></tr>
 <tr><td><code>*complete-paths-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers list a path's directory as it is typed, or not, whatever <strong>COMPLETE-PATHS</strong> says.</td></tr>
+<tr><td><code>*copy-out-directory*</code></td><td><code>:beside</code></td><td>:beside, :downloads, or a directory's name</td><td>Where a file made from one you have open is offered when that file is not evidence (<strong>EVIDENCE-DIRECTORIES</strong>): a file embedded in a PDF saved, the colours of its lines written out, and the like.</td></tr>
+<tr><td><code>*copy-out-evidence-directory*</code></td><td><code>:downloads</code></td><td>:downloads, or a directory's name</td><td>Where a file made from one you have open is offered when that file is evidence (<strong>EVIDENCE-DIRECTORIES</strong>), where nothing is written: a file embedded in a PDF saved, the colours of its lines written out, and the like.</td></tr>
 <tr><td><code>*csv-header*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the first line of the files CSV mode shows is their header, naming the columns.</td></tr>
 <tr><td><code>*csv-separator*</code></td><td><code>:detect</code></td><td>:detect, or a character</td><td>What separates the fields of the files CSV mode shows.</td></tr>
 <tr><td><code>*current-column-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers highlight the column point is in, down the window, or not: a list of (MODE .</td></tr>
@@ -129,6 +132,7 @@ type the word.</p>
 <tr><td><code>*git-slim-actions*</code></td><td><code>(tuatara.git::git-commit tuatara.git::gi...</code></td><td>a list, each a function</td><td>The actions the slim git menus show (<strong>GIT-MENUS</strong>).</td></tr>
 <tr><td><code>*git-watch-seconds*</code></td><td><code>2</code></td><td>nil, or a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The least time between two readings of a status on the screen when git changes its repository, from a terminal too (GIT-WATCH-TICK).</td></tr>
 <tr><td><code>*global-centred-text-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to show the text in a column in the middle of the window, in every buffer (nil unless set); a buffer's own M-x centred-text-mode, and the list for its major mode in <strong>CENTRED-TEXT-MODES</strong>, say otherwise for it.</td></tr>
+<tr><td><code>*global-colour-codes-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to show colours written as #RRGGBB on their colour, in every buffer (nil unless set); a buffer's own M-x colour-codes-mode, and the list for its major mode in <strong>COLOUR-CODES-MODES</strong>, say otherwise for it.</td></tr>
 <tr><td><code>*global-current-column-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to highlight the column point is in, down the window, in every buffer (nil unless set); a buffer's own M-x current-column-mode, and the list for its major mode in <strong>CURRENT-COLUMN-MODES</strong>, say otherwise for it.</td></tr>
 <tr><td><code>*global-current-line-mode*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether to highlight the line point is on, in every buffer (t unless set); a buffer's own M-x current-line-mode, and the list for its major mode in <strong>CURRENT-LINE-MODES</strong>, say otherwise for it.</td></tr>
 <tr><td><code>*global-display-fill-column-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether to mark the fill column with a line down the window, in every buffer (nil unless set); a buffer's own M-x display-fill-column-mode, and the list for its major mode in <strong>DISPLAY-FILL-COLUMN-MODES</strong>, say otherwise for it.</td></tr>
