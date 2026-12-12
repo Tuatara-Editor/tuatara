@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.62</small>
+<small>for version 0.90.63</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.62, every chapter on one page</p>
+<p class="lead">for version 0.90.63, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-the-screen">
 <h1 id="01-the-screen--the-screen">The screen</h1>
@@ -3924,9 +3924,12 @@ bookmark you have already, with the same name and place, is skipped, and one
 with a new name is added. If the file has a bookmark with the name of one of
 yours but another place, you are asked about it: <kbd>k</kbd> keeps yours, <kbd>t</kbd> takes
 the one from the file, and <kbd>b</kbd> keeps both, the one from the file renamed
-<code>NAME&lt;2&gt;</code> (or the next free number). <kbd>C-g</kbd> at that question stops the import
-with nothing changed. The echo area then says how many bookmarks were added,
-skipped, replaced and renamed, and how many lines were bad. A bookmark whose
+<code>NAME&lt;2&gt;</code> (or the next free number). Bookmarks on other machines
+(<code>/ssh:HOST:PATH</code>) are added only when you answer <kbd>y</kbd>, asked once for all of
+them, unless each machine is a trusted server or has a file open here; with
+<kbd>n</kbd> they are left out. <kbd>C-g</kbd> at a question stops the import with nothing
+changed. The echo area then says how many bookmarks were added, skipped,
+replaced, renamed and left out, and how many lines were bad. A bookmark whose
 file is not on this machine is kept, and the manager shows it as <code>gone</code>.
 Both work by <kbd>M-x</kbd> from anywhere too, as <code>bookmark-export</code> (all bookmarks)
 and <code>bookmark-import</code>.</p>
@@ -6982,11 +6985,16 @@ time:</p>
 <li>counting the lines of a large file, described above</li>
 <li>a replacement over a large text, and counting the matches of a search</li>
 <li>sorting lines, and keeping or deleting the lines that match a pattern</li>
+<li>a package's change of more than a thousand lines, such as a CSV package
+  rewriting a column</li>
 <li>a change at every row of a tall rectangle or at a great many cursors</li>
 <li>a save that takes more than a moment</li>
 <li>a count of words (<kbd>M-=</kbd>) and a checksum of a file (<kbd>M-x sha256-sum</kbd>)</li>
 <li>copying, moving and deleting files from a directory listing (chapter 10)</li>
 <li>reading a file from another machine</li>
+<li>making a list of many thousands of rows, such as a package's list of every
+  file it keeps something for: its first rows show at once, the rest a moment
+  later, the cursor kept on its row</li>
 </ul>
 <p>Other chapters describe these commands. What they share is told here: each
 shows the sign P, each is listed with <kbd>C-x j</kbd>, and each can be stopped.</p>
@@ -15633,10 +15641,18 @@ in the faint colour, as in the figure. <code>restart</code> means the package ru
 newer version is fetched that loads when you next start Tuatara (see
 Updating). <code>declined</code> means you said no at the question.
 <code>refused</code> means its code uses a name this Tuatara does not have, because the
-package is newer than your Tuatara or a newer Tuatara renamed something. A
-refused package is never run, and the reason shows beside the list where the
-README would be. The README of the package under the cursor shows beside the
-list, or below it when the window is narrow. <kbd>P</kbd> turns it off and on.</p>
+package is newer than your Tuatara or a newer Tuatara renamed something, or
+that it defines a function, macro or variable of Tuatara's own, which would
+replace Tuatara's. A refused package is never run, and the reason shows beside
+the list where the README would be, naming the names and the file. The echo
+area says it as the package loads, and <code>M-x check-health</code> lists it under
+<code>Refused</code>:</p>
+<pre class="ex">The package themes is refused: ~/.local/share/tuatara/packages/.../colours.lisp
+defines tuatara.display:relative-luminance, Tuatara's own; update the package
+(M-x package-update)
+</pre>
+<p>The README of the package under the cursor shows beside the list, or below
+it when the window is narrow. <kbd>P</kbd> turns it off and on.</p>
 <p>The keys are those of the lists you already know, with a few of its own.</p>
 <div class="tablewrap"><table><caption>Table 19.2. Keys in the package manager.</caption>
 <thead>
@@ -16154,7 +16170,17 @@ how many more, for those details. A question of one key from a set is
 <code>read-key-choice</code>; it takes other keys that answer as one of them, and can take
 a capital letter as its small one. A package that writes into a file's buffer
 and saves it asks <code>buffer-modified-p</code> first, and leaves unsaved changes of yours
-unsaved.</p>
+unsaved. It saves with <code>save-buffer-with-care</code>, and passes <code>:wait 0</code> when it
+saves as it works, so that you are not kept waiting while the file is
+written.</p>
+<p>A package's work that grows with what it reads stays off the editor. A list
+made from a program's output, or a file, is drawn with <code>render-pieces</code> given
+<code>:aside t</code>: its text is made in the background and put in place in one step.
+A large text put in a buffer is made a rope with <code>make-rope</code> on the job's
+thread first, so that <code>delete-spans</code> puts it in without copying it. A
+package's state journal is changed and compacted a line at a time, never held
+whole, when <code>state-journal-change</code> and <code>state-journal-compact</code> are given
+<code>:pieces t</code>.</p>
 </section>
 <section class="chapter" id="20-making-it-your-own">
 <h1 id="20-making-it-your-own--making-it-your-own">Making it your own</h1>

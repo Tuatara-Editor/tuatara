@@ -1,4 +1,4 @@
-% Created 2026-12-11 Fri 08:31 with Tuatara, template article
+% Created 2026-12-11 Fri 19:26 with Tuatara, template article
 % Intended LaTeX compiler: xelatex
 %
 % The enhanced export's own look, for a note that sets none of its own
@@ -9601,6 +9601,16 @@ file what it was, where it came from, its size, both sums and the time. A
 control character in a name is written as \texttt{\textasciicircum{}J} and the like, so that each file
 keeps one line. A directory is not copied: mark the files in it.
 
+A file made from one you have open, such as a file saved out of a PDF, is
+offered a place to go. For a file that is not evidence, the setting
+\texttt{*copy-\codebreak{}out-\codebreak{}directory*} says where: \texttt{:beside}, as it comes, is the directory
+the file is in, \texttt{:downloads} is your download directory, and a directory such
+as \texttt{"\textasciitilde{}/\codebreak{}Exports/"} is that one. For a file of evidence, where nothing is
+written, \texttt{*copy-\codebreak{}out-\codebreak{}evidence-\codebreak{}directory*} says: \texttt{:downloads}, as it comes, or a
+directory. You can name another place when asked. Where nothing may be written
+in the place chosen, your download directory is offered, and if that fails too,
+\texttt{copied-\codebreak{}out/} in the state directory, kept for you alone.
+
 Saving a file of evidence under a new name in your work directory with \texttt{C-x C-w}
 is also a copy, and nothing is asked. The buffer then visits the copy. It is
 still opened safely, because it holds the evidence’s own bytes, but the word
@@ -9680,13 +9690,15 @@ none & \texttt{M-x copy-\codebreak{}from-\codebreak{}evidence} & \texttt{copy-\c
 \bottomrule
 \end{xltabular}
 
-{\small
-\begin{xltabular}{\textwidth}{@{}l l >{\raggedright\arraybackslash\hsize=1.073\hsize}X >{\raggedright\arraybackslash\hsize=0.927\hsize}X@{}}
+{\footnotesize
+\begin{xltabular}{\textwidth}{@{}l l >{\raggedright\arraybackslash\hsize=0.971\hsize}X >{\raggedright\arraybackslash\hsize=1.029\hsize}X@{}}
 \toprule
 \textbf{Setting} & \textbf{Default} & \textbf{Values} & \textbf{What it changes}\\
 \midrule
 \endhead
 \texttt{*evidence-\codebreak{}directories*} & \texttt{nil} & a list, each a directory’s path, (:name \ldots{}) or (:regex \ldots{}) & The directories whose files are evidence.\\
+\texttt{*copy-\codebreak{}out-\codebreak{}directory*} & \texttt{:beside} & :beside, :downloads, or a directory’s name & Where a file made from one you have open is offered when that file is not evidence (\textbf{EVIDENCE-DIRECTORIES}): a file embedded in a PDF saved, the colours of its lines written out, and the like.\\
+\texttt{*copy-\codebreak{}out-\codebreak{}evidence-\codebreak{}directory*} & \texttt{:downloads} & :downloads, or a directory’s name & Where a file made from one you have open is offered when that file is evidence (\textbf{EVIDENCE-DIRECTORIES}), where nothing is written: a file embedded in a PDF saved, the colours of its lines written out, and the like.\\
 \bottomrule
 \end{xltabular}
 }
@@ -17364,7 +17376,10 @@ A PDF can carry other files inside it, as an email carries attachments. An
 invoice may hold its own figures as a spreadsheet, for example. \texttt{a} lists the
 files embedded in the PDF in a buffer beside it. There, \texttt{n} and \texttt{p} move from
 one to the next, and \texttt{RET}, \texttt{l}, \texttt{o} or \texttt{s} saves the one on the line. Tuatara
-asks where to put it and writes it there as it is. It never opens or runs an
+asks where to put it and writes it there as it is. The place offered is the
+PDF’s own directory, or your download directory when the PDF is evidence, as
+\texttt{*copy-\codebreak{}out-\codebreak{}directory*} and \texttt{*copy-\codebreak{}out-\codebreak{}evidence-\codebreak{}directory*} say (chapter 12).
+It never opens or runs an
 embedded file. If the PDF has none, the echo area says so. A name can hold a
 line break, and a line of it can read as another file’s: when the list has
 more such lines than the PDF has files, the echo area says that where one
@@ -20721,6 +20736,7 @@ below. Some of them are shown in other chapters. Here they are together.
 \endhead
 none & \texttt{C-x T h} & \texttt{current-\codebreak{}line-\codebreak{}mode} & Highlight the line point is on in the current buffer, or stop: every row of it, out to the window’s edge, in the :current-line face, under the syntax colours and the selection, in the selected window.\\
 none & \texttt{C-x T c} & \texttt{current-\codebreak{}column-\codebreak{}mode} & Highlight the column point is in, down the window, in the current buffer, or stop: in the :current-column face (the :current-line face’s colour unless set apart), over the backgrounds of the text (a source block’s, the selection’s) and under the line point is on, past the end of short lines too, in the selected window.\\
+none & \texttt{M-x colour-\codebreak{}codes-\codebreak{}mode} & \texttt{colour-\codebreak{}codes-\codebreak{}mode} & Show each colour written as \#RRGGBB or \#RGB in the current buffer on that colour, or stop: its text in the window’s text or ground colour, whichever reads better on it.\\
 none & \texttt{C-x T l} & \texttt{soft-\codebreak{}wrap-\codebreak{}mode} & Wrap the long lines of the current buffer at a word’s edge, or stop: a line longer than the window is shown on as many rows as it needs, at the fill column (C-x f), or the window’s edge when that is nearer; the text is not changed.\\
 none & \texttt{C-x T v} & \texttt{display-\codebreak{}fill-\codebreak{}column-\codebreak{}mode} & Mark the current buffer’s fill column (C-x f) with a line down the window, or stop: the last column a filled line may reach, the 80th for a fill column of 80, painted in the :display-fill-column face over the text’s backgrounds (a source block’s, the selection’s) and under the line point is on.\\
 none & \texttt{C-x T o} & \texttt{centred-\codebreak{}text-\codebreak{}mode} & Show the text of the current buffer in a column of \textbf{CENTRED-TEXT-WIDTH} columns in the middle of the window, blank margins either side, or as it was: for writing and reading with nothing else about.\\
@@ -20732,6 +20748,7 @@ none & \texttt{M-x global-\codebreak{}soft-\codebreak{}wrap-\codebreak{}mode} & 
 none & \texttt{M-x global-\codebreak{}display-\codebreak{}fill-\codebreak{}column-\codebreak{}mode} & \texttt{global-\codebreak{}display-\codebreak{}fill-\codebreak{}column-\codebreak{}mode} & Mark the fill column with a line down the window, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-DISPLAY-FILL-COLUMN-MODE} in the init file keeps it); a buffer that chose with C-x T v, and the modes \textbf{DISPLAY-FILL-COLUMN-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
 none & \texttt{M-x global-\codebreak{}centred-\codebreak{}text-\codebreak{}mode} & \texttt{global-\codebreak{}centred-\codebreak{}text-\codebreak{}mode} & Show the text in a column in the middle of the window, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-CENTRED-TEXT-MODE} in the init file keeps it); a buffer that chose with C-x T o, and the modes \textbf{CENTRED-TEXT-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
 none & \texttt{M-x global-\codebreak{}current-\codebreak{}column-\codebreak{}mode} & \texttt{global-\codebreak{}current-\codebreak{}column-\codebreak{}mode} & Highlight the column point is in, down the window, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-CURRENT-COLUMN-MODE} in the init file keeps it); a buffer that chose with C-x T c, and the modes \textbf{CURRENT-COLUMN-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
+none & \texttt{M-x global-\codebreak{}colour-\codebreak{}codes-\codebreak{}mode} & \texttt{global-\codebreak{}colour-\codebreak{}codes-\codebreak{}mode} & Show colours written as \#RRGGBB on their colour, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-COLOUR-CODES-MODE} in the init file keeps it); a buffer that chose with M-x colour-codes-mode, and the modes \textbf{COLOUR-CODES-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
 none & \texttt{M-x global-\codebreak{}invisible-\codebreak{}characters-\codebreak{}mode} & \texttt{global-\codebreak{}invisible-\codebreak{}characters-\codebreak{}mode} & Show the characters that draw nothing as their codes, <FEFF> for the byte-order mark, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-INVISIBLE-CHARACTERS-MODE} in the init file keeps it); a buffer that chose with C-x T i, and the modes \textbf{INVISIBLE-CHARACTERS-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
 none & \texttt{M-x global-\codebreak{}text-\codebreak{}direction-\codebreak{}mode} & \texttt{global-\codebreak{}text-\codebreak{}direction-\codebreak{}mode} & Show right-to-left text in the order it is read, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-TEXT-DIRECTION-MODE} in the init file keeps it); a buffer that chose with M-x text-direction-mode, and the modes \textbf{TEXT-DIRECTION-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
 none & \texttt{M-x global-\codebreak{}inline-\codebreak{}pictures-\codebreak{}mode} & \texttt{global-\codebreak{}inline-\codebreak{}pictures-\codebreak{}mode} & Show the pictures a buffer links to and its formulas among its lines, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-INLINE-PICTURES-MODE} in the init file keeps it); a buffer that chose with C-x T p, and the modes \textbf{INLINE-PICTURES-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
@@ -20782,6 +20799,11 @@ The pairs, each with what it shows:
 \item \texttt{*global-\codebreak{}current-\codebreak{}column-\codebreak{}mode*} and \texttt{*current-\codebreak{}column-\codebreak{}modes*} paint the column
   the cursor is in down the window. Off unless set:
   \texttt{(setf *current-\codebreak{}column-\codebreak{}modes* '((csv-\codebreak{}mode . t)))} helps to read a table.
+\item \texttt{*global-\codebreak{}colour-\codebreak{}codes-\codebreak{}mode*} and \texttt{*colour-\codebreak{}codes-\codebreak{}modes*} draw each colour
+  written as \texttt{\#RRGGBB} or \texttt{\#RGB} on that colour, its text in the window’s text
+  or ground colour, whichever reads better. A code inside a word, or of any
+  other length, is left alone. Off unless set, except in CSS, SCSS and Less
+  buffers: \texttt{(setf *colour-\codebreak{}codes-\codebreak{}modes* '((org-\codebreak{}mode . t)))} adds Org notes.
 \item \texttt{*global-\codebreak{}invisible-\codebreak{}characters-\codebreak{}mode*} and \texttt{*invisible-\codebreak{}characters-\codebreak{}modes*}
   show characters that draw nothing as their codes, such as \texttt{<FEFF>} for a
   byte-order mark. Off unless set, but always on in a file opened safely.
@@ -20818,6 +20840,8 @@ The pairs, each with what it shows:
 \texttt{*centred-\codebreak{}text-\codebreak{}width*} & \texttt{80} & a whole number, 1 or more & How many columns of text a buffer shows when its text is centred with M-x centred-text-mode.\\
 \texttt{*global-\codebreak{}current-\codebreak{}column-\codebreak{}mode*} & \texttt{nil} & t, nil & Whether to highlight the column point is in, down the window, in every buffer (nil unless set); a buffer’s own M-x current-column-mode, and the list for its major mode in \textbf{CURRENT-COLUMN-MODES}, say otherwise for it.\\
 \texttt{*current-\codebreak{}column-\codebreak{}modes*} & \texttt{nil} & a list, each a pair (A . B), A a symbol and B t, nil & Major modes whose buffers highlight the column point is in, down the window, or not: a list of (MODE .\\
+\texttt{*global-\codebreak{}colour-\codebreak{}codes-\codebreak{}mode*} & \texttt{nil} & t, nil & Whether to show colours written as \#RRGGBB on their colour, in every buffer (nil unless set); a buffer’s own M-x colour-codes-mode, and the list for its major mode in \textbf{COLOUR-CODES-MODES}, say otherwise for it.\\
+\texttt{*colour-\codebreak{}codes-\codebreak{}modes*} & \texttt{nil} & a list, each a pair (A . B), A a symbol and B t, nil & Major modes whose buffers show colours written as \#RRGGBB on their colour, or not: a list of (MODE .\\
 \texttt{*global-\codebreak{}invisible-\codebreak{}characters-\codebreak{}mode*} & \texttt{nil} & t, nil & Whether to show the characters that draw nothing as their codes, <FEFF> for the byte-order mark, in every buffer (nil unless set); a buffer’s own M-x invisible-characters-mode, and the list for its major mode in \textbf{INVISIBLE-CHARACTERS-MODES}, say otherwise for it.\\
 \texttt{*invisible-\codebreak{}characters-\codebreak{}modes*} & \texttt{nil} & a list, each a pair (A . B), A a symbol and B t, nil & Major modes whose buffers show the characters that draw nothing as their codes, <FEFF> for the byte-order mark, or not: a list of (MODE .\\
 \texttt{*global-\codebreak{}text-\codebreak{}direction-\codebreak{}mode*} & \texttt{:auto} & nil, :auto, :right-to-left, :left-to-right & How lines holding right-to-left text are shown in buffers that have not chosen, and whose major mode \textbf{TEXT-DIRECTION-MODES} says nothing of.\\
@@ -21416,18 +21440,18 @@ type the word.
 \texttt{*clien\codebreak{}t-\codebreak{}kept-\codebreak{}withou\codebreak{}t-\codebreak{}buffers*} & \texttt{:first} & :first, :last, :all, nil & Which clients of a daemon stay when their last buffer is closed.\\
 \texttt{*clipb\codebreak{}oard-\codebreak{}size-\codebreak{}limit*} & \texttt{8388608} & a whole number, 0 or more & The most characters a kill may have and still go on the system clipboard.\\
 \texttt{*code-\codebreak{}files-\codebreak{}make-\codebreak{}direct\codebreak{}ories*} & \texttt{nil} & t, nil & Whether tangle-all-code-blocks makes the directories a file goes in.\\
+\texttt{*colou\codebreak{}r-\codebreak{}codes-\codebreak{}modes*} & \texttt{nil} & a list, each a pair (A . B), A a symbol and B t, nil & Major modes whose buffers show colours written as \#RRGGBB on their colour, or not: a list of (MODE .\\
 \texttt{*colum\codebreak{}n-\codebreak{}number\codebreak{}-\codebreak{}start*} & \texttt{1} & 0, 1 & What the first column of a line is called wherever a column number is shown or typed: the mode line’s C, the column of a +LINE:COLUMN on the command line, the columns in help, lists and messages, a CSV file’s columns (\$1 or \$0 the first) in the mode line and in questions.\\
 \texttt{*comme\codebreak{}nt-\codebreak{}column*} & \texttt{40} & a whole number, 0 or more & The column a comment at the end of a line of code goes to: where M-x comment-dwim begins one, and, in Lisp, where indenting puts a line holding only a comment begun with one semicolon.\\
 \texttt{*compi\codebreak{}le-\codebreak{}command*} & \texttt{"make -k "} & text & The command M-x compile offers the first time, before you have typed one; after that it offers the one typed last.\\
 \texttt{*compi\codebreak{}le-\codebreak{}output\codebreak{}-\codebreak{}limit*} & \texttt{268435\codebreak{}456} & nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E & The most octets of a command’s output M-x compile keeps in \textbf{compile}.\\
 \texttt{*compl\codebreak{}ete-\codebreak{}paths*} & \texttt{t} & t, nil & Whether the entries of a directory are listed beside the cursor when a slash is typed in a buffer after its name.\\
 \texttt{*compl\codebreak{}ete-\codebreak{}paths-\codebreak{}modes*} & \texttt{nil} & a list, each a pair (A . B), A a symbol and B t, nil & Major modes whose buffers list a path’s directory as it is typed, or not, whatever \textbf{COMPLETE-PATHS} says.\\
+\texttt{*copy-\codebreak{}out-\codebreak{}direct\codebreak{}ory*} & \texttt{:beside} & :beside, :downloads, or a directory’s name & Where a file made from one you have open is offered when that file is not evidence (\textbf{EVIDENCE-DIRECTORIES}): a file embedded in a PDF saved, the colours of its lines written out, and the like.\\
+\texttt{*copy-\codebreak{}out-\codebreak{}eviden\codebreak{}ce-\codebreak{}direct\codebreak{}ory*} & \texttt{:downl\codebreak{}oads} & :downloads, or a directory’s name & Where a file made from one you have open is offered when that file is evidence (\textbf{EVIDENCE-DIRECTORIES}), where nothing is written: a file embedded in a PDF saved, the colours of its lines written out, and the like.\\
 \texttt{*csv-\codebreak{}header*} & \texttt{t} & t, nil & Whether the first line of the files CSV mode shows is their header, naming the columns.\\
 \texttt{*csv-\codebreak{}separa\codebreak{}tor*} & \texttt{:detect} & :detect, or a character & What separates the fields of the files CSV mode shows.\\
 \texttt{*curre\codebreak{}nt-\codebreak{}column\codebreak{}-\codebreak{}modes*} & \texttt{nil} & a list, each a pair (A . B), A a symbol and B t, nil & Major modes whose buffers highlight the column point is in, down the window, or not: a list of (MODE .\\
-\texttt{*curre\codebreak{}nt-\codebreak{}line-\codebreak{}modes*} & \texttt{nil} & a list, each a pair (A . B), A a symbol and B t, nil & Major modes whose buffers highlight the line point is on, or not: a list of (MODE .\\
-\texttt{*curso\codebreak{}r-\codebreak{}colour*} & \texttt{nil} & nil, or a whole number from 0 to 255, or text, or a keyword & The cursor’s colour.\\
-\texttt{*curso\codebreak{}r-\codebreak{}shape*} & \texttt{:block} & :block, :bar, :underline & The cursor’s shape, in the window and the terminal alike.\\
 \bottomrule
 \end{xltabular}
 }
@@ -21438,6 +21462,9 @@ type the word.
 \textbf{Setting} & \textbf{Default} & \textbf{Values} & \textbf{What it changes}\\
 \midrule
 \endhead
+\texttt{*curre\codebreak{}nt-\codebreak{}line-\codebreak{}modes*} & \texttt{nil} & a list, each a pair (A . B), A a symbol and B t, nil & Major modes whose buffers highlight the line point is on, or not: a list of (MODE .\\
+\texttt{*curso\codebreak{}r-\codebreak{}colour*} & \texttt{nil} & nil, or a whole number from 0 to 255, or text, or a keyword & The cursor’s colour.\\
+\texttt{*curso\codebreak{}r-\codebreak{}shape*} & \texttt{:block} & :block, :bar, :underline & The cursor’s shape, in the window and the terminal alike.\\
 \texttt{*curso\codebreak{}rs-\codebreak{}limit*} & \texttt{2000} & nil, or a whole number, 0 or more & The most cursors there may be at once: those M-x add-cursor-below and M-x add-cursor-above make, the rows M-x tuatara-change on a rectangle (M-x rectangle-mark-mode) puts a cursor on, and the matches M-x split-selection holds.\\
 \texttt{*daemo\codebreak{}n-\codebreak{}indica\codebreak{}tor*} & \texttt{"D"} & nil, or text & What the mode line shows for a daemon, last among its signs before [-].\\
 \texttt{*dark-\codebreak{}theme*} & \texttt{tuatar\codebreak{}a.\codebreak{}defaul\codebreak{}ts::\codebreak{}ao-\codebreak{}dark} & a symbol, or text & The dark theme toggle-light-dark-theme switches to, and the one used while the desktop is dark (\textbf{FOLLOW-DESKTOP-STYLE}).\\
@@ -21475,9 +21502,6 @@ type the word.
 \texttt{*git-\codebreak{}sectio\codebreak{}n-\codebreak{}lines*} & \texttt{1000} & a whole number, 1 or more & How many files each section of a status (M-x git) lists at first, and how many more each M-x git-toggle-diff on the line after them lists.\\
 \texttt{*git-\codebreak{}slim-\codebreak{}actions*} & \texttt{(tuata\codebreak{}ra.\codebreak{}git::\codebreak{}git-\codebreak{}commit tuatar\codebreak{}a.\codebreak{}git::\codebreak{}gi...} & a list, each a function & The actions the slim git menus show (\textbf{GIT-MENUS}).\\
 \texttt{*git-\codebreak{}watch-\codebreak{}seconds*} & \texttt{2} & nil, or a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years & The least time between two readings of a status on the screen when git changes its repository, from a terminal too (GIT-WATCH-TICK).\\
-\texttt{*globa\codebreak{}l-\codebreak{}centre\codebreak{}d-\codebreak{}text-\codebreak{}mode*} & \texttt{nil} & t, nil & Whether to show the text in a column in the middle of the window, in every buffer (nil unless set); a buffer’s own M-x centred-text-mode, and the list for its major mode in \textbf{CENTRED-TEXT-MODES}, say otherwise for it.\\
-\texttt{*globa\codebreak{}l-\codebreak{}curren\codebreak{}t-\codebreak{}column\codebreak{}-\codebreak{}mode*} & \texttt{nil} & t, nil & Whether to highlight the column point is in, down the window, in every buffer (nil unless set); a buffer’s own M-x current-column-mode, and the list for its major mode in \textbf{CURRENT-COLUMN-MODES}, say otherwise for it.\\
-\texttt{*globa\codebreak{}l-\codebreak{}curren\codebreak{}t-\codebreak{}line-\codebreak{}mode*} & \texttt{t} & t, nil & Whether to highlight the line point is on, in every buffer (t unless set); a buffer’s own M-x current-line-mode, and the list for its major mode in \textbf{CURRENT-LINE-MODES}, say otherwise for it.\\
 \bottomrule
 \end{xltabular}
 }
@@ -21488,6 +21512,10 @@ type the word.
 \textbf{Setting} & \textbf{Default} & \textbf{Values} & \textbf{What it changes}\\
 \midrule
 \endhead
+\texttt{*globa\codebreak{}l-\codebreak{}centre\codebreak{}d-\codebreak{}text-\codebreak{}mode*} & \texttt{nil} & t, nil & Whether to show the text in a column in the middle of the window, in every buffer (nil unless set); a buffer’s own M-x centred-text-mode, and the list for its major mode in \textbf{CENTRED-TEXT-MODES}, say otherwise for it.\\
+\texttt{*globa\codebreak{}l-\codebreak{}colour\codebreak{}-\codebreak{}codes-\codebreak{}mode*} & \texttt{nil} & t, nil & Whether to show colours written as \#RRGGBB on their colour, in every buffer (nil unless set); a buffer’s own M-x colour-codes-mode, and the list for its major mode in \textbf{COLOUR-CODES-MODES}, say otherwise for it.\\
+\texttt{*globa\codebreak{}l-\codebreak{}curren\codebreak{}t-\codebreak{}column\codebreak{}-\codebreak{}mode*} & \texttt{nil} & t, nil & Whether to highlight the column point is in, down the window, in every buffer (nil unless set); a buffer’s own M-x current-column-mode, and the list for its major mode in \textbf{CURRENT-COLUMN-MODES}, say otherwise for it.\\
+\texttt{*globa\codebreak{}l-\codebreak{}curren\codebreak{}t-\codebreak{}line-\codebreak{}mode*} & \texttt{t} & t, nil & Whether to highlight the line point is on, in every buffer (t unless set); a buffer’s own M-x current-line-mode, and the list for its major mode in \textbf{CURRENT-LINE-MODES}, say otherwise for it.\\
 \texttt{*globa\codebreak{}l-\codebreak{}displa\codebreak{}y-\codebreak{}fill-\codebreak{}column\codebreak{}-\codebreak{}mode*} & \texttt{nil} & t, nil & Whether to mark the fill column with a line down the window, in every buffer (nil unless set); a buffer’s own M-x display-fill-column-mode, and the list for its major mode in \textbf{DISPLAY-FILL-COLUMN-MODES}, say otherwise for it.\\
 \texttt{*globa\codebreak{}l-\codebreak{}inline\codebreak{}-\codebreak{}pictur\codebreak{}es-\codebreak{}mode*} & \texttt{nil} & t, nil & Whether to show the pictures a buffer links to and its formulas among its lines, in every buffer (nil unless set); a buffer’s own M-x inline-pictures-mode, and the list for its major mode in \textbf{INLINE-PICTURES-MODES}, say otherwise for it.\\
 \texttt{*globa\codebreak{}l-\codebreak{}invisi\codebreak{}ble-\codebreak{}charac\codebreak{}ters-\codebreak{}mode*} & \texttt{nil} & t, nil & Whether to show the characters that draw nothing as their codes, <FEFF> for the byte-order mark, in every buffer (nil unless set); a buffer’s own M-x invisible-characters-mode, and the list for its major mode in \textbf{INVISIBLE-CHARACTERS-MODES}, say otherwise for it.\\
@@ -21524,10 +21552,6 @@ type the word.
 \texttt{*journ\codebreak{}al-\codebreak{}keyword*} & \texttt{"journ\codebreak{}al"} & text & The keyword in the formatted name of each journal entry, by which entries are told from your other files.\\
 \texttt{*journ\codebreak{}al-\codebreak{}org-\codebreak{}header*} & \texttt{"\#+tit\codebreak{}le:      \{title\} \#+date:       \{da...} & nil, or text & The header a new journal entry in Org begins with, its name formatted: title, date, keywords and identifier lines.\\
 \texttt{*journ\codebreak{}al-\codebreak{}title-\codebreak{}format*} & \texttt{:day-\codebreak{}date-\codebreak{}month-\codebreak{}year} & nil, :day, :day-date-month-year, :day-date-month-year-24h, :day-date-month-year-12h, or text & The title of a new journal entry.\\
-\texttt{*keep-\codebreak{}session*} & \texttt{nil} & t, nil & Whether the editor keeps its session: the files and directories open and how the windows show them.\\
-\texttt{*keep-\codebreak{}sessio\codebreak{}n-\codebreak{}interv\codebreak{}al*} & \texttt{30} & a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years & Seconds between the writings of the session while the editor runs, when it has changed (\textbf{KEEP-SESSION}).\\
-\texttt{*key-\codebreak{}hint-\codebreak{}rows*} & \texttt{nil} & nil, or a whole number, 1 or more & The most rows the key hints take after a prefix key (C-x, SPC).\\
-\texttt{*kill-\codebreak{}ring-\codebreak{}length*} & \texttt{120} & a whole number, 1 or more & The most kills the kill ring keeps; older ones are forgotten.\\
 \bottomrule
 \end{xltabular}
 }
@@ -21538,6 +21562,10 @@ type the word.
 \textbf{Setting} & \textbf{Default} & \textbf{Values} & \textbf{What it changes}\\
 \midrule
 \endhead
+\texttt{*keep-\codebreak{}session*} & \texttt{nil} & t, nil & Whether the editor keeps its session: the files and directories open and how the windows show them.\\
+\texttt{*keep-\codebreak{}sessio\codebreak{}n-\codebreak{}interv\codebreak{}al*} & \texttt{30} & a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years & Seconds between the writings of the session while the editor runs, when it has changed (\textbf{KEEP-SESSION}).\\
+\texttt{*key-\codebreak{}hint-\codebreak{}rows*} & \texttt{nil} & nil, or a whole number, 1 or more & The most rows the key hints take after a prefix key (C-x, SPC).\\
+\texttt{*kill-\codebreak{}ring-\codebreak{}length*} & \texttt{120} & a whole number, 1 or more & The most kills the kill ring keeps; older ones are forgotten.\\
 \texttt{*kill-\codebreak{}ring-\codebreak{}octets*} & \texttt{67108864} & nil, or a whole number, 1 or more & The most characters (octets, for a kill kept where it is) the kills on the kill ring may hold together: past it the oldest are forgotten, the latest always kept, however large.\\
 \texttt{*kitty\codebreak{}-\codebreak{}keyboa\codebreak{}rd*} & \texttt{:auto} & :auto, t, nil & Whether the terminal frontend reads keys by the kitty keyboard protocol.\\
 \texttt{*langu\codebreak{}age-\codebreak{}format\codebreak{}ters*} & \texttt{nil} & a list, each (LANGUAGE PROGRAM ARGUMENT\ldots{}) & The formatters of languages you choose yourself, in place of the language’s usual one.\\
@@ -21574,10 +21602,6 @@ type the word.
 \texttt{*lsp-\codebreak{}signat\codebreak{}ure-\codebreak{}help*} & \texttt{t} & t, nil & Whether the echo area shows the parameters of the call the cursor is in, as the language server knows them, once the cursor rests there.\\
 \texttt{*lsp-\codebreak{}wait*} & \texttt{2} & a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years & How long a language server’s answer is waited for before the question is given up (a completion, a definition, a rename); work goes on meanwhile.\\
 \texttt{*lsp-\codebreak{}watch-\codebreak{}files*} & \texttt{t} & t, nil & Whether language servers that ask to be told of their project’s files changed on disk, made or deleted, by programs other than the editor, are told.\\
-\texttt{*lsp-\codebreak{}watch-\codebreak{}skipped*} & \texttt{("targ\codebreak{}et" "node\_\codebreak{}modules" "\_\_\codebreak{}pycach\codebreak{}e\_\_" "...} & a list, each text & The directories of a project whose files are never watched for its language servers (hidden directories, whose names begin with a dot, never are): what a build makes.\\
-\texttt{*mark-\codebreak{}ring-\codebreak{}length*} & \texttt{16} & a whole number, 0 or more & How many marks each buffer’s mark ring keeps, and the global mark ring across buffers; past that the oldest goes.\\
-\texttt{*markd\codebreak{}own-\codebreak{}toc-\codebreak{}on-\codebreak{}save*} & \texttt{t} & t, nil & Whether a Markdown file’s table of contents is made again each time it is saved.\\
-\texttt{*messa\codebreak{}ges-\codebreak{}kept*} & \texttt{1000} & nil, or a whole number, 0 or more & The lines the \textbf{Messages} buffer keeps of the messages shown.\\
 \bottomrule
 \end{xltabular}
 }
@@ -21588,6 +21612,10 @@ type the word.
 \textbf{Setting} & \textbf{Default} & \textbf{Values} & \textbf{What it changes}\\
 \midrule
 \endhead
+\texttt{*lsp-\codebreak{}watch-\codebreak{}skipped*} & \texttt{("targ\codebreak{}et" "node\_\codebreak{}modules" "\_\_\codebreak{}pycach\codebreak{}e\_\_" "...} & a list, each text & The directories of a project whose files are never watched for its language servers (hidden directories, whose names begin with a dot, never are): what a build makes.\\
+\texttt{*mark-\codebreak{}ring-\codebreak{}length*} & \texttt{16} & a whole number, 0 or more & How many marks each buffer’s mark ring keeps, and the global mark ring across buffers; past that the oldest goes.\\
+\texttt{*markd\codebreak{}own-\codebreak{}toc-\codebreak{}on-\codebreak{}save*} & \texttt{t} & t, nil & Whether a Markdown file’s table of contents is made again each time it is saved.\\
+\texttt{*messa\codebreak{}ges-\codebreak{}kept*} & \texttt{1000} & nil, or a whole number, 0 or more & The lines the \textbf{Messages} buffer keeps of the messages shown.\\
 \texttt{*metad\codebreak{}ata-\codebreak{}look-\codebreak{}up-\codebreak{}key-\codebreak{}owners*} & \texttt{:ask} & t, :ask, nil & Whether M-x show-file-metadata looks up, in your own GnuPG keyring, whose the keys an encrypted file is for are.\\
 \texttt{*modal\codebreak{}-\codebreak{}editing*} & \texttt{t} & t, nil & Whether Tuatara’s modal editing is on: NORMAL and INSERT states in editing buffers, NORMAL’s reading keys in support buffers, the leader on SPC.\\
 \texttt{*mode-\codebreak{}line-\codebreak{}name-\codebreak{}limit*} & \texttt{nil} & nil, or a whole number, 1 or more & The most columns a buffer’s name takes in the mode line.\\
@@ -21624,20 +21652,20 @@ type the word.
 \texttt{*org-\codebreak{}checkb\codebreak{}ox-\codebreak{}signs*} & \texttt{nil} & a list, each a pair (A . B), A text and B text & The signs list items’ checkboxes show.\\
 \texttt{*org-\codebreak{}clock-\codebreak{}into-\codebreak{}drawer*} & \texttt{t} & t, nil & Where clock lines go.\\
 \texttt{*org-\codebreak{}comple\codebreak{}te-\codebreak{}checkb\codebreak{}oxes*} & \texttt{t} & t, nil & Whether [ typed right after a list item’s bullet makes a checkbox.\\
-\texttt{*org-\codebreak{}cycle-\codebreak{}hide-\codebreak{}drawers*} & \texttt{t} & t, nil & Whether drawers and a task’s notes stay folded as TAB shows the rest.\\
-\texttt{*org-\codebreak{}cycle-\codebreak{}includ\codebreak{}e-\codebreak{}plain-\codebreak{}lists*} & \texttt{t} & t, nil & What TAB does on a list item with sub-items or text under its first line.\\
-\texttt{*org-\codebreak{}deadli\codebreak{}ne-\codebreak{}warnin\codebreak{}g-\codebreak{}days*} & \texttt{14} & a whole number, 0 or more & How many days before its deadline a task is listed on today.\\
-\texttt{*org-\codebreak{}depth-\codebreak{}limit*} & \texttt{200} & a whole number, 1 or more & The most elements and objects of Org text the parser reads one within another.\\
 \bottomrule
 \end{xltabular}
 }
 
 {\footnotesize
-\begin{xltabular}{\textwidth}{@{}l >{\raggedright\arraybackslash\hsize=0.886\hsize}X >{\raggedright\arraybackslash\hsize=0.886\hsize}X >{\raggedright\arraybackslash\hsize=1.227\hsize}X@{}}
+\begin{xltabular}{\textwidth}{@{}l >{\raggedright\arraybackslash\hsize=0.907\hsize}X >{\raggedright\arraybackslash\hsize=0.907\hsize}X >{\raggedright\arraybackslash\hsize=1.186\hsize}X@{}}
 \toprule
 \textbf{Setting} & \textbf{Default} & \textbf{Values} & \textbf{What it changes}\\
 \midrule
 \endhead
+\texttt{*org-\codebreak{}cycle-\codebreak{}hide-\codebreak{}drawers*} & \texttt{t} & t, nil & Whether drawers and a task’s notes stay folded as TAB shows the rest.\\
+\texttt{*org-\codebreak{}cycle-\codebreak{}includ\codebreak{}e-\codebreak{}plain-\codebreak{}lists*} & \texttt{t} & t, nil & What TAB does on a list item with sub-items or text under its first line.\\
+\texttt{*org-\codebreak{}deadli\codebreak{}ne-\codebreak{}warnin\codebreak{}g-\codebreak{}days*} & \texttt{14} & a whole number, 0 or more & How many days before its deadline a task is listed on today.\\
+\texttt{*org-\codebreak{}depth-\codebreak{}limit*} & \texttt{200} & a whole number, 1 or more & The most elements and objects of Org text the parser reads one within another.\\
 \texttt{*org-\codebreak{}fold-\codebreak{}metada\codebreak{}ta*} & \texttt{t} & t, nil & Whether an Org file opens with what is kept of each task folded.\\
 \texttt{*org-\codebreak{}formul\codebreak{}a-\codebreak{}depth-\codebreak{}limit*} & \texttt{200} & a whole number, 1 or more & The most a formula’s parts may be nested.\\
 \texttt{*org-\codebreak{}hide-\codebreak{}leadin\codebreak{}g-\codebreak{}stars*} & \texttt{t} & t, nil & Whether a headline’s stars but the last are hidden.\\
@@ -21674,10 +21702,6 @@ type the word.
 \texttt{*packa\codebreak{}ge-\codebreak{}ask-\codebreak{}before\codebreak{}-\codebreak{}loading*} & \texttt{t} & t, nil & Whether you are asked before a package is first compiled and loaded: one fetched the first time, and again when an update brings another commit; one of a directory of yours the first time only, what you change in it later being yours.\\
 \texttt{*packa\codebreak{}ge-\codebreak{}check-\codebreak{}signat\codebreak{}ures*} & \texttt{t} & t, nil & Whether a package’s versions are taken only when signed by a key you trust.\\
 \texttt{*packa\codebreak{}ge-\codebreak{}size-\codebreak{}limit*} & \texttt{536870\codebreak{}912} & a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E & The most octets a package may take on disk while it is fetched, what git keeps of its history and its files together: a fetch that grows past it is ended and its files deleted.\\
-\texttt{*packa\codebreak{}ge-\codebreak{}sources*} & \texttt{nil} & a list, each (NAME . WHERE) & The places packages come from (PACKAGE-SOURCE sets them).\\
-\texttt{*packa\codebreak{}ges-\codebreak{}direct\codebreak{}ory*} & \texttt{nil} & nil, or a directory’s name & The directory Tuatara keeps the packages it fetches in.\\
-\texttt{*pair-\codebreak{}delimi\codebreak{}ters*} & \texttt{((\#\textbackslash{}\{ . \#\textbackslash{}\}) (\#\textbackslash{}[ . \#\textbackslash{}]) (\#\textbackslash{}( . \#\textbackslash{})) (\#\textbackslash{}...} & a list, each a pair (A . B), A a character and B a character & The pairs of delimiters.\\
-\texttt{*path-\codebreak{}delete\codebreak{}-\codebreak{}by-\codebreak{}branch\codebreak{}es*} & \texttt{t} & t, :directories, nil & What C-h does in the questions that choose a file or a directory (M-x find-file and the rest), as the reverse of TAB.\\
 \bottomrule
 \end{xltabular}
 }
@@ -21688,6 +21712,10 @@ type the word.
 \textbf{Setting} & \textbf{Default} & \textbf{Values} & \textbf{What it changes}\\
 \midrule
 \endhead
+\texttt{*packa\codebreak{}ge-\codebreak{}sources*} & \texttt{nil} & a list, each (NAME . WHERE) & The places packages come from (PACKAGE-SOURCE sets them).\\
+\texttt{*packa\codebreak{}ges-\codebreak{}direct\codebreak{}ory*} & \texttt{nil} & nil, or a directory’s name & The directory Tuatara keeps the packages it fetches in.\\
+\texttt{*pair-\codebreak{}delimi\codebreak{}ters*} & \texttt{((\#\textbackslash{}\{ . \#\textbackslash{}\}) (\#\textbackslash{}[ . \#\textbackslash{}]) (\#\textbackslash{}( . \#\textbackslash{})) (\#\textbackslash{}...} & a list, each a pair (A . B), A a character and B a character & The pairs of delimiters.\\
+\texttt{*path-\codebreak{}delete\codebreak{}-\codebreak{}by-\codebreak{}branch\codebreak{}es*} & \texttt{t} & t, :directories, nil & What C-h does in the questions that choose a file or a directory (M-x find-file and the rest), as the reverse of TAB.\\
 \texttt{*pdf-\codebreak{}view-\codebreak{}dark-\codebreak{}pages*} & \texttt{nil} & t, nil & Whether a PDF’s pages are shown dark.\\
 \texttt{*pictu\codebreak{}re-\codebreak{}memory*} & \texttt{429496\codebreak{}7296} & nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E & The most memory the program drawing a large picture is given.\\
 \texttt{*previ\codebreak{}ew-\codebreak{}buffers*} & \texttt{nil} & t, nil & Whether choosing a buffer shows the selected buffer in the window you are in.\\
@@ -21724,10 +21752,6 @@ type the word.
 \texttt{*rimu-\codebreak{}previe\codebreak{}w-\codebreak{}size*} & \texttt{1048576} & a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E & The most of a file rimu’s preview shows, in octets from its start.\\
 \texttt{*rimu-\codebreak{}reuse-\codebreak{}lists*} & \texttt{t} & t, nil & Whether a directory a bookmark goes to (M-x bookmark-jump), or a list goes to across a project’s edge, is listed in a rimu list that already belongs to its project.\\
 \texttt{*rimu-\codebreak{}sort*} & \texttt{:name} & :name, :time & The order rimu lists entries in.\\
-\texttt{*sandb\codebreak{}ox*} & \texttt{t} & t, nil & Whether the programs decoding files for the editor, and \LaTeX{} making PDFs, run shut in, by bubblewrap (bwrap) found on the PATH.\\
-\texttt{*sandb\codebreak{}ox-\codebreak{}input-\codebreak{}limit*} & \texttt{nil} & nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E & The largest file a program decoding files is given.\\
-\texttt{*sandb\codebreak{}ox-\codebreak{}memory*} & \texttt{107374\codebreak{}1824} & nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E & The memory a program decoding a file may take.\\
-\texttt{*sandb\codebreak{}ox-\codebreak{}memory\codebreak{}-\codebreak{}copy-\codebreak{}limit*} & \texttt{268435\codebreak{}456} & nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E & The largest file whose copy for a program decoding it is kept in memory.\\
 \bottomrule
 \end{xltabular}
 }
@@ -21738,6 +21762,10 @@ type the word.
 \textbf{Setting} & \textbf{Default} & \textbf{Values} & \textbf{What it changes}\\
 \midrule
 \endhead
+\texttt{*sandb\codebreak{}ox*} & \texttt{t} & t, nil & Whether the programs decoding files for the editor, and \LaTeX{} making PDFs, run shut in, by bubblewrap (bwrap) found on the PATH.\\
+\texttt{*sandb\codebreak{}ox-\codebreak{}input-\codebreak{}limit*} & \texttt{nil} & nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E & The largest file a program decoding files is given.\\
+\texttt{*sandb\codebreak{}ox-\codebreak{}memory*} & \texttt{107374\codebreak{}1824} & nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E & The memory a program decoding a file may take.\\
+\texttt{*sandb\codebreak{}ox-\codebreak{}memory\codebreak{}-\codebreak{}copy-\codebreak{}limit*} & \texttt{268435\codebreak{}456} & nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E & The largest file whose copy for a program decoding it is kept in memory.\\
 \texttt{*sandb\codebreak{}ox-\codebreak{}seccomp*} & \texttt{t} & t, nil & Whether the kernel refuses a program decoding a file the system calls no decoder needs (see the file’s header), on x86-64 and AArch64.\\
 \texttt{*sandb\codebreak{}ox-\codebreak{}seconds*} & \texttt{10} & a number of seconds, 1 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years & The seconds a program decoding a file may run before it is ended, and the processor time it may take.\\
 \texttt{*sandb\codebreak{}ox-\codebreak{}total-\codebreak{}memory*} & \texttt{214748\codebreak{}3648} & nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E & The memory all the programs decoding one file may take together.\\
@@ -21774,10 +21802,6 @@ type the word.
 \texttt{*start\codebreak{}up-\codebreak{}buffer*} & \texttt{"*lisp\codebreak{}-\codebreak{}scratc\codebreak{}h*"} & text & The buffer shown when the editor starts without files.\\
 \texttt{*state\codebreak{}-\codebreak{}direct\codebreak{}ory*} & \texttt{nil} & nil, or a directory’s name & The directory Tuatara keeps what it remembers between sessions in.\\
 \texttt{*synta\codebreak{}x-\codebreak{}helper\codebreak{}-\codebreak{}unconf\codebreak{}ined*} & \texttt{nil} & t, nil & Whether the grammars run, where there is no sandbox, for the files of projects you trust, in a program of their own that is not shut in.\\
-\texttt{*synta\codebreak{}x-\codebreak{}tree-\codebreak{}indica\codebreak{}tor*} & \texttt{"T"} & nil, or text & What the mode line shows after \textbf{LANGUAGE-SERVER-INDICATOR} while the buffer’s text is parsed by its tree-sitter grammar into a syntax tree, which colours it and moves by its structure.\\
-\texttt{*tab-\codebreak{}key-\codebreak{}action*} & \texttt{:compl\codebreak{}ete} & :complete, t, nil & What M-x indent-for-tab-command does where the major mode indents lines (Lisp, Rust, C, shell scripts).\\
-\texttt{*tab-\codebreak{}width*} & \texttt{4} & a whole number from 1 to 64 & The columns from one tab stop to the next: a tab character shows its text on at the next stop, and M-x indent-for-tab-command goes on to it.\\
-\texttt{*tab-\codebreak{}width-\codebreak{}modes*} & \texttt{nil} & a list, each a pair (A . B), A a symbol and B a whole number from 1 to 64 & The columns from one tab stop to the next for major modes and the modes made from them, the nearest mode counting first; other buffers have \textbf{tab-width}.\\
 \bottomrule
 \end{xltabular}
 }
@@ -21788,6 +21812,10 @@ type the word.
 \textbf{Setting} & \textbf{Default} & \textbf{Values} & \textbf{What it changes}\\
 \midrule
 \endhead
+\texttt{*synta\codebreak{}x-\codebreak{}tree-\codebreak{}indica\codebreak{}tor*} & \texttt{"T"} & nil, or text & What the mode line shows after \textbf{LANGUAGE-SERVER-INDICATOR} while the buffer’s text is parsed by its tree-sitter grammar into a syntax tree, which colours it and moves by its structure.\\
+\texttt{*tab-\codebreak{}key-\codebreak{}action*} & \texttt{:compl\codebreak{}ete} & :complete, t, nil & What M-x indent-for-tab-command does where the major mode indents lines (Lisp, Rust, C, shell scripts).\\
+\texttt{*tab-\codebreak{}width*} & \texttt{4} & a whole number from 1 to 64 & The columns from one tab stop to the next: a tab character shows its text on at the next stop, and M-x indent-for-tab-command goes on to it.\\
+\texttt{*tab-\codebreak{}width-\codebreak{}modes*} & \texttt{nil} & a list, each a pair (A . B), A a symbol and B a whole number from 1 to 64 & The columns from one tab stop to the next for major modes and the modes made from them, the nearest mode counting first; other buffers have \textbf{tab-width}.\\
 \texttt{*termi\codebreak{}nal-\codebreak{}compre\codebreak{}ss-\codebreak{}after*} & \texttt{10} & nil, or a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years & How long a terminal’s program has printed nothing before its scrollback is compressed, in the background, a little at a time, so that a terminal with a long history holds a fraction of the memory.\\
 \texttt{*termi\codebreak{}nal-\codebreak{}editor\codebreak{}-\codebreak{}keys*} & \texttt{("C-x" "M-x" "C-g" "C-\codebreak{}\textbackslash{}\textbackslash{}" "C-q" "C-\codebreak{}s")} & a list, each text & Keys that stay the editor’s while you type into a terminal (M-x terminal).\\
 \texttt{*termi\codebreak{}nal-\codebreak{}paste-\codebreak{}keys*} & \texttt{("C-V" "S-<in\codebreak{}sert>")} & a list, each text & Keys that paste into a terminal while you type there (M-x terminal-paste): the text copied last, in Tuatara or another program, marked as pasted for a program that asks (a shell then runs none of its lines until you press RET).\\
@@ -21948,7 +21976,7 @@ none & \texttt{M-c} & \texttt{capitalize-\codebreak{}word} & Capitalise the next
 none & \texttt{C-x T o} & \texttt{centred-\codebreak{}text-\codebreak{}mode} & Show the text of the current buffer in a column of \textbf{CENTRED-TEXT-WIDTH} columns in the middle of the window, blank margins either side, or as it was: for writing and reading with nothing else about.\\
 none & \texttt{M-x check-\codebreak{}health} & \texttt{check-\codebreak{}health} & Show what each language and major mode has here.\\
 none & \texttt{C-x r c} & \texttt{clear-\codebreak{}rectangle} & Blank out the rectangle between the mark and point: its columns become spaces on each line, so that what comes after stays where it was; a line that ends inside the block is cut at its left column instead, leaving no spaces at its end, and a line shorter than the block is left alone.\\
-none & \texttt{M-;} & \texttt{comment-\codebreak{}dwim} & Comment what suits where point is (M-;): with a region, its lines, or uncomment them when they all are (as M-x toggle-comment-lines-ret); on a line with a comment, go into it; on a blank line, begin a comment; after code, begin one at the line’s end, at \textbf{COMMENT-COLUMN}.\\
+none & \texttt{M-x colour-\codebreak{}codes-\codebreak{}mode} & \texttt{colour-\codebreak{}codes-\codebreak{}mode} & Show each colour written as \#RRGGBB or \#RGB in the current buffer on that colour, or stop: its text in the window’s text or ground colour, whichever reads better on it.\\
 \bottomrule
 \end{xltabular}
 }
@@ -21959,6 +21987,7 @@ none & \texttt{M-;} & \texttt{comment-\codebreak{}dwim} & Comment what suits whe
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{M-;} & \texttt{comment-\codebreak{}dwim} & Comment what suits where point is (M-;): with a region, its lines, or uncomment them when they all are (as M-x toggle-comment-lines-ret); on a line with a comment, go into it; on a blank line, begin a comment; after code, begin one at the line’s end, at \textbf{COMMENT-COLUMN}.\\
 none & \texttt{M-x compile} & \texttt{compile} & Run a command asked for, a build or the tests (make -k, cargo build, pytest), with your shell from the root of the project the current buffer’s file is in (see \textbf{PROJECT-ROOT-MARKERS}), or from its directory when it is in none, and show what it prints in \textbf{compile} as it comes, the editor free meanwhile.\\
 none & \texttt{C-M-/}, \texttt{C-z M-/} & \texttt{complete-\codebreak{}word} & List the words in the buffers that start with the text before point beside the cursor, the nearest first, each with the buffer it is in when that is not this one; M-/ puts them in one after another.\\
 none & \texttt{C-M-i}, \texttt{M-TAB} & \texttt{completion-\codebreak{}at-\codebreak{}point} & Complete the word at point from a list beside it.\\
@@ -21998,7 +22027,6 @@ none & \texttt{M-x cursors-\codebreak{}open-\codebreak{}below} & \texttt{cursors
 none & \texttt{M-x cursors-\codebreak{}quit} & \texttt{cursors-\codebreak{}quit} & End the cursors, keeping what they changed.\\
 none & \texttt{M-x cursors-\codebreak{}redo} & \texttt{cursors-\codebreak{}redo} & Redo, keeping the cursors.\\
 none & \texttt{M-x cursors-\codebreak{}repeat} & \texttt{cursors-\codebreak{}repeat} & Run the cursors’ last command again at every cursor, with the count it had: a motion, a selection, or deleting, pasting, killing and banking.\\
-none & \texttt{M-x cursors-\codebreak{}replay} & \texttt{cursors-\codebreak{}replay} & Run the command of the keys just pressed at every cursor: the NORMAL state motion or selection they are on, or in a mark run, the run’s.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22009,6 +22037,7 @@ none & \texttt{M-x cursors-\codebreak{}replay} & \texttt{cursors-\codebreak{}rep
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{M-x cursors-\codebreak{}replay} & \texttt{cursors-\codebreak{}replay} & Run the command of the keys just pressed at every cursor: the NORMAL state motion or selection they are on, or in a mark run, the run’s.\\
 none & \texttt{M-x cursors-\codebreak{}run-\codebreak{}step-\codebreak{}back} & \texttt{cursors-\codebreak{}run-\codebreak{}step-\codebreak{}back} & Put every cursor’s selection back where the run’s last press found it.\\
 none & \texttt{M-x cursors-\codebreak{}run-\codebreak{}step-\codebreak{}forward} & \texttt{cursors-\codebreak{}run-\codebreak{}step-\codebreak{}forward} & Put every cursor’s selection forward again, a step u took back.\\
 none & \texttt{M-x cursors-\codebreak{}run-\codebreak{}toggle} & \texttt{cursors-\codebreak{}run-\codebreak{}toggle} & Start a mark run at every cursor, or end it and let go of the selections: each cursor keeps what it selected, or selects its word, and the run’s keys w W b B s S grow and h l g h g l * adjust every selection at once; u and U step them back and forward.\\
@@ -22048,7 +22077,6 @@ none & \texttt{M-x describe-\codebreak{}face} & \texttt{describe-\codebreak{}fac
 none & \texttt{M-x describe-\codebreak{}file-\codebreak{}local-\codebreak{}settings} & \texttt{describe-\codebreak{}file-\codebreak{}local-\codebreak{}settings} & Show how a file names settings for itself, on its first line between -\textbf{- and -}- or in a Local Variables: block near its end: where each may stand, the settings that are taken and the values they take, and what is left alone and why.\\
 none & \texttt{C-h f} & \texttt{describe-\codebreak{}function} & Show what a function, macro or command does: its parameters, its documentation, the keys that run it when it is a command, and where it is defined, the file a link that shows the definition.\\
 none & \texttt{M-x describe-\codebreak{}inline-\codebreak{}picture-\codebreak{}settings} & \texttt{describe-\codebreak{}inline-\codebreak{}picture-\codebreak{}settings} & Show what a note writes to have its pictures and formulas shown among its lines: how the \#+ATTR\_ORG: line above a picture sizes and places it, which links and formulas are shown as pictures in Org, Markdown and \LaTeX{} files, the keys that show and resize them, and the settings that change them.\\
-none & \texttt{C-h I} & \texttt{describe-\codebreak{}input-\codebreak{}method} & Show an input method’s rules, the keys typed in turn and what they give: this buffer’s, else one asked for.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22059,6 +22087,7 @@ none & \texttt{C-h I} & \texttt{describe-\codebreak{}input-\codebreak{}method} &
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{C-h I} & \texttt{describe-\codebreak{}input-\codebreak{}method} & Show an input method’s rules, the keys typed in turn and what they give: this buffer’s, else one asked for.\\
 none & \texttt{C-h k} & \texttt{describe-\codebreak{}key} & Read a key sequence and show the command it runs and that command’s documentation, the question taken away once the keys are read.\\
 none & \texttt{C-h C-w} & \texttt{describe-\codebreak{}no-\codebreak{}warranty} & Show the part of the licence that says Tuatara comes with no warranty.\\
 none & \texttt{M-x describe-\codebreak{}org-\codebreak{}keyword-\codebreak{}settings} & \texttt{describe-\codebreak{}org-\codebreak{}keyword-\codebreak{}settings} & Show every \#+KEYWORD line an Org note may hold that Tuatara reads, and the words of \#+OPTIONS: and \#+STARTUP: lines: what each does, what holds when a note does not give it, and which are Tuatara’s own, which other programs that read Org notes ignore.\\
@@ -22098,7 +22127,6 @@ none & \texttt{M-x export-\codebreak{}template-\codebreak{}from-\codebreak{}late
 \texttt{g Q} & \texttt{M-q} & \texttt{fill-\codebreak{}paragraph} & Fill the paragraph at point: its words re-flowed so that no line passes the fill column (80, \textbf{FILL-COLUMN}, or the buffer’s own), the text before them on each line kept (an indentation, a comment’s ;;, a quotation’s >).\\
 \texttt{g q} & \texttt{C-z g q} & \texttt{fill-\codebreak{}region} & Fill the lines the selection touches, each paragraph in them as fill-paragraph fills one, the lines before and after the selection left as they are: the column asked for first, or given by a count, and kept as the buffer’s.\\
 none & \texttt{C-x C-f} & \texttt{find-\codebreak{}file} & Visit a file, completing its name against the directory being typed.\\
-none & \texttt{C-x n f} & \texttt{find-\codebreak{}file-\codebreak{}formatted} & Visit a file, or make a new one with a formatted name.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22109,6 +22137,7 @@ none & \texttt{C-x n f} & \texttt{find-\codebreak{}file-\codebreak{}formatted} &
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{C-x n f} & \texttt{find-\codebreak{}file-\codebreak{}formatted} & Visit a file, or make a new one with a formatted name.\\
 none & \texttt{C-x 5 f} & \texttt{find-\codebreak{}file-\codebreak{}other-\codebreak{}frame} & Visit a file in another frame and work in it, asking for its name as C-x C-f does; a directory is listed there.\\
 none & \texttt{C-x 4 f} & \texttt{find-\codebreak{}file-\codebreak{}other-\codebreak{}window} & Visit a file in another window and select it, completing its name as find-file does.\\
 none & \texttt{M-x find-\codebreak{}file-\codebreak{}safely} & \texttt{find-\codebreak{}file-\codebreak{}safely} & Open a file safely, for looking at a file from a source you do not trust: read-only, with no major mode, no hooks and no version control, so that nothing in the file is acted on; its file system left exactly as it was (no copy beside it), and its access time too where the system allows.\\
@@ -22148,7 +22177,6 @@ none & \texttt{M-x git-\codebreak{}blame} & \texttt{git-\codebreak{}blame} & Lis
 none & \texttt{M-x git-\codebreak{}branch-\codebreak{}and-\codebreak{}checkout} & \texttt{git-\codebreak{}branch-\codebreak{}and-\codebreak{}checkout} & Make a new branch, asked for, starting at a revision asked for (the branch checked out when nothing is typed), and check it out.\\
 none & \texttt{M-x git-\codebreak{}branch-\codebreak{}create} & \texttt{git-\codebreak{}branch-\codebreak{}create} & Make a new branch, asked for, starting at a revision asked for, without checking it out.\\
 none & \texttt{M-x git-\codebreak{}branch-\codebreak{}delete} & \texttt{git-\codebreak{}branch-\codebreak{}delete} & Delete a branch, asked for, not the one checked out: one with commits no other branch has is deleted only after asking again, as they would be found only in git’s reflog then.\\
-none & \texttt{b}, \texttt{C-c b} & \texttt{git-\codebreak{}branch-\codebreak{}menu} & Open the branch menu: check out a branch or a revision, make one (checked out or not, or spun off with the work not pushed), rename, move, delete one, or set its upstream.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22159,6 +22187,7 @@ none & \texttt{b}, \texttt{C-c b} & \texttt{git-\codebreak{}branch-\codebreak{}m
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{b}, \texttt{C-c b} & \texttt{git-\codebreak{}branch-\codebreak{}menu} & Open the branch menu: check out a branch or a revision, make one (checked out or not, or spun off with the work not pushed), rename, move, delete one, or set its upstream.\\
 none & \texttt{M-x git-\codebreak{}branch-\codebreak{}rename} & \texttt{git-\codebreak{}branch-\codebreak{}rename} & Rename a branch, asked for (the one checked out when nothing is typed), to a name asked for.\\
 none & \texttt{M-x git-\codebreak{}branch-\codebreak{}reset} & \texttt{git-\codebreak{}branch-\codebreak{}reset} & Move a branch, asked for, to a revision asked for, after asking: the branch checked out keeps the changes not committed (git refuses when they would be lost); its commits after the revision stay in git’s reflog.\\
 none & \texttt{M-x git-\codebreak{}branch-\codebreak{}set-\codebreak{}upstream} & \texttt{git-\codebreak{}branch-\codebreak{}set-\codebreak{}upstream} & Set the upstream of a branch, asked for (the one checked out when nothing is typed), to a branch of a remote asked for: the one pull brings from and push sends to, and the status counts ahead and behind of.\\
@@ -22198,7 +22227,6 @@ none & \texttt{M-x git-\codebreak{}file-\codebreak{}menu} & \texttt{git-\codebre
 none & \texttt{M-x git-\codebreak{}format-\codebreak{}patch} & \texttt{git-\codebreak{}format-\codebreak{}patch} & Write the commits after a revision asked for as patch files, a commit a file, in a directory asked for; the patch menu’s switches number them, add a cover letter, or sign them off (those for applying are left out).\\
 none & \texttt{M-x git-\codebreak{}ignore-\codebreak{}directory} & \texttt{git-\codebreak{}ignore-\codebreak{}directory} & Have git ignore a pattern asked for in the .gitignore of the current file’s directory.\\
 none & \texttt{i}, \texttt{C-c i} & \texttt{git-\codebreak{}ignore-\codebreak{}menu} & Open the ignore menu: have git ignore a file or a pattern, for everyone (.gitignore at the top or in the file’s directory) or here alone.\\
-none & \texttt{M-x git-\codebreak{}ignore-\codebreak{}private} & \texttt{git-\codebreak{}ignore-\codebreak{}private} & Have git ignore a pattern asked for here alone, in git’s own exclude file, which is never committed.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22209,6 +22237,7 @@ none & \texttt{M-x git-\codebreak{}ignore-\codebreak{}private} & \texttt{git-\co
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{M-x git-\codebreak{}ignore-\codebreak{}private} & \texttt{git-\codebreak{}ignore-\codebreak{}private} & Have git ignore a pattern asked for here alone, in git’s own exclude file, which is never committed.\\
 none & \texttt{M-x git-\codebreak{}ignore-\codebreak{}shared} & \texttt{git-\codebreak{}ignore-\codebreak{}shared} & Have git ignore a pattern asked for (the file on point’s line, or the current one, offered), in the repository’s .gitignore, committed with it.\\
 none & \texttt{M-x git-\codebreak{}log} & \texttt{git-\codebreak{}log} & List the commits of the branch checked out, the latest first, a line each (\textbf{GIT-LOG-LENGTH} of them); RET shows one.\\
 none & \texttt{M-x git-\codebreak{}log-\codebreak{}all} & \texttt{git-\codebreak{}log-\codebreak{}all} & List the commits of every reference: branches, remotes’ branches, tags, stashes.\\
@@ -22248,7 +22277,6 @@ none & \texttt{C-c C-c} & \texttt{git-\codebreak{}rebase-\codebreak{}todo-\codeb
 none & \texttt{M-x git-\codebreak{}rebase-\codebreak{}upstream} & \texttt{git-\codebreak{}rebase-\codebreak{}upstream} & Rebase the branch checked out on its upstream: its own commits made again after the upstream’s.\\
 none & \texttt{M-x git-\codebreak{}reflog} & \texttt{git-\codebreak{}reflog} & List where HEAD has been, the latest first: each commit it was at and what moved it there (a commit, a checkout, a reset), as git’s reflog keeps it.\\
 none & \texttt{M-x git-\codebreak{}remote-\codebreak{}add} & \texttt{git-\codebreak{}remote-\codebreak{}add} & Add a remote: a name asked for (origin when nothing is typed and there is none) and its address; its branches are fetched with f e.\\
-none & \texttt{M}, \texttt{C-c M} & \texttt{git-\codebreak{}remote-\codebreak{}menu} & Open the remote menu: add a remote, rename one, give it a new address, remove it, or forget its branches gone.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22259,6 +22287,7 @@ none & \texttt{M}, \texttt{C-c M} & \texttt{git-\codebreak{}remote-\codebreak{}m
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{M}, \texttt{C-c M} & \texttt{git-\codebreak{}remote-\codebreak{}menu} & Open the remote menu: add a remote, rename one, give it a new address, remove it, or forget its branches gone.\\
 none & \texttt{M-x git-\codebreak{}remote-\codebreak{}prune} & \texttt{git-\codebreak{}remote-\codebreak{}prune} & Forget the branches of a remote, asked for, that it no longer has.\\
 none & \texttt{M-x git-\codebreak{}remote-\codebreak{}remove} & \texttt{git-\codebreak{}remote-\codebreak{}remove} & Remove a remote, asked for, after asking: its branches here go with it.\\
 none & \texttt{M-x git-\codebreak{}remote-\codebreak{}rename} & \texttt{git-\codebreak{}remote-\codebreak{}rename} & Rename a remote, asked for, to a name asked for.\\
@@ -22298,7 +22327,6 @@ none & \texttt{M-x git-\codebreak{}stash} & \texttt{git-\codebreak{}stash} & Put
 none & \texttt{M-x git-\codebreak{}stash-\codebreak{}apply} & \texttt{git-\codebreak{}stash-\codebreak{}apply} & Bring the changes of a stash, asked for, back into the files, the stash kept; git says when they meet changes of their own.\\
 none & \texttt{M-x git-\codebreak{}stash-\codebreak{}branch} & \texttt{git-\codebreak{}stash-\codebreak{}branch} & Make a new branch, asked for, of a stash, asked for: checked out at the commit the stash was made on, its changes brought back, the stash dropped.\\
 none & \texttt{M-x git-\codebreak{}stash-\codebreak{}drop} & \texttt{git-\codebreak{}stash-\codebreak{}drop} & Drop a stash, asked for, after asking: its changes are gone.\\
-none & \texttt{M-x git-\codebreak{}stash-\codebreak{}index} & \texttt{git-\codebreak{}stash-\codebreak{}index} & Put only what is staged aside as a stash, with a message asked for; the changes not staged stay.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22309,6 +22337,7 @@ none & \texttt{M-x git-\codebreak{}stash-\codebreak{}index} & \texttt{git-\codeb
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{M-x git-\codebreak{}stash-\codebreak{}index} & \texttt{git-\codebreak{}stash-\codebreak{}index} & Put only what is staged aside as a stash, with a message asked for; the changes not staged stay.\\
 none & \texttt{M-x git-\codebreak{}stash-\codebreak{}keep-\codebreak{}index} & \texttt{git-\codebreak{}stash-\codebreak{}keep-\codebreak{}index} & Put every change aside as a stash, with a message asked for, keeping what is staged in place in the files and staged.\\
 none & \texttt{z}, \texttt{C-c z} & \texttt{git-\codebreak{}stash-\codebreak{}menu} & Open the stash menu: put changes aside (all, only what is staged, or keeping it), apply, pop, drop or show a stash, or make a branch of one.\\
 none & \texttt{M-x git-\codebreak{}stash-\codebreak{}pop} & \texttt{git-\codebreak{}stash-\codebreak{}pop} & Bring the changes of a stash, asked for, back into the files and drop it; one whose changes meet others is kept, said so.\\
@@ -22340,6 +22369,7 @@ none & \texttt{Z}, \texttt{C-c Z} & \texttt{git-\codebreak{}worktree-\codebreak{
 none & \texttt{M-x git-\codebreak{}worktree-\codebreak{}move} & \texttt{git-\codebreak{}worktree-\codebreak{}move} & Move a worktree, asked for, not the main one, to a directory asked for.\\
 none & \texttt{M-x git-\codebreak{}worktree-\codebreak{}status} & \texttt{git-\codebreak{}worktree-\codebreak{}status} & Show the status of a worktree, asked for, as C-x g shows a repository’s.\\
 none & \texttt{M-x global-\codebreak{}centred-\codebreak{}text-\codebreak{}mode} & \texttt{global-\codebreak{}centred-\codebreak{}text-\codebreak{}mode} & Show the text in a column in the middle of the window, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-CENTRED-TEXT-MODE} in the init file keeps it); a buffer that chose with C-x T o, and the modes \textbf{CENTRED-TEXT-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
+none & \texttt{M-x global-\codebreak{}colour-\codebreak{}codes-\codebreak{}mode} & \texttt{global-\codebreak{}colour-\codebreak{}codes-\codebreak{}mode} & Show colours written as \#RRGGBB on their colour, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-COLOUR-CODES-MODE} in the init file keeps it); a buffer that chose with M-x colour-codes-mode, and the modes \textbf{COLOUR-CODES-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
 none & \texttt{M-x global-\codebreak{}current-\codebreak{}column-\codebreak{}mode} & \texttt{global-\codebreak{}current-\codebreak{}column-\codebreak{}mode} & Highlight the column point is in, down the window, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-CURRENT-COLUMN-MODE} in the init file keeps it); a buffer that chose with C-x T c, and the modes \textbf{CURRENT-COLUMN-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
 none & \texttt{M-x global-\codebreak{}current-\codebreak{}line-\codebreak{}mode} & \texttt{global-\codebreak{}current-\codebreak{}line-\codebreak{}mode} & Highlight the line point is on, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-CURRENT-LINE-MODE} in the init file keeps it); a buffer that chose with C-x T h, and the modes \textbf{CURRENT-LINE-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
 none & \texttt{M-x global-\codebreak{}display-\codebreak{}fill-\codebreak{}column-\codebreak{}mode} & \texttt{global-\codebreak{}display-\codebreak{}fill-\codebreak{}column-\codebreak{}mode} & Mark the fill column with a line down the window, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-DISPLAY-FILL-COLUMN-MODE} in the init file keeps it); a buffer that chose with C-x T v, and the modes \textbf{DISPLAY-FILL-COLUMN-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
@@ -22347,8 +22377,6 @@ none & \texttt{M-x global-\codebreak{}display-\codebreak{}line-\codebreak{}numbe
 none & \texttt{M-x global-\codebreak{}inline-\codebreak{}pictures-\codebreak{}mode} & \texttt{global-\codebreak{}inline-\codebreak{}pictures-\codebreak{}mode} & Show the pictures a buffer links to and its formulas among its lines, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-INLINE-PICTURES-MODE} in the init file keeps it); a buffer that chose with C-x T p, and the modes \textbf{INLINE-PICTURES-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
 none & \texttt{M-x global-\codebreak{}invisible-\codebreak{}characters-\codebreak{}mode} & \texttt{global-\codebreak{}invisible-\codebreak{}characters-\codebreak{}mode} & Show the characters that draw nothing as their codes, <FEFF> for the byte-order mark, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-INVISIBLE-CHARACTERS-MODE} in the init file keeps it); a buffer that chose with C-x T i, and the modes \textbf{INVISIBLE-CHARACTERS-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
 none & \texttt{M-x global-\codebreak{}soft-\codebreak{}wrap-\codebreak{}mode} & \texttt{global-\codebreak{}soft-\codebreak{}wrap-\codebreak{}mode} & Wrap long lines at a word’s edge, at the fill column, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-SOFT-WRAP-MODE} in the init file keeps it); a buffer that chose with C-x T l, and the modes \textbf{SOFT-WRAP-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
-none & \texttt{M-x global-\codebreak{}spellcheck-\codebreak{}mode} & \texttt{global-\codebreak{}spellcheck-\codebreak{}mode} & Mark the words spelt wrong, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-SPELLCHECK-MODE} in the init file keeps it); a buffer that chose with M-x spellcheck-mode, and the modes \textbf{SPELLCHECK-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
-none & \texttt{M-x global-\codebreak{}text-\codebreak{}direction-\codebreak{}mode} & \texttt{global-\codebreak{}text-\codebreak{}direction-\codebreak{}mode} & Show right-to-left text in the order it is read, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-TEXT-DIRECTION-MODE} in the init file keeps it); a buffer that chose with M-x text-direction-mode, and the modes \textbf{TEXT-DIRECTION-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22359,6 +22387,8 @@ none & \texttt{M-x global-\codebreak{}text-\codebreak{}direction-\codebreak{}mod
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{M-x global\codebreak{}-\codebreak{}spellc\codebreak{}heck-\codebreak{}mode} & \texttt{global\codebreak{}-\codebreak{}spellc\codebreak{}heck-\codebreak{}mode} & Mark the words spelt wrong, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-SPELLCHECK-MODE} in the init file keeps it); a buffer that chose with M-x spellcheck-mode, and the modes \textbf{SPELLCHECK-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
+none & \texttt{M-x global\codebreak{}-\codebreak{}text-\codebreak{}direct\codebreak{}ion-\codebreak{}mode} & \texttt{global\codebreak{}-\codebreak{}text-\codebreak{}direct\codebreak{}ion-\codebreak{}mode} & Show right-to-left text in the order it is read, in every buffer, or stop, while the editor runs (\textbf{GLOBAL-TEXT-DIRECTION-MODE} in the init file keeps it); a buffer that chose with M-x text-direction-mode, and the modes \textbf{TEXT-DIRECTION-MODES} names, keep theirs; with a count, on when it is positive, off when it is zero or less.\\
 \texttt{:} & \texttt{M-g g} & \texttt{goto-\codebreak{}line} & Move point to the start of a line number read from the minibuffer, the first line numbered as \textbf{LINE-NUMBER-START} says (1 as standard), the mark left where it was unless the region is active; a number past the last line goes to the last, one below the first is refused.\\
 none & \texttt{M-x gpg-\codebreak{}choose\codebreak{}-\codebreak{}encryp\codebreak{}tion-\codebreak{}keys} & \texttt{gpg-\codebreak{}choose\codebreak{}-\codebreak{}encryp\codebreak{}tion-\codebreak{}keys} & Choose again whom the encrypted file shown is encrypted to, or a passphrase, in the minibuffer: from its next save it is encrypted so.\\
 none & \texttt{M-x gpg-\codebreak{}copy-\codebreak{}to-\codebreak{}clipbo\codebreak{}ard} & \texttt{gpg-\codebreak{}copy-\codebreak{}to-\codebreak{}clipbo\codebreak{}ard} & Put the text copied last on the system clipboard, even text of an encrypted file, which is otherwise kept within Tuatara: other programs (clipboard managers among them) can then read it, and keep it.\\
@@ -22397,8 +22427,6 @@ none & \texttt{M-x insert\codebreak{}-\codebreak{}format\codebreak{}ted-\codebre
 none & \texttt{M-x insert\codebreak{}-\codebreak{}format\codebreak{}ted-\codebreak{}files-\codebreak{}block} & \texttt{insert\codebreak{}-\codebreak{}format\codebreak{}ted-\codebreak{}files-\codebreak{}block} & Put in a dynamic block holding the text of the files with formatted names whose names a regular expression matches (a block also written denote-files): the regular expression and the order of the files asked for.\\
 none & \texttt{M-x insert\codebreak{}-\codebreak{}format\codebreak{}ted-\codebreak{}links-\codebreak{}block} & \texttt{insert\codebreak{}-\codebreak{}format\codebreak{}ted-\codebreak{}links-\codebreak{}block} & Put in a dynamic block of links to the files with formatted names whose names a regular expression matches (a block also written denote-links): asked for, the files it matches listed as it is typed; the links labelled with the files’ signatures and titles.\\
 none & \texttt{M-x insert\codebreak{}-\codebreak{}format\codebreak{}ted-\codebreak{}missin\codebreak{}g-\codebreak{}links-\codebreak{}block} & \texttt{insert\codebreak{}-\codebreak{}format\codebreak{}ted-\codebreak{}missin\codebreak{}g-\codebreak{}links-\codebreak{}block} & Put in a dynamic block of links to the files with formatted names whose names a regular expression matches and that this file does not link to yet, (a block also written denote-missing-links): the regular expression asked for, the files it matches listed as it is typed.\\
-none & \texttt{C-x i} & \texttt{insert\codebreak{}-\codebreak{}format\codebreak{}ted-\codebreak{}note-\codebreak{}template} & Read a note template, or any file, into the current buffer at point: one of your templates (blank, and each file in your note templates’ directory, NOTE-TEMPLATES-DIRECTORY), \%date\% and \%author\% filled in, or with “Another file\ldots{}” any file, as it is.\\
-none & \texttt{M-x insert\codebreak{}-\codebreak{}format\codebreak{}ted-\codebreak{}sequen\codebreak{}ce-\codebreak{}block} & \texttt{insert\codebreak{}-\codebreak{}format\codebreak{}ted-\codebreak{}sequen\codebreak{}ce-\codebreak{}block} & Put in a dynamic block listing a file with a sequence for its signature and those under it (a block also written denote-sequence): the file asked for, and how many levels to list, its own the first.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22409,6 +22437,8 @@ none & \texttt{M-x insert\codebreak{}-\codebreak{}format\codebreak{}ted-\codebre
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{C-x i} & \texttt{insert-\codebreak{}formatted-\codebreak{}note-\codebreak{}template} & Read a note template, or any file, into the current buffer at point: one of your templates (blank, and each file in your note templates’ directory, NOTE-TEMPLATES-DIRECTORY), \%date\% and \%author\% filled in, or with “Another file\ldots{}” any file, as it is.\\
+none & \texttt{M-x insert-\codebreak{}formatted-\codebreak{}sequence-\codebreak{}block} & \texttt{insert-\codebreak{}formatted-\codebreak{}sequence-\codebreak{}block} & Put in a dynamic block listing a file with a sequence for its signature and those under it (a block also written denote-sequence): the file asked for, and how many levels to list, its own the first.\\
 none & \texttt{M-x insert-\codebreak{}keys-\codebreak{}counter} & \texttt{insert-\codebreak{}keys-\codebreak{}counter} & Insert the counter at point, written as M-x set-keys-counter-format set (the number alone as standard), and add 1 to it, or with a prefix argument N, add N.\\
 none & \texttt{C-c C-l} & \texttt{insert-\codebreak{}link} & Insert a link (C-c C-l in Org, Markdown and \LaTeX{} files), written as the file’s mode writes links: \texttt{[[LINK][LA\codebreak{}BEL]]} in Org, [LABEL](LINK) in Markdown, \texttt{\textbackslash{}href\{LINK\codebreak{}\}\{LABEL\}} in \LaTeX{}.\\
 none & \texttt{M-(} & \texttt{insert-\codebreak{}pair} & Put the pair of the delimiter of the key pressed around the region (M-( for parentheses), point on the first character inside; when the pair stands just outside the region already, take it off.\\
@@ -22447,18 +22477,18 @@ none & \texttt{C-c C-b} & \texttt{lisp-\codebreak{}repl-\codebreak{}change-\code
 none & \texttt{C-c C-u} & \texttt{lisp-\codebreak{}repl-\codebreak{}kill-\codebreak{}input} & Take away the input after \textbf{Lisp REPL}’s last prompt.\\
 none & \texttt{M-n} & \texttt{lisp-\codebreak{}repl-\codebreak{}next-\codebreak{}input} & Put the input after the one shown in \textbf{Lisp REPL}’s history in place of the input.\\
 none & \texttt{M-p} & \texttt{lisp-\codebreak{}repl-\codebreak{}previous-\codebreak{}input} & Put the input before the one shown in \textbf{Lisp REPL}’s history in place of the input.\\
-none & \texttt{RET} & \texttt{lisp-\codebreak{}repl-\codebreak{}return} & RET in \textbf{Lisp REPL}: after the last prompt, evaluate the input when it is whole expressions, else begin a new line of it; on an earlier input, evaluate that again.\\
-none & \texttt{C-j} & \texttt{lisp-\codebreak{}repl-\codebreak{}send-\codebreak{}input} & Evaluate the input after \textbf{Lisp REPL}’s last prompt as it is, whole or not.\\
 \bottomrule
 \end{xltabular}
 }
 
 {\footnotesize
-\begin{xltabular}{\textwidth}{@{}l >{\raggedright\arraybackslash\hsize=0.619\hsize}X l >{\raggedright\arraybackslash\hsize=1.381\hsize}X@{}}
+\begin{xltabular}{\textwidth}{@{}l l l >{\raggedright\arraybackslash\hsize=1.000\hsize}X@{}}
 \toprule
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{RET} & \texttt{lisp-\codebreak{}repl-\codebreak{}return} & RET in \textbf{Lisp REPL}: after the last prompt, evaluate the input when it is whole expressions, else begin a new line of it; on an earlier input, evaluate that again.\\
+none & \texttt{C-j} & \texttt{lisp-\codebreak{}repl-\codebreak{}send-\codebreak{}input} & Evaluate the input after \textbf{Lisp REPL}’s last prompt as it is, whole or not.\\
 none & \texttt{TAB} & \texttt{lisp-\codebreak{}repl-\codebreak{}tab} & TAB in \textbf{Lisp REPL}: where only blanks come before point on its line of the input, indent the line as Lisp (never the prompt’s line); else complete the name at point from a list beside it, as C-M-i does.\\
 none & \texttt{M-x lisp-\codebreak{}scratch} & \texttt{lisp-\codebreak{}scratch} & Show \textbf{lisp-scratch}, the Lisp buffer that is not saved, where C-x C-e evaluates in the running editor and C-j puts what the expression before point printed and its value on the lines after it; when it was killed, a new one.\\
 none & \texttt{D}, \texttt{C-c D} & \texttt{list-\codebreak{}delete-\codebreak{}marked} & Delete the marked entries of the list (>), or with none marked the one on the current line, after asking, as the list deletes, as M-x list-execute does those marked for deletion; in rimu, with C-u, for good rather than to the trash.\\
@@ -22497,8 +22527,6 @@ none & \texttt{C-c g} & \texttt{lsp-\codebreak{}find-\codebreak{}symbol} & Go to
 none & \texttt{C-c T} & \texttt{lsp-\codebreak{}find-\codebreak{}type-\codebreak{}definition} & Go to the definition of the type of the thing at point (a variable’s type, a function’s result), as its language server finds it.\\
 none & \texttt{C-c z} & \texttt{lsp-\codebreak{}fold} & Hide the lines of the block the cursor is in (a function’s body, a struct, a run of imports), as its language server knows them, under the block’s first line; on a line whose block is hidden, show it again.\\
 none & \texttt{C-c Z} & \texttt{lsp-\codebreak{}fold-\codebreak{}all} & Hide every outermost block of the file, as its language server knows them, under its first line; with any hidden, show all again.\\
-none & \texttt{M-x lsp-\codebreak{}forget-\codebreak{}project} & \texttt{lsp-\codebreak{}forget-\codebreak{}project} & Trust the current buffer’s project no more: its language servers end, and all the trust it was given goes, so that it is asked about again before any of it runs.\\
-none & \texttt{C-c c} & \texttt{lsp-\codebreak{}incoming-\codebreak{}calls} & List the places that call the function at point, as its language server knows them, in \textbf{xref}: RET goes to one.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22509,6 +22537,8 @@ none & \texttt{C-c c} & \texttt{lsp-\codebreak{}incoming-\codebreak{}calls} & Li
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{M-x lsp-\codebreak{}forget-\codebreak{}project} & \texttt{lsp-\codebreak{}forget-\codebreak{}project} & Trust the current buffer’s project no more: its language servers end, and all the trust it was given goes, so that it is asked about again before any of it runs.\\
+none & \texttt{C-c c} & \texttt{lsp-\codebreak{}incoming-\codebreak{}calls} & List the places that call the function at point, as its language server knows them, in \textbf{xref}: RET goes to one.\\
 none & \texttt{C-c i} & \texttt{lsp-\codebreak{}inlay-\codebreak{}hints-\codebreak{}mode} & Show the language servers’ inlay hints within the code, or no longer: the types of bindings, the names of the parameters arguments go to.\\
 none & \texttt{C-c n} & \texttt{lsp-\codebreak{}next-\codebreak{}diagnostic} & Go to the next place the language servers found something wrong, and say what.\\
 none & \texttt{C-c o} & \texttt{lsp-\codebreak{}organise-\codebreak{}imports} & Have the language server put the file’s imports in order, as its own action for that does it (unused ones taken out, where it does that), once it answers, when the file is still as it was asked of.\\
@@ -22547,8 +22577,6 @@ none & \texttt{C-x n l} & \texttt{match-\codebreak{}formatted-\codebreak{}files-
 none & \texttt{M-x menu-\codebreak{}describe} & \texttt{menu-\codebreak{}describe} & List in \textbf{Help} every entry of the open menu: its keys, what it says and the command or argument behind it, those not shown now too.\\
 none & \texttt{M-x menu-\codebreak{}leave} & \texttt{menu-\codebreak{}leave} & Leave the open menu, asked first when anything in it was changed; it stays open unless the answer is yes.\\
 none & \texttt{M-x menu-\codebreak{}set-\codebreak{}option} & \texttt{menu-\codebreak{}set-\codebreak{}option} & Give the option of the open menu whose key was typed a value, asked for, or take its value away when it has one, or ask it again with that value when the option says so (MENU-ENTRY-REPLACE), or say it is left out of the menu now; the menu stays open.\\
-none & \texttt{M-x menu-\codebreak{}toggle-\codebreak{}switch} & \texttt{menu-\codebreak{}toggle-\codebreak{}switch} & Turn the switch of the open menu whose key was typed on, or off, or say it is left out of the menu now; the menu stays open.\\
-none & \texttt{<drag-\codebreak{}mouse-1>} & \texttt{mouse-\codebreak{}drag-\codebreak{}region} & Select from where the first mouse button went down to where the mouse is now, point following it, in the window it went down in; held above or below that window’s text, it scrolls a line at a time.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22559,6 +22587,8 @@ none & \texttt{<drag-\codebreak{}mouse-1>} & \texttt{mouse-\codebreak{}drag-\cod
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{M-x menu-\codebreak{}toggle-\codebreak{}switch} & \texttt{menu-\codebreak{}toggle-\codebreak{}switch} & Turn the switch of the open menu whose key was typed on, or off, or say it is left out of the menu now; the menu stays open.\\
+none & \texttt{<drag-\codebreak{}mouse-1>} & \texttt{mouse-\codebreak{}drag-\codebreak{}region} & Select from where the first mouse button went down to where the mouse is now, point following it, in the window it went down in; held above or below that window’s text, it scrolls a line at a time.\\
 none & \texttt{<up-\codebreak{}mouse-1>} & \texttt{mouse-\codebreak{}release} & The first mouse button let go: a drag ends there, what it selected staying selected and becoming the desktop’s primary selection, which the middle button pastes in other programs.\\
 none & \texttt{<triple-\codebreak{}mouse-1>} & \texttt{mouse-\codebreak{}select-\codebreak{}line} & Select the line the first mouse button went down on three times, its line break too.\\
 none & \texttt{<double-\codebreak{}mouse-1>} & \texttt{mouse-\codebreak{}select-\codebreak{}word} & Select the word the first mouse button went down on twice, point at its end: the run of letters, digits and \_ there, or of spaces, or of other signs; on a bracket, the bracketed group.\\
@@ -22597,8 +22627,6 @@ none & \texttt{TAB} & \texttt{org-\codebreak{}agenda-\codebreak{}goto} & Show th
 none & \texttt{c}, \texttt{C-c c} & \texttt{org-\codebreak{}agenda-\codebreak{}goto-\codebreak{}calendar} & Show the calendar on the day of the agenda line at point.\\
 none & \texttt{g h} & \texttt{org-\codebreak{}agenda-\codebreak{}goto-\codebreak{}today} & Show the agenda’s span holding today, point on today’s date.\\
 none & \texttt{l}, \texttt{C-f}, \texttt{C-c l} & \texttt{org-\codebreak{}agenda-\codebreak{}later} & Show the agenda’s next span: the next week in a week’s agenda, the next day in a day’s.\\
-none & \texttt{M-x org-\codebreak{}agenda-\codebreak{}list} & \texttt{org-\codebreak{}agenda-\codebreak{}list} & Show the agenda of this week (or \textbf{ORG-AGENDA-SPAN}): each day with its scheduled tasks, deadlines and timestamps.\\
-none & \texttt{L}, \texttt{C-c L} & \texttt{org-\codebreak{}agenda-\codebreak{}log-\codebreak{}mode} & List what was closed and clocked on each day too, or no longer; \textbf{ORG-AGENDA-LOG-MODE} says how the agenda starts.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22609,6 +22637,8 @@ none & \texttt{L}, \texttt{C-c L} & \texttt{org-\codebreak{}agenda-\codebreak{}l
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{M-x org-\codebreak{}agenda-\codebreak{}list} & \texttt{org-\codebreak{}agenda-\codebreak{}list} & Show the agenda of this week (or \textbf{ORG-AGENDA-SPAN}): each day with its scheduled tasks, deadlines and timestamps.\\
+none & \texttt{L}, \texttt{C-c L} & \texttt{org-\codebreak{}agenda-\codebreak{}log-\codebreak{}mode} & List what was closed and clocked on each day too, or no longer; \textbf{ORG-AGENDA-LOG-MODE} says how the agenda starts.\\
 none & \texttt{C-c M}, \texttt{C-x a m} & \texttt{org-\codebreak{}agenda-\codebreak{}month-\codebreak{}view} & Show the agenda of a month: the month of the day at point in the agenda, else this month.\\
 none & \texttt{g l} & \texttt{org-\codebreak{}agenda-\codebreak{}previous-\codebreak{}view} & Go back to the view or span the agenda showed before this one, point on the line it was on, as cd - goes back to the directory before: pressed again, return.\\
 none & \texttt{C-c C-w} & \texttt{org-\codebreak{}agenda-\codebreak{}refile} & Move the entry on the agenda’s line under another heading, as C-c C-w moves one.\\
@@ -22647,8 +22677,6 @@ none & \texttt{M-x org-\codebreak{}clock-\codebreak{}report} & \texttt{org-\code
 none & \texttt{TAB} & \texttt{org-\codebreak{}cycle} & On a headline, fold its subtree to its headline alone, then show its children’s headlines, then all of it, and fold it again, a step each time.\\
 none & \texttt{M-x org-\codebreak{}cycle-\codebreak{}list-\codebreak{}bullet} & \texttt{org-\codebreak{}cycle-\codebreak{}list-\codebreak{}bullet} & Give the list point is in its next kind of bullet (C-c -): - to + to * to 1.\\
 none & \texttt{M-x org-\codebreak{}date-\codebreak{}choose-\codebreak{}mark} & \texttt{org-\codebreak{}date-\codebreak{}choose-\codebreak{}mark} & In Org’s date question, answered in the calendar: mark the calendar’s day, beside those marked where the question takes several days, else in place of the one marked.\\
-none & \texttt{M-x org-\codebreak{}date-\codebreak{}choose-\codebreak{}unmark} & \texttt{org-\codebreak{}date-\codebreak{}choose-\codebreak{}unmark} & In Org’s date question, answered in the calendar: take the mark off the calendar’s day.\\
-none & \texttt{M-x org-\codebreak{}date-\codebreak{}choose-\codebreak{}write} & \texttt{org-\codebreak{}date-\codebreak{}choose-\codebreak{}write} & In Org’s date question, answered in the calendar: write the days chosen at the prompt (the calendar’s day when none is marked), to add a time or a repeat to; RET there takes it.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22659,6 +22687,8 @@ none & \texttt{M-x org-\codebreak{}date-\codebreak{}choose-\codebreak{}write} & 
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{M-x org-\codebreak{}date-\codebreak{}choose\codebreak{}-\codebreak{}unmark} & \texttt{org-\codebreak{}date-\codebreak{}choose\codebreak{}-\codebreak{}unmark} & In Org’s date question, answered in the calendar: take the mark off the calendar’s day.\\
+none & \texttt{M-x org-\codebreak{}date-\codebreak{}choose\codebreak{}-\codebreak{}write} & \texttt{org-\codebreak{}date-\codebreak{}choose\codebreak{}-\codebreak{}write} & In Org’s date question, answered in the calendar: write the days chosen at the prompt (the calendar’s day when none is marked), to add a time or a repeat to; RET there takes it.\\
 none & \texttt{C-c C-x C-u} & \texttt{org-\codebreak{}dblock\codebreak{}-\codebreak{}update} & Make the dynamic block point is in again (C-c C-x C-u): the text between \#+BEGIN: and \#+END: written anew by the writer \#+BEGIN: names, in the background, the editor free meanwhile.\\
 none & \texttt{C-c C-d} & \texttt{org-\codebreak{}deadline} & Give the task point is under a deadline (C-c C-d): the date asked for as M-x org-schedule asks it, DEADLINE: on its planning line, a repeater and warning it had kept.\\
 none & \texttt{M-S-<up>} & \texttt{org-\codebreak{}delete\codebreak{}-\codebreak{}row} & In an Org table, delete the row point is in (M-S-<up>).\\
@@ -22697,8 +22727,6 @@ none & \texttt{M-h}, \texttt{M-<left>} & \texttt{org-\codebreak{}promote} & In a
 none & \texttt{M-H}, \texttt{M-S-<l\codebreak{}eft>} & \texttt{org-\codebreak{}promot\codebreak{}e-\codebreak{}subtree} & In an Org table, delete the column; on a list item, set it out a level with the items under it; else promote the subtree (M-H).\\
 none & \texttt{C-c C-w} & \texttt{org-\codebreak{}refile} & Move the heading point is under, with all under it, to another heading: chosen by its path (agenda.org/Commitments and Jobs) among the headings \textbf{ORG-REFILE-TARGETS} offers, put at the end of what is under it, a level below; a clock running in it goes on there.\\
 none & \texttt{C-c C-x w} & \texttt{org-\codebreak{}resize\codebreak{}-\codebreak{}picture} & Make the picture on this line, or after the \#+ATTR\_ORG: line point is on, wider or narrower by the last key that ran it: + or = a step wider (\textbf{ORG-PICTURE-STEP}), - a step narrower, 0 back to the width it has when none is written; any other key shows it and says its width.\\
-none & \texttt{RET} & \texttt{org-\codebreak{}return} & RET in Org: on a link, follow it (\textbf{org-return-follows-link}); in a table, go to the row below, aligned; else a new line, as RET does in text.\\
-none & \texttt{C-c -} & \texttt{org-\codebreak{}rule-\codebreak{}or-\codebreak{}bullet} & Do what Org’s C-c - does where point is: in a table, a rule line below the row (org-table-insert-hline); in a list, the next kind of bullet (org-cycle-list-bullet).\\
 \bottomrule
 \end{xltabular}
 }
@@ -22709,6 +22737,8 @@ none & \texttt{C-c -} & \texttt{org-\codebreak{}rule-\codebreak{}or-\codebreak{}
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{RET} & \texttt{org-\codebreak{}return} & RET in Org: on a link, follow it (\textbf{org-return-follows-link}); in a table, go to the row below, aligned; else a new line, as RET does in text.\\
+none & \texttt{C-c -} & \texttt{org-\codebreak{}rule-\codebreak{}or-\codebreak{}bullet} & Do what Org’s C-c - does where point is: in a table, a rule line below the row (org-table-insert-hline); in a list, the next kind of bullet (org-cycle-list-bullet).\\
 none & \texttt{M-x org-\codebreak{}save-\codebreak{}all-\codebreak{}org-\codebreak{}buffers} & \texttt{org-\codebreak{}save-\codebreak{}all-\codebreak{}org-\codebreak{}buffers} & Save every Org buffer with changes not saved: those the agenda changed among them, and any other.\\
 none & \texttt{C-c C-s} & \texttt{org-\codebreak{}schedule} & Schedule the task point is under (C-c C-s): the date is asked for (fri, +3d, 10-15, sep 30, 2026-12-24 14:00), what it reads shown as it is typed, and SCHEDULED: goes on its planning line, a repeater and warning it had kept.\\
 none & \texttt{M-x org-\codebreak{}scratch} & \texttt{org-\codebreak{}scratch} & Show \textbf{org-scratch}, the Org buffer for notes that are not saved; when it was killed, a new one.\\
@@ -22747,8 +22777,6 @@ none & \texttt{p}, \texttt{C-c p} & \texttt{pdf-\codebreak{}view-\codebreak{}fit
 none & \texttt{w}, \texttt{C-c w} & \texttt{pdf-\codebreak{}view-\codebreak{}fit-\codebreak{}width} & Draw the PDF’s pages as wide as the window, to scroll down.\\
 none & \texttt{g p} & \texttt{pdf-\codebreak{}view-\codebreak{}goto-\codebreak{}page} & Turn to a page of the PDF by its number, asked for; in its text, go to where it begins.\\
 none & \texttt{g l} & \texttt{pdf-\codebreak{}view-\codebreak{}last-\codebreak{}page} & Turn to the last page of the PDF.\\
-none & \texttt{l}, \texttt{C-f}, \texttt{C-c l} & \texttt{pdf-\codebreak{}view-\codebreak{}next-\codebreak{}page} & Turn to the next page of the PDF: the one in the current buffer, or else the first one another window shows, so that a PDF beside the text it was made from is read on without leaving that text.\\
-none & \texttt{g e} & \texttt{pdf-\codebreak{}view-\codebreak{}page-\codebreak{}end} & Show the bottom of the page.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22759,6 +22787,8 @@ none & \texttt{g e} & \texttt{pdf-\codebreak{}view-\codebreak{}page-\codebreak{}
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{l}, \texttt{C-f}, \texttt{C-c l} & \texttt{pdf-\codebreak{}view-\codebreak{}next-\codebreak{}page} & Turn to the next page of the PDF: the one in the current buffer, or else the first one another window shows, so that a PDF beside the text it was made from is read on without leaving that text.\\
+none & \texttt{g e} & \texttt{pdf-\codebreak{}view-\codebreak{}page-\codebreak{}end} & Show the bottom of the page.\\
 none & \texttt{g g} & \texttt{pdf-\codebreak{}view-\codebreak{}page-\codebreak{}top} & Show the top of the page.\\
 none & \texttt{h}, \texttt{C-b}, \texttt{C-c h} & \texttt{pdf-\codebreak{}view-\codebreak{}previous-\codebreak{}page} & Turn to the page before in the PDF: the one in the current buffer, or else the first one another window shows.\\
 none & \texttt{<wheel-\codebreak{}up>}, \texttt{<wheel-\codebreak{}down>} & \texttt{pdf-\codebreak{}view-\codebreak{}scroll-\codebreak{}by-\codebreak{}wheel} & Scroll the page as the mouse wheel turned, as M-x pdf-view-scroll-down and M-x pdf-view-scroll-up do: down for <wheel-down>, on to the next page at a page’s end (each turn a page, the page fitted whole), up for <wheel-up>.\\
@@ -22797,8 +22827,6 @@ none & \texttt{M-x regex-\codebreak{}search-\codebreak{}backward-\codebreak{}tho
 none & \texttt{C-s} & \texttt{regex-\codebreak{}search-\codebreak{}forward} & Search forward as you type for a regular expression (Perl-compatible regular expression (PCRE) syntax); a pattern without upper-case letters ignores case, unless it names a case: \texttt{[[:\codebreak{}upper:]]}, \texttt{[[:\codebreak{}lower:]]}, \texttt{\textbackslash{}p\{Lu\}}, \texttt{\textbackslash{}p\{Ll\}} and \texttt{\textbackslash{}p\{Lt\}} heed it, as a capital letter does.\\
 none & \texttt{M-x regex-\codebreak{}search-\codebreak{}forward-\codebreak{}thorough} & \texttt{regex-\codebreak{}search-\codebreak{}forward-\codebreak{}thorough} & Search forward as regex-search-forward does, finding every match of up to a megabyte (about a million characters of ASCII) whole however many lines it spans, where regex-search-forward may miss one of more than 4 KB that runs across lines and needs text further on (a block of lines matched by \texttt{BEGIN[\textbackslash{}s\textbackslash{}S]*?END}, say).\\
 none & \texttt{C-x r +} & \texttt{register-\codebreak{}add} & Add to what a register keeps: a number grows by the prefix argument (1 without one, below 0 to take away), text has the selected text put after it.\\
-none & \texttt{C-x r s} & \texttt{register-\codebreak{}copy} & Keep the selection under a character you type, as long as the editor runs: the text between point and mark, or the block of columns when a rectangle is selected (C-x r SPC).\\
-none & \texttt{C-x r i} & \texttt{register-\codebreak{}insert} & Put what a register keeps into the text at point, asked for by its character: text as it was, with point after it and the mark before; a block (C-x r s of a rectangle) as a block of columns, as C-x r y pastes one, with a prefix argument each row that many times across; a number as digits.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22809,6 +22837,8 @@ none & \texttt{C-x r i} & \texttt{register-\codebreak{}insert} & Put what a regi
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{C-x r s} & \texttt{register-\codebreak{}copy} & Keep the selection under a character you type, as long as the editor runs: the text between point and mark, or the block of columns when a rectangle is selected (C-x r SPC).\\
+none & \texttt{C-x r i} & \texttt{register-\codebreak{}insert} & Put what a register keeps into the text at point, asked for by its character: text as it was, with point after it and the mark before; a block (C-x r s of a rectangle) as a block of columns, as C-x r y pastes one, with a prefix argument each row that many times across; a number as digits.\\
 none & \texttt{C-x r j} & \texttt{register-\codebreak{}jump} & Go to the place a register keeps (C-x r p), asked for by its character: in its buffer, shown, point where it was set, moved with the text around it.\\
 none & \texttt{C-x r l} & \texttt{register-\codebreak{}manager} & List the registers in \textbf{Registers}, in a section for each kind they keep (a place, text, a rectangle, a number): the character that names each and a look at what it keeps.\\
 none & \texttt{C-x r n} & \texttt{register-\codebreak{}number} & Keep a whole number under a character you type: the prefix argument, else one asked for.\\
@@ -22847,8 +22877,6 @@ none & \texttt{C-c C-k} & \texttt{rimu-\codebreak{}names-\codebreak{}cancel} & L
 none & \texttt{C-c C-c} & \texttt{rimu-\codebreak{}names-\codebreak{}finish} & Rename the entries whose line changed, in the background, and go back to the list: all or, when a line does not do, none, and why is said.\\
 none & \texttt{>}, \texttt{C-c >} & \texttt{rimu-\codebreak{}next-\codebreak{}directory} & Go to the next directory of this list.\\
 none & \texttt{l}, \texttt{RET}, \texttt{C-c l} & \texttt{rimu-\codebreak{}open} & Open the entry on the current line: a directory is listed in its place in this list; a file is visited as C-x C-f visits it, safely where that would be, and with a prefix argument (C-u) safely always.\\
-none & \texttt{C-x 5 d} & \texttt{rimu-\codebreak{}other-\codebreak{}frame} & List a directory with rimu in another frame and work in it, the directory asked for as C-x d asks.\\
-none & \texttt{<}, \texttt{C-c <} & \texttt{rimu-\codebreak{}previous-\codebreak{}directory} & Go to the previous directory of this list.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22859,6 +22887,8 @@ none & \texttt{<}, \texttt{C-c <} & \texttt{rimu-\codebreak{}previous-\codebreak
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{C-x 5 d} & \texttt{rimu-\codebreak{}other-\codebreak{}frame} & List a directory with rimu in another frame and work in it, the directory asked for as C-x d asks.\\
+none & \texttt{<}, \texttt{C-c <} & \texttt{rimu-\codebreak{}previous-\codebreak{}directory} & Go to the previous directory of this list.\\
 none & \texttt{o}, \texttt{C-c o} & \texttt{rimu-\codebreak{}quick-\codebreak{}edit} & Edit the file on the current line where the preview shows it, the quick edit: the preview becomes the file itself, opened as C-x C-f opens it (safely where that would be, and with C-u safely always), and the cursor goes there.\\
 none & \texttt{M-x rimu-\codebreak{}quick-\codebreak{}edit-\codebreak{}finish} & \texttt{rimu-\codebreak{}quick-\codebreak{}edit-\codebreak{}finish} & Go back from the quick edit of this file to the preview beside the rimu list (as the cursor going back to the list does), asking first whether to save the changes made: y saves them; n lets them go (a buffer open before the quick edit keeps them); M-x keyboard-quit goes on with the quick edit.\\
 none & \texttt{R}, \texttt{C-c R} & \texttt{rimu-\codebreak{}rename} & Rename the entry on the line, or the one marked, in its place, the new name asked for, the old offered: a name only, no directory; a name there already is refused.\\
@@ -22897,18 +22927,18 @@ none & \texttt{C-x / l} & \texttt{search-\codebreak{}filter-\codebreak{}list} & 
 none & \texttt{C-x / s} & \texttt{search-\codebreak{}filter-\codebreak{}regex} & Narrow the list here to the entries a regular expression matches, as it is typed: those whose line matches, or what more the list holds of them (a mailbox the headers and contents of its messages).\\
 none & \texttt{d}, \texttt{C-c d} & \texttt{search-\codebreak{}filter-\codebreak{}remove} & Take away the search filter on the current line of the list of filters (C-x / l): the list it narrowed widens, the filters after it narrowing again what those before it leave, in the background where that takes time.\\
 none & \texttt{D}, \texttt{C-c D}, \texttt{C-x / r} & \texttt{search-\codebreak{}filter-\codebreak{}remove-\codebreak{}all} & Take away every search filter narrowing the list here, or the list the list of filters here is for: the whole list is shown again.\\
-none & \texttt{C-x / f} & \texttt{search-\codebreak{}filter-\codebreak{}show-\codebreak{}records} & Show only the records whose line a regular expression matches, hiding the others, as C-x / s does, deleting nothing.\\
-none & \texttt{t}, \texttt{C-c t} & \texttt{search-\codebreak{}filter-\codebreak{}toggle-\codebreak{}apart} & Switch the search filters narrowing the list here, or the list the list of filters here is for, between two ways of narrowing it.\\
 \bottomrule
 \end{xltabular}
 }
 
 {\small
-\begin{xltabular}{\textwidth}{@{}l >{\raggedright\arraybackslash\hsize=0.785\hsize}X l >{\raggedright\arraybackslash\hsize=1.215\hsize}X@{}}
+\begin{xltabular}{\textwidth}{@{}l >{\raggedright\arraybackslash\hsize=0.807\hsize}X l >{\raggedright\arraybackslash\hsize=1.193\hsize}X@{}}
 \toprule
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{C-x / f} & \texttt{search-\codebreak{}filter-\codebreak{}show-\codebreak{}records} & Show only the records whose line a regular expression matches, hiding the others, as C-x / s does, deleting nothing.\\
+none & \texttt{t}, \texttt{C-c t} & \texttt{search-\codebreak{}filter-\codebreak{}toggle-\codebreak{}apart} & Switch the search filters narrowing the list here, or the list the list of filters here is for, between two ways of narrowing it.\\
 none & \texttt{M-s g} & \texttt{search-\codebreak{}in-\codebreak{}files} & Find text in the files of the project the current buffer’s file is in (see \textbf{PROJECT-ROOT-MARKERS}), or under its directory when it is in none, or under the directory it lists (C-x d), or \textbf{NO-FILE-DIRECTORY} for another buffer with no file; with a prefix argument, in a directory asked for.\\
 none & \texttt{C-x n g} & \texttt{search-\codebreak{}in-\codebreak{}formatted} & Find text in \textbf{FORMATTED-FILE-DIRECTORY}, where your files with formatted names are: every file under it, as search-in-files finds text in a directory; the lines with the words typed are listed as you type, the files read in the background meanwhile, M-r switching to literal text and back, and M-x minibuffer-finish visits one.\\
 none & \texttt{M-x search-\codebreak{}insert-\codebreak{}symbol} & \texttt{search-\codebreak{}insert-\codebreak{}symbol} & During a search: add the symbol at point where the search began to the search string, in a regular expression as a whole symbol, never found inside a longer one.\\
@@ -22947,8 +22977,6 @@ none & \texttt{M-p} & \texttt{select-\codebreak{}previous-\codebreak{}sibling} &
 \texttt{m W} & \texttt{C-z m W} & \texttt{select-\codebreak{}symbol} & Select the symbol at point (a name with its \_ and -, Lisp’s own characters in Lisp), punctuation at either end left out: from the gap between two, the one ahead, brackets and quotes crossed.\\
 \texttt{m B} & \texttt{C-z m B} & \texttt{select-\codebreak{}symbol-\codebreak{}backward} & Select the symbol at point, or grow a symbol selection backward: from the gap between two, the one behind.\\
 \texttt{m Y} & \texttt{C-z m Y} & \texttt{select-\codebreak{}test} & Select all of the test around point.\\
-\texttt{m y} & \texttt{C-z m y} & \texttt{select-\codebreak{}test-\codebreak{}inside} & Select the body of the test around point: a Rust function marked \#[test], a Python function whose name begins with test, a Go TestX or BenchmarkX, and the tests of Zig, Elixir, Dart, Julia and others, as the language’s rules know them.\\
-\texttt{m T} & \texttt{C-z m T} & \texttt{select-\codebreak{}type} & Select all of the type around point.\\
 \bottomrule
 \end{xltabular}
 }
@@ -22959,6 +22987,8 @@ none & \texttt{M-p} & \texttt{select-\codebreak{}previous-\codebreak{}sibling} &
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+\texttt{m y} & \texttt{C-z m y} & \texttt{select-\codebreak{}test-\codebreak{}inside} & Select the body of the test around point: a Rust function marked \#[test], a Python function whose name begins with test, a Go TestX or BenchmarkX, and the tests of Zig, Elixir, Dart, Julia and others, as the language’s rules know them.\\
+\texttt{m T} & \texttt{C-z m T} & \texttt{select-\codebreak{}type} & Select all of the type around point.\\
 \texttt{m t} & \texttt{C-z m t} & \texttt{select-\codebreak{}type-\codebreak{}inside} & Select the body of the type around point: the fields, variants or items of a Rust struct, enum, union, trait or impl; in Lisp, what follows the name in a defclass, defstruct, define-condition or deftype.\\
 \texttt{\%} & \texttt{C-z \%} & \texttt{select-\codebreak{}whole-\codebreak{}buffer} & Select the whole buffer: point at the start, the mark at the end.\\
 none & \texttt{C-M-k} & \texttt{select-\codebreak{}window-\codebreak{}above} & Select the window above the selected one: the one over point’s column.\\
@@ -22997,18 +23027,18 @@ none & \texttt{C-x -} & \texttt{shrink-\codebreak{}window-\codebreak{}if-\codebr
 none & \texttt{M-x snippet-\codebreak{}copy} & \texttt{snippet-\codebreak{}copy} & Copy one of Tuatara’s own snippets, chosen by its name, into your snippets directory (the first of \textbf{snippet-directories}, in the directory of its mode) and visit it: your copy, changed as you like, takes the place of Tuatara’s.\\
 none & \texttt{C-c y} & \texttt{snippet-\codebreak{}insert} & Put in a snippet chosen by its name among those of the current buffer’s mode (each listed with its key), at point; with the selection active, in its place, the selected text where it has \$TM\_SELECTED\_TEXT.\\
 none & \texttt{M-x snippet-\codebreak{}next-\codebreak{}field} & \texttt{snippet-\codebreak{}next-\codebreak{}field} & Go to the next field of the snippet being filled in; past the last, end it where it puts the cursor.\\
-none & \texttt{M-x snippet-\codebreak{}previous-\codebreak{}field} & \texttt{snippet-\codebreak{}previous-\codebreak{}field} & Go back to the field of the snippet before the one the cursor is in.\\
-none & \texttt{C-x T l} & \texttt{soft-\codebreak{}wrap-\codebreak{}mode} & Wrap the long lines of the current buffer at a word’s edge, or stop: a line longer than the window is shown on as many rows as it needs, at the fill column (C-x f), or the window’s edge when that is nearer; the text is not changed.\\
 \bottomrule
 \end{xltabular}
 }
 
 {\footnotesize
-\begin{xltabular}{\textwidth}{@{}l >{\raggedright\arraybackslash\hsize=0.850\hsize}X l >{\raggedright\arraybackslash\hsize=1.150\hsize}X@{}}
+\begin{xltabular}{\textwidth}{@{}l >{\raggedright\arraybackslash\hsize=0.810\hsize}X l >{\raggedright\arraybackslash\hsize=1.190\hsize}X@{}}
 \toprule
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{M-x snippet-\codebreak{}previous-\codebreak{}field} & \texttt{snippet-\codebreak{}previous-\codebreak{}field} & Go back to the field of the snippet before the one the cursor is in.\\
+none & \texttt{C-x T l} & \texttt{soft-\codebreak{}wrap-\codebreak{}mode} & Wrap the long lines of the current buffer at a word’s edge, or stop: a line longer than the window is shown on as many rows as it needs, at the fill column (C-x f), or the window’s edge when that is nearer; the text is not changed.\\
 none & \texttt{M-x sort-\codebreak{}columns} & \texttt{sort-\codebreak{}columns} & Sort the lines from the one where the selection starts to the one where it ends by the text between the columns of its two ends, as text; with a prefix argument, in descending order.\\
 none & \texttt{M-x sort-\codebreak{}columns-\codebreak{}reverse} & \texttt{sort-\codebreak{}columns-\codebreak{}reverse} & Sort the lines from the one where the selection starts to the one where it ends by the text between the columns of its two ends, in descending order: as M-x sort-columns does with a prefix argument.\\
 none & \texttt{M-x sort-\codebreak{}fields} & \texttt{sort-\codebreak{}fields} & Sort the lines the selection touches by one field of each, as text: fields are separated by spaces and tabs, and the prefix argument names the field (the first by default; a negative one counts from the end of the line).\\
@@ -23047,18 +23077,18 @@ none & \texttt{C-x w h} & \texttt{swap-\codebreak{}window-\codebreak{}left} & Sw
 none & \texttt{C-x w l} & \texttt{swap-\codebreak{}window-\codebreak{}right} & Swap the selected window’s buffer with the window to the right; you go with your buffer, so it moves right.\\
 none & \texttt{C-x x b} & \texttt{switch-\codebreak{}other-\codebreak{}buffer} & Switch to the buffer used before this one (one no other window shows, when there is one), so that doing it again comes back.\\
 none & \texttt{C-x b} & \texttt{switch-\codebreak{}to-\codebreak{}buffer} & Show another buffer, completing on the live buffers, the ones used lately first (M-x minibuffer-finish alone goes back to the one used last); a new name creates one.\\
-none & \texttt{C-x 5 b} & \texttt{switch-\codebreak{}to-\codebreak{}buffer-\codebreak{}other-\codebreak{}frame} & Show a buffer in another frame and work in it, completing on the live buffers as C-x b does, the ones used lately first; a new name makes one.\\
-none & \texttt{C-x 4 b} & \texttt{switch-\codebreak{}to-\codebreak{}buffer-\codebreak{}other-\codebreak{}window} & Show a buffer in another window and select it, completing on the live buffers as C-x b does, the ones used lately first; a new name makes one.\\
 \bottomrule
 \end{xltabular}
 }
 
-{\small
-\begin{xltabular}{\textwidth}{@{}l >{\raggedright\arraybackslash\hsize=0.897\hsize}X l >{\raggedright\arraybackslash\hsize=1.103\hsize}X@{}}
+{\footnotesize
+\begin{xltabular}{\textwidth}{@{}l >{\raggedright\arraybackslash\hsize=0.800\hsize}X l >{\raggedright\arraybackslash\hsize=1.200\hsize}X@{}}
 \toprule
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+none & \texttt{C-x 5 b} & \texttt{switch-\codebreak{}to-\codebreak{}buffer-\codebreak{}other-\codebreak{}frame} & Show a buffer in another frame and work in it, completing on the live buffers as C-x b does, the ones used lately first; a new name makes one.\\
+none & \texttt{C-x 4 b} & \texttt{switch-\codebreak{}to-\codebreak{}buffer-\codebreak{}other-\codebreak{}window} & Show a buffer in another window and select it, completing on the live buffers as C-x b does, the ones used lately first; a new name makes one.\\
 none & \texttt{C-z TAB} & \texttt{tab-\codebreak{}to-\codebreak{}tab-\codebreak{}stop} & Go on to the next tab stop, putting spaces in up to it, or a tab character where the buffer wants tabs (\textbf{indent-with-tabs}, \textbf{indent-with-tabs-modes}, M-x indent-with-tabs-mode); with a count, that many stops.\\
 none & \texttt{C-c C-v t} & \texttt{tangle-\codebreak{}all-\codebreak{}code-\codebreak{}blocks} & Write the code files of this Org file’s source blocks (C-c C-v t), each block with :tangle FILE (on its \#+begin\_src line, in a subtree’s property :header-args: or :header-args:LANGUAGE:, or in \#+PROPERTY: header-args for the file) goes to FILE.\\
 none & \texttt{C-c C-v b} & \texttt{tangle-\codebreak{}this-\codebreak{}code-\codebreak{}block} & Write the code file the source block at the cursor goes to (C-c C-v b), as tangle-all-code-blocks writes it, to the file its :tangle names, worked out from the block’s line, its subtree’s :header-args: and the file’s.\\
@@ -23097,8 +23127,6 @@ none & \texttt{C-x w t} & \texttt{transpose-\codebreak{}window-\codebreak{}layou
 none & \texttt{M-t} & \texttt{transpose-\codebreak{}words} & Interchange the words about point, point after them; with a count N, carry the word before or around point past N words (back when N is negative); with 0, interchange the words at point and at the mark.\\
 none & \texttt{g t} & \texttt{trash-\codebreak{}manager} & List what is in the trash, as the buffer list (C-x C-b) lists buffers: a section for your own trash and one for each drive’s, the last to go there first, each thing’s name, when it went and where it was.\\
 none & \texttt{M-x trust-\codebreak{}project} & \texttt{trust-\codebreak{}project} & Ask again whether you trust the project of the current buffer (the git repository its file or directory is in, else its project, or the repository a git buffer shows), whatever was answered before.\\
-\texttt{c} & none & \texttt{tuatara-\codebreak{}change} & Delete the selection (into the kill ring) or the character at point (not saved) and enter INSERT state.\\
-\texttt{i} & none & \texttt{tuatara-\codebreak{}insert} & Insert at point, and enter INSERT state.\\
 \bottomrule
 \end{xltabular}
 }
@@ -23109,6 +23137,8 @@ none & \texttt{M-x trust-\codebreak{}project} & \texttt{trust-\codebreak{}projec
 \textbf{Modal} & \textbf{Non-modal} & \textbf{Command} & \textbf{What it does}\\
 \midrule
 \endhead
+\texttt{c} & none & \texttt{tuatara-\codebreak{}change} & Delete the selection (into the kill ring) or the character at point (not saved) and enter INSERT state.\\
+\texttt{i} & none & \texttt{tuatara-\codebreak{}insert} & Insert at point, and enter INSERT state.\\
 \texttt{a} & none & \texttt{tuatara-\codebreak{}insert-\codebreak{}after} & Insert after the character at point, and enter INSERT state.\\
 \texttt{A} & none & \texttt{tuatara-\codebreak{}insert-\codebreak{}line-\codebreak{}end} & Enter INSERT state at the end of the line.\\
 \texttt{I} & none & \texttt{tuatara-\codebreak{}insert-\codebreak{}line-\codebreak{}start} & Enter INSERT state at the start of the line.\\
