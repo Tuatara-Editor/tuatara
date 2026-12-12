@@ -445,3 +445,31 @@ others, to every character from START below END."
              (is equal '(0 8 24) (sort painted #'<))
              (is = 2 (hash-table-count tuatara.defaults::*colour-code-faces*))))
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (toggles colour-codes-make-no-garbage-for-each-frame)
+  ;; a window drawn again over the same text and the same rows finds its colour codes once: the frames after the
+  ;; first make no garbage, and a change of the text or of the rows shown has them found again
+  (let ((tuatara-user:*global-colour-codes-mode* t))
+    (with-test-buffer (buffer (tuatara.buffer:unique-buffer-name "colours")
+                              :text (format nil "~{a #~6,'0x b #~3,'0x~%~}"
+                                            (loop for i from 1 to 80 collect (* i 4099) collect (* i 7))))
+      (let* ((window (tuatara.display:make-window buffer :width 40 :height 20))
+             (rows (tuatara.display:window-layout-rows window 0 20)))
+        (flet ((frames (n)
+                 (let ((before (sb-ext:get-bytes-consed)))
+                   (loop repeat n do (tuatara.defaults::colour-codes-highlights nil window rows))
+                   (- (sb-ext:get-bytes-consed) before)))
+               (painted-at (start)
+                 (find start (tuatara.defaults::colour-codes-highlights nil window rows) :key #'first)))
+          (true (<= 40 (length (tuatara.defaults::colour-codes-highlights nil window rows))))
+          (frames 10)
+          (let ((each (loop repeat 5 minimize (/ (- (frames 300) (frames 100)) 200))))
+            (true (< each 8) "~,1f octets a frame" each))
+          ;; text typed: a code new at the start is painted
+          (tuatara.buffer:buffer-insert buffer 0 (format nil "#123456~%"))
+          (setf rows (tuatara.display:window-layout-rows window 0 20))
+          (true (painted-at 0))
+          ;; the rows moved down past the first line: its code is no longer painted
+          (setf rows (tuatara.display:window-layout-rows window 8 20))
+          (false (painted-at 0))
+          (true (painted-at 10)))))))

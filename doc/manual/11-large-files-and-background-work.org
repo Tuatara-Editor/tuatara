@@ -146,11 +146,16 @@ time:
 - counting the lines of a large file, described above
 - a replacement over a large text, and counting the matches of a search
 - sorting lines, and keeping or deleting the lines that match a pattern
+- a package's change of more than a thousand lines, such as a CSV package
+  rewriting a column
 - a change at every row of a tall rectangle or at a great many cursors
 - a save that takes more than a moment
 - a count of words (~M-=~) and a checksum of a file (~M-x sha256-sum~)
 - copying, moving and deleting files from a directory listing (chapter 10)
 - reading a file from another machine
+- making a list of many thousands of rows, such as a package's list of every
+  file it keeps something for: its first rows show at once, the rest a moment
+  later, the cursor kept on its row
 
 Other chapters describe these commands. What they share is told here: each
 shows the sign P, each is listed with ~C-x j~, and each can be stopped.

@@ -365,6 +365,38 @@ stretches inside."
           (when (< at end) (push (cons at end) parts))
           (nreverse parts)))))
 
+(defun row-shown-span (row shown)
+  "Two values: the first octet ROW shows, past what a line scrolled sideways
+hides and what stands for no character before it (an indentation that is no
+text), and the end of what it shows; with SHOWN, or for a row cut short, where
+what it shows ends, else its line's end. Complexity: O(the row's width)."
+  (let* ((bytes (row-bytes row))
+         (start (if (row-mixed row)
+                    (let ((low most-positive-fixnum))
+                      (loop for byte across bytes when (>= byte 0) do (setf low (min low byte)))
+                      (if (< low most-positive-fixnum) low (row-start row)))
+                    (or (find-if-not #'minusp bytes) (row-start row)))))
+    (values start (max start (row-shown-end row) (if (or shown (row-truncated-p row)) 0 (row-end row))))))
+
+(defun note-shown-spans (rows kept &key shown)
+  "The octets each of ROWS shows (ROW-SHOWN-SPAN, with SHOWN), as a vector of
+fixnums, a start and an end for each row in turn, written into KEPT, the vector
+this gave for the same window before (NIL the first time) when it has room; and
+true as a second value when they are not the ones KEPT held. For a function
+painting the text of a window to keep what it found from one frame to the next,
+found again only when the octets shown change. Complexity: O(rows and their
+width); no garbage when the number of rows is the same."
+  (let* ((n (* 2 (length rows)))
+         (spans (if (and kept (= (length kept) n)) kept (make-array n :element-type 'fixnum :initial-element -1)))
+         (changed (not (eq spans kept))))
+    (declare (type (simple-array fixnum (*)) spans))
+    (loop for row across rows
+          for i fixnum from 0 by 2
+          do (multiple-value-bind (start end) (row-shown-span row shown)
+               (unless (and (= start (aref spans i)) (= end (aref spans (1+ i))))
+                 (setf changed t (aref spans i) start (aref spans (1+ i)) end))))
+    (values spans changed)))
+
 (defun shown-ranges (rows &key (join 4096) shown buffer)
   "The octets ROWS show, as a list of (START . END) in order, rows less than
 JOIN octets apart joined: a screen of lines is one range, a line of megabytes
@@ -375,19 +407,11 @@ in the rows and between them is left out (UNHIDDEN-PARTS). Complexity: O(rows),
 and O(log n) in what is hidden for each range."
   (let ((ranges '()))
     (loop for row across rows
-          for bytes = (row-bytes row)
-          ;; the first character shown, past what a line scrolled sideways hides and
-          ;; what stands for no character before it (an indentation that is no text)
-          for start = (if (row-mixed row)
-                          (let ((low most-positive-fixnum))
-                            (loop for byte across bytes when (>= byte 0) do (setf low (min low byte)))
-                            (if (< low most-positive-fixnum) low (row-start row)))
-                          (or (find-if-not #'minusp bytes) (row-start row)))
-          for end = (max start (row-shown-end row) (if (or shown (row-truncated-p row)) 0 (row-end row)))
-          do (cond ((and ranges (< (- start (cdr (first ranges))) join))
-                    (setf (cdr (first ranges)) (max end (cdr (first ranges)))))
-                   ;; a row showing nothing, past the end of the text, adds nothing
-                   ((< start end) (push (cons start end) ranges))))
+          do (multiple-value-bind (start end) (row-shown-span row shown)
+               (cond ((and ranges (< (- start (cdr (first ranges))) join))
+                      (setf (cdr (first ranges)) (max end (cdr (first ranges)))))
+                     ;; a row showing nothing, past the end of the text, adds nothing
+                     ((< start end) (push (cons start end) ranges)))))
     (if buffer
         (loop for (start . end) in (nreverse ranges)
               nconc (unhidden-parts buffer start end))

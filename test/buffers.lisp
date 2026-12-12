@@ -707,6 +707,118 @@ list starts on its first line, on a screen WIDTH by HEIGHT."
              (is eq :marked (tuatara.defaults::entry-mark list "three")))
         (tuatara.buffer:kill-buffer list)))))
 
+;; a large table is made a piece at a time between keys: its first rows shown at once, then the whole table,
+;; as it reads drawn at once, each row asked once, a mark given meanwhile kept, a fold meanwhile drawing it
+;; afresh
+(define-test (buffers large-table-made-between-keys)
+  (let ((columns '((" M" :width 2) ("Name" :width 8) ("Size" :width 5 :right t)))
+        (items (loop for s below 12 collect (cons s (loop for k below 6 collect (format nil "r~d-~d" s k)))))
+        (asked 0) (list nil) (whole nil) (head-text nil) (asked-at-once 0) (filling-at-once nil)
+        (asked-whole 0))
+    (labels ((draw (buffer &optional (point :first-entry))
+               (tuatara.defaults::render-table-list
+                buffer columns items
+                (lambda (item mark section)
+                  (incf asked)
+                  (list (tuatara.defaults::list-mark-sign mark) (cons item :bold) (princ-to-string section)))
+                :sections t :section-title (lambda (s) (format nil "section ~d" s))
+                :section-detail (lambda (s) (format nil "detail of ~d" s))
+                :point point :refill (lambda (buffer) (draw buffer :keep))))
+             (fresh (name)
+               (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name name) :text "")))
+                 (tuatara.modes:set-major-mode buffer 'tuatara.defaults::sectioned-list-mode)
+                 buffer))
+             (settle ()
+               (loop repeat 2000 while (tuatara.defaults::table-filling-p list)
+                     do (tuatara.defaults::table-fill-tick tuatara.command:*editor*)
+                        (sleep 0.001) (tuatara.runtime:take-in-jobs))))
+      (let ((tuatara.defaults::*table-list-rows-at-once* 20) (tuatara.defaults::*table-list-head* 10))
+        (run-keys (list (lambda ()
+                          (setf list (fresh "large table"))
+                          (tuatara.command:show-buffer list)
+                          (draw list)
+                          (setf asked-at-once asked filling-at-once (tuatara.defaults::table-filling-p list)
+                                head-text (tuatara.buffer:buffer-string list)))
+                        :tick
+                        (lambda ()
+                          (settle)
+                          (setf asked-whole asked)
+                          (setf whole (fresh "large table drawn at once"))
+                          (let ((tuatara.defaults::*table-list-rows-at-once* 10000)) (draw whole))
+                          (is string= (tuatara.buffer:buffer-string whole) (tuatara.buffer:buffer-string list))
+                          (is equal (tuatara.defaults::made-spans-list whole) (tuatara.defaults::made-spans-list list))
+                          (is equal (tuatara.buffer:buffer-local whole 'tuatara.defaults::list-sections)
+                              (tuatara.buffer:buffer-local list 'tuatara.defaults::list-sections))
+                          (let ((entries (tuatara.buffer:buffer-local list 'tuatara.defaults::list-entries)))
+                            (is equal "r3-2" (tuatara.defaults::list-table-cell
+                                              list (find "r3-2" entries :test #'equal
+                                                                        :key (lambda (entry)
+                                                                               (and (consp entry) (second entry))))
+                                              1)))
+                          ;; a mark given while it is made again is shown once it is whole
+                          (draw list :keep)
+                          (true (tuatara.defaults::table-filling-p list))
+                          (tuatara.defaults::set-entry-mark list "r11-5" :marked)
+                          (tuatara.defaults::redraw-table-rows list '("r11-5"))
+                          (settle)
+                          (true (search ">  r11-5" (tuatara.buffer:buffer-string list)))
+                          ;; a section folded while it is made again: drawn afresh, folded
+                          (draw list :keep)
+                          (tuatara.defaults::list-toggle-section list 7)
+                          (settle)
+                          (false (search "r7-0" (tuatara.buffer:buffer-string list)))
+                          (true (search "r8-0" (tuatara.buffer:buffer-string list)))))
+                  :width 60 :height 20))
+      (true filling-at-once)
+      (true (<= asked-at-once 10) "~d rows asked at once" asked-at-once)
+      ;; the first rows shown at once are not asked again for the whole table
+      (is = 72 asked-whole)
+      (true (search "r0-0" head-text))
+      (false (search "r11-5" head-text))
+      (dolist (buffer (list list whole)) (when buffer (tuatara.buffer:kill-buffer buffer))))))
+
+;; a large table whose rows' function fails on a row stops being made there, said once, never asked again;
+;; one drawn again while its text is being made has that job stopped
+(define-test (buffers large-table-failing-and-dropped)
+  (let ((columns '(("Name" :width 8))) (asked 0) (failed nil) (old-job nil) (list nil))
+    (labels ((draw (buffer fail)
+               (tuatara.defaults::render-table-list
+                buffer columns (loop for i below 60 collect (format nil "r~d" i))
+                (lambda (item mark section)
+                  (declare (ignore mark section))
+                  (incf asked)
+                  (when (and fail (string= item "r40")) (error "no cells for r40"))
+                  (list item))))
+             (ticks (n)
+               (loop repeat n do (tuatara.defaults::table-fill-tick tuatara.command:*editor*))))
+      (let ((tuatara.defaults::*table-list-rows-at-once* 20) (tuatara.defaults::*table-list-head* 10))
+        (run-keys (list (lambda ()
+                          (setf list (tuatara.buffer:make-buffer "*failing table*" :text ""))
+                          (tuatara.modes:set-major-mode list 'tuatara.defaults::marked-list-mode)
+                          (with-messages-said (said)
+                            (draw list t)
+                            (ticks 5)
+                            (let ((after asked))
+                              (ticks 5)
+                              (setf failed (list (tuatara.defaults::table-filling-p list) (= after asked)
+                                                 (count-matches "no cells for r40" (said))))))
+                          ;; drawn afresh, then again while its text is being made: the first job stopped
+                          (draw list nil)
+                          (loop repeat 100 until (tuatara.defaults::table-fill-job
+                                                   (tuatara.buffer:buffer-local list 'tuatara.defaults::table-fill))
+                                do (ticks 1))
+                          (setf old-job (tuatara.defaults::table-fill-job
+                                         (tuatara.buffer:buffer-local list 'tuatara.defaults::table-fill)))
+                          (draw list nil)))
+                  :width 60 :height 20)
+        (destructuring-bind (filling same said) failed
+          (false filling)
+          (true same "the failing row asked again")
+          (is = 1 said))
+        (true old-job)
+        (true (car (tuatara.runtime:job-cancel old-job)) "the dropped fill's job asked to stop")
+        (tuatara.buffer:kill-buffer list)))))
+
 ;; a list redrawn row by row reads, and shows its faces, as it would drawn whole
 (define-test (buffers table-rows-redrawn-in-place)
   (let ((labels (make-hash-table :test 'equal)) (made 0)

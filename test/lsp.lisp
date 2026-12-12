@@ -1640,11 +1640,11 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
                                           (list :until
                                                 (lambda ()
                                                   (member "answered unknown -32601" (told log) :test #'string=)))
-                                          (list :wait 0.3) "n"
+                                          (list :until #'asking-p) "n"
                                           (list :until (lambda () (= 1 (length (applied)))))
                                           "C-x k RET" (list :wait 0.2)
                                           (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed file))
-                                          (list :wait 0.3) "y"
+                                          (list :until #'asking-p) "y"
                                           (list :until (lambda () (= 2 (length (applied))))))
                                     :width 200)
                (declare (ignore editor))
@@ -3623,3 +3623,44 @@ which offers CAPABILITY and never answers: the buffer and the server."
                 (false (tuatara.lsp::whole-text-current-p buffer)))
       (sb-int:unencapsulate 'tuatara.defaults::buffer-language 'chosen)
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (lsp workspace-edit-with-both-forms)
+  ;; a server that sends the changes by address and by document has them made once, as the documents say
+  (let* ((both (tuatara.text:json-read
+                "{\"changes\": {\"file:///tmp/one.py\": [{\"range\": {\"start\": {\"line\": 0, \"character\": 0},
+                                                           \"end\": {\"line\": 0, \"character\": 1}},
+                                                           \"newText\": \"Z\"}]},
+                  \"documentChanges\": [{\"textDocument\": {\"uri\": \"file:///tmp/one.py\", \"version\": 3},
+                                         \"edits\": []}]}"))
+         (changes (tuatara.lsp::workspace-edit-changes both)))
+    (is = 1 (length changes))
+    (is eql 3 (third (first changes)))
+    (is = 0 (length (second (first changes)))))
+  ;; with no documents, the changes by address are the changes
+  (is = 1 (length (tuatara.lsp::workspace-edit-changes
+                   (tuatara.text:json-read "{\"changes\": {\"file:///tmp/one.py\": []}}")))))
+
+(define-test (lsp rename-to-no-new-name-asks-nothing)
+  ;; RET on the name as it is, or on nothing, says so and sends no rename to the server
+  (with-test-directory (dir)
+    (ensure-directories-exist (merge-pathnames ".git/" dir))
+    (let* ((log (merge-pathnames "told.log" dir))
+           (file (namestring (merge-pathnames "r.py" dir)))
+           (tuatara.defaults::*modal-editing* nil)
+           (tuatara-user:*language-servers* (stand-in-server-setting log))
+           (tuatara-user:*untrusted-directories* '())
+           (tuatara-user:*typing-pause* 0.05)
+           (tuatara-user:*lsp-idle-delay* 0.1))
+      (alexandria:write-string-into-file (format nil "def add(a, b):~%    return a  +  b~%bad = 0~%") file)
+      (unwind-protect
+           (let ((f (auto-save-session
+                     (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed file))
+                           (list :until (lambda () (let ((b (tuatara.buffer:find-buffer "r.py")))
+                                                     (and b (tuatara.lsp::buffer-diagnostics b)))))
+                           "M-< C-f C-f C-f C-f C-f"
+                           "M-x l s p - r e n a m e RET" "RET" (list :wait 0.5)
+                           "M-x l s p - r e n a m e RET" "C-a C-k RET" (list :wait 0.5))
+                     :width 120)))
+             (true (tuatara.frontend.fake:fake-frame-showing f "No new name given"))
+             (false (member "textDocument/rename" (told log) :test #'string=)))
+        (tuatara.lsp::lsp-stop-all)))))

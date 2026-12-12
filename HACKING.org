@@ -617,7 +617,10 @@ package most often needs:
   nothing, to a function on the editor's thread.
 - Files from outside :: =copy-out-later= writes a file copied out, never
   over one, in an evidence directory, beside the files it is about or
-  beside a file open in a safe visit; =copied-out-text= and
+  beside a file open in a safe visit; =copy-out-directory-later= works out
+  in the background where to offer it and then asks, as the editor's next
+  command (=copy-out-directory= asks the disk itself, on the thread that
+  calls it); =copied-out-text= and
   =read-copied-out-file= write and read a journal's lines copied out, read
   as data. =file-octets-shown-p= says whether a buffer's text is its file's
   own octets. =known-file-sha256= gives the session's sum of a file
@@ -634,6 +637,9 @@ package most often needs:
   face of a colour of your own, a text colour or a ground (=:extend= to the
   window's edge), made once and kept in every theme; =contrast-ratio=
   measures two colours apart, and =face-attribute= reads a face's colour.
+  =add-theme-function= has a function of no arguments called each time a theme
+  is put in force, to read colours again that depend on the theme's;
+  =remove-theme-function= stops it.
   =unhidden-parts= gives the parts of a stretch of text that neither search
   filters nor folds hide, for a command that acts only on the lines shown.
 - Lists narrowed by a search :: any list made with =render-pieces= and its

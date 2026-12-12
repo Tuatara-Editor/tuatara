@@ -857,3 +857,17 @@
   (dolist (word '("kea" "Kea" "École" "école" "k1" "_x" "aBc"))
     (let ((folded (tuatara.syntax:case-fold-p word)))
       (is eq folded (and (tuatara.command::component-match word (string-upcase word)) t) "~a" word))))
+
+(define-test (completion rows-kept-while-drawn-alike)
+  ;; moving the selection makes again only the rows it leaves and comes to
+  (let ((made 0) (counting nil))
+    (sb-int:encapsulate 'tuatara.command::candidate-row 'counted
+                        (lambda (function &rest arguments)
+                          (when counting (incf made))
+                          (apply function arguments)))
+    (unwind-protect
+         (run-keys (list "M-x f o r w a r d -" (lambda () (setf counting t)) "C-n"
+                         (lambda () (setf counting nil)) "C-g")
+                   :text "abc" :width 80 :height 30)
+      (sb-int:unencapsulate 'tuatara.command::candidate-row 'counted))
+    (true (<= 1 made 2) "~d rows made for one move" made)))

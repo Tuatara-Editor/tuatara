@@ -474,7 +474,7 @@ stops recorded keys being played (NOTE-COMMAND-FAILED). O(cursors)."
     (settle-cursors split)
     (note-command-failed)
     (message "~a: ~:d of ~a moved, ~:d without a match dropped"
-          words (- all (length dropped)) (places-phrase all) (length dropped))))
+             words (- all (length dropped)) (places-phrase all) (length dropped))))
 
 (define-command cursors-bring-back (:cursors :once)
   "Bring back the cursors as they stood before the last motion that dropped

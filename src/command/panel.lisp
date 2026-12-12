@@ -532,11 +532,16 @@ them (CANDIDATE-PAGE): NIL when there are none."
 (defun completion-rows (editor completion width items)
   "The panel rows of COMPLETION's candidates WIDTH wide, ITEMS being what of
 them is shown (COMPLETION-PAGE): group titles, and the candidates around the
-selected one."
+selected one. A candidate's row is made again only when it is drawn otherwise
+\(selected or not, another width, other columns, other words typed, or an
+annotation that is another now, as one worked out in the background), so that
+a key typed makes rows only for what it changed."
   (let* ((candidates (completion-candidates completion))
          (index (completion-index completion))
          (indices (loop for (kind i) in items when (eq kind :candidate) collect i))
          (annotate (completion-annotate completion))
+         (kept (or (completion-rows-kept completion)
+                   (setf (completion-rows-kept completion) (make-hash-table :test 'eq))))
          (annotations (let ((table (make-hash-table)))
                         (dolist (i indices table)
                           (let ((c (aref candidates i)))
@@ -555,8 +560,19 @@ selected one."
     (loop for (kind value) in items
           collect (if (eq kind :title)
                       (group-title-row value width)
-                      (candidate-row (aref candidates value) (= value index) width widths components
-                                     (gethash value annotations))))))
+                      (let* ((candidate (aref candidates value))
+                             (selected (= value index))
+                             (annotation (gethash value annotations))
+                             (kept-row (gethash candidate kept))
+                             (key (first kept-row)))
+                        (if (and key (eq (first key) selected) (eql (second key) width)
+                                 (equal (third key) widths) (equal (fourth key) components)
+                                 (equal (fifth key) annotation))
+                            (second kept-row)
+                            (second (setf (gethash candidate kept)
+                                          (list (list selected width widths components annotation)
+                                                (candidate-row candidate selected width widths components
+                                                               annotation))))))))))
 
 (defvar *minibuffer-initial-selected* nil
   "True while the text a question offered is selected: what is typed takes its

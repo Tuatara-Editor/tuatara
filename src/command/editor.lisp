@@ -419,7 +419,9 @@ was last called with, or :NONE.")
   (candidates #() :type simple-vector :documentation "The candidates matching the current input.")
   (index 0 :type fixnum :documentation "The index of the selected candidate, -1 when it is the line typed.")
   (input-seen nil :documentation "The input the candidates were computed for.")
-  (narrowed nil :documentation "The last filtering of a COMPLETION: (ALL QUERY MATCHES)."))
+  (narrowed nil :documentation "The last filtering of a COMPLETION: (ALL QUERY MATCHES).")
+  (rows-kept nil :documentation "What COMPLETION-ROWS made for each candidate shown, by candidate:
+\(KEY ROW), the row made again only when KEY, what it was made for, is another."))
 
 (setf (documentation 'make-completion 'function) "Return the state of a completing read over TABLE.")
 

@@ -170,7 +170,7 @@ INITIAL, the value the option has now, is not offered: it is read as a count."
 and the paths, if any) for the repository at TOP in the buffer NAME
 \(GIT-SHOW-OUTPUT). With HEAD, compared with HEAD (GIT-HEAD-OR-EMPTY), which
 goes before the --. EMPTY is said when it gives nothing."
-  (let ((words (list* "diff" "--no-color" "--no-ext-diff" arguments)))
+  (let ((words (list* "diff" (append *git-show-options* arguments))))
     (git-show-output "Reading the changes" top
                      (if head
                          (lambda (job)

@@ -21,6 +21,7 @@ line and column numbers a person sees start, refusals and the reports of debug m
            #:*debug-on* #:*debug-start* #:*debug-reports* #:debug-report #:with-thread-guard #:make-guarded-thread
            #:bisect #:first-index-at-or-after #:last-index-at-or-before
            #:with-depth-limit #:carry-settings #:queue-debug-report #:*stop-wait*
+           #:make-kept-answer #:kept-answer #:forget-kept-answer
            #:join-within #:counting-pending-work #:pending-work-p
            #:thread-result #:left-running #:locked-table-entries
            #:set-debug #:milliseconds-since #:seconds-since #:deadline-in #:deadline-passed-p #:seconds-left

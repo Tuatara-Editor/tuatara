@@ -29,10 +29,10 @@ was afterwards (unset when it was)."
          (unwind-protect
               (progn (sb-posix:setenv "HOME" (string-right-trim "/" (namestring ,home)) 1)
                      ;; the directory ~ named a moment ago is looked up again
-                     (setf tuatara.io::*default-directory-found* nil)
+                     (tuatara.runtime:forget-kept-answer tuatara.io::*default-directory-kept*)
                      ,@body)
            (if ,old (sb-posix:setenv "HOME" ,old 1) (sb-posix:unsetenv "HOME"))
-           (setf tuatara.io::*default-directory-found* nil))))))
+           (tuatara.runtime:forget-kept-answer tuatara.io::*default-directory-kept*))))))
 
 (define-test (picking directory-in-search-in-files)
   (with-test-directory (dir)

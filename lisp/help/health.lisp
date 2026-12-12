@@ -184,7 +184,8 @@ said as \"a or b\"."
         unless (some #'tuatara.io:find-program names)
         collect (programs-words names)))
 
-(declaim (special tuatara.packages:*package-needs*))
+(declaim (special tuatara.packages:*package-needs*)
+         (ftype (function () list) tuatara.packages:package-refusals))
 
 (defun health-needs ()
   "What Tuatara and each package loaded look for in the system, as sections
@@ -435,6 +436,9 @@ nothing else is parsed")
         (fact "Packages"
               "signatures are not checked (*package-check-signatures*): every version of every source is taken"
               :list-bad))
+      (loop for (nil . why) in (tuatara.packages:package-refusals)
+            for label = "Refused" then ""
+            do (fact label why :list-bad))
       (loop for (label . text) in (and frontend (tuatara.frontend:frontend-health frontend))
             do (fact label text))
       (loop for words in (drawing-words (health-check-drawing check) (health-check-renderer check))

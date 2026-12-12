@@ -848,6 +848,32 @@ in the private cache, not those of other sessions sharing the cache."
            (true (tuatara.git::git-look-only-refusal 'tuatara.git::git-submodule-add buffer)))
       (tuatara.buffer:kill-buffer buffer))))
 
+;; a file's repository looked at only is found once; a second on, it is looked for again aside, the editor
+;; given the answer kept meanwhile, so that M-x and key hints asking it of every command never wait on the disk
+(define-test (git look-only-looked-for-again-aside)
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (with-looked-at-only (dir)
+      (let ((buffer (tuatara.buffer:make-buffer "*looked at file*" :text ""))
+            (caller sb-thread:*current-thread*) (here 0))
+        (setf (tuatara.buffer:buffer-file buffer) (namestring (merge-pathnames "a.txt" dir)))
+        (unwind-protect
+             (progn
+               (true (tuatara.git::git-look-only-here buffer))
+               (let ((kept (tuatara.buffer:buffer-local buffer 'tuatara.git::git-look-only-seen)))
+                 (decf (second (tuatara.runtime::kept-answer-found kept)) (* 2 internal-time-units-per-second))
+                 (sb-int:encapsulate 'tuatara.io:path-stamp 'counted
+                                     (lambda (f &rest args)
+                                       (when (eq sb-thread:*current-thread* caller) (incf here))
+                                       (apply f args)))
+                 (true (tuatara.git::git-look-only-here buffer))
+                 (is = 0 here)
+                 (true (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime::kept-answer-looking kept))) 5))
+                 (true (tuatara.git::git-look-only-here buffer))
+                 (is = 0 here)))
+          (sb-int:unencapsulate 'tuatara.io:path-stamp 'counted)
+          (tuatara.buffer:kill-buffer buffer))))))
+
 (define-test (git look-only-needs-a-new-enough-git)
   ;; a git too old to look at a repository not trusted refuses there, saying so
   (with-test-directory (dir)

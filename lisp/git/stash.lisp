@@ -90,7 +90,8 @@ commit the stash was made on, its changes brought back, the stash dropped."
 
 (defun git-show-stash (top name)
   "Show the stash NAME of the repository at TOP: the files it changes and its changes."
-  (git-show-output "Reading the stash" top (list "stash" "show" "--no-color" "--no-ext-diff" "--stat" "--patch" name)
+  (git-show-output "Reading the stash" top
+                   (append (list "stash" "show") *git-show-options* (list "--stat" "--patch" name))
                    (format nil "*git ~a*" name)))
 
 (define-command git-stash-show (:cursors :once)

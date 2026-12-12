@@ -28,6 +28,19 @@ candidates found in the background (a completing read's SOURCE)."
   (loop while (tuatara.command::take-in-source tuatara.command:*editor*)
         do (sleep 0.01)))
 
+(defun asking-p (&optional (words ""))
+  "True once a question is asked, in the minibuffer or of one key in the echo
+area, its prompt beginning with WORDS (any question when not given): for a
+test to type its answer then, a question asked once work in the background
+ends (gpg listing keys, a language server's request) coming late on a loaded
+machine."
+  (let ((editor tuatara.command:*editor*))
+    (and editor
+         (let ((prompt (cond ((tuatara.command:editor-minibuffer-active editor)
+                              (tuatara.command:editor-minibuffer-prompt editor))
+                             (tuatara.command::*key-question* (tuatara.command:editor-message editor)))))
+           (and (stringp prompt) (uiop:string-prefix-p words prompt))))))
+
 (defvar *buffers-before-test* '()
   "The buffers there were when the test running began: those it did not make.")
 

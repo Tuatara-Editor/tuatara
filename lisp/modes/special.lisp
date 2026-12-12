@@ -156,6 +156,19 @@ list kept current while shown."
   (let ((mode (buffer-major-mode buffer)))
     (find-if (lambda (kind) (typep mode (first kind))) *shown-lists*)))
 
+(defun buttons-in-order (buttons)
+  "BUTTONS, each (START END ACTION), a list or a vector, as a simple vector in
+the order of their starts, as a buffer keeps them (its :BUTTONS local); NIL
+when there are none. Buttons never overlap, so the one holding a place is the
+last that starts at or before it (BUTTON-AT). Sorted only when they are not in order already: O(n)
+then."
+  (when (plusp (length buttons))
+    (let ((vector (if (simple-vector-p buttons) (copy-seq buttons) (coerce buttons 'simple-vector))))
+      (if (loop for i from 1 below (length vector)
+                always (<= (first (svref vector (1- i))) (first (svref vector i))))
+          vector
+          (stable-sort vector #'< :key #'first)))))
+
 (defun set-made-text (buffer text &key spans buttons (key nil key-p) refill)
   "Make TEXT the whole of BUFFER, a read-only buffer whose text the editor
 makes: read-only again however the change ends, unmodified after (so that
@@ -172,7 +185,7 @@ number of SPANS)."
   (tuatara.buffer:with-read-only-lifted (buffer :after t)
     (tuatara.buffer:buffer-replace buffer 0 (tuatara.buffer:buffer-size buffer) text))
   (setf (tuatara.buffer:buffer-local buffer 'made-spans) (made-spans-of spans))
-  (setf (tuatara.buffer:buffer-local buffer :buttons) buttons
+  (setf (tuatara.buffer:buffer-local buffer :buttons) (buttons-in-order buttons)
         (tuatara.buffer:buffer-local buffer 'list-key)
         (if key-p key (let ((kind (shown-list-kind buffer))) (and kind (funcall (second kind) buffer)))))
   (tuatara.buffer:forget-history buffer)
@@ -268,9 +281,15 @@ lines leave out (NIL) skipped; as a second value, a vector of the line (from
          (tuatara.buffer:buffer-local buffer 'list-entries #()))
     (values (nreverse shown) (coerce (nreverse lines) 'vector))))
 
+(defun text-made-aside (buffer text rope)
+  "Of a list's TEXT and ROPE, the same text made in the background, the one
+to put in BUFFER: TEXT where search filters narrow BUFFER, since they read
+the text as a string; else ROPE, put in place without copying."
+  (if (list-filters-on-p buffer) text rope))
+
 (defun render-pieces
     (buffer pieces &key (point :keep) (entries nil entries-p) (first-line 0) keys (key nil key-p) refill
-                        redraw mark-key)
+                        redraw mark-key aside)
   "Make PIECES (as PIECES-TEXT joins them, the keys marked in them shown with
 KEYS) the text of BUFFER, read-only (SET-MADE-TEXT, with KEY and REFILL), and
 put point back. PIECES may be a function of no arguments making them: it is
@@ -292,16 +311,38 @@ is not a section's heading (LIST-HEADING-P), or of line FIRST-LINE when
 there is none: where a list just opened is used from. A number puts it at the
 start of that line, one of the entries' lines when there are ENTRIES. Each
 window showing BUFFER keeps its own point so too, and shows it from the same
-line as before. Returns BUFFER."
+line as before. With ASIDE, PIECES being a function that reads nothing of the
+editor's (a program's output, a file), they and their text are made in the
+background, a job of BUFFER, and put in place in one step once ready, BUFFER
+showing what it showed meanwhile; a later RENDER-PIECES of BUFFER, aside or
+not, wins over one still being made. ASIDE takes no KEYS, which are looked
+up on the editor's thread. Returns BUFFER."
+  ;; what this drawing is known by: a text made aside is put in place only while it is the latest
+  (setf (tuatara.buffer:buffer-local buffer 'render-stamp) (list nil))
   (when (functionp pieces)
     (when entries-p
       (error "RENDER-PIECES takes no ENTRIES with a function of pieces"))
+    (when (and aside keys)
+      (error "RENDER-PIECES makes no text aside with KEYS, which are looked up on the editor's thread"))
     (let ((make pieces))
-      (setf pieces (funcall make))
       (unless refill
         (setf refill (lambda (buffer)
                        (apply #'render-pieces buffer make :keys keys :first-line first-line :redraw redraw
-                              :mark-key mark-key (and key-p (list :key key))))))))
+                              :mark-key mark-key :aside aside (and key-p (list :key key))))))
+      (when aside
+        (work-later buffer "making the text"
+                    (lambda ()
+                      (multiple-value-bind (text spans buttons) (pieces-text (funcall make))
+                        (list text (tuatara.text:string->rope text) spans buttons)))
+                    (let ((stamp (tuatara.buffer:buffer-local buffer 'render-stamp)))
+                      (lambda (made)
+                        (when (eq stamp (tuatara.buffer:buffer-local buffer 'render-stamp))
+                          (destructuring-bind (text rope spans buttons) made
+                            (apply #'show-list-text buffer (text-made-aside buffer text rope) spans
+                                   buttons :point point :first-line first-line :refill refill :redraw redraw
+                                   :mark-key mark-key (and key-p (list :key key))))))))
+        (return-from render-pieces buffer))
+      (setf pieces (funcall make))))
   (multiple-value-bind (text spans buttons) (pieces-text pieces :keys keys)
     (apply #'show-list-text buffer text spans buttons :point point :first-line first-line :refill refill
            :redraw redraw :mark-key mark-key
@@ -380,7 +421,7 @@ list being narrowed again. Returns BUFFER."
              (put-back (place)
                (destructuring-bind (line column found) place
                  (cond ((eq point :start) 0)
-                       ((eq point :button) (let ((first (first buttons))) (if first (first first) 0)))
+                       ((eq point :button) (if (plusp (length buttons)) (first (elt buttons 0)) 0))
                        ((eq point :first-entry)
                         (let ((index (position-if (lambda (entry) (and entry (not (list-heading-p buffer entry))))
                                                   entries)))

@@ -118,7 +118,8 @@ in, as MAP-SET-IN-PIECES sets them."
         (nreverse out))))
 
 (defun sectioned-pieces (list sections title row
-                         &key count after section-face section-note section-detail (margin 0))
+                         &key count after section-face section-note section-detail (margin 0)
+                              (folded (list-folded list)) (filtered (list-filters-on-p list)) (keep t))
   "The lines of LIST for SECTIONS, each (SECTION . MEMBERS), as two values:
 their entries, for RENDER-PIECES, and their pieces. A section may hold sections
 in place of members, (SECTION :SECTIONS . SECTIONS), each the same way; every
@@ -149,9 +150,11 @@ on lines of their own under its heading while it is open, a line for each of
 their lines, set in as its members are, in :list-note, each line the
 section's as its heading is, or NIL. The sections are kept for \\[list-toggle-all-folds], and
 while some are folded, every entry in order, those they hide too, for
-LIST-EVERY-ENTRY."
-  (let* ((folded (list-folded list)) (filtered (list-filters-on-p list))
-         (keys '()) (parents '()) (entries '()) (pieces '())
+LIST-EVERY-ENTRY. FOLDED, the sections folded, and FILTERED, whether search
+filters narrow LIST, are read from LIST unless given. What is kept is a third
+value, for KEEP-LIST-SECTIONS; with KEEP NIL it is not kept, and LIST is then
+not looked at, so that the lines may be made on another thread."
+  (let* ((keys '()) (parents '()) (entries '()) (pieces '())
          (all (and folded (not filtered) (list '()))))
     (labels ((enter (entry)
                (push entry entries)
@@ -203,10 +206,19 @@ LIST-EVERY-ENTRY."
                                                      (push (list :member member section) (car all)))
                                                    (list (cons section members))))))))
       (put sections nil ""))
-    (setf (tuatara.buffer:buffer-local list 'list-sections) (nreverse keys)
+    (let ((kept (list (nreverse keys) parents (and all (nreverse (car all))))))
+      (when keep
+        (keep-list-sections list kept))
+      (values (nreverse entries) (nreverse pieces) kept))))
+
+(defun keep-list-sections (list kept)
+  "Keep in LIST what SECTIONED-PIECES gave as its third value, KEPT: its
+sections for \\[list-toggle-all-folds], which holds which, and every entry
+for LIST-EVERY-ENTRY."
+  (destructuring-bind (keys parents every) kept
+    (setf (tuatara.buffer:buffer-local list 'list-sections) keys
           (tuatara.buffer:buffer-local list 'list-section-parents) parents
-          (tuatara.buffer:buffer-local list 'list-every-entry) (and all (nreverse (car all))))
-    (values (nreverse entries) (nreverse pieces))))
+          (tuatara.buffer:buffer-local list 'list-every-entry) every)))
 
 (defun entry-lines (function)
   "Call FUNCTION with a function of a line's TEXT and, as it chooses, its

@@ -356,9 +356,12 @@ bookmark you have already, with the same name and place, is skipped, and one
 with a new name is added. If the file has a bookmark with the name of one of
 yours but another place, you are asked about it: ~k~ keeps yours, ~t~ takes
 the one from the file, and ~b~ keeps both, the one from the file renamed
-=NAME<2>= (or the next free number). ~C-g~ at that question stops the import
-with nothing changed. The echo area then says how many bookmarks were added,
-skipped, replaced and renamed, and how many lines were bad. A bookmark whose
+=NAME<2>= (or the next free number). Bookmarks on other machines
+(=/ssh:HOST:PATH=) are added only when you answer ~y~, asked once for all of
+them, unless each machine is a trusted server or has a file open here; with
+~n~ they are left out. ~C-g~ at a question stops the import with nothing
+changed. The echo area then says how many bookmarks were added, skipped,
+replaced, renamed and left out, and how many lines were bad. A bookmark whose
 file is not on this machine is kept, and the manager shows it as =gone=.
 Both work by ~M-x~ from anywhere too, as =bookmark-export= (all bookmarks)
 and =bookmark-import=.

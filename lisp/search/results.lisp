@@ -515,11 +515,10 @@ refused, and the lines count as written once the save has ended."
                      (keep-open "has changes of yours not saved: the lines are in its buffer, unsaved"))
                     (t (let ((record (list buffer (length lines) (not existing) nil)))
                          (push record (write-back-job-saving job))
-                         (unless (let ((*save-wait* 0))
-                                   (save-buffer-with-care buffer :quiet t
-                                                               :then (lambda (saved)
-                                                                       (declare (ignore saved))
-                                                                       (save-finished job record))))
+                         (unless (save-buffer-with-care buffer :quiet t :wait 0
+                                                             :then (lambda (saved)
+                                                                     (declare (ignore saved))
+                                                                     (save-finished job record)))
                            (setf (write-back-job-saving job) (remove record (write-back-job-saving job)))
                            (unless existing (run-hook tuatara.buffer:*find-file-functions* buffer))
                            (push (format nil "~a changed but not saved" (abbreviated-path given))

@@ -28,7 +28,7 @@ elsewhere.")
    ;; what the system says about files
    #:stamp #:stamp-p #:path-stamp #:path-size #:fd-stamp #:stamp-kind #:make-stamp #:same-content-p
    #:stamp-dev #:stamp-ino #:stamp-size #:stamp-mtime #:stamp-nlink #:stamp-mode #:stamp-uid #:stamp-gid #:stamp-ctime
-   #:fd-holes-p
+   #:fd-holes-p #:now-nanoseconds
    #:same-stamped-file-p #:same-state-p #:symlink-target
    #:fd-file-system #:path-file-system #:file-system-class #:mount-type-class #:path-class-from-mounts
    #:free-octets #:free-inodes #:set-path-mode #:umask-bits
@@ -96,7 +96,7 @@ elsewhere.")
    #:user-font-directories
    ;; new names, and what a program shut in came to
    #:random-name #:numbered-name #:create-free-file #:copy-to-free-name #:new-file-target
-   #:call-with-free-file #:append-to-file
+   #:call-with-free-file #:append-to-file #:call-appending-whole
    ;; files read whole, zip archives
    #:fd-octets #:crc32 #:zip-octets #:zip-entries #:zip-entry-octets #:zip-locked-p #:inflate #:deflate #:zlib-deflate
    #:zip-error

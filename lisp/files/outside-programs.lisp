@@ -127,3 +127,10 @@ found or NIL, HOW, or by none, what to install."
   "What runs git here, as \\[check-health] says it."
   (outside-program-health-words :git "repositories, their changes and history" (tuatara.io:find-program "git")
                                 :how "never through a shell, only for projects trusted"))
+
+(defun sandbox-time-zone ()
+  "The environment that has a program shut in the sandbox write times in
+your time zone, a list of (NAME VALUE): TZ as yours is set, or as the zone
+/etc/localtime names; NIL when neither says one."
+  (let ((zone (or (tuatara.runtime:own-variable "TZ") (system-time-zone-name))))
+    (and zone (plusp (length zone)) (list (list "TZ" zone)))))

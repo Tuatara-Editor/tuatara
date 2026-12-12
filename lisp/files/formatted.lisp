@@ -125,7 +125,9 @@ header.
   (let ((type (assoc kind *formatted-file-types*)))
     (unless type
       (refuse "~s is no kind of file; use one of ~{~(~s~)~^ ~}." kind (mapcar #'first *formatted-file-types*)))
-    (setf (fourth type) header)
+    (setf *formatted-file-types*
+          (substitute (list* (first type) (second type) (third type) header (nthcdr 4 type)) type
+                      *formatted-file-types*))
     kind))
 
 (defvar *note-templates-directory* nil

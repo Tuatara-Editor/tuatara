@@ -114,9 +114,10 @@ does. C-x and its keys work as anywhere."
 cdr; its car the face generation (TUATARA.DISPLAY:*FACE-GENERATION*) they
 were made for.")
 
+;; a program choosing ever new colours fills no more than this
 (defparameter *terminal-looks-kept* 65536
   "How many looks the faces are kept for (TERMINAL-FACES) before they are
-begun afresh, so that a program choosing ever new colours fills no more.")
+begun afresh.")
 
 (defun terminal-faces (look)
   "The faces a cell of LOOK (EMULATOR-FRAME's, a number, see LOOK-LIST) is shown
@@ -831,14 +832,14 @@ OPEN-TERMINAL does."
 says, as \\[terminal] opens one; quitting it brings back what the window showed."
   (open-terminal :full))
 
+;; the shell's prompt and its helpers then read nothing a directory of evidence holds (.git, .envrc)
 (defun open-terminal (&optional place)
   "Open a terminal in a buffer of its own, where *TERMINAL-PLACE* says or, with
 PLACE, in a new window there (SHOW-TERMINAL). It opens in the current buffer's
 directory. It opens in your home directory instead when that buffer was opened
 safely or its directory is in one of *UNTRUSTED-DIRECTORIES* or
-*EVIDENCE-DIRECTORIES*, so that your shell's prompt and its helpers read
-nothing a directory of evidence holds, such as its .git or .envrc, and when
-its directory is on another machine; the echo area says so. It runs your shell
+*EVIDENCE-DIRECTORIES*, and when its directory is on another machine; the
+echo area says so. It runs your shell
 \(or *TERMINAL-PROGRAM*) on a screen as large as the window, which follows the
 window's size. Everything typed there goes to the program, Escape
 and C-c too, but for the keys *TERMINAL-EDITOR-KEYS* keep: C-x and its

@@ -1968,7 +1968,7 @@ serves it alone."
   ;; every frame; a new setting is taken at once
   (with-test-directory (dir)
     (let ((tuatara-user:*no-file-directory* (namestring dir)) (looks 0))
-      (setf tuatara.io::*default-directory-found* nil)
+      (tuatara.runtime:forget-kept-answer tuatara.io::*default-directory-kept*)
       (sb-int:encapsulate 'tuatara.io:path-kind 'counted (lambda (f &rest args) (incf looks) (apply f args)))
       (unwind-protect
            (progn
@@ -1984,7 +1984,7 @@ serves it alone."
 (define-test (visiting-and-saving default-directory-missing-found-once)
   (with-test-directory (dir)
     (let ((tuatara-user:*no-file-directory* (namestring (merge-pathnames "not-there/" dir))) (looks 0))
-      (setf tuatara.io::*default-directory-found* nil)
+      (tuatara.runtime:forget-kept-answer tuatara.io::*default-directory-kept*)
       (sb-int:encapsulate 'tuatara.io:path-kind 'counted (lambda (f &rest args) (incf looks) (apply f args)))
       (unwind-protect
            (progn
@@ -1992,7 +1992,50 @@ serves it alone."
              (true (<= looks 2) "~d looks" looks)
              (is equal (namestring (uiop:getcwd)) (namestring (tuatara.io:default-directory))))
         (sb-int:unencapsulate 'tuatara.io:path-kind 'counted)
-        (setf tuatara.io::*default-directory-found* nil)))))
+        (tuatara.runtime:forget-kept-answer tuatara.io::*default-directory-kept*)))))
+
+;; an answer let go of while it is being looked for is not kept: what was looked at may have changed
+(define-test (visiting-and-saving kept-answer-forgotten-while-looked-for)
+  (let ((kept (tuatara.runtime:make-kept-answer)) (looks 0))
+    (flet ((ask ()
+             (tuatara.runtime:kept-answer kept :key 60
+                                          (lambda (key)
+                                            (declare (ignore key))
+                                            (when (= 1 (incf looks)) (tuatara.runtime:forget-kept-answer kept))
+                                            looks))))
+      (is = 1 (ask))
+      (false (tuatara.runtime::kept-answer-found kept))
+      (is = 2 (ask))
+      (is = 2 (ask))
+      (is = 2 looks))))
+
+;; the directory found a second ago is looked for again on a thread of its own, the one found before given meanwhile
+(define-test (visiting-and-saving default-directory-looked-for-aside)
+  (with-test-directory (dir)
+    (let ((tuatara-user:*no-file-directory* (namestring dir)) (here 0) (caller sb-thread:*current-thread*)
+          (old (merge-pathnames "before/" dir)))
+      (setf (tuatara.runtime::kept-answer-found tuatara.io::*default-directory-kept*)
+            (list* (namestring dir) (- (get-internal-real-time) (* 2 internal-time-units-per-second)) old))
+      (sb-int:encapsulate 'tuatara.io:path-kind 'counted
+                          (lambda (f &rest args)
+                            (when (eq sb-thread:*current-thread* caller) (incf here))
+                            (apply f args)))
+      (unwind-protect
+           (progn
+             (is equal (namestring old) (namestring (tuatara.io:default-directory)))
+             (is = 0 here)
+             (true (tuatara.runtime:wait-until
+                    (lambda ()
+                      (equal (namestring dir)
+                             (namestring (cddr (tuatara.runtime::kept-answer-found
+                                                tuatara.io::*default-directory-kept*)))))
+                    5))
+             (is equal (namestring dir) (namestring (tuatara.io:default-directory)))
+             (is = 0 here))
+        (sb-int:unencapsulate 'tuatara.io:path-kind 'counted)
+        (tuatara.runtime:wait-until
+         (lambda () (not (tuatara.runtime::kept-answer-looking tuatara.io::*default-directory-kept*))) 5)
+        (tuatara.runtime:forget-kept-answer tuatara.io::*default-directory-kept*)))))
 
 ;; a file written whole in one step replaces a symbolic link at its name, what the link led to untouched and
 ;; nothing made where a link to no file led; asked to follow links, it writes the file one leads to, the link kept
@@ -3183,3 +3226,16 @@ said of writing meanwhile."
         (sb-int:unencapsulate 'tuatara.io:start-save 'noted)
         (tuatara.buffer:kill-buffer mine)
         (kill-buffers-visiting dir)))))
+
+(define-test (visiting-and-saving delete-tree-of-a-link-written-with-a-slash)
+  ;; a symbolic link to a directory, its name ending in /, is taken away as a link: what it leads to stays
+  (with-test-directory (dir)
+    (let* ((top (namestring dir))
+           (real (concatenate 'string top "real/"))
+           (link (concatenate 'string top "link")))
+      (ensure-directories-exist real)
+      (alexandria:write-string-into-file "kept" (concatenate 'string real "file.txt"))
+      (sb-posix:symlink real link)
+      (ignore-errors (tuatara.io:delete-tree (concatenate 'string link "/")))
+      (true (probe-file (concatenate 'string real "file.txt")) "the file the link leads to is still there")
+      (true (tuatara.io:path-kind real :follow nil)))))

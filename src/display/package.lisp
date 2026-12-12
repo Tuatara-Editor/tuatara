@@ -24,16 +24,20 @@ fonts, rich cells, windows and frames.")
            #:row-column-of #:buffer-folds #:fold-region #:unfold-region #:unfold-ranges #:unfold-all #:fold-at
            #:fold-hiding #:range-folded-p #:fold-from #:fold-before #:folds-cut #:folds-hiding #:hold-folds
            #:release-folds #:folds-now #:folds-hide-line-p
-           #:hide-ranges #:hidden-bounds #:hidden-stretch-at #:hidden-touched-p #:buffer-hides-p #:hidden-edit-p #:hidden-leading-p
+           #:hide-ranges #:hidden-bounds #:hidden-stretch-at #:hidden-touched-p #:buffer-hides-p #:hidden-edit-p
+           #:hidden-leading-p
            #:shown-parts #:unhidden-parts #:hidden-lines
-           #:shown-ranges #:lines-left-out #:visible-line-start #:visible-line-end #:point-out-of-folds
+           #:shown-ranges #:note-shown-spans #:lines-left-out #:visible-line-start #:visible-line-end
+           #:point-out-of-folds
            #:*fold-ellipsis* #:row-faces #:row-char-bytes #:row-spans #:row-extend #:merge-face #:apply-highlights
            #:layout #:point-row-column
            #:face #:define-face #:find-face #:set-face-attributes #:add-face #:faces-version #:resolve-face-spec
            #:face-ground #:cursor-colour
            #:resolve-face-underline-colour #:combine-faces #:resolve-face-font #:*row-scaling* #:row-scale #:text-scale
            #:row-float-start
-           #:face-attribute #:*theme-applied-functions* #:*faces* #:*face-generation* #:*theme-generation* #:make-face-cache #:face-cache-table
+           #:face-attribute #:*theme-applied-functions* #:add-theme-function #:remove-theme-function
+           #:*faces* #:*face-generation* #:*theme-generation*
+           #:make-face-cache #:face-cache-table
            #:face-doc #:face-fg #:face-bg #:face-bold #:face-italic #:face-underline #:face-reverse #:face-dim
            #:face-extend #:face-font #:face-inherit #:face-underline-colour #:face-height #:*basic-colour-names*
            #:face-base #:face-name #:reset-face #:register-face

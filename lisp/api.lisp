@@ -143,7 +143,7 @@ next day."
     ;; colours, as themes derive their shades
     tuatara.display:colour-components tuatara.display:colour-hex tuatara.display:mix-colours
     tuatara.display:relative-luminance tuatara.display:contrast-ratio tuatara.display:face-attribute colour-face
-    tuatara.display:readable-text-colour
+    tuatara.display:readable-text-colour tuatara.display:add-theme-function tuatara.display:remove-theme-function
     ;; painting a window's text, and which of it is hidden
     tuatara.command:add-highlight-function tuatara.command:remove-highlight-function tuatara.display:shown-ranges
     tuatara.display:window-buffer tuatara.display:unhidden-parts tuatara.io:buffer-known-line-number
@@ -169,7 +169,7 @@ next day."
     tuatara.command:pop-to-buffer tuatara.command:abbreviated-path tuatara.modes:find-or-make-buffer
     ;; a buffer's text as it stands, unchanged by later edits, for work in the background
     tuatara.buffer:buffer-text tuatara.text:rope-octet-length rope-octet tuatara.text:rope-copy-into rope-find-octet
-    rope-string tuatara.text:rope-line-start tuatara.text:rope-line-end
+    rope-string tuatara.text:make-rope tuatara.text:rope-line-start tuatara.text:rope-line-end
     ;; asking and waiting
     tuatara.command:read-string tuatara.command:finish-minibuffer tuatara.command:quit tuatara.command:completing-read
     tuatara.command:completing-read-value tuatara.command:make-candidate tuatara.command:yes-or-no-p*
@@ -234,11 +234,11 @@ next day."
     tuatara.io:fit-name tuatara.io:percent-decoded tuatara.io:percent-encoded tuatara.io:file-text
     tuatara.io:ensure-directories tuatara.io:ensure-private-directory tuatara.io:new-file-target
     ;; what is kept about a file of yours in the state directory, a line for each change, and the file's sum
-    state-journal-lines state-journal-append state-journal-change state-journal-compact state-journal-meta-line
-    state-journal-meta keep-state-journal-lines state-journal-settled forget-state-journal
+    state-journal-lines map-state-journal-lines state-journal-append state-journal-change state-journal-compact
+    state-journal-meta-line state-journal-meta keep-state-journal-lines state-journal-settled forget-state-journal
     file-sha256-later known-file-sha256 sha256-hex-p copied-out-text read-copied-out-file
     state-journal-or-beside
-    copy-out-later copy-out-directory file-octets-shown-p
+    copy-out-later copy-out-directory copy-out-directory-later file-octets-shown-p
     ;; evidence, and the places nothing is written in
     tuatara.io:writing-refusal tuatara.io:writing-refused copy-file-checked tuatara.io:percent-decoded-octets file-kind
     tuatara.io:octets-kind tuatara.io:octets-picture-size tuatara.io:kind-name-disagrees-p tuatara.io:+binary-sample+

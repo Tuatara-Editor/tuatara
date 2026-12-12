@@ -340,6 +340,18 @@ before; the others stay."
 faces are worked out again: to colour again faces made of colours of their
 own, which the theme leaves bare.")
 
+(defun add-theme-function (function)
+  "Have FUNCTION, a function's name taking no arguments, called each time a
+theme is put in force, once the theme's settings and yours apply: to read or
+work out colours again that depend on the theme's. Added again, it is still
+called once. Complexity: O(functions)."
+  (pushnew function *theme-applied-functions*))
+
+(defun remove-theme-function (function)
+  "Stop calling FUNCTION when a theme is put in force (ADD-THEME-FUNCTION).
+Complexity: O(functions)."
+  (setf *theme-applied-functions* (remove function *theme-applied-functions*)))
+
 (defun apply-theme (name)
   "Make theme NAME the one in force: every face returns to its base, then the
 theme's settings apply, then your own (*USER-FACE-SETTINGS*). NIL leaves

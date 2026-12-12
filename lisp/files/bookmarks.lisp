@@ -63,6 +63,12 @@ of names (BOOKMARK-RECORD)."
   (bookmark-record name (file-place-path place) (file-place-offset place) (file-place-context place) categories
                    (file-place-safe place)))
 
+(defun copy-bookmark (bookmark &key (name (bookmark-name bookmark)) (categories (bookmark-categories bookmark)))
+  "BOOKMARK under NAME and in CATEGORIES, a list of names, each as BOOKMARK has
+it when not given, all else kept."
+  (bookmark-record name (bookmark-path bookmark) (bookmark-offset bookmark) (bookmark-context bookmark) categories
+                   (bookmark-safe bookmark)))
+
 (defun bookmark-place (bookmark)
   "The place BOOKMARK keeps, a FILE-PLACE."
   (make-file-place (bookmark-path bookmark) (bookmark-offset bookmark) (bookmark-context bookmark)
@@ -370,7 +376,7 @@ no other, or in the section of those in none."
 
 (defun set-bookmark-categories (bookmark categories)
   "Keep BOOKMARK in CATEGORIES, where it stands among the bookmarks."
-  (state-list-replace *bookmarks* (list (make-bookmark (bookmark-name bookmark) (bookmark-place bookmark) categories))))
+  (state-list-replace *bookmarks* (list (copy-bookmark bookmark :categories categories))))
 
 (defmethod delete-entries ((mode bookmarks-mode) list places mark)
   "Delete the bookmarks from their sections, after asking, the sections holding
@@ -417,8 +423,7 @@ in; a name another bookmark has already is taken from it after asking."
                          (yes-or-no-p* (format nil "Replace bookmark ~a?" name)
                                        :details "Another bookmark has that name; it goes.")))
             (state-list-drop *bookmarks* (list (bookmark-name bookmark)))
-            (state-list-put *bookmarks* (list (make-bookmark name (bookmark-place bookmark)
-                                                             (bookmark-categories bookmark))))
+            (state-list-put *bookmarks* (list (copy-bookmark bookmark :name name)))
             (bookmarks-render (current-buffer))
             (message "Bookmark ~a is now ~a" (bookmark-name bookmark) name))))))
 
@@ -452,31 +457,41 @@ file's size)."
                 (cond ((or (null read) (zerop (length name)) (char/= #\/ (char (bookmark-path read) 0))) (incf bad))
                       ((gethash name seen))
                       (t (setf (gethash name seen) t)
-                         (push (bookmark-record name (bookmark-path read) (bookmark-offset read) (bookmark-context read)
-                                                (bookmark-categories read) (bookmark-safe read))
-                               bookmarks))))))
+                         (push (copy-bookmark read :name name) bookmarks))))))
           (values (nreverse bookmarks) bad)))))
 
-(defun bookmark-renamed (bookmark name)
-  "BOOKMARK under NAME, all else kept."
-  (bookmark-record name (bookmark-path bookmark) (bookmark-offset bookmark) (bookmark-context bookmark)
-                   (bookmark-categories bookmark) (bookmark-safe bookmark)))
-
-(defun import-bookmarks (theirs bad ask)
+(defun import-bookmarks (theirs bad ask &key (agree-hosts 'ask-bookmark-hosts))
   "Add THEIRS, bookmarks read from a file (READ-BOOKMARKS-FILE), to yours,
 and return the words saying how many were added, skipped, replaced and
-renamed, and BAD, how many lines of the file made none. One of a name none of
-yours has is added. One of the name and place (file and octet) of one of
-yours is skipped. For one of the name of one of yours keeping another place,
+renamed, how many on other machines were left out, and BAD, how many lines
+of the file made none. Those on machines Tuatara would ask about before
+connecting (REMOTE-HOST-KNOWN-P) are kept only when AGREE-HOSTS, called with
+those machines' names and how many bookmarks are on them, says true; else
+they are left out. One of a name none of yours has is added. One of the name
+and place (file and octet) of one of yours is skipped. For one of the name of one of yours keeping another place,
 ASK is called with yours, theirs and the free name theirs would take beside
 yours (NAME<2> and so on: FREE-NUMBERED-NAME), and says :OURS to keep yours
 \(skipped), :THEIRS to have theirs take its place (replaced), or :BOTH to add
 theirs under that name (renamed). Everything is asked before anything
 changes, so that when ASK signals QUIT nothing has. Those added are put
 first, in their order; one replacing yours stands where yours stood. Called
-on the editor's thread. Complexity: O(THEIRS) and a question for each of the
-names both have that keep two places."
-  (let ((taken (make-hash-table :test 'equal)) (added '()) (replaced '()) (renamed 0) (skipped 0))
+on the editor's thread. Complexity: O(THEIRS), the buffers looked through for
+each on another machine, and a question for each of the names both have that
+keep two places."
+  (let* ((far (remove-if-not (lambda (bookmark)
+                               (let ((path (bookmark-path bookmark)))
+                                 (and (remote-name-p path) (not (remote-host-known-p (remote-name-host path))))))
+                             theirs))
+         (left-out (if (and far (not (funcall agree-hosts
+                                              (remove-duplicates (mapcar (lambda (bookmark)
+                                                                           (remote-name-host (bookmark-path bookmark)))
+                                                                         far)
+                                                                 :test #'string= :from-end t)
+                                              (length far))))
+                       (length far)
+                       0))
+         (theirs (if (plusp left-out) (set-difference theirs far :test #'eq) theirs))
+         (taken (make-hash-table :test 'equal)) (added '()) (replaced '()) (renamed 0) (skipped 0))
     (dolist (bookmark (append (state-list-entries *bookmarks*) theirs))
       (setf (gethash (bookmark-name bookmark) taken) t))
     (dolist (their theirs)
@@ -492,15 +507,27 @@ names both have that keep two places."
                      (:theirs (push their replaced))
                      (:both (setf (gethash free taken) t)
                       (incf renamed)
-                      (push (bookmark-renamed their free) added))))))))
+                      (push (copy-bookmark their :name free) added))))))))
     (state-list-replace *bookmarks* (reverse replaced))
     (state-list-put *bookmarks* (reverse added))
-    (format nil "Bookmarks imported: ~d added, ~d skipped, ~d replaced, ~d renamed; ~d bad line~:p"
-            (- (length added) renamed) skipped (length replaced) renamed bad)))
+    (format nil "Bookmarks imported: ~d added, ~d skipped, ~d replaced, ~d renamed~[~:;, ~:*~d on other machines ~
+                 left out~]; ~d bad line~:p"
+            (- (length added) renamed) skipped (length replaced) renamed left-out bad)))
+
+(defun ask-bookmark-hosts (hosts count)
+  "Ask, answered by y or n, whether COUNT bookmarks read from a file, on the
+machines HOSTS names, are added; true for y. Going to one of them connects
+to its machine over ssh."
+  (y-or-n-p* (format nil "Add ~[~;1 bookmark~:;~:*~d bookmarks~] on other machines?" count)
+             :details (format nil "~{~a~^, ~}~%~%Going to one of them connects to its machine over ssh, which ~
+                                   tells the machine your address and offers it your account name and keys."
+                              (mapcar #'escape-controls hosts))))
 
 (defun bookmark-place-words (bookmark)
-  "Where BOOKMARK keeps its place, in words: its file and the octet."
-  (format nil "~a, octet ~:d" (abbreviated-path (bookmark-path bookmark)) (bookmark-offset bookmark)))
+  "Where BOOKMARK keeps its place, in words on one line: its file and the
+octet, each control character in the file's name written as it is shown in
+text (ESCAPE-CONTROLS)."
+  (format nil "~a, octet ~:d" (escape-controls (abbreviated-path (bookmark-path bookmark))) (bookmark-offset bookmark)))
 
 (defun ask-bookmark-conflict (ours theirs free)
   "Ask, answered by one key, what becomes of THEIRS, a bookmark read from a
@@ -508,10 +535,10 @@ file whose name OURS, one of yours keeping another place, has: \\`k' keeps
 yours, :OURS; \\`t' takes theirs in its place, :THEIRS; \\`b' keeps both,
 theirs under FREE, :BOTH. Where each keeps its place is shown beside the
 question. \\`C-g' signals QUIT."
-  (let ((key (read-key-choice (format nil "Bookmark ~a differs:" (bookmark-name ours))
+  (let ((key (read-key-choice (format nil "Bookmark ~a differs:" (escape-controls (bookmark-name ours)))
                               (list (cons "k" "keep yours")
                                     (cons "t" "take theirs in its place")
-                                    (cons "b" (format nil "keep both, theirs as ~a" free)))
+                                    (cons "b" (format nil "keep both, theirs as ~a" (escape-controls free))))
                               :details (format nil "Yours: ~a~%Theirs: ~a"
                                                (bookmark-place-words ours) (bookmark-place-words theirs)))))
     (cond ((string= key "k") :ours)
@@ -553,12 +580,15 @@ in the background: a symbolic link, a directory or any other file that is not
 a regular one is refused, as is one too large, and a line that makes no
 bookmark is skipped and counted. A bookmark the same as one of yours, of its
 name and place, is skipped; one of a new name is added, its file kept even
-when it is not on this machine (the bookmark manager says it is gone). For
-one of the name of one of yours keeping another place you are asked: keep
-yours, take theirs in its place, or keep both, theirs called NAME<2> (the
-next number free). \\`C-g' there stops the import, nothing changed. The echo
-area then says how many were added, skipped, replaced and renamed, and how
-many lines were bad."
+when it is not on this machine (the bookmark manager says it is gone).
+Bookmarks on other machines (/ssh:HOST:PATH) that are not trusted servers
+\(\\[server-manager]), and of which no file is open here, are added only when
+you say y, asked once for all of them; with n they are left out. For one of
+the name of one of yours keeping another place you are asked: keep yours,
+take theirs in its place, or keep both, theirs called NAME<2> (the next
+number free). \\`C-g' at a question stops the import, nothing changed. The
+echo area then says how many were added, skipped, replaced, renamed and left
+out, and how many lines were bad."
   (let ((path (read-native-path "Import bookmarks from: " :kind :file)))
     (when path
       (work-later nil "reading bookmarks"

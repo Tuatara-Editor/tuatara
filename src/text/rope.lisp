@@ -345,8 +345,13 @@ which must not be modified afterwards. Complexity: O(END - START), one scan, no 
   (octets->rope (string-octets string)))
 
 (defun make-rope (&optional (text ""))
-  "Return a rope holding TEXT, a string or an octet vector of UTF-8; empty by
-default. A rope given is returned as it is."
+  "Return a rope holding TEXT, a string or an octet vector (any octets); empty
+by default. A rope given is returned as it is. A string is encoded into
+octets of the rope's own; an octet vector of type OCTETS is shared, not
+copied, so it must not be changed afterwards (another is copied). Made on a
+job's thread, a large text, a program's output, costs the editor's thread
+nothing when DELETE-SPANS puts it in a buffer. Complexity: O(length of
+TEXT)."
   (etypecase text
     (rope text)
     (string (string->rope text))

@@ -829,3 +829,55 @@ struct S {
            (is eq 'given-key (tuatara.buffer:buffer-local b 'tuatara.defaults::list-key))
            (fail (tuatara.defaults::render-pieces b (lambda () (list "one")) :entries '(1))))
       (tuatara.buffer:kill-buffer b))))
+
+(define-test (lists pieces-made-aside)
+  ;; a list whose pieces a function makes ASIDE is made on a job's thread and put in place in one step,
+  ;; showing what it showed meanwhile; made again (revert) the same way
+  (let ((b (tuatara.buffer:make-buffer "*pieces made aside*" :text "before"))
+        (caller sb-thread:*current-thread*) (made-on '()))
+    (flet ((settle ()
+             (tuatara.runtime:wait-until (lambda () (tuatara.runtime:take-in-jobs)
+                                           (not (string= "before" (tuatara.buffer:buffer-string b))))
+                                         5)))
+      (unwind-protect
+           (progn
+             (tuatara.defaults::render-pieces
+              b (lambda ()
+                  (push sb-thread:*current-thread* made-on)
+                  (list (list "one" :bold) (string #\Newline) "two"))
+              :aside t :point :start)
+             (is string= "before" (tuatara.buffer:buffer-string b))
+             (true (settle))
+             (is string= (format nil "one~%two") (tuatara.buffer:buffer-string b))
+             (true (tuatara.defaults::made-spans-list b))
+             (false (member caller made-on)))
+        (tuatara.buffer:kill-buffer b)))))
+
+(define-test (lists pieces-made-aside-give-way-to-later)
+  ;; a list made aside whose drawing was overtaken by a later one is not put in place when it is ready
+  (let ((b (tuatara.buffer:make-buffer "*pieces overtaken*" :text "before"))
+        (go (sb-thread:make-semaphore)) (job nil))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::render-pieces b (lambda () (sb-thread:wait-on-semaphore go :timeout 5) (list "older"))
+                                            :aside t)
+           (setf job (first (tuatara.runtime:jobs-of b)))
+           (tuatara.defaults::render-pieces b (list "newer"))
+           (sb-thread:signal-semaphore go)
+           (tuatara.runtime:wait-until (lambda () (tuatara.runtime:take-in-jobs)
+                                         (not (and job (tuatara.runtime:job-running-p job))))
+                                       5)
+           (tuatara.runtime:take-in-jobs)
+           (is string= "newer" (tuatara.buffer:buffer-string b))
+           (fail (tuatara.defaults::render-pieces b (lambda () (list "x")) :aside t :keys t)))
+      (sb-thread:signal-semaphore go)
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (lists point-on-first-button-of-a-vector)
+  ;; buttons kept by a buffer are a vector: a list drawn again from them puts point on the first
+  (let ((b (tuatara.buffer:make-buffer "*buttons again*")))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::show-list-text b "one two" '() (vector (list 4 7 (lambda () nil))) :point :button)
+           (is = 4 (tuatara.buffer:buffer-point b)))
+      (tuatara.buffer:kill-buffer b))))

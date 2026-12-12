@@ -1828,3 +1828,14 @@ file sets them."
                (is = 2 wakes "~d wakes while the work waits" wakes))
           (sb-thread:signal-semaphore release)
           (tuatara.defaults::wait-for-gathering gathering 5))))))
+
+(define-test (formatted header-set-without-changing-the-list)
+  ;; setting a kind's header makes a new list: the one the setting held, and its entries, are as they were
+  (let* ((entry (list :org ".org" :org "old header"))
+         (types (list entry (list :text ".txt" :text "text header")))
+         (copy (copy-tree types)))
+    (let ((tuatara.defaults::*formatted-file-types* types))
+      (tuatara-user:set-formatted-file-header :org "new header")
+      (is string= "new header" (fourth (assoc :org tuatara.defaults::*formatted-file-types*)))
+      (is string= "text header" (fourth (assoc :text tuatara.defaults::*formatted-file-types*))))
+    (is equal copy types)))

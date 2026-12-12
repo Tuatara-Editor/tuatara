@@ -224,6 +224,23 @@
       (true (search (format nil "  dired-du, by Tino Calancha; dired-git-info, by Clemens Radermacher; and dired-duplicates, by Harald Judt~%                        Rimu's sizes") text))
       (true (search (format nil "  SBCL                  the Common Lisp") text)))))
 
+(define-test (help buttons-kept-in-order)
+  ;; buttons given in any order are kept by their starts; the one holding a place is found by halves
+  (let ((buffer (tuatara.buffer:make-buffer "*buttons*" :text "")))
+    (unwind-protect
+         (let ((a (lambda () :a)) (b (lambda () :b)) (c (lambda () :c)))
+           (tuatara.defaults::set-made-text buffer "one two three"
+                                            :buttons (list (list 8 13 c) (list 0 3 a) (list 4 7 b)))
+           (is equal '(0 4 8) (map 'list #'first (tuatara.buffer:buffer-local buffer :buttons)))
+           (is eq a (third (tuatara.defaults::button-at buffer 0)))
+           (is eq b (third (tuatara.defaults::button-at buffer 6)))
+           (false (tuatara.defaults::button-at buffer 7))
+           (is eq c (third (tuatara.defaults::button-at buffer 12)))
+           (false (tuatara.defaults::button-at buffer 13))
+           (tuatara.defaults::set-made-text buffer "none")
+           (false (tuatara.buffer:buffer-local buffer :buttons)))
+      (tuatara.buffer:kill-buffer buffer))))
+
 (define-test (help about-and-license)
   ;; C-h C-a: *About Tuatara*, the version, the license and the ways in, each a
   ;; button: RET on one opens what it names, TAB goes to the next

@@ -498,16 +498,17 @@ shown, by an ordinary change of the buffer."
   (with-test-directory (dir)
     (let ((a (put-file (merge-pathnames "a.txt" dir) (format nil "kiwi~%")))
           (waits '()))
-      (sb-int:encapsulate 'tuatara.defaults::save-buffer-with-care 'waiting
-                          (lambda (f &rest arguments)
-                            (push tuatara.defaults::*save-wait* waits)
-                            (apply f arguments)))
+      ;; the seconds each save of the job is waited for, as the editor's thread waits for it
+      (sb-int:encapsulate 'tuatara.defaults::take-in-soon 'waiting
+                          (lambda (f job seconds &rest arguments)
+                            (when (typep job 'tuatara.io:save-job) (push seconds waits))
+                            (apply f job seconds arguments)))
       (unwind-protect
            (run-keys (append (list (list-found (found-candidate (tuatara.io:native a) 1 "kiwi"))
                                    "C-x C-q" (change-found-line 0 "fig") "C-c C-c")
                              (results-wait (lambda () (and (results-done-p) (file-says-p a "fig~%")))))
                      :width 100)
-        (sb-int:unencapsulate 'tuatara.defaults::save-buffer-with-care 'waiting))
+        (sb-int:unencapsulate 'tuatara.defaults::take-in-soon 'waiting))
       (is equal '(0) waits))))
 
 (define-test (search-results stopped-job-writes-nothing-more)

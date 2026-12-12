@@ -1417,7 +1417,9 @@ ending in /: as *COPY-OUT-DIRECTORY* says, or *COPY-OUT-EVIDENCE-DIRECTORY*
 when PATH is evidence; your download directory when nothing may be written
 there or PATH is NIL; else KEPT-COPIES-DIRECTORY. A directory offered is there
 and may be written in by you (TUATARA.IO:WRITABLE-P). Asks the disk about
-each name of PATH. Complexity: O(the names in PATH)."
+each name of PATH, which on a drive that does not answer may take long: on
+the editor's thread, ask with COPY-OUT-DIRECTORY-LATER instead. Complexity:
+O(the names in PATH)."
   (let* ((own (and path (tuatara.io:parent-path path)))
          (choice (cond ((null own) :downloads)
                        ((evidence-path-p own) *copy-out-evidence-directory*)
@@ -1430,3 +1432,22 @@ each name of PATH. Complexity: O(the names in PATH)."
                     (t (tuatara.io:slash-ended (tuatara.io:native (tuatara.io:expand-path choice))))))
           (usable downloads)
           (kept-copies-directory)))))
+
+(defvar *copy-out-wait* 1/20
+  "Seconds copy-out-directory-later waits for the directory before letting the
+work go on in the background.")
+
+(defun copy-out-directory-later (path then &key buffer)
+  "Work out in the background the directory offered for a file made from the
+file at PATH (COPY-OUT-DIRECTORY), then call THEN with it, a native name
+ending in /, as the editor's next command, where it may ask where to write.
+The work is a job of BUFFER (NIL for none), and THEN is not called once BUFFER
+has been killed; when it fails, the echo area says why. Called on the
+editor's thread, which never waits on the disk: what is found at once is
+asked for before the next key, else when it is found. Returns the job.
+Complexity: O(1) on the calling thread."
+  (let ((job (work-later buffer "finding where to write"
+                         (lambda () (copy-out-directory path))
+                         (lambda (directory) (defer-action (lambda () (funcall then directory)))))))
+    (take-in-soon job *copy-out-wait* "Finding where to write")
+    job))

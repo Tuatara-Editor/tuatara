@@ -1164,6 +1164,151 @@ before loading it again."
       (let ((symbol (find-symbol "*NO-SUCH-SETTING*" :tuatara-user)))
         (when symbol (unintern symbol :tuatara-user))))))
 
+;; a defun of a name exported from TUATARA would replace Tuatara's own, as the
+;; themes package's relative-luminance did
+(define-test (packages core-names-defined-refused)
+  ;; a package defining functions, macros or variables of Tuatara's is refused before that
+  ;; file runs, naming them and the file; Tuatara's are left as they were, and nothing of the
+  ;; package stays
+  (let ((function (fdefinition 'tuatara:relative-luminance))
+        (macro (macro-function 'tuatara:define-display-toggle))
+        (views tuatara:*file-views*))
+    (with-directory-packages (dir)
+      (aged-package dir "redefiner"
+                    "(defpackage #:redefiner (:use #:cl #:tuatara))
+(in-package #:redefiner)
+(define-command redefiner-run () \"Run.\" nil)
+(defun relative-luminance (hex) (declare (ignore hex)) 0)
+(defmacro define-display-toggle (&rest rest) (declare (ignore rest)) nil)
+(defparameter *file-views* '())")
+      (unwind-protect
+           (progn
+             (false (tuatara-user:load-package "redefiner" :source (namestring dir)))
+             (true (eq function (fdefinition 'tuatara:relative-luminance)))
+             (true (eq macro (macro-function 'tuatara:define-display-toggle)))
+             (true (eq views tuatara:*file-views*))
+             (let ((why (package-failure "redefiner")))
+               (true (search "The package redefiner is refused: " why) "~s" why)
+               (true (search "redefiner/redefiner.lisp defines " why) "~s" why)
+               (true (search "tuatara.display:relative-luminance" why) "~s" why)
+               (true (search "define-display-toggle" why) "~s" why)
+               (true (search "*file-views*" why) "~s" why)
+               (is equal (list (cons "redefiner" why)) (tuatara.packages::package-refusals)))
+             (is equal "refused" (tuatara.packages::package-condition "redefiner" nil))
+             (false (tuatara.packages::package-loaded-p "redefiner"))
+             (false (find-package "REDEFINER"))
+             (false (tuatara.command:find-command "redefiner-run")))
+        (setf (fdefinition 'tuatara:relative-luminance) function
+              (macro-function 'tuatara:define-display-toggle) macro
+              tuatara:*file-views* views)))))
+
+(define-test (packages own-names-and-core-methods-loaded)
+  ;; names of its own, one Tuatara has under another package among them, a setting, a
+  ;; setting of Tuatara's set and methods of Tuatara's generic functions load as before
+  (let ((function (fdefinition 'tuatara:relative-luminance))
+        (indicator tuatara-user:*processing-indicator*))
+    (with-directory-packages (dir)
+      (aged-package dir "keeper"
+                    "(defpackage #:keeper (:use #:cl #:tuatara) (:shadow #:relative-luminance))
+(in-package #:keeper)
+(define-package-setting *keeper-size* 3 \"How many things the keeper keeps.\")
+(setf tuatara-user:*processing-indicator* tuatara-user:*processing-indicator*)
+(defun relative-luminance (hex) (declare (ignore hex)) 0)
+(defvar *keeper-kept* '())
+(define-major-mode keeper-mode special-mode \"A list of things kept.\")
+(defmethod list-entry-noun ((mode keeper-mode)) \"thing\")
+(define-command keeper-run () \"Run.\" nil)")
+      (unwind-protect
+           (progn
+             (true (tuatara-user:load-package "keeper" :source (namestring dir)))
+             (false (package-failure "keeper"))
+             (true (tuatara.packages::package-loaded-p "keeper"))
+             (true (eq function (fdefinition 'tuatara:relative-luminance)))
+             (true (tuatara.command:find-command "keeper-run"))
+             (is = 0 (funcall (find-symbol "RELATIVE-LUMINANCE" "KEEPER") "#000000"))
+             (true (sb-mop:specializer-direct-methods (find-class (find-symbol "KEEPER-MODE" "KEEPER")))))
+        (setf (fdefinition 'tuatara:relative-luminance) function
+              tuatara-user:*processing-indicator* indicator)
+        (when (find-package "KEEPER")
+          (tuatara.packages::forget-package-code (list (find-package "KEEPER"))))))))
+
+(defparameter *core-defining-operators*
+  '("defun" "defmacro" "defgeneric" "define-compiler-macro" "defvar" "defparameter" "defconstant"
+    "define-symbol-macro" "define-command")
+  "The operators of the forms whose name, written in a package's file, the package defines.")
+
+(defun shadowed-names (texts)
+  "The names the package definitions in TEXTS, the texts of a package's files, shadow, as written."
+  (loop for text in texts
+        append (loop for (start end) in (top-level-forms text)
+                     when (string= "(defpackage" text :start2 start :end2 (min end (+ start (length "(defpackage"))))
+                       append (loop for clause in (rest (first (read-tree text start end)))
+                                    when (and (consp clause) (equal (first clause) ":shadow"))
+                                      append (mapcar #'token-name (rest clause))))))
+
+(defun core-name-written-p (name shadowed)
+  "True when NAME, as a package's file writes it, names a name of Tuatara's own: written with
+the prefix of one of Tuatara's packages, or without one and exported from TUATARA, which every
+package uses, unless SHADOWED, the names its package shadows, has it; of TUATARA-USER only those it exports."
+  (let ((colon (position #\: name)))
+    (if (and colon (plusp colon))
+        (let* ((home (find-package (string-upcase (subseq name 0 colon))))
+               (status (and home (nth-value 1 (find-symbol (string-upcase (token-name name)) home)))))
+          (and home (tuatara.defaults::editor-package-p home)
+               (or (not (eq home (find-package :tuatara-user))) (eq status :external))))
+        (let ((name (token-name name)))
+          (and name (not (member name shadowed :test #'string=))
+               (eq :external (nth-value 1 (find-symbol (string-upcase name) :tuatara))))))))
+
+(defun tree-defined-names (tree)
+  "The names the form TREE (READ-TREE) defines with *CORE-DEFINING-OPERATORS*, as written, that form and those
+within its EVAL-WHEN and PROGN forms; the name of (setf NAME) is NAME."
+  (when (consp tree)
+    (let ((operator (first tree)))
+      (cond ((and (member operator *core-defining-operators* :test #'equal) (consp (rest tree)))
+             (let ((name (second tree)))
+               (cond ((stringp name) (list name))
+                     ((and (consp name) (equal (first name) "setf") (stringp (second name))) (list (second name))))))
+            ((equal operator "eval-when") (mapcan #'tree-defined-names (cddr tree)))
+            ((equal operator "progn") (mapcan #'tree-defined-names (rest tree)))))))
+
+(defun package-core-definitions ()
+  "A list of (NAME FILE LINE) for each form of the package repositories beside the tree that
+defines a name of Tuatara's own (CORE-NAME-WRITTEN-P, TREE-DEFINED-NAMES), their hidden directories (.project/)
+left out."
+  (loop for repository in (package-repositories)
+        append (let* ((files (remove-if (lambda (file)
+                                          (search "/." (format nil "/~a" (uiop:enough-pathname file repository))))
+                                        (directory (merge-pathnames "**/*.lisp" repository))))
+                      (texts (mapcar (lambda (file)
+                                       (coerce (uiop:read-file-string file :external-format :utf-8) 'simple-string))
+                                     files))
+                      (shadowed (shadowed-names texts)))
+                 (loop for file in files
+                       for text in texts
+                       append (loop for (start end) in (top-level-forms text)
+                                    append (loop for name in (mapcan #'tree-defined-names (read-tree text start end))
+                                                 when (core-name-written-p name shadowed)
+                                                   collect (list name (tree-relative-name file)
+                                                                 (file-line-number text start))))))))
+
+(define-test (packages no-package-defines-core-names)
+  ;; a name newly exported from TUATARA that a package defines as its own would have the
+  ;; package refused: the package repositories beside the tree define none
+  (true (core-name-written-p "relative-luminance" '()))
+  (true (core-name-written-p "tuatara.display:relative-luminance" '()))
+  (true (core-name-written-p "tuatara-user:*processing-indicator*" '()))
+  (false (core-name-written-p "tuatara-user::*keeper-kept*" '()))
+  (false (core-name-written-p "relative-luminance" '("relative-luminance")))
+  (false (core-name-written-p "keeper-own-name" '()))
+  (is equal '("contrast-ratio" "relative-luminance")
+      (let ((text "(eval-when (:compile-toplevel) (defun contrast-ratio (a b) a)
+ (progn (defun (setf relative-luminance) (v x) v)))"))
+        (tree-defined-names (first (read-tree text 0 (length text))))))
+  (is equal '("relative-luminance") (shadowed-names '("(defpackage #:keeper (:use #:cl #:tuatara)
+  (:shadow #:relative-luminance))")))
+  (is equal '() (package-core-definitions)))
+
 (defun nameless-command-places ()
   "The places commands are made for (COMMANDS-FOR-MODE) whose names belong to
 no Lisp package any more, each (COMMAND . PLACE)."

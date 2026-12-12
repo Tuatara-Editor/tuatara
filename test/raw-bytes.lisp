@@ -367,3 +367,12 @@ every boundary, characters, conversions and the string both ways."
     (is string= "no end" (first-line "no end"))
     (is string= "" (first-line ""))
     (is string= "abcd" (first-line "abcdefgh" 4))))
+
+(define-test (raw-bytes string-octets-any-string)
+  ;; a raw byte's character is its octet and a lone surrogate U+FFFD, in a string of any kind
+  (let ((raw (format nil "a~cb~c" (code-char #xDC80) (code-char #xD800)))
+        (plain (make-array 3 :element-type 'character :initial-contents "xyz" :adjustable t)))
+    (is equalp #(#x61 #x80 #x62 #xEF #xBF #xBD) (tuatara.text:string-octets raw))
+    (is equalp #(#x80 #x62) (tuatara.text:string-octets raw :start 1 :end 3))
+    (is equalp #(#x79 #x7A) (tuatara.text:string-octets plain :start 1))
+    (is equalp #(#x41) (tuatara.text:string-octets (coerce "A" 'simple-base-string)))))

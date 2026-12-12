@@ -1062,6 +1062,10 @@ start less the octets the spans before it lost. O(spans)."
                      (incf lost (- (cdr span) (car span)))))
          spans)))
 
+(defparameter *rope-splice-octets* (* 1024 1024)
+  "The octets from which a rope put in by DELETE-SPANS, made on a job's thread
+\(MAKE-ROPE), is spliced in as it is rather than copied into an edit.")
+
 (defun delete-spans (buffer spans &key replacements folds-checked before group)
   "Delete SPANS of BUFFER, each (START . END) or (START END ...), in order and
 apart, as one change for undo: how text is taken away or replaced at many
@@ -1073,8 +1077,9 @@ place. Refused, nothing changed, when BUFFER may not be written
 of first), when that would take part of the text a fold hides, but not all of
 it \(REFUSE-HIDDEN-DELETIONS). BEFORE, when given, is called once the change is
 known to go ahead and before it is made. More octets than
-*LARGE-EDIT-OCTETS* going, or a rope as large coming, with nothing put in
-but at the first span, make one splice that copies nothing for undo
+*LARGE-EDIT-OCTETS* going, or as many coming (a string or octets, or a rope
+of more than *ROPE-SPLICE-OCTETS*), with nothing put in but at the first
+span, make one splice that copies nothing for undo
 \(TUATARA.BUFFER:BUFFER-SPLICE-SPANS). GROUP joins the newest undo group.
 Returns the positions just after each span's new text, a vector; NIL when
 nothing changed. O(spans + octets put in), the folds looked at only in the
@@ -1086,13 +1091,12 @@ spans."
     (when before (funcall before))
     (if (and (every #'null (rest replacements))
              (or (> (loop for (s . e) in spans sum (- e s)) tuatara.buffer:*large-edit-octets*)
-                 (and (tuatara.text:rope-p first)
-                      (> (tuatara.text:rope-octet-length first) tuatara.buffer:*large-edit-octets*))))
-        (let ((rope (etypecase first
-                      (null nil)
-                      (tuatara.text:rope first)
-                      (string (tuatara.text:string->rope first))
-                      ((array (unsigned-byte 8) (*)) (tuatara.text:octets->rope (coerce first 'tuatara.text:octets))))))
+                 ;; a rope made aside is spliced from a smaller size; a string's length counts its
+                 ;; characters, each one octet at least
+                 (if (tuatara.text:rope-p first)
+                     (> (tuatara.text:rope-octet-length first) *rope-splice-octets*)
+                     (> (length first) tuatara.buffer:*large-edit-octets*))))
+        (let ((rope (and first (tuatara.text:make-rope first))))
           (and (tuatara.buffer:buffer-splice-spans
                 buffer spans (and rope (plusp (tuatara.text:rope-octet-length rope)) rope))
                (places-after-spans spans (if rope (tuatara.text:rope-octet-length rope) 0))))

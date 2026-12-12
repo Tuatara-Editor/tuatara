@@ -4,7 +4,7 @@
 ;;;; colour-codes-mode and global-colour-codes-mode: each colour written in the
 ;;;; text as #RRGGBB or #RGB, standing alone, drawn on that colour, its text in
 ;;;; the window's text or ground colour, whichever reads better on it. Only the
-;;;; text the window shows is looked at, each frame. On in CSS buffers unless
+;;;; text the window shows is looked at, when it changes. On in CSS buffers unless
 ;;;; the init file says otherwise; a buffer, or the list for its major mode
 ;;;; (*COLOUR-CODES-MODES*), may choose for itself.
 
@@ -31,10 +31,17 @@ of faces.")
 #RRGGBB read as hexadecimal: (GROUND . TEXT), made the first time it is shown
 and forgotten as each theme is put in force, whose colours choose the text.")
 
+(defvar *colour-codes-shown* (make-hash-table :test 'eq :weakness :key)
+  "For each window, the colour codes it was last found to show and what they
+were found from: a vector of its buffer, the buffer's version, the octets its
+rows showed (TUATARA.DISPLAY:NOTE-SHOWN-SPANS) and the ranges to paint.")
+
 (defun forget-colour-code-faces ()
-  "Forget the faces of the colour codes shown (*COLOUR-CODE-FACES*): the text
+  "Forget the faces of the colour codes shown (*COLOUR-CODE-FACES*), and the
+codes each window was found to show with them (*COLOUR-CODES-SHOWN*): the text
 on each is chosen again from the theme now in force."
-  (clrhash *colour-code-faces*))
+  (clrhash *colour-code-faces*)
+  (clrhash *colour-codes-shown*))
 
 (defun colour-code-faces (colour)
   "The faces a colour code of COLOUR, a number #RRGGBB reads as, is drawn in:
@@ -94,15 +101,28 @@ for its ground and one for its text (COLOUR-CODE-FACES); #RGB counts as
 (defun colour-codes-highlights (editor window rows)
   "The colour codes in the text WINDOW shows in ROWS, as ranges to paint
 \(COLOUR-CODES-RANGES), when its buffer shows them (COLOUR-CODES-P): a
-function of *HIGHLIGHT-FUNCTIONS*. Only the text the rows show is looked at:
-O(octets shown) a frame. A part of a file still being read paints nothing."
+function of *HIGHLIGHT-FUNCTIONS*. Only the text the rows show is looked at,
+and only when it, or what of it the rows show, has changed since the window
+was last drawn: O(octets shown) then, O(rows) and no garbage otherwise. A part
+of a file still being read paints nothing."
   (declare (ignore editor))
   (let ((buffer (tuatara.display:window-buffer window)))
     (when (colour-codes-p buffer)
-      (let ((size (tuatara.buffer:buffer-size buffer)))
-        (handler-case (loop for (from . to) in (tuatara.display:shown-ranges rows :buffer buffer)
-                            nconc (colour-codes-ranges buffer from (min to size)))
-          (tuatara.runtime:refusal () nil))))))
+      (let* ((version (tuatara.buffer:buffer-version buffer))
+             (kept (or (gethash window *colour-codes-shown*)
+                       (setf (gethash window *colour-codes-shown*) (vector nil nil nil nil)))))
+        (multiple-value-bind (spans moved) (tuatara.display:note-shown-spans rows (svref kept 2))
+          (setf (svref kept 2) spans)
+          (if (and (not moved) (eq (svref kept 0) buffer) (eq (svref kept 1) version))
+              (svref kept 3)
+              (let ((size (tuatara.buffer:buffer-size buffer)))
+                (setf (svref kept 0) nil)
+                (handler-case
+                    (let ((ranges (loop for (from . to) in (tuatara.display:shown-ranges rows :buffer buffer)
+                                        nconc (colour-codes-ranges buffer from (min to size)))))
+                      (setf (svref kept 3) ranges (svref kept 1) version (svref kept 0) buffer)
+                      ranges)
+                  (tuatara.runtime:refusal () nil)))))))))
 
 (defun install-colour-codes ()
   "Paint the colour codes of the buffers that show them, over the syntax

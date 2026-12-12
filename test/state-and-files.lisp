@@ -1057,6 +1057,56 @@ file of text; their native names, as two values."
       (is = 0 read-whole)
       (is string= (format nil "one~%cut short~%two~%three~%") (alexandria:read-file-into-string path)))))
 
+;; a journal is read and written a piece at a time, never held whole as text: a line longer than a piece, one
+;; cut short at its end and octets that are not UTF-8 read as before
+(define-test (state-and-files state-journal-read-and-written-in-pieces)
+  (with-test-directory (dir)
+    (let ((path (test-journal-path dir)) (whole 0) (writes 0) (seen '())
+          (long (make-string 300 :initial-element #\x)))
+      (false (tuatara.defaults::map-state-journal-lines (lambda (line) (push line seen)) path) "no journal")
+      (false seen)
+      (sb-int:encapsulate 'tuatara:file-text 'count-read
+                          (lambda (function &rest arguments) (incf whole) (apply function arguments)))
+      (sb-int:encapsulate 'tuatara.io:write-octets 'count-writes
+                          (lambda (function &rest arguments) (incf writes) (apply function arguments)))
+      (unwind-protect
+           (let ((tuatara.defaults::*state-journal-piece* 64))
+             (true (tuatara:state-journal-append path (list "+	first" long)))
+             (true (tuatara:state-journal-append
+                    path (lambda (give) (dotimes (i 100) (funcall give (format nil "+	~d" i))))))
+             (true (< 5 writes) "~d writes" writes)
+             ;; an empty line, a line with an octet not UTF-8, a last line cut short
+             (alexandria:write-byte-vector-into-file
+              (coerce #(10 43 9 255 10 10 99 117 116) '(vector (unsigned-byte 8))) path :if-exists :append)
+             (let ((lines (tuatara:state-journal-lines path)))
+               (is equal (append (list "+	first" long) (loop for i below 100 collect (format nil "+	~d" i))
+                                 (list "+	?" "cut"))
+                   lines)
+               (true (tuatara.defaults::map-state-journal-lines (lambda (line) (push line seen)) path))
+               (is equal lines (reverse seen))))
+        (sb-int:unencapsulate 'tuatara:file-text 'count-read)
+        (sb-int:unencapsulate 'tuatara.io:write-octets 'count-writes))
+      (is = 0 whole "the journal read whole"))))
+
+;; lines kept in the background may be made as they are written, by a function giving them a line at a time
+(define-test (state-and-files state-journal-lines-made-as-written)
+  (with-test-directory (dir)
+    (let ((path (test-journal-path dir)) (made-on nil))
+      ;; the first write waits for the lock while the others are asked for, so they follow it together
+      (tuatara.io:call-with-state-lock
+       path (lambda ()
+              (tuatara:keep-state-journal-lines path (list "+	a"))
+              (tuatara:keep-state-journal-lines path (lambda (give)
+                                                        (setf made-on sb-thread:*current-thread*)
+                                                        (funcall give "+	b")
+                                                        (funcall give "+	c")))
+              (tuatara:keep-state-journal-lines path (list "+	d")
+                                                :base (constantly (lambda (give) (funcall give "base"))))))
+      (test-journal-settle path)
+      (is equal '("+	a" "base" "+	b" "+	c" "+	d") (tuatara:state-journal-lines path))
+      (true made-on)
+      (isnt eq sb-thread:*current-thread* made-on "made on the job's thread"))))
+
 (define-test (state-and-files state-journal-meta-latest-holds)
   (let ((lines (list (tuatara:state-journal-meta-line "file" (list "a.log" 10))
                      "+	1"
@@ -1082,6 +1132,69 @@ file of text; their native names, as two values."
       (is = 13 (length (tuatara:state-journal-lines path)))
       (true (tuatara:state-journal-compact path live :slack 2))
       (is equal (list (format nil "@~cfile~cnew~c2" #\Tab #\Tab #\Tab) "+	last") (tuatara:state-journal-lines path)))))
+
+(define-test (state-and-files state-journal-changed-and-compacted-in-pieces)
+  ;; with PIECES, change and compaction are given the journal a line at a time and may give their
+  ;; lines as a function of GIVE: neither the journal nor what is written is held whole
+  (with-test-directory (dir)
+    (let ((path (test-journal-path dir)) (lists 0))
+      (tuatara:state-journal-append path (list (tuatara:state-journal-meta-line "file" (list "x" 1))))
+      (tuatara:state-journal-append path (loop for i below 30 collect (format nil "+~c~d" #\Tab i)))
+      (sb-int:encapsulate 'tuatara:state-journal-lines 'counted
+                          (lambda (function &rest arguments) (incf lists) (apply function arguments)))
+      (unwind-protect
+           (progn
+             (is = 2 (tuatara:state-journal-change
+                      path (lambda (map)
+                             (let ((seen 0))
+                               (funcall map (lambda (line) (declare (ignore line)) (incf seen)))
+                               (lambda (give) (funcall give (format nil "n~d" seen)) (funcall give "+	end"))))
+                      :pieces t))
+             (false (tuatara:state-journal-compact
+                     path (lambda (map) (funcall map #'identity) (values (list "+	end") 1)) :pieces t :slack 40)
+                    "short enough: left as it is")
+             (true (tuatara:state-journal-compact
+                    path (lambda (map)
+                           (let ((last nil))
+                             (funcall map (lambda (line) (setf last line)))
+                             (values (lambda (give) (funcall give last)) 1)))
+                    :pieces t :slack 2))
+             (is = 0 lists "no journal held whole"))
+        (sb-int:unencapsulate 'tuatara:state-journal-lines 'counted))
+      (is string= (format nil "@	file	x	1~%+	end~%") (alexandria:read-file-into-string path)))))
+
+(define-test (state-and-files state-journal-change-all-or-nothing)
+  ;; a change written in many pieces that fails part way leaves the journal as it was, so that
+  ;; neither half a change nor its base lines written twice is replayed
+  (with-test-directory (dir)
+    (let ((path (test-journal-path dir)) (tuatara.defaults::*state-journal-piece* 64))
+      (tuatara:state-journal-append path (list "+	a" "+	b"))
+      (let ((before (alexandria:read-file-into-string path)))
+        (handler-case
+            (tuatara:state-journal-append path (lambda (give)
+                                                 (dotimes (i 100) (funcall give (format nil "+	line ~d" i)))
+                                                 (error "made up")))
+          (error () nil))
+        (is string= before (alexandria:read-file-into-string path))
+        (true (tuatara:state-journal-append path (list "+	c")))
+        (is equal (list "+	a" "+	b" "+	c") (tuatara:state-journal-lines path))))))
+
+(define-test (state-and-files state-journal-change-reads-what-it-found)
+  ;; a change in pieces whose lines, given as they are written, are read from the journal itself
+  ;; reads only what the journal held when it was opened, never its own lines
+  (with-test-directory (dir)
+    (let ((path (test-journal-path dir)) (tuatara.defaults::*state-journal-piece* 64) (given 0))
+      (tuatara:state-journal-append path (loop for i below 20 collect (format nil "+	~d" i)))
+      (tuatara:state-journal-change
+       path (lambda (map)
+              (lambda (give)
+                (block copying
+                  (funcall map (lambda (line)
+                                 (when (> (incf given) 100) (return-from copying))
+                                 (funcall give line))))))
+       :pieces t)
+      (is = 20 given)
+      (is = 40 (length (tuatara:state-journal-lines path))))))
 
 (define-test (state-and-files state-journal-lines-kept-in-the-background)
   (with-test-directory (dir)
@@ -1169,6 +1282,36 @@ file of text; their native names, as two values."
       (test-journal-settle path)
       (is equal '("+	new") (tuatara:state-journal-lines path)))))
 
+(define-test (state-and-files state-journal-forgotten-twice-tells-each)
+  ;; a second forgetting asked for while the first waits tells each caller of its own
+  (with-test-directory (dir)
+    (let ((path (test-journal-path dir)) (first :none) (second :none))
+      (tuatara:state-journal-append path (list "+	old"))
+      (tuatara.io:call-with-state-lock
+       path (lambda ()
+              (tuatara:forget-state-journal path nil (lambda (gone) (setf first gone)))
+              (tuatara:forget-state-journal path nil (lambda (gone) (setf second gone)))))
+      (test-journal-settle path)
+      (is eq t first)
+      (is eq t second)
+      (false (probe-file path)))))
+
+(define-test (state-and-files state-journal-job-not-waited-for-on-kill)
+  ;; killing a buffer whose lines wait for a journal's lock does not wait for the write
+  (with-test-directory (dir)
+    (let ((path (test-journal-path dir))
+          (buffer (tuatara.buffer:make-buffer "journal job killed")))
+      (tuatara.io:call-with-state-lock
+       path (lambda ()
+              (let ((tuatara.defaults::*state-journal-lock-wait* 3))
+                (tuatara:keep-state-journal-lines path (list "+	1") :buffer buffer))
+              (let ((start (get-internal-real-time)))
+                (tuatara.defaults::settle-jobs buffer)
+                (true (< (- (get-internal-real-time) start) (* 1/2 internal-time-units-per-second)))
+                (false (tuatara.buffer:buffer-lent-p buffer)))))
+      (test-journal-settle path)
+      (tuatara.buffer:kill-buffer buffer))))
+
 (define-test (state-and-files new-file-target-refused-in-words)
   (with-test-directory (dir)
     (let ((directory (namestring dir)))
@@ -1198,6 +1341,7 @@ saying why there is none."
       (alexandria:write-string-into-file "kea" path)
       (sb-int:encapsulate 'tuatara:file-sha256 'counted
                           (lambda (function &rest arguments) (incf read) (apply function arguments)))
+      (setf tuatara.defaults::*file-sum-settled-seconds* 0)
       (unwind-protect
            (flet ((sum () (test-sum-later path)))
              (is equal (tuatara:octets-sha256 (tuatara.text:string-octets "kea")) (sum))
@@ -1223,6 +1367,7 @@ saying why there is none."
              (multiple-value-bind (sum words) (test-sum-later (concatenate 'string path ".gone"))
                (false sum)
                (true (search "not a regular file" words) "~a" words)))
+        (setf tuatara.defaults::*file-sum-settled-seconds* 2)
         (sb-int:unencapsulate 'tuatara:file-sha256 'counted)))))
 
 (define-test (state-and-files file-sum-made-off-the-editor-thread)
@@ -1364,13 +1509,34 @@ saying why there is none."
 (define-test (state-and-files file-sum-kept-when-the-file-stood-still)
   ;; a sum made of a file unchanged while it was summed is kept for the session, by whoever made it
   (with-test-directory (dir)
-    (let ((path (namestring (merge-pathnames "still.txt" dir))))
+    (let ((path (namestring (merge-pathnames "still.txt" dir)))
+          (tuatara.defaults::*file-sum-settled-seconds* 0))
       (alexandria:write-string-into-file "still" path)
       (false (tuatara:known-file-sha256 (tuatara.io:path-stamp path)))
       (is equal (tuatara:file-sha256 path) (tuatara:known-file-sha256 (tuatara.io:path-stamp path)))
       ;; changed since: not given
       (alexandria:write-string-into-file "moved" path :if-exists :supersede)
       (false (tuatara:known-file-sha256 (tuatara.io:path-stamp path))))))
+
+(define-test (state-and-files file-sum-not-kept-for-a-file-just-changed)
+  ;; a file changed within the last seconds may change again unseen, so its sum is made afresh next time
+  (with-test-directory (dir)
+    (let ((path (namestring (merge-pathnames "fresh.txt" dir))))
+      (alexandria:write-string-into-file "fresh" path)
+      (true (tuatara:file-sha256 path))
+      (false (tuatara:known-file-sha256 (tuatara.io:path-stamp path))))))
+
+(define-test (state-and-files file-sums-kept-within-bounds)
+  ;; the sums kept for the session are let go when there are as many as the bound
+  (with-test-directory (dir)
+    (let ((tuatara.defaults::*file-sum-settled-seconds* 0)
+          (tuatara.defaults::*file-sums-kept* 2))
+      (clrhash tuatara.defaults::*file-sums*)
+      (dotimes (i 5)
+        (let ((path (namestring (merge-pathnames (format nil "f~d.txt" i) dir))))
+          (alexandria:write-string-into-file (format nil "~d" i) path)
+          (tuatara:file-sha256 path)))
+      (true (<= (hash-table-count tuatara.defaults::*file-sums*) 2)))))
 
 (define-test (state-and-files file-text-not-through-a-link)
   ;; with :follow nil a link is refused, however it came there
@@ -1417,6 +1583,12 @@ saying why there is none."
           (tuatara:state-journal-or-beside journal beside "# tuatara-test 1" (make-string 64 :initial-element #\b))
         (false lines) (false source)
         (true (search "another version" note)))
+      ;; a file beside without fields was read, but is for no known version
+      (let ((bare (namestring (merge-pathnames "bare.log.kept" dir))))
+        (alexandria:write-string-into-file (tuatara:copied-out-text "# tuatara-test 1" '() '("+	b")) bare)
+        (multiple-value-bind (lines source note) (tuatara:state-journal-or-beside journal bare "# tuatara-test 1" sum)
+          (false lines) (false source)
+          (true (search "another version" note))))
       (tuatara:state-journal-append journal '("+	j"))
       (multiple-value-bind (lines source) (tuatara:state-journal-or-beside journal beside "# tuatara-test 1" sum)
         (is equal '("+	j") lines)

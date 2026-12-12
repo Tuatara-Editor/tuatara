@@ -217,15 +217,26 @@ to git as the very octets it has; JOB ends there when git failed."
 the newlines at its ends left out (GIT-JOB-OUTPUT)."
   (string-trim '(#\Newline) (git-job-output job top arguments)))
 
-(defun git-top (buffer)
-  "The top of the repository BUFFER's file or directory is in, or NIL: NIL too
-for a file or directory on another machine, whose copy here is in none."
+(defun git-top-directory (buffer)
+  "The directory whose repository BUFFER's file or directory is in, as GIT-TOP
+looks from it, or NIL for a file or directory on another machine. Asks the
+file system nothing."
   (let ((directory (or (let ((file (and (not (buffer-remote buffer)) (tuatara.buffer:buffer-file buffer))))
                          (and file (tuatara.io:parent-path file)))
                        (tuatara.buffer:buffer-local buffer :git-top)
                        (buffer-directory buffer))))
-    (and directory (not (remote-name-p directory))
-         (ignoring-errors-reported ("finding the repository of ~a" directory) (repository-top directory)))))
+    (and directory (not (remote-name-p directory)) directory)))
+
+(defun directory-repository-top (directory)
+  "The top of the repository DIRECTORY is in (REPOSITORY-TOP), or NIL; NIL too
+when DIRECTORY is NIL or cannot be looked at, said in the debug log."
+  (and directory
+       (ignoring-errors-reported ("finding the repository of ~a" directory) (repository-top directory))))
+
+(defun git-top (buffer)
+  "The top of the repository BUFFER's file or directory is in, or NIL: NIL too
+for a file or directory on another machine, whose copy here is in none."
+  (directory-repository-top (git-top-directory buffer)))
 
 (defun git-here (&optional (buffer (current-buffer)))
   "The top of the repository BUFFER (the current buffer), a status, log,
@@ -759,10 +770,14 @@ its raw byte's character (TUATARA.TEXT:OCTETS-STRING), so that a patch made of
 these lines gives git the very octets the file holds."
   (git-parse-diff (tuatara.text:octets-string (git-job-octets job top (git-diff-arguments section paths)))))
 
-(defparameter *git-patch-options* (list "--no-color" "--no-ext-diff" "--src-prefix=a/" "--dst-prefix=b/")
+(defparameter *git-show-options* (list "--no-color" "--no-ext-diff")
+  "The options of a git diff or show whose text is shown as it is: no colours
+and no program of your own to make the changes.")
+
+(defparameter *git-patch-options* (append *git-show-options* (list "--src-prefix=a/" "--dst-prefix=b/"))
   "The options of a git diff whose text is read as a patch or given to git
-apply: no colours, no program of your own, and the names of the files after
-a/ and b/ whatever your settings say (diff.noprefix, diff.mnemonicPrefix).")
+apply: those of *GIT-SHOW-OPTIONS*, and the names of the files after a/ and b/
+whatever your settings say (diff.noprefix, diff.mnemonicPrefix).")
 
 (defun git-diff-arguments (section paths)
   "The arguments of git diff for the changes of SECTION (:UNMERGED, :UNSTAGED
@@ -835,120 +850,6 @@ about: its own, and for a rename the name it had."
 (defun git-diff-binary-p (diff)
   "True when DIFF, as GIT-PARSE-DIFF gives one, is of a binary file, which git shows no lines of."
   (search "Binary files " (first diff)))
-
-(defun git-hunk-range (hunk)
-  "Where HUNK starts in the text before it and how many lines it has there,
-then the same in the text after it, as four values, read from its @@ line."
-  (multiple-value-bind (whole parts)
-      (cl-ppcre:scan-to-strings "^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@" (first hunk))
-    (if whole
-        (flet ((number (i) (if (aref parts i) (parse-integer (aref parts i)) 1)))
-          (values (number 0) (number 1) (number 2) (number 3)))
-        (values 0 0 0 0))))
-
-(defun git-hunk-line (hunk index)
-  "The line (1 the first) of the text after HUNK that its line INDEX (0 its
-@@ line) is at, or comes before for a line taken away."
-  (let ((line (max 1 (nth-value 2 (git-hunk-range hunk)))))
-    (loop for l in (rest hunk)
-          for i from 1 below index
-          unless (uiop:string-prefix-p "-" l) do (unless (uiop:string-prefix-p "\\" l) (incf line)))
-    line))
-
-(defun git-hunk-covers-p (hunk line)
-  "True when HUNK changes LINE (1 the first) of the text after it: puts it
-there, or only takes lines away, just before it or just after it; the lines
-round its changes, which it shows as they are, it does not cover."
-  (let ((at (max 1 (nth-value 2 (git-hunk-range hunk))))
-        (taken nil))
-    (dolist (l (rest hunk) (and taken (<= (1- at) line at)))
-      (cond ((uiop:string-prefix-p "+" l) (when (= at line) (return t)) (setf taken nil) (incf at))
-            ((uiop:string-prefix-p "-" l) (setf taken t))
-            ((uiop:string-prefix-p "\\" l))
-            (t (when (and taken (<= (1- at) line at)) (return t))
-               (setf taken nil)
-               (incf at))))))
-
-(defun git-line-before-hunks (hunks line)
-  "LINE (1 the first) of the text after HUNKS, the hunks of one file's diff
-in order, as the line of the text before them it stands for: moved by the
-lines each hunk wholly before it adds or takes away; a line a hunk shows as
-it was, that line; a line it adds, the line before which it is added."
-  (let ((moved 0))
-    (dolist (hunk hunks (- line moved))
-      (multiple-value-bind (old-start old-count new-start new-count) (git-hunk-range hunk)
-        ;; a side of no lines is numbered by the line before it
-        (let ((old (if (zerop old-count) (1+ old-start) old-start))
-              (new (if (zerop new-count) (1+ new-start) new-start)))
-          (cond ((< line new) (return (- line moved)))
-                ((< line (+ new new-count))
-                 (dolist (l (rest hunk) (return-from git-line-before-hunks old))
-                   (cond ((uiop:string-prefix-p "\\" l))
-                         ((uiop:string-prefix-p "-" l) (incf old))
-                         ((= new line) (return-from git-line-before-hunks old))
-                         ((uiop:string-prefix-p "+" l) (incf new))
-                         (t (incf old) (incf new)))))
-                (t (incf moved (- new-count old-count)))))))))
-
-(defun git-hunk-patch (hunk &key lines reverse)
-  "HUNK, as GIT-PARSE-DIFF gives one, as a hunk of a patch making the changes
-of LINES alone, the numbers of its lines to make (1 the first after its @@
-line); all of them when LINES is NIL. A change not made stays as it is: a
-line taken away is kept, as a line both texts have, and a line added left
-out; with REVERSE, for a patch applied backwards, the other way round. A
-\\ line (no newline at the end) goes with the line before it; a line kept so
-with no newline at the end, a change chosen after it, is given its newline as
-a change of its own. NIL when none of LINES is a change."
-  (if (null lines)
-      hunk
-      (let ((body '()) (kept nil) (old 0) (new 0) (changes 0)
-            (wanted (sort (copy-list lines) #'<))
-            (last-chosen (reduce #'max lines)))
-        (loop for (l next) on (rest hunk)
-              for i from 1
-              for kind = (if (plusp (length l)) (char l 0) #\Space)
-              do (loop while (and wanted (< (first wanted) i)) do (pop wanted))
-                 (cond ((char= kind #\\) (when kept (push l body)))
-                       ((char= kind #\Space) (push l body) (incf old) (incf new) (setf kept t))
-                       ((eql (first wanted) i) (push l body)
-                        (incf changes)
-                        (if (char= kind #\+) (incf new) (incf old))
-                        (setf kept t))
-                       ((char= kind (if reverse #\+ #\-))
-                        (if (and (uiop:string-prefix-p "\\" next) (< i last-chosen))
-                            ;; the line, last of its text, and the same line ended by a newline
-                            (progn
-                              (if reverse
-                                  (progn (push (concatenate 'string "-" (subseq l 1)) body) (push l body) (setf kept t))
-                                  (progn (push l body)
-                                         (push next body)
-                                         (push (concatenate 'string "+" (subseq l 1)) body)
-                                         (setf kept nil)))
-                              (incf old) (incf new) (incf changes))
-                            (progn (push (concatenate 'string " " (subseq l 1)) body)
-                                   (incf old)
-                                   (incf new)
-                                   (setf kept t))))
-                       (t (setf kept nil))))
-        (when (plusp changes)
-          (multiple-value-bind (old-start old-count new-start) (git-hunk-range hunk)
-            (declare (ignore old-count))
-            (cons (format nil "@@ -~d,~d +~d,~d @@" old-start old new-start new) (nreverse body)))))))
-
-(defun git-patch (header hunks)
-  "A patch of one file: HEADER, as GIT-PARSE-DIFF gives it, and HUNKS."
-  (format nil "~a~{~{~a~%~}~}" header hunks))
-
-(defun git-apply-arguments (how)
-  "The arguments of git apply applying a patch on its standard input HOW: to
-:STAGE it, :UNSTAGE it, reverse it in the files (:REVERSE), or in what is
-staged and the files both (:REVERSE-STAGED)."
-  (append (list "apply" "--whitespace=nowarn")
-          (ecase how
-            (:stage (list "--cached"))
-            (:unstage (list "--cached" "--reverse"))
-            (:reverse (list "--reverse"))
-            (:reverse-staged (list "--reverse" "--index")))))
 
 ;;; The status
 
@@ -1597,6 +1498,13 @@ when it makes none."
                         when made collect (git-patch (first diff) made))))
     (and patches (format nil "~{~a~}" patches))))
 
+(defun git-say-in-conflict (path)
+  "Say that the file PATH is in conflict, to be put right and then staged whole
+before its changes can be reversed or staged in parts."
+  (message "~a is in conflict: put it right, then ~
+            \\<git-status-mode>\\[git-stage] on its line stages it whole"
+           path))
+
 (defun git-apply-hunks (chosen section how doing done)
   "Apply the changes CHOSEN (GIT-HUNKS-CHOSEN) of SECTION of the current
 status HOW (GIT-APPLY-ARGUMENTS) as a job doing DOING, then say DONE, a
@@ -1604,10 +1512,7 @@ format given what they are called (GIT-HUNKS-WORDS); the selection ends. A
 file git could not join is refused: it is staged whole once put right."
   (let ((conflicted (git-conflicted-file chosen section))
         (patch (git-hunks-patch chosen section (not (eq how :stage)))))
-    (cond (conflicted
-           (message "~a is in conflict: put it right, then ~
-                     \\<git-status-mode>\\[git-stage] on its line stages it whole"
-                    conflicted))
+    (cond (conflicted (git-say-in-conflict conflicted))
           ((null patch) (message "No change among the lines selected"))
           (t (when (git-lines-selected-p (current-buffer)) (drop-selection))
              (git-run doing
@@ -1779,6 +1684,7 @@ lines selected in hunks, those lines."
 files of the section whose title it is, after asking, as \\[git-reverse] does."
   (multiple-value-bind (files section) (git-files (list-entry-at))
     (cond ((null files) (message "No file on this line"))
+          ((eq section :unmerged) (git-say-in-conflict (first (first files))))
           ((let ((trash (member section '(:untracked :ignored))))
              (yes-or-no-p* (format nil "~:[Reverse the changes of~;Move to the trash~] ~:[~*~a~;~d files~*~]~
                                         ~:[~;, staged and in the file~]?"
@@ -2033,7 +1939,7 @@ else the work only reads."
   "Show the commit HASH of the repository at TOP: what it says and its
 changes, in another window, selected unless SELECT is NIL."
   (git-show-output "Reading the commit" top
-                   (list "show" "--no-color" "--no-ext-diff" "--stat" "--patch" "--end-of-options" hash)
+                   (append (list "show") *git-show-options* (list "--stat" "--patch" "--end-of-options" hash))
                    (format nil "*git commit ~a*" (escape-controls hash))
                    :select select))
 
@@ -2102,19 +2008,22 @@ directory in one; else NIL."
 (defun git-look-only-here (buffer)
   "Why the repository BUFFER is of, a git buffer's (GIT-LOOK-ONLY-OF) or the
 one its file or directory is in, is looked at only, a phrase, and its top, as
-two values; NIL when it is not. For a buffer not of git, looked at once a
-second at most, for the menus, key hints and M-x ask it of many commands
-at a time."
+two values; NIL when it is not. For a buffer not of git, the answer is kept
+with the buffer while it stands in the same directory, and looked for again
+on a thread of its own once a second old (TUATARA.RUNTIME:KEPT-ANSWER): the
+menus, key hints and M-x ask it of many commands at a time, and the editor
+waits on the file system only the first time."
   (if (git-here buffer)
       (values (git-look-only-of buffer) (git-here buffer))
-      (let ((seen (tuatara.buffer:buffer-local buffer 'git-look-only-seen))
-            (now (get-internal-real-time)))
-        (if (and seen (< (- now (first seen)) internal-time-units-per-second))
-            (values (third seen) (second seen))
-            (let* ((top (git-top buffer))
-                   (why (and top (project-look-only-reason top))))
-              (setf (tuatara.buffer:buffer-local buffer 'git-look-only-seen) (list now top why))
-              (values why top))))))
+      (let ((kept (or (tuatara.buffer:buffer-local buffer 'git-look-only-seen)
+                      (setf (tuatara.buffer:buffer-local buffer 'git-look-only-seen)
+                            (tuatara.runtime:make-kept-answer)))))
+        (destructuring-bind (top . why)
+            (tuatara.runtime:kept-answer kept (git-top-directory buffer) 1
+                                         (lambda (directory)
+                                           (let ((top (directory-repository-top directory)))
+                                             (cons top (and top (project-look-only-reason top))))))
+          (values why top)))))
 
 (defun git-trust-changed (root)
   "After whether the project at ROOT is trusted was answered anew: each git
@@ -2122,7 +2031,8 @@ buffer of a repository there, or within it, looks again whether it is looked at 
 each status shown reads its repository again."
   (let ((real (real-directory root)))
     (dolist (buffer tuatara.buffer:*buffers*)
-      (setf (tuatara.buffer:buffer-local buffer 'git-look-only-seen) nil)
+      (let ((kept (tuatara.buffer:buffer-local buffer 'git-look-only-seen)))
+        (when kept (tuatara.runtime:forget-kept-answer kept)))
       (let ((top (git-here buffer)))
         (when (and top real (let ((own (real-directory top))) (and own (tuatara.io:path-within-p own real))))
           (setf (tuatara.buffer:buffer-local buffer 'git-look-only) (git-look-only-reason top))

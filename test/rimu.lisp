@@ -1743,6 +1743,22 @@ and the editor."
       (false (tuatara.defaults::rimu-plain-list-p list))
       (false (tuatara.defaults::rimu-plain-list-of directory)))))
 
+(define-test (rimu safe-and-plain-lists-apart)
+  ;; a directory opened safely and as usual has a list of each kind, neither turned into the other
+  (with-test-directory (dir)
+    (let* ((native (tuatara.io:native dir))
+           (plain (tuatara.defaults::rimu-show-directory native :show #'identity))
+           (safe (tuatara.defaults::rimu-show-directory native :safe t :show #'identity)))
+      (unwind-protect
+           (progn
+             (isnt eq plain safe)
+             (false (tuatara.io:safe-visit-p plain))
+             (true (tuatara.io:safe-visit-p safe))
+             (is eq plain (tuatara.defaults::rimu-show-directory native :show #'identity))
+             (is eq safe (tuatara.defaults::rimu-show-directory native :safe t :show #'identity)))
+        (dolist (list (list plain safe))
+          (when (tuatara.buffer:live-buffer-p list) (tuatara.buffer:kill-buffer list)))))))
+
 (define-modal-test (rimu bindings-none-here)
   (with-rimu-tree (dir)
     (rimu-session dir "?" :width 120 :height 40)

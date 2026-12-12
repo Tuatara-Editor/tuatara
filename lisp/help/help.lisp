@@ -319,13 +319,17 @@ macro, a generic function or a function."
         ((typep (fdefinition symbol) 'generic-function) "generic function")
         (t "function")))
 
+(defun editor-package-p (package)
+  "True when PACKAGE is one of the editor's own: TUATARA, one whose name begins
+TUATARA., or TUATARA-USER, where its settings are."
+  (let ((name (package-name package)))
+    (or (string= name "TUATARA") (string= name "TUATARA-USER")
+        (and (> (length name) 8) (string= "TUATARA." name :end2 8)))))
+
 (defun editor-packages ()
   "The editor's own packages, TUATARA and those whose names begin TUATARA.,
 TUATARA-USER less."
-  (remove-if-not (lambda (p)
-                   (let ((name (package-name p)))
-                     (and (not (string= name "TUATARA-USER"))
-                          (or (string= name "TUATARA") (and (> (length name) 8) (string= "TUATARA." name :end2 8))))))
+  (remove-if-not (lambda (p) (and (editor-package-p p) (not (eq p (find-package :tuatara-user)))))
                  (list-all-packages)))
 
 (defvar *help-candidates* '()

@@ -605,11 +605,26 @@ that vector and where the next octet goes."
               (put (logior #x80 (logand code #x3F)))))))
   (values out at))
 
+(defun string-has-surrogate-p (string start end)
+  "True when STRING holds a surrogate's character (U+D800..U+DFFF) from START
+below END. One pass, typed for the strings text is decoded to: O(END - START)."
+  (declare (type string string) (type fixnum start end) (optimize speed))
+  (macrolet ((scan (type)
+               `(let ((string string))
+                  (declare (type ,type string))
+                  (loop for i of-type fixnum from start below end
+                          thereis (<= #xD800 (char-code (schar string i)) #xDFFF)))))
+    (typecase string
+      ((simple-array character (*)) (scan (simple-array character (*))))
+      (simple-base-string nil)
+      (t (loop for i of-type fixnum from start below end
+                 thereis (<= #xD800 (char-code (char string i)) #xDFFF))))))
+
 (defun string-octets (string &key (start 0) (end (length string)))
   "STRING from START below END as UTF-8 octets, a raw byte's character
 (U+DC80..U+DCFF) as its octet; any other lone surrogate, which no text decodes
 to, as U+FFFD."
-  (if (not (find-if (lambda (c) (<= #xD800 (char-code c) #xDFFF)) string :start start :end end))
+  (if (not (string-has-surrogate-p string start end))
       (sb-ext:string-to-octets string :external-format :utf-8 :start start :end end)
       (multiple-value-bind (out at)
           (put-string-octets string (make-array (* 4 (- end start)) :element-type '(unsigned-byte 8)) 0

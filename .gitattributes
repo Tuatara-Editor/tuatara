@@ -1,0 +1,11 @@
+# What GitHub counts as the project's languages. Scripts that write
+# reference output for the tests, and the test samples and grammars, are
+# not part of the editor, so they are left out of the counts.
+tools/**/*.el linguist-detectable=false
+test/syntax/** linguist-detectable=false
+test/grammars/** linguist-detectable=false
+test/latex-export/** linguist-detectable=false
+
+# Tree-sitter queries, not Scheme; C headers, not C++
+syntax/**/*.scm linguist-language=tsq
+*.h linguist-language=C

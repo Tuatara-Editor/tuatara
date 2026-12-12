@@ -295,29 +295,30 @@ ended as the buffer's lines are. BUFFER's file then declares it
          (newline (tuatara.buffer:buffer-newline buffer))
          (setting (format nil "~a: ~a" name (file-local-text value))))
     (multiple-value-bind (tail from) (file-tail buffer)
-      (multiple-value-bind (prefix suffix settings stop) (local-variables-block tail)
-        (flet ((at (index) (+ from (tuatara.text:string-octet-length tail :end index)))
-               (edit (start end &rest pieces)
-                 (tuatara.buffer:buffer-edit
-                  buffer (vector (tuatara.text:make-edit
-                                  start end (tuatara.text:string-octets (format nil "~{~a~}" pieces)))))))
-          (let ((line (find name settings :key #'third :test #'string-equal)))
-            (cond (line (edit (at (first line)) (at (second line)) prefix setting suffix))
-                  ((null prefix)
-                   (multiple-value-bind (prefix suffix) (file-local-marks buffer)
+      (multiple-value-bind (prefix closer settings stop) (local-variables-block tail)
+        (let ((suffix (if (plusp (length closer)) (format nil " ~a" closer) "")))
+          (flet ((at (index) (+ from (tuatara.text:string-octet-length tail :end index)))
+                 (edit (start end &rest pieces)
+                   (tuatara.buffer:buffer-edit
+                    buffer (vector (tuatara.text:make-edit
+                                    start end (tuatara.text:string-octets (format nil "~{~a~}" pieces)))))))
+            (let ((line (find name settings :key #'third :test #'string-equal)))
+              (cond (line (edit (at (first line)) (at (second line)) prefix setting suffix))
+                    ((null prefix)
+                     (multiple-value-bind (prefix suffix) (file-local-marks buffer)
+                       (edit size size
+                             (if (and (plusp size)
+                                      (/= (tuatara.text:rope-octet (tuatara.buffer:buffer-text buffer) (1- size)) 10))
+                                 newline
+                                 "")
+                             newline prefix "Local Variables:" suffix newline prefix setting suffix newline
+                             prefix "End:" suffix newline)))
+                    ;; a line of its own, after the last line when that has no line end
+                    ((= stop (length tail))
                      (edit size size
-                           (if (and (plusp size)
-                                    (/= (tuatara.text:rope-octet (tuatara.buffer:buffer-text buffer) (1- size)) 10))
+                           (if (and (plusp (length tail)) (char/= (char tail (1- (length tail))) #\Newline))
                                newline
                                "")
-                           newline prefix "Local Variables:" suffix newline prefix setting suffix newline
-                           prefix "End:" suffix newline)))
-                  ;; a line of its own, after the last line when that has no line end
-                  ((= stop (length tail))
-                   (edit size size
-                         (if (and (plusp (length tail)) (char/= (char tail (1- (length tail))) #\Newline))
-                             newline
-                             "")
-                         prefix setting suffix newline prefix "End:" suffix newline))
-                  (t (edit (at stop) (at stop) prefix setting suffix newline)))))))
+                           prefix setting suffix newline prefix "End:" suffix newline))
+                    (t (edit (at stop) (at stop) prefix setting suffix newline))))))))
     (note-file-declares buffer name value)))

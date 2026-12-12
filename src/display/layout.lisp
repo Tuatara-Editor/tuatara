@@ -144,12 +144,41 @@ omitted. FACE is a face name or a list of names, highest priority first."
     (when current (push (list start (length faces) current) spans))
     (nreverse spans)))
 
+(defvar *merged-faces* (make-hash-table :test 'eq :synchronized t)
+  "The lists of faces MERGE-FACE made, by the face painted over, then by what
+it was painted over: made once, so that painting a frame makes none.")
+
+(defvar *merged-face-lists* (make-hash-table :test 'eq :synchronized t)
+  "Every list of faces in *MERGED-FACES*, so that one painted over again is
+found there in turn.")
+
+(defparameter *merged-faces-most* 20000
+  "How many lists of faces MERGE-FACE keeps before it forgets them all and
+starts again.")
+
 (defun merge-face (new old)
   "The face of a character that had OLD when NEW is painted over it: NEW alone
-when there was none, otherwise a list with NEW first (it has higher priority)."
+when there was none, otherwise a list with NEW first (it has higher priority).
+A list made for NEW, a face's name, over a face's name or a list made so, is
+made once and given again (*MERGED-FACES*), so that painting the same faces
+frame after frame makes no garbage; such a list is shared, so it is never
+changed. Past *MERGED-FACES-MOST* lists all are forgotten and made afresh."
   (cond ((null old) new)
         ((eq old new) old)
-        ((listp old) (if (member new old) old (cons new old)))
+        ((and (listp old) (member new old)) old)
+        ((and (symbolp new) (or (symbolp old) (gethash old *merged-face-lists*)))
+         (let ((over (gethash new *merged-faces*)))
+           (or (and over (gethash old over))
+               (let ((made (if (listp old) (cons new old) (list new old))))
+                 (when (> (hash-table-count *merged-face-lists*) *merged-faces-most*)
+                   (clrhash *merged-faces*)
+                   (clrhash *merged-face-lists*)
+                   (setf over nil))
+                 (unless over
+                   (setf over (setf (gethash new *merged-faces*) (make-hash-table :test 'eq :synchronized t))))
+                 (setf (gethash made *merged-face-lists*) t
+                       (gethash old over) made)))))
+        ((listp old) (cons new old))
         (t (list new old))))
 
 (defun apply-highlights (rows &rest layers)

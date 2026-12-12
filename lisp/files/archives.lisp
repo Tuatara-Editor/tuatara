@@ -640,12 +640,17 @@ as EXTRACT-ARCHIVE says, with CANCEL and PASSWORD as it has them."
     (setf passing (tuatara.io:slash-ended (tuatara.io:path-join directory (format nil ".unpacking.~a.part"
                                                                                   (tuatara.io:random-name)))))
     (tuatara.io:make-directory passing #o700)
-    ;; each step after it is taken whatever the others do; the first error is the one said
-    (let ((failure nil))
+    ;; each step after it is taken whatever the others do; the first error is the one said, a later one
+    ;; goes to the debug log
+    (let ((failure nil) (unpacked nil))
       (flet ((attempt (function)
                (handler-case (funcall function)
-                 (error (e) (unless failure (setf failure e))))))
-        (unwind-protect (unpack-archive program kind archive copy passing cancel password)
+                 (error (e)
+                   (if (or failure (not unpacked))
+                       (tuatara.runtime:debug-report :error "cleaning up after unpacking ~a: ~a" archive e)
+                       (setf failure e))))))
+        (unwind-protect (progn (unpack-archive program kind archive copy passing cancel password)
+                          (setf unpacked t))
           (attempt (lambda () (make-extracted-writable passing)))
           (attempt (lambda () (setf left (move-into-place passing directory origin))))
           (attempt (lambda () (tuatara.io:delete-tree passing)))

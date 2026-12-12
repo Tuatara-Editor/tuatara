@@ -95,6 +95,26 @@ the texts of its cells, and the first row's texts."
                            pieces))
             texts first)))
 
+(defun table-list-pieces (columns rows &key before after (margin 0))
+  "The pieces of a whole table list (RENDER-MADE-TABLE-LIST): BEFORE, the
+titles of COLUMNS, ROWS and AFTER, the titles and AFTER set in MARGIN columns."
+  (append before (set-in-pieces (table-heading-pieces columns) margin) rows (set-in-pieces after margin)))
+
+(defun table-list-first-line (before first-line)
+  "The line of a table list its rows' entries start on: FIRST-LINE when
+given, else the one after the titles under BEFORE, pieces."
+  (or first-line (+ 2 (count #\Newline (pieces-text before)))))
+
+(defun keep-table-list (list columns texts first margin)
+  "Keep in LIST what a filter tries a pattern on (KEEP-LIST-TABLE), from
+COLUMNS, TEXTS and FIRST as TABLE-LIST-ROWS gives them, and where its rows
+hang when they wrap, the rows set in MARGIN columns: the work of
+RENDER-MADE-TABLE-LIST before its text is put in place."
+  (keep-list-table list (map 'simple-vector (lambda (column) (string-trim " " (first column))) columns) texts first)
+  (setf (tuatara.buffer:buffer-local list 'table-rows) nil)
+  (set-hanging list (and (rest columns) (not (getf (rest (car (last columns))) :width))
+                         (+ 1 margin (table-columns-width (butlast columns) 0)))))
+
 (defun render-made-table-list
     (list columns rows texts first &rest options &key before after first-line (margin 0) &allow-other-keys)
   "Fill LIST with a table whose ROWS are made (TABLE-LIST-ROWS, TEXTS and
@@ -105,21 +125,284 @@ RENDER-PIECES, FIRST-LINE counted from the titles when not given. A last column
 with no width continues, where a long row wraps (\\[soft-wrap-mode]), under
 its own start (SET-HANGING). With MARGIN, the titles and the lines of AFTER
 are set in that many columns, as ROWS are by their maker (SET-IN-PIECES)."
-  (keep-list-table list (map 'simple-vector (lambda (column) (string-trim " " (first column))) columns) texts first)
-  (setf (tuatara.buffer:buffer-local list 'table-rows) nil)
-  (set-hanging list (and (rest columns) (not (getf (rest (car (last columns))) :width))
-                         (+ 1 margin (table-columns-width (butlast columns) 0))))
-  (apply #'render-pieces list
-         (append before (set-in-pieces (table-heading-pieces columns) margin) rows (set-in-pieces after margin))
-         :first-line (or first-line (+ 2 (count #\Newline (pieces-text before))))
+  (keep-table-list list columns texts first margin)
+  (apply #'render-pieces list (table-list-pieces columns rows :before before :after after :margin margin)
+         :first-line (table-list-first-line before first-line)
          (loop for (name value) on options by #'cddr
                unless (member name '(:before :after :first-line :margin))
                  append (list name value))))
+
+;;; Large tables, made a piece at a time
+
+(defparameter *table-list-rows-at-once* 1000
+  "The most rows RENDER-TABLE-LIST makes at once on the editor's thread. A
+longer table is made a piece at a time (TABLE-FILL), so that opening a large
+list costs what its window shows.")
+
+(defparameter *table-fill-turn* 4/1000
+  "Seconds of each turn the editor's thread takes making the rows of a large
+table (TABLE-FILL-TICK), keys typed and frames drawn between turns.")
+
+(defparameter *table-list-head* 200
+  "How many rows of a large table a list with no table yet shows at once, while
+the rest is made (TABLE-FILL).")
+
+(define-record (table-fill (:constructor %make-table-fill) (:copier nil))
+  "A large table being made for its list (RENDER-TABLE-LIST): what its
+callers' functions give, asked a turn at a time on the editor's thread, then
+its text made from them in the background and put in place whole."
+  (list nil :documentation "The buffer the table is for.")
+  (draw nil :documentation "A function of the cells of each row, a function of an item and its section, that
+makes the whole table's text in the background and returns a function putting it in place.")
+  (steps #() :type simple-vector :documentation "What is asked, in order: (ITEM . SECTION) for a row,
+\(:SECTION . SECTION) for a heading.")
+  (done 0 :type fixnum :documentation "How many of the steps were asked.")
+  (cells nil :documentation "A function of an item and its section giving its row's cells, asked on the
+editor's thread.")
+  (heading nil :documentation "A function of a section giving what its heading shows, asked on the editor's
+thread.")
+  (rows (make-hash-table :test 'equal) :documentation "The cells given for each row, by section, a list in
+order.")
+  (headings (make-hash-table :test 'equal) :documentation "What each section's heading shows, by section.")
+  (head-p nil :documentation "True when the list shows the table's first rows meanwhile, having had no table.")
+  (asked nil :documentation "The cells given for the first rows shown meanwhile, by item, each a list of
+\(SECTION . CELLS): given again in place of asking anew; NIL once the rows are all asked.")
+  (job nil :documentation "The job making the table's text, once its rows are asked."))
+
+(defvar *table-fills* '()
+  "The large tables being made (TABLE-FILL), the oldest first. Touched on the
+editor's thread alone.")
+
+(defun table-fill-plan (items sections folded filtered)
+  "The rows and headings of a table of ITEMS a table list asks for (TABLE-FILL),
+as a simple vector: (ITEM . NIL) for each item, or with SECTIONS, as
+SECTIONED-PIECES walks them, folded ones as FOLDED and FILTERED leave them,
+\(:SECTION . SECTION) for each heading and (MEMBER . SECTION) for each row."
+  (let ((steps '()))
+    (labels ((walk (sections)
+               (loop for (section . members) in sections
+                     for inner = (inner-sections members)
+                     do (push (cons :section section) steps)
+                        (when (or filtered (not (member section folded :test #'equal)))
+                          (if inner
+                              (walk inner)
+                              (dolist (member members) (push (cons member section) steps)))))))
+      (if sections
+          (walk items)
+          (dolist (item items) (push (cons item nil) steps))))
+    (coerce (nreverse steps) 'simple-vector)))
+
+(defun table-list-size (items sections most)
+  "How many rows a table of ITEMS has, with SECTIONS their members (SECTION-LEAVES);
+counted no further than past MOST."
+  (if sections
+      (let ((count 0))
+        (loop for (nil . members) in items
+              do (incf count (if (inner-sections members)
+                                 (table-list-size (inner-sections members) t (- most count))
+                                 (length members)))
+              until (> count most))
+        count)
+      (length items)))
+
+(defun table-list-head (items sections most)
+  "The first ITEMS of a table, those of about MOST rows: with SECTIONS, whole
+sections at the top while they fit, the first cut to MOST members when it
+alone does not."
+  (if sections
+      (let ((count 0))
+        (or (loop for section in items
+                  for size = (table-list-size (list section) t most)
+                  while (<= (+ count size) most)
+                  collect section
+                  do (incf count size))
+            (let ((first (first items)))
+              (and first (not (inner-sections (rest first)))
+                   (list (cons (car first) (subseq (rest first) 0 (min most (length (rest first))))))))))
+      (subseq items 0 (min most (length items)))))
+
+(defun table-filling-p (list)
+  "True while a large table is being made for LIST (TABLE-FILL)."
+  (and (tuatara.buffer:buffer-local list 'table-fill) t))
+
+(defun drop-table-fill (list)
+  "Stop making the table being made for LIST, if any (TABLE-FILL): its job is
+asked to stop, and what it made is never put in place."
+  (let ((fill (tuatara.buffer:buffer-local list 'table-fill)))
+    (when fill
+      (let ((job (table-fill-job fill)))
+        (when (and job (tuatara.runtime:job-running-p job))
+          (tuatara.runtime:job-stop job)))
+      (setf *table-fills* (remove fill *table-fills*)
+            (tuatara.buffer:buffer-local list 'table-fill) nil))))
+
+(defun table-fill-turn (fill deadline)
+  "Ask FILL's functions for its next steps until they are all asked or
+DEADLINE, an internal real time, has passed; then start making its text in
+the background. True when steps are left. A function that fails on a step
+ends the making of the table there, said once, its list showing what it
+showed."
+  (let* ((steps (table-fill-steps fill)) (count (length steps)) (cells (table-fill-cells fill))
+         (heading (table-fill-heading fill)) (rows (table-fill-rows fill)) (headings (table-fill-headings fill))
+         (asked (table-fill-asked fill)))
+    (handler-case
+        (loop for i from (table-fill-done fill) below count
+              for (item . section) = (svref steps i)
+              do (if (eq item :section)
+                     (setf (gethash section headings) (funcall heading section))
+                     (push (let ((given (and asked (assoc section (gethash item asked) :test #'equal))))
+                             (if given (cdr given) (funcall cells item section)))
+                           (gethash section rows)))
+                 (setf (table-fill-done fill) (1+ i))
+              until (and (zerop (mod i 16)) (> (get-internal-real-time) deadline)))
+      (error (condition)
+        (let ((list (table-fill-list fill)))
+          (drop-table-fill list)
+          (setf *table-fills* (remove fill *table-fills*))
+          (message "~a was not made whole: ~a" (tuatara.buffer:buffer-name list)
+                   (tuatara.runtime:failure-words condition))
+          (return-from table-fill-turn nil))))
+    (if (< (table-fill-done fill) count)
+        t
+        (progn (start-table-fill-text fill) nil))))
+
+(defun start-table-fill-text (fill)
+  "Make the text of FILL's table in the background from what its functions
+gave, then put it in place on the editor's thread, unless another drawing of
+the list came first."
+  (maphash (lambda (section cells) (setf (gethash section (table-fill-rows fill)) (nreverse cells)))
+           (table-fill-rows fill))
+  (setf *table-fills* (remove fill *table-fills*)
+        (table-fill-asked fill) nil)
+  (let ((list (table-fill-list fill)) (rows (table-fill-rows fill)) (draw (table-fill-draw fill)))
+    (setf (table-fill-job fill)
+          (work-later list "making the list"
+                      (lambda ()
+                        (funcall draw (lambda (item section)
+                                        (declare (ignore item))
+                                        ;; a fill dropped meanwhile stops here, between two rows
+                                        (tuatara.runtime:job-check-stop)
+                                        (pop (gethash section rows)))))
+                      (lambda (put)
+                        (when (eq fill (tuatara.buffer:buffer-local list 'table-fill))
+                          (setf (tuatara.buffer:buffer-local list 'table-fill) nil)
+                          (funcall put)))
+                      :failed (lambda (words)
+                                ;; a fill dropped for a newer one says nothing
+                                (when (eq fill (tuatara.buffer:buffer-local list 'table-fill))
+                                  (setf (tuatara.buffer:buffer-local list 'table-fill) nil)
+                                  (message "~a" words)))))))
+
+(defun table-fill-tick (editor)
+  "Make the rows of the large tables being made (TABLE-FILL), for a turn of
+*TABLE-FILL-TURN* seconds: a tick function, which wants another call at once
+while rows are left."
+  (declare (ignore editor))
+  (let ((deadline (+ (get-internal-real-time) (round (* *table-fill-turn* internal-time-units-per-second)))))
+    (setf *table-fills* (remove-if-not (lambda (fill) (live-buffer-p (table-fill-list fill)))
+                                       *table-fills*))
+    (loop for fill = (first *table-fills*)
+          while (and fill (<= (get-internal-real-time) deadline))
+          do (table-fill-turn fill deadline))
+    (and *table-fills* 0)))
+
+(defun table-fill-wanted-p (items sections options)
+  "True when a table of ITEMS, in SECTIONS or not, drawn with OPTIONS, is made
+a piece at a time (TABLE-FILL): more than *TABLE-LIST-ROWS-AT-ONCE* rows,
+drawn on the editor's thread while it takes turns at such work, and no keys
+to show (:KEYS), which are looked up on that thread."
+  (and *editor* (on-editor-thread-p) (member 'table-fill-tick *tick-functions*)
+       (not (getf options :keys))
+       (> (table-list-size items sections *table-list-rows-at-once*) *table-list-rows-at-once*)))
+
+(defun table-list-parts (list columns items cells sections
+                         &key section-title section-face section-note section-detail folded filtered keep)
+  "The parts of a table list of ITEMS under COLUMNS (RENDER-TABLE-LIST), CELLS a
+function of an item and its section giving its row's cells, the headings'
+functions as SECTIONED-PIECES takes them: as values, its entries, the pieces
+of its rows, the texts of their cells by item and the first row's texts, and
+what SECTIONED-PIECES keeps (with SECTIONS and KEEP NIL). With KEEP NIL
+nothing is kept in LIST, nor read from it, FOLDED and FILTERED given: the
+parts may be made on another thread from cells asked before."
+  (let ((texts (make-hash-table :test 'eq)) (first nil))
+    (flet ((row (item section)
+             (multiple-value-bind (pieces cell-texts) (kept-row-pieces columns (funcall cells item section) item texts)
+               (unless first (setf first cell-texts))
+               pieces)))
+      (if sections
+          (multiple-value-bind (entries rows kept)
+              (sectioned-pieces list items section-title #'row :section-face section-face :section-note section-note
+                                :section-detail section-detail :margin 2 :folded folded :filtered filtered
+                                :keep keep)
+            (values entries rows texts first kept))
+          (values items (loop for item in items append (row item nil)) texts first nil)))))
+
+(defun start-table-fill (list columns items row-cells sections options parts finish)
+  "Begin making a large table of ITEMS under COLUMNS for LIST a piece at a
+time (TABLE-FILL), as RENDER-TABLE-LIST does: ROW-CELLS, a function of an
+item and its section, gives a row's cells; PARTS, the headings' functions as
+TABLE-LIST-PARTS takes them; OPTIONS, those of RENDER-TABLE-LIST. FINISH, a
+function of no arguments, is called once the table is in place. LIST counts at
+once as made from what it is made from now (KEEP-SHOWN-CURRENT), so that it is
+not made again meanwhile. Returns the TABLE-FILL."
+  (destructuring-bind (&key section-title section-face section-note section-detail) parts
+    (let* ((folded (list-folded list)) (filtered (list-filters-on-p list))
+           (fill (%make-table-fill :list list :steps (table-fill-plan items sections folded filtered)
+                                   :cells row-cells))
+           (headings (table-fill-headings fill)) (margin (if sections 2 0))
+           (before (getf options :before)))
+      (setf (table-fill-heading fill)
+            (lambda (section)
+              (list (if section-title (funcall section-title section) "")
+                    (and section-face (funcall section-face section))
+                    (and section-note (funcall section-note section))
+                    (and section-detail (or filtered (not (member section folded :test #'equal)))
+                         (funcall section-detail section))))
+            (table-fill-draw fill)
+            (lambda (asked)
+              (multiple-value-bind (entries rows texts first kept)
+                  (table-list-parts list columns items asked sections :keep nil :folded folded :filtered filtered
+                                    :section-title (lambda (section) (first (gethash section headings)))
+                                    :section-face (lambda (section) (second (gethash section headings)))
+                                    :section-note (lambda (section) (third (gethash section headings)))
+                                    :section-detail (lambda (section) (fourth (gethash section headings))))
+                (multiple-value-bind (text spans buttons)
+                    (pieces-text (table-list-pieces columns rows :before before :after (getf options :after)
+                                                                 :margin margin))
+                (let ((rope (tuatara.text:string->rope text)) (spans (coerce spans 'simple-vector)))
+                  (lambda ()
+                    (keep-table-list list columns texts first margin)
+                    (when kept (keep-list-sections list kept))
+                    (apply #'show-list-text list (text-made-aside list text rope) spans buttons
+                           :point (if (table-fill-head-p fill) :keep (getf options :point :keep))
+                           :first-line (table-list-first-line before (getf options :first-line))
+                           :entries entries :mark-key (getf options :mark-key)
+                           :refill (getf options :refill) :redraw (getf options :redraw)
+                           (loop for (name value) on options by #'cddr
+                                 when (eq name :key) return (list :key value)))
+                    (funcall finish)))))))
+      (setf (tuatara.buffer:buffer-local list 'table-fill) fill
+            *table-fills* (append *table-fills* (list fill))
+            ;; made from what it holds now: a list kept current is not made again meanwhile
+            (tuatara.buffer:buffer-local list 'list-key)
+            (or (loop for (name value) on options by #'cddr when (eq name :key) return value)
+                (let ((kind (shown-list-kind list))) (and kind (funcall (second kind) list)))))
+      fill)))
+
+(defun cells-kept-in (asked row-cells)
+  "ROW-CELLS, a function of an item and its section giving its row's cells,
+that keeps what it gives in ASKED, a table by item of (SECTION . CELLS), for
+a table being made to take again (TABLE-FILL-ASKED)."
+  (lambda (item section)
+    (let ((cells (funcall row-cells item section)))
+      (push (cons section cells) (gethash item asked))
+      cells)))
 
 (defun render-table-list (list columns items cells
                           &rest options
                           &key (marked-by (lambda (item section) (declare (ignore section)) item))
                                sections section-title section-face section-note section-detail (keep-marks t)
+                               drawn
                           &allow-other-keys)
   "Fill LIST with a table (TABLE-HEADING-PIECES): the titles of COLUMNS over a
 row for each of ITEMS, its cells what CELLS, a function of the item, its mark
@@ -136,41 +419,62 @@ MARKED-BY, a function of an item and its section, gives what its mark is kept
 by; with KEEP-MARKS, the marks of items no longer listed are dropped. The other
 OPTIONS go to RENDER-MADE-TABLE-LIST: BEFORE and AFTER, pieces above the titles
 and below the rows, and those of RENDER-PIECES. Each row's cells are kept as
-text, so that \\[search-filter-show-records] can try a pattern on one column."
-  (let ((texts (make-hash-table :test 'eq)) (first nil))
-    (flet ((row (item section)
-             (multiple-value-bind (pieces cell-texts)
-                 (kept-row-pieces columns
-                                  (funcall cells item (entry-mark list (funcall marked-by item section)) section)
-                                  item texts)
-               (unless first (setf first cell-texts))
-               pieces)))
-      (when keep-marks
+text, so that \\[search-filter-show-records] can try a pattern on one column.
+
+A table of more than *TABLE-LIST-ROWS-AT-ONCE* rows drawn while the editor
+runs is made a piece at a time, so that drawing it costs what its window
+shows: CELLS and the headings' functions are called on the editor's thread a
+few milliseconds at a time between keys, then the text is made in the
+background and put in place whole, point kept on its entry. Meanwhile LIST
+shows what it showed before, whole, or with no table before, its first rows
+\(*TABLE-LIST-HEAD*); drawing it again starts afresh. DRAWN, a function of
+LIST, is called once the whole table is in place, at once for a smaller one."
+  (when keep-marks
+    (let ((table (list-mark-table list)))
+      (when (and table (plusp (hash-table-count table)))
         (keep-list-marks list (if sections
                                   (let ((keys '()))
                                     (map-section-members (lambda (member section)
                                                            (push (funcall marked-by member section) keys))
                                                          items)
                                     keys)
-                                  (mapcar (lambda (item) (funcall marked-by item nil)) items))))
-      (multiple-value-bind (entries rows)
-          (if sections
-              (sectioned-pieces list items section-title #'row :section-face section-face :section-note section-note
-                                :section-detail section-detail :margin 2)
-              (values items (loop for item in items append (row item nil))))
-        (apply #'render-made-table-list list columns rows texts first
-               :entries entries :margin (if sections 2 0)
-               :mark-key (if sections
-                             (lambda (entry)
-                               (let ((member (entry-member entry)))
-                                 (and member (funcall marked-by member (third entry)))))
-                             (lambda (entry) (funcall marked-by entry nil)))
-               (loop for (name value) on options by #'cddr
-                     unless (member name '(:marked-by :sections :section-title :section-face :section-note
-                                           :section-detail :keep-marks))
-                       append (list name value)))
-        ;; how a row is made again by REDRAW-TABLE-ROWS
-        (setf (tuatara.buffer:buffer-local list 'table-rows) (list columns cells marked-by sections))))))
+                                  (mapcar (lambda (item) (funcall marked-by item nil)) items))))))
+  (drop-table-fill list)
+  (let* ((mark-key (if sections
+                       (lambda (entry)
+                         (let ((member (entry-member entry)))
+                           (and member (funcall marked-by member (third entry)))))
+                       (lambda (entry) (funcall marked-by entry nil))))
+         (rest (list* :mark-key mark-key
+                      (loop for (name value) on options by #'cddr
+                            unless (member name '(:marked-by :sections :section-title :section-face :section-note
+                                                  :section-detail :keep-marks :drawn))
+                              append (list name value))))
+         (row-cells (lambda (item section)
+                      (funcall cells item (entry-mark list (funcall marked-by item section)) section)))
+         (parts (list :section-title section-title :section-face section-face :section-note section-note
+                      :section-detail section-detail)))
+    (flet ((draw-now (items &optional (row-cells row-cells))
+             (multiple-value-bind (entries rows texts first)
+                 (apply #'table-list-parts list columns items row-cells sections :keep t
+                        :folded (list-folded list) :filtered (list-filters-on-p list) parts)
+               (apply #'render-made-table-list list columns rows texts first
+                      :entries entries :margin (if sections 2 0) rest)))
+           (finish ()
+             ;; how a row is made again by REDRAW-TABLE-ROWS
+             (setf (tuatara.buffer:buffer-local list 'table-rows) (list columns cells marked-by sections))
+             (when drawn (funcall drawn list))))
+      (if (not (table-fill-wanted-p items sections options))
+          (progn (draw-now items) (finish))
+          (let ((fill (start-table-fill list columns items row-cells sections rest parts #'finish)))
+            (unless (tuatara.buffer:buffer-local list 'list-table)
+              ;; a list with no table yet shows its first rows meanwhile, their cells kept for the table
+              (let ((asked (make-hash-table :test 'eq)))
+                (draw-now (table-list-head items sections *table-list-head*) (cells-kept-in asked row-cells))
+                (setf (tuatara.buffer:buffer-local list 'table-rows) (list columns cells marked-by sections)
+                      (table-fill-head-p fill) t
+                      (table-fill-asked fill) asked)))))))
+  list)
 
 (defun redraw-table-rows (list items)
   "Draw the rows of ITEMS again in LIST, a table made by RENDER-TABLE-LIST,
@@ -178,13 +482,15 @@ each from what its CELLS give now, in place of its line: after a change to a
 few items (a mark, a label) the rest of the list is left as it is. An item
 in a folded section, or not listed, is passed over. The whole list is drawn
 again (REDRAW-LIST) while search filters narrow it, since they may now leave
-other entries, or when it was not made by RENDER-TABLE-LIST. O(entries + face
+other entries, or when it was not made by RENDER-TABLE-LIST, or while a
+large table is being made for it (TABLE-FILL). O(entries + face
 spans) to find the rows and move what follows them, without making the other
 rows again."
   (let ((rows (tuatara.buffer:buffer-local list 'table-rows))
         (table (tuatara.buffer:buffer-local list 'list-table))
         (entries (tuatara.buffer:buffer-local list 'list-entries)))
-    (if (or (null rows) (null table) (not (simple-vector-p entries)) (list-filters-on-p list))
+    (if (or (null rows) (null table) (not (simple-vector-p entries)) (list-filters-on-p list)
+            (table-filling-p list))
         (redraw-list list)
         (destructuring-bind (columns cells marked-by sections) rows
           (let ((wanted (make-hash-table :test 'eq)) (first-line (tuatara.buffer:buffer-local list 'list-first-line 0)))
@@ -218,7 +524,7 @@ nothing changed, when the line does not hold the row as it was drawn."
                    (string= (tuatara.buffer:buffer-string list :start from :end end) old-text
                             :end2 (1- (length old-text)))
                    (notany (lambda (button) (and (< (first button) end) (> (second button) from)))
-                           (tuatara.buffer:buffer-local list :buttons)))
+                           (or (tuatara.buffer:buffer-local list :buttons) #())))
           (multiple-value-bind (text spans)
               (pieces-text (kept-row-pieces columns
                                             (funcall cells item (entry-mark list (funcall marked-by item section))
@@ -233,11 +539,15 @@ nothing changed, when the line does not hold the row as it was drawn."
               (tuatara.buffer:forget-history list)
               (tuatara.buffer:buffer-mark-saved list)
               (unless (zerop change)
-                (setf (tuatara.buffer:buffer-local list :buttons)
-                      (loop for button in (tuatara.buffer:buffer-local list :buttons)
-                            collect (if (>= (first button) end)
-                                        (list* (+ (first button) change) (+ (second button) change) (cddr button))
-                                        button))))
+                (let ((buttons (tuatara.buffer:buffer-local list :buttons)))
+                  (when buttons
+                    (setf (tuatara.buffer:buffer-local list :buttons)
+                          (map 'simple-vector
+                               (lambda (button)
+                                 (if (>= (first button) end)
+                                     (list* (+ (first button) change) (+ (second button) change) (cddr button))
+                                     button))
+                               buttons)))))
               (move-made-spans list from end change
                                (loop for (span-start span-end face) in spans
                                      collect (list (+ from span-start) (+ from span-end) face)))

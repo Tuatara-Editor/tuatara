@@ -579,6 +579,44 @@ are rewritten at once."
     (true (tuatara.frontend.fake:fake-frame-showing f "1 gone, 2 changed"))
     (is string= (lines-text "AB" "CD") (session-text editor))))
 
+(define-test (sorting many-lines-rewritten-for-packages-aside)
+  ;; a package's rewrite of more lines than *rewrite-lines-at-once* runs as a job, whatever their octets:
+  ;; its function for each line may take its time, and the editor's thread is not held up by it
+  (let ((result :unset))
+    (multiple-value-bind (f editor)
+        (let ((tuatara.defaults::*rewrite-lines-at-once* 10))
+          (run-keys (list (lambda ()
+                            (let ((b (tuatara.command:current-buffer)))
+                              (setf result (tuatara.defaults::rewrite-lines
+                                            b 0 (tuatara.buffer:buffer-size b) "Upcasing"
+                                            (lambda (text length) (string-upcase (subseq text 0 length)))
+                                            (lambda (gone changed) (format nil "~d gone, ~d changed" gone changed))))))
+                          (lambda ()
+                            (when (typep result 'tuatara.runtime:job)
+                              (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p result))) 10)))
+                          :tick :tick)
+                    :text (format nil "~{~a~%~}" (make-list 40 :initial-element "ab")) :width 100))
+      (declare (ignore f))
+      (true (typep result 'tuatara.runtime:job) "~a" result)
+      (is string= (format nil "~{~a~%~}" (make-list 40 :initial-element "AB")) (session-text editor)))))
+
+;; whether a package's rewrite fits at once is told by reading no further than a line past the limit
+(define-test (sorting rewrite-lines-limit-read-no-further)
+  (let ((read 0))
+    (sb-int:encapsulate 'tuatara.text:rope-count-newlines 'counted
+                        (lambda (function rope start end) (incf read (- end start)) (funcall function rope start end)))
+    (unwind-protect
+         (let ((tuatara.defaults::*rewrite-lines-at-once* 10))
+           (run-keys (list (lambda ()
+                             (let ((b (tuatara.command:current-buffer)))
+                               (setf read 0)
+                               (tuatara.defaults::rewrite-lines b 0 (tuatara.buffer:buffer-size b) "Upcasing"
+                                                                (lambda (text length) (subseq text 0 length))
+                                                                (constantly "")))))
+                     :text (format nil "~{~a~%~}" (make-list 5000 :initial-element "ab")) :width 100))
+      (sb-int:unencapsulate 'tuatara.text:rope-count-newlines 'counted))
+    (true (< read 1000) "~:d octets counted for the limit" read)))
+
 (define-test (sorting duplicates-make-nothing-a-line)
   ;; delete-duplicate-lines compares lines as the octets they are: nothing is made for a
   ;; line but its place among those seen, none at all for lines next to each other

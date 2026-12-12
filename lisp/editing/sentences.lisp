@@ -142,11 +142,17 @@ abbreviation in force (SENTENCE-ABBREVIATIONS-IN-FORCE: ABBREVIATION-ENDS-P)."
 
 (defun abbreviation-before-p (buffer position)
   "True when the text of BUFFER's line before POSITION, just after a full stop,
-ends in an abbreviation in force (SENTENCE-ABBREVIATIONS-IN-FORCE)."
-  (let* ((line (tuatara.buffer:buffer-line-start buffer position))
-         (from (loop with p = position
-                     repeat (nth-value 1 (abbreviations-read-back))
-                     while (> p line)
-                     do (setf p (tuatara.buffer:buffer-forward-char buffer p -1))
-                     finally (return p))))
-    (abbreviation-ending-p (tuatara.buffer:buffer-string buffer :start from :end position))))
+ends in an abbreviation in force (SENTENCE-ABBREVIATIONS-IN-FORCE). Reads the
+characters back from POSITION one at a time, no further than the longest
+abbreviation, and makes nothing."
+  (let ((rope (tuatara.buffer:buffer-text buffer)) (at position) (back 0) (char nil))
+    (declare (type fixnum at back))
+    ;; the character I before POSITION (-1 the one just before), NIL before the line
+    (abbreviation-ends-p (lambda (i)
+                           (declare (type fixnum i))
+                           (loop while (and (> back i) (> at 0) (not (eql char #\Newline)))
+                                 do (setf at (tuatara.text:rope-previous-boundary rope at)
+                                          char (tuatara.text:rope-char-at rope at))
+                                    (decf back))
+                           (and (= back i) (not (eql char #\Newline)) char))
+                         0)))

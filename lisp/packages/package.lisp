@@ -18,7 +18,7 @@
                 #:*display-toggles* #:*global-keymap* #:*init-file-stop* #:*mode-commands*
                 #:act-on-list #:ask-list-question #:buffer-in-mode #:commands-for-mode #:config-file
                 #:define-state-list #:delete-entries
-                #:display-toggle-name #:name-near-p
+                #:display-toggle-name #:editor-package-p #:name-near-p
                 #:entry-list-keys #:entry-preview-again #:entry-preview-keys #:entry-preview-width
                 #:escape-path #:field-line-key #:gpg-signatures #:gpg-status-lines #:keep-shown-current #:list-entry-at
                 #:list-entry-noun #:list-mark-face
@@ -35,7 +35,7 @@ makes a package's settings, and runs a compile of a package asked for in a
 process of its own; a package repository's tests load its package through
 LOAD-PACKAGE-FOR-TEST.")
   (:export #:install-packages #:packages-directory #:call-with-start-packages #:define-package-setting
-           #:declare-package-needs #:*package-needs*
+           #:declare-package-needs #:*package-needs* #:package-refusals
            #:claim-package-setting #:compile-package-child #:load-package-for-test
            #:sandbox-call #:sandbox-call-report #:sandbox-call-child #:*sandbox-call-variable*
            #:sandbox-call-heap))

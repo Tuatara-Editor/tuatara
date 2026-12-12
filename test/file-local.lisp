@@ -169,3 +169,19 @@ tab width, whether tabs indent, fill column, and what the echo area said."
     (is eql 0 (tuatara.git::git-zone-seconds (format nil "+0~a00" arabic-three)))
     (is eql 7200 (tuatara.git::git-zone-seconds "+0200"))
     (false (tuatara.defaults::digits-word-p (make-string 21 :initial-element #\7)))))
+
+(define-test (file-local closer-keeps-its-space)
+  ;; a line changed or added in a block whose lines end in a comment closer is written with a space before it
+  (flet ((written (text name value)
+           (let ((b (tuatara.buffer:make-buffer "*file-local-closer*" :text text)))
+             (unwind-protect
+                  (progn
+                    (tuatara.defaults::set-file-local-setting b name value)
+                    (tuatara.buffer:buffer-string b))
+               (tuatara.buffer:kill-buffer b)))))
+    (is string= (format nil "x~%<!-- Local Variables: -->~%<!-- tab-width: 3 -->~%<!-- End: -->~%")
+        (written (format nil "x~%<!-- Local Variables: -->~%<!-- tab-width: 7 -->~%<!-- End: -->~%") "tab-width" 3))
+    (is string= (format nil "x~%<!-- Local Variables: -->~%<!-- tab-width: 7 -->~%<!-- fill-column: 3 -->~%<!-- End: -->~%")
+        (written (format nil "x~%<!-- Local Variables: -->~%<!-- tab-width: 7 -->~%<!-- End: -->~%") "fill-column" 3))
+    (is string= (format nil "/* Local Variables: */~%/* tab-width: 3 */~%/* End: */~%")
+        (written (format nil "/* Local Variables: */~%/* tab-width: 7 */~%/* End: */~%") "tab-width" 3))))

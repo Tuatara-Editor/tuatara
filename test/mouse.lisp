@@ -399,7 +399,7 @@ cell of TEXT as the frame drawn now shows it, and its release."
     (queue-test-keys f (list "C-h k C-x C-f"
                              (lambda ()
                                (let* ((help (tuatara.buffer:find-buffer "*Help*"))
-                                      (button (first (tuatara.buffer:buffer-local help :buttons))))
+                                      (button (elt (tuatara.buffer:buffer-local help :buttons) 0)))
                                  (setf shown (tuatara.buffer:buffer-name
                                               (tuatara.display:window-buffer (tuatara.command:editor-window tuatara.command:*editor*))))
                                  (click-on-text f

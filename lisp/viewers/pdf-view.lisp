@@ -1541,45 +1541,50 @@ the file on the line among those they leave."
   (let ((view (tuatara.buffer:buffer-local list 'pdf-attachments-view)))
     (when view
       (destructuring-bind (number name) entry
-        (let* ((suggested (attachment-file-name name (format nil "attachment-~d" number)))
-               (shown (escape-controls name))
-               (detach (getf (find-pdf-decoder) :detach))
-               (directory (copy-out-directory (pdf-view-path view)))
-               (typed (read-native-path (format nil "Save ~a to: " suggested) :kind :any
-                                        :initial (concatenate 'string (abbreviated-path directory) suggested)
-                                        :writing t))
-               ;; a directory chosen: the file goes in it under the name suggested
-               (target (and typed
-                            (if (eq (tuatara.io:path-kind typed) :directory)
-                                (concatenate 'string (tuatara.io:slash-ended typed) suggested)
-                                typed))))
-          (when (and target
-                     (or (not (tuatara.io:path-stamp target))
-                         (yes-or-no-p* (format nil "Replace ~a?" (tuatara.io:native-file-name target))
-                                       :details (format nil "~a exists." target))))
-            ;; the directory offered made only once a file is saved in it
-            (when (and (null (tuatara.io:path-stamp directory)) (tuatara.io:path-within-p target directory))
-              (ignoring-errors-reported ("making ~a" directory)
-                (tuatara.io:make-directory directory)))
-            (pdf-view-task view list (format nil "Taking ~a out" shown)
-                           (lambda (fd)
-                             (multiple-value-bind (output outcome said)
-                                 (tuatara.io:sandbox-run
-                                  "sh"
-                                  (list "-c" "\"$2\" -save \"$1\" -o /tmp/embedded fd://0 && cat /tmp/embedded"
-                                        "sh" (princ-to-string number) detach)
-                                  :input fd :output-limit (* 64 1024 1024))
-                               (if (eq outcome :done)
-                                   (handling-errors-reported ("saving ~a" target)
-                                       (progn (keeping-untrusted ((pdf-view-path view) target)
-                                                (tuatara.io:replace-file target output))
-                                              (format nil "Saved ~a (~:d octets), not opened" target (length output)))
-                                     (error (e) (format nil "~a could not be saved: ~a" shown e)))
-                                   (format nil "~a could not be taken out: ~a" shown
-                                           (sandbox-outcome-words outcome said :label detach)))))
-                           (lambda (said) (message "~a"
-                                          (or said (format nil "~a could not be taken out" shown)))))
-            (message "Taking ~a out..." shown)))))))
+        (let ((suggested (attachment-file-name name (format nil "attachment-~d" number)))
+              (shown (escape-controls name))
+              (detach (getf (find-pdf-decoder) :detach)))
+          ;; where to offer it is found away from the editor's thread: a drive may not answer
+          (copy-out-directory-later
+           (pdf-view-path view)
+           (lambda (directory)
+             (let* ((typed (read-native-path (format nil "Save ~a to: " suggested) :kind :any
+                                             :initial (concatenate 'string (abbreviated-path directory) suggested)
+                                             :writing t))
+                    ;; a directory chosen: the file goes in it under the name suggested
+                    (target (and typed
+                                 (if (eq (tuatara.io:path-kind typed) :directory)
+                                     (concatenate 'string (tuatara.io:slash-ended typed) suggested)
+                                     typed))))
+               (when (and target
+                          (or (not (tuatara.io:path-stamp target))
+                              (yes-or-no-p* (format nil "Replace ~a?" (tuatara.io:native-file-name target))
+                                            :details (format nil "~a exists." target))))
+                 ;; the directory offered made only once a file is saved in it
+                 (when (and (null (tuatara.io:path-stamp directory)) (tuatara.io:path-within-p target directory))
+                   (ignoring-errors-reported ("making ~a" directory)
+                     (tuatara.io:make-directory directory)))
+                 (pdf-view-task view list (format nil "Taking ~a out" shown)
+                                (lambda (fd)
+                                  (multiple-value-bind (output outcome said)
+                                      (tuatara.io:sandbox-run
+                                       "sh"
+                                       (list "-c" "\"$2\" -save \"$1\" -o /tmp/embedded fd://0 && cat /tmp/embedded"
+                                             "sh" (princ-to-string number) detach)
+                                       :input fd :output-limit (* 64 1024 1024))
+                                    (if (eq outcome :done)
+                                        (handling-errors-reported ("saving ~a" target)
+                                            (progn (keeping-untrusted ((pdf-view-path view) target)
+                                                     (tuatara.io:replace-file target output))
+                                                   (format nil "Saved ~a (~:d octets), not opened"
+                                                           target (length output)))
+                                          (error (e) (format nil "~a could not be saved: ~a" shown e)))
+                                        (format nil "~a could not be taken out: ~a" shown
+                                                (sandbox-outcome-words outcome said :label detach)))))
+                                (lambda (said) (message "~a"
+                                               (or said (format nil "~a could not be taken out" shown)))))
+                 (message "Taking ~a out..." shown))))
+           :buffer list))))))
 
 ;;; The mode line and the keys
 

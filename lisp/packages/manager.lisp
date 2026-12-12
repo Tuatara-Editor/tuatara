@@ -84,9 +84,10 @@ entry remembered (FETCHED-PACKAGE) and where it is kept, as two values."
 of it. It is one of: restart (loaded, with a newer version taken that loads at
 the next start, PACKAGE-AWAITS-RESTART-P), loaded, fetching, loading (compiled
 and loaded in the background), removed (not loaded though the init file names
-it), refused (it uses names this Tuatara lacks), failed, waiting (for another,
-:after), later (to load on a command, a mode or once started), unloaded,
-declined (not let load), kept or not fetched."
+it), refused (it uses names this Tuatara lacks, or defines names of
+Tuatara's own), failed, waiting (for another, :after), later (to load on a
+command, a mode or once started), unloaded, declined (not let load), kept or
+not fetched."
   (cond ((package-awaits-restart-p name) "restart")
         ((package-loaded-p name) "loaded")
         ((member name *fetching-packages* :test #'string=) "fetching")

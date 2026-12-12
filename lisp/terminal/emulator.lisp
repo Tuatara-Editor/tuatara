@@ -312,12 +312,11 @@ output.")
   "The most octets of a program's output read, and given to the library, at a time:
 the longest the editor's thread can wait for a frame.")
 
+;; text asking over and over while the program reads nothing (a file shown with cat) cannot fill the memory
 (defparameter *terminal-reply-limit* (* 1024 1024)
   "The most octets of the terminal's answers to its program (to its question
 what the terminal is, or where the cursor is) waiting for the program to read
-them. Answers past it are dropped, so that text asking over and over while
-the program reads nothing (a file shown with cat) cannot fill the memory;
-what you type is never dropped.")
+them. Answers past it are dropped; what you type is never dropped.")
 
 (defmacro alien-address (alien)
   "The address of ALIEN, a variable of WITH-ALIEN, for the library to put an
@@ -488,12 +487,12 @@ drawn. Returns the EMULATOR; an error when the library cannot be loaded."
   (coerce (list 27 91 63 49 48 52 57 108) '(vector (unsigned-byte 8)))
   "The octets of the sequence that leaves the alternate screen and puts the cursor back (ESC [ ? 1 0 4 9 l).")
 
+;; else the cursor would go back where it was saved long ago, inside the text
 (defun write-to-library (emulator buffer count leaving)
   "Give the terminal library of EMULATOR the COUNT octets at BUFFER, a pointer,
 but for a sequence LEAVING, a pointer to *LEAVING-THE-OTHER-SCREEN*, that comes
-while the alternate screen is not shown. A program that says it leaves it
-without having gone there (a login's logout does) would else put the cursor back
-where it was saved long ago, inside the text. The start of such a sequence at
+while the alternate screen is not shown, as a login's logout sends: the
+cursor stays where it is. The start of such a sequence at
 the very end is kept: moved to the start of BUFFER, its length returned, for the
 next read to go on after it."
   (let ((terminal (emulator-terminal emulator)) (start 0) (size (length *leaving-the-other-screen*)))
@@ -1157,11 +1156,11 @@ whether the dropping was logged.")
 (defvar *png-allowance-lock* (sb-thread:make-mutex :name "png allowance")
   "Guards *PNG-ALLOWANCE*, which the readers of every terminal draw on.")
 
+;; a program sending thousands cannot keep the reader waiting on the sandbox for minutes
 (defun png-decode-allowed-p ()
   "True when one more PNG picture may be drawn now: the programs of terminals
-share *TERMINAL-PNG-DECODES-PER-SECOND*, so that a program sending thousands
-cannot keep the terminal's reader waiting on the sandbox for minutes. The first
-picture dropped in a run is logged."
+share *TERMINAL-PNG-DECODES-PER-SECOND*. The first picture dropped in a run is
+logged."
   (sb-thread:with-mutex (*png-allowance-lock*)
     (destructuring-bind (left counted logged) *png-allowance*
       (let* ((now (get-internal-real-time))
@@ -1205,11 +1204,11 @@ a second. True when it was drawn."
                   (sb-sys:sap-ref-64 out (vt :sys-image-length)) length)
             t))))))
 
+;; text shown (a file read with cat) cannot make the terminal read other files
 (defun allow-pictures (emulator)
   "Have EMULATOR keep the pictures its program sends, *TERMINAL-PICTURE-MEMORY*
 octets at most, sent in the escape sequences alone: never read from a file or
-shared memory the program names, so that text shown (a file read with cat)
-cannot make the terminal read other files."
+shared memory the program names."
   (let ((terminal (emulator-terminal emulator)))
     (unless *png-decoder-set*
       (%ghostty-sys-set (vt :sys-decode-png)

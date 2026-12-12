@@ -802,12 +802,15 @@ narrowed to another part, as a server's changes reach the whole file."
   "The changes of EDIT, a server's WorkspaceEdit, a file at a time: each (URI
 EDITS VERSION) with the file's uniform resource identifier (URI) first, and
 the number of the text they were worked out for, or NIL when they name none;
-and as a second value how many files it would make, rename or delete."
-  (let ((changes '()) (others 0))
-    (let ((by-uri (tuatara.text:json-get edit "changes")))
+and as a second value how many files it would make, rename or delete. Of
+the two ways a server may give them, the documentChanges win when there are
+any, as they do for a client that announces them."
+  (let ((changes '()) (others 0)
+        (by-document (tuatara.text:json-items edit "documentChanges")))
+    (let ((by-uri (and (zerop (length by-document)) (tuatara.text:json-get edit "changes"))))
       (when (hash-table-p by-uri)
         (maphash (lambda (uri edits) (push (list uri edits nil) changes)) by-uri)))
-    (loop for change across (tuatara.text:json-items edit "documentChanges")
+    (loop for change across by-document
           do (if (tuatara.text:json-get change "kind")
                  (incf others)
                  (push (list (tuatara.text:json-text change "textDocument" "uri")
@@ -923,21 +926,25 @@ change files outside the project."
          (old (lsp-word-at buffer (point))))
     (with-lsp-server (doc server) (buffer "renameProvider" "rename-symbol" :position (point)
                                           :none "No language server here renames things")
-      (let ((new (read-string (format nil "Rename ~@[~a ~]to: " old) :initial (or old "") :select-initial t)))
-        (lsp-in-step buffer)
-        (lsp-ask-doc server doc "textDocument/rename"
-                     (let ((params (doc-params doc server (point)))) (setf (gethash "newName" params) new) params)
-                     (format nil "rename ~:[this~;~:*~a~]" old)
-                     (lambda (result)
-                       (if (not (hash-table-p result))
-                           (message "Nothing to rename here")
-                           ;; it may ask first, as a command of its own
-                           (defer-action
-                               (lambda ()
-                                 (multiple-value-bind (files left) (lsp-apply-workspace-edit server result)
-                                   (if files
-                                       (message "Renamed in ~d file~:p; not saved~@[; ~a~]" files left)
-                                       (message "Not renamed"))))))))))))
+      (let ((new (string-trim " " (read-string (format nil "Rename ~@[~a ~]to: " old)
+                                               :initial (or old "") :select-initial t))))
+        (if (or (zerop (length new)) (equal new old))
+            (message "No new name given")
+            (progn
+              (lsp-in-step buffer)
+              (lsp-ask-doc server doc "textDocument/rename"
+                           (let ((params (doc-params doc server (point)))) (setf (gethash "newName" params) new) params)
+                           (format nil "rename ~:[this~;~:*~a~]" old)
+                           (lambda (result)
+                             (if (not (hash-table-p result))
+                                 (message "Nothing to rename here")
+                                 ;; it may ask first, as a command of its own
+                                 (defer-action
+                                     (lambda ()
+                                       (multiple-value-bind (files left) (lsp-apply-workspace-edit server result)
+                                         (if files
+                                             (message "Renamed in ~d file~:p; not saved~@[; ~a~]" files left)
+                                             (message "Not renamed"))))))))))))))
 
 (defun code-action-params (doc server start end diagnostics &optional only)
   "What a server is asked for the changes it offers for DOC from START to END

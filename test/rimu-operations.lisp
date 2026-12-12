@@ -2743,3 +2743,29 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
     (when job
       (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 5)
       (setf tuatara.runtime:*jobs* (remove job tuatara.runtime:*jobs*)))))
+
+(define-test (rimu-operations unpacking-failure-and-cleanup-failure)
+  ;; an archive that does not unpack, and a cleanup step that fails too: the error said is the unpacking's, the
+  ;; other goes to the debug report
+  (with-operations-tree (dir)
+    (tuatara.defaults::write-archive (list (namestring (here dir "a.txt")) (namestring (here dir "b.txt")))
+                                     (namestring (here dir "whole.tar")))
+    (let ((octets (alexandria:read-file-into-byte-vector (here dir "whole.tar"))))
+      (with-open-file (out (here dir "cut.tar") :direction :output :element-type '(unsigned-byte 8))
+        (write-sequence octets out :end 700)))
+    (drain-debug-reports)
+    (setf tuatara-user:*debug-mode* t)
+    (tuatara.runtime:set-debug t)
+    (sb-int:encapsulate 'tuatara.io:delete-tree 'cleanup-fails
+                        (lambda (function path &rest keys)
+                          (if (search ".unpacking." path)
+                              (error "the cleanup could not delete ~a" path)
+                              (apply function path keys))))
+    (unwind-protect
+         (let ((said (extract-failure (here dir "cut.tar") (here dir "out/"))))
+           (true said)
+           (false (search "the cleanup could not" (or said "")) "~a" said)
+           (true (some (lambda (report) (search "the cleanup could not delete" (fourth report)))
+                       (sb-concurrency:list-queue-contents tuatara.runtime:*debug-reports*))))
+      (sb-int:unencapsulate 'tuatara.io:delete-tree 'cleanup-fails)
+      (drain-debug-reports))))

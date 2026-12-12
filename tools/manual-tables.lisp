@@ -328,7 +328,8 @@ with the reader's evaluation off; for none, an old file at PATH is deleted."
       (with-open-file (out path :direction :output :if-exists :supersede :external-format :utf-8)
         (with-standard-io-syntax
           (let ((*print-right-margin* 100))
-            (format out ";;; Made by tools/manual-tables.lisp from the \"#+check:\" lines of the manual; do not edit.~%")
+            (format out ";;; Made by tools/manual-tables.lisp from the \"#+check:\" lines of the manual; ~
+                         do not edit.~%")
             (prin1 checks out)
             (terpri out))))))
 

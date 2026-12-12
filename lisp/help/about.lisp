@@ -21,9 +21,14 @@ clicked, as the source file a command's help names. In the colour of links."
 ;;; Buttons
 
 (defun button-at (buffer position)
-  "The button of BUFFER holding octet POSITION, as (START END ACTION), or NIL."
-  (find-if (lambda (button) (and (<= (first button) position) (< position (second button))))
-           (tuatara.buffer:buffer-local buffer :buttons)))
+  "The button of BUFFER holding octet POSITION, as (START END ACTION), or NIL.
+O(log n) in its buttons."
+  (let* ((buttons (tuatara.buffer:buffer-local buffer :buttons))
+         (i (and buttons (tuatara.runtime:bisect (k 0 (length buttons))
+                           (<= (first (svref buttons k)) position)))))
+    (when (and i (plusp i))
+      (let ((button (svref buttons (1- i))))
+        (and (< position (second button)) button)))))
 
 (define-command push-button ()
   "Do what the button at point does: open what it names."
@@ -34,17 +39,18 @@ clicked, as the source file a command's help names. In the colour of links."
 
 (define-command forward-button ()
   "Move point to the next button, from the last round to the first."
-  (let ((buttons (tuatara.buffer:buffer-local (current-buffer) :buttons)))
+  (let ((buttons (tuatara.buffer:buffer-local (current-buffer) :buttons)) (point (point)))
     (if buttons
-        (goto (first (or (find-if (lambda (button) (> (first button) (point))) buttons) (first buttons))))
+        (let ((i (tuatara.runtime:bisect (k 0 (length buttons)) (<= (first (svref buttons k)) point))))
+          (goto (first (svref buttons (if (< i (length buttons)) i 0)))))
         (message "No buttons here"))))
 
 (define-command backward-button ()
   "Move point to the button before, from the first round to the last."
-  (let ((buttons (tuatara.buffer:buffer-local (current-buffer) :buttons)))
+  (let ((buttons (tuatara.buffer:buffer-local (current-buffer) :buttons)) (point (point)))
     (if buttons
-        (goto (first (or (find-if (lambda (button) (< (second button) (point))) buttons :from-end t)
-                         (car (last buttons)))))
+        (let ((i (tuatara.runtime:bisect (k 0 (length buttons)) (< (second (svref buttons k)) point))))
+          (goto (first (svref buttons (if (plusp i) (1- i) (1- (length buttons)))))))
         (message "No buttons here"))))
 
 (defun buttons-in-mode (mode where)

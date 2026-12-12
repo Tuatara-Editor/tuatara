@@ -242,22 +242,34 @@ text they were at. True when anything changed."
       (tuatara.buffer:buffer-edit buffer (coerce edits 'simple-vector))
       t)))
 
+(defparameter *rewrite-lines-at-once* 1000
+  "The most lines REWRITE-LINES changes at once on the editor's thread; more
+are changed in the background, waited for a moment so that quick work looks
+done at once, since the function asked of each line, a package's, may take
+its time.")
+
 (defun change-lines-fitting (buffer from to make-per-line
-                             &rest job &key prepare doing (here *rewrite-threshold*) &allow-other-keys)
+                             &rest job &key prepare doing (here *rewrite-threshold*) lines
+                             &allow-other-keys)
   "Change the lines of BUFFER from the one holding FROM to the one holding TO
-as START-LINE-JOB does, JOB its other arguments, where it fits: at once on
-this thread up to HERE octets (REWRITE-LINES-HERE), *REWRITE-THRESHOLD* as
-standard, else in the background on all but two cores. A buffer whose text
-never goes to disk (an encrypted file's) is not changed in the background, but
+as START-LINE-JOB does, JOB its other arguments, where it fits: at once on this
+thread up to HERE octets (REWRITE-LINES-HERE), *REWRITE-THRESHOLD* as standard,
+and LINES lines when given, else in the background on all but two cores. A
+buffer whose text never goes to disk (an encrypted file's) is changed at once
+up to HERE octets whatever its lines, and past them not in the background, but
 refused, saying so (TOO-LARGE-HERE-P with DOING). PREPARE, when given, is
 called first, on the thread that does the work, with the text, where its lines
 start and end, and a function of none answering true once the work is stopped
-\(NIL at once). One change to undo either way. Returns :DONE once done at
-once, the job, :QUEUED (QUEUE-IF-BUSY), or NIL when refused."
+\(NIL at once). One change to undo either way. Returns :DONE once done at once,
+the job, :QUEUED (QUEUE-IF-BUSY), or NIL when refused."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (low (tuatara.text:rope-line-start rope from))
-         (high (min (tuatara.text:rope-octet-length rope) (1+ (tuatara.text:rope-line-end rope to)))))
-    (cond ((<= (- high low) here)
+         (high (min (tuatara.text:rope-octet-length rope) (1+ (tuatara.text:rope-line-end rope to))))
+         (in-memory (tuatara.io:buffer-plaintext-p buffer)))
+    (cond ((and (<= (- high low) here)
+                (or in-memory (null lines)
+                    ;; read no further than one line past the limit
+                    (null (tuatara.text:rope-nth-newline rope low high (1+ lines)))))
            (when prepare (funcall prepare rope low high nil))
            (rewrite-lines-here buffer low high (funcall make-per-line rope from to))
            :done)
@@ -270,15 +282,15 @@ once, the job, :QUEUED (QUEUE-IF-BUSY), or NIL when refused."
                                     (declare (notinline rewrite-rope rewrite-low rewrite-high rewrite-cancel))
                                     (funcall prepare (rewrite-rope job) (rewrite-low job) (rewrite-high job)
                                              (lambda () (car (rewrite-cancel job))))))
-                    (alexandria:remove-from-plist job :here))))))
+                    (alexandria:remove-from-plist job :here :lines))))))
 
-(defun change-lines (buffer start end words per-line report &key prepare)
+(defun change-lines (buffer start end words per-line report &key prepare lines)
   "Change the lines of BUFFER from START below END, octets at line starts, as
 PER-LINE says (START-LINE-JOB), as every command changing lines does
 \(CHANGE-LINES-FITTING): at once up to *REWRITE-THRESHOLD* octets, else in the
 background on all but two cores, waited for *SORT-WAIT* seconds so that quick
-work looks done at once, edits made to the lines meanwhile kept. PREPARE is as
-there. One step to undo either way.
+work looks done at once, edits made to the lines meanwhile kept. PREPARE and
+LINES are as there. One step to undo either way.
 REPORT, a function of the words saying how long the job took (NIL when done at
 once), gives what is said once done. WORDS names the work (\"Filtering\").
 Returns the job, :QUEUED (QUEUE-IF-BUSY), or NIL. Refused when search filters
@@ -290,7 +302,7 @@ hide any of those lines (CHECK-HIDDEN-LINES)."
       (setf (tuatara.buffer:buffer-mark-active-p buffer) nil)
       ;; TO is on the last line: END is that line's end, or the next one's start
       (let ((job (change-lines-fitting buffer start (1- end) (constantly per-line)
-                                       :prepare prepare
+                                       :prepare prepare :lines lines
                                        :doing words :what what
                                        :verb "change the lines" :leaves "the lines are as they were"
                                        :report (lambda (job status changes seconds kept)
@@ -309,7 +321,8 @@ characters are the line's text (without its line end), gives NIL to delete
 the line, T to keep it, or a string, its new text. The string it is given is
 used again for the next line. A line of more than *REWRITE-LINE-LIMIT* octets
 is left as it is, FATE never asked. The lines are done as CHANGE-LINES does
-them, in the background when large, one step to undo. FATE runs on other
+them, in the background when large or more than *REWRITE-LINES-AT-ONCE*, one
+step to undo. FATE runs on other
 threads, several at once, so it changes nothing outside itself. REPORT, a
 function of how many lines went and how many changed, gives what is said
 once done, followed by how many were too long to look at. WORDS names the
@@ -321,4 +334,5 @@ each whole (FATE-LINE)."
                   (fate-line fate *rewrite-line-limit* gone changed long :ends ends :crlf (buffer-crlf-p buffer))
                   (lambda (done)
                     (format nil "~a~@[ ~a~]~a" (funcall report (car gone) (car changed)) done
-                            (too-long-words (car long)))))))
+                            (too-long-words (car long))))
+                  :lines *rewrite-lines-at-once*)))

@@ -187,25 +187,27 @@ system nothing. Its . components are taken out (WITHOUT-DOT-COMPONENTS)."
          pathname
          (merge-pathnames pathname (directory-pathname (or directory (default-directory))))))))
 
-(defvar *default-directory-found* nil
-  "The directory DEFAULT-DIRECTORY last found, as (SETTING TIME . PATHNAME):
-for SETTING, the value *NO-FILE-DIRECTORY* had, at the internal real TIME.")
+(defvar *default-directory-kept* (tuatara.runtime:make-kept-answer)
+  "The directory DEFAULT-DIRECTORY last found, for the value *NO-FILE-DIRECTORY*
+had (TUATARA.RUNTIME:KEPT-ANSWER).")
+
+(defun find-default-directory (setting)
+  "The directory SETTING, a value of *NO-FILE-DIRECTORY*, names, as an absolute
+pathname; the directory Tuatara was started in when it is NIL or names no
+directory. Asks the file system."
+  (let ((named (and setting
+                    (tuatara.runtime:ignoring-errors-reported ("finding the directory ~a" setting)
+                      (directory-pathname (expand-path setting :directory (uiop:getcwd)))))))
+    (if (and named (eq :directory (path-kind named))) named (uiop:getcwd))))
 
 (defun default-directory ()
   "The directory *NO-FILE-DIRECTORY* names, as an absolute pathname; the
-directory Tuatara was started in when it is NIL or names no directory. What
-is found, either way, is used again for a second, while the setting stays,
-so that drawing every frame asks the file system nothing."
-  (let ((found *default-directory-found*) (now (get-internal-real-time)))
-    (if (and found (equal (first found) *no-file-directory*)
-             (< (- now (second found)) internal-time-units-per-second))
-        (cddr found)
-        (let ((named (and *no-file-directory*
-                          (tuatara.runtime:ignoring-errors-reported ("finding the directory ~a" *no-file-directory*)
-                            (directory-pathname (expand-path *no-file-directory* :directory (uiop:getcwd)))))))
-          (let ((directory (if (and named (eq :directory (path-kind named))) named (uiop:getcwd))))
-            (setf *default-directory-found* (list* *no-file-directory* now directory))
-            directory)))))
+directory Tuatara was started in when it is NIL or names no directory. It is
+found once while the setting stays: after a second it is looked for again on
+a thread of its own, the one found before given meanwhile, so that drawing
+every frame never waits on the file system. A new setting is looked for at
+once."
+  (tuatara.runtime:kept-answer *default-directory-kept* *no-file-directory* 1 #'find-default-directory))
 
 (defun fail (operation path &optional (errno (sb-alien:get-errno)))
   "Signal a FILE-SYSTEM-ERROR for OPERATION on PATH with ERRNO's reason."
@@ -1060,14 +1062,14 @@ held is left only where it was joined."
   (loop for (piece) in (octet-pieces-pieces pieces) do (fill piece 0))
   pieces)
 
-(defun read-fd-at (fd octets offset &key (end (length octets)) (path "a file"))
-  "Read into OCTETS below END the octets of the file open as file descriptor
-(FD) from OFFSET, with pread, which leaves the descriptor's own offset
-alone; return how many were read, fewer only where the file ends."
-  (let ((filled 0))
+(defun read-fd-at (fd octets offset &key (start 0) (end (length octets)) (path "a file"))
+  "Read into OCTETS from START below END the octets of the file open as file
+descriptor (FD) from OFFSET, with pread, which leaves the descriptor's own
+offset alone; return how many were read, fewer only where the file ends."
+  (let ((filled 0) (wanted (- end start)))
     (with-octets-sap (sap octets)
-      (loop while (< filled end)
-            do (let ((got (%pread fd (sb-sys:sap+ sap filled) (- end filled) (+ offset filled))))
+      (loop while (< filled wanted)
+            do (let ((got (%pread fd (sb-sys:sap+ sap (+ start filled)) (- wanted filled) (+ offset filled))))
                  (cond ((plusp got) (incf filled got))
                        ((zerop got) (return))
                        ((= (sb-alien:get-errno) sb-posix:eintr))

@@ -12,62 +12,158 @@
 ;;;; Lines are added in the background, as a job of the buffer they are for,
 ;;;; and those asked for while a write runs follow it. Every function here
 ;;;; takes and gives lines without their line end; the journal's own line ends
-;;;; are written by these functions alone.
+;;;; are written by these functions alone. A journal is read and written a
+;;;; piece at a time, so one of a million lines is never held whole as text.
 
 (in-package #:tuatara.defaults)
+
+(defparameter *state-journal-piece* (* 256 1024)
+  "How many octets of a state journal are read, or written, at a time.")
+
+(defun map-state-journal-lines (function path)
+  "Call FUNCTION with each line of the state journal at PATH, in the order they
+were written, without its line end, empty lines left out, each octet that is
+not UTF-8 read as ?. The file is read a piece at a time, so a journal of any
+size takes the memory of a piece and the line at hand, never its whole text:
+FUNCTION may keep what it needs of each line and let the rest go. True when
+there is such a file; NIL, FUNCTION never called, when there is none. Reads
+the file, so it is called in the background. Only what the file held when it
+was opened is read: lines added meanwhile, by FUNCTION's own work too, are
+not. Complexity: O(the journal's size)."
+  (let ((opened nil))
+    (handler-bind ((tuatara.io:file-system-error
+                     (lambda (condition)
+                       (when (and (not opened)
+                                  (member (tuatara.io:file-system-error-errno condition)
+                                          (list sb-posix:enoent sb-posix:enotdir)))
+                         (return-from map-state-journal-lines nil)))))
+      (tuatara.io:call-with-file
+       path
+       (lambda (fd name size)
+         (setf opened t)
+         (let ((piece (make-array *state-journal-piece* :element-type '(unsigned-byte 8)))
+               (filled 0) (offset 0))
+           (flet ((give (start end)
+                    (when (< start end)
+                      (funcall function (tuatara.text:lenient-string piece :start start :end end)))))
+             (loop
+               (when (= filled (length piece))
+                 ;; a line longer than a piece: room for it
+                 (setf piece (replace (make-array (* 2 (length piece)) :element-type '(unsigned-byte 8)) piece)))
+               (let ((got (tuatara.io:read-fd-at fd piece offset :start filled :path name
+                                                 :end (min (length piece) (+ filled (- size offset))))))
+                 (incf offset got)
+                 (let ((end (+ filled got)) (start 0))
+                   (loop for newline = (position 10 piece :start filled :end end)
+                         while newline
+                         do (give start newline)
+                            (setf start (1+ newline) filled (1+ newline)))
+                   (when (zerop got)
+                     (give start end)
+                     (return t))
+                   (replace piece piece :start2 start :end2 end)
+                   (setf filled (- end start))))))))))))
 
 (defun state-journal-lines (path)
   "The lines of the state journal at PATH, in the order they were written,
 without their line ends, empty lines left out; NIL when there is no such
-file. The file is read whole, so a journal that may be large is read in the
-background. Complexity: O(the journal's size)."
-  (let ((text (tuatara.io:file-text path :missing nil)))
-    (and text (remove "" (uiop:split-string text :separator (string #\Newline)) :test #'string=))))
+file. Every line is held at once, so a journal that may be large is read in
+the background, or a line at a time (MAP-STATE-JOURNAL-LINES). Complexity:
+O(the journal's size)."
+  (let ((lines '()))
+    (map-state-journal-lines (lambda (line) (push line lines)) path)
+    (nreverse lines)))
 
 (defun state-journal-text (lines)
   "LINES, a journal's lines without their line ends, as the text that writes
 them: each followed by a newline."
   (format nil "~{~a~%~}" lines))
 
+(defun write-journal-lines (lines write &key newline-first)
+  "Write LINES, a list of lines without their line ends, each of which may
+instead be a function giving lines as KEEP-STATE-JOURNAL-LINES takes one, as
+the text of a journal: each line followed by a line end, a line end first
+with NEWLINE-FIRST. WRITE, a function of octets and how many of them hold
+text, is called with a piece of whole lines at a time (*STATE-JOURNAL-PIECE*
+octets or so), so that the lines are never held whole as text. Returns how
+many lines were written. Complexity: O(the lines written)."
+  (let ((out (make-array *state-journal-piece* :element-type '(unsigned-byte 8))) (at 0) (count 0)
+        (newline (string #\Newline)))
+    (flet ((put (line)
+             (setf (values out at) (tuatara.text:put-string-octets line out at))
+             (setf (values out at) (tuatara.text:put-string-octets newline out at))
+             (incf count)
+             (when (>= at *state-journal-piece*)
+               (funcall write out at)
+               (setf at 0))))
+      (when newline-first
+        (setf (values out at) (tuatara.text:put-string-octets newline out at)))
+      (dolist (line lines)
+        (if (functionp line) (funcall line #'put) (put line)))
+      (when (plusp at)
+        (funcall write out at))
+      count)))
+
 (defun state-journal-add (path lines)
-  "Add LINES, without their line ends, to the end of the journal at PATH in one
-write, a line end put first when its last line has none, as one cut short by a
-crash while it was written leaves it. Called holding the journal's lock. Only
-its last octet is read."
-  (tuatara.io:append-to-file
-   path (format nil "~:[~;~%~]~a"
-                (and (tuatara.io:path-stamp path)
-                     (tuatara.io:call-with-file
-                      path (lambda (fd name size)
-                             (declare (ignore name))
-                             (let ((last (make-array 1 :element-type '(unsigned-byte 8))))
-                               (and (plusp size)
-                                    (= 1 (tuatara.io:read-fd-at fd last (1- size) :path path))
-                                    (/= 10 (aref last 0)))))))
-                (state-journal-text lines))))
+  "Add LINES to the end of the journal at PATH, a line end put first when its
+last line has none, as one cut short by a crash while it was written leaves
+it. LINES is a list of lines without their line ends, each of which may
+instead be a function giving lines as KEEP-STATE-JOURNAL-LINES takes one. They
+are written a piece of whole lines at a time (WRITE-JOURNAL-LINES), so that
+they are never held whole as text, and all or none of them: a write that
+fails part way is taken back (TUATARA.IO:CALL-APPENDING-WHOLE). Called holding
+the journal's lock. Only the journal's last octet is read. Returns how many
+lines were added."
+  (let ((newline-first (and (tuatara.io:path-stamp path :failure nil)
+                            (tuatara.io:call-with-file
+                             path (lambda (fd name size)
+                                    (declare (ignore name))
+                                    (let ((last (make-array 1 :element-type '(unsigned-byte 8))))
+                                      (and (plusp size)
+                                           (= 1 (tuatara.io:read-fd-at fd last (1- size) :path path))
+                                           (/= 10 (aref last 0)))))))))
+    (tuatara.io:call-appending-whole
+     path (lambda (fd)
+            (write-journal-lines lines (lambda (octets end) (tuatara.io:write-octets fd octets :end end :path path))
+                                 :newline-first newline-first)))))
+
+(defun state-journal-items (lines)
+  "LINES, a list of lines or a function giving them (KEEP-STATE-JOURNAL-LINES),
+as a list STATE-JOURNAL-ADD takes."
+  (if (functionp lines) (list lines) lines))
 
 (defun state-journal-append (path lines &key (wait 5))
   "Add LINES, strings without their line ends, to the end of the state journal
-at PATH in one write while holding its lock (CALL-WITH-STATE-LOCK), the file
-made for you alone when it is not there, each line ended there. A line end is
-put first when the journal's last line has none, as a crash while it was
+at PATH while holding its lock (CALL-WITH-STATE-LOCK), the file made for you
+alone when it is not there, each line ended there. LINES may instead be a
+function giving them a line at a time, as KEEP-STATE-JOURNAL-LINES takes one.
+They are written a piece of whole lines at a time, so many lines are never
+held whole as text; no session adds a line between the pieces, and a write
+that fails part way is taken back, so that all of LINES or none is there
+\(STATE-JOURNAL-ADD). A line end is put first when the journal's last line has none, as a crash while it was
 written leaves it. True once written; NIL when the lock was not had in WAIT
 seconds. Waits, so it is called in the background. Complexity: O(the lines
 added); only the journal's last octet is read."
-  (tuatara.io:call-with-state-lock path (lambda () (state-journal-add path lines) t) :wait wait))
+  (tuatara.io:call-with-state-lock path (lambda () (state-journal-add path (state-journal-items lines)) t)
+                                   :wait wait))
 
-(defun state-journal-change (path change &key (wait 5))
+(defun state-journal-change (path change &key (wait 5) pieces)
   "Holding the lock of the state journal at PATH, call CHANGE with its lines
 \(STATE-JOURNAL-LINES, without their line ends) and add to its end the lines
 CHANGE returns, also without their line ends, in one write: how many it added,
 or NIL when the lock was not had in WAIT seconds. No session adds a line
-between the reading and the writing. Waits, so it is called in the
-background. Complexity: O(the journal's size) and what CHANGE does."
+between the reading and the writing. With PIECES, CHANGE is called instead
+with a function that calls its argument with each line of the journal in turn
+\(MAP-STATE-JOURNAL-LINES), and may return a function of GIVE in place of a
+list (KEEP-STATE-JOURNAL-LINES): neither the journal nor what is added is
+held whole. Waits, so it is called in the background. Complexity: O(the
+journal's size) and what CHANGE does."
   (tuatara.io:call-with-state-lock
    path (lambda ()
-          (let ((new (funcall change (state-journal-lines path))))
-            (when new (state-journal-add path new))
-            (length new)))
+          (let ((new (funcall change (if pieces
+                                         (lambda (function) (map-state-journal-lines function path))
+                                         (state-journal-lines path)))))
+            (if new (state-journal-add path (state-journal-items new)) 0)))
    :wait wait))
 
 (defun state-journal-meta-p (line)
@@ -93,23 +189,48 @@ strings; NIL when there is none. Complexity: O(lines)."
           (when (= (length fields) count)
             (setf found fields)))))))
 
-(defun state-journal-compact (path live &key (slack 256) (wait 5))
+(defun state-journal-compact (path live &key (slack 256) (wait 5) pieces)
   "Write the state journal at PATH again with only the lines LIVE, a function
 of its lines, says they leave (all without their line ends), after the latest
 @ line: when it holds more than twice as many lines as LIVE gives and SLACK
 more. Holds the journal's lock, so that no session's line is lost meanwhile;
 the file is written beside it and renamed over it (REPLACE-FILE), for you
-alone. True when it was written again; NIL when it was not, or the lock was
-not had in WAIT seconds. Complexity: O(the journal's size)."
+alone. With PIECES, LIVE is called instead with a function that calls its
+argument with each line of the journal in turn (MAP-STATE-JOURNAL-LINES), and
+returns two values: the lines left, a list or a function of GIVE
+\(KEEP-STATE-JOURNAL-LINES), and how many they are; the journal is read and
+written a piece at a time, never held whole. True when it was written again;
+NIL when it was not, or the lock was not had in WAIT seconds. Complexity:
+O(the journal's size)."
   (tuatara.io:call-with-state-lock
    path
    (lambda ()
-     (let* ((lines (state-journal-lines path))
-            (kept (funcall live lines)))
-       (when (> (length lines) (+ (* 2 (length kept)) slack))
-         (let ((meta (find-if #'state-journal-meta-p lines :from-end t)))
-           (tuatara.io:replace-file path (state-journal-text (if meta (cons meta kept) kept)) :private t))
-         t)))
+     (let ((count 0) (meta nil))
+       (flet ((seen (line)
+                (incf count)
+                (when (state-journal-meta-p line) (setf meta line))))
+         (multiple-value-bind (kept kept-count)
+             (if pieces
+                 (let ((mapped nil))
+                   (multiple-value-prog1
+                       (funcall live (lambda (function)
+                                       (map-state-journal-lines (if mapped
+                                                                    function
+                                                                    (lambda (line) (seen line) (funcall function line)))
+                                                                path)
+                                       (setf mapped t)))
+                     (unless mapped (map-state-journal-lines #'seen path))))
+                 (let* ((lines (state-journal-lines path)) (kept (funcall live lines)))
+                   (mapc #'seen lines)
+                   (values kept (length kept))))
+           (when (> count (+ (* 2 kept-count) slack))
+             (tuatara.io:replace-file path
+                                      (lambda (fd)
+                                        (write-journal-lines
+                                         (append (and meta (list meta)) (state-journal-items kept))
+                                         (lambda (octets end) (tuatara.io:write-octets fd octets :end end :path path))))
+                                      :private t)
+             t)))))
    :wait wait))
 
 ;;; Lines added in the background, and a journal forgotten
@@ -122,7 +243,8 @@ with no LINES, the journal being deleted (FORGET-STATE-JOURNAL)."
   (path nil :documentation "The state journal STATE-JOURNAL-JOB adds its lines to, or deletes, a native name.")
   (lines nil :documentation "The lines STATE-JOURNAL-JOB adds to the end of its journal, or NIL when it deletes it.")
   (base nil :documentation "The function that gave the base lines put first in STATE-JOURNAL-JOB's lines, or NIL.")
-  (gone nil :documentation "True once STATE-JOURNAL-JOB has deleted its journal."))
+  (gone nil :documentation "True once STATE-JOURNAL-JOB has deleted its journal.")
+  (told nil :documentation "The function told whether STATE-JOURNAL-JOB deleted its journal, or NIL."))
 
 (tuatara.runtime:define-job-words state-journal-job
   :at-exit :quiet
@@ -131,6 +253,11 @@ with no LINES, the journal being deleted (FORGET-STATE-JOURNAL)."
                        (tuatara.io:native-file-name (state-journal-job-path job)))
   :verb (if (state-journal-job-lines job) "keep the changes" "forget them")
   :left-words "not done")
+
+(defmethod tuatara.runtime:job-reads-text-p ((job state-journal-job))
+  "False: it writes the lines it was given, never reading its buffer's text, so
+killing the buffer does not wait for it."
+  nil)
 
 (defvar *state-journal-lock-wait* 5
   "How many seconds a write of KEEP-STATE-JOURNAL-LINES, or the deleting of
@@ -147,8 +274,7 @@ editor's thread alone."
   (meta nil :documentation "The function giving the @ line put after each write's lines, or NIL.")
   (base nil :documentation "The function giving the lines put first in each write until one carrying them is
 written, or NIL.")
-  (on-failure nil :documentation "The function told why a write failed, or NIL.")
-  (forgotten nil :documentation "The function told whether the journal was deleted, while it is being deleted."))
+  (on-failure nil :documentation "The function told why a write failed, or NIL."))
 
 (defvar *state-journal-writes* (make-hash-table :test 'equal)
   "The writes to each state journal KEEP-STATE-JOURNAL-LINES or
@@ -175,7 +301,7 @@ name, when no job of it runs. Called on the editor's thread."
       (let* ((meta (state-journal-writes-meta writes))
              (line (and meta (funcall meta)))
              (base (state-journal-writes-base writes))
-             (lines (append (and base (funcall base))
+             (lines (append (and base (state-journal-items (funcall base)))
                             (shiftf (state-journal-writes-pending writes) '())
                             (and line (list line))))
              (job (make-state-journal-job (state-journal-writes-buffer writes) path lines))
@@ -193,7 +319,12 @@ name, when no job of it runs. Called on the editor's thread."
 (defun keep-state-journal-lines (path lines &key buffer meta on-failure base)
   "Have LINES, strings without their line ends, added to the end of the state
 journal at PATH in the background (STATE-JOURNAL-APPEND), as a job of BUFFER,
-whose P sign the mode line lights meanwhile. Lines asked for while a write to
+whose P sign the mode line lights meanwhile. LINES may instead be a function
+of one argument, GIVE, called on the job's thread, which calls GIVE with each
+line in turn: the lines are then made as they are written, a piece at a time,
+never all held at once, so that a change of a million lines takes the memory
+of a piece. Such a function reads only what does not change meanwhile, or
+what it was given. Lines asked for while a write to
 the same journal runs, or while it is being forgotten, wait and are written,
 in order, when that ends. META, a function of no arguments called on the
 editor's thread as each write begins, gives an @ line (STATE-JOURNAL-META-LINE)
@@ -203,7 +334,8 @@ seconds; the lines of a failed write are not tried again. The latest BUFFER,
 META and ON-FAILURE given hold for every line waiting.
 
 BASE, a function of no arguments called on the editor's thread as each write
-begins, gives lines put before that write's own: what the journal is to hold
+begins, gives lines put before that write's own, a list or a function giving
+them as LINES may be: what the journal is to hold
 before its first change, such as lines read from a file copied out beside the
 file it is about (STATE-JOURNAL-OR-BESIDE). They are put first in every write
 until one carrying them is written, a failed write's and those begun before
@@ -213,7 +345,8 @@ Called on the editor's thread alone; returns at once. Complexity: O(LINES),
 and what BASE gives at each write while it holds."
   (let* ((path (tuatara.io:native path))
          (writes (state-journal-writes path)))
-    (setf (state-journal-writes-pending writes) (append (state-journal-writes-pending writes) lines)
+    (setf (state-journal-writes-pending writes) (append (state-journal-writes-pending writes)
+                                                        (state-journal-items lines))
           (state-journal-writes-buffer writes) buffer
           (state-journal-writes-meta writes) meta
           (state-journal-writes-on-failure writes) on-failure)
@@ -239,8 +372,9 @@ background, wait for the write under way, if any, to end (a few seconds at
 most) and delete the journal holding its lock, which stays for the sessions
 that may wait for it. FUNCTION is called on the editor's thread with true
 once the journal is gone, NIL when it could not be deleted (its lock held by
-another session). Lines asked for meanwhile are written once it is gone, into
-a new journal. Called on the editor's thread alone; returns at once."
+another session); a second call while the first deletes waits for it, and
+each FUNCTION is told how its own call went. Lines asked for meanwhile are
+written once it is gone, into a new journal. Called on the editor's thread alone; returns at once."
   (let* ((path (tuatara.io:native path))
          (writes (state-journal-writes path))
          (writer (state-journal-writes-job writes))
@@ -248,10 +382,11 @@ a new journal. Called on the editor's thread alone; returns at once."
     (incf (state-journal-writes-begun writes))
     (setf (state-journal-writes-pending writes) '()
           (state-journal-writes-base writes) nil
-          (state-journal-writes-forgotten writes) function
           (state-journal-writes-job writes)
           (tuatara.runtime:start-job-thread
-           (make-state-journal-job buffer path nil)
+           (let ((job (make-state-journal-job buffer path nil)))
+             (setf (state-journal-job-told job) function)
+             job)
            (lambda (job)
              (when (and writer (tuatara.runtime:job-thread writer))
                (ignore-errors (sb-thread:join-thread (tuatara.runtime:job-thread writer) :default nil :timeout wait)))
@@ -275,7 +410,7 @@ meanwhile."
             (let ((on-failure (state-journal-writes-on-failure writes)))
               (when on-failure
                 (funcall on-failure (or (ignore-errors (tuatara.runtime:job-ending-words job)) "it failed")))))
-        (let ((told (shiftf (state-journal-writes-forgotten writes) nil)))
+        (let ((told (state-journal-job-told job)))
           (when told
             (funcall told (and (eq (tuatara.runtime:job-status job) :done) (state-journal-job-gone job))))))
     (state-journal-write-next (state-journal-job-path job))))
@@ -389,7 +524,7 @@ called in the background. Complexity: O(the lines read)."
             (multiple-value-bind (fields body)
                 (read-copied-out-file beside heading :most-octets most-octets :most-lines most-lines)
               (let ((name (tuatara.io:native-file-name beside)))
-                (cond ((null fields) (values nil nil (if (stringp body) body (format nil "~a was not read" name)) nil))
+                (cond ((stringp body) (values nil nil body nil))
                       ((not (equal (cdr (assoc "sha256" fields :test #'string=)) sum))
                        (values nil nil (format nil "~a is for another version of the file: not used" name) fields))
                       (t (values body :beside nil fields)))))))))

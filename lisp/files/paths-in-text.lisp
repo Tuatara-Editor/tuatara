@@ -218,3 +218,19 @@ typed in a buffer (*COMPLETE-PATHS*, *COMPLETE-PATHS-MODES*), and bind
   (pushnew 'start-path-listing (editor-post-command-functions editor))
   (pushnew 'path-completion-tick *tick-functions*)
   (define-key *global-keymap* "C-x C-p" 'open-path-at-point))
+
+(defun path-uri (path)
+  "The file: address of the native PATH, its characters other than letters, digits and -._~/ encoded (URL-PATH)."
+  (concatenate 'string "file://" (tuatara.io:url-path (tuatara.io:native path))))
+
+(defun uri-path (uri &key (hosts '("localhost")))
+  "The native path of the file: address uniform resource identifier (URI), its
+. and .. taken as they lead; NIL for another kind of address, one holding a
+null (NUL), and one not from the root or of a computer other than those
+HOSTS name (in any case); only file:///PATH and file://HOST/PATH are taken."
+  (when (and (stringp uri) (> (length uri) 7) (string-equal "file://" uri :end2 7))
+    (let* ((rest (subseq uri 7))
+           (slash (position #\/ rest)))
+      (when (and slash (or (zerop slash) (member (subseq rest 0 slash) hosts :test #'string-equal)))
+        (let ((path (tuatara.io:percent-decoded (subseq rest slash))))
+          (and (not (find (code-char 0) path)) (tuatara.io:clean-path path)))))))

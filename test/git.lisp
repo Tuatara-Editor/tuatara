@@ -3148,3 +3148,24 @@ on the PATH and the system's are both of VERSION."
         (dolist (entry shown)
           (is equal (tuatara.git::git-read-diff job top :unstaged (cdr entry))
               (cdr (assoc (car entry) diffs :test #'equal))))))))
+
+(define-test (git reverse-of-a-file-in-conflict-is-refused)
+  ;; x on a file in conflict says to put it right and stage it, with no question asked first
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (git-output dir "checkout" "-q" "-b" "side")
+    (git-commit-file dir "a.txt" (format nil "side~%") "Side")
+    (git-output dir "checkout" "-q" "main")
+    (git-commit-file dir "a.txt" (format nil "mainline~%") "Main")
+    (let ((merged nil))
+      (let ((f (git-session dir "a.txt"
+                            (list (list :until (lambda () (or merged (progn (git-output dir "merge" "-q" "side")
+                                                                            (setf merged t)))))
+                                  "C-x g"
+                                  (list :until (lambda () (tuatara.git::git-state-unmerged (git-state-here))))
+                                  "M-< C-s b o t h SPC c h RET x"
+                                  (list :wait 0.3))
+                            :width 140)))
+        (true (tuatara.frontend.fake:fake-frame-showing f "a.txt is in conflict: put it right"))
+        (false (tuatara.frontend.fake:fake-frame-showing f "Reverse the changes of"))))
+    (kill-buffers-visiting dir)))

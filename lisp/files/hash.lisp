@@ -265,7 +265,15 @@ holds, at least 4096 and at most *HASH-PIECE*."
 
 (defvar *file-sums* (make-hash-table :test 'equal :synchronized t)
   "The SHA-256 sums of files made this session, by what the system tells of
-the file summed (FILE-SUM-KEY).")
+the file summed (FILE-SUM-KEY), at most *FILE-SUMS-KEPT* of them.")
+
+(defvar *file-sums-kept* 65536
+  "How many sums of files *FILE-SUMS* holds at most; it is emptied when full.")
+
+(defvar *file-sum-settled-seconds* 2
+  "How many seconds a file's change time (ctime) must lie before its summing
+began for the sum to be kept for the session (KNOWN-FILE-SHA256); the sum
+of a file changed later than that is made again each time it is asked for.")
 
 (defun file-sum-key (stamp)
   "What *FILE-SUMS* knows a file's sum by: its device, inode, size,
@@ -278,13 +286,19 @@ modification time and change time (ctime) from STAMP, a list."
 for messages), read from its start at explicit offsets on the thread that
 asks, as FILE-SHA256 sums; NIL when it cannot be read or CANCEL's car turns
 true first. When the file is the same before and after, as the system tells
-\(SAME-STATE-P), the sum is kept for the session (KNOWN-FILE-SHA256)."
-  (let ((before (ignore-errors (tuatara.io:fd-stamp fd path))))
+\(SAME-STATE-P), and was last changed *FILE-SUM-SETTLED-SECONDS* or more
+before the summing began, the sum is kept for the session
+\(KNOWN-FILE-SHA256)."
+  (let ((before (ignore-errors (tuatara.io:fd-stamp fd path)))
+        (begun (tuatara.io:now-nanoseconds)))
     (ignoring-errors-reported ("summing ~a" path)
       (let ((sum (sum-source (file-source fd path) (or buffer (file-piece (tuatara.io:stamp-size before)))
                              :cancel cancel :done done))
             (after (ignore-errors (tuatara.io:fd-stamp fd path))))
-        (when (and sum before after (tuatara.io:same-state-p before after))
+        (when (and sum before after (tuatara.io:same-state-p before after)
+                   (<= (tuatara.io:stamp-ctime before) (- begun (* *file-sum-settled-seconds* 1000000000))))
+          (when (>= (hash-table-count *file-sums*) *file-sums-kept*)
+            (clrhash *file-sums*))
           (setf (gethash (file-sum-key before) *file-sums*) sum))
         sum))))
 
@@ -377,9 +391,9 @@ calls it."
     ((hash-job-then job) (funcall (hash-job-then job) job))
     ((killed-job-buffer-p job))
     (t (ecase (hash-job-status job)
-      (:done (kill-text (hash-job-sum job) :append nil)
-             (message "SHA-256 of ~a: ~a (copied)" (hash-job-what job) (hash-job-sum job)))
-      ((:stopped :failed) (message "~a" (tuatara.runtime:job-ending-words job)))))))
+         (:done (kill-text (hash-job-sum job) :append nil)
+                (message "SHA-256 of ~a: ~a (copied)" (hash-job-what job) (hash-job-sum job)))
+         ((:stopped :failed) (message "~a" (tuatara.runtime:job-ending-words job)))))))
 
 (defun sha256-hex-p (text)
   "True when TEXT is a SHA-256 sum as Tuatara writes one: 64 hexadecimal
@@ -393,7 +407,8 @@ it was summed this session and its device, inode, size, modification time and
 change time are as they were then; NIL otherwise. A file written again at its
 old size and given back its old modification time has a new change time, so
 its old sum is not given. FD-SHA256 and FILE-SHA256 keep the sums they make
-of a file unchanged while it was summed. Complexity: O(1)."
+of a file unchanged while it was summed and for a few seconds before
+\(*FILE-SUM-SETTLED-SECONDS*). Complexity: O(1)."
   (values (gethash (file-sum-key stamp) *file-sums*)))
 
 (defun file-sha256-later (buffer path function &key as-read)

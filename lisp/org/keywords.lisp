@@ -19,7 +19,8 @@
     ("#+KEYWORDS: words" nil "the keywords of a PDF's properties")
     ("#+LANGUAGE: en" nil "the language code of the document (en, de-DE): its hyphenation, and the language the
      Word document and web page say")
-    ("#+EXPORT_FILE_NAME: name" nil "the name the export is written to, in place of the note's name; a directory ending in / keeps the note's name")
+    ("#+EXPORT_FILE_NAME: name" nil "the name the export is written to, in place of the note's name; a directory
+     ending in / keeps the note's name")
     ("#+SETUPFILE: file" nil
      "the lines of another file are read in this one's place; for an untrusted note
       (*UNTRUSTED-DIRECTORIES*), from the note's directory only")

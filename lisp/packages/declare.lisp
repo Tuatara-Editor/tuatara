@@ -329,7 +329,8 @@ start runs one whole.")
 
 (defvar *refused-packages* '()
   "The names of the packages refused this session for using names this
-Tuatara lacks; why is in *PACKAGE-FAILURES*.")
+Tuatara lacks or defining names of Tuatara's own (PACKAGE-REFUSED), or
+stopped half loaded; why is in *PACKAGE-FAILURES*.")
 
 (defvar *declared-packages* '()
   "The packages load-package names this session, each (NAME SOURCE VERSION
@@ -489,6 +490,15 @@ put back and said, as for the rest of the init file
   "True when the package NAME has loaded this session."
   (member name *loaded-packages* :test #'string=))
 
+(defun package-refusals ()
+  "The packages refused this session (*REFUSED-PACKAGES*) and not loaded
+since: for each, a cons of its name and why it was refused, in words, the
+last refused first."
+  (loop for name in *refused-packages*
+        for why = (cdr (assoc name *package-failures* :test #'string=))
+        when (and why (not (package-loaded-p name)))
+          collect (cons name why)))
+
 (defun package-loaded (name)
   "What follows the package NAME's loading: it counts as loaded, its :config is
 evaluated, its commands made before it loaded run its own
@@ -530,7 +540,7 @@ loaded. A PACKAGE-NEEDS-RESTART is no failure: the version running goes on,
 said in *Messages* alone. Returns LOADED, or NIL when it failed."
   (flet ((failed (e)
            (note-package-failure name (princ-to-string e))
-           (if (typep e '(or package-lacks-names package-load-stopped))
+           (if (typep e '(or package-refused package-load-stopped))
                (progn (pushnew name *refused-packages* :test #'string=)
                       (message "~a" e))
                (message "Loading package ~a...failed: ~a" name e))

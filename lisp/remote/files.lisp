@@ -301,19 +301,25 @@ some directory; for work in the background."
   "True when HOST is on the list of trusted servers (\\[server-manager])."
   (and (state-list-find *trusted-servers* host) t))
 
+(defun remote-host-known-p (host)
+  "True when Tuatara may connect to the machine HOST without asking: it is a
+trusted server, or a buffer here visits a file of it already. Complexity:
+O(buffers)."
+  (or (remote-trusted-p host)
+      (some (lambda (buffer)
+              (let ((remote (buffer-remote buffer)))
+                (and remote (string= (remote-file-host remote) host))))
+            tuatara.buffer:*buffers*)))
+
 (defun remote-link-agreed-p (name)
   "True when NAME, a path read from text (a link in a note) rather than typed,
 may be visited: a file here always; a file on another machine (/ssh:HOST:PATH)
-when HOST is a trusted server, a buffer here visits a file of it already, or
+when Tuatara may connect to HOST without asking (REMOTE-HOST-KNOWN-P), or
 you say yes to connecting to it, asked with the whole name in the details. A
 text from outside so cannot make Tuatara connect to a machine unasked."
   (or (not (remote-name-p name))
       (let ((host (remote-name-host name)))
-        (or (remote-trusted-p host)
-            (some (lambda (buffer)
-                    (let ((remote (buffer-remote buffer)))
-                      (and remote (string= (remote-file-host remote) host))))
-                  tuatara.buffer:*buffers*)
+        (or (remote-host-known-p host)
             (yes-or-no-p* (format nil "Connect to ~a?" (escape-controls host))
                           :details (format nil "~a~%~%The link leads to a file on that machine. Following it ~
                                                 connects there over ssh, which tells the machine your address ~

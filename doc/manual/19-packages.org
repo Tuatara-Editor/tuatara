@@ -174,10 +174,21 @@ in the faint colour, as in the figure. =restart= means the package runs, and a
 newer version is fetched that loads when you next start Tuatara (see
 Updating). =declined= means you said no at the question.
 =refused= means its code uses a name this Tuatara does not have, because the
-package is newer than your Tuatara or a newer Tuatara renamed something. A
-refused package is never run, and the reason shows beside the list where the
-README would be. The README of the package under the cursor shows beside the
-list, or below it when the window is narrow. ~P~ turns it off and on.
+package is newer than your Tuatara or a newer Tuatara renamed something, or
+that it defines a function, macro or variable of Tuatara's own, which would
+replace Tuatara's. A refused package is never run, and the reason shows beside
+the list where the README would be, naming the names and the file. The echo
+area says it as the package loads, and =M-x check-health= lists it under
+=Refused=:
+
+#+begin_example
+The package themes is refused: ~/.local/share/tuatara/packages/.../colours.lisp
+defines tuatara.display:relative-luminance, Tuatara's own; update the package
+(M-x package-update)
+#+end_example
+
+The README of the package under the cursor shows beside the list, or below
+it when the window is narrow. ~P~ turns it off and on.
 
 The keys are those of the lists you already know, with a few of its own.
 
@@ -715,4 +726,15 @@ how many more, for those details. A question of one key from a set is
 =read-key-choice=; it takes other keys that answer as one of them, and can take
 a capital letter as its small one. A package that writes into a file's buffer
 and saves it asks =buffer-modified-p= first, and leaves unsaved changes of yours
-unsaved.
+unsaved. It saves with =save-buffer-with-care=, and passes =:wait 0= when it
+saves as it works, so that you are not kept waiting while the file is
+written.
+
+A package's work that grows with what it reads stays off the editor. A list
+made from a program's output, or a file, is drawn with =render-pieces= given
+=:aside t=: its text is made in the background and put in place in one step.
+A large text put in a buffer is made a rope with =make-rope= on the job's
+thread first, so that =delete-spans= puts it in without copying it. A
+package's state journal is changed and compacted a line at a time, never held
+whole, when =state-journal-change= and =state-journal-compact= are given
+=:pieces t=.

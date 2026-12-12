@@ -1306,11 +1306,11 @@ nothing. Returns NEW."
                         (map 'simple-vector (lambda (entry) (gethash (tuatara.io:listed-octets entry) by-name))
                              (rimu-listing-entries new))))))))))))
 
+;; laying out a list of very many entries then takes a fifth of the time at most, however fast texts are found
 (defparameter *rimu-lay-out-rest* 4
   "How many times as long as laying a rimu list out and showing it took the
 list rests before a column found in the background gives it texts again
-\(RIMU-LAY-OUT-REST): laying out a list of very many entries then takes about
-a fifth of the time at most, however fast the texts are found.")
+\(RIMU-LAY-OUT-REST).")
 
 (defun rimu-lay-out-rest (entries)
   "The seconds to let go by between two gives of a column's texts for
@@ -1423,9 +1423,11 @@ done while there are none."
   (or (plusp *rimu-columns-running*)
       (and (plusp (hash-table-count *rimu-pending-listings*))
            (let ((waiting nil))
-             (dolist (listing (loop for listing being the hash-keys of *rimu-pending-listings* collect listing))
-               (cond ((not (loop for cells being the hash-values of (rimu-listing-cells listing)
-                                 thereis (eq cells :pending)))
+             (dolist (listing (sb-ext:with-locked-hash-table (*rimu-pending-listings*)
+                                (loop for listing being the hash-keys of *rimu-pending-listings* collect listing)))
+               (cond ((not (let ((table (rimu-listing-cells listing)))
+                             (sb-ext:with-locked-hash-table (table)
+                               (loop for cells being the hash-values of table thereis (eq cells :pending)))))
                       (remhash listing *rimu-pending-listings*))
                      ((and (not waiting)
                            (some (lambda (buffer) (and (rimu-list-p buffer) (eq (rimu-list-listing buffer) listing)))
@@ -1578,17 +1580,19 @@ is DIRECTORY's."
     (rimu-show-directory place :point-on (and (string= (string-right-trim "/" place) (string-right-trim "/" directory))
                                               point-on))))
 
-(defun rimu-plain-list-of (directory)
+(defun rimu-plain-list-of (directory &optional safe)
   "The plain rimu list (RIMU-PLAIN-LIST-P) of DIRECTORY, a native name ending
-in /, when there is one."
+in /, when there is one: one opened safely with SAFE, else one opened as
+usual."
   (find-if (lambda (b)
              (and (rimu-plain-list-p b)
-                  (equal (rimu-list-directory b) directory)))
+                  (equal (rimu-list-directory b) directory)
+                  (eq (and safe t) (and (tuatara.io:safe-visit-p b) t))))
            tuatara.buffer:*buffers*))
 
 (defun rimu-show-directory (path &key point-on other show safe root back)
-  "List the directory at PATH with rimu: in the list of it there is, else in a
-new one; in the selected window, or with OTHER in another, or as SHOW, a
+  "List the directory at PATH with rimu: in the list of it there is, opened
+safely or not as this one is, else in a new one; in the selected window, or with OTHER in another, or as SHOW, a
 function of the list, shows it; point on the entry whose name is the octets
 POINT-ON. With SAFE the list is opened safely: what is opened from it opens
 safely, its preview shows files as they are opened safely, and it shows no
@@ -1605,7 +1609,7 @@ read. Returns the list, or NIL (said) when PATH is no directory."
            (message "~a is not a directory" (abbreviated-path (string-right-trim "/" directory))) nil)
           (t (let ((buffer (if remote
                                (remote-rimu-list directory)
-                               (or (rimu-plain-list-of directory)
+                               (or (rimu-plain-list-of directory safe)
                                    (rimu-make-list directory)))))
                (when safe (setf (tuatara.io:safe-visit-p buffer) t))
                (when root
@@ -1620,11 +1624,11 @@ read. Returns the list, or NIL (said) when PATH is no directory."
 
 (defun rimu-list-of-project (directory)
   "The rimu list used last that lists a directory of the project DIRECTORY is in
-\(PROJECT-ROOT), or of no project when it is in none; neither a preview's list
-nor one of files found. NIL when there is none."
+\(PROJECT-ROOT), or of no project when it is in none; not a preview's list,
+one of files found or one opened safely. NIL when there is none."
   (let ((root (project-root directory)))
     (find-if (lambda (b)
-               (and (live-buffer-p b) (rimu-plain-list-p b)
+               (and (live-buffer-p b) (rimu-plain-list-p b) (not (tuatara.io:safe-visit-p b))
                     (equal root (project-root (rimu-list-directory b)))))
              (append *buffer-order* (remove-if (lambda (b) (member b *buffer-order*)) tuatara.buffer:*buffers*)))))
 

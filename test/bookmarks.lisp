@@ -548,6 +548,45 @@ and the questions asked, each (OURS THEIRS FREE)."
            (is equal '("same" "differs" "differs<2>") (tuatara.defaults::bookmark-names)))
       (forget-all-bookmarks))))
 
+(define-test (bookmarks imported-from-other-machines-asked)
+  ;; bookmarks on machines not known are added only when agreed to, asked once for all of them
+  (let ((theirs (list (bookmark-of "here" "/x") (bookmark-of "far" "/ssh:far.example:/f")
+                      (bookmark-of "farther" "/ssh:far.example:/g") (bookmark-of "other" "/ssh:other.example:/h")))
+        (asked '()))
+    (flet ((import-agreeing (answer)
+             (forget-all-bookmarks)
+             (setf asked '())
+             (tuatara.defaults::import-bookmarks theirs 0 (lambda (ours their free)
+                                                             (declare (ignore ours their free))
+                                                             :ours)
+                                                 :agree-hosts (lambda (hosts count)
+                                                                (push (list hosts count) asked)
+                                                                answer))))
+      (unwind-protect
+           (progn
+             (is string= (format nil "Bookmarks imported: 1 added, 0 skipped, 0 replaced, 0 renamed, ~
+                                      3 on other machines left out; 0 bad lines")
+                 (import-agreeing nil))
+             (is equal '((("far.example" "other.example") 3)) asked)
+             (is equal '("here") (tuatara.defaults::bookmark-names))
+             (is string= "Bookmarks imported: 4 added, 0 skipped, 0 replaced, 0 renamed; 0 bad lines"
+                 (import-agreeing t))
+             (is = 4 (length (tuatara.defaults::bookmark-names)))
+             ;; none on another machine: nothing asked
+             (forget-all-bookmarks)
+             (setf asked '())
+             (tuatara.defaults::import-bookmarks (list (bookmark-of "here" "/x")) 0 (constantly :ours)
+                                                 :agree-hosts (lambda (&rest arguments) (push arguments asked) nil))
+             (false asked))
+        (forget-all-bookmarks)))))
+
+(define-test (bookmarks conflict-place-words-on-one-line)
+  ;; a path read from a file cannot put lines of its own into the question about it
+  (let ((words (tuatara.defaults::bookmark-place-words
+                (bookmark-of "forged" (format nil "/a~%Yours: /b")))))
+    (false (find #\Newline words))
+    (true (search "^J" words))))
+
 (define-test (bookmarks import-reads-data-only)
   ;; bad lines skipped and counted; a link, a FIFO or a directory refused unread
   (with-test-directory (dir)

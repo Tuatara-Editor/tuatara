@@ -348,6 +348,30 @@
   (let ((rows (tuatara.display:layout (tuatara.text:string->rope (format nil "~cx" (code-char 1))) 0 20 5 :highlights '((0 1 :region)))))
     (is equal '((0 2 :region)) (tuatara.display:row-spans (aref rows 0)))))
 
+;; the faces of a character painted over are made once: painting the same ranges again makes no list of faces
+(define-test (display merged-faces-made-once)
+  (let ((merge #'tuatara.display:merge-face))
+    (is equal '(:region :string) (funcall merge :region :string))
+    (is eq (funcall merge :region :string) (funcall merge :region :string))
+    (is eq (funcall merge :match (funcall merge :region :string))
+        (funcall merge :match (funcall merge :region :string)))
+    (is equal '(:match :region :string) (funcall merge :match (funcall merge :region :string)))
+    (is eq :string (funcall merge :string nil))
+    (let ((old (funcall merge :region :string)))
+      (is eq old (funcall merge :string old) "a face already there"))
+    ;; 200 lines, each a string with a region over part of it
+    (let* ((rope (tuatara.text:string->rope (format nil "~{~a~%~}" (loop repeat 200 collect "abcdef"))))
+           (highlights (loop for line below 200
+                             collect (list (* 7 line) (+ (* 7 line) 6) :string)
+                             collect (list (+ (* 7 line) 2) (+ (* 7 line) 4) :region)))
+           (rows (tuatara.display:layout rope 0 20 200)))
+      (tuatara.display:apply-highlights rows highlights)
+      (setf rows (tuatara.display:layout rope 0 20 200))
+      (let ((before (sb-ext:get-bytes-consed)))
+        (tuatara.display:apply-highlights rows highlights)
+        (let ((made (- (sb-ext:get-bytes-consed) before)))
+          (true (< made 1024) "~d octets made painting" made))))))
+
 (define-test (display rows-drawn-large)
   ;; a line drawn twice as large holds half the columns; the height is the rows' heights added up
   (let* ((tuatara.display:*row-scaling* t)
@@ -1581,3 +1605,28 @@ HEIGHT rows tall, found as the difference of two lengths of KEYS, the least of t
     (is = 4 (tuatara:buffer-known-line-position b 2))
     (is = 0 (tuatara:buffer-known-line-position b 0))
     (false (tuatara:buffer-known-line-position b 9) "past the last line")))
+
+(defvar *theme-function-calls* 0
+  "How many times TEST-COUNT-THEME-CALL has run.")
+
+(defun test-count-theme-call ()
+  "Count a call, for the test of ADD-THEME-FUNCTION."
+  (incf *theme-function-calls*))
+
+(define-test (display theme-function-called-once-per-theme)
+  ;; a package's function is called once for each theme put in force, even added twice, and not once removed
+  (let ((*theme-function-calls* 0)
+        (tuatara.display:*theme-applied-functions* '())
+        (theme tuatara.display::*current-theme*))
+    (unwind-protect
+         (progn
+           (tuatara:add-theme-function 'test-count-theme-call)
+           (tuatara:add-theme-function 'test-count-theme-call)
+           (tuatara.display:apply-theme 'ao-dark)
+           (is = 1 *theme-function-calls*)
+           (tuatara.display:apply-theme 'ao-light)
+           (is = 2 *theme-function-calls*)
+           (tuatara:remove-theme-function 'test-count-theme-call)
+           (tuatara.display:apply-theme 'ao-dark)
+           (is = 2 *theme-function-calls*))
+      (tuatara.display:apply-theme theme))))

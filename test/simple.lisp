@@ -1299,3 +1299,23 @@ stands around takes it off).")
            (is equal (list (format nil "abcd~%")) (mapcar (lambda (kill) (if (stringp kill) kill "rope")) sent))
            (is string= (format nil "abcd~%") (first (tuatara.command:editor-kill-ring editor))))
       (sb-int:unencapsulate 'tuatara.defaults::send-to-clipboard 'count))))
+
+(define-test (simple rope-made-aside-spliced-in)
+  ;; a rope made on a job's thread (MAKE-ROPE) and put in by DELETE-SPANS goes in as it is, copied
+  ;; neither into an edit nor for undo, from a megabyte on; undo brings back the text before
+  (let* ((text (make-string (* 2 1024 1024) :initial-element #\x))
+         (rope (tuatara:make-rope text))
+         (b (tuatara.buffer:make-buffer "*rope aside*" :text "ab"))
+         (spliced 0))
+    (sb-int:encapsulate 'tuatara.buffer:buffer-splice-spans 'counted
+                        (lambda (function &rest arguments) (incf spliced) (apply function arguments)))
+    (unwind-protect
+         (progn
+           (tuatara.defaults::delete-spans b (list (cons 1 1)) :replacements (list rope))
+           (is = 1 spliced)
+           (is = (+ 2 (length text)) (tuatara.buffer:buffer-size b))
+           (is string= "ax" (tuatara.buffer:buffer-string b :start 0 :end 2))
+           (tuatara.buffer:buffer-undo b)
+           (is string= "ab" (tuatara.buffer:buffer-string b)))
+      (sb-int:unencapsulate 'tuatara.buffer:buffer-splice-spans 'counted)
+      (tuatara.buffer:kill-buffer b))))

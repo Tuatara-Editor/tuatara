@@ -283,11 +283,12 @@ when one is answered no."
        nil)
       (t t))))
 
-(defun start-buffer-save (buffer path file target other then quiet)
+(defun start-buffer-save (buffer path file target other then quiet wait)
   "Start the save of BUFFER to FILE (PATH as given, TARGET with its links
 followed), its directory made, once refusals and questions are past: on a
 thread of its own, or later by a function of *BEFORE-SAVE-FUNCTIONS* that
-returns :LATER. OTHER, the buffer visiting FILE, is killed first. A file
+returns :LATER. OTHER, the buffer visiting FILE, is killed first. The save
+is waited for up to WAIT seconds before it goes on in the background. A file
 changed on disk since it was read is written over after a yes (none with
 QUIET). True when the save is under way; NIL when not."
   (let ((as (save-as-p buffer file))
@@ -314,34 +315,34 @@ QUIET). True when the save is under way; NIL when not."
       (when job
         (when as (push job *saves-as*))
         (when then (push (cons job then) *save-continuations*))
-        (take-in-soon job *save-wait* (format nil "Saving ~a" (tuatara.buffer:buffer-name buffer)))
+        (take-in-soon job wait (format nil "Saving ~a" (tuatara.buffer:buffer-name buffer)))
         t))))
 
-(defun save-buffer-with-care (buffer &key path then quiet)
+(defun save-buffer-with-care (buffer &key path then quiet (wait *save-wait*))
   "Save BUFFER to its file, or to PATH (save as), as \\[save-buffer] does: ask
 before overwriting a file changed on disk since it was read, a write-protected
 file, or another existing file; then save on a thread of its own, waiting up to
-*SAVE-WAIT* seconds for it, after which it carries on in the background. An
-unmodified buffer whose file is as it was is not written again. A new file in a
-directory not there yet has the directory made, after asking. A new file whose
-name says encrypted but not by GnuPG (.age) is not written: its text would be
-there to read. Nor is a buffer that work still writes into (*SAVE-REFUSALS*),
-such as typing at a split's places, nor one opened safely, even once made
-editable, other than as another file, its copy (COPY-KIND, TAKE-IN-COPY).
-The file a buffer opened safely, or an Office document read as text, was read
-from is never written by it, under any name, a link to it or a second name of
-it (ORIGINAL-FILE-P). Saved as a file in an evidence directory, or a link
-leading to one, it is refused before anything is asked. Saved as a file
-another buffer visits, that buffer is killed after asking, just before the
-save starts, or the save is refused when it has changes not saved. A
-function of *BEFORE-SAVE-FUNCTIONS* that returns :LATER (formatting first) has
-the save wait: it saves the buffer itself once ready.
+WAIT seconds for it (*SAVE-WAIT* when not given; 0 waits not at all), after
+which it carries on in the background. An unmodified buffer whose file is as it
+was is not written again. A new file in a directory not there yet has the
+directory made, after asking. A new file whose name says encrypted but not by
+GnuPG (.age) is not written: its text would be there to read. Nor is a buffer
+that work still writes into (*SAVE-REFUSALS*), such as typing at a split's
+places, nor one opened safely, even once made editable, other than as another
+file, its copy (COPY-KIND, TAKE-IN-COPY). The file a buffer opened safely, or
+an Office document read as text, was read from is never written by it, under
+any name, a link to it or a second name of it (ORIGINAL-FILE-P). Saved as a
+file in an evidence directory, or a link leading to one, it is refused before
+anything is asked. Saved as a file another buffer visits, that buffer is killed
+after asking, just before the save starts, or the save is refused when it has
+changes not saved. A function of *BEFORE-SAVE-FUNCTIONS* that returns :LATER
+\(formatting first) has the save wait: it saves the buffer itself once ready.
 THEN, a function of the buffer, runs once the buffer is saved, as the next
-command when the save went on in the background, or at once when nothing
-needed saving; never when it was not saved. True when BUFFER is saved, or being
-saved; NIL when it was not. With QUIET nothing is asked, each question counting
-as answered no (the file changed on disk, write-protected, another file's
-name): the save is refused, and a copy is kept safe."
+command when the save went on in the background, or at once when nothing needed
+saving; never when it was not saved. True when BUFFER is saved, or being saved;
+NIL when it was not. With QUIET nothing is asked, each question counting as
+answered no (the file changed on disk, write-protected, another file's name):
+the save is refused, and a copy is kept safe."
   (let* ((file (save-target buffer path))
          (target (tuatara.io:resolve-links file))
          (existing (tuatara.io:path-stamp target))
@@ -357,7 +358,7 @@ name): the save is refused, and a copy is kept safe."
            ;; a copy is kept as chosen once written (TAKE-IN-COPY)
            (let ((kind (and (save-as-p buffer file) (copy-kind buffer quiet))))
              (setf (tuatara.buffer:buffer-local buffer :copy-saved) (and kind (cons kind (copy-original buffer)))))
-           (start-buffer-save buffer path file target other then quiet)))))
+           (start-buffer-save buffer path file target other then quiet wait)))))
 
 (defun following-p (buffer)
   "True when BUFFER keeps up with its file on disk by itself: as
@@ -767,29 +768,6 @@ executables, archives and disk images have and text has not.
       (loop until (or (string= common "/") (tuatara.io:path-within-p path common))
             do (setf common (tuatara.io:parent-path common))))))
 
-(defun path-uri (path)
-  "The file: address of the native PATH, its characters other than letters, digits and -._~/ encoded (URL-PATH)."
-  (concatenate 'string "file://" (tuatara.io:url-path (tuatara.io:native path))))
-
-(defun uri-path (uri &key (hosts '("localhost")))
-  "The native path of the file: address uniform resource identifier (URI), its
-. and .. taken as they lead; NIL for another kind of address, one holding a
-null (NUL), and one not from the root or of a computer other than those
-HOSTS name (in any case); only file:///PATH and file://HOST/PATH are taken."
-  (when (and (stringp uri) (> (length uri) 7) (string-equal "file://" uri :end2 7))
-    (let* ((rest (subseq uri 7))
-           (slash (position #\/ rest)))
-      (when (and slash (or (zerop slash) (member (subseq rest 0 slash) hosts :test #'string-equal)))
-        (let ((path (tuatara.io:percent-decoded (subseq rest slash))))
-          (and (not (find (code-char 0) path)) (tuatara.io:clean-path path)))))))
-
-(defun sandbox-time-zone ()
-  "The environment that has a program shut in the sandbox write times in
-your time zone, a list of (NAME VALUE): TZ as yours is set, or as the zone
-/etc/localtime names; NIL when neither says one."
-  (let ((zone (or (tuatara.runtime:own-variable "TZ") (system-time-zone-name))))
-    (and zone (plusp (length zone)) (list (list "TZ" zone)))))
-
 (defun visit-safely-reason (path &optional stamp usual)
   "Why the file at PATH opens safely although that was not asked for: it is
 untrusted (UNTRUSTED-REASON, which given its STAMP counts another name it has
@@ -827,53 +805,6 @@ picture or a mailbox), which comes first when there is something."
     (when why
       (message "~:[~a~;~:*~a. It~*~] opened safely: ~a; ~a"
                also (tuatara.buffer:buffer-name buffer) why (end-safe-visit-words buffer)))))
-
-(defgeneric mode-file-name-at-point (mode buffer)
-  (:documentation "The full name of the file BUFFER's point is on, for a mode
-whose buffers list files (a rimu list's entry on the current line), or NIL.")
-  (:method (mode buffer) (declare (ignore mode buffer)) nil))
-
-(defun shown-file (buffer &key at-point copy)
-  "The file BUFFER shows, its native name: the PDF or picture in its view, the
-entry on the line in a list of a directory, with AT-POINT the path written at
-point, or the file it visits, /ssh:HOST:/path for one on another machine
-\(BUFFER-VISITED-NAME); NIL for none. With COPY, the copy here of a file on
-another machine it visits instead, for a command that reads only what the
-file holds."
-  (let ((file (or (tuatara.buffer:buffer-local buffer :viewed-file)
-                  (mode-file-name-at-point (buffer-major-mode buffer) buffer)
-                  (and at-point
-                       (let ((text (path-around buffer (tuatara.buffer:buffer-point buffer))))
-                         (and text (find #\/ text) (path-directory text buffer))))
-                  (and copy (tuatara.buffer:buffer-file buffer)))))
-    (if file (tuatara.io:native file) (buffer-visited-name buffer))))
-
-(defun shown-file-argument (prompt &key copy)
-  "The file a command works on, its native name: the one the current buffer
-shows (SHOWN-FILE), else, or with \\[universal-argument], one asked for with
-PROMPT. With COPY, the copy here of a file on another machine the buffer
-visits, for a command that reads only what the file holds. A file on another
-machine is refused otherwise, saying so: the command works on files here."
-  (let* ((shown (and (not (prefix nil)) (shown-file (current-buffer) :copy copy)))
-         (path (or shown (read-path prompt))))
-    (when (remote-name-p path)
-      (refuse "~a is on another machine: this works on files here" (escape-controls path)))
-    (tuatara.io:native (tuatara.io:expand-path path))))
-
-(define-command show-file-name (:cursors :once)
-  "Say the full name of the file the current buffer shows, its directory and
-name, in the echo area, where *Messages* keeps it too: in a rimu list, that of
-the entry on the current line; for a file on another machine, its name there,
-/ssh:HOST:/path; in a buffer with no file, the directory it stands in. With
-a prefix argument (\\[universal-argument]), put it at point as well."
-  (let* ((buffer (current-buffer))
-         (name (shown-file buffer)))
-    (if name
-        (message "~a" name)
-        (message "~a has no file; it stands in ~a" (tuatara.buffer:buffer-name buffer) (buffer-directory buffer)))
-    (when (prefix-argument)
-      (goto (tuatara.buffer:buffer-insert buffer (point) (or name (buffer-directory buffer)))))
-    name))
 
 ;;; Directories watched on disk, for whichever parts want them
 

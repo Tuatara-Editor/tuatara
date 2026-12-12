@@ -615,6 +615,29 @@ and zooms kept for the next time."
         (setf tuatara-user:*untrusted-directories* untrusted)
         (pdf-forget)))))
 
+(define-test (pdf-view attachment-directory-found-in-the-background)
+  ;; where an embedded file is offered is worked out away from the editor's thread, a drive that does not answer
+  ;; never holding it, and the question comes up as soon as it is known
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "report.pdf" dir))
+          (saved (merge-pathnames "note.txt" dir))
+          (here sb-thread:*current-thread*)
+          (threads '()))
+      (alexandria:write-byte-vector-into-file (pdf-octets '("Hello") :attachment '("note.txt" "secret inside")) file)
+      (sb-int:encapsulate 'tuatara.defaults::copy-out-directory 'seen
+                          (lambda (function &rest arguments)
+                            (push sb-thread:*current-thread* threads)
+                            (apply function arguments)))
+      (unwind-protect
+           (progn
+             (pdf-forget)
+             (pdf-session file "a" "C-x o s RET" :cell-pixels '(10 20) :width 160)
+             (true (loop repeat 200 thereis (probe-file saved) do (sleep 0.02)))
+             (true threads)
+             (false (member here threads)))
+        (sb-int:unencapsulate 'tuatara.defaults::copy-out-directory 'seen)
+        (pdf-forget)))))
+
 (define-test (pdf-view attachment-offered-away-from-evidence)
   ;; a PDF in an evidence directory: its embedded file is offered elsewhere, one outside it beside it
   (with-test-directory (dir)

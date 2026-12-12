@@ -362,7 +362,8 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
                                         (list :until (lambda () (tuatara.buffer:find-buffer "mail.txt")))
                                         "C-e SPC c l e a r"
                                         (list :until (lambda () (tuatara.defaults::keep-from-disk (tuatara.buffer:find-buffer "mail.txt")) t))
-                                        "C-x C-s" (list :wait 0.2) (format nil "~a RET" answer)
+                                        "C-x C-s" (list :until (lambda () (asking-p "Save mail.txt")))
+                                        (format nil "~a RET" answer)
                                         (list :until
                                               (lambda () (notany #'tuatara.io::save-job-p tuatara.runtime:*jobs*))))
                                   :width 140)))
@@ -675,13 +676,13 @@ scratch file, given to the clipboard unasked, nor exported unasked. No core dump
           (alexandria:write-string-into-file "words" plain)
           (auto-save-session (list (format nil
                                            "M-x g p g - e n c r y p t - f i l e RET C-a C-k ~a C-j"
-                                           (rimu-typed plain)) (list :wait 0.2) "C-g"))
+                                           (rimu-typed plain)) (list :until (lambda () (asking-p "Encrypt"))) "C-g"))
           (false (tuatara.buffer:find-buffer "*Encryption keys*"))
           (false (probe-file (concatenate 'string plain ".gpg")))
           ;; a passphrase and the key together
           (auto-save-session (list (format nil
                                            "M-x g p g - e n c r y p t - f i l e RET C-a C-k ~a C-j"
-                                           (rimu-typed plain)) (list :wait 0.2)
+                                           (rimu-typed plain)) (list :until (lambda () (asking-p "Encrypt")))
                                    "C-n TAB , SPC C-n RET RET" "b o t h RET b o t h RET"
                                    (list :until
                                          (lambda () (not (some #'tuatara.defaults::gpg-job-p tuatara.runtime:*jobs*))))

@@ -111,9 +111,11 @@ same keys to leave it and to make it again: \\`q' quit-window, \\`r' and
 keys to mark and delete them and no moves by word nor selections but by lines
 \(FREE-LIST-KEYS). Give every list in sections (sectioned-list-mode) the same
 keys to fold them. Make the lists kept current again as what they show changes
-\(KEEP-SHOWN-LISTS-CURRENT)."
+\(KEEP-SHOWN-LISTS-CURRENT). Have large tables made a piece at a time between
+keys (TABLE-FILL-TICK)."
   (define-keys (mode-keymap 'special-mode) '(("q" quit-window) ("r" revert-buffer) ("g r" revert-buffer)))
   (define-key *made-text-keymap* "q" 'quit-window)
+  (pushnew 'table-fill-tick *tick-functions*)
   (define-keys (mode-keymap 'marked-list-mode) '(("m" list-mark-entry) ("d" list-mark-for-deletion)
                                                  ("u" list-unmark-entry) ("U" list-unmark-all) ("t" list-toggle-marks)
                                                  ("x" list-execute) ("D" list-delete-marked)))

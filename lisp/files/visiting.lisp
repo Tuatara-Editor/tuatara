@@ -1038,6 +1038,53 @@ up."
       (when (or existing (tuatara.io:safe-visit-p buffer)) (remember-buffer-file buffer))
       (values buffer existing))))
 
+(defgeneric mode-file-name-at-point (mode buffer)
+  (:documentation "The full name of the file BUFFER's point is on, for a mode
+whose buffers list files (a rimu list's entry on the current line), or NIL.")
+  (:method (mode buffer) (declare (ignore mode buffer)) nil))
+
+(defun shown-file (buffer &key at-point copy)
+  "The file BUFFER shows, its native name: the PDF or picture in its view, the
+entry on the line in a list of a directory, with AT-POINT the path written at
+point, or the file it visits, /ssh:HOST:/path for one on another machine
+\(BUFFER-VISITED-NAME); NIL for none. With COPY, the copy here of a file on
+another machine it visits instead, for a command that reads only what the
+file holds."
+  (let ((file (or (tuatara.buffer:buffer-local buffer :viewed-file)
+                  (mode-file-name-at-point (buffer-major-mode buffer) buffer)
+                  (and at-point
+                       (let ((text (path-around buffer (tuatara.buffer:buffer-point buffer))))
+                         (and text (find #\/ text) (path-directory text buffer))))
+                  (and copy (tuatara.buffer:buffer-file buffer)))))
+    (if file (tuatara.io:native file) (buffer-visited-name buffer))))
+
+(defun shown-file-argument (prompt &key copy)
+  "The file a command works on, its native name: the one the current buffer
+shows (SHOWN-FILE), else, or with \\[universal-argument], one asked for with
+PROMPT. With COPY, the copy here of a file on another machine the buffer
+visits, for a command that reads only what the file holds. A file on another
+machine is refused otherwise, saying so: the command works on files here."
+  (let* ((shown (and (not (prefix nil)) (shown-file (current-buffer) :copy copy)))
+         (path (or shown (read-path prompt))))
+    (when (remote-name-p path)
+      (refuse "~a is on another machine: this works on files here" (escape-controls path)))
+    (tuatara.io:native (tuatara.io:expand-path path))))
+
+(define-command show-file-name (:cursors :once)
+  "Say the full name of the file the current buffer shows, its directory and
+name, in the echo area, where *Messages* keeps it too: in a rimu list, that of
+the entry on the current line; for a file on another machine, its name there,
+/ssh:HOST:/path; in a buffer with no file, the directory it stands in. With
+a prefix argument (\\[universal-argument]), put it at point as well."
+  (let* ((buffer (current-buffer))
+         (name (shown-file buffer)))
+    (if name
+        (message "~a" name)
+        (message "~a has no file; it stands in ~a" (tuatara.buffer:buffer-name buffer) (buffer-directory buffer)))
+    (when (prefix-argument)
+      (goto (tuatara.buffer:buffer-insert buffer (point) (or name (buffer-directory buffer)))))
+    name))
+
 ;;; Finding, saving and renaming files
 
 (defvar *paths-changed-functions* '()
