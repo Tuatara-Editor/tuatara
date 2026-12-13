@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.63</small>
+<small>for version 0.90.64</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -86,8 +86,8 @@ type the word.</p>
 <tr><td><code>*compile-output-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of a command's output M-x compile keeps in <strong>compile</strong>.</td></tr>
 <tr><td><code>*complete-paths*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the entries of a directory are listed beside the cursor when a slash is typed in a buffer after its name.</td></tr>
 <tr><td><code>*complete-paths-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers list a path's directory as it is typed, or not, whatever <strong>COMPLETE-PATHS</strong> says.</td></tr>
-<tr><td><code>*copy-out-directory*</code></td><td><code>:beside</code></td><td>:beside, :downloads, or a directory's name</td><td>Where a file made from one you have open is offered when that file is not evidence (<strong>EVIDENCE-DIRECTORIES</strong>): a file embedded in a PDF saved, the colours of its lines written out, and the like.</td></tr>
-<tr><td><code>*copy-out-evidence-directory*</code></td><td><code>:downloads</code></td><td>:downloads, or a directory's name</td><td>Where a file made from one you have open is offered when that file is evidence (<strong>EVIDENCE-DIRECTORIES</strong>), where nothing is written: a file embedded in a PDF saved, the colours of its lines written out, and the like.</td></tr>
+<tr><td><code>*copy-out-directory*</code></td><td><code>&quot;~/&quot;</code></td><td>:downloads, or a directory's name</td><td>Where a file made from one you have open is offered when it cannot go beside that file: the file is evidence (<strong>EVIDENCE-DIRECTORIES</strong>), or nothing may be written beside it.</td></tr>
+<tr><td><code>*copy-out-evidence-directory*</code></td><td><code>:downloads</code></td><td>:downloads, or a directory's name</td><td>No longer used: <strong>COPY-OUT-DIRECTORY</strong> now says where a file made from one that is evidence (<strong>EVIDENCE-DIRECTORIES</strong>) is offered.</td></tr>
 <tr><td><code>*csv-header*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the first line of the files CSV mode shows is their header, naming the columns.</td></tr>
 <tr><td><code>*csv-separator*</code></td><td><code>:detect</code></td><td>:detect, or a character</td><td>What separates the fields of the files CSV mode shows.</td></tr>
 <tr><td><code>*current-column-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers highlight the column point is in, down the window, or not: a list of (MODE .</td></tr>
