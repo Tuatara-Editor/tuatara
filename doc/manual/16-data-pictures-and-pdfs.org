@@ -588,10 +588,9 @@ invoice may hold its own figures as a spreadsheet, for example. ~a~ lists the
 files embedded in the PDF in a buffer beside it. There, ~n~ and ~p~ move from
 one to the next, and ~RET~, ~l~, ~o~ or ~s~ saves the one on the line. Tuatara
 asks where to put it and writes it there as it is. The place offered is the
-PDF's own directory, or your download directory when the PDF is evidence, as
-=*copy-out-directory*= and =*copy-out-evidence-directory*= say (chapter 12).
-It never opens or runs an
-embedded file. If the PDF has none, the echo area says so. A name can hold a
+PDF's own directory, or where =*copy-out-directory*= says when the PDF is
+evidence (chapter 12); for a PDF opened over ssh, a place on its machine. It
+never opens or runs an embedded file. If the PDF has none, the echo area says so. A name can hold a
 line break, and a line of it can read as another file's: when the list has
 more such lines than the PDF has files, the echo area says that where one
 name ends is in doubt. A PDF from outside

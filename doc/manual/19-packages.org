@@ -247,7 +247,9 @@ the background and, when it is a different commit from the one you have, asks
 the question of the first load again. Packages that are already up to date
 are said to be so. When several were fetched, the echo row says once they are
 all done, and names any that are not loaded and any that load their new
-version at the next start. Directories of your own disk are left alone, since
+version at the next start. A package still being fetched or compiled when
+you ask, as just after Tuatara starts, is fetched again once it has loaded,
+and the echo row says so. Directories of your own disk are left alone, since
 you change those yourself.
 
 ~M-x package-update-marked~, or ~f~ in the package manager, does the same for

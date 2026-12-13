@@ -18,6 +18,7 @@
                 #:ignoring-errors-reported #:jobs-of #:locked-table-entries #:put-back-misfit-settings #:refusal
                 #:refuse #:reporting-errors #:run-hook #:run-hook-until-done #:run-hook-until-success #:*secret-at-hand*
                 #:set-setting #:setting-in-force #:setting-value-fault #:setting-values-words #:settings-snapshot
+                #:setting-obsolete
                 #:user-count-index #:user-count-number #:with-fd-closed-on-error)
   (:import-from #:tuatara.text #:blank-char-p #:*blank-characters* #:blank-text-p #:ends-with-newline-p
                 #:edit-distance #:ensure-final-newline #:+fnv-offset+ #:indentation-end #:letter-or-mark-p

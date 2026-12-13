@@ -382,15 +382,20 @@ file what it was, where it came from, its size, both sums and the time. A
 control character in a name is written as =^J= and the like, so that each file
 keeps one line. A directory is not copied: mark the files in it.
 
-A file made from one you have open, such as a file saved out of a PDF, is
-offered a place to go. For a file that is not evidence, the setting
-=*copy-out-directory*= says where: =:beside=, as it comes, is the directory
-the file is in, =:downloads= is your download directory, and a directory such
-as ="~/Exports/"= is that one. For a file of evidence, where nothing is
-written, =*copy-out-evidence-directory*= says: =:downloads=, as it comes, or a
-directory. You can name another place when asked. Where nothing may be written
-in the place chosen, your download directory is offered, and if that fails too,
-=copied-out/= in the state directory, kept for you alone.
+A file made from one you have open, such as a file saved out of a PDF or the
+colours of a CSV file's lines, is offered a place to go: beside the file
+first. When the file is evidence, or nothing may be written beside it, the
+setting =*copy-out-directory*= says where: a directory, ="~/"= as it comes or
+="~/Exports/"=, or =:downloads=, your download directory. For a file opened
+over ssh both places are on that file's machine, =/ssh:HOST:/dir/= and
+=/ssh:HOST:~/=, and the copy is written there, so nothing is brought here;
+=:downloads= alone brings it here. A copy there is never written over a file:
+=(2)= and so on is put in its name, and it is readable by you alone. You can
+name another place when asked; a name without =/ssh:HOST:= is on this
+machine. Where nothing may be written in the place chosen, =copied-out/= in
+the state directory, kept for you alone, is offered. The older setting
+=*copy-out-evidence-directory*= is no longer used and goes in 1.0;
+~M-x check-health~ names it when it is set.
 
 Saving a file of evidence under a new name in your work directory with ~C-x C-w~
 is also a copy, and nothing is asked. The buffer then visits the copy. It is
@@ -458,7 +463,7 @@ with =chmod -R a-w evidence/=. Tuatara's guard does not replace it.
 
 #+table: commands describe-evidence copy-from-evidence
 
-#+table: settings *evidence-directories* *copy-out-directory* *copy-out-evidence-directory*
+#+table: settings *evidence-directories* *copy-out-directory*
 
 #+table: faces :mode-line-evidence
 

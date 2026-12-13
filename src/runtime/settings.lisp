@@ -321,6 +321,11 @@ in words, which are not checked."
       (format nil "~(~a~) is ~a, but it takes ~a"
               (symbol-name setting) (shown-value value) (values-words description)))))
 
+(defun setting-obsolete (setting)
+  "The version until which SETTING, a symbol, is kept though no longer used,
+as its DEFINE-SETTING gave it (\"1.0\"); NIL for a setting in use."
+  (get setting 'setting-obsolete))
+
 (defun setting-standard-value (setting)
   "The value SETTING, a symbol, has when nothing sets it: the one its
 DEFINE-SETTING gives, worked out again."
@@ -371,7 +376,7 @@ the standard value is given in its place, and that said
         (host-say-problem *host* words))))
   name)
 
-(defmacro define-setting (name value documentation &key values)
+(defmacro define-setting (name value documentation &key values obsolete)
   "Define NAME, a setting an init file sets, with VALUE unless it has a value
 already, DOCUMENTATION saying what it changes and what each of its values does,
 and VALUES the values it takes, a description in words for people
@@ -405,13 +410,16 @@ standard value. Reading it costs nothing more. The descriptions:
 Words are best kept within a description, as (list-of \"(NAME . PATTERN)\"),
 so that the rest of it is checked. A setting without VALUES, or with words
 alone, takes any value. Its name is exported from TUATARA-USER, where an init
-file names it."
+file names it. OBSOLETE, a version string as \"1.0\", marks a setting no
+longer used, kept until that version so that an init file setting it still
+loads; \\[check-health] names it when it is set (SETTING-OBSOLETE)."
   (unless (stringp documentation)
     (error "The setting ~s has no documentation" name))
   (when values (check-values-description values))
   `(progn
      (defvar ,name ,value ,documentation)
-     (setf (get ',name 'setting-values) ',values)
+     (setf (get ',name 'setting-values) ',values
+           (get ',name 'setting-obsolete) ,obsolete)
      (note-setting ',name (lambda () ,value))))
 
 (defun settings-snapshot (&optional before)

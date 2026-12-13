@@ -874,7 +874,8 @@ sequences TURNS typed one after another, each once the work the one before
 started in the background (a replacement, dynamic blocks made) is done; return the frontend and the editor. CRLF
 has the buffer end its lines with a carriage return and a newline; MODE names
 the buffer's major mode; the octets of FOLDS, each (START . END), are folded
-first; point starts at POINT, and with MARK the mark is there and active."
+first; point starts at POINT, and with MARK the mark is there and active. A
+turn may be a function instead, called in the editor in its turn."
   (let ((f (tuatara.frontend.fake:make-fake-frontend :width width :height height)))
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
@@ -885,7 +886,9 @@ first; point starts at POINT, and with MARK the mark is there and active."
       (when point (setf (tuatara.buffer:buffer-point b) point))
       (when mark (setf (tuatara.buffer:buffer-mark b) mark (tuatara.buffer:buffer-mark-active-p b) t)))
     (loop for (keys . more) on turns
-          do (tuatara.frontend.fake:fake-queue-keys f keys)
+          do (if (functionp keys)
+                 (tuatara.frontend.fake:fake-queue-event f keys)
+                 (tuatara.frontend.fake:fake-queue-keys f keys))
              (when more
                (tuatara.frontend.fake:fake-queue-event
                 f (lambda ()

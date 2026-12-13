@@ -1337,6 +1337,31 @@ true in the car of PARTLY, a cons."
                        t))
           (setf (car partly) t))))))
 
+(defun remote-write-free-file (host path fd size)
+  "Write the SIZE octets of the file open as FD as a new file on HOST, readable
+by you alone, at PATH, or where that is taken at PATH with (2), (3) and so on
+before its ending (TUATARA.IO:NUMBERED-NAME), never over anything there: each
+name is made only when nothing has it (SFTP-WRITE-NEW). Returns the path
+written. Refused when 10,000 names are taken, or as the server refuses the
+file. A write that fails half-way and leaves the file there partly written,
+as SFTP-WRITE-NEW does, says so. Complexity: O(SIZE + the names taken)."
+  (multiple-value-bind (directory name) (remote-path-directory-and-name path)
+    (call-with-sftp
+     host path "write"
+     (lambda (link)
+       (loop for n from 1 to 10000
+             for there = (concatenate 'string directory (tuatara.io:numbered-name name n))
+             for partly = (list nil)
+             unless (sftp-attributes link there :follow nil)
+               do (handler-case (progn (sftp-write-new link there fd size #o600 partly)
+                                       (return-from remote-write-free-file there))
+                    (sftp-refusal (condition)
+                      (cond ((car partly)
+                             (sftp-fail link "write" there "it was left partly written: ~a" condition))
+                            ;; made by another meanwhile: the next name; else the server's refusal stands
+                            ((not (sftp-attributes link there :follow nil)) (error condition)))))
+             finally (sftp-fail link "write" path "10,000 names like it are taken"))))))
+
 (defun remote-upload (host path fd size &key permissions expected like linked-refusal vet (partly (list nil)))
   "Write the SIZE octets of the file open as FD as the file at PATH on HOST,
 only when the file there is as EXPECTED says, a function of its attributes (NIL

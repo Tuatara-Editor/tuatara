@@ -1708,14 +1708,13 @@
   ;;          :then "evidence")))
 
   ;; Where a file made from one you have open is offered (a file saved out of
-  ;; a PDF, for one): when that file is not evidence, :beside is the
-  ;; directory it is in, :downloads your download directory, or give a
-  ;; directory. For evidence, nothing is written beside it: :downloads or a
-  ;; directory. Where nothing may be written, the download directory is
-  ;; offered, else copied-out/ in Tuatara's state directory.
-  ;; Not set: :beside, and :downloads for evidence.
+  ;; a PDF, the colours of a CSV file's lines) when it cannot go beside that
+  ;; file: the file is evidence, or nothing may be written beside it. A
+  ;; directory, ~ your home; for a file opened over ssh it is on that file's
+  ;; machine, so its copies stay there. :downloads is your download directory
+  ;; here, which brings them here. Where nothing may be written, copied-out/
+  ;; in Tuatara's state directory. Not set: "~/".
   ;; (setf *copy-out-directory* "~/Exports/")
-  ;; (setf *copy-out-evidence-directory* "~/Cases/notes/")
 
   ;;; Clients of a daemon
 

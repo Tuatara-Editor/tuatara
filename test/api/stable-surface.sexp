@@ -2,7 +2,7 @@
 ;; ARGUMENTS (REQUIRED OPTIONAL KEYS REST OTHER-KEYS); (:setting NAME); (:init NAME KIND ARGUMENTS), the init
 ;; file's functions and macros; (:keywords LOAD-PACKAGE KEYWORDS); (:flag OPTION), the command line's
 ;; options; (:command PACKAGE NAME).
-(:version "0.90.63")
+(:version "0.90.64")
 (:api "*BUFFERS-ASKED-ABOUT*" :variable)
 (:api "*BUILD*" :variable)
 (:api "*BUILT-AT*" :variable)
@@ -62,6 +62,8 @@
 (:api "BLANK-TEXT-P" :function (1 ("START" "END") nil nil nil))
 (:api "BUFFER-CHAR-AT" :function (2 nil nil nil nil))
 (:api "BUFFER-CHAR-BEFORE" :function (2 nil nil nil nil))
+(:api "BUFFER-COLUMN" :function (2 nil ("MOST") nil nil))
+(:api "BUFFER-COLUMN-POSITION" :function (3 nil nil nil nil))
 (:api "BUFFER-COUNT-WORDS" :function (3 nil nil nil nil))
 (:api "BUFFER-CRLF-P" :function (1 nil nil nil nil))
 (:api "BUFFER-DIRECTORY" :function (1 nil nil nil nil))
@@ -169,6 +171,7 @@
 (:api "DIRECTORY-ENTRIES" :function (1 nil ("ORDER" "STAMPS") nil nil))
 (:api "DISPLAY-BUFFER" :function (1 nil ("AT" "OTHER") nil nil))
 (:api "DISPLAY-BUFFER-AT" :function (2 nil ("SIZE") nil nil))
+(:api "DROP-SELECTIONS" :function (0 ("BUFFER") nil nil nil))
 (:api "ENDS-WITH-NEWLINE-P" :function (1 nil nil nil nil))
 (:api "ENSURE-DIRECTORIES" :function (1 nil nil nil nil))
 (:api "ENSURE-FINAL-NEWLINE" :function (1 nil nil nil nil))
@@ -298,6 +301,7 @@
 (:api "MAP-PDF-CROSS-REFERENCE-TABLE" :function (3 nil nil nil nil))
 (:api "MAP-PDF-DICTIONARY" :function (3 nil nil nil nil))
 (:api "MAP-PDF-WRITTEN-OBJECTS" :function (2 nil nil nil nil))
+(:api "MAP-SELECTIONS" :function (1 ("BUFFER") nil nil nil))
 (:api "MAP-STATE-JOURNAL-LINES" :function (2 nil nil nil nil))
 (:api "MARKED-LIST-MODE" :name)
 (:api "MEMORY-FILE" :function (2 nil ("KEPT") nil nil))

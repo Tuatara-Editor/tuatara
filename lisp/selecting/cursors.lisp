@@ -52,6 +52,59 @@ the cursors are others, or one's selection has come or gone."
           (setf *cursors-selecting-seen* (list (split-places split) *cursor-selections-changed* answer))
           answer))))
 
+(defun selection-of (buffer start end lines)
+  "The selection from START to END of BUFFER as MAP-SELECTIONS gives it, a
+list (START END KIND): with LINES the whole lines it touches (WHOLE-LINES),
+else the text when there is any, else the place START alone."
+  (cond (lines (multiple-value-bind (s e) (whole-lines buffer start end :visible t) (list s e :lines)))
+        ((< start end) (list start end :text))
+        (t (list start start :point))))
+
+(defun map-selections (function &optional (buffer (current-buffer)))
+  "Call FUNCTION with START, END and KIND for each selection in BUFFER, in the
+order of the text: one for each cursor while there are cursors, those past
+their limit held out of sight among them; else the one selection, or point
+when nothing is selected. KIND is :LINES for a selection of whole lines (a
+line selection, at a cursor too), START at the start of its first line and
+END after the line end of its last; :TEXT for selected text, from START below
+END; :POINT for a cursor that selects nothing, START and END both where it
+is. How many there were. Complexity: O(cursors log cursors), each line past
+the limit a cursor."
+  (let ((selections '()))
+    (if (split-here-p buffer)
+        (let* ((split *split*) (virtual (split-virtual split)))
+          (loop for place across (split-places split)
+                do (multiple-value-bind (s e) (place-bounds buffer place)
+                     (push (cond ((or (place-line place) (cursor-line-selection-p place))
+                                  (selection-of buffer s e t))
+                                 ((place-anchored place) (selection-of buffer s e nil))
+                                 (t (let ((at (cursor-position buffer place))) (list at at :point))))
+                           selections)))
+          (when virtual
+            (dolist (span (virtual-spans virtual buffer (virtual-now buffer (virtual-top virtual))
+                                         (virtual-now buffer (virtual-bottom virtual))))
+              (unless (virtual-held-p virtual split span)
+                (push (list (car span) (car span) :point) selections))))
+          (setf selections (stable-sort (nreverse selections) #'< :key #'first)))
+        (let ((point (tuatara.buffer:buffer-point buffer)))
+          (push (if (tuatara.buffer:buffer-mark-active-p buffer)
+                    (multiple-value-bind (s e) (tuatara.buffer:buffer-region buffer)
+                      (selection-of buffer s e (line-selection-anchor buffer)))
+                    (list point point :point))
+                selections)))
+    (dolist (selection selections (length selections))
+      (apply function selection))))
+
+(defun drop-selections (&optional (buffer (current-buffer)))
+  "End each selection MAP-SELECTIONS gives in BUFFER, as a command done with
+them does: every cursor stays where it is and selects nothing, or without
+cursors the one selection is dropped (DROP-SELECTION). Complexity:
+O(cursors)."
+  (when (split-here-p buffer)
+    (loop for place across (split-places *split*)
+          do (set-cursor buffer place (cursor-position buffer place) nil nil nil)))
+  (drop-selection buffer))
+
 (defun set-cursor (buffer place cursor anchor line memory)
   "Put PLACE's cursor at CURSOR in BUFFER, selecting from ANCHOR, or its whole
 LINE, or nothing; MEMORY is what the selecting keys left there."

@@ -75,10 +75,16 @@ a host ssh could take for something else (HOST-REFUSAL)."
     (when (host-refusal host) (refuse "~a" (host-refusal host)))
     (values host (remote-path-normal (subseq name (remote-prefix-length name))))))
 
+(defun remote-path-directory-and-name (path)
+  "PATH, a path on another machine as REMOTE-PATH-NORMAL gives it, parted at
+its last /, two values: the directory, ending in /, or \"\" for the home
+directory there when PATH has no /; and the name after it."
+  (multiple-value-bind (directory name) (tuatara.io:path-directory-and-name path)
+    (values (if (and (string= directory "./") (not (uiop:string-prefix-p "./" path))) "" directory) name)))
+
 (defun remote-parent-directory-name (host path)
   "The name of the directory holding PATH on HOST, ending in /."
-  (let ((directory (tuatara.io:path-directory-and-name path)))
-    (remote-name host (if (string= directory "./") "" directory))))
+  (remote-name host (remote-path-directory-and-name path)))
 
 (defun remote-stamp (attributes)
   "ATTRIBUTES of a file on another machine (SFTP-TAKE-ATTRIBUTES) as a
@@ -292,6 +298,50 @@ some directory; for work in the background."
             (multiple-value-bind (directory entry) (remote-evidence host (list path))
               (and directory (evidence-words directory entry))))))))
 
+(defun remote-directory-evidence-words (host directory)
+  "Why DIRECTORY on HOST, ending in / or \"\" for the home directory there, is
+evidence, in words, or NIL (REMOTE-EVIDENCE-WORDS): told by its name as
+written and by where it really is there, a link to a directory followed to
+it. Asks the server: for work in the background."
+  (let* ((there (if (string= directory "") "." directory))
+         (real (handler-case (remote-real-path host there)
+                 (sftp-refusal (condition) (if (remote-missing-p condition) nil (error condition))))))
+    (if real
+        (remote-evidence-words host there real)
+        (remote-evidence-words host there))))
+
+(defun remote-directory-writable-p (host path)
+  "True when PATH on HOST, ending in / or \"\" for the home directory there,
+is a directory, links followed, whose permissions let you make a file in it:
+one of the account's own (owned as its home directory there is) that its
+owner may write in, or one others may; and that is not evidence
+\(REMOTE-DIRECTORY-EVIDENCE-WORDS). A directory whose group may write in it
+counts as one you may. Asks the server: for work in the background."
+  (let ((attributes (remote-attributes host (if (string= path "") "." path))))
+    (and attributes (eq (remote-kind attributes) :directory)
+         (let ((permissions (or (getf attributes :permissions) 0)) (uid (getf attributes :uid)))
+           (or (logtest permissions #o022)
+               (and (logtest permissions #o200) uid
+                    (eql uid (getf (remote-attributes host ".") :uid)))))
+         (null (remote-directory-evidence-words host path)))))
+
+(defun remote-copy-out-directory (name)
+  "The directory offered for a file made from NAME, /ssh:HOST:/path, as
+COPY-OUT-DIRECTORY offers it: the directory NAME is in, else the one
+*COPY-OUT-DIRECTORY* names on HOST, ~ its home there (/ssh:HOST:~/), else
+with :DOWNLOADS your download directory here; NIL when none of them is there
+and may be written in. Asks the server: for work in the background."
+  (multiple-value-bind (host path) (remote-name-parts name)
+    (let ((own (remote-path-directory-and-name path))
+          (choice *copy-out-directory*))
+      (cond ((remote-directory-writable-p host own)
+             (remote-name host (if (string= own "") "~/" own)))
+            ((eq choice :downloads)
+             (let ((downloads (tuatara.io:download-directory)))
+               (and downloads (tuatara.io:writable-p downloads) downloads)))
+            ((remote-directory-writable-p host (remote-path-normal choice))
+             (remote-name host (tuatara.io:slash-ended choice)))))))
+
 (defun remote-text-trusted-p (buffer)
   "True when BUFFER visits a copy of a file on a trusted server, not of evidence."
   (let ((remote (buffer-remote buffer)))
@@ -372,7 +422,9 @@ its first part was read."
   (fd nil :documentation "The open copy (a file descriptor, FD) of a file read in two parts.")
   (got nil :documentation "The ARRIVAL of whatever REMOTE-READ-JOB reads, or NIL.")
   (kept nil :documentation "The KEPT-REMOTE-COPY REMOTE-READ-JOB uses, or NIL.")
-  (changed nil :documentation "True once REMOTE-READ-JOB found the file there changed since it was read."))
+  (changed nil :documentation "True once REMOTE-READ-JOB found the file there changed since it was read.")
+  (replacement nil :documentation "The buffer that took the place of the one saying the file was being read, once one
+did: the file's own, or a list of the directory."))
 
 (define-record (kept-remote-copy (:constructor make-kept-remote-copy (directory copy arrived noted compared))
                                  (:copier nil))
@@ -533,14 +585,19 @@ native name, is the copy Tuatara read whole, kept for you alone in the cache
 directory, when it is as it was as the read ended, not changed since, here or
 by a save; else NIL. A program may then read the copy in place of a copy of
 its own, asking again once done, and name the file by where it came from."
-  (let* ((directory (tuatara.io:parent-path path))
-         (entry (cache-entry-at directory))
-         (known (and entry (string= "remote" (cache-entry-kind entry))
-                     (read-remote-copy-facts (cache-entry-facts entry)))))
-    (and known (eq :all (getf known :arrived))
+  (multiple-value-bind (name entry) (remote-copy-name path)
+    (let ((known (and name (read-remote-copy-facts (cache-entry-facts entry)))))
+      (and known (eq :all (getf known :arrived)) (remote-copy-intact-p path known) name))))
+
+(defun remote-copy-name (path)
+  "The name of the file on another machine, /ssh:HOST:/path, of which PATH, a
+native name, is the copy here in the cache directory, however it stands now,
+and the cache's entry holding it, two values; NIL when PATH is no such copy.
+Complexity: O(the entries of the cache), kept in memory."
+  (let ((entry (cache-entry-at (tuatara.io:parent-path path))))
+    (and entry (string= "remote" (cache-entry-kind entry))
          (string= (tuatara.io:native-file-name path) (tuatara.io:native-file-name (cache-entry-key entry)))
-         (remote-copy-intact-p path known)
-         (cache-entry-key entry))))
+         (values (cache-entry-key entry) entry))))
 
 (defun note-remote-copy (job arrived)
   "Note in the cache what of the copy JOB read has come, ARRIVED, :ALL or the
@@ -786,7 +843,8 @@ opened safely or is evidence, when the file there is as it was then
 visits a file: SAFE for a safe visit, SHOW a function of the buffer. A
 buffer visiting it already is shown; else one saying it is being read is
 shown at once and the file read in the background (a job, each request
-within *REMOTE-SECONDS*), its own buffer taking that one's place once read.
+within *REMOTE-SECONDS*), its own buffer taking that one's place once read;
+read before this returns, that buffer is returned.
 A name ending in /, and one found to be a directory once read, is listed with
 rimu (RIMU-SHOW-DIRECTORY). Returns the buffer shown, and true when it
 visited the file already."
@@ -809,7 +867,8 @@ visited the file already."
             (tuatara.runtime:start-job-thread job #'read-remote-copy :name "tuatara remote read")
             (funcall show buffer)
             (take-in-soon job *save-wait* (format nil "Reading ~a" (remote-name host path)))
-            (values buffer nil))))))
+            ;; read already: the buffer that took its place, for a caller that shows it later
+            (values (if (live-buffer-p buffer) buffer (or (remote-read-job-replacement job) buffer)) nil))))))
 
 (defmethod tuatara.runtime:job-take-in ((job remote-read-job))
   "Show what JOB read in its buffer, or why it could not be read."
@@ -884,6 +943,7 @@ PLACEHOLDER saying how much has come (REMOTE-WAIT-FOR-ARRIVAL)."
            (let ((windows (buffer-windows placeholder)))
              (rimu-show-directory (remote-name host path) :safe (remote-read-job-safe job)
                                   :show (lambda (list)
+                                          (setf (remote-read-job-replacement job) list)
                                           (dolist (window windows)
                                             (tuatara.display:set-window-buffer
                                              window list :remember nil))))
@@ -894,6 +954,7 @@ PLACEHOLDER saying how much has come (REMOTE-WAIT-FOR-ARRIVAL)."
                              (remote-visit-copy remote path job)))
                  (name (tuatara.buffer:buffer-name placeholder))
                  (when-read (reverse (tuatara.buffer:buffer-local placeholder :remote-when-read))))
+             (setf (remote-read-job-replacement job) buffer)
              (dolist (window (buffer-windows placeholder))
                (tuatara.display:set-window-buffer window buffer :remember nil))
              (tuatara.buffer:kill-buffer placeholder)

@@ -659,11 +659,39 @@ decided on serves), else in *Messages* alone."
   "The names of the packages \\[package-update] fetches again now, more than one,
 for the echo area to say when none of them is in hand any more; NIL else.")
 
+(defvar *package-fetches-waiting* '()
+  "Fetches asked for while their package was in hand (TAKE-PACKAGE-IN-HAND),
+each (NAME . START), START a function of none beginning it: started as the
+package is let go (LET-PACKAGE-GO), one for each package, the last asked.")
+
+(defun package-fetching-or-loading-p (name)
+  "True when the package called NAME is being fetched or checked
+\(*FETCHING-PACKAGES*), or compiled and loaded in the background; not when
+its question waits for an answer (PACKAGE-BUSY-P counts that too)."
+  (or (and (member name *fetching-packages* :test #'string=) t)
+      (let ((job (cdr (assoc name *packages-in-hand* :test #'string=))))
+        (and job (package-fetch-load job) t))))
+
+(defun fetch-when-let-go (name start)
+  "Have START, a function of none beginning a fetch of the package called
+NAME, called once NAME is let go (LET-PACKAGE-GO), in place of one asked
+before it; NAME is not in hand now. Called on the editor's thread."
+  (setf *package-fetches-waiting*
+        (acons name start (remove name *package-fetches-waiting* :key #'car :test #'string=))))
+
 (defun let-package-go (job)
   "Let the package JOB holds in hand go (TAKE-PACKAGE-IN-HAND), when JOB still
-holds it. When that was the last of *PACKAGE-UPDATE-ROUND* in hand, the update
-is said to be done once what is doing now has said its own (SAY-PACKAGE-UPDATE-DONE)."
+holds it. A fetch of it asked for meanwhile (FETCH-WHEN-LET-GO) then begins,
+once nothing holds it. When that was the last of *PACKAGE-UPDATE-ROUND* in
+hand, the update is said to be done once what is doing now has said its own
+\(SAY-PACKAGE-UPDATE-DONE)."
   (setf *packages-in-hand* (remove job *packages-in-hand* :key #'cdr))
+  (let* ((name (package-fetch-name job))
+         (waiting (and (not (package-busy-p name))
+                       (assoc name *package-fetches-waiting* :test #'string=))))
+    (when waiting
+      (setf *package-fetches-waiting* (remove waiting *package-fetches-waiting*))
+      (funcall (cdr waiting))))
   (let ((round *package-update-round*))
     (when (and round (notany (lambda (name) (assoc name *packages-in-hand* :test #'string=)) round))
       (setf *package-update-round* '())

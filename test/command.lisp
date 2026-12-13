@@ -2461,3 +2461,15 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
                   "C-c Q 7"))
   (is equal "C-c Q 7" *command-keys-seen*)
   (false (tuatara:this-command-keys)))
+
+(define-test (command guarded-refusal-said-in-its-own-words)
+  ;; a refusal met in work run outside a command, as a job's end taken in, is said as it is; any other error
+  ;; is said with the work it was met in
+  (with-messages-said (said)
+    (tuatara.command::call-with-guard (lambda () (tuatara.runtime:refuse "#~a is not a colour" "ffffffff"))
+                                      'jobs-tick nil)
+    (true (search "#ffffffff is not a colour" (said)) "~a" (said))
+    (false (search "Error in" (said)) "~a" (said)))
+  (with-messages-said (said)
+    (tuatara.command::call-with-guard (lambda () (error "Out of order")) 'jobs-tick nil)
+    (true (search "Error in jobs-tick: Out of order" (said)) "~a" (said))))

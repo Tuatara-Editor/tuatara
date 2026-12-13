@@ -138,7 +138,9 @@ and the modes each is made from (MODE-PRECEDENCE)."
                                                  interpreters patterns largest-file)
   "Record major mode NAME with PARENT, DOC and the rest, creating its keymap
 on first registration (a re-registration keeps the keymap and its bindings) and
-replacing its auto-mode rules. Called by DEFINE-MAJOR-MODE."
+replacing its auto-mode rules. The keymap of a mode with no PARENT, the root,
+is that of a buffer given no mode (TUATARA.COMMAND:*ROOT-MODE-KEYMAP*). Called
+by DEFINE-MAJOR-MODE."
   (let ((info (or (find-mode name) (setf (gethash name *modes*) (make-mode-info name)))))
     (setf (mode-info-parent info) parent
           (mode-info-doc info) doc
@@ -151,6 +153,8 @@ replacing its auto-mode rules. Called by DEFINE-MAJOR-MODE."
     (unless (mode-info-keymap info)
       (setf (mode-info-keymap info) (tuatara.command:make-keymap :name (string-downcase (symbol-name name)))))
     (setf (tuatara.command:keymap-parent (mode-info-keymap info)) (and parent (mode-keymap parent)))
+    (unless parent
+      (setf tuatara.command:*root-mode-keymap* (mode-info-keymap info)))
     (drop-auto-mode-rules name)
     (dolist (e extensions) (setf (gethash e *auto-mode-extensions*) name))
     (dolist (f file-names) (setf (gethash f *auto-mode-file-names*) name))

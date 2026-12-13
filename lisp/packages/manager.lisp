@@ -12,29 +12,43 @@
 disk), in the background. The version it asks for is looked up anew (the
 newest tag, the newest commit, or the tag, branch or commit named). It is
 fetched and loaded when it is another commit than the one there, asked about
-first (*PACKAGE-ASK-BEFORE-LOADING*); the others are said to be up to date. A
-version that needs a newer Tuatara is passed over for the newest that fits,
-or the one loaded now kept; one signed by another than the source's first
-version, or unsigned when that was signed, is refused (\\[package-trust-again]
-takes it); one that fails to load gives way to the version before it. A new
-version of a package running now that lays out its structures otherwise
-cannot replace it in this session: it is kept as the version taken and loads
-at the next start, said."
+first (*PACKAGE-ASK-BEFORE-LOADING*); the others are said to be up to date.
+One still being fetched or loaded, as just after the start, is fetched again
+once it has loaded. A version that needs a newer Tuatara is passed over for
+the newest that fits, or the one loaded now kept; one signed by another than
+the source's first version, or unsigned when that was signed, is refused
+\(\\[package-trust-again] takes it); one that fails to load gives way to the
+version before it. A new version of a package running now that lays out its
+structures otherwise cannot replace it in this session: it is kept as the
+version taken and loads at the next start, said."
   (update-packages (mapcar #'first *declared-packages*)))
 
 (defun update-packages (names)
   "Fetch again the packages called NAMES that come from a repository, as
 \\[package-update] does; say so when none of them does, and, when more than
-one is fetched, once all of them are done (SAY-PACKAGE-UPDATE-DONE)."
+one is fetched, once all of them are done (SAY-PACKAGE-UPDATE-DONE). One
+being fetched or loaded now, as at the start
+\(PACKAGE-FETCHING-OR-LOADING-P), is fetched again once that is done
+\(FETCH-WHEN-LET-GO), said; one whose question waits for an answer is not
+fetched, said."
   (let ((fetched (remove-if-not (lambda (p)
                                   (and (member (first p) names :test #'string=) (fetched-source-p (second p))))
-                                *declared-packages*)))
+                                *declared-packages*))
+        (waiting '()))
     (if (null fetched)
         (message "No package here is fetched from a repository")
         (let ((begun (loop for (name source version file) in fetched
                            for where = (package-where source)
-                           when (start-package-fetch name where version file (package-key name where version))
-                           collect name)))
+                           for start = (let ((name name) (where where) (version version) (file file))
+                                         (lambda ()
+                                           (start-package-fetch name where version file
+                                                                (package-key name where version))))
+                           if (package-fetching-or-loading-p name)
+                             do (fetch-when-let-go name start) (push name waiting) and collect name
+                           else when (funcall start) collect name)))
+          (when waiting
+            (message "~{~a~^, ~} ~:[is~;are~] being fetched or loaded now: fetched again once that is done"
+                     (reverse waiting) (rest waiting)))
           (when (rest begun)
             (setf *package-update-round* (union begun *package-update-round* :test #'string=)))))))
 

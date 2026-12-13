@@ -223,7 +223,7 @@
 (define-test (config starter-names-every-setting)
   ;; every setting the starter init file sets is one the init file reaches, an
   ;; external of TUATARA-USER, and every such setting is named there (a package's
-  ;; own, in the example of one, aside)
+  ;; own, in the example of one, and an obsolete one aside)
   (let ((starter tuatara.defaults::*starter-config*) (set '()))
     (loop with start = 0
           for at = (search "(setf *" starter :start2 start)
@@ -237,7 +237,8 @@
           (declare (ignore symbol))
           (is eq :external status "~a, set in the starter init file" name))))
     (do-external-symbols (symbol :tuatara-user)
-      (when (and (boundp symbol) (eq :special (sb-int:info :variable :kind symbol)))
+      (when (and (boundp symbol) (eq :special (sb-int:info :variable :kind symbol))
+                 (not (tuatara.runtime:setting-obsolete symbol)))
         (true (search (string-downcase (symbol-name symbol)) starter) "~(~a~) in the starter init file" symbol)))))
 
 (define-modal-test (config starting-past-a-slip)

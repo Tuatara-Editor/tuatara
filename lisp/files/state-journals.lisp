@@ -450,8 +450,15 @@ version of the format is read too, so that a release reads what an earlier or
 a later one wrote. NIL, with the words saying why, when it is not there, is a
 symbolic link (never followed) or no regular file, holds more than
 MOST-OCTETS octets or MOST-LINES lines, cannot be read, or does not begin
-with HEADING. Reads the file, so it is called in the background. Complexity:
-O(the file's size)."
+with HEADING. PATH may name a file on another machine, /ssh:HOST:/path,
+brought here through SFTP into a private copy, taken away after. Reads the
+file, so it is called in the background. Complexity: O(the file's size)."
+  (when (remote-name-p path)
+    (return-from read-copied-out-file
+      (read-remote-copied-out-file path most-octets
+                                   (lambda (copy)
+                                     (read-copied-out-file copy heading :most-octets most-octets
+                                                                        :most-lines most-lines)))))
   (let ((name (tuatara.io:native-file-name path))
         (stamp (ignore-errors (tuatara.io:path-stamp path :follow nil))))
     (flet ((refuse-with (control &rest arguments)
@@ -491,20 +498,47 @@ judged by where it really is, every link followed. THEN, a function of the
 words saying what was done, is called on the editor's thread; without THEN
 they are said in the echo area. Called on the editor's thread; returns at
 once. Complexity: O(1) on the calling thread, the rest in the background."
-  (work-later
-   buffer "writing a file"
-   (lambda ()
-     (multiple-value-bind (directory name) (tuatara.io:new-file-target path "written" :type type)
-       (if (null directory)
-           name
-           (let* ((made (funcall contents))
-                  (octets (if (stringp made) (tuatara.text:string-octets made) made)))
-             (format nil "Written to ~a"
-                     (tuatara.io:call-with-free-file directory name
-                                                     (lambda (fd written)
-                                                       (tuatara.io:write-octets fd octets :path written)
-                                                       written)))))))
-   (or then (lambda (words) (message "~a" words)))))
+  (work-later buffer "writing a file" (lambda () (copy-out path contents :type type))
+              (or then (lambda (words) (message "~a" words)))))
+
+(defun copy-out (path contents &key type)
+  "Write what CONTENTS, a function of no arguments, gives (a string or octets)
+into a new file PATH names, as COPY-OUT-LATER says, and return the words
+saying what was done, and the name of the file written, or NIL when none was.
+PATH may name a file on another machine, /ssh:HOST:/path: the file is then
+made there through SFTP, readable by you alone (REMOTE-WRITE-FREE-FILE), and
+refused in a directory there that is evidence, as written or where it really
+is (REMOTE-DIRECTORY-EVIDENCE-WORDS). Called in the background. Complexity:
+O(what CONTENTS gives)."
+  (flet ((octets ()
+           (let ((made (funcall contents)))
+             (if (stringp made) (tuatara.text:string-octets made) made)))
+         (written (name) (values (format nil "Written to ~a" name) name)))
+    (if (remote-name-p path)
+        (multiple-value-bind (host there) (remote-name-parts path)
+          (multiple-value-bind (directory name) (remote-path-directory-and-name there)
+            (let ((name (tuatara.io:name-with-type name type)))
+              (if (zerop (length name))
+                  "No file named: nothing written"
+                  (let ((refusal (remote-directory-evidence-words host directory)))
+                    (if refusal
+                        (format nil "~a: nothing written" refusal)
+                        (let ((octets (octets)))
+                          (written (remote-name host
+                                                (tuatara.io:call-with-memory-file
+                                                 "copied out" octets
+                                                 (lambda (fd)
+                                                   (remote-write-free-file
+                                                    host (concatenate 'string directory name) fd
+                                                    (length octets)))))))))))))
+        (multiple-value-bind (directory name) (tuatara.io:new-file-target path "written" :type type)
+          (if (null directory)
+              name
+              (let ((octets (octets)))
+                (written (tuatara.io:call-with-free-file directory name
+                                                         (lambda (fd written)
+                                                           (tuatara.io:write-octets fd octets :path written)
+                                                           written)))))))))
 
 (defun state-journal-or-beside (journal beside heading sum &key (most-octets (* 4 1024 1024)) (most-lines 200000))
   "The lines kept about a file of yours: those of the state journal at JOURNAL

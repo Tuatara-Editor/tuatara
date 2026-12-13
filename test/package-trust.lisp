@@ -175,6 +175,36 @@ decided on."
         (is equal "one" (trust-version-loaded))
         (is equal one (second (tuatara.packages::package-state "pkgv" where "latest")))))))
 
+(define-test (package-trust update-waits-for-a-package-in-hand)
+  ;; an update asked for while the package is still being fetched or loaded, as at the start, fetches it once
+  ;; that is done, said, instead of passing it over
+  (with-trust-repository (dir where)
+    (let ((tuatara-user:*package-ask-before-loading* nil) (holder nil))
+      (trust-version dir "one")
+      (auto-save-session
+       (list (list :until (lambda () (tuatara-user:load-package "pkgv" :source where :version "latest") t))
+             (list :until (lambda () (and (equal "one" (trust-version-loaded)) (packages-settled-p))))
+             (list :until (lambda () (trust-version dir "two") t))
+             (list :until (lambda ()
+                            (setf holder (tuatara.packages::make-package-fetch
+                                          "pkgv" where "latest" nil
+                                          (tuatara.packages::package-key "pkgv" where "latest")))
+                            ;; held as a fetch running is held
+                            (tuatara.packages::take-package-in-hand holder :quiet t)
+                            (push "pkgv" tuatara.packages::*fetching-packages*)
+                            (tuatara.packages::update-packages (list "pkgv"))
+                            t))
+             (list :until (lambda () (echo-says "fetched again once that is done")))
+             (list :until (lambda ()
+                            (setf tuatara.packages::*fetching-packages*
+                                  (remove "pkgv" tuatara.packages::*fetching-packages* :test #'string=))
+                            (tuatara.packages::let-package-go holder)
+                            t))
+             (list :until (lambda () (and (equal "two" (trust-version-loaded)) (packages-settled-p)))))
+       :width 240)
+      (is equal "two" (trust-version-loaded))
+      (false tuatara.packages::*package-fetches-waiting*))))
+
 (define-test (package-trust failed-version-falls-back)
   ;; a new version that cannot be compiled, or uses a name Tuatara lacks: the one before is loaded again
   (with-trust-repository (dir where)

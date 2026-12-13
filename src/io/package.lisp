@@ -95,7 +95,7 @@ elsewhere.")
    #:remove-file-if-there #:environment-without #:path-directory-and-name #:owner-name #:owner-group-name
    #:user-font-directories
    ;; new names, and what a program shut in came to
-   #:random-name #:numbered-name #:create-free-file #:copy-to-free-name #:new-file-target
+   #:random-name #:numbered-name #:name-with-type #:create-free-file #:copy-to-free-name #:new-file-target
    #:call-with-free-file #:append-to-file #:call-appending-whole
    ;; files read whole, zip archives
    #:fd-octets #:crc32 #:zip-octets #:zip-entries #:zip-entry-octets #:zip-locked-p #:inflate #:deflate #:zlib-deflate

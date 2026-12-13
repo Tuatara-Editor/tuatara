@@ -38,6 +38,11 @@ a key of the keyboard or one elsewhere (WINDOW-AT-CELL)."
   (and (tuatara.frontend:key-column key) (tuatara.frontend:key-row key)
        (window-at-cell (tuatara.frontend:key-column key) (tuatara.frontend:key-row key) editor)))
 
+(defvar *root-mode-keymap* nil
+  "The keymap of the major mode every other one is made from (fundamental-mode):
+the keys of a buffer given no major mode of its own, as a new buffer is until
+it is given one.")
+
 (defun active-keymaps (editor &optional key)
   "The keymaps consulted for a key, in precedence order.
 First, the keys of the list of completions beside the cursor while one is
@@ -48,8 +53,8 @@ the newest given first (BUFFER-OWNED-KEYMAP: a snippet's, the conflicts', a
 quick edit's from a rimu list). After them come the keys bound for its major
 mode in the modal state (HOST-STATE-KEYMAPS) and the modal state map. Then
 come the current buffer's local keymap (its major mode's, in the :KEYMAP local,
-whose parents are the parent modes' keymaps), the fallback map, and the global
-map.
+whose parents are the parent modes' keymaps; *ROOT-MODE-KEYMAP* for a buffer
+given no mode), the fallback map, and the global map.
 For KEY, when given and a mouse key over a window's text, the buffer is that
 window's rather than the current one, so that a click acts as that buffer's
 keys say at once."
@@ -68,7 +73,7 @@ keys say at once."
               (when state
                 (dolist (map (host-state-keymaps tuatara.runtime:*host* buffer state)) (add map))))
             (add state)
-            (when buffer (add (tuatara.buffer:buffer-local buffer :keymap)))
+            (when buffer (add (or (tuatara.buffer:buffer-local buffer :keymap) *root-mode-keymap*)))
             (add (editor-fallback-keymap editor))
             (add (editor-global-keymap editor)))))
     (nreverse maps)))
@@ -630,7 +635,8 @@ inside a command that chose it, as \\[execute-extended-command] does."
   "Call THUNK, a function of no arguments, for WHAT, a name for messages, so
 that the editor carries on whatever it meets. \\`C-g' in it says QUIT (NIL to
 say nothing; :PASS lets it through to the caller). An error is said, Error in
-WHAT: and its words, or as SAID, a function of the words, has it. The report
+WHAT: and its words, or as SAID, a function of the words, has it; a refusal
+\(TUATARA.RUNTIME:REFUSE) is said in its own words alone. The report
 in debug mode's log carries the calls under way inside THUNK, cut at the call
 to the function named STOP, under the name NAMING, a function of no
 arguments, gives when given. Running out of memory or stack says Stopped and
@@ -660,7 +666,9 @@ as a secret at hand: the debug log gets no strings of it."
         (error (e)
           (let* ((tuatara.runtime:*secret-at-hand* (or tuatara.runtime:*secret-at-hand* secret-then))
                  (words (tuatara.runtime:failure-words e :said t)))
-            (message "~a" (if said (funcall said words) (format nil "Error in ~(~a~): ~a" what words)))
+            (message "~a" (cond (said (funcall said words))
+                                ((typep e 'tuatara.runtime:refusal) words)
+                                (t (format nil "Error in ~(~a~): ~a" what words))))
             (tuatara.runtime:debug-report :error "~(~a~): ~a~{~%    ~a~}"
                                           (what) (tuatara.runtime:failure-words e) trace)
             (when shown (funcall shown e trace)))

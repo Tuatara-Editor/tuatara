@@ -147,7 +147,7 @@ next day."
     ;; painting a window's text, and which of it is hidden
     tuatara.command:add-highlight-function tuatara.command:remove-highlight-function tuatara.display:shown-ranges
     tuatara.display:window-buffer tuatara.display:unhidden-parts tuatara.io:buffer-known-line-number
-    tuatara.io:buffer-known-line-position
+    tuatara.io:buffer-known-line-position tuatara.buffer:buffer-column tuatara.buffer:buffer-column-position
     ;; the editor and its buffers
     current-buffer tuatara.command:selected-window-buffer message buffer-list tuatara.command:prefix-argument
     tuatara.command:this-command-keys
@@ -334,7 +334,8 @@ next day."
     *removed-sentence-abbreviations* sentence-abbreviations-in-force abbreviation-before-p switched-by-count
     too-large-here-p
     ;; the selection, banked lines, and whether a buffer may be changed
-    selected-region selection-range banked-spans banked-p clear-banks span-line-count check-writable buffer-read-only-p
+    selected-region selection-range map-selections drop-selections banked-spans banked-p clear-banks span-line-count
+    check-writable buffer-read-only-p
     list-preview-p file-declares set-file-local-setting *file-local-variables*)
   "The names a package may use, exported from TUATARA: each keeps its meaning
 from one version of Tuatara to the next.")

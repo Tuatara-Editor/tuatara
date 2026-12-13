@@ -603,8 +603,10 @@ package most often needs:
   commas, each completed in turn from those offered, new ones typed, as
   bookmark categories and a mailbox's labels are asked for.
 - The selection and changing a buffer :: =selected-region= gives the text
-  selected, or NIL when none is; =check-writable= refuses, in Tuatara's own
-  words, to change a read-only buffer.
+  selected, or NIL when none is; =map-selections= gives each cursor's
+  selection, or the one selection, with its kind (whole lines, text, or a
+  cursor alone); =check-writable= refuses, in Tuatara's own words, to change
+  a read-only buffer.
 - Sentences :: =sentence-end-char-p=, =sentence-closing-char-p= and
   =abbreviation-before-p= (an abbreviation's full stop ends no sentence:
   =*sentence-abbreviations*= and those of =*extra-sentence-abbreviations*=)
@@ -633,7 +635,9 @@ package most often needs:
   =shown-ranges= with =:buffer= the text those rows show, hidden text left
   out, and =buffer-known-line-number= and =buffer-known-line-position=
   translate lines and octets without waiting for a large file's lines to
-  be counted. =remove-highlight-function= stops it. =colour-face= gives the
+  be counted; =buffer-column= gives the column of an octet on its line and
+  =buffer-column-position= the octet of a column, a character a column.
+  =remove-highlight-function= stops it. =colour-face= gives the
   face of a colour of your own, a text colour or a ground (=:extend= to the
   window's edge), made once and kept in every theme; =contrast-ratio=
   measures two colours apart, and =face-attribute= reads a face's colour.

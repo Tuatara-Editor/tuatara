@@ -38,6 +38,7 @@ line and column numbers a person sees start, refusals and the reports of debug m
            #:*secret-at-hand* #:refusal #:refuse
            ;; settings and the values they take
            #:define-setting #:seconds-in-words #:setting-values #:setting-values-words #:setting-value-fault
+           #:setting-obsolete
            #:set-setting #:setting-standard-value #:setting-in-force #:settings-snapshot #:put-back-misfit-settings
            #:settings-watch #:make-settings-watch #:settings-moved-p
            ;; the line and column numbers a person sees and types

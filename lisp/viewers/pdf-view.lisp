@@ -1551,17 +1551,23 @@ the file on the line among those they leave."
              (let* ((typed (read-native-path (format nil "Save ~a to: " suggested) :kind :any
                                              :initial (concatenate 'string (abbreviated-path directory) suggested)
                                              :writing t))
+                    (remote (and typed (remote-name-p typed)))
                     ;; a directory chosen: the file goes in it under the name suggested
                     (target (and typed
-                                 (if (eq (tuatara.io:path-kind typed) :directory)
+                                 (if (if remote
+                                         (uiop:string-suffix-p typed "/")
+                                         (eq (tuatara.io:path-kind typed) :directory))
                                      (concatenate 'string (tuatara.io:slash-ended typed) suggested)
                                      typed))))
                (when (and target
-                          (or (not (tuatara.io:path-stamp target))
+                          ;; on another machine nothing is written over: (2) and so on (COPY-OUT)
+                          (or remote
+                              (not (tuatara.io:path-stamp target))
                               (yes-or-no-p* (format nil "Replace ~a?" (tuatara.io:native-file-name target))
                                             :details (format nil "~a exists." target))))
                  ;; the directory offered made only once a file is saved in it
-                 (when (and (null (tuatara.io:path-stamp directory)) (tuatara.io:path-within-p target directory))
+                 (when (and (not remote) (null (tuatara.io:path-stamp directory))
+                            (tuatara.io:path-within-p target directory))
                    (ignoring-errors-reported ("making ~a" directory)
                      (tuatara.io:make-directory directory)))
                  (pdf-view-task view list (format nil "Taking ~a out" shown)
@@ -1574,10 +1580,24 @@ the file on the line among those they leave."
                                        :input fd :output-limit (* 64 1024 1024))
                                     (if (eq outcome :done)
                                         (handling-errors-reported ("saving ~a" target)
-                                            (progn (keeping-untrusted ((pdf-view-path view) target)
-                                                     (tuatara.io:replace-file target output))
-                                                   (format nil "Saved ~a (~:d octets), not opened"
-                                                           target (length output)))
+                                            (if remote
+                                                ;; a directory there named without its / takes the name suggested
+                                                (let ((into (if (eq :directory
+                                                                    (multiple-value-bind (host there)
+                                                                        (remote-name-parts target)
+                                                                      (remote-kind (remote-attributes host there))))
+                                                                (remote-join target suggested)
+                                                                target)))
+                                                  (multiple-value-bind (words written)
+                                                      (copy-out into (constantly output))
+                                                    (if written
+                                                        (format nil "Saved ~a (~:d octets), not opened"
+                                                                written (length output))
+                                                        words)))
+                                                (progn (keeping-untrusted ((pdf-view-path view) target)
+                                                         (tuatara.io:replace-file target output))
+                                                       (format nil "Saved ~a (~:d octets), not opened"
+                                                               target (length output))))
                                           (error (e) (format nil "~a could not be saved: ~a" shown e)))
                                         (format nil "~a could not be taken out: ~a" shown
                                                 (sandbox-outcome-words outcome said :label detach)))))

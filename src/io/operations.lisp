@@ -466,6 +466,13 @@ why the copy stopped."
           (remove-file aside)
           (rename-checked aside path)))))
 
+(defun name-with-type (name type)
+  "NAME, a file's name, with .TYPE put after it when TYPE is given and NAME,
+not empty, lacks it (ending in another or in none); else NAME."
+  (if (and type (plusp (length name)) (not (string-equal (native-file-type name) type)))
+      (concatenate 'string name "." type)
+      name))
+
 (defun new-file-target (path verb &key type)
   "Where a new file asked for as PATH, a native name, is to be written: two
 values, its directory and its name, .TYPE put after a name that lacks it when
@@ -475,10 +482,7 @@ in (WRITING-REFUSAL). Looks at the directory, so it is called in the
 background for a path that may be slow to reach. The file is then made by
 CALL-WITH-FREE-FILE, never over one there."
   (let* ((directory (and path (parent-path path)))
-         (name (and path (native-file-name path)))
-         (name (if (and type name (plusp (length name)) (not (string-equal (native-file-type name) type)))
-                   (concatenate 'string name "." type)
-                   name)))
+         (name (and path (name-with-type (native-file-name path) type))))
     (cond ((or (null path) (zerop (length name))) (values nil (format nil "No file named: nothing ~a" verb)))
           ((not (eq :directory (path-kind directory)))
            (values nil (format nil "~a is not a directory: nothing ~a" directory verb)))

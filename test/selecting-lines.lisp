@@ -49,3 +49,47 @@ selection's delete, a folded headline whole with its body.")
               (session-text (nth-value 1 (run-keys-in-turns '("V j j j t I X C-g" "") :text text
                                                                                         :folds '((6 . 18)))))
               "limit ~d" limit))))))
+
+(defun selections-after-keys (turns &rest keys)
+  "The selections MAP-SELECTIONS gives after the key sequences TURNS, each a
+list (START END KIND), in a session RUN-KEYS-IN-TURNS runs with KEYS."
+  (let ((seen '()))
+    (apply #'run-keys-in-turns
+           (append turns (list (lambda ()
+                                 (tuatara.defaults::map-selections (lambda (&rest selection) (push selection seen))
+                                                                   (tuatara.defaults::current-buffer)))
+                               ""))
+           keys)
+    (nreverse seen)))
+
+(define-test (selecting-lines each-selection-with-its-kind)
+  ;; the selections a package acts on: point, selected text, whole lines, and one for each
+  ;; cursor, those past the limit held out of sight among them
+  (with-modal-layer
+    (let ((text (format nil "abcdef~%abcdef~%abcdef~%")))
+      (loop for (turns expected) in '((() ((2 2 :point)))
+                                      (("v l l") ((2 4 :text)))
+                                      (("V j") ((0 14 :lines)))
+                                      (("V j j t") ((0 0 :point) (7 7 :point) (14 14 :point)))
+                                      (("V j j t v l") ((0 1 :text) (7 8 :text) (14 15 :text)))
+                                      (("V j j t V") ((0 7 :lines) (7 14 :lines) (14 21 :lines))))
+            do (is equal expected (selections-after-keys turns :text text :point 2) "~s" turns))
+      (let ((tuatara-user:*cursors-limit* 1))
+        (is equal '((0 0 :point) (7 7 :point) (14 14 :point))
+            (selections-after-keys '("V j j t") :text text :point 2) "past the limit"))))
+  (is equal '((1 5 :text)) (selections-after-keys '() :text "abcdef" :point 5 :mark 1)))
+
+(define-test (selecting-lines selections-dropped-cursors-kept)
+  ;; a command done with the selections ends each of them, leaving every cursor where it is
+  (with-modal-layer
+    (let ((text (format nil "abcdef~%abcdef~%abcdef~%"))
+          (drop (lambda () (tuatara.defaults::drop-selections (tuatara.defaults::current-buffer)))))
+      (loop for (turns kinds) in '((("v l l") (:point))
+                                   (("V j") (:point))
+                                   (("V j j t v l") (:point :point :point))
+                                   (("V j j t V") (:point :point :point)))
+            do (is equal kinds (mapcar #'third (selections-after-keys (append turns (list drop "")) :text text :point 2))
+                   "~s" turns))))
+  (is equal '((5 5 :point))
+      (selections-after-keys (list (lambda () (tuatara.defaults::drop-selections (tuatara.defaults::current-buffer))) "")
+                             :text "abcdef" :point 5 :mark 1)))

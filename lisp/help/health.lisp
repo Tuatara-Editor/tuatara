@@ -310,12 +310,18 @@ editor's own buffers, never a file's."
 
 (defun setting-faults ()
   "A sentence for each setting whose value is not one of those it declares
-it takes (SETTING-VALUE-FAULT), in the order of their names. The values are
-only looked at: none is refused or set back."
+it takes (SETTING-VALUE-FAULT), and for each setting no longer used
+\(SETTING-OBSOLETE) given another value than its standard one, in the order
+of their names. The values are only looked at: none is refused or set back."
   (let ((faults '()))
     (do-external-symbols (symbol :tuatara-user)
-      (let ((fault (setting-value-fault symbol)))
-        (when fault (push (format nil "~a." fault) faults))))
+      (let ((fault (setting-value-fault symbol)) (obsolete (setting-obsolete symbol)))
+        (when fault (push (format nil "~a." fault) faults))
+        (when (and obsolete (boundp symbol)
+                   (not (equal (symbol-value symbol) (tuatara.runtime:setting-standard-value symbol))))
+          (push (format nil "~(~s~) is no longer used, and goes in ~a: its help says what to set instead."
+                        symbol obsolete)
+                faults))))
     (sort faults #'string<)))
 
 (defun health-problems (check)

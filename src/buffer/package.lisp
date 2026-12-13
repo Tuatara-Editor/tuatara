@@ -27,7 +27,7 @@ modification counters, versions and undo.")
            #:buffer-indexed-p #:buffer-adopt-text #:ensure-indexed #:host-wait-for-index
            #:buffer-splice #:buffer-splice-spans #:buffer-slice #:buffer-lent-p #:*large-edit-octets*
            #:buffer-scan-line #:*line-scan-limit*
-           #:buffer-goto-line #:buffer-column
+           #:buffer-goto-line #:buffer-column #:buffer-column-position
            #:buffer-read-only-p #:check-not-read-only #:hex-view-p
            #:buffer-local #:with-read-only-lifted #:buffer-mapping #:buffer-saved-number #:buffer-content-number
            #:buffer-mark-saved

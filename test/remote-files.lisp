@@ -449,6 +449,25 @@ with a failure and nothing after it, the other writes sent on unanswered.")
                  (is equal "made" (file-text file)))
             (kill-remote-buffers))))))
 
+(define-test (remote-files shown-when-started-with-it)
+  ;; a file on another machine the editor is started with is in the window once read, not the buffer that said it
+  ;; was being read, also when it is read before the window is made (no key waiting, as at a real start)
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((file (concatenate 'string (namestring dir) "started.log"))
+               (name (concatenate 'string "/ssh:box:" file)))
+          (alexandria:write-string-into-file "read at start" file)
+          (unwind-protect
+               (multiple-value-bind (f editor)
+                   (let ((tuatara.defaults::*give-way-after* 10) (tuatara.defaults::*save-wait* 10))
+                     (session-from-arguments (list name) :directory dir :until (lambda () (remote-buffer-of name))))
+                 (declare (ignore f))
+                 (let ((shown (shown-buffer editor)))
+                   (true (tuatara.buffer:live-buffer-p shown) "~a" (tuatara.buffer:buffer-name shown))
+                   (is eq (remote-buffer-of name) shown)))
+            (kill-remote-buffers))))))
+
 (define-test (remote-files evidence-server-read-only)
   ;; a directory there named in *evidence-directories* opens safely and is never written
   (if (null (sftp-server-program))
@@ -3710,3 +3729,56 @@ file descriptor."
                    (true (search "could not be made beside it" why) "~a" why)
                    (is string= "new text" (file-text (sb-ext:parse-native-namestring target))))
               (sb-posix:close fd)))))))
+
+(define-test (remote-files copies-out-offered-on-its-machine)
+  ;; a file made from one there is offered beside it there, also when asked with the copy here, and in evidence
+  ;; in the home there; it is written there through SFTP under a free name, never in evidence, and read back
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (name (concatenate 'string "/ssh:box:" there "data.csv"))
+               (kept tuatara-user:*copy-out-directory*))
+          (alexandria:write-string-into-file (format nil "a,b~%") (concatenate 'string there "data.csv"))
+          (unwind-protect
+               (flet ((offered (path) (tuatara.defaults::copy-out-directory path))
+                      (written (path) (tuatara.defaults::copy-out path (lambda () (format nil "# colours~%x~%")))))
+                 (setf tuatara-user:*copy-out-directory* "~/")
+                 (is string= (concatenate 'string "/ssh:box:" there) (offered name))
+                 (remote-session (visit-keys name) (list :until (lambda () (remote-buffer-of name))))
+                 (let ((copy (tuatara.buffer:buffer-file (remote-buffer-of name))))
+                   (is string= name (tuatara.defaults::copy-out-source-name (tuatara.io:native copy)))
+                   (is string= (concatenate 'string "/ssh:box:" there) (offered (tuatara.io:native copy))))
+                 (let ((target (concatenate 'string "/ssh:box:" there "data.csv.rowpaint")))
+                   (true (search "data.csv.rowpaint" (written target)))
+                   (true (search "data.csv (2).rowpaint" (written target)))
+                   (is string= (format nil "# colours~%x~%") (file-text (concatenate 'string there "data.csv.rowpaint")))
+                   (is = #o600 (logand #o777 (sb-posix:stat-mode
+                                              (sb-posix:stat (concatenate 'string there "data.csv (2).rowpaint")))))
+                   (multiple-value-bind (fields lines) (tuatara.defaults::read-copied-out-file target "# colours")
+                     (is equal '() fields)
+                     (is equal '("x") lines)))
+                 ;; a name there taken from the question as typed, its ~ left for that machine
+                 (is string= "/ssh:box:~/more.rowpaint"
+                     (tuatara.io:native (tuatara.io:expand-path "/ssh:box:~/more.rowpaint")))
+                 (with-evidence-directories ((list (concatenate 'string "/ssh:box:" there)))
+                   (is string= "/ssh:box:~/" (offered name))
+                   (true (search "nothing written" (written (concatenate 'string "/ssh:box:" there "more.rowpaint"))))
+                   (false (probe-file (concatenate 'string there "more.rowpaint"))))
+                 ;; a link there leading into evidence is evidence too: neither offered nor written in
+                 (let ((seized (concatenate 'string there "seized/")) (link (concatenate 'string there "out")))
+                   (ensure-directories-exist seized)
+                   (sb-posix:symlink seized link)
+                   (with-evidence-directories ((list (concatenate 'string "/ssh:box:" seized)))
+                     (false (tuatara.defaults::remote-directory-writable-p "box" (concatenate 'string link "/")))
+                     (true (search "nothing written"
+                                   (written (concatenate 'string "/ssh:box:" link "/notes.rowpaint"))))
+                     (false (probe-file (concatenate 'string seized "notes.rowpaint")))))
+                 ;; a file there larger than asked for is refused before it is brought here
+                 (multiple-value-bind (fields why)
+                     (tuatara.defaults::read-copied-out-file (concatenate 'string "/ssh:box:" there "data.csv.rowpaint")
+                                                             "# colours" :most-octets 4)
+                   (false fields)
+                   (true (search "holds more than" why) "~a" why)))
+            (setf tuatara-user:*copy-out-directory* kept)
+            (kill-remote-buffers))))))

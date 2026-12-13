@@ -1308,6 +1308,25 @@ before BYTE, so that no more than that is read."
                (cond (newline (tuatara.text:rope-count-chars rope (1+ newline) byte))
                      ((zerop near) (tuatara.text:rope-count-chars rope 0 byte))))))))
 
+(defun buffer-column-position (buffer line-start column)
+  "The octet COLUMN characters into the line of BUFFER that starts at
+LINE-START, counting as BUFFER-COLUMN does (a tab one character, an octet
+that is not UTF-8 one), or the line's end (BUFFER-LINE-END) when the line is
+shorter; the inverse of BUFFER-COLUMN on that line. Complexity: O(log n) from
+the counts, or, while they are being made, O(COLUMN log n) by reading the
+line."
+  (let ((rope (buffer-text buffer)) (end (buffer-line-end buffer line-start)))
+    (if (tuatara.text:rope-indexed-p rope)
+        (let ((char (+ (tuatara.text:byte->char rope line-start) column)))
+          (if (>= char (tuatara.text:byte->char rope end))
+              end
+              (tuatara.text:char->byte rope char)))
+        (let ((at line-start))
+          (loop repeat column
+                while (< at end)
+                do (setf at (tuatara.text:rope-next-boundary rope at)))
+          (min at end)))))
+
 ;;; Buffer-local variables
 
 (defun buffer-local (buffer name &optional default)

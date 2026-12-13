@@ -47,6 +47,24 @@ extension and #! line, the mode name in the mode line, CSV colours and the colum
   (is equal '(nil nil "<!--" "-->")
       (multiple-value-list (tuatara.modes:mode-comment-style (make-instance 'tuatara.defaults::html-mode)))))
 
+(define-test (modes keys-for-every-mode-in-a-buffer-without-one)
+  ;; a buffer given no major mode (a new one from C-x b, a copy of a file read from another machine) has the keys
+  ;; bound for every mode in fundamental-mode's keymap, as a package binds its own
+  (let ((keymap (tuatara.modes:mode-keymap 'tuatara.modes:fundamental-mode))
+        (keys (tuatara.frontend:parse-key-sequence "C-c z q"))
+        (name "no-mode-given"))
+    (tuatara.command:define-key keymap keys 'keys-for-every-mode)
+    (unwind-protect
+         (multiple-value-bind (f editor) (auto-save-session (list (format nil "C-x b ~a RET" (typed-keys name))))
+           (declare (ignore f))
+           (let ((buffer (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
+             (is string= name (tuatara.buffer:buffer-name buffer))
+             (false (tuatara.buffer:buffer-local buffer :major-mode) "no mode given")
+             (is eq 'keys-for-every-mode (tuatara.command:resolve-keys editor keys))))
+      (tuatara.command:unbind-commands-if (lambda (command) (eq command 'keys-for-every-mode)) keymap)
+      (let ((buffer (tuatara.buffer:find-buffer name)))
+        (when buffer (tuatara.buffer:kill-buffer buffer))))))
+
 (define-test (modes interpreter-kept-by-its-first-mode)
   ;; a #! program two modes could claim stays the first's: a Haskell script opens in Haskell mode, not in the
   ;; literate Haskell made from it; no program is named by two modes

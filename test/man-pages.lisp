@@ -56,7 +56,8 @@ there is none."
     (true (search "mergetool.tuatara.cmd" page)))))
 
 (define-test (man-pages every-setting)
-  ;; every setting the starter init file lists is on the page of the init file, with a sentence
+  ;; every setting the starter init file lists is on the page of the init file, with a sentence; an obsolete one is
+  ;; in neither
   (with-man-pages (directory)
    (let ((page (man-pages-text directory "tuatara-init.5"))
          (listed (apply #'append (mapcar #'rest (tuatara.program::starter-settings)))))
@@ -70,7 +71,8 @@ there is none."
             (true (and next (< (1+ next) (length page)) (char/= (char page (1+ next)) #\.))
                   "~a has a sentence" symbol)))))
     (do-external-symbols (symbol :tuatara-user)
-      (when (and (boundp symbol) (eq :special (sb-int:info :variable :kind symbol)))
+      (when (and (boundp symbol) (eq :special (sb-int:info :variable :kind symbol))
+                 (not (tuatara.runtime:setting-obsolete symbol)))
         (true (member symbol listed) "~a is in the starter, so on the page" symbol))))))
 
 (define-test (man-pages every-kept-file)

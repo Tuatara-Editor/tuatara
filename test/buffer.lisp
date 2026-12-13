@@ -170,6 +170,28 @@
     (is = 7 (column-by-steps b 4 3))
     (is = 9 (column-by-steps b 4 50))))
 
+(define-test (buffer column-position-inverts-column)
+  ;; each column of lines with tabs, characters of several octets and octets that are not UTF-8, counted or not
+  (let ((octets (concatenate '(vector (unsigned-byte 8))
+                             (map 'vector #'char-code (format nil "a~cb" #\Tab)) #(195 169 228 184 173 10)
+                             #(255 120 254 10) #(10) (map 'vector #'char-code "end"))))
+    (with-temp-file (path (coerce octets '(simple-array (unsigned-byte 8) (*))))
+      (dolist (counted '(t nil))
+        (let ((rope (tuatara.text:open-file-rope (namestring path))))
+          (with-test-buffer (b "*columns*" :text (if counted (tuatara.text:index-rope rope) rope))
+            (is eq counted (and (tuatara.buffer:buffer-indexed-p b) t))
+            (loop for line-start in '(0 9 13 14)
+                  for end = (tuatara.buffer:buffer-line-end b line-start)
+                  do (loop for at = line-start then (tuatara.text:rope-next-boundary (tuatara.buffer:buffer-text b) at)
+                           for column from 0
+                           do (is = at (tuatara.buffer:buffer-column-position b line-start column)
+                                  "column ~d of the line at ~d, counted ~a" column line-start counted)
+                              (is = column (tuatara.buffer:buffer-column b at))
+                           until (>= at end))
+                     ;; past the line's end: its end
+                     (is = end (tuatara.buffer:buffer-column-position b line-start 50))
+                     (is = end (tuatara.buffer:buffer-column-position b line-start 100000000000)))))))))
+
 (define-test (buffer file-round-trip)
   (let* ((s (random-text 30000)) (octets (to-octets s)))
     (with-temp-file (path octets)

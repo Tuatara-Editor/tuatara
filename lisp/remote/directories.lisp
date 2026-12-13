@@ -259,18 +259,20 @@ name no entry can have (TUATARA.IO:ENTRY-NAME-P)."
       (loop for (name nil size own) in (tuatara.io:directory-entries directory)
             collect (list name (local-kind-word own) size))))
 
-(defun remote-copy-down (from to)
+(defun remote-copy-down (from to &key most)
   "Copy the file FROM, on another machine, to TO, a new name here, readable
 by you alone: read into a new file beside TO, given TO's name once whole,
 never over a file there; taken away when the copy fails or is stopped, or the
-file system here has no room for it (REMOTE-DOWNLOAD's ROOM)."
+file system here has no room for it (REMOTE-DOWNLOAD's ROOM). With MOST, a
+file the server says holds more octets as it is opened is refused before any
+is read, and no more is read than it said (REMOTE-DOWNLOAD)."
   (multiple-value-bind (host path) (remote-name-parts from)
     (multiple-value-bind (fd temporary)
         (tuatara.io:create-free-file (tuatara.io:parent-path to)
                                      (lambda (n) (format nil ".~a.~d.part" (tuatara.io:native-file-name to) n)))
       (let ((done nil))
         (unwind-protect
-             (progn (unwind-protect (remote-download host path fd :room temporary) (sb-posix:close fd))
+             (progn (unwind-protect (remote-download host path fd :room temporary :most most) (sb-posix:close fd))
                     (tuatara.io:rename-path temporary to)
                     (setf done t))
           (unless done
@@ -302,6 +304,30 @@ export made from a file there is sent back beside it as."
   (remote-upload-from from to (lambda (attributes)
                                 (and attributes (not (eq (remote-kind attributes) :file))
                                      "something that is no file is there"))))
+
+(defun read-remote-copied-out-file (name most-octets read)
+  "What READ, a function of a native name, gives for a private copy here of
+the file NAME names on another machine, /ssh:HOST:/path, taken away after:
+for READ-COPIED-OUT-FILE. NIL, with the words saying why, as that function
+gives them, when it is not there, is a symbolic link (never followed), no
+regular file, or holds more than MOST-OCTETS octets, which is then not
+brought here. For work in the background. Complexity: O(the file's size)."
+  (multiple-value-bind (host path) (remote-name-parts name)
+    (let ((attributes (remote-attributes host path :follow nil))
+          (shown (escape-controls (tuatara.io:native-file-name path))))
+      (case (and attributes (remote-kind attributes))
+        ((nil) (values nil (format nil "~a is not there" shown)))
+        (:link (values nil (format nil "~a is a symbolic link: not read" shown)))
+        (:file (if (> (or (getf attributes :size) 0) most-octets)
+                   (values nil (format nil "~a holds more than ~a: not read" shown
+                                       (tuatara.text:octets-words most-octets)))
+                   (let ((directory (new-private-directory (private-cache-directory "remote/"))))
+                     (unwind-protect
+                          (let ((copy (tuatara.io:path-join directory (tuatara.io:native-file-name path))))
+                            (remote-copy-down name copy :most most-octets)
+                            (funcall read copy))
+                       (delete-private-directory directory)))))
+        (t (values nil (format nil "~a is not a regular file: not read" shown)))))))
 
 (defun remote-copy-file (from to)
   "Copy the file FROM to TO, a new name, either or both on another machine;
