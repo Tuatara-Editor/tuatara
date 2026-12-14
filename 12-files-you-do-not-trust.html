@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -57,25 +57,25 @@ found where they are on the machine at hand:</p>
 <p>Two more kinds of file are untrusted wherever they are. The copies of outside
 files Tuatara keeps in its cache (those it hands to the desktop's programs,
 those read from other machines, those given to programs shut in, and what a
-package writes there, such as the messages of a mailbox) are untrusted. So is
-a file marked as come from outside, or in a directory so marked. Firefox and
+package writes there, such as the messages of a mailbox) are untrusted. So is a
+file marked as come from outside, or in a directory so marked. Firefox and
 Chromium give what they download the extended attribute <code>user.xdg.origin.url</code>,
 which stays with the file when you move it on the same drive. Tuatara gives it
 to what it makes from an untrusted file: what rimu copies, moves or hard-links
 out of your downloads, what it unpacks from an archive there, what it copies
 from another machine not on your list of trusted servers, a file saved out of
 such a PDF, what gpg decrypts or signs of such a file, and the directory a
-package's program shut in writes in. So an archive downloaded and unpacked
-into <code>~/Work/</code> stays untrusted, and so does a project made of it or holding it
-at its top: its git, language servers and builds run nothing until you trust
-it. Where the drive keeps no extended attributes, and for a hard link to
-evidence or evidence moved out, on which nothing is ever written, Tuatara
-remembers such a file in the list <code>from-outside</code> in its state directory
-instead, every one kept until you take its line out. Tuatara reads the mark
-without changing the file's times. To trust such a file, take the mark away
-with <code>setfattr -x user.xdg.origin.url FILE</code> (or from the directory holding
-it), or copy it with a program other than Tuatara that leaves the mark
-behind.</p>
+package's program shut in writes in. So an archive downloaded and unpacked into
+<code>~/Work/</code> stays untrusted, and so does a project made of it or holding it at its
+top: its git, language servers and builds run nothing until you trust it. The
+top is not looked through when it holds more than 2000 entries; such a project
+is not trusted until you say so. Where the drive keeps no extended attributes,
+and for a hard link to evidence or evidence moved out, on which nothing is ever
+written, Tuatara remembers such a file in the list <code>from-outside</code> in its state
+directory instead, every one kept until you take its line out. Tuatara reads the
+mark without changing the file's times. To trust such a file, take the mark away
+with <code>setfattr -x user.xdg.origin.url FILE</code> (or from the directory holding it),
+or copy it with a program other than Tuatara that leaves the mark behind.</p>
 <p>Clone or download what others made into one of these directories, or add the
 directory you keep such things in:</p>
 <pre class="ex">(setf *untrusted-directories*
@@ -144,16 +144,16 @@ are shown by their codes. Control characters and terminal escape sequences are
 shown as text, such as <code>^[</code>, and do nothing. The line and paragraph separators
 are shown by their codes, <code>&lt;2028&gt;</code> and <code>&lt;2029&gt;</code>, in every buffer, so that no
 text is drawn on the row below. A file name from elsewhere shows each of these
-by its code in lists, prompts and messages, the tags of a flag apart. So does
-what a program or an error says when it is kept to one line, in a message or
-the debug log, a line separator or a mark that turns text round among it. Text
-copied in Tuatara on another machine and pasted here loses only the marks that
-turn text round and the zero-width characters that belong to no language's
-text (U+200B, U+2060 to U+2064 and the byte-order mark). A soft hyphen or a
-blank Braille character in it is kept, and so is a file on a server whose name
-holds one. That does not close every way of hiding text. Variation selectors
-and spaces such as the no-break space are drawn as they are, and a letter of
-another alphabet that looks like a Latin one is not marked.</p>
+by its code in lists, prompts, messages and the mode line, the tags of a flag
+apart. So does what a program or an error says when it is kept to one line, in
+a message or the debug log, a line separator or a mark that turns text round
+among it. Text copied in Tuatara on another machine and pasted here loses only
+the marks that turn text round and the zero-width characters that belong to no
+language's text (U+200B, U+2060 to U+2064 and the byte-order mark). A soft
+hyphen or a blank Braille character in it is kept, and so is a file on a server
+whose name holds one. That does not close every way of hiding text. Variation
+selectors and spaces such as the no-break space are drawn as they are, and a
+letter of another alphabet that looks like a Latin one is not marked.</p>
 <p>There are four ways to open a file safely.</p>
 <ul>
 <li><kbd>C-u C-x C-f</kbd>, a count before the ordinary command, asks for a file and opens
@@ -395,7 +395,9 @@ setting <code>*copy-out-directory*</code> says where: a directory, <code>&quot;~
 over ssh both places are on that file's machine, <code>/ssh:HOST:/dir/</code> and
 <code>/ssh:HOST:~/</code>, and the copy is written there, so nothing is brought here;
 <code>:downloads</code> alone brings it here. A copy there is never written over a file:
-<code>(2)</code> and so on is put in its name, and it is readable by you alone. You can
+<code>(2)</code> and so on is put in its name, and it is readable by you alone. A file
+whose writing fails or is stopped part way is taken away again, so that
+nothing cut short is left under its name. You can
 name another place when asked; a name without <code>/ssh:HOST:</code> is on this
 machine. Where nothing may be written in the place chosen, <code>copied-out/</code> in
 the state directory, kept for you alone, is offered. The older setting
@@ -671,10 +673,10 @@ decoder of yours fails because of it.</p>
 <tbody>
 <tr><td><code>*sandbox*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the programs decoding files for the editor, and LaTeX making PDFs, run shut in, by bubblewrap (bwrap) found on the PATH.</td></tr>
 <tr><td><code>*sandbox-seconds*</code></td><td><code>10</code></td><td>a number of seconds, 1 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The seconds a program decoding a file may run before it is ended, and the processor time it may take.</td></tr>
-<tr><td><code>*sandbox-memory*</code></td><td><code>1073741824</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The memory a program decoding a file may take.</td></tr>
-<tr><td><code>*sandbox-total-memory*</code></td><td><code>2147483648</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The memory all the programs decoding one file may take together.</td></tr>
-<tr><td><code>*sandbox-input-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest file a program decoding files is given.</td></tr>
-<tr><td><code>*sandbox-memory-copy-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest file whose copy for a program decoding it is kept in memory.</td></tr>
+<tr><td><code>*sandbox-memory*</code></td><td><code>1073741824</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The memory a program decoding a file may take.</td></tr>
+<tr><td><code>*sandbox-total-memory*</code></td><td><code>2147483648</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The memory all the programs decoding one file may take together.</td></tr>
+<tr><td><code>*sandbox-input-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest file a program decoding files is given.</td></tr>
+<tr><td><code>*sandbox-memory-copy-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest file whose copy for a program decoding it is kept in memory.</td></tr>
 <tr><td><code>*sandbox-seccomp*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the kernel refuses a program decoding a file the system calls no decoder needs (see the file's header), on x86-64 and AArch64.</td></tr>
 <tr><td><code>*format-in-sandbox*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether formatters run shut in the sandbox.</td></tr>
 <tr><td><code>*syntax-helper-unconfined*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether the grammars run, where there is no sandbox, for the files of projects you trust, in a program of their own that is not shut in.</td></tr>

@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -288,7 +288,9 @@ says nothing about a number does not use one.</p>
 <p><kbd>C-q</kbd> reads the next key and puts in the character it stands for, whatever that
 key does otherwise. <kbd>C-q TAB</kbd> puts in a real tab character. <kbd>C-q C-l</kbd> puts in a
 form feed, the character that ends a page, and <kbd>C-q RET</kbd> puts in a carriage
-return. A number first puts the character in that many times.</p>
+return. A number first puts the character in that many times. A number so large that
+it would fill the buffer is refused once you have given the character, and 0
+types nothing.</p>
 <p>For letters your keyboard lacks there are three ways. You can type a character
 by its Unicode name with <kbd>C-x 8 RET</kbd>, by a digraph (two keys that stand for one
 character) with <kbd>C-x 8 &amp;</kbd>, or by an input method that changes what keys type

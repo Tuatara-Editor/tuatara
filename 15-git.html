@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -381,7 +381,7 @@ an <code>N</code> means none.</p>
 <tr><td>none</td><td><kbd>c</kbd>, <kbd>C-c c</kbd></td><td><code>git-commit-menu</code></td><td>Open the commit menu: write a commit, amend, reword or extend the last one, or make one fixing up or squashed into another; its switches go to git commit.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-commit</kbd></td><td><code>git-commit</code></td><td>Write a commit of what is staged: its message in a buffer of its own, what is staged listed under it as comments; C-c C-c commits it, C-c C-k gives it up.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-c</kbd></td><td><code>git-commit-finish</code></td><td>Commit with the message of this buffer (what it says of the commit below the message left out, a line beginning with # in the message kept), as git commit does with your settings (a signature among them) and the arguments the commit was begun with (–amend for an amended one), and close it.</td></tr>
-<tr><td>none</td><td><kbd>C-c C-k</kbd></td><td><code>git-commit-cancel</code></td><td>Give up this commit's message: nothing is committed.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-k</kbd></td><td><code>git-commit-cancel</code></td><td>Give up this commit's message: nothing is committed; in a note, nothing is written.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-commit-amend</kbd></td><td><code>git-commit-amend</code></td><td>Amend the last commit: what is staged goes into it, and its message, written in a buffer to begin with, is written again; C-c C-c amends it.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-commit-reword</kbd></td><td><code>git-commit-reword</code></td><td>Reword the last commit: its message, written in a buffer to begin with, is written again, nothing staged going into it; C-c C-c rewords it.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-commit-extend</kbd></td><td><code>git-commit-extend</code></td><td>Extend the last commit with what is staged, its message as it is.</td></tr>
@@ -495,7 +495,7 @@ files that are not in git is <kbd>M-x diff-files</kbd>, described in chapter 9.<
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*differences-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of differences shown.</td></tr>
+<tr><td><code>*differences-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of differences shown.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -540,7 +540,8 @@ it out. <kbd>b x</kbd> moves a branch to another commit. <kbd>b u</kbd> sets a b
 upstream. <kbd>b s</kbd> is for the day you find you have been committing on <code>main</code>
 when you meant to use a branch: it makes a new branch with the commits you
 have not pushed, checks it out, and puts <code>main</code> back to where its upstream
-is.</p>
+is. If <code>main</code> gets another commit while the name is asked for, it stays
+where it is; if you check out another branch meanwhile, nothing is done.</p>
 <p><kbd>y</kbd> in the status lists every branch, every branch of the remotes and every
 tag, each with the commit it is at. <kbd>RET</kbd> on a line shows its log, and <kbd>o</kbd>
 shows it in another window with the list kept selected.</p>
@@ -1162,14 +1163,17 @@ files are listed in the last section of the status.</p>
 <h3 id="notes-on-commits"><span class="num">15.15.4</span> Notes on commits</h3>
 <p>A note is a remark attached to a commit after the fact, without changing the
 commit. <kbd>T T</kbd> writes one, for the commit on the cursor's line or one you
-name.</p>
+name, in a buffer of its own as a commit's message is written, the note so
+far there to begin with: <kbd>C-c C-c</kbd> writes it, <kbd>C-c C-k</kbd> gives it up. The
+note goes on the commit you named when you asked, even when you commit
+meanwhile.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>T</kbd>, <kbd>C-c T</kbd></td><td><code>git-notes-menu</code></td><td>Open the notes menu: write a note on a commit, take one away, or prune those on commits gone.</td></tr>
-<tr><td>none</td><td><kbd>M-x git-notes-edit</kbd></td><td><code>git-notes-edit</code></td><td>Write a note on a commit asked for (the one on point's line first, else HEAD), its note so far shown to begin with: a note says more of a commit without changing it.</td></tr>
+<tr><td>none</td><td><kbd>M-x git-notes-edit</kbd></td><td><code>git-notes-edit</code></td><td>Write a note on a commit asked for (the one on point's line first, else HEAD) in a buffer of its own, as a commit's message is written, its note so far there to begin with: C-c C-c writes it, C-c C-k gives it up.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-notes-remove</kbd></td><td><code>git-notes-remove</code></td><td>Take away the note on a commit asked for.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-notes-prune</kbd></td><td><code>git-notes-prune</code></td><td>Take away the notes on commits the repository no longer has.</td></tr>
 </tbody></table></div>
@@ -1177,7 +1181,9 @@ name.</p>
 <p>A patch is a commit written out as a file, to send to someone by mail or on a
 stick. In the patch menu, <kbd>W c</kbd> writes commits as patch files and <kbd>W a</kbd>
 applies a patch file to your files. The full menu's <kbd>W s</kbd> saves your
-uncommitted changes as a patch. The menu under <kbd>w</kbd> takes patch files in as
+uncommitted changes as a patch, new files git does not track among them
+(those it ignores left out, and a repository of its own inside yours, which
+it names). The menu under <kbd>w</kbd> takes patch files in as
 commits, with their authors and messages: <kbd>w w</kbd> starts, and <kbd>w c</kbd> and <kbd>w a</kbd>
 go on or stop when one does not fit.</p>
 <p>A bundle is a whole repository in a single file, for carrying to a computer
@@ -1191,7 +1197,7 @@ menu.</p>
 <tr><td>none</td><td><kbd>W</kbd>, <kbd>C-c W</kbd></td><td><code>git-patch-menu</code></td><td>Open the patch menu: write commits as patch files, apply a patch file, save the changes not committed as one, or write or check a bundle.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-format-patch</kbd></td><td><code>git-format-patch</code></td><td>Write the commits after a revision asked for as patch files, a commit a file, in a directory asked for; the patch menu's switches number them, add a cover letter, or sign them off (those for applying are left out).</td></tr>
 <tr><td>none</td><td><kbd>M-x git-apply-patch</kbd></td><td><code>git-apply-patch</code></td><td>Apply a patch file asked for to the files, as git apply does; the patch menu's switches stage it too (–index), only stage it (–cached), or join it three ways where it does not fit (those for writing patches are left out).</td></tr>
-<tr><td>none</td><td><kbd>M-x git-save-patch</kbd></td><td><code>git-save-patch</code></td><td>Save every change not committed, staged or not, as a new patch file asked for, its octets as git writes them.</td></tr>
+<tr><td>none</td><td><kbd>M-x git-save-patch</kbd></td><td><code>git-save-patch</code></td><td>Save every change not committed, staged or not, files not tracked as new ones, as a new patch file asked for, its octets as git writes them; ignored files are left out, and so is a repository inside this one that git does not track, which is said.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-bundle-create</kbd></td><td><code>git-bundle-create</code></td><td>Write the whole repository, every branch and tag, as a single bundle file asked for: one file to carry it, from which it can be cloned.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-bundle-verify</kbd></td><td><code>git-bundle-verify</code></td><td>Check a bundle file asked for: whether this repository has what it needs to take it in.</td></tr>
 </tbody></table></div>

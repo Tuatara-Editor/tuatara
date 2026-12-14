@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -552,7 +552,7 @@ file or from a window's editor.</p>
 </thead>
 <tbody>
 <tr><td><code>*tui-pictures*</code></td><td><code>:auto</code></td><td>:auto, t, nil</td><td>Whether pictures (a preview of an image, a PDF's pages) are shown in the terminal.</td></tr>
-<tr><td><code>*picture-memory*</code></td><td><code>4294967296</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most memory the program drawing a large picture is given.</td></tr>
+<tr><td><code>*picture-memory*</code></td><td><code>4294967296</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most memory the program drawing a large picture is given.</td></tr>
 </tbody></table></div>
 <h2 id="pdfs"><span class="num">16.6</span> PDFs</h2>
 <p>A PDF is a document fixed on its pages: a bank statement, a manual, a form
@@ -800,7 +800,7 @@ full.</p>
 </thead>
 <tbody>
 <tr><td><code>*office-view-pages*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether a Word document, an Excel workbook or a PowerPoint presentation (and the older and OpenDocument kinds of them) opens as its pages.</td></tr>
-<tr><td><code>*office-note-size-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most characters a note read from an office file may have.</td></tr>
+<tr><td><code>*office-note-size-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most characters a note read from an office file may have.</td></tr>
 <tr><td><code>*office-value-length-limit*</code></td><td><code>2000</code></td><td>a whole number, 1 or more</td><td>The most characters of one value an office file's note shows.</td></tr>
 </tbody></table></div>
 <h2 id="what-a-file-says-of-itself"><span class="num">16.8</span> What a file says of itself</h2>

@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -397,7 +397,9 @@ removes it when the save is complete. If the computer loses power in the middle
 of the writing, your file is half saved until Tuatara opens it again. The next
 time you open, save or revert it, Tuatara puts the old contents back from the
 journal and tells you that a save was cut short. Another program that reads
-the file before then, a backup for one, may see it half saved.</p>
+the file before then, a backup for one, may see it half saved. If the journal
+cannot be removed once the file is put back, the file is still whole, and you
+are told that the journal is left beside it.</p>
 <p>A journal is used only when Tuatara itself began that save: each save of this
 kind leaves a note in <code>journals/</code> in Tuatara's state directory while its
 journal is there. A file of that name that no save here made, one put on a
@@ -490,8 +492,8 @@ still. There is rarely a reason to change it.</p>
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*auto-save-size-limit*</code></td><td><code>268435456</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest buffer auto-saved, in octets.</td></tr>
-<tr><td><code>*undo-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most memory, in octets, the undo history of one buffer may hold.</td></tr>
+<tr><td><code>*auto-save-size-limit*</code></td><td><code>268435456</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest buffer auto-saved, in octets.</td></tr>
+<tr><td><code>*undo-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most memory, in octets, the undo history of one buffer may hold.</td></tr>
 <tr><td><code>*idle-collection-seconds*</code></td><td><code>0.3</code></td><td>nil, or a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>How long you leave the editor alone before the garbage made since the last collection is collected, so the pause comes while you think, not between two keys.</td></tr>
 <tr><td><code>*typing-pause*</code></td><td><code>1/2</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The seconds without a key typed before work over a text too large to go through at each key starts.</td></tr>
 </tbody></table></div>

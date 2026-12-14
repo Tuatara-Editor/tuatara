@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -640,9 +640,18 @@ file stops when you kill its buffer.</p>
 asks where the result goes: <kbd>h</kbd> a directory here, which it then asks for, or
 <kbd>t</kbd> beside the file on its machine. The export is made in a directory of its
 own in the cache, never beside the copy, and then copied or sent where you
-said, over a file of that name. The echo area says where it went. A note on
-another machine kept by <kbd>M-x org-store-link</kbd> is a <code>file:/ssh:</code> link to it
-there, not a <code>denote:</code> link, which would look for it among your notes here.</p>
+said, over a file of that name. In a directory here it asks first when a file
+of that name is there that no export of the file made. Beside the file on its
+machine, it asks first when <code>#+export_file_name:</code> gives the result another
+name than the file's. A name in <code>#+export_file_name:</code> that leads out of the
+export's directory in the cache (a whole path, <code>~/</code> or <code>../</code>) is asked about
+before anything is written there, and an evidence directory is refused. Of
+a LaTeX file only the PDF goes there:
+the LaTeX file itself is copied for the export once its save is done, and
+never sent back over the file it came from. The echo area says where it
+went. A note on another machine kept by <kbd>M-x org-store-link</kbd> is a
+<code>file:/ssh:</code> link to it there, not a <code>denote:</code> link, which would look for it
+among your notes here.</p>
 <h3 id="the-first-time-you-meet-a-machine"><span class="num">9.9.2</span> The first time you meet a machine</h3>
 <p>When ssh meets a machine for the first time it asks if you trust it. Tuatara
 asks the same question. While the question is open, a buffer below the windows
@@ -749,7 +758,7 @@ and are never saved. Chapter 12 describes it.</p>
 </thead>
 <tbody>
 <tr><td><code>*remote-seconds*</code></td><td><code>30</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>Seconds a server reached for its files (/ssh:HOST:/path) has to answer each request, and ssh to connect.</td></tr>
-<tr><td><code>*remote-preview-size-limit*</code></td><td><code>20000000</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets a file on another machine may hold to be shown in the preview of its list (M-x list-toggle-preview).</td></tr>
+<tr><td><code>*remote-preview-size-limit*</code></td><td><code>20000000</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets a PDF, an image or an Office document on another machine may hold to be shown in the preview of its list (M-x list-toggle-preview).</td></tr>
 </tbody></table></div>
 <h3 id="the-cache"><span class="num">9.9.5</span> The cache</h3>
 <p>Some work takes long to do and is worth keeping: a large file fetched from a

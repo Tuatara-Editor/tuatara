@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -613,7 +613,7 @@ searched from the disk, more slowly, so none is left out.</p>
 <tr><td><code>*no-file-directory*</code></td><td><code>&quot;~/&quot;</code></td><td>nil, or a directory's name</td><td>The directory of a buffer with no file (<strong>scratch</strong>, the lists).</td></tr>
 <tr><td><code>*search-files-min-input*</code></td><td><code>3</code></td><td>a whole number, 0 or more</td><td>How many characters search-in-files and search-in-formatted wait for before searching.</td></tr>
 <tr><td><code>*search-files-lines-limit*</code></td><td><code>2000</code></td><td>a whole number, 1 or more</td><td>The most matching lines search-in-files and search-in-formatted list.</td></tr>
-<tr><td><code>*search-files-limit*</code></td><td><code>134217728</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of text kept in memory for a search of many files.</td></tr>
+<tr><td><code>*search-files-limit*</code></td><td><code>134217728</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of text kept in memory for a search of many files.</td></tr>
 <tr><td><code>*indexed-files-most*</code></td><td><code>100000</code></td><td>a whole number, 1 or more</td><td>The most files of a directory whose text a search of it holds in memory, or a directory kept read keeps (<strong>INDEXED-DIRECTORIES</strong>).</td></tr>
 <tr><td><code>*search-results-save-files*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the files that lines found by M-x search-in-files are written back into are saved (M-x search-results-finish).</td></tr>
 <tr><td><code>*preview-file-search*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether searching the files of a project or a directory shows the line selected in the window you are in.</td></tr>

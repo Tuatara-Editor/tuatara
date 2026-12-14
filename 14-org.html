@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -791,8 +791,11 @@ the line: the file is saved at once when it is one of
 <code>*org-agenda-autosave-files*</code>, the agenda is drawn again, and <kbd>u</kbd> in the
 agenda undoes the change.</p>
 <h3 id="being-told-on-the-desktop"><span class="num">14.6.3</span> Being told on the desktop</h3>
-<p>Give a heading the tag <code>notify</code> and Tuatara shows a notification on your
-desktop as its time comes, for as long as Tuatara is running. It tells you
+<p>Name a tag in <code>*org-notify-tag*</code>, as <code>(setf *org-notify-tag* &quot;notify&quot;)</code>, and
+give a heading that tag: Tuatara shows a notification on your desktop as its
+time comes, for as long as Tuatara is running. The setting is <code>nil</code> as
+standard, and then nothing is told and the agenda is not worked out for it in
+the background. It tells you
 ten minutes before and again at the time. An entry with a date and no time is
 announced at eight in the morning. <code>*org-notify-before*</code> and
 <code>*org-notify-day-time*</code> change both. <code>*org-notify-before*</code> is the number of
@@ -801,13 +804,11 @@ minutes, 10 as standard; <code>0</code> or <code>nil</code> tells only when the 
 (<code>15</code>) or as a time with its unit (<code>15m</code>, <code>1h</code>, <code>1h30m</code>).
 <code>*org-notify-day-time*</code> is the time of day as text, <code>&quot;08:00&quot;</code> as standard, as
 in <code>(setf *org-notify-day-time* &quot;07:30&quot;)</code>; <code>nil</code> means an entry with a date
-and no time is never announced. The tag itself is
-<code>*org-notify-tag*</code>: with <code>(setf *org-notify-tag* &quot;remind&quot;)</code> it is the tag
-<code>remind</code> that Tuatara watches for, and <code>nil</code> turns the notifications off. The notification is shown by the program
+and no time is never announced. The notification is shown by the program
 <code>notify-send</code>, which chapter 8 mentions with the other notifications.</p>
 <p>Alarms are off as standard. <code>*org-notify-alarms*</code> is a list of the ones you
-want; they sound for entries with the <code>notify</code> tag as they are told, and for
-no other notification:</p>
+want; they sound for entries with the tag <code>*org-notify-tag*</code> names as they
+are told, and for no other notification:</p>
 <ul>
 <li><code>:flash</code> is for people who cannot hear a sound. It flashes every mode line
   in the face <code>:mode-line-alarm</code> twice, then keeps it lit until you press a
@@ -898,9 +899,9 @@ call them by name, but they are what the keys above run.</p>
 <tr><td><code>*org-read-date-in-calendar*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether Org's date question begins in the calendar shown below it.</td></tr>
 <tr><td><code>*org-read-date-popup-calendar*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether Org's date prompt shows the calendar below while it asks.</td></tr>
 <tr><td><code>*org-deadline-warning-days*</code></td><td><code>14</code></td><td>a whole number, 0 or more</td><td>How many days before its deadline a task is listed on today.</td></tr>
-<tr><td><code>*org-notify-tag*</code></td><td><code>&quot;notify&quot;</code></td><td>nil, or text</td><td>The tag of the agenda's entries told on the desktop as their time comes.</td></tr>
-<tr><td><code>*org-notify-before*</code></td><td><code>10</code></td><td>nil, or a whole number of minutes, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>How many minutes before its time an entry tagged :notify: is told.</td></tr>
-<tr><td><code>*org-notify-day-time*</code></td><td><code>&quot;08:00&quot;</code></td><td>nil, or text</td><td>When an entry tagged :notify: with a date and no time of day is told.</td></tr>
+<tr><td><code>*org-notify-tag*</code></td><td><code>nil</code></td><td>nil, or text</td><td>The tag of the agenda's entries told on the desktop as their time comes.</td></tr>
+<tr><td><code>*org-notify-before*</code></td><td><code>10</code></td><td>nil, or a whole number of minutes, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>How many minutes before its time an entry with the tag <strong>ORG-NOTIFY-TAG</strong> names is told.</td></tr>
+<tr><td><code>*org-notify-day-time*</code></td><td><code>&quot;08:00&quot;</code></td><td>nil, or text</td><td>When an entry with the tag <strong>ORG-NOTIFY-TAG</strong> names, a date and no time of day is told.</td></tr>
 <tr><td><code>*org-notify-alarms*</code></td><td><code>nil</code></td><td>a list, each :flash, :bell, or text</td><td>The alarms that go with an agenda entry told as its time comes.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
@@ -2441,8 +2442,8 @@ for it.</p>
 <tr><td>none</td><td><kbd>M-x export-template-from-docx</kbd></td><td><code>export-template-from-docx</code></td><td>Make a Word document given to you a template to write reports in.</td></tr>
 <tr><td>none</td><td><kbd>M-x export-template-from-latex</kbd></td><td><code>export-template-from-latex</code></td><td>Make a LaTeX document given to you a template to write reports in.</td></tr>
 <tr><td>none</td><td><kbd>C-x i</kbd></td><td><code>insert-formatted-note-template</code></td><td>Read a note template, or any file, into the current buffer at point: one of your templates (blank, and each file in your note templates' directory, NOTE-TEMPLATES-DIRECTORY), %date% and %author% filled in, or with &quot;Another file…&quot; any file, as it is.</td></tr>
-<tr><td>none</td><td><kbd>C-c m</kbd></td><td><code>org-macro-wrap</code></td><td>In an Org note, wrap the selection, or the word at point, in a macro chosen from a list: R, <span class="redacted">██████████</span>, hidden in the enhanced export's PDF as a black box; P, hidden there only with #+options: protect:t; or one the note declares with a #+macro: line, what it stands for shown beside it.</td></tr>
-<tr><td>none</td><td><kbd>C-c M</kbd></td><td><code>org-macro-unwrap</code></td><td>In an Org note, take away the macro call point is in, its text left as it was: <span class="redacted">██████████</span> becomes John Otago.</td></tr>
+<tr><td>none</td><td><kbd>C-c m</kbd></td><td><code>org-macro-wrap</code></td><td>In an Org note, wrap the selection, or the word at point, in a macro chosen from a list: R, <span class="redacted">██████████</span>, hidden in the enhanced export's PDF as a black box; P, hidden there only with #+options: protect:t; or one the note declares with a #+macro: line, what it stands for shown beside it, each comma of the text written \, there so that it stays one argument.</td></tr>
+<tr><td>none</td><td><kbd>C-c M</kbd></td><td><code>org-macro-unwrap</code></td><td>In an Org note, take away the macro call point is in, its text left as it was: <span class="redacted">██████████</span> becomes John Otago, a comma written \, a comma again.</td></tr>
 <tr><td>none</td><td><kbd>M-x export-check-redactions</kbd></td><td><code>export-check-redactions</code></td><td>Look for the texts this Org or LaTeX file hides shown plainly elsewhere in it, and list each place in <strong>Redactions</strong>, where l shows it.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
@@ -2588,6 +2589,7 @@ both, write Org's own forms.</p>
 <tr><td><code>:tangle</code> into a directory that is not there</td><td>An error, unless <code>:mkdirp yes</code> or <code>*code-files-make-directories*</code> says to make it</td><td>Made with <code>:mkdirp</code> non-nil</td></tr>
 <tr><td>Tangling, <kbd>C-c C-v t</kbd></td><td>Lists the files and asks before it writes</td><td>Not checked</td></tr>
 <tr><td><code>#+export_file_name:</code> ending in <code>/</code></td><td>That directory, with the note's own name: <code>out/</code> writes <code>out/note.pdf</code></td><td>A file with no name, <code>out/.html</code>, hidden in that directory</td></tr>
+<tr><td><code>#+export_file_name:</code> naming a file there already</td><td>Writes over a file in the note's directory or below without asking: naming it is saying to. Asks before a name outside the note's directory (a symbolic link leading out counts as outside), and never writes in an evidence directory</td><td>Written over</td></tr>
 </tbody></table></div>
 <p>The settings are different, too. Org's are variables of Emacs set in its init
 file, and Tuatara reads only its own, with names of its own. A setting such as

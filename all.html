@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.64, every chapter on one page</p>
+<p class="lead">for version 0.90.65, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-the-screen">
 <h1 id="01-the-screen--the-screen">The screen</h1>
@@ -1475,7 +1475,9 @@ says nothing about a number does not use one.</p>
 <p><kbd>C-q</kbd> reads the next key and puts in the character it stands for, whatever that
 key does otherwise. <kbd>C-q TAB</kbd> puts in a real tab character. <kbd>C-q C-l</kbd> puts in a
 form feed, the character that ends a page, and <kbd>C-q RET</kbd> puts in a carriage
-return. A number first puts the character in that many times.</p>
+return. A number first puts the character in that many times. A number so large that
+it would fill the buffer is refused once you have given the character, and 0
+types nothing.</p>
 <p>For letters your keyboard lacks there are three ways. You can type a character
 by its Unicode name with <kbd>C-x 8 RET</kbd>, by a digraph (two keys that stand for one
 character) with <kbd>C-x 8 &amp;</kbd>, or by an input method that changes what keys type
@@ -2117,7 +2119,7 @@ NORMAL state to let go of any selection.</p>
 <tr><td><kbd>J</kbd></td><td><kbd>C-z J</kbd></td><td><code>select-next-line</code></td><td>Move down, extending the line selection if one is active.</td></tr>
 <tr><td><kbd>K</kbd></td><td><kbd>C-z K</kbd></td><td><code>select-previous-line</code></td><td>Move up, extending the line selection if one is active.</td></tr>
 <tr><td><kbd>%</kbd></td><td><kbd>C-z %</kbd></td><td><code>select-whole-buffer</code></td><td>Select the whole buffer: point at the start, the mark at the end.</td></tr>
-<tr><td>none</td><td><kbd>C-SPC</kbd></td><td><code>set-mark-command</code></td><td>Set the mark at point and activate the region (C-SPC).</td></tr>
+<tr><td>none</td><td><kbd>C-SPC</kbd></td><td><code>set-mark-command</code></td><td>Set the mark at point and activate the region.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-x</kbd></td><td><code>exchange-point-and-mark</code></td><td>Swap point and mark.</td></tr>
 <tr><td>none</td><td><kbd>C-x h</kbd></td><td><code>mark-whole-buffer</code></td><td>Select the whole buffer: mark at the end, point at the start; where point was goes on the mark ring, with the mark before.</td></tr>
 <tr><td>none</td><td><kbd>C-g</kbd></td><td><code>tuatara-quit</code></td><td>C-g: in INSERT state return to NORMAL; in NORMAL drop the selection.</td></tr>
@@ -3479,7 +3481,7 @@ searched from the disk, more slowly, so none is left out.</p>
 <tr><td><code>*no-file-directory*</code></td><td><code>&quot;~/&quot;</code></td><td>nil, or a directory's name</td><td>The directory of a buffer with no file (<strong>scratch</strong>, the lists).</td></tr>
 <tr><td><code>*search-files-min-input*</code></td><td><code>3</code></td><td>a whole number, 0 or more</td><td>How many characters search-in-files and search-in-formatted wait for before searching.</td></tr>
 <tr><td><code>*search-files-lines-limit*</code></td><td><code>2000</code></td><td>a whole number, 1 or more</td><td>The most matching lines search-in-files and search-in-formatted list.</td></tr>
-<tr><td><code>*search-files-limit*</code></td><td><code>134217728</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of text kept in memory for a search of many files.</td></tr>
+<tr><td><code>*search-files-limit*</code></td><td><code>134217728</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of text kept in memory for a search of many files.</td></tr>
 <tr><td><code>*indexed-files-most*</code></td><td><code>100000</code></td><td>a whole number, 1 or more</td><td>The most files of a directory whose text a search of it holds in memory, or a directory kept read keeps (<strong>INDEXED-DIRECTORIES</strong>).</td></tr>
 <tr><td><code>*search-results-save-files*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the files that lines found by M-x search-in-files are written back into are saved (M-x search-results-finish).</td></tr>
 <tr><td><code>*preview-file-search*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether searching the files of a project or a directory shows the line selected in the window you are in.</td></tr>
@@ -4099,7 +4101,7 @@ you can point it at a directory on another drive. <code>*auto-save-idle*</code> 
 <tr><td><code>*auto-save-directory*</code></td><td><code>nil</code></td><td>nil, or a directory's name</td><td>The directory auto-saved copies are kept in.</td></tr>
 <tr><td><code>*auto-save-idle*</code></td><td><code>5</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>Seconds without a change after which a buffer's changes not saved are auto-saved (<strong>AUTO-SAVE</strong>).</td></tr>
 <tr><td><code>*auto-save-interval*</code></td><td><code>60</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The most seconds changes not saved go without an auto-save while they go on without a pause (<strong>AUTO-SAVE</strong>).</td></tr>
-<tr><td><code>*auto-save-size-limit*</code></td><td><code>268435456</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest buffer auto-saved, in octets.</td></tr>
+<tr><td><code>*auto-save-size-limit*</code></td><td><code>268435456</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest buffer auto-saved, in octets.</td></tr>
 </tbody></table></div>
 <h2 id="07-buffers-and-sessions--narrowing-to-a-part-of-a-buffer"><span class="num">7.10</span> Narrowing to a part of a buffer</h2>
 <p>A long file can be a distraction. If you want to rewrite one paragraph of a
@@ -5402,9 +5404,18 @@ file stops when you kill its buffer.</p>
 asks where the result goes: <kbd>h</kbd> a directory here, which it then asks for, or
 <kbd>t</kbd> beside the file on its machine. The export is made in a directory of its
 own in the cache, never beside the copy, and then copied or sent where you
-said, over a file of that name. The echo area says where it went. A note on
-another machine kept by <kbd>M-x org-store-link</kbd> is a <code>file:/ssh:</code> link to it
-there, not a <code>denote:</code> link, which would look for it among your notes here.</p>
+said, over a file of that name. In a directory here it asks first when a file
+of that name is there that no export of the file made. Beside the file on its
+machine, it asks first when <code>#+export_file_name:</code> gives the result another
+name than the file's. A name in <code>#+export_file_name:</code> that leads out of the
+export's directory in the cache (a whole path, <code>~/</code> or <code>../</code>) is asked about
+before anything is written there, and an evidence directory is refused. Of
+a LaTeX file only the PDF goes there:
+the LaTeX file itself is copied for the export once its save is done, and
+never sent back over the file it came from. The echo area says where it
+went. A note on another machine kept by <kbd>M-x org-store-link</kbd> is a
+<code>file:/ssh:</code> link to it there, not a <code>denote:</code> link, which would look for it
+among your notes here.</p>
 <h3 id="09-files--the-first-time-you-meet-a-machine"><span class="num">9.9.2</span> The first time you meet a machine</h3>
 <p>When ssh meets a machine for the first time it asks if you trust it. Tuatara
 asks the same question. While the question is open, a buffer below the windows
@@ -5511,7 +5522,7 @@ and are never saved. Chapter 12 describes it.</p>
 </thead>
 <tbody>
 <tr><td><code>*remote-seconds*</code></td><td><code>30</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>Seconds a server reached for its files (/ssh:HOST:/path) has to answer each request, and ssh to connect.</td></tr>
-<tr><td><code>*remote-preview-size-limit*</code></td><td><code>20000000</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets a file on another machine may hold to be shown in the preview of its list (M-x list-toggle-preview).</td></tr>
+<tr><td><code>*remote-preview-size-limit*</code></td><td><code>20000000</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets a PDF, an image or an Office document on another machine may hold to be shown in the preview of its list (M-x list-toggle-preview).</td></tr>
 </tbody></table></div>
 <h3 id="09-files--the-cache"><span class="num">9.9.5</span> The cache</h3>
 <p>Some work takes long to do and is worth keeping: a large file fetched from a
@@ -6310,8 +6321,8 @@ video that Tuatara cannot.</p>
 <tbody>
 <tr><td><code>*rimu-preview*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether rimu lists show the entry on the current line in a window beside the list, once point has rested on it <strong>RIMU-PREVIEW-DELAY</strong> seconds.</td></tr>
 <tr><td><code>*rimu-preview-delay*</code></td><td><code>0.1</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>Seconds point rests on an entry of a rimu list before the preview shows it.</td></tr>
-<tr><td><code>*rimu-preview-size*</code></td><td><code>1048576</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most of a file rimu's preview shows, in octets from its start.</td></tr>
-<tr><td><code>*remote-preview-size-limit*</code></td><td><code>20000000</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets a file on another machine may hold to be shown in the preview of its list (M-x list-toggle-preview).</td></tr>
+<tr><td><code>*rimu-preview-size*</code></td><td><code>1048576</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most of a file rimu's preview shows, in octets from its start.</td></tr>
+<tr><td><code>*remote-preview-size-limit*</code></td><td><code>20000000</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets a PDF, an image or an Office document on another machine may hold to be shown in the preview of its list (M-x list-toggle-preview).</td></tr>
 </tbody></table></div>
 <p><code>*rimu-preview-delay*</code> is how long the cursor rests on an entry before the
 preview reads it, 0.1 seconds as standard. Moving quickly down the list reads
@@ -6524,8 +6535,10 @@ can be put back from there too. <kbd>x</kbd> does the same for the entries marke
 <code>D</code>. Deleting is a two-step in that case: first mark with <kbd>d</kbd>, then press <kbd>x</kbd>
 when you are sure.</p>
 <p><kbd>C-u D</kbd> deletes for good, and asks twice. Nothing deleted this way can come
-back. The setting <code>*rimu-delete-to-trash*</code> decides what <kbd>D</kbd> does. If you set
-it to <code>nil</code>, every deletion is for good, after asking twice.</p>
+back. A large directory is deleted in the background; stopped with <kbd>C-x J</kbd>, the
+job says it stopped and what it had not reached yet is left. The setting
+<code>*rimu-delete-to-trash*</code> decides what <kbd>D</kbd> does. If you set it to <code>nil</code>, every
+deletion is for good, after asking twice.</p>
 <p><kbd>g t</kbd> lists the trash, as the buffer list lists buffers: a section for your
 own trash and a section for each drive that has one. The thing that was put
 in last is at the top, and each line says when it was deleted and where it
@@ -6780,8 +6793,8 @@ and zstd) must be installed for their endings. 7-Zip may be called <code>7zz</co
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*archive-free-reserve*</code></td><td><code>1073741824</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The octets left free on the drive an archive is unpacked onto.</td></tr>
-<tr><td><code>*archive-listing-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of an archive's list of contents shown.</td></tr>
+<tr><td><code>*archive-free-reserve*</code></td><td><code>1073741824</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The octets left free on the drive an archive is unpacked onto.</td></tr>
+<tr><td><code>*archive-listing-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of an archive's list of contents shown.</td></tr>
 <tr><td><code>*archive-seconds*</code></td><td><code>86400</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The seconds tar, 7-Zip or bsdtar may take to make, list or unpack one archive before it is ended.</td></tr>
 </tbody></table></div>
 <p><code>*archive-listing-limit*</code> is the most of an archive's list of contents that
@@ -7243,7 +7256,9 @@ removes it when the save is complete. If the computer loses power in the middle
 of the writing, your file is half saved until Tuatara opens it again. The next
 time you open, save or revert it, Tuatara puts the old contents back from the
 journal and tells you that a save was cut short. Another program that reads
-the file before then, a backup for one, may see it half saved.</p>
+the file before then, a backup for one, may see it half saved. If the journal
+cannot be removed once the file is put back, the file is still whole, and you
+are told that the journal is left beside it.</p>
 <p>A journal is used only when Tuatara itself began that save: each save of this
 kind leaves a note in <code>journals/</code> in Tuatara's state directory while its
 journal is there. A file of that name that no save here made, one put on a
@@ -7336,8 +7351,8 @@ still. There is rarely a reason to change it.</p>
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*auto-save-size-limit*</code></td><td><code>268435456</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest buffer auto-saved, in octets.</td></tr>
-<tr><td><code>*undo-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most memory, in octets, the undo history of one buffer may hold.</td></tr>
+<tr><td><code>*auto-save-size-limit*</code></td><td><code>268435456</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest buffer auto-saved, in octets.</td></tr>
+<tr><td><code>*undo-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most memory, in octets, the undo history of one buffer may hold.</td></tr>
 <tr><td><code>*idle-collection-seconds*</code></td><td><code>0.3</code></td><td>nil, or a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>How long you leave the editor alone before the garbage made since the last collection is collected, so the pause comes while you think, not between two keys.</td></tr>
 <tr><td><code>*typing-pause*</code></td><td><code>1/2</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The seconds without a key typed before work over a text too large to go through at each key starts.</td></tr>
 </tbody></table></div>
@@ -7478,25 +7493,25 @@ found where they are on the machine at hand:</p>
 <p>Two more kinds of file are untrusted wherever they are. The copies of outside
 files Tuatara keeps in its cache (those it hands to the desktop's programs,
 those read from other machines, those given to programs shut in, and what a
-package writes there, such as the messages of a mailbox) are untrusted. So is
-a file marked as come from outside, or in a directory so marked. Firefox and
+package writes there, such as the messages of a mailbox) are untrusted. So is a
+file marked as come from outside, or in a directory so marked. Firefox and
 Chromium give what they download the extended attribute <code>user.xdg.origin.url</code>,
 which stays with the file when you move it on the same drive. Tuatara gives it
 to what it makes from an untrusted file: what rimu copies, moves or hard-links
 out of your downloads, what it unpacks from an archive there, what it copies
 from another machine not on your list of trusted servers, a file saved out of
 such a PDF, what gpg decrypts or signs of such a file, and the directory a
-package's program shut in writes in. So an archive downloaded and unpacked
-into <code>~/Work/</code> stays untrusted, and so does a project made of it or holding it
-at its top: its git, language servers and builds run nothing until you trust
-it. Where the drive keeps no extended attributes, and for a hard link to
-evidence or evidence moved out, on which nothing is ever written, Tuatara
-remembers such a file in the list <code>from-outside</code> in its state directory
-instead, every one kept until you take its line out. Tuatara reads the mark
-without changing the file's times. To trust such a file, take the mark away
-with <code>setfattr -x user.xdg.origin.url FILE</code> (or from the directory holding
-it), or copy it with a program other than Tuatara that leaves the mark
-behind.</p>
+package's program shut in writes in. So an archive downloaded and unpacked into
+<code>~/Work/</code> stays untrusted, and so does a project made of it or holding it at its
+top: its git, language servers and builds run nothing until you trust it. The
+top is not looked through when it holds more than 2000 entries; such a project
+is not trusted until you say so. Where the drive keeps no extended attributes,
+and for a hard link to evidence or evidence moved out, on which nothing is ever
+written, Tuatara remembers such a file in the list <code>from-outside</code> in its state
+directory instead, every one kept until you take its line out. Tuatara reads the
+mark without changing the file's times. To trust such a file, take the mark away
+with <code>setfattr -x user.xdg.origin.url FILE</code> (or from the directory holding it),
+or copy it with a program other than Tuatara that leaves the mark behind.</p>
 <p>Clone or download what others made into one of these directories, or add the
 directory you keep such things in:</p>
 <pre class="ex">(setf *untrusted-directories*
@@ -7565,16 +7580,16 @@ are shown by their codes. Control characters and terminal escape sequences are
 shown as text, such as <code>^[</code>, and do nothing. The line and paragraph separators
 are shown by their codes, <code>&lt;2028&gt;</code> and <code>&lt;2029&gt;</code>, in every buffer, so that no
 text is drawn on the row below. A file name from elsewhere shows each of these
-by its code in lists, prompts and messages, the tags of a flag apart. So does
-what a program or an error says when it is kept to one line, in a message or
-the debug log, a line separator or a mark that turns text round among it. Text
-copied in Tuatara on another machine and pasted here loses only the marks that
-turn text round and the zero-width characters that belong to no language's
-text (U+200B, U+2060 to U+2064 and the byte-order mark). A soft hyphen or a
-blank Braille character in it is kept, and so is a file on a server whose name
-holds one. That does not close every way of hiding text. Variation selectors
-and spaces such as the no-break space are drawn as they are, and a letter of
-another alphabet that looks like a Latin one is not marked.</p>
+by its code in lists, prompts, messages and the mode line, the tags of a flag
+apart. So does what a program or an error says when it is kept to one line, in
+a message or the debug log, a line separator or a mark that turns text round
+among it. Text copied in Tuatara on another machine and pasted here loses only
+the marks that turn text round and the zero-width characters that belong to no
+language's text (U+200B, U+2060 to U+2064 and the byte-order mark). A soft
+hyphen or a blank Braille character in it is kept, and so is a file on a server
+whose name holds one. That does not close every way of hiding text. Variation
+selectors and spaces such as the no-break space are drawn as they are, and a
+letter of another alphabet that looks like a Latin one is not marked.</p>
 <p>There are four ways to open a file safely.</p>
 <ul>
 <li><kbd>C-u C-x C-f</kbd>, a count before the ordinary command, asks for a file and opens
@@ -7816,7 +7831,9 @@ setting <code>*copy-out-directory*</code> says where: a directory, <code>&quot;~
 over ssh both places are on that file's machine, <code>/ssh:HOST:/dir/</code> and
 <code>/ssh:HOST:~/</code>, and the copy is written there, so nothing is brought here;
 <code>:downloads</code> alone brings it here. A copy there is never written over a file:
-<code>(2)</code> and so on is put in its name, and it is readable by you alone. You can
+<code>(2)</code> and so on is put in its name, and it is readable by you alone. A file
+whose writing fails or is stopped part way is taken away again, so that
+nothing cut short is left under its name. You can
 name another place when asked; a name without <code>/ssh:HOST:</code> is on this
 machine. Where nothing may be written in the place chosen, <code>copied-out/</code> in
 the state directory, kept for you alone, is offered. The older setting
@@ -8092,10 +8109,10 @@ decoder of yours fails because of it.</p>
 <tbody>
 <tr><td><code>*sandbox*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the programs decoding files for the editor, and LaTeX making PDFs, run shut in, by bubblewrap (bwrap) found on the PATH.</td></tr>
 <tr><td><code>*sandbox-seconds*</code></td><td><code>10</code></td><td>a number of seconds, 1 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The seconds a program decoding a file may run before it is ended, and the processor time it may take.</td></tr>
-<tr><td><code>*sandbox-memory*</code></td><td><code>1073741824</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The memory a program decoding a file may take.</td></tr>
-<tr><td><code>*sandbox-total-memory*</code></td><td><code>2147483648</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The memory all the programs decoding one file may take together.</td></tr>
-<tr><td><code>*sandbox-input-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest file a program decoding files is given.</td></tr>
-<tr><td><code>*sandbox-memory-copy-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest file whose copy for a program decoding it is kept in memory.</td></tr>
+<tr><td><code>*sandbox-memory*</code></td><td><code>1073741824</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The memory a program decoding a file may take.</td></tr>
+<tr><td><code>*sandbox-total-memory*</code></td><td><code>2147483648</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The memory all the programs decoding one file may take together.</td></tr>
+<tr><td><code>*sandbox-input-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest file a program decoding files is given.</td></tr>
+<tr><td><code>*sandbox-memory-copy-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest file whose copy for a program decoding it is kept in memory.</td></tr>
 <tr><td><code>*sandbox-seccomp*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the kernel refuses a program decoding a file the system calls no decoder needs (see the file's header), on x86-64 and AArch64.</td></tr>
 <tr><td><code>*format-in-sandbox*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether formatters run shut in the sandbox.</td></tr>
 <tr><td><code>*syntax-helper-unconfined*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether the grammars run, where there is no sandbox, for the files of projects you trust, in a program of their own that is not shut in.</td></tr>
@@ -8481,7 +8498,7 @@ it.</p>
 <tbody>
 <tr><td><kbd>C</kbd></td><td><kbd>C-z C</kbd></td><td><code>toggle-comment-lines</code></td><td>Comment the lines the selection touches, or the current line, or uncomment them when they are all commented: with the language's marker (;; in Lisp, <em>/ in Rust, # in shell scripts and Org) at their smallest indentation, or each line between the two a comment has where it has an end (&lt;!– –&gt; in HTML, /* *</em> in CSS).</td></tr>
 <tr><td>none</td><td><kbd>M-x toggle-comment-lines-ret</kbd></td><td><code>toggle-comment-lines-ret</code></td><td>Comment the lines the region touches, or the line point is on, then going to the next line, or uncomment them when they are all commented; it has no key of its own.</td></tr>
-<tr><td>none</td><td><kbd>M-;</kbd></td><td><code>comment-dwim</code></td><td>Comment what suits where point is (M-;): with a region, its lines, or uncomment them when they all are (as M-x toggle-comment-lines-ret); on a line with a comment, go into it; on a blank line, begin a comment; after code, begin one at the line's end, at <strong>COMMENT-COLUMN</strong>.</td></tr>
+<tr><td>none</td><td><kbd>M-;</kbd></td><td><code>comment-dwim</code></td><td>Comment what suits where point is (M-;): with a region, its lines, or uncomment them when they all are, a region ending at a line's start leaving that line out (M-x toggle-comment-lines-ret takes it in); on a line with a comment, go into it; on a blank line, begin a comment; after code, begin one at the line's end, at <strong>COMMENT-COLUMN</strong>.</td></tr>
 <tr><td><kbd>m C</kbd></td><td><kbd>C-z m C</kbd></td><td><code>select-comment</code></td><td>Select the comment around point with the comment lines right before and after it.</td></tr>
 <tr><td><kbd>m c</kbd></td><td><kbd>C-z m c</kbd></td><td><code>select-comment-inside</code></td><td>Select the comment around point.</td></tr>
 </tbody></table></div>
@@ -8515,8 +8532,9 @@ example. <code>*auto-close-delimiters*</code> says which are paired. Its default
 <code>*auto-close-safe-exclusions*</code>. <code>:all</code> pairs every one.</p>
 <p><em>Putting a pair round something.</em> Select some text and press <kbd>M-(</kbd>
 (<code>insert-pair</code>) to put brackets round it. With nothing selected it writes an
-empty pair with the cursor inside. On text that has the pair already, it takes
-it off. <kbd>M-x delete-pair</kbd> takes away the pair round the expression after the
+empty pair with the cursor inside, a space before it after a word or a closing
+bracket and a space after it before a word or an opening bracket. On text that
+has the pair already, it takes it off. <kbd>M-x delete-pair</kbd> takes away the pair round the expression after the
 cursor and keeps what was inside.</p>
 <p>Selecting is just as direct. In NORMAL state <kbd>m a</kbd> selects a pair with what is
 in it, and <kbd>m i</kbd> selects only what is inside. For bracketed expressions of code,
@@ -8843,7 +8861,9 @@ key. <kbd>C-c i</kbd> shows <em>inlay hints</em>: the types of variables and the
 parameters a call fills in, written faint. <kbd>C-c S</kbd> colours each name by what the
 server says it is, a parameter, a field, a macro, over the usual colours. <kbd>C-c
 K</kbd> shows <em>code lenses</em>, short notes such as <code>3 references</code> or <code>Run test</code> at the
-end of a line, and <kbd>C-c k</kbd> runs the one on the current line. A server that has
+end of a line, and <kbd>C-c k</kbd> runs the one on the current line. A control
+character or a character that draws nothing in a hint or a lens shows as its
+mark, <code>^I</code> or <code>&lt;200B&gt;</code>, so that a server's text hides nothing. A server that has
 not answered such a command after five minutes is given up on, and a change it
 asks to make after that is asked about first. Their settings are
 <code>*lsp-inlay-hints*</code>, <code>*lsp-semantic-tokens*</code> and <code>*lsp-code-lenses*</code>, which say
@@ -8931,7 +8951,7 @@ the steps still show what Tuatara says.</p>
 <tr><td>none</td><td><kbd>M-x lsp-forget-project</kbd></td><td><code>lsp-forget-project</code></td><td>Trust the current buffer's project no more: its language servers end, and all the trust it was given goes, so that it is asked about again before any of it runs.</td></tr>
 <tr><td>none</td><td><kbd>M-x lsp-restart</kbd></td><td><code>lsp-restart</code></td><td>End the language servers the current buffer is open in and start them again; in a project not trusted, none is started (M-x lsp asks first).</td></tr>
 <tr><td>none</td><td><kbd>M-x lsp-shutdown</kbd></td><td><code>lsp-shutdown</code></td><td>End the language servers the current buffer is open in; M-x lsp starts them again.</td></tr>
-<tr><td>none</td><td><kbd>M-x lsp-events</kbd></td><td><code>lsp-events</code></td><td>List the last messages to and from the language servers the current buffer is open in (all those running when it is in none), the newest last, and what each said on its error output: to see what a server was asked and answered when it does not do what it should; the last 500 of each are kept.</td></tr>
+<tr><td>none</td><td><kbd>M-x lsp-events</kbd></td><td><code>lsp-events</code></td><td>List the last messages to and from the language servers the current buffer is open in (all those running when it is in none), the newest last, and what each said on its error output: to see what a server was asked and answered when it does not do what it should; the last <strong>LSP-EVENTS-KEPT</strong> of each are kept.</td></tr>
 <tr><td>none</td><td><kbd>C-c l</kbd></td><td><code>lsp-diagnostics</code></td><td>List what the language servers found wrong in the open files, a line each, then in the files of their projects not open, in a window across the bottom; RET there goes to it, opening the file.</td></tr>
 <tr><td>none</td><td><kbd>C-c n</kbd></td><td><code>lsp-next-diagnostic</code></td><td>Go to the next place the language servers found something wrong, and say what.</td></tr>
 <tr><td>none</td><td><kbd>C-c p</kbd></td><td><code>lsp-previous-diagnostic</code></td><td>Go to the place before point where the language servers found something wrong, and say what.</td></tr>
@@ -8971,8 +8991,8 @@ the steps still show what Tuatara says.</p>
 <tr><td><code>*lsp-code-lenses*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether what language servers say of lines (3 references, Run test) is shown faint at each line's end.</td></tr>
 <tr><td><code>*lsp-outline*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether M-x buffer-outline lists a file's names as its language server knows them (functions, types, their fields and methods, nested), where it has one that does.</td></tr>
 <tr><td><code>*lsp-wait*</code></td><td><code>2</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>How long a language server's answer is waited for before the question is given up (a completion, a definition, a rename); work goes on meanwhile.</td></tr>
-<tr><td><code>*lsp-largest-document*</code></td><td><code>8388608</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest document, in octets, given to a language server or a formatter: a file's whole text, or the code of a note's source blocks of one language, however large the note.</td></tr>
-<tr><td><code>*lsp-largest-message*</code></td><td><code>33554432</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest message read from a language server, in octets: a larger one is let go unread, said so.</td></tr>
+<tr><td><code>*lsp-largest-document*</code></td><td><code>8388608</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest document, in octets, given to a language server or a formatter: a file's whole text, or the code of a note's source blocks of one language, however large the note.</td></tr>
+<tr><td><code>*lsp-largest-message*</code></td><td><code>33554432</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest message read from a language server, in octets: a larger one is let go unread, said so.</td></tr>
 <tr><td><code>*lsp-watch-files*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether language servers that ask to be told of their project's files changed on disk, made or deleted, by programs other than the editor, are told.</td></tr>
 <tr><td><code>*lsp-watch-skipped*</code></td><td><code>(&quot;target&quot; &quot;node_modules&quot; &quot;__pycache__&quot; &quot;...</code></td><td>a list, each text</td><td>The directories of a project whose files are never watched for its language servers (hidden directories, whose names begin with a dot, never are): what a build makes.</td></tr>
 <tr><td><code>*language-formatters*</code></td><td><code>nil</code></td><td>a list, each (LANGUAGE PROGRAM ARGUMENT…)</td><td>The formatters of languages you choose yourself, in place of the language's usual one.</td></tr>
@@ -9150,7 +9170,7 @@ In <code>*compile*</code>, <kbd>RET</kbd> on a line opens that place.</p>
 </thead>
 <tbody>
 <tr><td><code>*compile-command*</code></td><td><code>&quot;make -k &quot;</code></td><td>text</td><td>The command M-x compile offers the first time, before you have typed one; after that it offers the one typed last.</td></tr>
-<tr><td><code>*compile-output-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of a command's output M-x compile keeps in <strong>compile</strong>.</td></tr>
+<tr><td><code>*compile-output-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of a command's output M-x compile keeps in <strong>compile</strong>.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -9262,17 +9282,20 @@ buffer <code>*lisp-scratch*</code> (<kbd>M-x lisp-scratch</kbd>) and your init f
 <li><kbd>C-j</kbd> (<code>eval-print-last-expression</code>) in <code>*lisp-scratch*</code> runs the expression
   and writes its value into the buffer.</li>
 <li><kbd>M-:</kbd> (<code>eval-expression</code>) works anywhere. It asks for an expression, shows its
-  value, and runs only what you typed.</li>
+  value, and runs only what you typed. In a window as in a terminal, a float
+  divided by zero or grown past its range is an error, never an infinity.</li>
 <li><kbd>C-c C-m</kbd> (<code>lisp-macroexpand</code>) shows a macro call expanded once,
   laid out in a window of its own, and <kbd>C-c M-m</kbd> expanded all the way down.
   Expanding only looks: a call holding <code>#.</code>, <code>#S</code>, <code>#A</code>, <code>#P</code> or <code>#*</code> with a
-  count above 1024, a call longer than 64 KB or with more than 200 brackets
-  open at once, a <code>macrolet</code>, or an operator the expander would run (<code>compiler-let</code> and
-  SBCL's own special operators), anywhere in it and inside a backquote's
-  commas too, is not expanded, and the echo area says why. Reading the call
-  adds no names to any package: a name written with its package
-  (<code>package::name</code>) that the package does not have yet is refused. Keywords
-  are made as any reading makes them.</li>
+  count above 1024, a call longer than 64 KB or nested more than 200 deep
+  (each bracket open counts, and each quote, backquote or comma before an
+  expression), a <code>macrolet</code>, or an operator the expander would run
+  (<code>compiler-let</code> and SBCL's own special operators), anywhere in it and
+  inside a backquote's commas too, is not expanded, and the echo area says
+  why; so is a number too large for its kind of float. Reading the call adds
+  no names to any package: a name written with its package (<code>package::name</code>)
+  that the package does not have yet is refused. Keywords are made as any
+  reading makes them. An expansion too deep to print says so in its window.</li>
 </ul>
 <p>A file opened safely (chapter 12) runs nothing: the keys say so and do nothing.</p>
 <p><kbd>M-x lisp-repl</kbd> opens <code>*Lisp REPL*</code>, a prompt where you type Lisp and read the
@@ -9401,9 +9424,11 @@ that has none yet, on a line of its own and indented like its <code>\begin</code
 inside a <code>verbatim</code>, <code>lstlisting</code>, <code>minted</code> or <code>comment</code> environment. When
 every environment before the cursor is closed, it says so. Where those
 environments lie is read once, the first time, and kept: after that only the
-text changed since is read again. <kbd>C-g</kbd> stops that first reading in a long
-file, and the next <kbd>C-c ]</kbd> goes on from where it stopped. Both keys work in
-NORMAL and INSERT state.</p>
+text changed since is read again. In a file with more than 4 MB before the
+cursor still to read, that reading is a job in the background (the P sign
+shows it): the key waits for it, saying <code>Looking for verbatim text...</code>, and
+<kbd>C-g</kbd> stops the waiting while the job goes on. Both keys work in NORMAL and
+INSERT state.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -9422,8 +9447,11 @@ note (see &quot;Formulas as pictures&quot; in the Org chapter): <code>$...$</cod
 in the line, <code>\[...\]</code>, <code>$$...$$</code> and the environments of equations
 (<code>equation</code>, <code>align</code>, <code>gather</code>, <code>multline</code> and the like) centred on rows of
 their own when they stand alone on their lines. Only the body is read, after
-<code>\begin{document}</code>, never a comment or a <code>verbatim</code> environment. The
-formulas are drawn after the file's own preamble, so its macros work in
+<code>\begin{document}</code>, never a comment or a <code>verbatim</code> environment; in a file
+with more than 4 MB to read for those environments before the formulas, they
+appear once a job in the background has read it. A file whose lines end in
+CR LF has its paragraphs as any other: a formula never goes past a blank line.
+The formulas are drawn after the file's own preamble, so its macros work in
 them; when the sandbox cannot set that preamble (it takes in a package of
 your own beside the file), they are drawn after <code>*formula-preamble*</code>
 instead.</p>
@@ -10470,8 +10498,11 @@ the line: the file is saved at once when it is one of
 <code>*org-agenda-autosave-files*</code>, the agenda is drawn again, and <kbd>u</kbd> in the
 agenda undoes the change.</p>
 <h3 id="14-org--being-told-on-the-desktop"><span class="num">14.6.3</span> Being told on the desktop</h3>
-<p>Give a heading the tag <code>notify</code> and Tuatara shows a notification on your
-desktop as its time comes, for as long as Tuatara is running. It tells you
+<p>Name a tag in <code>*org-notify-tag*</code>, as <code>(setf *org-notify-tag* &quot;notify&quot;)</code>, and
+give a heading that tag: Tuatara shows a notification on your desktop as its
+time comes, for as long as Tuatara is running. The setting is <code>nil</code> as
+standard, and then nothing is told and the agenda is not worked out for it in
+the background. It tells you
 ten minutes before and again at the time. An entry with a date and no time is
 announced at eight in the morning. <code>*org-notify-before*</code> and
 <code>*org-notify-day-time*</code> change both. <code>*org-notify-before*</code> is the number of
@@ -10480,13 +10511,11 @@ minutes, 10 as standard; <code>0</code> or <code>nil</code> tells only when the 
 (<code>15</code>) or as a time with its unit (<code>15m</code>, <code>1h</code>, <code>1h30m</code>).
 <code>*org-notify-day-time*</code> is the time of day as text, <code>&quot;08:00&quot;</code> as standard, as
 in <code>(setf *org-notify-day-time* &quot;07:30&quot;)</code>; <code>nil</code> means an entry with a date
-and no time is never announced. The tag itself is
-<code>*org-notify-tag*</code>: with <code>(setf *org-notify-tag* &quot;remind&quot;)</code> it is the tag
-<code>remind</code> that Tuatara watches for, and <code>nil</code> turns the notifications off. The notification is shown by the program
+and no time is never announced. The notification is shown by the program
 <code>notify-send</code>, which chapter 8 mentions with the other notifications.</p>
 <p>Alarms are off as standard. <code>*org-notify-alarms*</code> is a list of the ones you
-want; they sound for entries with the <code>notify</code> tag as they are told, and for
-no other notification:</p>
+want; they sound for entries with the tag <code>*org-notify-tag*</code> names as they
+are told, and for no other notification:</p>
 <ul>
 <li><code>:flash</code> is for people who cannot hear a sound. It flashes every mode line
   in the face <code>:mode-line-alarm</code> twice, then keeps it lit until you press a
@@ -10577,9 +10606,9 @@ call them by name, but they are what the keys above run.</p>
 <tr><td><code>*org-read-date-in-calendar*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether Org's date question begins in the calendar shown below it.</td></tr>
 <tr><td><code>*org-read-date-popup-calendar*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether Org's date prompt shows the calendar below while it asks.</td></tr>
 <tr><td><code>*org-deadline-warning-days*</code></td><td><code>14</code></td><td>a whole number, 0 or more</td><td>How many days before its deadline a task is listed on today.</td></tr>
-<tr><td><code>*org-notify-tag*</code></td><td><code>&quot;notify&quot;</code></td><td>nil, or text</td><td>The tag of the agenda's entries told on the desktop as their time comes.</td></tr>
-<tr><td><code>*org-notify-before*</code></td><td><code>10</code></td><td>nil, or a whole number of minutes, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>How many minutes before its time an entry tagged :notify: is told.</td></tr>
-<tr><td><code>*org-notify-day-time*</code></td><td><code>&quot;08:00&quot;</code></td><td>nil, or text</td><td>When an entry tagged :notify: with a date and no time of day is told.</td></tr>
+<tr><td><code>*org-notify-tag*</code></td><td><code>nil</code></td><td>nil, or text</td><td>The tag of the agenda's entries told on the desktop as their time comes.</td></tr>
+<tr><td><code>*org-notify-before*</code></td><td><code>10</code></td><td>nil, or a whole number of minutes, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>How many minutes before its time an entry with the tag <strong>ORG-NOTIFY-TAG</strong> names is told.</td></tr>
+<tr><td><code>*org-notify-day-time*</code></td><td><code>&quot;08:00&quot;</code></td><td>nil, or text</td><td>When an entry with the tag <strong>ORG-NOTIFY-TAG</strong> names, a date and no time of day is told.</td></tr>
 <tr><td><code>*org-notify-alarms*</code></td><td><code>nil</code></td><td>a list, each :flash, :bell, or text</td><td>The alarms that go with an agenda entry told as its time comes.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
@@ -12120,8 +12149,8 @@ for it.</p>
 <tr><td>none</td><td><kbd>M-x export-template-from-docx</kbd></td><td><code>export-template-from-docx</code></td><td>Make a Word document given to you a template to write reports in.</td></tr>
 <tr><td>none</td><td><kbd>M-x export-template-from-latex</kbd></td><td><code>export-template-from-latex</code></td><td>Make a LaTeX document given to you a template to write reports in.</td></tr>
 <tr><td>none</td><td><kbd>C-x i</kbd></td><td><code>insert-formatted-note-template</code></td><td>Read a note template, or any file, into the current buffer at point: one of your templates (blank, and each file in your note templates' directory, NOTE-TEMPLATES-DIRECTORY), %date% and %author% filled in, or with &quot;Another file…&quot; any file, as it is.</td></tr>
-<tr><td>none</td><td><kbd>C-c m</kbd></td><td><code>org-macro-wrap</code></td><td>In an Org note, wrap the selection, or the word at point, in a macro chosen from a list: R, <span class="redacted">██████████</span>, hidden in the enhanced export's PDF as a black box; P, hidden there only with #+options: protect:t; or one the note declares with a #+macro: line, what it stands for shown beside it.</td></tr>
-<tr><td>none</td><td><kbd>C-c M</kbd></td><td><code>org-macro-unwrap</code></td><td>In an Org note, take away the macro call point is in, its text left as it was: <span class="redacted">██████████</span> becomes John Otago.</td></tr>
+<tr><td>none</td><td><kbd>C-c m</kbd></td><td><code>org-macro-wrap</code></td><td>In an Org note, wrap the selection, or the word at point, in a macro chosen from a list: R, <span class="redacted">██████████</span>, hidden in the enhanced export's PDF as a black box; P, hidden there only with #+options: protect:t; or one the note declares with a #+macro: line, what it stands for shown beside it, each comma of the text written \, there so that it stays one argument.</td></tr>
+<tr><td>none</td><td><kbd>C-c M</kbd></td><td><code>org-macro-unwrap</code></td><td>In an Org note, take away the macro call point is in, its text left as it was: <span class="redacted">██████████</span> becomes John Otago, a comma written \, a comma again.</td></tr>
 <tr><td>none</td><td><kbd>M-x export-check-redactions</kbd></td><td><code>export-check-redactions</code></td><td>Look for the texts this Org or LaTeX file hides shown plainly elsewhere in it, and list each place in <strong>Redactions</strong>, where l shows it.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
@@ -12267,6 +12296,7 @@ both, write Org's own forms.</p>
 <tr><td><code>:tangle</code> into a directory that is not there</td><td>An error, unless <code>:mkdirp yes</code> or <code>*code-files-make-directories*</code> says to make it</td><td>Made with <code>:mkdirp</code> non-nil</td></tr>
 <tr><td>Tangling, <kbd>C-c C-v t</kbd></td><td>Lists the files and asks before it writes</td><td>Not checked</td></tr>
 <tr><td><code>#+export_file_name:</code> ending in <code>/</code></td><td>That directory, with the note's own name: <code>out/</code> writes <code>out/note.pdf</code></td><td>A file with no name, <code>out/.html</code>, hidden in that directory</td></tr>
+<tr><td><code>#+export_file_name:</code> naming a file there already</td><td>Writes over a file in the note's directory or below without asking: naming it is saying to. Asks before a name outside the note's directory (a symbolic link leading out counts as outside), and never writes in an evidence directory</td><td>Written over</td></tr>
 </tbody></table></div>
 <p>The settings are different, too. Org's are variables of Emacs set in its init
 file, and Tuatara reads only its own, with names of its own. A setting such as
@@ -12666,7 +12696,7 @@ an <code>N</code> means none.</p>
 <tr><td>none</td><td><kbd>c</kbd>, <kbd>C-c c</kbd></td><td><code>git-commit-menu</code></td><td>Open the commit menu: write a commit, amend, reword or extend the last one, or make one fixing up or squashed into another; its switches go to git commit.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-commit</kbd></td><td><code>git-commit</code></td><td>Write a commit of what is staged: its message in a buffer of its own, what is staged listed under it as comments; C-c C-c commits it, C-c C-k gives it up.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-c</kbd></td><td><code>git-commit-finish</code></td><td>Commit with the message of this buffer (what it says of the commit below the message left out, a line beginning with # in the message kept), as git commit does with your settings (a signature among them) and the arguments the commit was begun with (–amend for an amended one), and close it.</td></tr>
-<tr><td>none</td><td><kbd>C-c C-k</kbd></td><td><code>git-commit-cancel</code></td><td>Give up this commit's message: nothing is committed.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-k</kbd></td><td><code>git-commit-cancel</code></td><td>Give up this commit's message: nothing is committed; in a note, nothing is written.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-commit-amend</kbd></td><td><code>git-commit-amend</code></td><td>Amend the last commit: what is staged goes into it, and its message, written in a buffer to begin with, is written again; C-c C-c amends it.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-commit-reword</kbd></td><td><code>git-commit-reword</code></td><td>Reword the last commit: its message, written in a buffer to begin with, is written again, nothing staged going into it; C-c C-c rewords it.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-commit-extend</kbd></td><td><code>git-commit-extend</code></td><td>Extend the last commit with what is staged, its message as it is.</td></tr>
@@ -12780,7 +12810,7 @@ files that are not in git is <kbd>M-x diff-files</kbd>, described in chapter 9.<
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*differences-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of differences shown.</td></tr>
+<tr><td><code>*differences-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of differences shown.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -12825,7 +12855,8 @@ it out. <kbd>b x</kbd> moves a branch to another commit. <kbd>b u</kbd> sets a b
 upstream. <kbd>b s</kbd> is for the day you find you have been committing on <code>main</code>
 when you meant to use a branch: it makes a new branch with the commits you
 have not pushed, checks it out, and puts <code>main</code> back to where its upstream
-is.</p>
+is. If <code>main</code> gets another commit while the name is asked for, it stays
+where it is; if you check out another branch meanwhile, nothing is done.</p>
 <p><kbd>y</kbd> in the status lists every branch, every branch of the remotes and every
 tag, each with the commit it is at. <kbd>RET</kbd> on a line shows its log, and <kbd>o</kbd>
 shows it in another window with the list kept selected.</p>
@@ -13447,14 +13478,17 @@ files are listed in the last section of the status.</p>
 <h3 id="15-git--notes-on-commits"><span class="num">15.15.4</span> Notes on commits</h3>
 <p>A note is a remark attached to a commit after the fact, without changing the
 commit. <kbd>T T</kbd> writes one, for the commit on the cursor's line or one you
-name.</p>
+name, in a buffer of its own as a commit's message is written, the note so
+far there to begin with: <kbd>C-c C-c</kbd> writes it, <kbd>C-c C-k</kbd> gives it up. The
+note goes on the commit you named when you asked, even when you commit
+meanwhile.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>T</kbd>, <kbd>C-c T</kbd></td><td><code>git-notes-menu</code></td><td>Open the notes menu: write a note on a commit, take one away, or prune those on commits gone.</td></tr>
-<tr><td>none</td><td><kbd>M-x git-notes-edit</kbd></td><td><code>git-notes-edit</code></td><td>Write a note on a commit asked for (the one on point's line first, else HEAD), its note so far shown to begin with: a note says more of a commit without changing it.</td></tr>
+<tr><td>none</td><td><kbd>M-x git-notes-edit</kbd></td><td><code>git-notes-edit</code></td><td>Write a note on a commit asked for (the one on point's line first, else HEAD) in a buffer of its own, as a commit's message is written, its note so far there to begin with: C-c C-c writes it, C-c C-k gives it up.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-notes-remove</kbd></td><td><code>git-notes-remove</code></td><td>Take away the note on a commit asked for.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-notes-prune</kbd></td><td><code>git-notes-prune</code></td><td>Take away the notes on commits the repository no longer has.</td></tr>
 </tbody></table></div>
@@ -13462,7 +13496,9 @@ name.</p>
 <p>A patch is a commit written out as a file, to send to someone by mail or on a
 stick. In the patch menu, <kbd>W c</kbd> writes commits as patch files and <kbd>W a</kbd>
 applies a patch file to your files. The full menu's <kbd>W s</kbd> saves your
-uncommitted changes as a patch. The menu under <kbd>w</kbd> takes patch files in as
+uncommitted changes as a patch, new files git does not track among them
+(those it ignores left out, and a repository of its own inside yours, which
+it names). The menu under <kbd>w</kbd> takes patch files in as
 commits, with their authors and messages: <kbd>w w</kbd> starts, and <kbd>w c</kbd> and <kbd>w a</kbd>
 go on or stop when one does not fit.</p>
 <p>A bundle is a whole repository in a single file, for carrying to a computer
@@ -13476,7 +13512,7 @@ menu.</p>
 <tr><td>none</td><td><kbd>W</kbd>, <kbd>C-c W</kbd></td><td><code>git-patch-menu</code></td><td>Open the patch menu: write commits as patch files, apply a patch file, save the changes not committed as one, or write or check a bundle.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-format-patch</kbd></td><td><code>git-format-patch</code></td><td>Write the commits after a revision asked for as patch files, a commit a file, in a directory asked for; the patch menu's switches number them, add a cover letter, or sign them off (those for applying are left out).</td></tr>
 <tr><td>none</td><td><kbd>M-x git-apply-patch</kbd></td><td><code>git-apply-patch</code></td><td>Apply a patch file asked for to the files, as git apply does; the patch menu's switches stage it too (–index), only stage it (–cached), or join it three ways where it does not fit (those for writing patches are left out).</td></tr>
-<tr><td>none</td><td><kbd>M-x git-save-patch</kbd></td><td><code>git-save-patch</code></td><td>Save every change not committed, staged or not, as a new patch file asked for, its octets as git writes them.</td></tr>
+<tr><td>none</td><td><kbd>M-x git-save-patch</kbd></td><td><code>git-save-patch</code></td><td>Save every change not committed, staged or not, files not tracked as new ones, as a new patch file asked for, its octets as git writes them; ignored files are left out, and so is a repository inside this one that git does not track, which is said.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-bundle-create</kbd></td><td><code>git-bundle-create</code></td><td>Write the whole repository, every branch and tag, as a single bundle file asked for: one file to carry it, from which it can be cloned.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-bundle-verify</kbd></td><td><code>git-bundle-verify</code></td><td>Check a bundle file asked for: whether this repository has what it needs to take it in.</td></tr>
 </tbody></table></div>
@@ -14082,7 +14118,7 @@ file or from a window's editor.</p>
 </thead>
 <tbody>
 <tr><td><code>*tui-pictures*</code></td><td><code>:auto</code></td><td>:auto, t, nil</td><td>Whether pictures (a preview of an image, a PDF's pages) are shown in the terminal.</td></tr>
-<tr><td><code>*picture-memory*</code></td><td><code>4294967296</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most memory the program drawing a large picture is given.</td></tr>
+<tr><td><code>*picture-memory*</code></td><td><code>4294967296</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most memory the program drawing a large picture is given.</td></tr>
 </tbody></table></div>
 <h2 id="16-data-pictures-and-pdfs--pdfs"><span class="num">16.6</span> PDFs</h2>
 <p>A PDF is a document fixed on its pages: a bank statement, a manual, a form
@@ -14330,7 +14366,7 @@ full.</p>
 </thead>
 <tbody>
 <tr><td><code>*office-view-pages*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether a Word document, an Excel workbook or a PowerPoint presentation (and the older and OpenDocument kinds of them) opens as its pages.</td></tr>
-<tr><td><code>*office-note-size-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most characters a note read from an office file may have.</td></tr>
+<tr><td><code>*office-note-size-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most characters a note read from an office file may have.</td></tr>
 <tr><td><code>*office-value-length-limit*</code></td><td><code>2000</code></td><td>a whole number, 1 or more</td><td>The most characters of one value an office file's note shows.</td></tr>
 </tbody></table></div>
 <h2 id="16-data-pictures-and-pdfs--what-a-file-says-of-itself"><span class="num">16.8</span> What a file says of itself</h2>
@@ -14826,7 +14862,7 @@ the program leaves either colour to the terminal, are shown as they are.</p>
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*terminal-picture-memory*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of pictures a terminal keeps for the programs in it that draw them.</td></tr>
+<tr><td><code>*terminal-picture-memory*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of pictures a terminal keeps for the programs in it that draw them.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -15571,7 +15607,8 @@ allow one on a network you trust.</p>
 <tr><td></td><td><code>NAME.lisp</code>, else <code>load.lisp</code>.</td></tr>
 <tr><td><code>:signers</code></td><td>The fingerprints of the keys that must have signed it.</td></tr>
 <tr><td><code>:plain t</code></td><td>Allows an <code>http://</code> or <code>git://</code> address.</td></tr>
-<tr><td><code>:disabled t</code></td><td>Leaves the whole line out, as if it were not there.</td></tr>
+<tr><td><code>:disabled FORM</code></td><td>Leaves the line out, as if it were not there, when <code>FORM</code></td></tr>
+<tr><td></td><td>gives true (<code>t</code> always).</td></tr>
 <tr><td><code>:if FORM</code></td><td>Leaves the line out when <code>FORM</code> gives <code>nil</code>. It is how</td></tr>
 <tr><td></td><td>one init file serves two machines.</td></tr>
 <tr><td><code>:defer t</code></td><td>Loads the package once Tuatara has started, not while</td></tr>
@@ -15954,7 +15991,7 @@ standard is 512 MiB. <code>*package-sources*</code> holds the sources named with
 <tbody>
 <tr><td><code>*package-sources*</code></td><td><code>nil</code></td><td>a list, each (NAME . WHERE)</td><td>The places packages come from (PACKAGE-SOURCE sets them).</td></tr>
 <tr><td><code>*packages-directory*</code></td><td><code>nil</code></td><td>nil, or a directory's name</td><td>The directory Tuatara keeps the packages it fetches in.</td></tr>
-<tr><td><code>*package-size-limit*</code></td><td><code>536870912</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets a package may take on disk while it is fetched, what git keeps of its history and its files together: a fetch that grows past it is ended and its files deleted.</td></tr>
+<tr><td><code>*package-size-limit*</code></td><td><code>536870912</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets a package may take on disk while it is fetched, what git keeps of its history and its files together: a fetch that grows past it is ended and its files deleted.</td></tr>
 <tr><td><code>*package-ask-before-loading*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether you are asked before a package is first compiled and loaded: one fetched the first time, and again when an update brings another commit; one of a directory of yours the first time only, what you change in it later being yours.</td></tr>
 </tbody></table></div>
 <h3 id="19-packages--on-a-machine-without-internet"><span class="num">19.6.4</span> On a machine without internet</h3>
@@ -16186,6 +16223,26 @@ thread first, so that <code>delete-spans</code> puts it in without copying it. A
 package's state journal is changed and compacted a line at a time, never held
 whole, when <code>state-journal-change</code> and <code>state-journal-compact</code> are given
 <code>:pieces t</code>.</p>
+<p>A package that keeps something of its own in step with a buffer's text, such
+as marks on its rows, calls <code>follow-edits</code>: its function is told of each
+change by lines and columns, and <code>stop-following-edits</code> ends that. One that
+acts after a file is saved adds a function to <code>*after-save-functions*</code>. Work
+on a job's thread takes the colours it needs on the editor's thread first and
+passes them, as <code>readable-text-colour</code> takes the text and ground colours to
+choose between. A job's work looks at <code>current-job-cancel</code> or calls
+<code>job-check-stop</code> between its pieces; so does a function of
+<code>*preview-text-functions*</code>, which the preview stops when the cursor moves on,
+and <code>read-fd-octets</code> given <code>:cancel</code> stops a long read there; given <code>:offset</code> it
+reads from that octet, not from where the descriptor happens to be. Files read with
+<code>local-copies-later</code> stay held while the job its function returns reads them.</p>
+<p>A sum over several parts of a file, as a PDF's signature covers two, is
+<code>octets-sha256</code> or <code>octets-md5</code> with <code>:ranges</code>, a list of (start . end), so
+that the parts need not be joined first. <code>*pdf-string-limit*</code> is the most of a
+PDF string the reader keeps. A file written in pieces takes back what it wrote
+past a point with <code>truncate-fd</code>, and the next piece goes on from there. Words
+are filled into lines with <code>fill-words</code>, which changes nothing in them, and
+<code>abbreviation-ending-p</code> says whether a text, up to a place in it, ends in an
+abbreviation whose full stop ends no sentence.</p>
 </section>
 <section class="chapter" id="20-making-it-your-own">
 <h1 id="20-making-it-your-own--making-it-your-own">Making it your own</h1>
@@ -16883,7 +16940,9 @@ below. Some of them are shown in other chapters. Here they are together.</p>
 <tr><td>none</td><td><kbd>M-x global-inline-pictures-mode</kbd></td><td><code>global-inline-pictures-mode</code></td><td>Show the pictures a buffer links to and its formulas among its lines, in every buffer, or stop, while the editor runs (<strong>GLOBAL-INLINE-PICTURES-MODE</strong> in the init file keeps it); a buffer that chose with C-x T p, and the modes <strong>INLINE-PICTURES-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 </tbody></table></div>
 <p>Text that is written from right to left, such as Hebrew and Arabic, is
-shown in the order it is read. <code>text-direction-mode</code> is for the rare text
+shown in the order it is read. Arabic, Persian and Urdu letters join as they
+should, also across a change of look inside a word, such as a search match.
+<code>text-direction-mode</code> is for the rare text
 where you want each line's letters in the order they are stored instead.</p>
 <p>The settings say the same in the init file. Each mode has a pair:
 <code>*global-NAME-mode*</code> for every buffer, and <code>*NAME-modes*</code> for the kinds of
@@ -17128,7 +17187,8 @@ day.</p>
 them and export them like any others. Everything about how they are named
 and written is a setting.</p>
 <p>The directory is <code>*journal-directory*</code>. The word that marks an entry, so that
-entries can be told from your other notes, is <code>*journal-keyword*</code>. An entry
+entries can be told from your other notes, is <code>*journal-keyword*</code>; it may have
+a dash, a space or capitals, as <code>daily-log</code>. An entry
 lasts a day as standard. <code>*journal-interval*</code> makes it a week, a month or a
 year. The kind of file is <code>*journal-file-type*</code>, one of <code>:org</code>, <code>:markdown</code> or
 <code>:text</code>. <code>*journal-title-format*</code> says what the title looks like. It may add
@@ -17354,8 +17414,8 @@ has a sensible standard, and a reason to change it is rare.</p>
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*note-template-file-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets M-x insert-formatted-note-template reads from a file that is no note template.</td></tr>
-<tr><td><code>*program-output-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets PROGRAM-OUTPUT takes of what a program writes.</td></tr>
+<tr><td><code>*note-template-file-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets M-x insert-formatted-note-template reads from a file that is no note template.</td></tr>
+<tr><td><code>*program-output-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets PROGRAM-OUTPUT takes of what a program writes.</td></tr>
 <tr><td><code>*wipe-passes*</code></td><td><code>1</code></td><td>a whole number, 1 or more</td><td>How many times a file wiped is overwritten with random octets before it is deleted.</td></tr>
 <tr><td><code>*markdown-toc-on-save*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether a Markdown file's table of contents is made again each time it is saved.</td></tr>
 </tbody></table></div>
@@ -17417,8 +17477,8 @@ type the word.</p>
 </thead>
 <tbody>
 <tr><td><code>*altgr-as-meta*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether AltGr, the right Alt key of most European keyboards, works as Meta with a letter.</td></tr>
-<tr><td><code>*archive-free-reserve*</code></td><td><code>1073741824</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The octets left free on the drive an archive is unpacked onto.</td></tr>
-<tr><td><code>*archive-listing-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of an archive's list of contents shown.</td></tr>
+<tr><td><code>*archive-free-reserve*</code></td><td><code>1073741824</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The octets left free on the drive an archive is unpacked onto.</td></tr>
+<tr><td><code>*archive-listing-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of an archive's list of contents shown.</td></tr>
 <tr><td><code>*archive-seconds*</code></td><td><code>86400</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The seconds tar, 7-Zip or bsdtar may take to make, list or unpack one archive before it is ended.</td></tr>
 <tr><td><code>*auto-close-delimiters*</code></td><td><code>:safe</code></td><td>:safe, :all, or a list, each a character</td><td>Which delimiters close themselves as they are typed, once M-x auto-close-mode is on.</td></tr>
 <tr><td><code>*auto-close-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether delimiters are closed as they are typed.</td></tr>
@@ -17427,7 +17487,7 @@ type the word.</p>
 <tr><td><code>*auto-save-directory*</code></td><td><code>nil</code></td><td>nil, or a directory's name</td><td>The directory auto-saved copies are kept in.</td></tr>
 <tr><td><code>*auto-save-idle*</code></td><td><code>5</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>Seconds without a change after which a buffer's changes not saved are auto-saved (<strong>AUTO-SAVE</strong>).</td></tr>
 <tr><td><code>*auto-save-interval*</code></td><td><code>60</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The most seconds changes not saved go without an auto-save while they go on without a pause (<strong>AUTO-SAVE</strong>).</td></tr>
-<tr><td><code>*auto-save-size-limit*</code></td><td><code>268435456</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest buffer auto-saved, in octets.</td></tr>
+<tr><td><code>*auto-save-size-limit*</code></td><td><code>268435456</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest buffer auto-saved, in octets.</td></tr>
 <tr><td><code>*auto-scratch-buffers*</code></td><td><code>(&quot;*lisp-scratch*&quot; &quot;*org-scratch*&quot;)</code></td><td>a list, each text</td><td>The scratch buffers made without being asked for, at startup and when the last buffer is killed.</td></tr>
 <tr><td><code>*backtrace-on-error*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether a command or an evaluation that meets an error shows the calls under way, in <strong>Backtrace</strong>.</td></tr>
 <tr><td><code>*bookmark-set-asks-categories*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether M-x bookmark-set asks, after the name, which categories the bookmark is in.</td></tr>
@@ -17448,7 +17508,7 @@ type the word.</p>
 <tr><td><code>*column-number-start*</code></td><td><code>1</code></td><td>0, 1</td><td>What the first column of a line is called wherever a column number is shown or typed: the mode line's C, the column of a +LINE:COLUMN on the command line, the columns in help, lists and messages, a CSV file's columns ($1 or $0 the first) in the mode line and in questions.</td></tr>
 <tr><td><code>*comment-column*</code></td><td><code>40</code></td><td>a whole number, 0 or more</td><td>The column a comment at the end of a line of code goes to: where M-x comment-dwim begins one, and, in Lisp, where indenting puts a line holding only a comment begun with one semicolon.</td></tr>
 <tr><td><code>*compile-command*</code></td><td><code>&quot;make -k &quot;</code></td><td>text</td><td>The command M-x compile offers the first time, before you have typed one; after that it offers the one typed last.</td></tr>
-<tr><td><code>*compile-output-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of a command's output M-x compile keeps in <strong>compile</strong>.</td></tr>
+<tr><td><code>*compile-output-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of a command's output M-x compile keeps in <strong>compile</strong>.</td></tr>
 <tr><td><code>*complete-paths*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the entries of a directory are listed beside the cursor when a slash is typed in a buffer after its name.</td></tr>
 <tr><td><code>*complete-paths-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers list a path's directory as it is typed, or not, whatever <strong>COMPLETE-PATHS</strong> says.</td></tr>
 <tr><td><code>*copy-out-directory*</code></td><td><code>&quot;~/&quot;</code></td><td>:downloads, or a directory's name</td><td>Where a file made from one you have open is offered when it cannot go beside that file: the file is evidence (<strong>EVIDENCE-DIRECTORIES</strong>), or nothing may be written beside it.</td></tr>
@@ -17465,7 +17525,7 @@ type the word.</p>
 <tr><td><code>*debug-log-limit*</code></td><td><code>10000</code></td><td>nil, or a whole number, 1 or more</td><td>The lines <strong>Debug</strong> keeps, the oldest going first.</td></tr>
 <tr><td><code>*debug-mode*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether the editor starts with debug mode on, as M-x debug-mode switches it.</td></tr>
 <tr><td><code>*default-input-method*</code></td><td><code>nil</code></td><td>nil, or text</td><td>The input method M-x toggle-input-method turns on in a buffer that has had none on yet.</td></tr>
-<tr><td><code>*differences-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of differences shown.</td></tr>
+<tr><td><code>*differences-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of differences shown.</td></tr>
 <tr><td><code>*directory-tree-depth-limit*</code></td><td><code>200</code></td><td>a whole number, 1 or more</td><td>The most directories, one inside another, that copying, moving or deleting a directory goes down through.</td></tr>
 <tr><td><code>*display-fill-column-modes*</code></td><td><code>nil</code></td><td>a list, each a pair (A . B), A a symbol and B t, nil</td><td>Major modes whose buffers mark the fill column with a line down the window, or not: a list of (MODE .</td></tr>
 <tr><td><code>*escape-quits*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether Escape does what C-g does everywhere.</td></tr>
@@ -17475,7 +17535,7 @@ type the word.</p>
 <tr><td><code>*file-local-variables*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether a file's own settings are taken as it is opened.</td></tr>
 <tr><td><code>*fill-ask-column*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether M-x fill-paragraph and M-x fill-region ask for the column each time they fill (M-x fill-paragraph and M-x fill-region too).</td></tr>
 <tr><td><code>*fill-column*</code></td><td><code>80</code></td><td>a whole number, 1 or more</td><td>The column filled lines end by, unless a buffer has its own: one given to a fill command as its count, or set with M-x set-fill-column, kept while the editor runs.</td></tr>
-<tr><td><code>*fill-paragraph-limit*</code></td><td><code>1048576</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets a paragraph may span to be filled, by itself (M-x fill-paragraph, M-x fill-paragraph) or in a selection (M-x fill-region).</td></tr>
+<tr><td><code>*fill-paragraph-limit*</code></td><td><code>1048576</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets a paragraph may span to be filled, by itself (M-x fill-paragraph, M-x fill-paragraph) or in a selection (M-x fill-region).</td></tr>
 <tr><td><code>*follow-desktop-style*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the window's theme follows the desktop's light or dark style, which it stops doing once a theme is chosen: (load-theme 'name) in the init file, or M-x load-theme or toggle-light-dark-theme.</td></tr>
 <tr><td><code>*format-in-sandbox*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether formatters run shut in the sandbox.</td></tr>
 <tr><td><code>*format-on-save*</code></td><td><code>nil</code></td><td>t, or a list, each a language's name</td><td>The languages whose buffers are formatted (M-x format-buffer) before each save, the save going on once the text is laid out.</td></tr>
@@ -17568,8 +17628,8 @@ type the word.</p>
 <tr><td><code>*lsp-idle-delay*</code></td><td><code>0.5</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>How long the cursor rests before what is known of where it stands is shown: what a server found wrong there, the parameters of the call, what the thing is.</td></tr>
 <tr><td><code>*lsp-inlay-hints*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether language servers' inlay hints are shown within the code: the types of bindings, the names of the parameters arguments go to.</td></tr>
 <tr><td><code>*lsp-languages*</code></td><td><code>t</code></td><td>t, or a list, each a language's name, or :not first</td><td>The languages whose language servers are used.</td></tr>
-<tr><td><code>*lsp-largest-document*</code></td><td><code>8388608</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest document, in octets, given to a language server or a formatter: a file's whole text, or the code of a note's source blocks of one language, however large the note.</td></tr>
-<tr><td><code>*lsp-largest-message*</code></td><td><code>33554432</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest message read from a language server, in octets: a larger one is let go unread, said so.</td></tr>
+<tr><td><code>*lsp-largest-document*</code></td><td><code>8388608</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest document, in octets, given to a language server or a formatter: a file's whole text, or the code of a note's source blocks of one language, however large the note.</td></tr>
+<tr><td><code>*lsp-largest-message*</code></td><td><code>33554432</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest message read from a language server, in octets: a larger one is let go unread, said so.</td></tr>
 <tr><td><code>*lsp-outline*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether M-x buffer-outline lists a file's names as its language server knows them (functions, types, their fields and methods, nested), where it has one that does.</td></tr>
 <tr><td><code>*lsp-semantic-faces*</code></td><td><code>((&quot;namespace&quot; . :namespace) (&quot;type&quot; . :t...</code></td><td>a list, each (KIND . FACE)</td><td>The face each kind of name a language server tells apart is coloured in; a kind not listed keeps the mode's colour.</td></tr>
 <tr><td><code>*lsp-semantic-tokens*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether code is coloured as its language server sees it: each name in the face <strong>LSP-SEMANTIC-FACES</strong> gives its kind, over the mode's colours.</td></tr>
@@ -17586,9 +17646,9 @@ type the word.</p>
 <tr><td><code>*mode-line-tuatara*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the mode line writes TUATARA before the modal state.</td></tr>
 <tr><td><code>*mouse*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the mouse works in Tuatara, in its window and in a terminal.</td></tr>
 <tr><td><code>*no-file-directory*</code></td><td><code>&quot;~/&quot;</code></td><td>nil, or a directory's name</td><td>The directory of a buffer with no file (<strong>scratch</strong>, the lists).</td></tr>
-<tr><td><code>*note-template-file-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets M-x insert-formatted-note-template reads from a file that is no note template.</td></tr>
+<tr><td><code>*note-template-file-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets M-x insert-formatted-note-template reads from a file that is no note template.</td></tr>
 <tr><td><code>*notify-program*</code></td><td><code>&quot;notify-send&quot;</code></td><td>nil, or text</td><td>The program that shows a notification on the desktop.</td></tr>
-<tr><td><code>*office-note-size-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most characters a note read from an office file may have.</td></tr>
+<tr><td><code>*office-note-size-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most characters a note read from an office file may have.</td></tr>
 <tr><td><code>*office-value-length-limit*</code></td><td><code>2000</code></td><td>a whole number, 1 or more</td><td>The most characters of one value an office file's note shows.</td></tr>
 <tr><td><code>*office-view-pages*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether a Word document, an Excel workbook or a PowerPoint presentation (and the older and OpenDocument kinds of them) opens as its pages.</td></tr>
 <tr><td><code>*open-binary-files-safely*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether a file that looks binary opens safely, as M-x find-file-safely opens it.</td></tr>
@@ -17632,9 +17692,9 @@ type the word.</p>
 <tr><td><code>*org-log-repeat*</code></td><td><code>:time</code></td><td>:time, nil</td><td>What Org notes when a task that repeats is done.</td></tr>
 <tr><td><code>*org-log-reschedule*</code></td><td><code>nil</code></td><td>:time, nil</td><td>What Org notes when a task's scheduled date is changed or taken away.</td></tr>
 <tr><td><code>*org-notify-alarms*</code></td><td><code>nil</code></td><td>a list, each :flash, :bell, or text</td><td>The alarms that go with an agenda entry told as its time comes.</td></tr>
-<tr><td><code>*org-notify-before*</code></td><td><code>10</code></td><td>nil, or a whole number of minutes, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>How many minutes before its time an entry tagged :notify: is told.</td></tr>
-<tr><td><code>*org-notify-day-time*</code></td><td><code>&quot;08:00&quot;</code></td><td>nil, or text</td><td>When an entry tagged :notify: with a date and no time of day is told.</td></tr>
-<tr><td><code>*org-notify-tag*</code></td><td><code>&quot;notify&quot;</code></td><td>nil, or text</td><td>The tag of the agenda's entries told on the desktop as their time comes.</td></tr>
+<tr><td><code>*org-notify-before*</code></td><td><code>10</code></td><td>nil, or a whole number of minutes, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>How many minutes before its time an entry with the tag <strong>ORG-NOTIFY-TAG</strong> names is told.</td></tr>
+<tr><td><code>*org-notify-day-time*</code></td><td><code>&quot;08:00&quot;</code></td><td>nil, or text</td><td>When an entry with the tag <strong>ORG-NOTIFY-TAG</strong> names, a date and no time of day is told.</td></tr>
+<tr><td><code>*org-notify-tag*</code></td><td><code>nil</code></td><td>nil, or text</td><td>The tag of the agenda's entries told on the desktop as their time comes.</td></tr>
 <tr><td><code>*org-read-date-in-calendar*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether Org's date question begins in the calendar shown below it.</td></tr>
 <tr><td><code>*org-read-date-popup-calendar*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether Org's date prompt shows the calendar below while it asks.</td></tr>
 <tr><td><code>*org-refile-targets*</code></td><td><code>((:agenda-files . 3) (:this-file . 3))</code></td><td>a list, each (WHERE . LEVELS)</td><td>Where M-x org-refile offers to move an entry, a list of (WHERE .</td></tr>
@@ -17655,20 +17715,20 @@ type the word.</p>
 <tr><td><code>*org-todo-keywords-not-cycled*</code></td><td><code>(&quot;CANCELLED&quot; &quot;CANCELED&quot;)</code></td><td>a list, each text</td><td>The TODO keywords passed over as a task's keyword goes round to the next.</td></tr>
 <tr><td><code>*package-ask-before-loading*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether you are asked before a package is first compiled and loaded: one fetched the first time, and again when an update brings another commit; one of a directory of yours the first time only, what you change in it later being yours.</td></tr>
 <tr><td><code>*package-check-signatures*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether a package's versions are taken only when signed by a key you trust.</td></tr>
-<tr><td><code>*package-size-limit*</code></td><td><code>536870912</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets a package may take on disk while it is fetched, what git keeps of its history and its files together: a fetch that grows past it is ended and its files deleted.</td></tr>
+<tr><td><code>*package-size-limit*</code></td><td><code>536870912</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets a package may take on disk while it is fetched, what git keeps of its history and its files together: a fetch that grows past it is ended and its files deleted.</td></tr>
 <tr><td><code>*package-sources*</code></td><td><code>nil</code></td><td>a list, each (NAME . WHERE)</td><td>The places packages come from (PACKAGE-SOURCE sets them).</td></tr>
 <tr><td><code>*packages-directory*</code></td><td><code>nil</code></td><td>nil, or a directory's name</td><td>The directory Tuatara keeps the packages it fetches in.</td></tr>
 <tr><td><code>*pair-delimiters*</code></td><td><code>((#\{ . #\}) (#\[ . #\]) (#\( . #\)) (#\...</code></td><td>a list, each a pair (A . B), A a character and B a character</td><td>The pairs of delimiters.</td></tr>
 <tr><td><code>*path-delete-by-branches*</code></td><td><code>t</code></td><td>t, :directories, nil</td><td>What C-h does in the questions that choose a file or a directory (M-x find-file and the rest), as the reverse of TAB.</td></tr>
 <tr><td><code>*pdf-view-dark-pages*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether a PDF's pages are shown dark.</td></tr>
-<tr><td><code>*picture-memory*</code></td><td><code>4294967296</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most memory the program drawing a large picture is given.</td></tr>
+<tr><td><code>*picture-memory*</code></td><td><code>4294967296</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most memory the program drawing a large picture is given.</td></tr>
 <tr><td><code>*preview-buffers*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether choosing a buffer shows the selected buffer in the window you are in.</td></tr>
 <tr><td><code>*preview-file-search*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether searching the files of a project or a directory shows the line selected in the window you are in.</td></tr>
 <tr><td><code>*preview-files*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether choosing a file shows the selected file in the window you are in.</td></tr>
 <tr><td><code>*preview-formatted-files*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether choosing one of your files with formatted names shows the selected file in the window you are in.</td></tr>
 <tr><td><code>*preview-formatted-search*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether searching your files with formatted names shows the line selected in the window you are in.</td></tr>
 <tr><td><code>*processing-indicator*</code></td><td><code>&quot;P&quot;</code></td><td>nil, or text</td><td>What the mode line shows first, before [-] and the signs of directories kept read (<strong>INDEXING-INDICATOR</strong>).</td></tr>
-<tr><td><code>*program-output-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets PROGRAM-OUTPUT takes of what a program writes.</td></tr>
+<tr><td><code>*program-output-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets PROGRAM-OUTPUT takes of what a program writes.</td></tr>
 <tr><td><code>*project-root-markers*</code></td><td><code>(&quot;.git&quot; &quot;.project&quot;)</code></td><td>a list, each text</td><td>The names of the files or directories that mark the root of a project.</td></tr>
 <tr><td><code>*prompt-above-candidates*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the prompt of a completing read is shown above its candidates.</td></tr>
 <tr><td><code>*recent-files-auto-cleanup*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the files no longer there are taken out of the list of recent files when the editor starts.</td></tr>
@@ -17678,7 +17738,7 @@ type the word.</p>
 <tr><td><code>*remember-places*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether point's place in each file you visit is remembered and put back when you visit the file again, in this session or a later one.</td></tr>
 <tr><td><code>*remember-recent-files*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether a list of the files you visit is kept, the latest first, for find-recent-file (M-x find-recent-file, M-x find-recent-file) to offer.</td></tr>
 <tr><td><code>*remembered-places-limit*</code></td><td><code>400</code></td><td>a whole number, 0 or more</td><td>How many files' places are kept, the latest first.</td></tr>
-<tr><td><code>*remote-preview-size-limit*</code></td><td><code>20000000</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets a file on another machine may hold to be shown in the preview of its list (M-x list-toggle-preview).</td></tr>
+<tr><td><code>*remote-preview-size-limit*</code></td><td><code>20000000</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets a PDF, an image or an Office document on another machine may hold to be shown in the preview of its list (M-x list-toggle-preview).</td></tr>
 <tr><td><code>*remote-seconds*</code></td><td><code>30</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>Seconds a server reached for its files (/ssh:HOST:/path) has to answer each request, and ssh to connect.</td></tr>
 <tr><td><code>*removed-sentence-abbreviations*</code></td><td><code>nil</code></td><td>a list, each text</td><td>Abbreviations of Tuatara's (<strong>SENTENCE-ABBREVIATIONS</strong>) that should end a sentence after all.</td></tr>
 <tr><td><code>*rimu-delete-to-trash*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether rimu's deletions (M-x list-delete-marked, M-x list-execute) move files and directories to the trash.</td></tr>
@@ -17693,21 +17753,21 @@ type the word.</p>
 <tr><td><code>*rimu-permissions*</code></td><td><code>:symbolic</code></td><td>:symbolic, :octal</td><td>How rimu's details write each entry's permissions.</td></tr>
 <tr><td><code>*rimu-preview*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether rimu lists show the entry on the current line in a window beside the list, once point has rested on it <strong>RIMU-PREVIEW-DELAY</strong> seconds.</td></tr>
 <tr><td><code>*rimu-preview-delay*</code></td><td><code>0.1</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>Seconds point rests on an entry of a rimu list before the preview shows it.</td></tr>
-<tr><td><code>*rimu-preview-size*</code></td><td><code>1048576</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most of a file rimu's preview shows, in octets from its start.</td></tr>
+<tr><td><code>*rimu-preview-size*</code></td><td><code>1048576</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most of a file rimu's preview shows, in octets from its start.</td></tr>
 <tr><td><code>*rimu-reuse-lists*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether a directory a bookmark goes to (M-x bookmark-jump), or a list goes to across a project's edge, is listed in a rimu list that already belongs to its project.</td></tr>
 <tr><td><code>*rimu-sort*</code></td><td><code>:name</code></td><td>:name, :time</td><td>The order rimu lists entries in.</td></tr>
 <tr><td><code>*sandbox*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the programs decoding files for the editor, and LaTeX making PDFs, run shut in, by bubblewrap (bwrap) found on the PATH.</td></tr>
-<tr><td><code>*sandbox-input-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest file a program decoding files is given.</td></tr>
-<tr><td><code>*sandbox-memory*</code></td><td><code>1073741824</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The memory a program decoding a file may take.</td></tr>
-<tr><td><code>*sandbox-memory-copy-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest file whose copy for a program decoding it is kept in memory.</td></tr>
+<tr><td><code>*sandbox-input-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest file a program decoding files is given.</td></tr>
+<tr><td><code>*sandbox-memory*</code></td><td><code>1073741824</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The memory a program decoding a file may take.</td></tr>
+<tr><td><code>*sandbox-memory-copy-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest file whose copy for a program decoding it is kept in memory.</td></tr>
 <tr><td><code>*sandbox-seccomp*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the kernel refuses a program decoding a file the system calls no decoder needs (see the file's header), on x86-64 and AArch64.</td></tr>
 <tr><td><code>*sandbox-seconds*</code></td><td><code>10</code></td><td>a number of seconds, 1 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The seconds a program decoding a file may run before it is ended, and the processor time it may take.</td></tr>
-<tr><td><code>*sandbox-total-memory*</code></td><td><code>2147483648</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The memory all the programs decoding one file may take together.</td></tr>
+<tr><td><code>*sandbox-total-memory*</code></td><td><code>2147483648</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The memory all the programs decoding one file may take together.</td></tr>
 <tr><td><code>*say-matching-bracket*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether typing a closing bracket says what its partner is when it is out of sight (&quot;Matches (defun foo ()&quot;), or that it has none.</td></tr>
 <tr><td><code>*scratch-text-kept*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether the text of the scratch buffers (<strong>lisp-scratch</strong>, <strong>org-scratch</strong>) is kept between sessions, in the state directory.</td></tr>
 <tr><td><code>*scroll-margin*</code></td><td><code>0</code></td><td>a whole number, 0 or more</td><td>How many rows a window keeps between point and its top and bottom edges.</td></tr>
 <tr><td><code>*scroll-recenter*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether point's line goes to the middle of the window when point leaves it.</td></tr>
-<tr><td><code>*search-files-limit*</code></td><td><code>134217728</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of text kept in memory for a search of many files.</td></tr>
+<tr><td><code>*search-files-limit*</code></td><td><code>134217728</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of text kept in memory for a search of many files.</td></tr>
 <tr><td><code>*search-files-lines-limit*</code></td><td><code>2000</code></td><td>a whole number, 1 or more</td><td>The most matching lines search-in-files and search-in-formatted list.</td></tr>
 <tr><td><code>*search-files-min-input*</code></td><td><code>3</code></td><td>a whole number, 0 or more</td><td>How many characters search-in-files and search-in-formatted wait for before searching.</td></tr>
 <tr><td><code>*search-results-save-files*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether the files that lines found by M-x search-in-files are written back into are saved (M-x search-results-finish).</td></tr>
@@ -17743,7 +17803,7 @@ type the word.</p>
 <tr><td><code>*terminal-compress-after*</code></td><td><code>10</code></td><td>nil, or a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>How long a terminal's program has printed nothing before its scrollback is compressed, in the background, a little at a time, so that a terminal with a long history holds a fraction of the memory.</td></tr>
 <tr><td><code>*terminal-editor-keys*</code></td><td><code>(&quot;C-x&quot; &quot;M-x&quot; &quot;C-g&quot; &quot;C-\\&quot; &quot;C-q&quot; &quot;C-s&quot;)</code></td><td>a list, each text</td><td>Keys that stay the editor's while you type into a terminal (M-x terminal).</td></tr>
 <tr><td><code>*terminal-paste-keys*</code></td><td><code>(&quot;C-V&quot; &quot;S-&lt;insert&gt;&quot;)</code></td><td>a list, each text</td><td>Keys that paste into a terminal while you type there (M-x terminal-paste): the text copied last, in Tuatara or another program, marked as pasted for a program that asks (a shell then runs none of its lines until you press RET).</td></tr>
-<tr><td><code>*terminal-picture-memory*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of pictures a terminal keeps for the programs in it that draw them.</td></tr>
+<tr><td><code>*terminal-picture-memory*</code></td><td><code>67108864</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of pictures a terminal keeps for the programs in it that draw them.</td></tr>
 <tr><td><code>*terminal-place*</code></td><td><code>:bottom</code></td><td>:bottom, :top, :left, :right, :full</td><td>Where a terminal shows (M-x terminal, M-x terminal-toggle).</td></tr>
 <tr><td><code>*terminal-program*</code></td><td><code>nil</code></td><td>nil, or a list, each text</td><td>The program M-x terminal runs.</td></tr>
 <tr><td><code>*terminal-scrollback*</code></td><td><code>100000</code></td><td>a whole number, 0 or more</td><td>How many lines a terminal (M-x terminal) keeps that have gone up off its screen.</td></tr>
@@ -17765,7 +17825,7 @@ type the word.</p>
 <tr><td><code>*tui-padding*</code></td><td><code>0</code></td><td>a whole number, 0 or more, or a list, each a whole number, 0 or more</td><td>The room, in whole cells, between the edges of the terminal and Tuatara's text.</td></tr>
 <tr><td><code>*tui-pictures*</code></td><td><code>:auto</code></td><td>:auto, t, nil</td><td>Whether pictures (a preview of an image, a PDF's pages) are shown in the terminal.</td></tr>
 <tr><td><code>*typing-pause*</code></td><td><code>1/2</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The seconds without a key typed before work over a text too large to go through at each key starts.</td></tr>
-<tr><td><code>*undo-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most memory, in octets, the undo history of one buffer may hold.</td></tr>
+<tr><td><code>*undo-limit*</code></td><td><code>nil</code></td><td>nil, or a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most memory, in octets, the undo history of one buffer may hold.</td></tr>
 <tr><td><code>*untrusted-directories*</code></td><td><code>(:downloads :removable-media :temporary)</code></td><td>a list, each :downloads, :removable-media, :temporary, or a directory's name</td><td>The directories whose files came from outside and are not trusted, besides the evidence directories (<strong>EVIDENCE-DIRECTORIES</strong>), whose files never are, and the copies of outside files Tuatara keeps in its cache (<strong>UNTRUSTED-CACHE</strong>).</td></tr>
 <tr><td><code>*use-system-clipboard*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether what is killed or copied goes on the system clipboard as well.</td></tr>
 <tr><td><code>*user-full-name*</code></td><td><code>nil</code></td><td>nil, or text</td><td>Your full name, as &quot;Ann Taranaki&quot;: the author of an exported document with no #+author:, %author% in a note template and $AUTHOR in a snippet.</td></tr>
@@ -17884,7 +17944,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x check-health</kbd></td><td><code>check-health</code></td><td>Show what each language and major mode has here.</td></tr>
 <tr><td>none</td><td><kbd>C-x r c</kbd></td><td><code>clear-rectangle</code></td><td>Blank out the rectangle between the mark and point: its columns become spaces on each line, so that what comes after stays where it was; a line that ends inside the block is cut at its left column instead, leaving no spaces at its end, and a line shorter than the block is left alone.</td></tr>
 <tr><td>none</td><td><kbd>M-x colour-codes-mode</kbd></td><td><code>colour-codes-mode</code></td><td>Show each colour written as #RRGGBB or #RGB in the current buffer on that colour, or stop: its text in the window's text or ground colour, whichever reads better on it.</td></tr>
-<tr><td>none</td><td><kbd>M-;</kbd></td><td><code>comment-dwim</code></td><td>Comment what suits where point is (M-;): with a region, its lines, or uncomment them when they all are (as M-x toggle-comment-lines-ret); on a line with a comment, go into it; on a blank line, begin a comment; after code, begin one at the line's end, at <strong>COMMENT-COLUMN</strong>.</td></tr>
+<tr><td>none</td><td><kbd>M-;</kbd></td><td><code>comment-dwim</code></td><td>Comment what suits where point is (M-;): with a region, its lines, or uncomment them when they all are, a region ending at a line's start leaving that line out (M-x toggle-comment-lines-ret takes it in); on a line with a comment, go into it; on a blank line, begin a comment; after code, begin one at the line's end, at <strong>COMMENT-COLUMN</strong>.</td></tr>
 <tr><td>none</td><td><kbd>M-x compile</kbd></td><td><code>compile</code></td><td>Run a command asked for, a build or the tests (make -k, cargo build, pytest), with your shell from the root of the project the current buffer's file is in (see <strong>PROJECT-ROOT-MARKERS</strong>), or from its directory when it is in none, and show what it prints in <strong>compile</strong> as it comes, the editor free meanwhile.</td></tr>
 <tr><td>none</td><td><kbd>C-M-/</kbd>, <kbd>C-z M-/</kbd></td><td><code>complete-word</code></td><td>List the words in the buffers that start with the text before point beside the cursor, the nearest first, each with the buffer it is in when that is not this one; M-/ puts them in one after another.</td></tr>
 <tr><td>none</td><td><kbd>C-M-i</kbd>, <kbd>M-TAB</kbd></td><td><code>completion-at-point</code></td><td>Complete the word at point from a list beside it.</td></tr>
@@ -18060,7 +18120,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x git-cherry-pick-skip</kbd></td><td><code>git-cherry-pick-skip</code></td><td>Skip the commit the cherry-pick stopped at and go on with the next.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-commit</kbd></td><td><code>git-commit</code></td><td>Write a commit of what is staged: its message in a buffer of its own, what is staged listed under it as comments; C-c C-c commits it, C-c C-k gives it up.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-commit-amend</kbd></td><td><code>git-commit-amend</code></td><td>Amend the last commit: what is staged goes into it, and its message, written in a buffer to begin with, is written again; C-c C-c amends it.</td></tr>
-<tr><td>none</td><td><kbd>C-c C-k</kbd></td><td><code>git-commit-cancel</code></td><td>Give up this commit's message: nothing is committed.</td></tr>
+<tr><td>none</td><td><kbd>C-c C-k</kbd></td><td><code>git-commit-cancel</code></td><td>Give up this commit's message: nothing is committed; in a note, nothing is written.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-commit-extend</kbd></td><td><code>git-commit-extend</code></td><td>Extend the last commit with what is staged, its message as it is.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-c</kbd></td><td><code>git-commit-finish</code></td><td>Commit with the message of this buffer (what it says of the commit below the message left out, a line beginning with # in the message kept), as git commit does with your settings (a signature among them) and the arguments the commit was begun with (–amend for an amended one), and close it.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-commit-fixup</kbd></td><td><code>git-commit-fixup</code></td><td>Make a commit of what is staged fixing up one asked for: a rebase with autosquash folds it into that one, its message left as it was.</td></tr>
@@ -18099,7 +18159,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x git-merge-no-commit</kbd></td><td><code>git-merge-no-commit</code></td><td>Merge a branch, asked for, without committing: the merge is left staged, to look at and commit (c c) or stop (m a).</td></tr>
 <tr><td>none</td><td><kbd>M-x git-merge-squash</kbd></td><td><code>git-merge-squash</code></td><td>Bring the changes of a branch, asked for, into the files and stage them as one change, not a merge: c c commits them.</td></tr>
 <tr><td>none</td><td><kbd>n</kbd>, <kbd>C-c n</kbd></td><td><code>git-next-section</code></td><td>Go to the next file or hunk of the status, or the next title.</td></tr>
-<tr><td>none</td><td><kbd>M-x git-notes-edit</kbd></td><td><code>git-notes-edit</code></td><td>Write a note on a commit asked for (the one on point's line first, else HEAD), its note so far shown to begin with: a note says more of a commit without changing it.</td></tr>
+<tr><td>none</td><td><kbd>M-x git-notes-edit</kbd></td><td><code>git-notes-edit</code></td><td>Write a note on a commit asked for (the one on point's line first, else HEAD) in a buffer of its own, as a commit's message is written, its note so far there to begin with: C-c C-c writes it, C-c C-k gives it up.</td></tr>
 <tr><td>none</td><td><kbd>T</kbd>, <kbd>C-c T</kbd></td><td><code>git-notes-menu</code></td><td>Open the notes menu: write a note on a commit, take one away, or prune those on commits gone.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-notes-prune</kbd></td><td><code>git-notes-prune</code></td><td>Take away the notes on commits the repository no longer has.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-notes-remove</kbd></td><td><code>git-notes-remove</code></td><td>Take away the note on a commit asked for.</td></tr>
@@ -18150,7 +18210,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x git-rewind-show-commit</kbd></td><td><code>git-rewind-show-commit</code></td><td>Show the commit that left the file or directory of this history as it is shown: what it says and its changes.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-rewind-to</kbd></td><td><code>git-rewind-to</code></td><td>Show the file or directory of this history as a commit chosen from its log left it, the latest first, by its hash, date, author or subject: of a directory's, from the commits read so far (M-x git-rewind-older past the oldest reads more).</td></tr>
 <tr><td>none</td><td><kbd>!</kbd>, <kbd>C-c !</kbd></td><td><code>git-run-command</code></td><td>Run git with the words asked for (log –oneline -5, say; quotes group words as in a shell) in the repository at hand, no shell between, and show what it printed; for what the menus have no action for.</td></tr>
-<tr><td>none</td><td><kbd>M-x git-save-patch</kbd></td><td><code>git-save-patch</code></td><td>Save every change not committed, staged or not, as a new patch file asked for, its octets as git writes them.</td></tr>
+<tr><td>none</td><td><kbd>M-x git-save-patch</kbd></td><td><code>git-save-patch</code></td><td>Save every change not committed, staged or not, files not tracked as new ones, as a new patch file asked for, its octets as git writes them; ignored files are left out, and so is a repository inside this one that git does not track, which is said.</td></tr>
 <tr><td>none</td><td><kbd>y</kbd>, <kbd>C-c y</kbd></td><td><code>git-show-refs</code></td><td>List the repository's branches (the one checked out marked *, each with its upstream), its remotes' branches and its tags, a line each with the commit it is at and its subject, in sections folded as in every list in sections; RET on one lists its log.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-sparse-add</kbd></td><td><code>git-sparse-add</code></td><td>Check out directories asked for too, in a sparse checkout.</td></tr>
 <tr><td>none</td><td><kbd>M-x git-sparse-disable</kbd></td><td><code>git-sparse-disable</code></td><td>Check the whole repository out again.</td></tr>
@@ -18317,7 +18377,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-c K</kbd></td><td><code>lsp-code-lenses-mode</code></td><td>Show what language servers say of lines (3 references, Run test) faint at each line's end, or no longer; M-x lsp-code-lens runs one.</td></tr>
 <tr><td>none</td><td><kbd>C-c h</kbd></td><td><code>lsp-describe-thing-at-point</code></td><td>Show what the language server knows of the thing at point (its type, its documentation) in <strong>Help</strong>, once it answers.</td></tr>
 <tr><td>none</td><td><kbd>C-c l</kbd></td><td><code>lsp-diagnostics</code></td><td>List what the language servers found wrong in the open files, a line each, then in the files of their projects not open, in a window across the bottom; RET there goes to it, opening the file.</td></tr>
-<tr><td>none</td><td><kbd>M-x lsp-events</kbd></td><td><code>lsp-events</code></td><td>List the last messages to and from the language servers the current buffer is open in (all those running when it is in none), the newest last, and what each said on its error output: to see what a server was asked and answered when it does not do what it should; the last 500 of each are kept.</td></tr>
+<tr><td>none</td><td><kbd>M-x lsp-events</kbd></td><td><code>lsp-events</code></td><td>List the last messages to and from the language servers the current buffer is open in (all those running when it is in none), the newest last, and what each said on its error output: to see what a server was asked and answered when it does not do what it should; the last <strong>LSP-EVENTS-KEPT</strong> of each are kept.</td></tr>
 <tr><td>none</td><td><kbd>C-c I</kbd></td><td><code>lsp-find-implementations</code></td><td>Go to the implementations of the thing at point (of a trait, an interface, an abstract method), as its language server finds them: there at once when it is one, else listed in <strong>xref</strong>.</td></tr>
 <tr><td>none</td><td><kbd>C-c r</kbd></td><td><code>lsp-find-references</code></td><td>List where the thing at point is used, as its language server finds it, in <strong>xref</strong>: RET goes to one.</td></tr>
 <tr><td>none</td><td><kbd>C-c g</kbd></td><td><code>lsp-find-symbol</code></td><td>Go to a function, type or other name of the current buffer's project, as its language server finds them by what you type (the name at point offered): each is listed with what it is and where, and the one chosen is gone to.</td></tr>
@@ -18469,8 +18529,8 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x org-insert-export-drawer</kbd></td><td><code>org-insert-export-drawer</code></td><td>Write an :EXPORT: drawer for the table, list, block or picture point is on, or else for the heading it is under, holding the settings that fit it, each auto to change (M-x describe-export-settings says what each takes).</td></tr>
 <tr><td>none</td><td><kbd>M-S-&lt;down&gt;</kbd></td><td><code>org-insert-row</code></td><td>In an Org table, put an empty row above this one (M-S-&lt;down&gt;).</td></tr>
 <tr><td>none</td><td><kbd>M-S-RET</kbd></td><td><code>org-insert-todo-heading</code></td><td>A new TODO headline of this level after this subtree.</td></tr>
-<tr><td>none</td><td><kbd>C-c M</kbd></td><td><code>org-macro-unwrap</code></td><td>In an Org note, take away the macro call point is in, its text left as it was: <span class="redacted">██████████</span> becomes John Otago.</td></tr>
-<tr><td>none</td><td><kbd>C-c m</kbd></td><td><code>org-macro-wrap</code></td><td>In an Org note, wrap the selection, or the word at point, in a macro chosen from a list: R, <span class="redacted">██████████</span>, hidden in the enhanced export's PDF as a black box; P, hidden there only with #+options: protect:t; or one the note declares with a #+macro: line, what it stands for shown beside it.</td></tr>
+<tr><td>none</td><td><kbd>C-c M</kbd></td><td><code>org-macro-unwrap</code></td><td>In an Org note, take away the macro call point is in, its text left as it was: <span class="redacted">██████████</span> becomes John Otago, a comma written \, a comma again.</td></tr>
+<tr><td>none</td><td><kbd>C-c m</kbd></td><td><code>org-macro-wrap</code></td><td>In an Org note, wrap the selection, or the word at point, in a macro chosen from a list: R, <span class="redacted">██████████</span>, hidden in the enhanced export's PDF as a black box; P, hidden there only with #+options: protect:t; or one the note declares with a #+macro: line, what it stands for shown beside it, each comma of the text written \, there so that it stays one argument.</td></tr>
 <tr><td>none</td><td><kbd>M-x org-make-reminder</kbd></td><td><code>org-make-reminder</code></td><td>Make the heading point is under a reminder: it takes the tags <strong>ORG-REMINDER-TAG</strong> and <strong>ORG-NOTIFY-TAG</strong>, so that the agenda lists it on its day and it is told on the desktop when its time comes.</td></tr>
 <tr><td>none</td><td><kbd>M-RET</kbd></td><td><code>org-meta-return</code></td><td>A new item or headline after what point is in and all under it: in a list, an item of the same kind after the one point is in and all under it (its bullet, the next number, [ ] when it has a checkbox).</td></tr>
 <tr><td>none</td><td><kbd>M-j</kbd>, <kbd>M-&lt;down&gt;</kbd></td><td><code>org-move-down</code></td><td>In an Org table, move the row down; on a list item, move it with its sub-items below the item after it; else move the subtree down (M-j).</td></tr>
@@ -18711,7 +18771,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x RET C-\</kbd></td><td><code>set-input-method</code></td><td>Choose an input method and turn it on in this buffer.</td></tr>
 <tr><td>none</td><td><kbd>M-x set-keys-counter</kbd></td><td><code>set-keys-counter</code></td><td>Set the number M-x insert-keys-counter inserts next, asked for, or the prefix argument when one is given.</td></tr>
 <tr><td>none</td><td><kbd>M-x set-keys-counter-format</kbd></td><td><code>set-keys-counter-format</code></td><td>Set how M-x insert-keys-counter writes the counter: %d for the number, %03d for it in three digits with zeros before (001), %3d with spaces before, %-3d with spaces after, %% a per cent sign, the rest as it is (Item %d.</td></tr>
-<tr><td>none</td><td><kbd>C-SPC</kbd></td><td><code>set-mark-command</code></td><td>Set the mark at point and activate the region (C-SPC).</td></tr>
+<tr><td>none</td><td><kbd>C-SPC</kbd></td><td><code>set-mark-command</code></td><td>Set the mark at point and activate the region.</td></tr>
 <tr><td>none</td><td><kbd>M-x sha256-sum</kbd></td><td><code>sha256-sum</code></td><td>Show the SHA-256 sum of the file the buffer visits as it is on disk (of a file on another machine, its copy here), or with a selection of the octets selected, or in a buffer with no file of its whole text; keep it in <strong>Messages</strong> and put it on the kill ring.</td></tr>
 <tr><td>none</td><td><kbd>g i</kbd></td><td><code>show-file-metadata</code></td><td>Show what the file shown is and what it says of itself, in a buffer of its own, which q closes: the file the buffer visits, the entry on the line in a list of a directory, the PDF or picture in its view; with C-u, or where there is none, asked for.</td></tr>
 <tr><td>none</td><td><kbd>M-x show-file-name</kbd></td><td><code>show-file-name</code></td><td>Say the full name of the file the current buffer shows, its directory and name, in the echo area, where <strong>Messages</strong> keeps it too: in a rimu list, that of the entry on the current line; for a file on another machine, its name there, /ssh:HOST:/path; in a buffer with no file, the directory it stands in.</td></tr>
@@ -18720,7 +18780,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-i</kbd></td><td><code>shrink-selection</code></td><td>Go back to the selection before the last M-o, or else select the first piece of syntax inside the selection; without a selection, the smallest piece of syntax at point.</td></tr>
 <tr><td>none</td><td><kbd>M-x shrink-window</kbd></td><td><code>shrink-window</code></td><td>Make the selected window a row shorter, or the prefix argument's rows; they go to the window below it, or above.</td></tr>
 <tr><td>none</td><td><kbd>C-x {</kbd></td><td><code>shrink-window-horizontally</code></td><td>Make the selected window a column narrower, or the prefix argument's columns; they go to the window to its right, or its left.</td></tr>
-<tr><td>none</td><td><kbd>C-x -</kbd></td><td><code>shrink-window-if-larger-than-buffer</code></td><td>Make the selected window as short as its buffer's lines need, when it is taller.</td></tr>
+<tr><td>none</td><td><kbd>C-x -</kbd></td><td><code>shrink-window-if-larger-than-buffer</code></td><td>Make the selected window as short as the rows its buffer's text takes there need, when it is taller: long lines wrapped count all their rows, and of a narrowed buffer only the part shown counts.</td></tr>
 <tr><td>none</td><td><kbd>M-x snippet-copy</kbd></td><td><code>snippet-copy</code></td><td>Copy one of Tuatara's own snippets, chosen by its name, into your snippets directory (the first of <strong>snippet-directories</strong>, in the directory of its mode) and visit it: your copy, changed as you like, takes the place of Tuatara's.</td></tr>
 <tr><td>none</td><td><kbd>C-c y</kbd></td><td><code>snippet-insert</code></td><td>Put in a snippet chosen by its name among those of the current buffer's mode (each listed with its key), at point; with the selection active, in its place, the selected text where it has $TM_SELECTED_TEXT.</td></tr>
 <tr><td>none</td><td><kbd>M-x snippet-next-field</kbd></td><td><code>snippet-next-field</code></td><td>Go to the next field of the snippet being filled in; past the last, end it where it puts the cursor.</td></tr>

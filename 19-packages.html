@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -91,7 +91,8 @@ allow one on a network you trust.</p>
 <tr><td></td><td><code>NAME.lisp</code>, else <code>load.lisp</code>.</td></tr>
 <tr><td><code>:signers</code></td><td>The fingerprints of the keys that must have signed it.</td></tr>
 <tr><td><code>:plain t</code></td><td>Allows an <code>http://</code> or <code>git://</code> address.</td></tr>
-<tr><td><code>:disabled t</code></td><td>Leaves the whole line out, as if it were not there.</td></tr>
+<tr><td><code>:disabled FORM</code></td><td>Leaves the line out, as if it were not there, when <code>FORM</code></td></tr>
+<tr><td></td><td>gives true (<code>t</code> always).</td></tr>
 <tr><td><code>:if FORM</code></td><td>Leaves the line out when <code>FORM</code> gives <code>nil</code>. It is how</td></tr>
 <tr><td></td><td>one init file serves two machines.</td></tr>
 <tr><td><code>:defer t</code></td><td>Loads the package once Tuatara has started, not while</td></tr>
@@ -474,7 +475,7 @@ standard is 512 MiB. <code>*package-sources*</code> holds the sources named with
 <tbody>
 <tr><td><code>*package-sources*</code></td><td><code>nil</code></td><td>a list, each (NAME . WHERE)</td><td>The places packages come from (PACKAGE-SOURCE sets them).</td></tr>
 <tr><td><code>*packages-directory*</code></td><td><code>nil</code></td><td>nil, or a directory's name</td><td>The directory Tuatara keeps the packages it fetches in.</td></tr>
-<tr><td><code>*package-size-limit*</code></td><td><code>536870912</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets a package may take on disk while it is fetched, what git keeps of its history and its files together: a fetch that grows past it is ended and its files deleted.</td></tr>
+<tr><td><code>*package-size-limit*</code></td><td><code>536870912</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets a package may take on disk while it is fetched, what git keeps of its history and its files together: a fetch that grows past it is ended and its files deleted.</td></tr>
 <tr><td><code>*package-ask-before-loading*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether you are asked before a package is first compiled and loaded: one fetched the first time, and again when an update brings another commit; one of a directory of yours the first time only, what you change in it later being yours.</td></tr>
 </tbody></table></div>
 <h3 id="on-a-machine-without-internet"><span class="num">19.6.4</span> On a machine without internet</h3>
@@ -706,6 +707,26 @@ thread first, so that <code>delete-spans</code> puts it in without copying it. A
 package's state journal is changed and compacted a line at a time, never held
 whole, when <code>state-journal-change</code> and <code>state-journal-compact</code> are given
 <code>:pieces t</code>.</p>
+<p>A package that keeps something of its own in step with a buffer's text, such
+as marks on its rows, calls <code>follow-edits</code>: its function is told of each
+change by lines and columns, and <code>stop-following-edits</code> ends that. One that
+acts after a file is saved adds a function to <code>*after-save-functions*</code>. Work
+on a job's thread takes the colours it needs on the editor's thread first and
+passes them, as <code>readable-text-colour</code> takes the text and ground colours to
+choose between. A job's work looks at <code>current-job-cancel</code> or calls
+<code>job-check-stop</code> between its pieces; so does a function of
+<code>*preview-text-functions*</code>, which the preview stops when the cursor moves on,
+and <code>read-fd-octets</code> given <code>:cancel</code> stops a long read there; given <code>:offset</code> it
+reads from that octet, not from where the descriptor happens to be. Files read with
+<code>local-copies-later</code> stay held while the job its function returns reads them.</p>
+<p>A sum over several parts of a file, as a PDF's signature covers two, is
+<code>octets-sha256</code> or <code>octets-md5</code> with <code>:ranges</code>, a list of (start . end), so
+that the parts need not be joined first. <code>*pdf-string-limit*</code> is the most of a
+PDF string the reader keeps. A file written in pieces takes back what it wrote
+past a point with <code>truncate-fd</code>, and the next piece goes on from there. Words
+are filled into lines with <code>fill-words</code>, which changes nothing in them, and
+<code>abbreviation-ending-p</code> says whether a text, up to a place in it, ends in an
+abbreviation whose full stop ends no sentence.</p>
 <div class="node end"><span>Previous: <a href="18-the-daemon-and-other-machines.html">The daemon and other machines</a></span><span>Next: <a href="20-making-it-your-own.html">Making it your own</a></span><span>Up: <a href="index.html">Contents</a></span></div>
 </article>
 </main>

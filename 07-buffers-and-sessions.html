@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -580,7 +580,7 @@ you can point it at a directory on another drive. <code>*auto-save-idle*</code> 
 <tr><td><code>*auto-save-directory*</code></td><td><code>nil</code></td><td>nil, or a directory's name</td><td>The directory auto-saved copies are kept in.</td></tr>
 <tr><td><code>*auto-save-idle*</code></td><td><code>5</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>Seconds without a change after which a buffer's changes not saved are auto-saved (<strong>AUTO-SAVE</strong>).</td></tr>
 <tr><td><code>*auto-save-interval*</code></td><td><code>60</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The most seconds changes not saved go without an auto-save while they go on without a pause (<strong>AUTO-SAVE</strong>).</td></tr>
-<tr><td><code>*auto-save-size-limit*</code></td><td><code>268435456</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest buffer auto-saved, in octets.</td></tr>
+<tr><td><code>*auto-save-size-limit*</code></td><td><code>268435456</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest buffer auto-saved, in octets.</td></tr>
 </tbody></table></div>
 <h2 id="narrowing-to-a-part-of-a-buffer"><span class="num">7.10</span> Narrowing to a part of a buffer</h2>
 <p>A long file can be a distraction. If you want to rewrite one paragraph of a

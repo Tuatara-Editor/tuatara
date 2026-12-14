@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -300,7 +300,7 @@ it.</p>
 <tbody>
 <tr><td><kbd>C</kbd></td><td><kbd>C-z C</kbd></td><td><code>toggle-comment-lines</code></td><td>Comment the lines the selection touches, or the current line, or uncomment them when they are all commented: with the language's marker (;; in Lisp, <em>/ in Rust, # in shell scripts and Org) at their smallest indentation, or each line between the two a comment has where it has an end (&lt;!– –&gt; in HTML, /* *</em> in CSS).</td></tr>
 <tr><td>none</td><td><kbd>M-x toggle-comment-lines-ret</kbd></td><td><code>toggle-comment-lines-ret</code></td><td>Comment the lines the region touches, or the line point is on, then going to the next line, or uncomment them when they are all commented; it has no key of its own.</td></tr>
-<tr><td>none</td><td><kbd>M-;</kbd></td><td><code>comment-dwim</code></td><td>Comment what suits where point is (M-;): with a region, its lines, or uncomment them when they all are (as M-x toggle-comment-lines-ret); on a line with a comment, go into it; on a blank line, begin a comment; after code, begin one at the line's end, at <strong>COMMENT-COLUMN</strong>.</td></tr>
+<tr><td>none</td><td><kbd>M-;</kbd></td><td><code>comment-dwim</code></td><td>Comment what suits where point is (M-;): with a region, its lines, or uncomment them when they all are, a region ending at a line's start leaving that line out (M-x toggle-comment-lines-ret takes it in); on a line with a comment, go into it; on a blank line, begin a comment; after code, begin one at the line's end, at <strong>COMMENT-COLUMN</strong>.</td></tr>
 <tr><td><kbd>m C</kbd></td><td><kbd>C-z m C</kbd></td><td><code>select-comment</code></td><td>Select the comment around point with the comment lines right before and after it.</td></tr>
 <tr><td><kbd>m c</kbd></td><td><kbd>C-z m c</kbd></td><td><code>select-comment-inside</code></td><td>Select the comment around point.</td></tr>
 </tbody></table></div>
@@ -334,8 +334,9 @@ example. <code>*auto-close-delimiters*</code> says which are paired. Its default
 <code>*auto-close-safe-exclusions*</code>. <code>:all</code> pairs every one.</p>
 <p><em>Putting a pair round something.</em> Select some text and press <kbd>M-(</kbd>
 (<code>insert-pair</code>) to put brackets round it. With nothing selected it writes an
-empty pair with the cursor inside. On text that has the pair already, it takes
-it off. <kbd>M-x delete-pair</kbd> takes away the pair round the expression after the
+empty pair with the cursor inside, a space before it after a word or a closing
+bracket and a space after it before a word or an opening bracket. On text that
+has the pair already, it takes it off. <kbd>M-x delete-pair</kbd> takes away the pair round the expression after the
 cursor and keeps what was inside.</p>
 <p>Selecting is just as direct. In NORMAL state <kbd>m a</kbd> selects a pair with what is
 in it, and <kbd>m i</kbd> selects only what is inside. For bracketed expressions of code,
@@ -662,7 +663,9 @@ key. <kbd>C-c i</kbd> shows <em>inlay hints</em>: the types of variables and the
 parameters a call fills in, written faint. <kbd>C-c S</kbd> colours each name by what the
 server says it is, a parameter, a field, a macro, over the usual colours. <kbd>C-c
 K</kbd> shows <em>code lenses</em>, short notes such as <code>3 references</code> or <code>Run test</code> at the
-end of a line, and <kbd>C-c k</kbd> runs the one on the current line. A server that has
+end of a line, and <kbd>C-c k</kbd> runs the one on the current line. A control
+character or a character that draws nothing in a hint or a lens shows as its
+mark, <code>^I</code> or <code>&lt;200B&gt;</code>, so that a server's text hides nothing. A server that has
 not answered such a command after five minutes is given up on, and a change it
 asks to make after that is asked about first. Their settings are
 <code>*lsp-inlay-hints*</code>, <code>*lsp-semantic-tokens*</code> and <code>*lsp-code-lenses*</code>, which say
@@ -750,7 +753,7 @@ the steps still show what Tuatara says.</p>
 <tr><td>none</td><td><kbd>M-x lsp-forget-project</kbd></td><td><code>lsp-forget-project</code></td><td>Trust the current buffer's project no more: its language servers end, and all the trust it was given goes, so that it is asked about again before any of it runs.</td></tr>
 <tr><td>none</td><td><kbd>M-x lsp-restart</kbd></td><td><code>lsp-restart</code></td><td>End the language servers the current buffer is open in and start them again; in a project not trusted, none is started (M-x lsp asks first).</td></tr>
 <tr><td>none</td><td><kbd>M-x lsp-shutdown</kbd></td><td><code>lsp-shutdown</code></td><td>End the language servers the current buffer is open in; M-x lsp starts them again.</td></tr>
-<tr><td>none</td><td><kbd>M-x lsp-events</kbd></td><td><code>lsp-events</code></td><td>List the last messages to and from the language servers the current buffer is open in (all those running when it is in none), the newest last, and what each said on its error output: to see what a server was asked and answered when it does not do what it should; the last 500 of each are kept.</td></tr>
+<tr><td>none</td><td><kbd>M-x lsp-events</kbd></td><td><code>lsp-events</code></td><td>List the last messages to and from the language servers the current buffer is open in (all those running when it is in none), the newest last, and what each said on its error output: to see what a server was asked and answered when it does not do what it should; the last <strong>LSP-EVENTS-KEPT</strong> of each are kept.</td></tr>
 <tr><td>none</td><td><kbd>C-c l</kbd></td><td><code>lsp-diagnostics</code></td><td>List what the language servers found wrong in the open files, a line each, then in the files of their projects not open, in a window across the bottom; RET there goes to it, opening the file.</td></tr>
 <tr><td>none</td><td><kbd>C-c n</kbd></td><td><code>lsp-next-diagnostic</code></td><td>Go to the next place the language servers found something wrong, and say what.</td></tr>
 <tr><td>none</td><td><kbd>C-c p</kbd></td><td><code>lsp-previous-diagnostic</code></td><td>Go to the place before point where the language servers found something wrong, and say what.</td></tr>
@@ -790,8 +793,8 @@ the steps still show what Tuatara says.</p>
 <tr><td><code>*lsp-code-lenses*</code></td><td><code>nil</code></td><td>t, nil</td><td>Whether what language servers say of lines (3 references, Run test) is shown faint at each line's end.</td></tr>
 <tr><td><code>*lsp-outline*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether M-x buffer-outline lists a file's names as its language server knows them (functions, types, their fields and methods, nested), where it has one that does.</td></tr>
 <tr><td><code>*lsp-wait*</code></td><td><code>2</code></td><td>a number of seconds, 0 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>How long a language server's answer is waited for before the question is given up (a completion, a definition, a rename); work goes on meanwhile.</td></tr>
-<tr><td><code>*lsp-largest-document*</code></td><td><code>8388608</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest document, in octets, given to a language server or a formatter: a file's whole text, or the code of a note's source blocks of one language, however large the note.</td></tr>
-<tr><td><code>*lsp-largest-message*</code></td><td><code>33554432</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The largest message read from a language server, in octets: a larger one is let go unread, said so.</td></tr>
+<tr><td><code>*lsp-largest-document*</code></td><td><code>8388608</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest document, in octets, given to a language server or a formatter: a file's whole text, or the code of a note's source blocks of one language, however large the note.</td></tr>
+<tr><td><code>*lsp-largest-message*</code></td><td><code>33554432</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The largest message read from a language server, in octets: a larger one is let go unread, said so.</td></tr>
 <tr><td><code>*lsp-watch-files*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether language servers that ask to be told of their project's files changed on disk, made or deleted, by programs other than the editor, are told.</td></tr>
 <tr><td><code>*lsp-watch-skipped*</code></td><td><code>(&quot;target&quot; &quot;node_modules&quot; &quot;__pycache__&quot; &quot;...</code></td><td>a list, each text</td><td>The directories of a project whose files are never watched for its language servers (hidden directories, whose names begin with a dot, never are): what a build makes.</td></tr>
 <tr><td><code>*language-formatters*</code></td><td><code>nil</code></td><td>a list, each (LANGUAGE PROGRAM ARGUMENT…)</td><td>The formatters of languages you choose yourself, in place of the language's usual one.</td></tr>
@@ -969,7 +972,7 @@ In <code>*compile*</code>, <kbd>RET</kbd> on a line opens that place.</p>
 </thead>
 <tbody>
 <tr><td><code>*compile-command*</code></td><td><code>&quot;make -k &quot;</code></td><td>text</td><td>The command M-x compile offers the first time, before you have typed one; after that it offers the one typed last.</td></tr>
-<tr><td><code>*compile-output-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of a command's output M-x compile keeps in <strong>compile</strong>.</td></tr>
+<tr><td><code>*compile-output-limit*</code></td><td><code>268435456</code></td><td>nil, or a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of a command's output M-x compile keeps in <strong>compile</strong>.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -1081,17 +1084,20 @@ buffer <code>*lisp-scratch*</code> (<kbd>M-x lisp-scratch</kbd>) and your init f
 <li><kbd>C-j</kbd> (<code>eval-print-last-expression</code>) in <code>*lisp-scratch*</code> runs the expression
   and writes its value into the buffer.</li>
 <li><kbd>M-:</kbd> (<code>eval-expression</code>) works anywhere. It asks for an expression, shows its
-  value, and runs only what you typed.</li>
+  value, and runs only what you typed. In a window as in a terminal, a float
+  divided by zero or grown past its range is an error, never an infinity.</li>
 <li><kbd>C-c C-m</kbd> (<code>lisp-macroexpand</code>) shows a macro call expanded once,
   laid out in a window of its own, and <kbd>C-c M-m</kbd> expanded all the way down.
   Expanding only looks: a call holding <code>#.</code>, <code>#S</code>, <code>#A</code>, <code>#P</code> or <code>#*</code> with a
-  count above 1024, a call longer than 64 KB or with more than 200 brackets
-  open at once, a <code>macrolet</code>, or an operator the expander would run (<code>compiler-let</code> and
-  SBCL's own special operators), anywhere in it and inside a backquote's
-  commas too, is not expanded, and the echo area says why. Reading the call
-  adds no names to any package: a name written with its package
-  (<code>package::name</code>) that the package does not have yet is refused. Keywords
-  are made as any reading makes them.</li>
+  count above 1024, a call longer than 64 KB or nested more than 200 deep
+  (each bracket open counts, and each quote, backquote or comma before an
+  expression), a <code>macrolet</code>, or an operator the expander would run
+  (<code>compiler-let</code> and SBCL's own special operators), anywhere in it and
+  inside a backquote's commas too, is not expanded, and the echo area says
+  why; so is a number too large for its kind of float. Reading the call adds
+  no names to any package: a name written with its package (<code>package::name</code>)
+  that the package does not have yet is refused. Keywords are made as any
+  reading makes them. An expansion too deep to print says so in its window.</li>
 </ul>
 <p>A file opened safely (chapter 12) runs nothing: the keys say so and do nothing.</p>
 <p><kbd>M-x lisp-repl</kbd> opens <code>*Lisp REPL*</code>, a prompt where you type Lisp and read the
@@ -1220,9 +1226,11 @@ that has none yet, on a line of its own and indented like its <code>\begin</code
 inside a <code>verbatim</code>, <code>lstlisting</code>, <code>minted</code> or <code>comment</code> environment. When
 every environment before the cursor is closed, it says so. Where those
 environments lie is read once, the first time, and kept: after that only the
-text changed since is read again. <kbd>C-g</kbd> stops that first reading in a long
-file, and the next <kbd>C-c ]</kbd> goes on from where it stopped. Both keys work in
-NORMAL and INSERT state.</p>
+text changed since is read again. In a file with more than 4 MB before the
+cursor still to read, that reading is a job in the background (the P sign
+shows it): the key waits for it, saying <code>Looking for verbatim text...</code>, and
+<kbd>C-g</kbd> stops the waiting while the job goes on. Both keys work in NORMAL and
+INSERT state.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -1241,8 +1249,11 @@ note (see &quot;Formulas as pictures&quot; in the Org chapter): <code>$...$</cod
 in the line, <code>\[...\]</code>, <code>$$...$$</code> and the environments of equations
 (<code>equation</code>, <code>align</code>, <code>gather</code>, <code>multline</code> and the like) centred on rows of
 their own when they stand alone on their lines. Only the body is read, after
-<code>\begin{document}</code>, never a comment or a <code>verbatim</code> environment. The
-formulas are drawn after the file's own preamble, so its macros work in
+<code>\begin{document}</code>, never a comment or a <code>verbatim</code> environment; in a file
+with more than 4 MB to read for those environments before the formulas, they
+appear once a job in the background has read it. A file whose lines end in
+CR LF has its paragraphs as any other: a formula never goes past a blank line.
+The formulas are drawn after the file's own preamble, so its macros work in
 them; when the sandbox cannot set that preamble (it takes in a package of
 your own beside the file), they are drawn after <code>*formula-preamble*</code>
 instead.</p>

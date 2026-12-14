@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.64</small>
+<small>for version 0.90.65</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -717,7 +717,9 @@ below. Some of them are shown in other chapters. Here they are together.</p>
 <tr><td>none</td><td><kbd>M-x global-inline-pictures-mode</kbd></td><td><code>global-inline-pictures-mode</code></td><td>Show the pictures a buffer links to and its formulas among its lines, in every buffer, or stop, while the editor runs (<strong>GLOBAL-INLINE-PICTURES-MODE</strong> in the init file keeps it); a buffer that chose with C-x T p, and the modes <strong>INLINE-PICTURES-MODES</strong> names, keep theirs; with a count, on when it is positive, off when it is zero or less.</td></tr>
 </tbody></table></div>
 <p>Text that is written from right to left, such as Hebrew and Arabic, is
-shown in the order it is read. <code>text-direction-mode</code> is for the rare text
+shown in the order it is read. Arabic, Persian and Urdu letters join as they
+should, also across a change of look inside a word, such as a search match.
+<code>text-direction-mode</code> is for the rare text
 where you want each line's letters in the order they are stored instead.</p>
 <p>The settings say the same in the init file. Each mode has a pair:
 <code>*global-NAME-mode*</code> for every buffer, and <code>*NAME-modes*</code> for the kinds of
@@ -962,7 +964,8 @@ day.</p>
 them and export them like any others. Everything about how they are named
 and written is a setting.</p>
 <p>The directory is <code>*journal-directory*</code>. The word that marks an entry, so that
-entries can be told from your other notes, is <code>*journal-keyword*</code>. An entry
+entries can be told from your other notes, is <code>*journal-keyword*</code>; it may have
+a dash, a space or capitals, as <code>daily-log</code>. An entry
 lasts a day as standard. <code>*journal-interval*</code> makes it a week, a month or a
 year. The kind of file is <code>*journal-file-type*</code>, one of <code>:org</code>, <code>:markdown</code> or
 <code>:text</code>. <code>*journal-title-format*</code> says what the title looks like. It may add
@@ -1188,8 +1191,8 @@ has a sensible standard, and a reason to change it is rare.</p>
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*note-template-file-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets M-x insert-formatted-note-template reads from a file that is no note template.</td></tr>
-<tr><td><code>*program-output-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets PROGRAM-OUTPUT takes of what a program writes.</td></tr>
+<tr><td><code>*note-template-file-limit*</code></td><td><code>16777216</code></td><td>a whole number of octets, 0 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets M-x insert-formatted-note-template reads from a file that is no note template.</td></tr>
+<tr><td><code>*program-output-limit*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets PROGRAM-OUTPUT takes of what a program writes.</td></tr>
 <tr><td><code>*wipe-passes*</code></td><td><code>1</code></td><td>a whole number, 1 or more</td><td>How many times a file wiped is overwritten with random octets before it is deleted.</td></tr>
 <tr><td><code>*markdown-toc-on-save*</code></td><td><code>t</code></td><td>t, nil</td><td>Whether a Markdown file's table of contents is made again each time it is saved.</td></tr>
 </tbody></table></div>
