@@ -304,7 +304,8 @@
 
 (define-test (tui frame-the-same-not-sent-again)
   ;; a timer that wakes the editor with nothing changed (the mode line's signs fading) paints a frame the same as
-  ;; the one on the screen: it is not sent, so the terminal gets no empty frame half a second after each key
+  ;; the one on the screen: it is not sent, so the terminal gets no empty frame half a second after each key; in
+  ;; a terminal that draws pictures in place of text, a frame that differs only by its picture is sent
   (let ((sent '()))
     (with-functions-replaced ((tuatara.frontend.tui::%wmove (lambda (window y x) (declare (ignore window y x)) 0))
                               (tuatara.frontend.tui::%getmaxx (lambda (window) (declare (ignore window)) 80))
@@ -326,6 +327,16 @@
                               (tuatara.frontend.tui::cursor-colour-code (lambda (colour) (declare (ignore colour))
                                                                           :default))
                               (tuatara.frontend.tui::forget-images (lambda (f all) (declare (ignore f all))))
+                              (tuatara.frontend.tui::pictures-in-text-p (constantly t))
+                              (tuatara.io:terminal-window-size (lambda (fd)
+                                                                 (declare (ignore fd))
+                                                                 (values 24 80 640 384)))
+                              (tuatara.frontend.tui::send-image (lambda (image number) (declare (ignore image number))))
+                              (tuatara.frontend.tui::kitty-command (lambda (control &optional payload)
+                                                                     (declare (ignore control payload))))
+                              (tuatara.frontend.tui::pair-for (constantly 1))
+                              (tuatara.frontend.tui::colour-pair (constantly 0))
+                              (tuatara.frontend.tui::%waddstr (lambda (window text) (declare (ignore window text)) 0))
                               (tuatara.frontend.tui::terminal-control (lambda (control &rest arguments)
                                                                         (declare (ignore arguments))
                                                                         (push control sent))))
@@ -343,7 +354,20 @@
           (false (frame "hello" 5) "the same frame again is not")
           (true (frame "hullo" 5) "a row changed is sent")
           (true (frame "hullo" 4) "the cursor moved is sent")
-          (false (frame "hullo" 4) "and the same again is not"))))))
+          (false (frame "hullo" 4) "and the same again is not"))
+        (let ((kea (tuatara.frontend:make-image 2 1 3 (make-array 6 :element-type '(unsigned-byte 8))))
+              (kaka (tuatara.frontend:make-image 2 1 3 (make-array 6 :element-type '(unsigned-byte 8)))))
+          (flet ((pictured (image)
+                   (setf sent '())
+                   (tuatara.frontend:frontend-begin-frame f)
+                   (tuatara.frontend:frontend-put-row f 0 "hullo")
+                   (tuatara.frontend:frontend-put-image f image 1 0 2 1)
+                   (tuatara.frontend:frontend-set-cursor f 0 4 :block)
+                   (tuatara.frontend:frontend-end-frame f)
+                   (and (member "[?2026h" sent :test #'string=) t)))
+            (true (pictured kea) "a frame with a picture is sent")
+            (false (pictured kea) "the same again is not")
+            (true (pictured kaka) "another picture in the same cells is sent")))))))
 
 (define-test (tui kitty-key-past-the-last-character)
   ;; a CSI u key whose code, shifted code, base or text is past the last character is no key, not an error

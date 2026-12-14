@@ -753,7 +753,7 @@ file sets them."
                    (tuatara.buffer:buffer-name (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
                (false (find-if (lambda (b) (search "older-note" (tuatara.buffer:buffer-name b)))
                                tuatara.buffer:*buffers*))
-               (false (assoc (tuatara.io:native note) (tuatara.defaults::read-saved-places) :test #'string=)))
+               (false (assoc (tuatara.io:native note) (saved-places) :test #'string=)))
              ;; chosen: visited as usual, not safely
              (multiple-value-bind (f editor)
                  (run-keys (format nil "C-x C-f ~a o l d e r RET" (key-string (namestring dir))) :width 100 :height 20)

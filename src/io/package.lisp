@@ -23,74 +23,59 @@ elsewhere.")
    #:buffer-file-stamp #:note-file-renamed #:buffer-plaintext-p
    ;; errors
    #:file-system-error #:file-system-error-operation #:file-system-error-path #:file-system-error-reason
-   #:file-system-error-errno
-   #:file-changed-on-disk #:file-changed-on-disk-path
+   #:file-system-error-errno #:file-changed-on-disk #:file-changed-on-disk-path
    ;; what the system says about files
-   #:stamp #:stamp-p #:path-stamp #:path-size #:fd-stamp #:stamp-kind #:make-stamp #:same-content-p
-   #:stamp-dev #:stamp-ino #:stamp-size #:stamp-mtime #:stamp-nlink #:stamp-mode #:stamp-uid #:stamp-gid #:stamp-ctime
-   #:fd-holes-p #:now-nanoseconds
-   #:same-stamped-file-p #:same-state-p #:symlink-target
-   #:fd-file-system #:path-file-system #:file-system-class #:mount-type-class #:path-class-from-mounts
-   #:free-octets #:free-inodes #:set-path-mode #:umask-bits
-   #:read-only-mount-p #:can-give-owner-p #:writable-p #:nearest-directory #:writing-refused #:host-writing-refusal
-   #:writing-refusal
-   #:writing-refused-anywhere-p #:check-writing #:check-tree-writing #:host-tree-writing-refusal
-   #:fd-real-path #:host-say-writing #:tell-writing
-   #:take-read-lease #:lease-breaking-p #:release-lease
+   #:stamp #:stamp-p #:path-stamp #:path-size #:fd-stamp #:stamp-kind #:make-stamp #:same-content-p #:stamp-dev
+   #:stamp-ino #:stamp-size #:stamp-mtime #:stamp-nlink #:stamp-mode #:stamp-uid #:stamp-gid #:stamp-ctime #:fd-holes-p
+   #:now-nanoseconds #:same-stamped-file-p #:same-state-p #:symlink-target #:fd-file-system #:path-file-system
+   #:file-system-class #:mount-type-class #:path-class-from-mounts #:free-octets #:free-inodes #:set-path-mode
+   #:umask-bits #:read-only-mount-p #:can-give-owner-p #:writable-p #:nearest-directory #:writing-refused
+   #:host-writing-refusal #:writing-refusal #:writing-refused-anywhere-p #:check-writing #:check-tree-writing
+   #:host-tree-writing-refusal #:fd-real-path #:host-say-writing #:tell-writing #:take-read-lease #:lease-breaking-p
+   #:release-lease
    ;; copies and scratch files
    #:clone-fd #:copy-fd-range #:copy-fd-contents #:read-fd-octets #:read-fd-into #:octet-pieces #:make-octet-pieces
    #:add-octet-piece #:octet-pieces-size #:joined-octets #:wipe-octet-pieces #:read-fd-at #:read-fd-exactly
-   #:advise-will-need #:write-octets #:writer #:make-writer #:writer-p #:writer-fd #:writer-flush #:writer-length
+   #:advise-will-need #:write-octets #:truncate-fd
+   #:writer #:make-writer #:writer-p #:writer-fd #:writer-flush #:writer-length
    #:writer-octets #:writer-sap #:writer-rope #:writer-spaces #:copy-xattrs #:host-save-transform #:wipe-file
-   #:copy-on-write-p #:fd-xattr-names #:fd-xattr-value #:path-times
+   #:copy-on-write-p #:fd-xattr-names #:fd-xattr-value #:path-times #:top-path-p
    ;; waiting
    #:terminal-window-size #:set-terminal-window-size #:wait-for-fds #:open-named-pipe #:open-named-pipe-to-write
-   #:close-named-pipe
-   #:make-wake-pipe #:wake #:drain-wake-pipe #:close-wake-pipe
-   #:poll-fd #:+pollin+ #:+pollpri+ #:+pollout+ #:+pollerr+
-   #:socket-pair #:shut-socket #:listen-at #:accept-on #:connect-to #:peer-credentials #:peer-process
-   #:pidfd-process #:open-pidfd #:mount-namespace #:started-by-ssh-server-p #:+most-socket-path+ #:send-with-descriptors
-   #:receive-with-descriptors #:+most-descriptors+
-   #:native #:remove-file #:touch-path #:make-symbolic-link #:make-hard-link #:copy-regular-file #:copy-open-file-to
-   #:scratch-name #:percent-encoded #:url-path #:path-file-name #:percent-decoded #:percent-decoded-octets
-   #:path-within-p #:real-path #:real-path-so-far #:real-path-or-parent #:really-within-p #:path-in-directories-p
-   #:ensure-directories
-   #:native-file-name #:native-file-stem #:native-file-type #:file-octets #:file-text #:home-directory-names
-   #:home-directory #:expand-path #:default-directory #:directory-pathname #:directory-entries #:directory-names
-   #:list-directory #:listed
+   #:close-named-pipe #:make-wake-pipe #:wake #:drain-wake-pipe #:close-wake-pipe #:poll-fd #:+pollin+ #:+pollpri+
+   #:+pollout+ #:+pollerr+ #:socket-pair #:shut-socket #:listen-at #:accept-on #:connect-to #:peer-credentials
+   #:peer-process #:pidfd-process #:open-pidfd #:mount-namespace #:started-by-ssh-server-p #:+most-socket-path+
+   #:send-with-descriptors #:receive-with-descriptors #:+most-descriptors+ #:native #:remove-file #:touch-path
+   #:make-symbolic-link #:make-hard-link #:copy-regular-file #:copy-open-file-to #:scratch-name #:percent-encoded
+   #:url-path #:path-file-name #:percent-decoded #:percent-decoded-octets #:path-within-p #:real-path #:real-path-so-far
+   #:real-path-or-parent #:really-within-p #:path-in-directories-p #:ensure-directories #:native-file-name
+   #:native-file-stem #:native-file-type #:file-octets #:file-text #:home-directory-names #:home-directory #:expand-path
+   #:default-directory #:directory-pathname #:directory-entries #:directory-names #:list-directory #:listed
    #:make-listed #:listed-p #:listed-name #:listed-octets #:listed-stamp #:listed-used #:listed-device #:listed-target
    #:listed-target-stamp #:listed-label #:read-entry-start #:call-with-entry #:call-with-file #:read-fd-start
    #:octets-kind #:text-kind-p #:pdf-header-at #:openpgp-packet-header #:openpgp-packet-p #:octets-picture-size
-   #:jpeg-frame-marker-p #:file-picture-size
-   #:tiff-octets-p #:tiff-entries #:box-contents-start #:octets-reader #:j2k-header #:jp2-header #:jxl-header
-   #:jxl-file-header #:jpeg-segments #:box-children #:box-find #:*compound-file-signature*
-   #:kind-name-disagrees-p #:name-kinds
-   #:sandbox-status #:sandbox-status-now #:sandbox-run-status #:landlock-status-now #:sandbox-run #:sandbox-start
-   #:end-sandbox #:*sandbox-carried-settings* #:total-memory-for
-   #:end-sandboxes #:sandbox-memory-scope-p #:shown-place-p #:place-unshown-why #:place-unshown-words #:real-place
-   #:sealed-copy
-   #:sealed-copy-intact-p #:close-sealed-copy #:sandbox-input-refusal
-   #:memory-file #:call-with-memory-file #:sealed-file-size #:sandbox-run-on-file #:sandbox-find-program
-   #:system-program #:sandbox-filtered-p #:mark-shut-in
-   #:*sandbox-path* #:*sandbox-file-limit* #:find-program #:program-search-path #:*default-program-path*
-   #:program-missing #:program-output #:program-environment #:*own-variables* #:program-variable
-   #:own-directory #:variable-listed-p #:listed-environment #:host-program-environment #:start-program #:in-starter
-   #:holding-starter #:call-with-program #:done-with-program #:end-unwanted-program #:user-shell #:session-command
-   #:session-leader #:session-processes #:signal-session #:process-unreaped-p #:wait-for-program
-   #:filter-through-program #:*program-said-limit* #:setpriv-command #:terminal-p #:desktop-p #:askpass-program
-   #:*askpass-programs* #:*restricted-variables* #:restricted-environment
-   #:rename-path #:make-directory #:path-join #:parent-path #:copy-path-tree #:delete-tree #:move-path #:trash-path
-   #:walk-directory #:tree-size #:remove-special-entries
-   #:trash-for #:home-trash #:scratch-directory #:buffer-scratch-directory #:kind-words #:size-words
-   #:open-scratch-file #:open-unnamed-file #:name-unnamed-file #:cache-directory #:chosen-directory
-   #:directory-in-memory-p #:directories-in-memory-words #:data-home #:config-home #:cache-home #:download-directory
-   #:known-download-directory #:path-xattr-p #:set-path-xattr #:read-line-bounded
-   #:read-stream-octets
-   #:session-log #:move-session-log #:state-directory #:write-private-file #:write-new-file #:replace-file
-   #:open-lock-file #:lock-file-held-p #:call-with-state-lock
-   #:sync-directory #:run-program-again #:*saved-program* #:*appimage* #:slash-ended #:slash-ended-p #:directory-name
-   #:setsid-command
-   #:drive-trash-sound-p
+   #:jpeg-frame-marker-p #:file-picture-size #:tiff-octets-p #:tiff-entries #:box-contents-start #:octets-reader
+   #:j2k-header #:jp2-header #:jxl-header #:jxl-file-header #:jpeg-segments #:box-children #:box-find
+   #:*compound-file-signature* #:kind-name-disagrees-p #:name-kinds #:sandbox-status #:sandbox-status-now
+   #:sandbox-run-status #:landlock-status-now #:sandbox-run #:sandbox-start #:end-sandbox #:*sandbox-carried-settings*
+   #:total-memory-for #:end-sandboxes #:sandbox-memory-scope-p #:shown-place-p #:place-unshown-why #:place-unshown-words
+   #:real-place #:sealed-copy #:sealed-copy-intact-p #:close-sealed-copy #:sandbox-input-refusal #:memory-file
+   #:call-with-memory-file #:sealed-file-size #:sandbox-run-on-file #:sandbox-find-program #:system-program
+   #:sandbox-filtered-p #:mark-shut-in #:*sandbox-path* #:*sandbox-file-limit* #:find-program #:program-search-path
+   #:*default-program-path* #:program-missing #:program-output #:program-environment #:*own-variables*
+   #:program-variable #:own-directory #:variable-listed-p #:listed-environment #:host-program-environment
+   #:start-program #:in-starter #:holding-starter #:call-with-program #:done-with-program #:end-unwanted-program
+   #:user-shell #:session-command #:session-leader #:session-processes #:signal-session #:process-unreaped-p
+   #:wait-for-program #:filter-through-program #:*program-said-limit* #:setpriv-command #:terminal-p #:desktop-p
+   #:askpass-program #:*askpass-programs* #:*restricted-variables* #:restricted-environment #:rename-path
+   #:make-directory #:path-join #:parent-path #:copy-path-tree #:delete-tree #:move-path #:trash-path #:walk-directory
+   #:tree-size #:remove-special-entries #:trash-for #:home-trash #:scratch-directory #:buffer-scratch-directory
+   #:kind-words #:size-words #:open-scratch-file #:open-unnamed-file #:name-unnamed-file #:cache-directory
+   #:chosen-directory #:directory-in-memory-p #:directories-in-memory-words #:data-home #:config-home #:cache-home
+   #:download-directory #:known-download-directory #:path-xattr-p #:path-xattr-value #:set-path-xattr #:read-line-bounded
+   #:read-stream-octets #:session-log #:move-session-log #:state-directory #:write-private-file #:write-new-file
+   #:replace-file #:open-lock-file #:lock-file-held-p #:call-with-state-lock #:sync-directory #:run-program-again
+   #:*saved-program* #:*appimage* #:slash-ended #:slash-ended-p #:directory-name #:setsid-command #:drive-trash-sound-p
    #:ensure-private-directory #:path-kind #:fd-kind #:fd-size #:clean-path #:dot-entry-name-p #:entry-name-p #:fit-name
    #:remove-file-if-there #:environment-without #:path-directory-and-name #:owner-name #:owner-group-name
    #:user-font-directories
@@ -98,28 +83,22 @@ elsewhere.")
    #:random-name #:numbered-name #:name-with-type #:create-free-file #:copy-to-free-name #:new-file-target
    #:call-with-free-file #:append-to-file #:call-appending-whole
    ;; files read whole, zip archives
-   #:fd-octets #:crc32 #:zip-octets #:zip-entries #:zip-entry-octets #:zip-locked-p #:inflate #:deflate #:zlib-deflate
-   #:zip-error
-   #:*zip-largest-entry* #:*zip-largest-ratio*
+   #:fd-octets #:crc32 #:zip-write #:zip-octets #:zip-entries #:zip-entry-octets #:zip-locked-p #:inflate #:deflate
+   #:zlib-deflate #:zip-error #:*zip-largest-entry* #:*zip-largest-ratio*
    ;; memory outside Lisp
    #:with-octets-sap #:with-foreign-memory #:sap-octets #:foreign-grow #:foreign-free #:foreign-transfer
    ;; visiting, checking, saving, reverting
    #:*memory-read-limit* #:*lease-large-files* #:*clone-large-files* #:*snapshot-large-files* #:*snapshot-free-margin*
    #:open-for-reading #:open-for-writing #:open-file-text #:visit-file #:buffer-for-file #:copy-descriptor-to-scratch
-   #:copy-descriptor
-   #:scratch-file-text #:safe-visit-p #:end-safe-visit #:safe-visit-reason #:safe-visit-kind #:host-visit-safely-reason
-   #:binary-head-p
-   #:+binary-sample+ #:file-head #:call-with-file-heads #:open-examined
-   #:buffer-arriving-p #:refuse-arriving-file #:note-disk-status #:index-job-of #:index-job-status
-   #:index-progress #:start-indexing #:finish-indexing #:stop-indexing
-   #:counted-line-number #:buffer-known-line-number #:buffer-known-line-position
-   #:counted-line-start #:counted-lines #:file-isolation #:file-status
-   #:finish-snapshots #:snapshots
-   #:check-file #:file-disk-state #:finish-leases #:leases-moving-p #:take-file-looks #:directory-class
+   #:copy-descriptor #:scratch-file-text #:safe-visit-p #:end-safe-visit #:safe-visit-reason #:safe-visit-kind
+   #:host-visit-safely-reason #:binary-head-p #:+binary-sample+ #:file-head #:call-with-file-heads #:open-examined
+   #:buffer-arriving-p #:refuse-arriving-file #:note-disk-status #:index-job-of #:index-job-status #:index-progress
+   #:start-indexing #:finish-indexing #:stop-indexing #:counted-line-number #:buffer-known-line-number
+   #:buffer-known-line-position #:counted-line-start #:counted-lines #:file-isolation #:file-status #:finish-snapshots
+   #:snapshots #:check-file #:file-disk-state #:finish-leases #:leases-moving-p #:take-file-looks #:directory-class
    #:watch-files #:watch-directories #:take-directory-news #:*poll-interval* #:*settle-time* #:*burst-time*
-   #:*settle-limit* #:saving-p #:append-from-disk
-   #:resolve-links #:write-text-file #:save-buffer-file
-   #:start-save #:finish-saves #:saves-running #:save-of #:changes-unsaved-p #:save-progress
-   #:save-job #:save-job-p #:save-job-buffer #:save-job-status #:save-job-error #:save-job-path
-   #:save-job-target #:save-job-total #:save-job-started #:save-job-thread
-   #:revert-buffer-file #:read-file-again #:take-file-read-again #:discard-opened-file))
+   #:*settle-limit* #:saving-p #:append-from-disk #:resolve-links #:write-text-file #:save-buffer-file #:start-save
+   #:finish-saves #:saves-running #:save-of #:changes-unsaved-p #:save-progress #:save-job #:save-job-p
+   #:save-job-buffer #:save-job-status #:save-job-error #:save-job-path #:save-job-target #:save-job-total
+   #:save-job-started #:save-job-thread #:revert-buffer-file #:read-file-again #:take-file-read-again
+   #:discard-opened-file))

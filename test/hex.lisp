@@ -279,7 +279,17 @@
       (let ((tuatara.defaults::*hash-library* library))
         (is string= *abc-sum* (tuatara.defaults::octets-sha256 octets :start 1 :end 4))
         (is string= "d41d8cd98f00b204e9800998ecf8427e" (tuatara.defaults::octets-md5 (tuatara.text:string-octets "")))
-        (is string= "900150983cd24fb0d6963f7d28e17f72" (tuatara.defaults::octets-md5 octets :start 1 :end 4)))))
+        (is string= "900150983cd24fb0d6963f7d28e17f72" (tuatara.defaults::octets-md5 octets :start 1 :end 4))
+        ;; runs summed one after the other, as one: "abc" from "xaxbcx", pieces smaller than a run
+        (let ((parted (tuatara.text:string-octets "xaxbcx")) (tuatara.defaults::*hash-piece* 1))
+          (is string= *abc-sum* (tuatara:octets-sha256 parted :ranges '((1 . 2) (3 . 3) (3 . 5))))
+          (is string= "900150983cd24fb0d6963f7d28e17f72"
+              (tuatara:octets-md5 (tuatara.text:string->rope "xaxbcx") :ranges '((1 . 2) (3 . 5))))
+          (fail (tuatara:octets-sha256 parted :ranges '((1 . 2) (4 . 7))) 'error "a run past the end")
+          ;; no runs at all: the sum of no octets, not of all of them
+          (is string= (tuatara:octets-sha256 (tuatara.text:string-octets ""))
+              (tuatara:octets-sha256 parted :ranges '()))
+          (is string= "d41d8cd98f00b204e9800998ecf8427e" (tuatara:octets-md5 parted :ranges '()))))))
   ;; a rope's FNV-1a hash is that of its octets, however it is pieced together
   (let* ((text (make-string 200000 :initial-element #\a))
          (rope (tuatara.text:rope-insert (tuatara.text:string->rope text) 70000 "middle")))
@@ -293,7 +303,8 @@
       (declare (ignore editor))
       (true (tuatara.frontend.fake:fake-frame-showing f "Could not sum *scratch*'s text (3 octets): false failed"))))
   ;; stopped at the start, nothing is summed
-  (let ((job (tuatara.defaults::start-hash nil "nothing" 3 (tuatara.defaults::range-source (tuatara.text:string->rope "abc") 0 3))))
+  (let ((job (tuatara.defaults::start-hash nil "nothing" 3 (tuatara.defaults::range-source (tuatara.text:string->rope "abc")
+                                                                                             (list (cons 0 3))))))
     (tuatara.runtime:job-stop job)
     (sb-thread:join-thread (tuatara.defaults::hash-job-thread job) :default nil)
     (true (member (tuatara.defaults::hash-job-status job) '(:stopped :done)))

@@ -230,13 +230,13 @@ where_now() {
         echo "! ? GitHub is asked through gh or with GITHUB_TOKEN, and there is neither"; return
       fi
       answer=$(github_api "repos/$path" || true)
-      echo "$(gone_or "$(field "$answer" full_name)") $(field "$answer" archived)" ;;
+      host_answer "$answer" full_name "https://api.github.com/repos/$path" GitHub ;;
     https://codeberg.org/*)
       answer=$(https_get "https://codeberg.org/api/v1/repos/$path")
-      echo "$(gone_or "$(field "$answer" full_name)") $(field "$answer" archived)" ;;
+      host_answer "$answer" full_name "https://codeberg.org/api/v1/repos/$path" Codeberg ;;
     https://gitlab.com/*)
       answer=$(https_get "https://gitlab.com/api/v4/projects/${path//\//%2F}")
-      echo "$(gone_or "$(field "$answer" path_with_namespace)") $(field "$answer" archived)" ;;
+      host_answer "$answer" path_with_namespace "https://gitlab.com/api/v4/projects/${path//\//%2F}" GitLab ;;
     https://git.sr.ht/*)
       # no API without a token: a repository moved answers with a redirect;
       # one line, no line end, for shown to make nothing of it
@@ -247,17 +247,38 @@ where_now() {
       case "$code" in
         200) echo "$path ?" ;;
         30*)
-          if [ -n "$target" ]; then echo "$target ?"; else echo "! ? git.sr.ht answered $code, sending it nowhere"; fi ;;
-        *) echo "- ?" ;;
+          if [ -n "$target" ]; then
+            echo "$target ?"
+          else
+            echo "! ? git.sr.ht answered $code, sending it nowhere"
+          fi ;;
+        404) echo "- ?" ;;
+        000) echo "! ? git.sr.ht did not answer" ;;
+        *) echo "! ? git.sr.ht answered $code" ;;
       esac ;;
     https://tangled.org/*) tangled_where "$path" "$2" ;;
     *) echo "? ?" ;;
   esac
 }
 
-# $1, or - when it is empty
-gone_or() {
-  echo "${1:--}"
+# where the answer $1 of a host's API, asked at $3, says the repository is:
+# its field $2 (OWNER/NAME) and whether it is archived; - when the host says
+# it has no such repository (404, asked again for the code alone), else !
+# and that the host $4 did not answer: a network down, a limit reached, a
+# host failing is no repository gone
+host_answer() {
+  local name code
+  name=$(field "$1" "$2")
+  if [ -n "$name" ]; then
+    echo "$name $(field "$1" archived)"
+    return
+  fi
+  code=$(curl -s "${https_only[@]}" -L -o /dev/null -w '%{http_code}' "$3" || true)
+  if [ "$code" = 404 ]; then
+    echo "- ?"
+  else
+    echo "! ? $4 did not answer (${code:-000})"
+  fi
 }
 
 # fetch the history (commits only, no files) of every branch and tag of URL into $work/NAME.git

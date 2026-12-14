@@ -358,7 +358,7 @@ directory removed afterwards."
   ;; the paths chosen lately: what another session wrote meanwhile is kept, not overwritten,
   ;; and read again here once it changes
   (with-fresh-recent-files
-    (let ((file (tuatara.defaults::chosen-paths-file)))
+    (let ((file (chosen-paths-path)))
       (tuatara.io:write-private-file file (format nil "/other/session~%"))
       (is equal '("/other/session") (tuatara.defaults::chosen-paths))
       ;; another session chooses something meanwhile

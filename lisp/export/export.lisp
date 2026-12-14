@@ -216,6 +216,9 @@ its own thread before anything is made; NIL when nothing is looked for.")
             :documentation "Where what an EXPORT-JOB of a file on another machine makes goes once made: a directory
 here, or one there as /ssh:HOST:/path/; NIL for a file here, whose export stays beside it.")
   (delivered '() :documentation "The places what an EXPORT-JOB made went to (DELIVERY), as it made them.")
+  (of nil
+      :documentation "The name of the file an EXPORT-JOB exports as you know it (EXPORT-NOTE-NAME), which the
+files it makes are marked as made of (MARK-EXPORT-OF).")
   (again nil
          :documentation "NIL, or a function of no arguments starting the same export again without looking: while
 it is set, an EXPORT-JOB looks for a hidden text shown elsewhere first.")
@@ -230,7 +233,8 @@ REDACTION-FINDINGS and the text as a rope (LOOK-FOR-REDACTIONS); NIL when it fou
 KIND :ORG or :LATEX. THEN what is done with the PDF, :FILE (nothing), :VIEW
 \(shown beside), :OUTSIDE (opened in the desktop's program), or :LATEX-ONLY, no
 PDF made, the export stopping at the LaTeX file. SAVE, the save of BUFFER it
-waits for first, or NIL. ROPE, an Org buffer's text as it was when asked.
+waits for first, or NIL, and COPY, the copy here of a LaTeX file on another
+machine, taken once the save is done. ROPE, an Org buffer's text as it was when asked.
 ENHANCED, true for Tuatara's own improvements on Org's LaTeX. STEP says what it
 does now. PROCESS is the program running for it. TEX, the LaTeX file. TEXT, the
 Org text written as it, and MAP, which place in TEXT each of its lines comes
@@ -255,6 +259,9 @@ UNCONFINED, true when you said LaTeX may run without the sandbox."
         :documentation "What is done with the PDF: :FILE (nothing), :VIEW (shown beside), :OUTSIDE (opened in the
 desktop's program) or :LATEX-ONLY.")
   (save nil :documentation "The save of the buffer PDF-EXPORT waits for first, or NIL.")
+  (copy nil
+        :documentation "For a LaTeX file on another machine, the copy here read from there, copied to the source once
+the save is done (EXPORT-PLACE); NIL otherwise.")
   (rope nil :documentation "The text of an Org buffer as it was when the export was asked for.")
   (enhanced nil :documentation "True for Tuatara's own improvements on Org's LaTeX.")
   (step "starting" :documentation "What PDF-EXPORT does now, in words.")
@@ -462,10 +469,36 @@ read."
              (tuatara.io:file-text path :limit (* 64 1024 1024))))))
 
 (defun included-picture-names (text)
-  "The names TEXT, LaTeX, includes pictures by (\\includegraphics), in order."
-  (let ((names '()))
-    (cl-ppcre:do-register-groups (name) ("\\\\includegraphics\\s*(?:\\[[^\\]]*\\])?\\s*\\{([^}\\n]+)\\}" text)
-      (push name names))
+  "The names TEXT, LaTeX, includes pictures by (\\includegraphics), in order:
+what is in the braces after it, on one line, its options in brackets before
+them passed over, and the text read on after its closing brace. Read in time
+that grows with TEXT alone, however many \\includegraphics are left open, and
+the names together are never longer than TEXT."
+  (let ((names '()) (n (length text)))
+    (flet ((finder (test)
+             ;; the first place at or after AT whose character passes TEST, else N; the last answer is reused for
+             ;; a place between where it was looked for from and it, so that no stretch is looked through twice
+             (let ((from n) (end n))
+               (lambda (at)
+                 (if (<= from at end)
+                     end
+                     (setf from at end (or (position-if test text :start at) n)))))))
+      (let ((word (finder (lambda (c) (not (tuatara.text:blank-char-p c)))))
+            (bracket (finder (lambda (c) (char= c #\]))))
+            (brace (finder (lambda (c) (or (char= c #\}) (char= c #\Newline))))))
+        (loop with next = 0
+              for start = (search "\\includegraphics" text :start2 next)
+              while start
+              do (setf next (+ start 16))
+                 (let ((at (funcall word (+ start 16))))
+                   (when (and (< at n) (char= (char text at) #\[))
+                     (let ((close (funcall bracket (1+ at))))
+                       (setf at (if (< close n) (funcall word (1+ close)) n))))
+                   (when (and (< at n) (char= (char text at) #\{))
+                     (let ((close (funcall brace (1+ at))))
+                       (when (and (< close n) (char= (char text close) #\}) (< (1+ at) close))
+                         (setf next (1+ close))
+                         (push (subseq text (1+ at) close) names))))))))
     (nreverse names)))
 
 (defun latex-picture-files (tex trusted)
@@ -567,7 +600,7 @@ own; TEX-SEARCH-ENVIRONMENT. And *LATEX-PASSED-ENVIRONMENT* as the editor has it
             (loop for setting in (tuatara.io:program-environment)
                   for at = (position #\= setting)
                   for name = (and at (subseq setting 0 at))
-                  when (and name (not (assoc name searched :test #'string=)) (string/= name "TEXINPUTS")
+                  when (and name (not (assoc name searched :test #'string=))
                             (some (lambda (passed) (uiop:string-prefix-p passed name)) *latex-passed-environment*))
                   collect (list name (subseq setting (1+ at)))))))
 
@@ -1000,6 +1033,29 @@ true for one that keeps files of its own between runs (biber unpacks itself)."
                                :sum (inputs-sum engine tex directory (or (export-file-text idx :build t) "")
                                                 '()))))))))
 
+(defun biber-copies-named (message)
+  "MESSAGE, a line biber wrote, with each name of the copy it made of a
+bibliography (/tmp/biber_tmp_1/refs.bib_12.utf8), and whatever of its word is
+before it, given as the bibliography's own name (refs.bib). Read in time that
+grows with MESSAGE alone."
+  (let ((found '()) (from 0))
+    ;; each (WORD END NAME): the copy's name ends at END, its word begins at WORD; one word, one name, its last
+    (cl-ppcre:do-scans (start end starts ends "/([^/\\s]{1,255}\\.bib)_[0-9]{1,20}\\.utf8" message)
+      (let ((word (let ((blank (position-if #'tuatara.text:blank-char-p message :start from :end start :from-end t)))
+                    (if blank (1+ blank) from)))
+            (name (subseq message (aref starts 0) (aref ends 0))))
+        (if (and found (null (position-if #'tuatara.text:blank-char-p message :start from :end start)))
+            (setf (second (first found)) end (third (first found)) name)
+            (push (list word end name) found))
+        (setf from end)))
+    (with-output-to-string (out)
+      (let ((at 0))
+        (loop for (word end name) in (reverse found)
+              do (write-string message out :start at :end word)
+                 (write-string name out)
+                 (setf at end))
+        (write-string message out :start at)))))
+
 (defun helper-problems (name log base directories)
   "What the program NAME (biber, bibtex or makeindex) wrote in LOG, its log's
 text, of what went wrong, in order, at most *LATEX-ERROR-LINES* of them: each
@@ -1022,10 +1078,10 @@ LaTeX file, from which a name is taken) or DIRECTORIES."
                         (push source sources))
                       (let ((at (search "ERROR - " line)))
                         (when at
-                          (let ((message (cl-ppcre:regex-replace-all "\\S*/([^/\\s]+\\.bib)_[0-9]+\\.utf8"
-                                                                     (subseq line (+ at 8)) "\\1")))
+                          (let ((message (biber-copies-named (subseq line (+ at 8)))))
                             (multiple-value-bind (match parts)
-                                (cl-ppcre:scan-to-strings "([^\\s,]+\\.bib), line ([0-9]+)" message)
+                                (cl-ppcre:scan-to-strings "(?<![^\\s,])([^\\s,]{1,255}\\.bib), line ([0-9]{1,9})"
+                                                          message)
                               (put message
                                    (and match (or (find (aref parts 0) sources :key #'tuatara.io:native-file-name
                                                         :test #'string=)
@@ -1369,17 +1425,30 @@ had found any, NIL otherwise."
       t)))
 
 (defun export-work (job)
-  "What JOB's thread does: wait for the save of its buffer, look through the
-text asked for first (a macro only the enhanced export knows refused,
-EXPORT-LOOKED-THROUGH-P), write an Org buffer as LaTeX, and make the PDF of
-the LaTeX with each of the programs for it in turn until one does, put beside
-the LaTeX file."
+  "What JOB's thread does: wait for the save of its buffer (stopped meanwhile
+when asked), look through the text asked for first (a macro only the enhanced
+export knows refused, EXPORT-LOOKED-THROUGH-P), write an Org buffer as LaTeX,
+and make the PDF of the LaTeX with each of the programs for it in turn until
+one does, put beside the LaTeX file."
   (let ((save (pdf-export-save job)))
     (when save
       (setf (pdf-export-step job) "waiting for the save")
-      (sb-thread:join-thread (tuatara.io:save-job-thread save) :default nil)
+      ;; a save to a drive that does not answer: the export can still be stopped meanwhile
+      (loop with thread = (tuatara.io:save-job-thread save)
+            while (sb-thread:thread-alive-p thread)
+            do (tuatara.runtime:job-check-stop)
+               (sb-thread:join-thread thread :timeout 1/5 :default nil))
       (unless (eq :done (tuatara.io:save-job-status save))
         (refuse "~a was not saved" (export-name job)))))
+  ;; a LaTeX file is read from disk: the copy read from there, as saved, goes with the export
+  (when (pdf-export-copy job)
+    (tuatara.io:replace-file (pdf-export-source job)
+                             (tuatara.io:call-with-file
+                              (pdf-export-copy job)
+                              (lambda (fd name size)
+                                (tuatara.io:read-fd-octets fd :path name :size-hint size
+                                                              :cancel (tuatara.runtime:current-job-cancel))))
+                             :private t))
   (setf (pdf-export-step job) "looking through the text")
   ;; names to hide, which the export as Org makes would not hide: refused before anything is written
   (when (and (eq (pdf-export-kind job) :org) (not (pdf-export-enhanced job)) (export-job-looked job))
@@ -1396,6 +1465,8 @@ the LaTeX file."
                   (pdf-export-source job)))
          (target (replaced-type tex "pdf")))
     (setf (pdf-export-tex job) tex)
+    (when (eq (pdf-export-kind job) :org)
+      (mark-export-of tex job))
     (when (eq (pdf-export-then job) :latex-only)
       (return-from export-work))
     (dolist (engine (engines-for tex (pdf-export-engines job)))
@@ -1404,6 +1475,7 @@ the LaTeX file."
           (setf (pdf-export-errors job) (append (pdf-export-errors job) failures))
           (setf (pdf-export-step job) "writing the PDF")
           (put-pdf made target)
+          (mark-export-of target job)
           (setf (pdf-export-pdf job) target (pdf-export-engine job) (car engine))
           (return-from export-work))
         (push (car engine) (pdf-export-failed job))
@@ -1525,14 +1597,16 @@ show what the programs said when none made it."
   (cond ((buffer-mode-named-p buffer 'org-mode) :org)
         ((buffer-mode-named-p buffer 'latex-mode) :latex)))
 
-(defun export-place (buffer kind)
-  "Where the export of BUFFER, a file of KIND (:ORG or :LATEX), is made, as two
-values: the path standing for its file, beside which the export writes, and
-where what it makes goes once made (EXPORT-JOB-DELIVERY). For a file here, its
-own path, and NIL. For a file on another machine it asks: a directory here,
-asked for, or beside the file on its machine; the export is then made in a
-directory of its own in the cache, never beside the copy read from there, and
-what it makes is copied or sent there (DELIVER-EXPORT)."
+(defun export-place (buffer)
+  "Where the export of BUFFER is made, as three values: the path standing for
+its file, beside which the export writes; where what it makes goes once made
+\(EXPORT-JOB-DELIVERY); and the copy here of a file on another machine, which a
+LaTeX export copies to the first path once the file is saved (PDF-EXPORT-COPY).
+For a file here, its own path, NIL and NIL. For a file on another machine it
+asks: a directory here, asked for, or beside the file on its machine; the
+export is then made in a directory of its own in the cache, never beside the
+copy read from there, and what it makes is copied or sent there
+\(DELIVER-EXPORT)."
   (let ((file (tuatara.io:native (tuatara.io:expand-path (tuatara.buffer:buffer-file buffer))))
         (there (buffer-remote-name buffer)))
     (if (null there)
@@ -1547,31 +1621,75 @@ what it makes is copied or sent there (DELIVER-EXPORT)."
                                                   (read-directory-path "Export to directory: " :writing t))))))
                (made (tuatara.io:path-join (new-private-directory (private-cache-directory "export/"))
                                            (tuatara.io:native-file-name there))))
-          ;; a LaTeX file is read from disk: the copy read from there goes with the export
-          (when (eq kind :latex)
-            (tuatara.io:replace-file made (tuatara.io:file-octets file) :private t))
-          (values made delivery)))))
+          (values made delivery file)))))
 
 (defun remote-parent-name (name)
   "The directory holding NAME, a file on another machine (/ssh:HOST:/path), as
 such a name."
   (subseq name 0 (1+ (position #\/ name :from-end t))))
 
+(defparameter *export-of-mark* "user.tuatara.export-of"
+  "The extended attribute a file an export made carries, naming the file it was
+made of and the file it is on (EXPORT-MARK), so that the next export of that
+file writes over it unasked.")
+
+(defun export-note-name (buffer)
+  "The name of the file BUFFER visits as you know it, which what its export
+makes is marked as made of (MARK-EXPORT-OF): a native name here, or
+/ssh:HOST:/path for a copy of a file on another machine."
+  (or (buffer-remote-name buffer) (tuatara.io:native (tuatara.io:expand-path (tuatara.buffer:buffer-file buffer)))))
+
+(defun export-mark (path of)
+  "The mark (*EXPORT-OF-MARK*) of the file at PATH, never followed through a
+symbolic link, made of the file named OF: OF, then the device and inode of
+PATH, so that a mark copied with the file to another place (cp -a, tar
+--xattrs, rsync -X) is not taken for one. NIL when nothing is at PATH."
+  (let ((stamp (tuatara.io:path-stamp path :follow nil :failure nil)))
+    (and stamp (format nil "~a~%~d:~d" of (tuatara.io:stamp-dev stamp) (tuatara.io:stamp-ino stamp)))))
+
+(defun mark-export-of (path job)
+  "Mark PATH, a file JOB, an export, made, as made of its file
+\(EXPORT-JOB-OF), where the file system allows: a file system with no
+extended attributes keeps no mark, and that export is then asked about each
+time (EXPORT-TARGET-ALLOWED-P)."
+  (let ((mark (export-mark path (export-job-of job))))
+    (when mark
+      (ignoring-errors-reported ("marking ~a as made of ~a" path (export-job-of job))
+        (tuatara.io:set-path-xattr path *export-of-mark* mark)))))
+
+(defun export-of-p (path of)
+  "True when PATH, a file here, is one an export of the file named OF made
+and marked (MARK-EXPORT-OF), and is still the file it marked. A mark is not
+proof: anyone who may write in PATH's directory can put a file marked so
+there, as anyone who may write there can write over the file."
+  (let ((mark (export-mark path of)))
+    (and mark
+         (equal (ignoring-errors-reported ("reading the marks of ~a" path)
+                  (tuatara.io:path-xattr-value path *export-of-mark*))
+                mark))))
+
+(defun delivered-name (delivery path)
+  "Where the file at PATH, made by an export, goes when it is delivered to
+DELIVERY (EXPORT-JOB-DELIVERY), a directory: there, under the name it has."
+  (concatenate 'string delivery (tuatara.io:native-file-name path)))
+
 (defun deliver-export (job paths)
   "Copy each of PATHS, files JOB made, to its DELIVERY (EXPORT-JOB-DELIVERY):
-into a directory here, or sent to the file's machine (REMOTE-SEND-FILE), over a
-file of that name; nothing for an export made beside its file. On JOB's own
-thread. The places they went are kept (EXPORT-JOB-DELIVERED)."
+into a directory here, marked as made of JOB's file (MARK-EXPORT-OF), or sent
+to the file's machine (REMOTE-SEND-FILE), over a file of that name; nothing
+for an export made beside its file. On JOB's own thread. The places they
+went are kept (EXPORT-JOB-DELIVERED)."
   (let ((delivery (export-job-delivery job)))
     (when delivery
       (dolist (path paths)
         (when (tuatara.io:path-stamp path)
-          (let* ((to (concatenate 'string delivery (tuatara.io:native-file-name path)))
+          (let* ((to (delivered-name delivery path))
                  (refusal (evidence-refusal "export to" to)))
             (when refusal (refuse "~a" refusal))
             (if (remote-name-p delivery)
                 (remote-send-file path to)
-                (tuatara.io:replace-file to (tuatara.io:file-octets path)))
+                (progn (tuatara.io:replace-file to (tuatara.io:file-octets path))
+                       (mark-export-of to job)))
             (push to (export-job-delivered job))))))))
 
 (defun delivered-words (job)
@@ -1676,48 +1794,83 @@ or a list of them (EXPORT-KEPT-PLACES).")
 each of *EXPORT-KEPT-DIRECTORIES* gives now."
   (mapcan (lambda (f) (copy-list (alexandria:ensure-list (funcall f)))) *export-kept-directories*))
 
-(defun export-target-allowed-p (buffer types &key text)
+(defun export-target-allowed-p (buffer types &key text source delivery)
   "True when exporting BUFFER's Org note, or TEXT, the part of it exported, may
-write its files of TYPES (endings, pdf or docx): when its #+EXPORT_FILE_NAME
-puts them outside the note's own directory and the directories in it (links
-followed), or in your templates or logos directories
-\(*EXPORT-KEPT-DIRECTORIES*), only when you say to go on. A note opened from an
-encrypted file is exported only when you say so: what the export writes is not
-encrypted. Never into an evidence directory (*EVIDENCE-DIRECTORIES*): NIL then,
-and as a second value the words saying why (EVIDENCE-REFUSAL)."
+write its files of TYPES (endings, pdf or docx), made beside SOURCE (BUFFER's
+file unless given; for a file on another machine, the path EXPORT-PLACE gives)
+and then, with DELIVERY, copied there (EXPORT-JOB-DELIVERY). It asks first when
+#+EXPORT_FILE_NAME puts them outside SOURCE's directory and the directories in
+it (links followed), or in your templates or logos directories
+\(*EXPORT-KEPT-DIRECTORIES*), writing over a file there already or not. A
+file it names in that directory or below is written over unasked: naming it
+there is saying to. In a DELIVERY here, it asks before a file of that name no
+export of the note made (EXPORT-OF-P) is written over. With DELIVERY a
+directory on that machine, it asks when #+EXPORT_FILE_NAME gives them another
+name than the note's. A note opened from an encrypted file is exported only
+when you say so: what the export writes is not encrypted. Never into an
+evidence directory (*EVIDENCE-DIRECTORIES*), where it is made or copied to:
+NIL then, and as a second value the words saying why (EVIDENCE-REFUSAL)."
   (unless (or (not (tuatara.io:buffer-plaintext-p buffer))
               (yes-or-no-p* "Export it all the same?"
                             :details (format nil "~a is encrypted, but its export and what is made for it are not."
                                              (tuatara.buffer:buffer-name buffer))))
     (return-from export-target-allowed-p nil))
-  (let* ((file (tuatara.io:native (tuatara.io:expand-path (tuatara.buffer:buffer-file buffer))))
+  (let* ((file (or source (tuatara.io:native (tuatara.io:expand-path (tuatara.buffer:buffer-file buffer)))))
+         (of (export-note-name buffer))
          (named (and (eq (export-kind buffer) :org)
                      (ignoring-errors-reported ("naming the export of ~a" file)
                        (org-export-file-name (or text (tuatara.buffer:buffer-text buffer)) file))))
+         ;; where the files are written here, and for a delivery here where they are copied to
+         (made (mapcar (lambda (type) (replaced-type (or named file) type)) types))
+         (there (and delivery (remote-name-p delivery)))
+         (copied (and delivery (not there) (mapcar (lambda (path) (delivered-name delivery path)) made)))
          (kept (export-kept-places))
          ;; links followed: a directory in the note's that is a link to elsewhere is elsewhere
-         (outside (and named (notevery (lambda (type)
-                                         (let ((path (replaced-type named type)))
-                                           (and (tuatara.io:really-within-p path (tuatara.io:parent-path file))
-                                                (not (tuatara.io:path-in-directories-p path kept)))))
-                                       types)))
-         (existing (and outside
-                        (find-if (lambda (path) (tuatara.io:path-stamp path))
-                                 (mapcar (lambda (type) (replaced-type named type)) types))))
-         (refusal (some (lambda (type) (evidence-refusal "export to" (replaced-type (or named file) type))) types)))
+         (outside (and named
+                       (notevery (lambda (path)
+                                   (and (tuatara.io:really-within-p path (tuatara.io:parent-path file))
+                                        (not (tuatara.io:path-in-directories-p path kept))))
+                                 made)))
+         ;; on another machine nothing is looked at from here: another name than the note's may be another file
+         (renamed (and there named (string/= (tuatara.io:native-file-name (replaced-type named "org"))
+                                             (tuatara.io:native-file-name (replaced-type file "org")))))
+         ;; a file there already: outside, any; in the delivery here, one no export of the note made
+         (existing (find-if (lambda (path) (tuatara.io:path-stamp path))
+                            (append (and outside made)
+                                    (remove-if (lambda (path) (export-of-p path of)) copied))))
+         (refusal (some (lambda (path) (evidence-refusal "export to" path)) (append made copied))))
     (when refusal
       (return-from export-target-allowed-p (values nil refusal)))
-    (or (not outside)
-        (let ((target (abbreviated-path (or existing (replaced-type named (first types))))))
+    (or (not (or outside existing renamed))
+        (let ((target (cond (existing (abbreviated-path existing))
+                            (outside (abbreviated-path (first made)))
+                            (t (delivered-name delivery (first made))))))
           (yes-or-no-p* (format nil "Export to ~a?" target)
-                        :details (format nil "#+EXPORT_FILE_NAME writes ~:[~;over ~]~a, outside the note's ~
-                                              directory or in your templates or logos directories."
-                                         existing target))))))
+                        :details (cond (outside
+                                        (format nil "#+EXPORT_FILE_NAME writes ~:[~;over ~]~a, outside the note's ~
+                                                     directory or in your templates or logos directories."
+                                                existing target))
+                                       (renamed
+                                        (format nil "#+EXPORT_FILE_NAME sends ~a to the note's machine, over a ~
+                                                     file of that name there."
+                                                target))
+                                       (t
+                                        (format nil "The export is copied over ~a, a file no export of the note ~
+                                                     made."
+                                                target))))))))
 
-(defun export-target-refused-p (buffer types text)
+(defun export-target-refused-p (buffer types text source delivery)
   "True, having said why, when exporting BUFFER, or TEXT, the part of it
-exported, may not write its files of TYPES (EXPORT-TARGET-ALLOWED-P)."
-  (multiple-value-bind (allowed why) (export-target-allowed-p buffer types :text text)
+exported, may not write its files of TYPES beside SOURCE, delivered to
+DELIVERY (EXPORT-TARGET-ALLOWED-P). For a file on another machine, the
+directory EXPORT-PLACE made for its export is taken away then, and when a
+question is left with \\[keyboard-quit]."
+  (let ((allowed nil) (why nil))
+    (unwind-protect
+         (setf (values allowed why)
+               (export-target-allowed-p buffer types :text text :source source :delivery delivery))
+      (when (and delivery (not allowed))
+        (delete-private-directory (tuatara.io:parent-path source))))
     (unless allowed
       (message "Not exported~@[: ~a~]" why)
       t)))
@@ -1785,25 +1938,28 @@ the job (EXPORT-LOOKED-THROUGH-P)."
           ;; a part alone: its text, and where each of its lines is in the file
           (multiple-value-bind (scope part origins lines words) (export-scope-part buffer kind)
             (cond ((and scope (null part)) (message "There is no headline here to export the subtree of") nil)
-                  ;; where the part says it is written: its headline's EXPORT_FILE_NAME too
-                  ((export-target-refused-p buffer '("tex" "pdf") part) nil)
-                  (t (multiple-value-bind (source delivery) (export-place buffer kind)
-                       (let* ((text (tuatara.buffer:buffer-text buffer))
-                              (job (make-pdf-export buffer source kind then save (and (eq kind :org) text) enhanced)))
-                         (setf (export-job-delivery job) delivery
-                               (pdf-export-after job) after
-                               (pdf-export-engines job) engines
-                               (pdf-export-unconfined job) (eq allowed :unconfined)
-                               (export-job-directory job) (note-directory buffer)
-                               (export-job-looked job) (and (or (eq kind :org) enhanced) text))
-                         (when (or (eq kind :latex) enhanced)
-                           ;; a LaTeX file is looked through as the program will read it, on disk
-                           (setf (export-job-looked job) (if (eq kind :latex) :file text)
-                                 (export-job-again job) (lambda () (launch-pdf-export (pdf-export-anew job)))))
-                         (when part
-                           (setf (pdf-export-rope job) part (pdf-export-origins job) origins
-                                 (pdf-export-lines job) lines (pdf-export-part job) words))
-                         job)))))))))
+                  (t (multiple-value-bind (source delivery copy) (export-place buffer)
+                       ;; where the part says it is written: its headline's EXPORT_FILE_NAME too
+                       (unless (export-target-refused-p buffer (if (eq kind :org) '("tex" "pdf") '("pdf")) part
+                                                        source delivery)
+                         (let* ((text (tuatara.buffer:buffer-text buffer))
+                                (job (make-pdf-export buffer source kind then save (and (eq kind :org) text) enhanced)))
+                           (setf (export-job-delivery job) delivery
+                                 (export-job-of job) (export-note-name buffer)
+                                 (pdf-export-copy job) (and (eq kind :latex) copy)
+                                 (pdf-export-after job) after
+                                 (pdf-export-engines job) engines
+                                 (pdf-export-unconfined job) (eq allowed :unconfined)
+                                 (export-job-directory job) (note-directory buffer)
+                                 (export-job-looked job) (and (or (eq kind :org) enhanced) text))
+                           (when (or (eq kind :latex) enhanced)
+                             ;; a LaTeX file is looked through as the program will read it, on disk
+                             (setf (export-job-looked job) (if (eq kind :latex) :file text)
+                                   (export-job-again job) (lambda () (launch-pdf-export (pdf-export-anew job)))))
+                           (when part
+                             (setf (pdf-export-rope job) part (pdf-export-origins job) origins
+                                   (pdf-export-lines job) lines (pdf-export-part job) words))
+                           job))))))))))
 
 (defun pdf-export-anew (job)
   "A PDF-EXPORT to make what JOB was asked to make, without looking for hidden
@@ -1819,9 +1975,16 @@ text first."
           (pdf-export-part again) (pdf-export-part job)
           (export-job-directory again) (export-job-directory job)
           (export-job-delivery again) (export-job-delivery job)
+          (export-job-of again) (export-job-of job)
+          (pdf-export-copy again) (pdf-export-copy job)
           ;; for a LaTeX file, the text looked through, which the file on disk must still hold
           (export-job-looked again) (and (eq (pdf-export-kind job) :latex) (export-job-looked job)))
     again))
+
+(defun pdf-export-made (job)
+  "The files JOB, a PDF-EXPORT, made: the LaTeX written from an Org note and the
+PDF, those it has; never the LaTeX file it was asked to make a PDF of."
+  (remove nil (list (and (eq (pdf-export-kind job) :org) (pdf-export-tex job)) (pdf-export-pdf job))))
 
 (defun launch-pdf-export (job)
   "Start JOB, a PDF-EXPORT, in the background, and say so."
@@ -1829,7 +1992,7 @@ text first."
    job (let ((work (tuatara.runtime:carry-settings *latex-carried-settings* #'export-work)))
          (lambda (job)
            (funcall work job)
-           (deliver-export job (remove nil (list (pdf-export-tex job) (pdf-export-pdf job))))))
+           (deliver-export job (pdf-export-made job))))
    :name "tuatara export"
    :details (format nil "~(~a~), then ~(~a~)~:[~;, enhanced~]"
                     (pdf-export-kind job) (pdf-export-then job) (pdf-export-enhanced job)))
@@ -2024,31 +2187,33 @@ it is looked for first, in the job (EXPORT-LOOKED-THROUGH-P)."
                                   :wrong-kind (and (not org)
                                                    (format nil "~a is no Org note: nothing to write as ~a" name words))
                                   :running (and (find-if (lambda (job) (typep job kind)) (jobs-of buffer :running t))
-                                                (format nil "~a is being written as ~a already" name words)))
-                (export-target-refused-p buffer (list type) nil))
-      (multiple-value-bind (file delivery) (export-place buffer :org)
-        (let ((text (tuatara.buffer:buffer-text buffer)))
-          (labels ((launch (look)
-                     (let ((job (funcall make buffer text file then)))
-                       (setf (export-job-directory job) (note-directory buffer)
-                             (export-job-delivery job) delivery)
-                       (when look
-                         (setf (export-job-looked job) text
-                               (export-job-again job) (lambda () (launch nil))))
-                       (tuatara.runtime:start-job-thread
-                        job (lambda (job)
-                              (when (export-looked-through-p job :org)
-                                (multiple-value-bind (contents named notes)
-                                    (funcall write (tuatara.text:rope-string (note-export-text job))
-                                             (note-export-file job))
-                                  (let ((path (or named (replaced-type (note-export-file job) type))))
-                                    (check-export-directory path)
-                                    (tuatara.io:replace-file path contents)
-                                    (setf (note-export-path job) path (note-export-notes job) notes)
-                                    (deliver-export job (list path))))))
-                        :name (format nil "tuatara ~a export" type))
-                       (message "Writing ~a as ~a..." name words))))
-            (launch t)))))))
+                                                (format nil "~a is being written as ~a already" name words))))
+      (multiple-value-bind (file delivery) (export-place buffer)
+        (unless (export-target-refused-p buffer (list type) nil file delivery)
+          (let ((text (tuatara.buffer:buffer-text buffer)))
+            (labels ((launch (look)
+                       (let ((job (funcall make buffer text file then)))
+                         (setf (export-job-directory job) (note-directory buffer)
+                               (export-job-delivery job) delivery
+                               (export-job-of job) (export-note-name buffer))
+                         (when look
+                           (setf (export-job-looked job) text
+                                 (export-job-again job) (lambda () (launch nil))))
+                         (tuatara.runtime:start-job-thread
+                          job (lambda (job)
+                                (when (export-looked-through-p job :org)
+                                  (multiple-value-bind (contents named notes)
+                                      (funcall write (tuatara.text:rope-string (note-export-text job))
+                                               (note-export-file job))
+                                    (let ((path (or named (replaced-type (note-export-file job) type))))
+                                      (check-export-directory path)
+                                      (tuatara.io:replace-file path contents)
+                                      (mark-export-of path job)
+                                      (setf (note-export-path job) path (note-export-notes job) notes)
+                                      (deliver-export job (list path))))))
+                          :name (format nil "tuatara ~a export" type))
+                         (message "Writing ~a as ~a..." name words))))
+              (launch t))))))))
 
 (defun start-docx-export (then)
   "Start writing the current buffer's Org note as a Word document beside it

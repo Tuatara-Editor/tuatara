@@ -86,7 +86,8 @@ allow one on a network you trust.
 |                       | =NAME.lisp=, else =load.lisp=.                            |
 | =:signers=            | The fingerprints of the keys that must have signed it.    |
 | =:plain t=            | Allows an =http://= or =git://= address.                  |
-| =:disabled t=         | Leaves the whole line out, as if it were not there.       |
+| =:disabled FORM=      | Leaves the line out, as if it were not there, when =FORM= |
+|                       | gives true (=t= always).                                  |
 | =:if FORM=            | Leaves the line out when =FORM= gives =nil=. It is how    |
 |                       | one init file serves two machines.                        |
 | =:defer t=            | Loads the package once Tuatara has started, not while     |
@@ -740,3 +741,25 @@ thread first, so that =delete-spans= puts it in without copying it. A
 package's state journal is changed and compacted a line at a time, never held
 whole, when =state-journal-change= and =state-journal-compact= are given
 =:pieces t=.
+
+A package that keeps something of its own in step with a buffer's text, such
+as marks on its rows, calls =follow-edits=: its function is told of each
+change by lines and columns, and =stop-following-edits= ends that. One that
+acts after a file is saved adds a function to =*after-save-functions*=. Work
+on a job's thread takes the colours it needs on the editor's thread first and
+passes them, as =readable-text-colour= takes the text and ground colours to
+choose between. A job's work looks at =current-job-cancel= or calls
+=job-check-stop= between its pieces; so does a function of
+=*preview-text-functions*=, which the preview stops when the cursor moves on,
+and =read-fd-octets= given =:cancel= stops a long read there; given =:offset= it
+reads from that octet, not from where the descriptor happens to be. Files read with
+=local-copies-later= stay held while the job its function returns reads them.
+
+A sum over several parts of a file, as a PDF's signature covers two, is
+=octets-sha256= or =octets-md5= with =:ranges=, a list of (start . end), so
+that the parts need not be joined first. =*pdf-string-limit*= is the most of a
+PDF string the reader keeps. A file written in pieces takes back what it wrote
+past a point with =truncate-fd=, and the next piece goes on from there. Words
+are filled into lines with =fill-words=, which changes nothing in them, and
+=abbreviation-ending-p= says whether a text, up to a place in it, ends in an
+abbreviation whose full stop ends no sentence.

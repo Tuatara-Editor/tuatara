@@ -109,6 +109,13 @@ buffers of its files killed after."
       (true (search "title:      \"Week 12, Friday\""
                     (journal-file-text dir "diary/20260320T133958--week-12-friday__diary.md")))))
   (with-journal (dir)
+    ;; a keyword that is not a slug as written (the name holds "daily-log" as "dailylog") is still found again
+    (let ((tuatara-user:*journal-keyword* "Daily-Log"))
+      (run-keys "SPC d j" :width 100 :height 24)
+      (forget-file-buffers)
+      (run-keys "SPC d j" :width 100 :height 24)
+      (is = 1 (length (journal-files dir)))))
+  (with-journal (dir)
     ;; the Org header of your other files instead of Denote's
     (let ((tuatara-user:*journal-org-header* nil)
           (tuatara.defaults::*formatted-file-types*

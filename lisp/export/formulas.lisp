@@ -19,9 +19,10 @@ points, are drawn as large as text of 10 points with lines of 12 is, a row
 as tall as such a line.")
 
 (defparameter *formula-seconds* 20
-  "The most processor seconds the LaTeX program drawing formulas may take at
-a time, in place of an export's *LATEX-SANDBOX-SECONDS*: a formula that never
-ends holds the others up no longer than that.")
+  "The most processor seconds the LaTeX program drawing formulas may take in
+one run, in place of an export's *LATEX-SANDBOX-SECONDS*: a run that takes
+longer is ended, and its formulas are drawn again in halves, each given as
+long, until the one that never ends is found alone.")
 
 (defparameter *formula-largest* (* 4 1024 1024)
   "The most pixels a formula is drawn in; a page larger than that (a rule
@@ -129,13 +130,16 @@ frontend fits it into the cells it is given."
 ;;; Drawing them, in the background
 
 (define-record (formula-job (:include decoding-job) (:constructor make-formula-job (buffer keys)) (:copier nil))
-  "Formulas being drawn for BUFFER: KEYS, each as FORMULA-LOOKUP-KEY gives it, and
+  "Formulas being drawn for BUFFER: KEYS, each as FORMULA-LOOKUP-KEY gives it,
 IMAGES, once done, the picture drawn for each, or NIL for one that could not
-be."
+be, and UNDRAWABLE, true when nothing here could draw them."
   (keys nil :documentation "The keys of the formulas FORMULA-JOB draws, each as FORMULA-LOOKUP-KEY gives it.")
   (images nil
           :documentation "The picture drawn for each formula of FORMULA-JOB once done, NIL for one that could not be
-drawn."))
+drawn.")
+  (undrawable nil
+              :documentation "True when FORMULA-JOB found no LaTeX program, sandbox or program drawing PDF pages
+\(*FORMULAS-UNDRAWABLE*)."))
 
 (tuatara.runtime:define-job-words formula-job
     :doing "Drawing"
@@ -152,21 +156,26 @@ one is being drawn: those asked for meanwhile wait for the next."
       (tuatara.runtime:start-job-thread
        job (tuatara.runtime:carry-settings (append *decoding-carried-settings* *latex-carried-settings*
                                                    '(*formula-preamble*))
-                                           (lambda (job) (setf (formula-job-images job) (draw-formula-keys job))))
+                                           (lambda (job)
+                                             (setf (formula-job-images job) (draw-formula-keys job)
+                                                   (formula-job-undrawable job) (and *formulas-undrawable* t))))
        :name "tuatara formulas"))))
 
 (defmethod tuatara.runtime:job-take-in ((job formula-job))
   "Keep the formulas drawn, and that the others could not be; let go of
 those shown least lately past *FORMULA-MEMORY*, and draw those asked for
 meanwhile, or forget them when JOB's buffer is gone. The formulas of a job
-stopped (\\[keyboard-quit]) or failed are forgotten, to be drawn again when
-next in sight. The windows show them at the next frame."
+stopped (\\[keyboard-quit]) or failed, or one that found nothing here to draw
+them with, are forgotten, to be drawn again when next in sight (that last
+once *FORMULAS-UNDRAWABLE-SECONDS* are past). The windows show them at the
+next frame."
   (setf *formula-job* nil)
   (loop with status = (tuatara.runtime:job-status job)
+        with kept = (and (eq status :done) (not (formula-job-undrawable job)))
         for key in (formula-job-keys job)
         for rest = (formula-job-images job) then (cdr rest)
-        for image = (and (eq status :done) (car rest))
-        do (cond ((eq status :done)
+        for image = (and kept (car rest))
+        do (cond (kept
                   (setf (gethash key *formula-images*)
                         (if image (cons image (incf *inline-picture-uses*)) (incf *inline-picture-uses*))))
                  ((eq (gethash key *formula-images*) :pending)

@@ -123,7 +123,7 @@ otherwise than in plain digits is given as written."
           (multiple-value-bind (hours rest) (floor seconds 3600)
             (let ((time (format nil "~2,'0d:~2,'0d:~2,'0d" hours (floor rest 60) (mod rest 60))))
               (cond ((eq kind :time) time)
-                    ((> whole 2958465) value)
+                    ((> whole (if date1904 (- (day-number 9999 12 31) (day-number 1904 1 1)) 2958465)) value)
                     (t (format nil "~a~:[~; ~a~]"
                                (cond ((and (not date1904) (= whole 60)) "1900-02-29")
                                      ;; Excel's day 0, which it shows as the 0th of January
@@ -267,10 +267,10 @@ relations name for comments and for threaded comments, with who wrote each
                                         (let ((n (foreign-whole-number (or (xml-attribute comment "authorId") ""))))
                                           (and n (< -1 n (length authors)) (aref authors n))))
                        for words = (string-trim " " (if text (sheet-string-text text) ""))
-                       collect (cons (org-safe-line (office-value (or (xml-attribute comment "ref") "?")))
+                       collect (cons (office-line (or (xml-attribute comment "ref") "?"))
                                      (format nil "~@[by ~a: ~]~a"
-                                             (and (plusp (length author)) (org-safe-line (office-value author)))
-                                             (org-safe-line (office-value words))))))))
+                                             (and (plusp (length author)) (office-line author))
+                                             (office-line words)))))))
 
 (defun sheet-write (tree out strings styles date1904 left &optional comments)
   "Write to OUT the cells of TREE, a workbook's sheet, as SHEET-WRITE-ROWS
@@ -480,7 +480,7 @@ its car turns true. Signals ZIP-ERROR or an error when it cannot be read."
              (let ((tree (and part (docx-reading-part part))))
                (cond ((null tree)
                       (format out "Its part~@[ ~a~] is not in the file.~%~%"
-                              (and part (org-safe-line (office-value part)))))
+                              (and part (office-line part))))
                      ((<= left 0)
                       (format out
                               "Not read: the workbook's first ~:d cells were (*sheet-most-cells*).~%~%"
@@ -507,7 +507,7 @@ its car turns true. Signals ZIP-ERROR or an error when it cannot be read."
                                                         "(very hidden: only a program can show it again)")))))
                                 (cond ((and part (gethash part written))
                                        (format s "Sheet ~d again (~a)~%~%" (gethash part written)
-                                               (org-safe-line (office-value part))))
+                                               (office-line part)))
                                       ((uiop:string-suffix-p type "/chartsheet") (format s "A chart, no cells.~%~%"))
                                       (t (when part (setf (gethash part written) n))
                                          (write-string (xlsx-sheet-kind-words type) s)
@@ -515,7 +515,7 @@ its car turns true. Signals ZIP-ERROR or an error when it cannot be read."
                      (dolist (part (append (docx-unlisted-parts "xl/worksheets/" listed)
                                            (docx-unlisted-parts "xl/macrosheets/" listed)))
                        (format s "* Sheet part ~a (in the file, named by no list of sheets)~%"
-                               (org-safe-line (office-value part)))
+                               (office-line part))
                        (read-sheet part s))))))
         (office-note path about body)))))
 
@@ -536,9 +536,9 @@ fields' text joined, a line break a space."
 (defun slide-cell-text (cell)
   "The text of CELL, a cell of a table on a slide, on one line as an Org table
 holds it, its length taken from the room left for the note (OFFICE-VALUE)."
-  (org-safe-line (office-value (format nil "~{~a~^ ~}"
+  (office-line (format nil "~{~a~^ ~}"
                                        (mapcar (lambda (p) (string-trim " " (slide-paragraph-text p)))
-                                               (xml-find-all cell "p" :local t))))))
+                                               (xml-find-all cell "p" :local t)))))
 
 (defun slide-placeholder (shape)
   "The kind of placeholder SHAPE of a slide is (title, ctrTitle, body), or NIL
@@ -568,7 +568,7 @@ WRITE-NOTES, one too or NIL, writes, under a heading Speaker notes of its own
 when it writes anything; then COMMENTS, the reviewers' comments on it, each
 \(AUTHOR DATE TEXT), under a heading Comments."
   (format out "* ~a~%" (org-heading-words (format nil "~a~:[~; (hidden)~]~@[: ~a~]" heading hidden
-                                                  (and (plusp (length title)) (org-safe-line (office-value title))))))
+                                                  (and (plusp (length title)) (office-line title)))))
   (funcall write-text out)
   (let ((notes (and write-notes (with-output-to-string (s) (funcall write-notes s)))))
     (when (plusp (length notes))
@@ -579,9 +579,9 @@ when it writes anything; then COMMENTS, the reviewers' comments on it, each
                         (lambda (comment)
                           (destructuring-bind (author date text) comment
                             (format nil "- By ~a~@[, ~a~] :: ~a~%"
-                                    (org-safe-term (office-value (if (plusp (length author)) author "someone")))
-                                    (and date (plusp (length date)) (org-safe-term (office-value date)))
-                                    (org-safe-line (office-value text)))))))
+                                    (office-term (if (plusp (length author)) author "someone"))
+                                    (and date (plusp (length date)) (office-term date))
+                                    (office-line text))))))
   (terpri out))
 
 (defun slide-write-shapes (tree out &key only relations)
@@ -622,7 +622,7 @@ is the heading). With ONLY, a placeholder kind, the text of those shapes alone
                              (words (and names (find-if (lambda (w) (and w (plusp (length w))))
                                                         (list (xml-attribute names "descr")
                                                               (xml-attribute names "name"))))))
-                        (format out "- [picture~@[: ~a~]]~%" (and words (org-safe-line (office-value words))))))
+                        (format out "- ~a~%" (office-picture-words nil words))))
                      ;; the same content more than one way: the first, what a program that reads it shows
                      ((equal local "AlternateContent")
                       (let ((choice (first (xml-local-children node "Choice")))) (when choice (walk choice))))
@@ -665,7 +665,7 @@ order, HIDDEN when it is hidden: a heading with its title, its text
                          (if number
                              (format nil "Slide ~d" number)
                              (format nil "Slide part ~a (in the file, named by no list of slides)"
-                                     (org-safe-line (office-value part))))
+                                     (office-line part)))
                          hidden title
                          (if tree
                              (lambda (s) (slide-write-shapes tree s :relations (docx-part-relations part)))
@@ -699,7 +699,7 @@ car turns true. Signals ZIP-ERROR or an error when it cannot be read."
                                   (before (and part (gethash part listed))))
                              (office-spend 80)
                              (cond (before (format s "* Slide ~d: slide ~d again (~a)~%~%" n before
-                                                   (org-safe-line (office-value part))))
+                                                   (office-line part)))
                                    (t (when part (setf (gethash part listed) n))
                                       (slide-write (or part "") n nil s authors)))))
                   (dolist (part (docx-unlisted-parts "ppt/slides/"

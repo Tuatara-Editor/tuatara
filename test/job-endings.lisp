@@ -32,6 +32,80 @@
         (is eq :failed (wait-for-status (lambda () (tuatara.defaults::hash-job-status job))))
         (tuatara.runtime:forget-job job)))))
 
+(define-test (job-endings called-once-taken-in)
+  ;; what is to be done once a job is taken in waits for that, however it ends; given later, it is done at once
+  (let* ((go-on (list nil)) (said '())
+         (job (tuatara.defaults::work-later nil "waiting" (lambda () (loop until (car go-on) do (sleep 0.01)) :done)
+                                            (lambda (result) (push result said)))))
+    (tuatara.runtime:when-job-taken-in job (lambda () (push :first said)))
+    (tuatara.runtime:when-job-taken-in job (lambda () (push :second said)))
+    (tuatara.runtime:take-in-jobs (lambda (other) (eq other job)))
+    (is equal '() said "not while it runs")
+    (setf (car go-on) t)
+    (is eq :done (wait-for-status (lambda () (tuatara.runtime:job-status job))))
+    (tuatara.runtime:take-in-jobs (lambda (other) (eq other job)))
+    (is equal '(:first :second :done) said "taken in, then each in turn, the last given first")
+    (tuatara.runtime:when-job-taken-in job (lambda () (push :after said)))
+    (is eq :after (first said) "at once once taken in")))
+
+(define-test (job-endings forgotten-running-job-ends-its-waiting-once-ended)
+  ;; a job forgotten while it runs calls what waits for it only once it has ended, and a function given meanwhile
+  ;; waits too
+  (let* ((go-on (list nil)) (said '()) (begun (list nil))
+         (job (tuatara.defaults::work-later nil "waiting"
+                                            (lambda ()
+                                              (setf (car begun) t)
+                                              (loop until (car go-on) do (sleep 0.01))
+                                              :done)
+                                            (lambda (result) (push result said)))))
+    (tuatara.runtime:when-job-taken-in job (lambda () (push :first said)))
+    (true (tuatara.runtime:wait-until (lambda () (car begun)) 10) "its work begun")
+    (tuatara.runtime:forget-job job)
+    (tuatara.runtime:when-job-taken-in job (lambda () (push :later said)))
+    (is equal '() said "not while it runs")
+    (setf (car go-on) t)
+    (is eq :done (wait-for-status (lambda () (tuatara.runtime:job-status job))))
+    (tuatara.runtime:take-in-jobs (constantly nil))
+    (is equal '(:first :later) said)))
+
+(define-test (job-endings forgotten-running-jobs-cost-nothing-to-look-at)
+  ;; while no forgotten job has ended, looking for those that have makes nothing
+  ;; (the jobs wait blocked, making nothing meanwhile, since every thread's garbage is counted)
+  (let* ((go-on (sb-thread:make-semaphore))
+         (begun (list 0))
+         (jobs (loop repeat 50
+                     collect (tuatara.defaults::work-later nil "waiting"
+                                                           (lambda ()
+                                                             (sb-ext:atomic-incf (car begun))
+                                                             (sb-thread:wait-on-semaphore go-on))
+                                                           (lambda (result) (declare (ignore result)))))))
+    (unwind-protect
+         (progn
+           ;; forgotten once their work has begun: a job forgotten before is let go at once
+           (true (tuatara.runtime:wait-until (lambda () (= (car begun) 50)) 10))
+           (mapc #'tuatara.runtime:forget-job jobs)
+           (tuatara.runtime::end-forgotten-jobs)
+           (let ((before (sb-ext:get-bytes-consed)))
+             ;; the count is taken a region at a time: far below the 32 MB two lists a call would make
+             (dotimes (i 20000) (tuatara.runtime::end-forgotten-jobs))
+             (true (< (- (sb-ext:get-bytes-consed) before) (* 8 1024 1024)))))
+      (sb-thread:signal-semaphore go-on 50)
+      (dolist (job jobs) (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil))
+      (tuatara.runtime::end-forgotten-jobs))))
+
+(define-test (job-endings forgotten-job-ends-its-waiting)
+  ;; a job forgotten, never to be taken in, still lets go of what was waiting for it to end
+  (let* ((go-on (list nil)) (said '())
+         (job (tuatara.defaults::work-later nil "waiting" (lambda () (loop until (car go-on) do (sleep 0.01)) :done)
+                                            (lambda (result) (push result said)))))
+    (tuatara.runtime:when-job-taken-in job (lambda () (push :ended said)))
+    (setf (car go-on) t)
+    (is eq :done (wait-for-status (lambda () (tuatara.runtime:job-status job))))
+    (tuatara.runtime:forget-job job)
+    (is equal '(:ended) said)
+    (tuatara.runtime:take-in-jobs (lambda (other) (eq other job)))
+    (is equal '(:ended) said "never taken in after")))
+
 (define-test (job-endings waiting-for-a-save-can-be-stopped)
   ;; a save that does not end (a file system that does not answer): C-g stops the waiting,
   ;; the exit or kill not done, the editor never frozen

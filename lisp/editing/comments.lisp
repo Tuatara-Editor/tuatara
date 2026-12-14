@@ -293,9 +293,10 @@ not inside a string as the syntax tree says when one is ready."
 
 (define-command comment-dwim ()
   "Comment what suits where point is (\\`M-;'): with a region, its lines, or
-uncomment them when they all are (as \\[toggle-comment-lines-ret]); on a line
-with a comment, go into it; on a blank line, begin a comment; after code,
-begin one at the line's end, at *COMMENT-COLUMN*."
+uncomment them when they all are, a region ending at a line's start leaving
+that line out (\\[toggle-comment-lines-ret] takes it in); on a line with a
+comment, go into it; on a blank line, begin a comment; after code, begin one
+at the line's end, at *COMMENT-COLUMN*."
   (let* ((b (current-buffer))
          (mode (buffer-major-mode b))
          (region (selected-region b)))

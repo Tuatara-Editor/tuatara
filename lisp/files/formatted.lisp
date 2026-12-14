@@ -233,7 +233,8 @@ one; an empty string when it has none."
           (t (subseq name dot)))))
 
 (defun identifier-at-start-p (name)
-  "True when NAME begins with an identifier: eight digits, T, six digits."
+  "True when NAME begins with an identifier: eight digits, T, six digits.
+IDENTIFIER-OCTETS-P tells the same of a name still in octets."
   (and (>= (length name) 15)
        (whole-number name :end 8 :digits-only t)
        (char= (char name 8) #\T)
@@ -579,7 +580,8 @@ it with a dot before it (typed or not), or \"\" for none."
 
 (defun identifier-octets-p (octets)
   "True when OCTETS, a file's name, begin with an identifier as TIME-IDENTIFIER
-writes one: eight digits, T and six digits."
+writes one: eight digits, T and six digits. As IDENTIFIER-AT-START-P, for names
+not yet read as text, which a whole directory of them is not worth."
   (and (>= (length octets) 15)
        (loop for i below 15
              always (if (= i 8) (= (aref octets i) 84) (<= 48 (aref octets i) 57)))))

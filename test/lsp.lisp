@@ -127,6 +127,29 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
       (is string= "tuatara-no-such-server" servers))
     (is string= "sh ✓" (nth-value 1 (tuatara.lsp:language-tools-words 'rust)))))
 
+(define-test (lsp project-found-once)
+  ;; the top of a buffer's project is looked for once while it stands in the same directory, not at each visit,
+  ;; save or M-x lsp: a root given as a pattern lists every directory up from the file
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "kea.sln" dir) "")
+    (ensure-directories-exist (merge-pathnames "src/" dir))
+    (with-test-buffer (buffer "*project once*" :text "")
+      (setf (tuatara.command:buffer-given-directory buffer) (tuatara.io:native (merge-pathnames "src/" dir)))
+      (multiple-value-bind (found calls)
+          (counting-calls (tuatara.lsp::marked-directory)
+            (loop repeat 3 collect (tuatara.lsp::format-project-directory buffer 'c-sharp)))
+        (is = 1 (length (remove-duplicates found :test #'equal)))
+        (is = 1 calls)))))
+
+(define-test (lsp programs-looked-for-once)
+  ;; within one visit or M-x lsp, a program not installed is looked for once however often it is asked about
+  (multiple-value-bind (found calls)
+      (counting-calls (tuatara.io:find-program)
+        (tuatara.lsp::with-installed-programs-seen ()
+          (loop repeat 3 collect (tuatara.lsp::installed-program '("tuatara-no-such-server" "--stdio")))))
+    (is equal '(nil nil nil) found)
+    (is = 1 calls)))
+
 (defun stand-in-formatter (dir &key (script "exec sed 's/  */ /g'") (name "fmt.sh"))
   "A formatter for the tests in DIR: a shell script called NAME running SCRIPT on its standard input; its full name."
   (let ((path (namestring (merge-pathnames name dir))))
@@ -286,6 +309,13 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
           (true (tuatara.frontend.fake:fake-frame-showing f "a.py is larger than a formatter is given"))
           (true (formatting-done-p))
           (let ((buffer (tuatara.buffer:find-buffer "a.py"))) (when buffer (tuatara.buffer:kill-buffer buffer))))))))
+
+(define-test (lsp saved-once-while-a-server-formats)
+  ;; a save asked for while a save's formatting by a language server is awaited waits for it, as it does for a
+  ;; formatter's, and starts no second formatting
+  (with-test-buffer (buffer "*format waiting*" :text "x")
+    (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::formatting-to-save) t)
+    (is eq :later (tuatara.lsp::format-before-save buffer))))
 
 (define-test (lsp format-refused)
   ;; an encrypted file's text is kept from other programs: never a formatter's
@@ -1015,6 +1045,33 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
     (is string= "error: expected item"
         (tuatara.lsp::short-failure-words (format nil "~%error: expected item~% --> a.rs:1:1~%")))))
 
+(define-test (lsp messages-waiting-past-a-second)
+  ;; a reader kept waiting longer than its one-second look at whether the server stopped still holds the lock
+  ;; when it looks, and goes on once the editor takes something in
+  (let ((server (server-taking-changes :utf-16))
+        (inbox tuatara.lsp::*lsp-inbox*)
+        (most tuatara.lsp::*lsp-most-untaken*))
+    (unwind-protect
+         (progn
+           (setf tuatara.lsp::*lsp-inbox* (sb-concurrency:make-queue)
+                 tuatara.lsp::*lsp-most-untaken* 1000)
+           (let ((reader (sb-thread:make-thread
+                          (lambda ()
+                            (handler-case
+                                (progn (dotimes (i 2)
+                                         (tuatara.lsp::lsp-receive server (tuatara.text:json-object "jsonrpc" "2.0")
+                                                                   600))
+                                       :done)
+                              (error (e) (princ-to-string e)))))))
+             (tuatara.runtime:wait-until (lambda () (plusp (sb-concurrency:queue-count tuatara.lsp::*lsp-inbox*))) 5)
+             (sleep 2.5)
+             (tuatara.lsp::lsp-take-in)
+             (is equal :done (sb-thread:join-thread reader :timeout 5 :default nil))
+             (tuatara.lsp::lsp-take-in)
+             (is = 0 (tuatara.lsp::lsp-server-untaken server))))
+      (setf tuatara.lsp::*lsp-inbox* inbox
+            tuatara.lsp::*lsp-most-untaken* most))))
+
 (define-test (lsp failure-words-of-a-long-line-short)
   ;; why a server failed, on one line of a megabyte, is said short
   (is = 300 (length (tuatara.lsp::short-failure-words (make-string 1000000 :initial-element #\x)))))
@@ -1084,6 +1141,27 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
       (setf (first (first tuatara.lsp::*lsp-deadlines*)) (tuatara.runtime:deadline-in -1))
       (tuatara.lsp::lsp-give-up-late)
       (false (tuatara.lsp::lsp-acting-p server)))))
+
+(define-test (lsp action-left-alone-not-said-done)
+  ;; an action whose edit is left alone whole is said not made, and its command is not run
+  (multiple-value-bind (f editor) (run-keys "")
+    (declare (ignore f))
+    (let* ((tuatara.command:*editor* editor)
+           (server (stand-in-server "kea" :ready "executeCommandProvider"))
+           (tuatara.lsp::*lsp-deadlines* '())
+           (range (tuatara.text:json-object "start" (tuatara.text:json-object "line" 0 "character" 0)
+                                            "end" (tuatara.text:json-object "line" 0 "character" 0)))
+           (edit (tuatara.text:json-object
+                  "changes" (tuatara.text:json-object
+                             "file:///tmp/tuatara-not-there/x.py"
+                             (vector (tuatara.text:json-object "range" range "newText" "import os"))))))
+      (tuatara.lsp::lsp-do-action server (tuatara.text:json-object "title" "Import os" "edit" edit
+                                                                   "command" (tuatara.text:json-object
+                                                                              "title" "Import os"
+                                                                              "command" "kea.import")))
+      (false (tuatara.lsp::lsp-acting-p server))
+      (true (search "not made" (tuatara.command:editor-message editor))
+            "~a" (tuatara.command:editor-message editor)))))
 
 (define-test (lsp usual-servers-open-no-port)
   ;; no server is started set to serve a web page on a port of its own, as metals would
@@ -3006,6 +3084,37 @@ which offers CAPABILITY and never answers: the buffer and the server."
       (is equal '(9 18) (mapcar #'tuatara.lsp::diagnostic-start (tuatara.lsp::diagnostics-near buffer 0 100)))
       (is equal '("✘1 ⚠1" :error) (tuatara.lsp::diagnostic-mode-line nil buffer)))))
 
+(define-test (lsp diagnostics-near-after-all-moved)
+  ;; the whole list moved on (as next-diagnostic does) before a window looks near: what was found is still where
+  ;; the text typed before it puts it
+  (multiple-value-bind (buffer doc server) (one-doc-session (format nil "alpha = 1~%beta = 2~%"))
+    (tuatara.lsp::keep-diagnostics buffer (cons doc server) (list (tuatara.lsp::make-diagnostic 10 14 1 "one" "kea")))
+    (tuatara.lsp::diagnostic-table buffer)
+    (tuatara.buffer:buffer-insert buffer 0 "twenty characters!! ")
+    (is equal '(30) (mapcar #'tuatara.lsp::diagnostic-start (tuatara.lsp::buffer-diagnostics buffer)))
+    (is equal '(30) (mapcar #'tuatara.lsp::diagnostic-start (tuatara.lsp::diagnostics-near buffer 32 33)))))
+
+(define-test (lsp diagnostics-listed-a-line-each)
+  ;; a diagnostic whose source, or whose file's name, holds a line end is one line of the list
+  (let* ((server (tuatara.lsp::make-lsp-server "kea" '("true") "/tmp/" 'python nil nil))
+         (item (tuatara.text:json-object "range" (tuatara.text:json-object
+                                                  "start" (tuatara.text:json-object "line" 0 "character" 0)
+                                                  "end" (tuatara.text:json-object "line" 0 "character" 1))
+                                         "message" "m" "severity" 1 "source" (format nil "two~%lines")))
+         (piece (first (tuatara.lsp::file-diagnostic-piece (format nil "/tmp/a~%b.py") server item))))
+    (is = 1 (count #\Newline piece) "~s" piece)))
+
+(define-test (lsp hints-and-lenses-on-one-line)
+  ;; an inlay hint's label and a code lens's title holding line ends and tabs are shown on one line
+  (is string= " a b: c " (tuatara.lsp::hint-label (tuatara.text:json-object "label" (format nil "a~%b:~cc" #\Tab)
+                                                                            "paddingLeft" t "paddingRight" t)))
+  (is string= "x y" (tuatara.lsp::hint-label (tuatara.text:json-object
+                                               "label" (vector (tuatara.text:json-object "value" (format nil "x~%"))
+                                                               (tuatara.text:json-object "value" "y")))))
+  (is string= "Run test" (tuatara.lsp::lens-title (tuatara.text:json-object
+                                                    "command" (tuatara.text:json-object
+                                                               "title" (format nil "Run~%test"))))))
+
 (define-test (lsp diagnostics-near-past-a-long-one)
   ;; one diagnostic over the whole text does not make those near a window walk all the others; what is found
   ;; near is every one touching, as a look at each finds
@@ -3298,6 +3407,26 @@ which offers CAPABILITY and never answers: the buffer and the server."
         (true (member (list (concatenate 'string root "src/a/b/x.rs") 1) changes :test #'equal)))
       (true (member (concatenate 'string root "src/a/b/") (tuatara.lsp::watched-tree-directories tree)
                     :test #'string=)))))
+
+(define-test (lsp watched-directory-gone-told-once)
+  ;; a directory that can no longer be read has each of its files, and those of the directories in it, told
+  ;; deleted once
+  (with-test-directory (dir)
+    (ensure-directories-exist (merge-pathnames "src/a/" dir))
+    (put-file (merge-pathnames "src/x.rs" dir) "x")
+    (put-file (merge-pathnames "src/a/y.rs" dir) "y")
+    (let* ((root (namestring dir))
+           (src (concatenate 'string root "src/"))
+           (tree (watched-test-tree root)))
+      ;; as a directory unreadable is listed: no table at all
+      (sb-int:encapsulate 'tuatara.lsp::directory-contents 'unread
+                          (lambda (function directory)
+                            (unless (string= directory src) (funcall function directory))))
+      (unwind-protect
+           (let ((changes (tuatara.lsp::directory-changes tree src)))
+             (is equal (list (list (concatenate 'string src "a/y.rs") 3) (list (concatenate 'string src "x.rs") 3))
+                 (sort (copy-list changes) #'string< :key #'first)))
+        (sb-int:unencapsulate 'tuatara.lsp::directory-contents 'unread)))))
 
 (define-test (lsp watched-empty-directory-looked-at-again)
   ;; a directory empty when the project was listed is looked at again when it changes

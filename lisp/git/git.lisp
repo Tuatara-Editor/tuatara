@@ -126,14 +126,22 @@ is killed or the editor left.")
                      (message "~a" (tuatara.runtime:job-ending-words job)))))
     (when (git-job-after job) (funcall (git-job-after job)))))
 
-(defun start-git-job (doing work then &key after quiet (buffer (current-buffer)))
+(defun start-git-job (doing work then &key after refresh quiet (buffer (current-buffer)))
   "Run WORK, a function of the job, on a thread of its own as a job of BUFFER
 doing DOING (GIT-JOB), listed by \\[jobs-manager] and stopped by \\[stop-job];
 THEN is called on the editor's thread with the values WORK returned once it
-did all of it, AFTER, a function of no arguments, however it ended. QUIET for
-work that only reads."
+did all of it, AFTER, a function of no arguments, however it ended, and then,
+with REFRESH, the top of a repository, that repository's state read again
+\(GIT-REFRESH-REPOSITORY), even when AFTER failed. QUIET for work that only
+reads."
   (tuatara.runtime:start-job-thread
-   (make-git-job buffer doing then after quiet)
+   (make-git-job buffer doing then
+                 (if refresh
+                     (lambda ()
+                       (unwind-protect (when after (funcall after))
+                         (git-refresh-repository refresh)))
+                     after)
+                 quiet)
    (lambda (job)
      (let* ((result '())
             (said (catch 'git-failed
@@ -184,7 +192,8 @@ said on its error output as a third. The job goes on however git ended."
 of their own (GIT-SHOW-OUTPUT).")
 
 (defun git-job-octets (job top arguments &key environment input limit)
-  "On JOB's thread: run git with ARGUMENTS in TOP (RUN-GIT), what it says on
+  "On JOB's thread (with JOB NIL, the thread calling it, never the
+editor's): run git with ARGUMENTS in TOP (RUN-GIT), what it says on
 its error output read apart, ENVIRONMENT (NAME=VALUE strings) added
 and INPUT, a string, on its standard input; what it printed, as octets, when
 it succeeded. When it did not, or printed more than LIMIT octets
@@ -192,15 +201,16 @@ it succeeded. When it did not, or printed more than LIMIT octets
 there: stopped when it was asked to, else failed, saying what git said went
 wrong (GIT-FAILURE-WORDS) or that it printed too much."
   (multiple-value-bind (octets ok too-large said)
-      (run-git top arguments :cancel (tuatara.runtime:job-cancel job) :errors t
+      (run-git top arguments :cancel (and job (tuatara.runtime:job-cancel job)) :errors t
                              :environment environment :input input :limit limit)
     (cond (too-large
-           (throw 'git-failed (format nil "git ~a printed more than ~a: too much to show" (first arguments)
+           (throw 'git-failed (format nil "git ~a printed more than ~a: too much to show"
+                                      (first (git-command-words arguments))
                                       (tuatara.text:octets-words (or limit *program-output-limit*)))))
           (ok (or octets (make-array 0 :element-type '(unsigned-byte 8))))
           (t (tuatara.runtime:job-check-stop)
              ;; what it said, or, saying nothing, what it printed (nothing to commit)
-             (throw 'git-failed (git-failure-words (first arguments)
+             (throw 'git-failed (git-failure-words (first (git-command-words arguments))
                                                    (cond ((plusp (length said)) said)
                                                          (octets (tuatara.text:lenient-string octets))
                                                          (t ""))))))))
@@ -318,7 +328,7 @@ buffer (START-GIT-JOB, GIT-JOB-OUTPUT)."
                  (lambda (text)
                    (message "~a" (if (functionp done) (funcall done text) done))
                    (when then (funcall then text)))
-                 :after (lambda () (git-refresh-repository top))))
+                 :refresh top))
 
 (defun git-remote-names (job top)
   "On JOB's thread: the names of the remotes of the repository at TOP."
@@ -797,17 +807,14 @@ printable ASCII, neither a quote nor a backslash."
 KEY's car its section and PATHS as GIT-READ-DIFF takes them, as a list of
 each (KEY . changes). The files of one section, :UNSTAGED or :STAGED, whose
 names git writes unquoted are read by one git diff, split by file; a name
-that is not UTF-8, which git cannot be given as an argument, is shown so;
-any other is read by a git diff of its own (GIT-READ-DIFF)."
+that is not UTF-8, which git cannot be given as an argument (a file renamed
+so while its changes were shown), has none, and its changes are shown no
+longer; any other is read by a git diff of its own (GIT-READ-DIFF)."
   (let ((diffs '()) (batches (make-hash-table)))
     (loop for entry in shown
           for (key . paths) = entry
-          do (cond ((some (lambda (path) (find-if (lambda (c) (tuatara.text:raw-byte-code-p (char-code c))) path))
-                          paths)
-                    (push (cons key (list (format nil "Not shown: ~a is not UTF-8, and git can be given it only as ~
-                                                       UTF-8~%"
-                                                  (first paths))))
-                          diffs))
+          do (cond ((some #'git-raw-name-p paths)
+                    (push (list key "") diffs))
                    ((and (member (car key) '(:unstaged :staged)) (every #'git-path-plain-p paths))
                     (push entry (gethash (car key) batches)))
                    (t (push (cons key (git-read-diff job top (car key) paths)) diffs))))
@@ -1328,11 +1335,13 @@ again is looked at once; one a waiting question is about, once it is answered
                 (t (setf (tuatara.buffer:buffer-local buffer 'git-disk-changed) nil)
                    (git-refresh-status buffer))))))))
 
-(defun git-buffer-of (top mode)
+(defun git-buffer-of (top mode &key note-on)
   "The buffer in MODE kept for the repository at TOP (its status, its
-commit's message), when there is one."
+commit's message), when there is one; with NOTE-ON, a revision, the one
+where its note is written (GIT-NOTES-EDIT), and without, never such a one."
   (find-if (lambda (b) (and (typep (buffer-major-mode b) mode)
-                            (equal (tuatara.buffer:buffer-local b :git-top) top)))
+                            (equal (tuatara.buffer:buffer-local b :git-top) top)
+                            (equal (tuatara.buffer:buffer-local b 'git-note-on) note-on)))
            tuatara.buffer:*buffers*))
 
 (defun git-buffer-name (control top)
@@ -1373,9 +1382,24 @@ an evidence directory is looked at only at once; \\[trust-project] asks again."
     (when top (git-show-status top))))
 
 (defun git-after-save (buffer)
-  "After BUFFER is saved: the status of its repository, when shown, looked at again."
-  (let ((top (and (tuatara.buffer:buffer-file buffer) (git-top buffer))))
-    (when top (git-refresh-repository top))))
+  "After BUFFER is saved: the status of its repository, when open, looked at
+again. The status open whose repository holds the file by its name is found
+first, the deepest of them; else the repository is looked for only while a
+status is open, and then as GIT-LOOK-ONLY-HERE keeps it, so that a save waits
+on the file system at most once for it. Complexity: O(statuses open) without
+waiting on the file system, but that once."
+  (let ((file (tuatara.buffer:buffer-file buffer))
+        (statuses (remove-if-not (lambda (b) (typep (buffer-major-mode b) 'git-status-mode)) tuatara.buffer:*buffers*)))
+    (when (and file statuses)
+      (let ((top (or (loop with deepest = nil
+                           for status in statuses
+                           for top = (git-here status)
+                           when (and top (uiop:string-prefix-p top file)
+                                     (or (null deepest) (> (length top) (length deepest))))
+                             do (setf deepest top)
+                           finally (return deepest))
+                     (nth-value 1 (git-look-only-here buffer)))))
+        (when top (git-refresh-repository top))))))
 
 ;;; Acting on files
 
@@ -1553,7 +1577,7 @@ with no commit yet; say DONE once done."
                                                    *git-paths-from-input*)
                                    :input (git-paths-input paths)))
                  (lambda (text) (declare (ignore text)) (message "~a" done))
-                 :after (lambda () (git-refresh-repository top))))
+                 :refresh top))
 
 (define-command git-unstage (:cursors :once)
   "Unstage the file on the line of the status, or on a section's title all of
@@ -1584,16 +1608,43 @@ they really are tells; REAL-TOP is where TOP really is."
 (defun git-untracked-among (job top paths)
   "On JOB's thread: those of PATHS, files of the repository at TOP, that git
 does not track, ignored ones too, as an EQUAL hash table of them, a directory
-ending in / there when git tracks none of its files; git asked of a thousand
-at a time."
-  (let ((untracked (make-hash-table :test 'equal)))
-    (loop for rest = paths then (nthcdr 1000 rest)
-          while rest
-          do (dolist (path (uiop:split-string
-                            (git-job-output job top (list* "ls-files" "-z" "--others" "--directory" "--"
-                                                           (subseq rest 0 (min 1000 (length rest)))))
-                            :separator (list (code-char 0))))
-               (setf (gethash path untracked) t)))
+ending in / there when git tracks none of its files. Git is asked of those
+paths, a thousand at a time or fewer long ones, files apart from directories,
+so that a file is answered for itself and not by a directory holding it; a
+name that is not UTF-8, which git can be given only on its standard input, is
+looked for among all git does not track, a file in a directory git tracks
+none of found by that directory. Complexity: O(length of PATHS' names), and O(untracked) more
+when a name is not UTF-8."
+  (let* ((untracked (make-hash-table :test 'equal))
+         (raw (remove-if-not #'git-raw-name-p paths))
+         (plain (remove-if #'git-raw-name-p paths))
+         (directories (remove-if-not (lambda (path) (uiop:string-suffix-p path "/")) plain))
+         (files (remove-if (lambda (path) (uiop:string-suffix-p path "/")) plain)))
+    (dolist (group (list files directories))
+      (loop with rest = group
+            while rest
+            ;; a thousand names, or fewer long ones, well within what a program may be given
+            do (let ((some (loop with characters = 0
+                                 for count below 1000
+                                 while (and rest (or (zerop count) (< (+ characters (length (first rest))) 32768)))
+                                 do (incf characters (length (first rest)))
+                                 collect (pop rest))))
+                 (dolist (path (uiop:split-string
+                                (git-job-output job top (list* "ls-files" "-z" "--others" "--directory" "--" some))
+                                :separator (list (code-char 0))))
+                   (when (plusp (length path)) (setf (gethash path untracked) t))))))
+    (when raw
+      (let ((listed (make-hash-table :test 'equal)))
+        (dolist (path (uiop:split-string (git-job-output job top (list "ls-files" "-z" "--others" "--directory"))
+                                         :separator (list (code-char 0))))
+          (setf (gethash path listed) t))
+        (dolist (path raw)
+          (when (or (gethash path listed)
+                    ;; a file of a directory listed whole
+                    (loop for slash = (position #\/ path) then (position #\/ path :start (1+ slash))
+                          while (and slash (< (1+ slash) (length path)))
+                          thereis (gethash (subseq path 0 (1+ slash)) listed)))
+            (setf (gethash path untracked) t)))))
     untracked))
 
 (defun git-trash-untracked (job top paths)
@@ -1696,7 +1747,7 @@ files of the section whose title it is, after asking, as \\[git-reverse] does."
                             (lambda (changed moved left)
                               (when moved (trash-changed))
                               (message "~a" (git-reverse-words changed moved left)))
-                            :after (lambda () (git-refresh-repository top))))))))
+                            :refresh top))))))
 
 (define-command git-toggle-diff (:cursors :once)
   "Show the changes of the file on the line of the status under it, in hunks,
@@ -1772,7 +1823,7 @@ fold or unfold the section, as in every list in sections."
                ((and (visit-path path) hunk)
                 (goto-shown (current-buffer) (git-line-start (current-buffer) (git-hunk-line hunk (fifth entry))))))))
       (:commit (git-show-commit top (second entry)))
-      (:stash (git-show-stash top (second entry)))
+      (:stash (git-show-commit top (second entry) :stash t))
       (:submodule (git-show-status (concatenate 'string top (string-right-trim "/" (second entry)) "/")))
       (:section (list-toggle-section (current-buffer) (second entry)))
       (t (message "No file or commit on this line")))))
@@ -1869,22 +1920,24 @@ only, when it is, is kept for its mode line (GIT-LOOK-ONLY-OF)."
 (defun git-edit-buffer (control top mode text line &rest locals)
   "Show in another window a new buffer of the repository at TOP to edit, named
 by CONTROL (GIT-BUFFER-NAME), holding TEXT, in MODE, point at the start of
-LINE (0 the first), LOCALS, names and values in turn, set in it."
+LINE (0 the first), LOCALS, names and values in turn, set in it. GIT-GIVE-UP
+kills it when given MODE."
   (let ((buffer (find-or-make-buffer (git-buffer-name control top))))
     (tuatara.buffer:widen-buffer buffer)
     (tuatara.buffer:buffer-replace buffer 0 (tuatara.buffer:buffer-size buffer) text)
     (set-major-mode buffer mode)
     (git-set-top buffer top)
+    (setf (tuatara.buffer:buffer-local buffer 'git-edited-in) mode)
     (loop for (name value) on locals by #'cddr
           do (setf (tuatara.buffer:buffer-local buffer name) value))
     (setf (tuatara.buffer:buffer-point buffer) (tuatara.buffer:buffer-goto-line buffer line))
     (pop-to-buffer buffer :other t)))
 
-(defun git-give-up (local done elsewhere)
-  "Kill the current buffer and say DONE when it holds LOCAL, the mark of a
-buffer GIT-EDIT-BUFFER made; else say ELSEWHERE."
+(defun git-give-up (mode done elsewhere)
+  "Kill the current buffer and say DONE when GIT-EDIT-BUFFER made it in MODE;
+else say ELSEWHERE."
   (let ((buffer (current-buffer)))
-    (if (tuatara.buffer:buffer-local buffer local)
+    (if (eq (tuatara.buffer:buffer-local buffer 'git-edited-in) mode)
         (progn (tuatara.buffer:kill-buffer buffer) (message "~a" done))
         (message "~a" elsewhere))))
 
@@ -1935,12 +1988,14 @@ else the work only reads."
                              (display-buffer buffer :other t)))))
                  :after after :quiet (null after)))
 
-(defun git-show-commit (top hash &key (select t))
-  "Show the commit HASH of the repository at TOP: what it says and its
-changes, in another window, selected unless SELECT is NIL."
-  (git-show-output "Reading the commit" top
-                   (append (list "show") *git-show-options* (list "--stat" "--patch" "--end-of-options" hash))
-                   (format nil "*git commit ~a*" (escape-controls hash))
+(defun git-show-commit (top name &key stash (select t))
+  "Show the commit NAME of the repository at TOP, or with STASH true the
+stash NAME, in another window, selected unless SELECT is NIL: what a commit
+says, and the files it changes and its changes."
+  (git-show-output (if stash "Reading the stash" "Reading the commit") top
+                   (append (if stash (list "stash" "show") (list "show"))
+                           *git-show-options* (list "--stat" "--patch" "--end-of-options" name))
+                   (format nil (if stash "*git ~a*" "*git commit ~a*") (escape-controls name))
                    :select select))
 
 ;;; Looked at only

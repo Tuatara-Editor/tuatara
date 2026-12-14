@@ -19,8 +19,8 @@
 (defun find-grammar-file (name)
   "The first file called NAME in the grammar directories, or NIL."
   (loop for directory in (grammar-directories)
-        for path = (probe-file (merge-pathnames name directory))
-        when path return path))
+        for path = (tuatara.io:path-join directory name)
+        when (tuatara.io:path-kind path) return path))
 
 (define-record (grammar (:constructor make-grammar (name symbols named)) (:copier nil))
   "A tree-sitter grammar: its NAME, SYMBOLS, the name of each of its node
@@ -170,7 +170,7 @@ and nothing elsewhere."
 (defun own-grammar-p (name)
   "True when Tuatara has a grammar called NAME of its own."
   (and (loop for directory in (own-grammar-directories)
-             thereis (probe-file (merge-pathnames (format nil "~a.so" name) directory)))
+             thereis (tuatara.io:path-kind (tuatara.io:path-join directory (format nil "~a.so" name))))
        t))
 
 (defun user-grammar-file (name)

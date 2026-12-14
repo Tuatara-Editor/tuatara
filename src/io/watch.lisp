@@ -295,7 +295,7 @@ NAME) concerns, found in BY-NAME (WATCHES-BY-DIRECTORY). It is once the burst
 of changes it is part of is over, at most *SETTLE-LIMIT* after the first. A
 file still being written (IN_MODIFY alone) is no change to the list.
 Everything is looked at after events were lost. A directory gone is looked at
-every *POLL-INTERVAL* seconds from then on."
+every *POLL-INTERVAL* seconds until it can be watched again."
   (destructuring-bind (wd mask name) event
     (declare (ignore name))
     (flet ((due (watch)
@@ -379,8 +379,8 @@ watcher found (TAKE-FILE-LOOKS)."
   "What the watcher thread does: take requests, read inotify's events, look at
 the files whose time has come, report what changed, and wait for the next of
 these, which may be a long time; no looking without cause but for polled files.
-A file polled for want of a watch has its watch asked for again as often as
-it is looked at. What goes wrong in one turn costs that turn, not the watcher
+A file or a listed directory polled for want of a watch has its watch asked
+for again as often as it is looked at. What goes wrong in one turn costs that turn, not the watcher
 (a failed look at a file costs that file alone): for *POLL-INTERVAL* after it
 no file or directory is looked at and the watcher is woken only by requests,
 so that a fault that comes back every turn is not met again at once;
@@ -414,9 +414,13 @@ is closed when the thread ends."
                      ;; the lists' first: the files' forgets a directory gone
                      (note-directory-event watches by-name event wds now)
                      (note-watch-event items places event wds directories now inotify)))
-                 (when (and (>= now again) (watch-wanted-p items))
+                 (when (and (>= now again) (or (watch-wanted-p items) (some #'directory-watch-polled watches)))
                    (setf again (+ now (seconds-units *poll-interval*)))
-                   (watch requests))
+                   (watch requests)
+                   (when (some #'directory-watch-polled watches)
+                     (setf watches (rewatch-directories watches (mapcar #'directory-watch-directory watches)
+                                                        inotify directories wds items)
+                           by-name (watches-by-directory watches))))
                  (when (>= now quiet)
                    (multiple-value-bind (found failed) (look-at-due items now)
                      (when failed

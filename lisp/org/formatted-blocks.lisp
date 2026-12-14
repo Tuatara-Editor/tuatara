@@ -210,7 +210,7 @@ lists it (DIRECTORY-LISTING); none once the most files are found."
                                (when (and (name-parts name) (not (enough)))
                                  (incf count)
                                  (push (cons path inside) own))))))
-                 (nconc (apply #'nconc (nreverse below)) (nreverse own)))))
+                 (nconc (loop for part in (nreverse below) nconc part) (nreverse own)))))
       (walk (directory-name *formatted-file-directory*) ""))))
 
 (defun formatted-own-path ()
@@ -313,15 +313,20 @@ text when it is given (FORMATTED-FILE-HEAD), read when it is not."
             "")
         (or name-title ""))))
 
+(defun formatted-link-title (file &optional kind)
+  "The title of FILE, (PATH . RELATIVE), read as a note of KIND writes it
+\(FORMATTED-TITLE-OR-NAME), of its own kind when KIND is NIL. Only the start of
+FILE is read, once."
+  (let* ((text (and (formatted-file-kind file) (formatted-file-head file)))
+         (kind (or kind (formatted-file-kind file text))))
+    (formatted-title-or-name file kind text)))
+
 (defun formatted-link-description (file &optional kind)
   "The label of a link to FILE, (PATH . RELATIVE): its signature, two spaces
-and its title when it has a signature, else its title; the title read as a note
-of KIND writes it (FORMATTED-TITLE-OR-NAME), of its own kind when KIND is NIL.
-Only the start of FILE is read, once."
-  (let* ((text (and (formatted-file-kind file) (formatted-file-head file)))
-         (kind (or kind (formatted-file-kind file text)))
-         (title (formatted-title-or-name file kind text))
-         (signature (formatted-signature file)))
+and its title when it has a signature, else its title (FORMATTED-LINK-TITLE,
+read as a note of KIND writes it)."
+  (let ((title (formatted-link-title file kind))
+        (signature (formatted-signature file)))
     (if signature (format nil "~a  ~a" signature title) title)))
 
 (defun formatted-denote-link (file description id-only)
@@ -346,8 +351,7 @@ ID-ONLY the identifier alone."
           (let ((description
                  (cond (id-only nil)
                        (include-date
-                        (let* ((text (and (formatted-file-kind file) (formatted-file-head file)))
-                               (title (formatted-title-or-name file (formatted-file-kind file text) text))
+                        (let* ((title (formatted-link-title file))
                                (date (formatted-identifier-date (formatted-identifier file))))
                           (if date (format nil "~a (~a)" title date) title)))
                        (t (formatted-link-description file)))))

@@ -1756,6 +1756,7 @@ help left out."
                  * TODO Team~%SCHEDULED: <%%(memq (calendar-day-of-week date) '(1 2 3 4 5)) 10:00>~%:PROPERTIES:~%:LAST_REPEAT: [2026-10-26 Mon 10:00]~%:END:~%~
                  - State \"CANCELLED\"  for [2026-10-27 Tue 10:00] [2026-10-26 Mon 10:00]~%"))
     (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 7 27 10 2026))
+          (tuatara.defaults::*org-notify-tag* "notify")
           (files (list (namestring path))))
       (flet ((rows (day)
                (mapcar (lambda (row) (subseq row 0 6))
@@ -1896,7 +1897,8 @@ help left out."
     (with-open-file (o path :direction :output :if-exists :supersede :external-format :utf-8)
       (format o "* TODO Gym :notify:~%SCHEDULED: <2026-10-26 Mon 07:00 +1w>~%- State \"MOVED\"      for [2026-10-26 Mon 07:00] to [2026-10-27 Tue 18:00] [2026-10-26 Mon 06:00]~%~
                  * Meeting~%<2026-10-21 Wed 10:00 +1w>~%- State \"MOVED\"      for [2026-10-28 Wed 10:00] to [2026-10-29 Thu 10:00] [2026-10-26 Mon 06:00]~%"))
-    (let ((files (list (namestring path))))
+    (let ((tuatara.defaults::*org-notify-tag* "notify")
+          (files (list (namestring path))))
       (flet ((rows (today day)
                (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 12 today 10 2026)))
                  (mapcar (lambda (row) (subseq row 0 6))
@@ -2157,7 +2159,10 @@ help left out."
                          (tuatara.defaults::org-notify-due
                           (tuatara.defaults::org-agenda-day (tuatara.defaults::org-today now) :files files :log nil) now)))))
         (clrhash tuatara.defaults::**org-notify-sent**)
-        (let ((tuatara.defaults::*org-notify-before* 10) (tuatara.defaults::*org-notify-day-time* "08:00"))
+        ;; as standard no tag is set: nothing is told
+        (is equal '() (due 8 0))
+        (let ((tuatara.defaults::*org-notify-before* 10) (tuatara.defaults::*org-notify-day-time* "08:00")
+              (tuatara.defaults::*org-notify-tag* "notify"))
           ;; before the morning: nothing
           (is equal '() (due 7 0))
           ;; the morning: the deadline of a date alone; the fourth Friday's meeting 30 minutes before
@@ -2438,14 +2443,10 @@ help left out."
              (true (<= calls 3) "~d calls for 3 rules over 60 days" calls))
         (sb-int:unencapsulate 'tuatara.defaults::org-rule-next 'counted)))))
 
-(defun least-consed (function &optional (runs 3))
-  "The fewest bytes FUNCTION, of no arguments, conses in RUNS calls."
-  (loop repeat runs minimize (nth-value 2 (tuatara.bench::measuring (funcall function)))))
-
 (define-test (org rules-read-without-garbage)
   ;; a plain timestamp is no rule, seen at once; a rule's pattern is made once, not at each read
-  (is = 0 (least-consed (lambda () (tuatara.defaults::org-read-rule "<2026-10-05 Mon 09:00>"))))
-  (let ((consed (least-consed (lambda () (tuatara.defaults::org-read-rule "<%%(diary-float t 1 1) 10:00>")))))
+  (is = 0 (tuatara.bench::least-garbage (lambda () (tuatara.defaults::org-read-rule "<2026-10-05 Mon 09:00>"))))
+  (let ((consed (tuatara.bench::least-garbage (lambda () (tuatara.defaults::org-read-rule "<%%(diary-float t 1 1) 10:00>")))))
     (true (< consed 4000) "~d bytes to read a rule" consed)))
 
 (define-test (org agenda-times-of-day-read-one-way)
@@ -2598,7 +2599,7 @@ help left out."
       (is = 2000 (length (tuatara.defaults::agenda-entry-stamps entry)))
       (is equal '("<2026-10-05 Mon>" "<2026-10-07 Wed>") (first (tuatara.defaults::agenda-entry-ranges entry)))
       (is = 1000 (length (tuatara.defaults::agenda-entry-ranges entry)))
-      (let ((per-line (floor (least-consed (lambda () (tuatara.defaults::agenda-entry-read-text entry))) 1000)))
+      (let ((per-line (floor (tuatara.bench::least-garbage (lambda () (tuatara.defaults::agenda-entry-read-text entry))) 1000)))
         (true (< per-line 1700) "~d bytes a line" per-line)))))
 
 (define-test (org keywords-and-properties-found-without-patterns-made)
@@ -2608,18 +2609,18 @@ help left out."
     (false (tuatara.defaults::org-file-keyword text "FILETAGS"))
     (is string= "work" (tuatara.defaults::org-file-keyword text "CATEGORY"))
     (false (tuatara.defaults::org-file-keyword text "ARCHIVE"))
-    (true (< (least-consed (lambda () (tuatara.defaults::org-file-keyword text "CATEGORY"))) 400)))
+    (true (< (tuatara.bench::least-garbage (lambda () (tuatara.defaults::org-file-keyword text "CATEGORY"))) 400)))
   (let ((lines (list "SCHEDULED: <2026-10-05 Mon>" ":PROPERTIES:" ":ID: x"
                      "  :last_repeat: [2026-10-01 Thu]" ":END:" "Body")))
     (is equal
         (list "SCHEDULED: <2026-10-05 Mon>" ":PROPERTIES:" ":ID: x" ":LAST_REPEAT: [2026-10-05 Mon]" ":END:" "Body")
         (tuatara.defaults::org-entry-lines-with lines "LAST_REPEAT" "[2026-10-05 Mon]"))
-    (true (< (least-consed (lambda () (tuatara.defaults::org-entry-lines-with lines "LAST_REPEAT" "[2026-10-05 Mon]"))) 3000)))
+    (true (< (tuatara.bench::least-garbage (lambda () (tuatara.defaults::org-entry-lines-with lines "LAST_REPEAT" "[2026-10-05 Mon]"))) 3000)))
   (let ((now (encode-universal-time 0 0 12 23 10 2026)))
     (is equal (list (tuatara.dates:day-universal-time (tuatara.dates:day-number 2026 10 21)))
         (subseq (multiple-value-list (tuatara.defaults::clocktable-block "today-2" now)) 0 1))
     (false (tuatara.defaults::clocktable-block "today-x" now))
-    (true (< (least-consed (lambda () (tuatara.defaults::clocktable-block "thisweek" now))) 3000))))
+    (true (< (tuatara.bench::least-garbage (lambda () (tuatara.defaults::clocktable-block "thisweek" now))) 3000))))
 
 (define-test (org notifications-look-at-disk-away-from-the-editor)
   ;; each minute's notifications take the open files on the editor's thread, and look at the disk on their own
@@ -3251,6 +3252,7 @@ buffer of FILE killed first."
     (let* ((file (merge-pathnames "reminders.org" dir))
            (tuatara.defaults::*org-agenda-files* (list (namestring file)))
            (tuatara.defaults::*org-agenda-time-grid* nil)
+           (tuatara.defaults::*org-notify-tag* "notify")
            (today (tuatara.dates:day-number 2026 10 26)))
       (alexandria:write-string-into-file
        (format nil "* Ring Ngaio :reminder:notify:~%<2026-10-26 Mon 14:00-15:00>~%~
@@ -3332,8 +3334,13 @@ buffer of FILE killed first."
             (is = 1 (length (listed "Water plants")) "~a: ~s" span (listed "Water plants"))))))))
 
 (define-test (org make-reminder)
-  ;; org-make-reminder adds :reminder: and :notify:, and asks for a date when there is none
-  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 26 10 2026)))
+  ;; org-make-reminder adds :reminder: and the tag *org-notify-tag* names, and asks for a date when there is none
+  (let ((tuatara.defaults::*org-now* (encode-universal-time 0 0 8 26 10 2026))
+        (tuatara.defaults::*org-notify-tag* "notify"))
+    (let ((tuatara.defaults::*org-notify-tag* nil))
+      (is string= (format nil "* Ring Ngaio :work:reminder:~%<2026-10-27 Tue 10:00>~%")
+          (org-text-after "M-x o r g - m a k e - r e m i n d e r RET"
+                          (format nil "* Ring Ngaio :work:~%<2026-10-27 Tue 10:00>~%"))))
     (is string= (format nil "* Ring Ngaio :work:reminder:notify:~%<2026-10-27 Tue 10:00>~%")
         (org-text-after "M-x o r g - m a k e - r e m i n d e r RET"
                         (format nil "* Ring Ngaio :work:~%<2026-10-27 Tue 10:00>~%")))

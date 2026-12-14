@@ -320,8 +320,8 @@ where it began tries one further."
     (values position nil)))
 
 (defun bracket-definition-p (syntax position)
-  "True when the opening bracket at POSITION, at the start of its line, starts
-a definition: it is in no string or comment of SYNTAX's tree, where there is one."
+  "True when the opening bracket at POSITION, at the start of its line, starts a
+definition: it is in no string or comment of SYNTAX's tree, where there is one."
   (or (null syntax)
       (notany (lambda (node) (or (tuatara.syntax:string-node-p node) (tuatara.syntax:comment-node-p node)))
               (tuatara.syntax:node-ancestry syntax position (1+ position)))))
@@ -357,18 +357,20 @@ blocks growing from a kilobyte."
                      size (min 65536 (* 2 size)))))
     (values nil (and (plusp floor) :far))))
 
-(defun line-opener-after (rope position &key (openers tuatara.text:*opening-octets*) (reach most-positive-fixnum) test)
+(defun line-opener-after (rope position &key (openers tuatara.text:*opening-octets*) (reach most-positive-fixnum)
+                                              test block)
   "The first octet after POSITION of ROPE that is one of OPENERS (an opening
 bracket) at the start of a line, and for which TEST, a function of its
 offset, is true when given; looked for no further than REACH octets on. NIL
 when there is none, with :FAR as a second value when the reach ended before
-the end of the text. Complexity: O(distance on), read in blocks of 64 KB
-into one array."
+the end of the text. BLOCK, octets of the caller's at least 65,537 long, is
+read into in place of new ones. Complexity: O(distance on), read in blocks of
+64 KB into one array."
   (let* ((size (tuatara.text:rope-octet-length rope))
          (ceiling (min size (+ position 1 (min reach size))))
          (low (1+ position))
          (block (and (< low ceiling)
-                     (make-array (1+ (min 65536 (- ceiling low))) :element-type '(unsigned-byte 8)))))
+                     (or block (make-array (1+ (min 65536 (- ceiling low))) :element-type '(unsigned-byte 8))))))
     (loop while (< low ceiling)
           do (let* ((high (min ceiling (+ low 65536)))
                     (from (1- low)))
@@ -397,7 +399,7 @@ value. With too few, the start of the text (its end), and NIL, or POSITION and
     (dotimes (i (abs count) (values p t))
       (multiple-value-bind (q far) (if (plusp count)
                                        (line-opener-before rope p :reach *text-scan-limit* :test test :block block)
-                                       (line-opener-after rope p :reach *text-scan-limit* :test test))
+                                       (line-opener-after rope p :reach *text-scan-limit* :test test :block block))
         (cond (q (setf p q))
               (far (return (values position :far)))
               (t (return (values (if (plusp count) 0 (tuatara.buffer:buffer-size buffer)) nil))))))))

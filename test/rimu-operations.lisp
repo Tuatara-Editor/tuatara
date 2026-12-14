@@ -1160,6 +1160,15 @@ it did."
     (false (ignore-errors
              (tuatara.defaults::extract-archive (namestring (here dir "broken.tar")) (namestring (here dir "never/")))))
     (false (tuatara.io:path-stamp (namestring (here dir "never/"))))
+    ;; a broken archive on a drive near its reserve is said as broken, not as a full drive
+    (let* ((free (tuatara.io:free-octets (namestring dir)))
+           (tuatara.defaults::*archive-free-reserve* (- free (* 4 1024 1024)))
+           (said (handler-case (progn (tuatara.defaults::extract-archive (namestring (here dir "broken.tar"))
+                                                                         (namestring (here dir "near/")))
+                                      nil)
+                   (error (e) (princ-to-string e)))))
+      (true said)
+      (false (search "*archive-free-reserve*" (or said "")) "~a" said))
     ;; sub/ and sub/c.txt marked: c.txt packed once
     (tuatara.defaults::write-archive (list (namestring (here dir "sub/")) (namestring (here dir "sub/c.txt")))
                                      (namestring (here dir "once.tar")))
@@ -2769,3 +2778,12 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
                        (sb-concurrency:list-queue-contents tuatara.runtime:*debug-reports*))))
       (sb-int:unencapsulate 'tuatara.io:delete-tree 'cleanup-fails)
       (drain-debug-reports))))
+
+(define-test (rimu-operations another-machine-refused-for-make-and-archive)
+  ;; a name typed for another machine is never made or written as a local path
+  (with-operations-tree (dir)
+    (let ((f (ops-session dir (format nil "+ C-a C-k ~a C-j" (rimu-typed "/ssh:nowhere:/made/")))))
+      (true (tuatara.frontend.fake:fake-frame-showing f "does not make directories on another machine")))
+    (let ((f (ops-session dir (format nil "g f a . t x t RET c C-a C-k ~a C-j" (rimu-typed "/ssh:nowhere:/a.tar.gz"))
+                          :width 300)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "does not archive files on another machine")))))

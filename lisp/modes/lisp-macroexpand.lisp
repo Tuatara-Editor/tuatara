@@ -23,9 +23,9 @@ the one that ends last before it (EXPRESSION-BEFORE); NIL when there is none."
 (defun expansion-text (expansion package width &optional names)
   "EXPANSION pretty-printed as Lisp text read in PACKAGE writes it, in lower
 case, lines at most WIDTH columns where it can; a structure met again inside
-itself written #1= ... #1#, so that printing it ends. NAMES, the names
-READ-EXPANSION-CALL left out of every package, are written as they were typed,
-without #:."
+itself written #1= ... #1#, so that printing it ends; one too deep to print
+says so. NAMES, the names READ-EXPANSION-CALL left out of every package, are
+written as they were typed, without #:."
   (let ((*package* package) (*print-case* :downcase) (*print-pretty* t) (*print-circle* t)
         (*print-right-margin* (max 40 width)) (*print-length* nil) (*print-level* nil) (*print-readably* nil)
         (*print-pprint-dispatch* (copy-pprint-dispatch)))
@@ -39,6 +39,7 @@ without #:."
         (with-output-to-string (out)
           (pprint expansion out)
           (terpri out))
+      (storage-condition () (format nil "~%;; the expansion is too deep to print~%"))
       (error (e) (format nil "~%;; the expansion cannot be printed: ~a~%" (tuatara.runtime:failure-words e :said t))))))
 
 (defun show-expansion (text)
@@ -126,19 +127,27 @@ found as *PACKAGE* finds them."
   "The most octets of text a macro call may have to be expanded.")
 
 (defparameter *expansion-deepest* 200
-  "The most brackets a macro call may have open at once to be expanded.")
+  "The most levels a macro call may nest to be expanded: each bracket open, and
+each quote, backquote or comma before the expression it marks.")
 
 (defun too-large-words (text)
   "Why the macro call TEXT is not read to be expanded because of its size, or
-NIL: it is longer than *EXPANSION-LONGEST* or nests brackets deeper than
-*EXPANSION-DEEPEST*, which the reader and the walk over it would pay for on
-the editor's thread."
+NIL: it is longer than *EXPANSION-LONGEST* or nests deeper than
+*EXPANSION-DEEPEST*, brackets and the quotes, backquotes and commas before an
+expression counted alike, which the reader and the walk over it would pay for
+on the editor's thread. Complexity: O(length of TEXT)."
   (cond ((> (length text) *expansion-longest*) "it is too long to read")
-        ((let ((depth 0))
+        ((let ((depth 0) (marks 0) (held '()))
+           ;; MARKS: the quotes, backquotes and commas before the expression to come, each a level of its own
            (loop for char across text
                  do (case char
-                      (#\( (when (> (incf depth) *expansion-deepest*) (return t)))
-                      (#\) (decf depth)))))
+                      (#\( (push marks held) (incf depth (1+ marks)) (setf marks 0))
+                      (#\) (decf depth (1+ (or (pop held) 0))) (setf marks 0))
+                      ((#\' #\` #\,) (incf marks))
+                      ;; ,@ #' #( : the character after says
+                      ((#\@ #\# #\Space #\Tab #\Newline #\Return))
+                      (t (setf marks 0)))
+                    (when (> (+ depth marks) *expansion-deepest*) (return t))))
          "it is nested too deeply to read")))
 
 (defun read-expansion-call (text package)
@@ -161,7 +170,9 @@ is not read."
                  (let ((absent (or (too-large-words text) (absent-name-words text))))
                    (if absent
                        (values nil absent)
-                       (multiple-value-bind (form end) (read-from-string text)
+                       (multiple-value-bind (form end)
+                           ;; a number too large for its float is refused, whatever the thread's float traps
+                           (tuatara.runtime:with-lisp-float-traps (read-from-string text))
                          (let ((seen (make-hash-table :test 'eq)) (names '()) (refusal nil))
                            (labels ((note-refusal (words)
                                       (or refusal (setf refusal words)))

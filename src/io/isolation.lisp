@@ -316,7 +316,9 @@ file directly, watched for changes like any other."
                   (t :snapshot))))))))
 
 (defun leases-moving-p ()
-  "True while the keeper is copying a file a program is about to write."
+  "True while the keeper is copying a file a program is about to write. Read
+without the leases' lock, which the keeper holds over file work: a lease
+turning :MOVING just now is seen the next time this is asked."
   (some (lambda (lease) (eq (lease-status lease) :moving)) *leases*))
 
 (defun buffer-lease (buffer)

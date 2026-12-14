@@ -104,7 +104,7 @@
     ("version" :options ("--build-options"))
     ("hash-object" :options ("--no-filters" "--literally") :values ("-t"))
     ("stash list" :options ,*git-log-options*)
-    ("stash show" :options ("--include-untracked" "-u" "--only-untracked" ,@*git-diff-options*))
+    ("stash show" :options ("--include-untracked" "-u" "--only-untracked" "--end-of-options" ,@*git-diff-options*))
     ("notes list" :options ())
     ("notes show" :options ())
     ("reflog" :options ,*git-log-options* :plain nil)
@@ -184,8 +184,9 @@ VALUE, the option alone and VALUE the next word. NIL for any other option."
              (git-value-refused (subseq word (1+ equals)))))))
 
 (defparameter *git-config-reading-options*
-  '("--get" "--get-all" "--get-regexp" "--get-urlmatch" "--get-color" "--get-colorbool" "--list" "-l")
-  "The options of git config that only read its settings.")
+  '("--get" "--get-all" "--get-regexp" "--list" "-l")
+  "The options of git config that only read its settings, among those the
+config entry of *GIT-READING-OPTIONS* allows.")
 
 (defparameter *git-config-writing-words*
   '("--add" "--unset" "--unset-all" "--replace-all" "--rename-section" "--remove-section" "--edit" "-e"
@@ -196,8 +197,8 @@ VALUE, the option alone and VALUE the next word. NIL for any other option."
   "True when git config with the words MORE after it only reads. Its first word
 is get or list, or its first option is one of *GIT-CONFIG-READING-OPTIONS*. No
 word of *GIT-CONFIG-WRITING-WORDS* is among them. There are no more names and
-values than reading takes (a name and a pattern with --get, --get-all,
---get-regexp and the others asking of one setting; none with --list), as git
+values than reading takes (a name and a pattern with --get, --get-all and
+--get-regexp; none with --list), as git
 takes config NAME VALUE --get as setting NAME."
   (let ((first-option (find-if (lambda (word) (uiop:string-prefix-p "-" word)) more))
         (plain (count-if-not (lambda (word) (uiop:string-prefix-p "-" word)) more)))
@@ -579,11 +580,13 @@ of every file within a directory, no link followed; 0 when nothing is there."
   "Call FUNCTION, of no arguments, which copies into SHADOW what takes the
 place of the copy at PATH there, and return what it returns: that copy's
 octets are taken off what SHADOW counts as copied (GIT-SHADOW-COPIED), and
-counted again when FUNCTION is refused and the copy stays."
-  (let ((old (min (git-shadow-octets path) (git-shadow-copied shadow))) (done nil))
-    (decf (git-shadow-copied shadow) old)
+the count is put back as it was when FUNCTION is refused and the copy stays,
+whatever FUNCTION had counted before then."
+  (let ((before (git-shadow-copied shadow)) (done nil))
+    (decf (git-shadow-copied shadow) (min (git-shadow-octets path) before))
     (unwind-protect (multiple-value-prog1 (funcall function) (setf done t))
-      (unless done (incf (git-shadow-copied shadow) old)))))
+      ;; what FUNCTION copied before it was refused is gone with what it made
+      (unless done (setf (git-shadow-copied shadow) before)))))
 
 (defun git-copy-over (top from to what shadow)
   "Copy the file FROM, of the repository at TOP, into SHADOW as WHAT
@@ -740,21 +743,25 @@ run of git reading the shadow meanwhile finds whole logs."
             (let ((to (tuatara.io:path-join place "logs"))
                   (fresh (tuatara.io:path-join place (format nil "logs.~a" (tuatara.io:random-name))))
                   (aside (tuatara.io:path-join place (format nil "logs.~a" (tuatara.io:random-name)))))
-              (git-replacing-copy
-               shadow to
-               (lambda ()
-                 (handler-bind ((error (lambda (e)
-                                         (declare (ignore e))
-                                         (ignoring-errors-reported ("deleting the copy ~a" fresh)
-                                           (tuatara.io:delete-tree fresh)))))
-                   (git-copy-tree top from fresh "logs" shadow)
-                   (unless (string= directory common)
-                     (git-copy-over top (tuatara.io:path-join directory "logs/HEAD") (tuatara.io:path-join fresh "HEAD")
-                                    "logs" shadow)))
-                 (when (tuatara.io:path-kind to :follow nil)
-                   (tuatara.io:rename-path to aside))
-                 (tuatara.io:rename-path fresh to)))
-              (ignoring-errors-reported ("deleting the copy ~a" aside) (tuatara.io:delete-tree aside)))))
+              ;; whatever fails, neither the copy nor the logs it took the place of is left beside the logs
+              (unwind-protect
+                   (git-replacing-copy
+                    shadow to
+                    (lambda ()
+                      (git-copy-tree top from fresh "logs" shadow)
+                      (unless (string= directory common)
+                        (git-copy-over top (tuatara.io:path-join directory "logs/HEAD")
+                                       (tuatara.io:path-join fresh "HEAD") "logs" shadow))
+                      (cond ((not (tuatara.io:path-kind to :follow nil)) (tuatara.io:rename-path fresh to))
+                            ;; swapped in one step: git reading meanwhile finds the old logs or the new
+                            ((handler-case (progn (tuatara.io:rename-path fresh to :replace :exchange) t)
+                               (tuatara.io:file-system-error () nil)))
+                            ;; a file system that cannot swap: the old logs put aside first
+                            (t (tuatara.io:rename-path to aside)
+                               (tuatara.io:rename-path fresh to)))))
+                (dolist (left (list fresh aside))
+                  (when (tuatara.io:path-kind left :follow nil)
+                    (ignoring-errors-reported ("deleting the copy ~a" left) (tuatara.io:delete-tree left))))))))
       (setf (git-shadow-logs-stamps shadow) key))))
 
 (defun make-git-shadow-of (top directory common)

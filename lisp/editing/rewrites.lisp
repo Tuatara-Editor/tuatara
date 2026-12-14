@@ -260,9 +260,8 @@ octets before it writes them. A job holds as
 many open files as it has workers, however many pieces it has: a file of
 gigabytes cut into pieces of a few megabytes would soon pass the thousand or
 so files a process may have open."
-  (lock (sb-thread:make-mutex :name "piece files")
-        :documentation "The mutex held while the writers of FILES are made or looked up.")
-  (writers '() :documentation "A list pairing each thread that writes a piece with its writer.")
+  (writers (list '()) :documentation "A cons whose car pairs each thread that writes a piece with its writer
+\(THREAD-OWN).")
   (directory nil :documentation "The directory the unnamed files of FILES are in.")
   (held 1048576 :documentation "How many octets each writer of FILES holds before it writes them."))
 
@@ -274,17 +273,13 @@ so that a small job makes no megabytes of garbage."
 
 (defun piece-writer (files)
   "The writer of this thread's file among FILES', the file opened the first time."
-  (let ((thread sb-thread:*current-thread*))
-    (sb-thread:with-mutex ((piece-files-lock files))
-      (or (cdr (assoc thread (piece-files-writers files)))
-          (let ((writer (tuatara.io:make-writer (tuatara.io:open-scratch-file (piece-files-directory files))
-                                                (piece-files-held files))))
-            (push (cons thread writer) (piece-files-writers files))
-            writer)))))
+  (thread-own (piece-files-writers files)
+              (lambda () (tuatara.io:make-writer (tuatara.io:open-scratch-file (piece-files-directory files))
+                                                 (piece-files-held files)))))
 
 (defun discard-piece-files (files)
   "Close every file of FILES, what was written to them let go."
-  (loop for (nil . writer) in (shiftf (piece-files-writers files) '())
+  (loop for (nil . writer) in (shiftf (car (piece-files-writers files)) '())
         do (ignoring-errors-reported ("closing a file of rewritten text")
              (sb-posix:close (tuatara.io:writer-fd writer)))))
 
@@ -294,13 +289,13 @@ from START below END of the file WRITER, one of FILES', wrote. Each file is
 written out and mapped once, the mapping holding it open from then on, and
 leaves FILES."
   (let ((mappings '()))
-    (loop while (piece-files-writers files)
-          do (let* ((writer (cdr (first (piece-files-writers files))))
+    (loop while (car (piece-files-writers files))
+          do (let* ((writer (cdr (first (car (piece-files-writers files)))))
                     (fd (progn (tuatara.io:writer-flush writer) (tuatara.io:writer-fd writer)))
                     (length (tuatara.io:writer-length writer)))
                (push (cons writer (unless (zerop length) (tuatara.text:map-fd fd length "rewritten text"))) mappings)
                (when (zerop length) (sb-posix:close fd))
-               (pop (piece-files-writers files))))
+               (pop (car (piece-files-writers files)))))
     (loop for (writer start end) in outputs
           collect (if (< start end)
                       (tuatara.text:mapping-rope (cdr (assoc writer mappings)) start end)
@@ -536,9 +531,11 @@ base offset IN in piece INDEX, whose output is at rewritten offset OUT there,
 through the later pieces: S and E in the text read, OS and OE in the text
 written. Stops when FUNCTION returns true.
 With BELOW, the job's mapper is asked only for what it finds from IN below
-that offset, in piece INDEX alone, so that the walk reads no further."
+that offset, in piece INDEX alone, so that the walk reads no further. What the
+mapper counts is not counted again (*READING-AGAIN*)."
   (let ((pieces (rewrite-pieces job)) (starts (rewrite-out-starts job))
-        (expand (rewrite-expand job)))
+        (expand (rewrite-expand job))
+        (*reading-again* t))
     (loop for i from index below (if below (1+ index) (length pieces))
           do (let* ((piece (aref pieces i))
                     (in (if (= i index) in (rewrite-piece-start piece)))

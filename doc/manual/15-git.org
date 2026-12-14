@@ -468,7 +468,8 @@ it out. ~b x~ moves a branch to another commit. ~b u~ sets a branch's
 upstream. ~b s~ is for the day you find you have been committing on =main=
 when you meant to use a branch: it makes a new branch with the commits you
 have not pushed, checks it out, and puts =main= back to where its upstream
-is.
+is. If =main= gets another commit while the name is asked for, it stays
+where it is; if you check out another branch meanwhile, nothing is done.
 
 ~y~ in the status lists every branch, every branch of the remotes and every
 tag, each with the commit it is at. ~RET~ on a line shows its log, and ~o~
@@ -982,7 +983,10 @@ files are listed in the last section of the status.
 
 A note is a remark attached to a commit after the fact, without changing the
 commit. ~T T~ writes one, for the commit on the cursor's line or one you
-name.
+name, in a buffer of its own as a commit's message is written, the note so
+far there to begin with: ~C-c C-c~ writes it, ~C-c C-k~ gives it up. The
+note goes on the commit you named when you asked, even when you commit
+meanwhile.
 
 #+table: commands git-notes-menu git-notes-edit git-notes-remove git-notes-prune
 
@@ -991,7 +995,9 @@ name.
 A patch is a commit written out as a file, to send to someone by mail or on a
 stick. In the patch menu, ~W c~ writes commits as patch files and ~W a~
 applies a patch file to your files. The full menu's ~W s~ saves your
-uncommitted changes as a patch. The menu under ~w~ takes patch files in as
+uncommitted changes as a patch, new files git does not track among them
+(those it ignores left out, and a repository of its own inside yours, which
+it names). The menu under ~w~ takes patch files in as
 commits, with their authors and messages: ~w w~ starts, and ~w c~ and ~w a~
 go on or stop when one does not fit.
 

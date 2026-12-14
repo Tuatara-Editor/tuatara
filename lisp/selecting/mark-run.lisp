@@ -136,7 +136,8 @@ to.")
 \\<normal>\\[select-word] and the rest do.
 \\<*mark-run-keymap*>\\[backward-char] \\[next-line] \\[previous-line]
 \\[forward-char], \\[mark-run-line-start] \\[mark-run-line-end],
-\\[mark-run-buffer-start] and \\[mark-run-buffer-end] adjust or stretch it. \\[mark-run-line-forward] and \\[mark-run-line-backward] take whole lines;
+\\[mark-run-buffer-start] and \\[mark-run-buffer-end] adjust or stretch it.
+\\[mark-run-line-forward] and \\[mark-run-line-backward] take whole lines;
 \\[mark-run-exchange] swaps its ends; \\[mark-run-step-back] and
 \\[mark-run-step-forward] step through the run. \\[repeat] repeats; \\`v' and
 \\[mark-run-refuse] are refused; \\[mark-run-cancel] ends it.

@@ -15,8 +15,9 @@ on:
     tags: ['[0-9]+.[0-9]+', '[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
 
-# Read by default: the build runs code of others (the Lisp libraries, the
-# grammars' builds, the packaging tools); only the draft's job may write.
+# Nothing by default: the build runs code of others (the Lisp libraries, the
+# grammars' builds, the packaging tools). Each job asks for what it needs, and
+# only the draft's job may write.
 permissions: {}
 
 concurrency:

@@ -75,18 +75,15 @@ colon, as title: and tags:) or a line of dashes under them."
                      (if end (1+ end) 0))
                    0))))
 
-(defparameter *crlf* (coerce '(#\Return #\Newline) 'string)
-  "A carriage return and a line feed (CR LF), the end of a line as some systems write it.")
-
 (defun text-with-header (text type title keywords identifier time)
   "TEXT, a file of TYPE (an entry of *FORMATTED-FILE-TYPES*), with its header
 saying TITLE and KEYWORDS: the lines holding them written anew when it has a
 header, else the header a new file of TYPE has put before it. Lines ending in
 carriage return and line feed (CR LF) keep those ends; NIL for TEXT with lines
 of both ends, left as it is."
-  (cond ((null (search *crlf* text)) (%text-with-header text type title keywords identifier time))
+  (cond ((null (search tuatara.buffer:+crlf+ text)) (%text-with-header text type title keywords identifier time))
         ;; every line ending in CR LF, or none: else which a new line takes is not known
-        ((/= (count #\Newline text) (search-count *crlf* text)) nil)
+        ((/= (count #\Newline text) (search-count tuatara.buffer:+crlf+ text)) nil)
         (t (crlf-newlines (%text-with-header (lf-newlines text) type title keywords identifier time)))))
 
 (defun markdown-keyword-item-p (line style)

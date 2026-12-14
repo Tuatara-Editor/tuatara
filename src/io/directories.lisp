@@ -76,16 +76,16 @@ KEY what it was read from, so that it is read again only when that changes.")
   "The value the last XDG_DOWNLOAD_DIR line of FILE, a user-dirs.dirs, gives, as
 the shell that reads it would take it: quotes taken away, spaces before the
 name allowed; NIL when it has none or cannot be read."
-  (ignore-errors
-   (with-open-file (in file :external-format :utf-8 :if-does-not-exist nil)
-     (and in (let ((value nil))
-               (loop for line = (read-line in nil)
-                     while line
-                     do (let ((line (string-left-trim '(#\Space #\Tab) line)))
-                          (when (uiop:string-prefix-p "XDG_DOWNLOAD_DIR=" line)
-                            (setf value (string-trim "\"" (string-trim '(#\Space #\Tab #\Return)
-                                                                       (subseq line (length "XDG_DOWNLOAD_DIR="))))))))
-               value)))))
+  (tuatara.runtime:ignoring-errors-reported ("reading ~a" file)
+    (with-open-file (in file :external-format :utf-8 :if-does-not-exist nil)
+      (and in (let ((value nil))
+                (loop for line = (read-line in nil)
+                      while line
+                      do (let ((line (string-left-trim '(#\Space #\Tab) line)))
+                           (when (uiop:string-prefix-p "XDG_DOWNLOAD_DIR=" line)
+                             (setf value (string-trim "\"" (string-trim '(#\Space #\Tab #\Return)
+                                                                        (subseq line (length "XDG_DOWNLOAD_DIR="))))))))
+                value)))))
 
 (defun download-directory ()
   "Where files downloaded go, as the XDG user directories name it: the last

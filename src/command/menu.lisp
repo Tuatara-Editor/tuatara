@@ -94,9 +94,10 @@ COMMAND) for an action, (KEY LABEL :SWITCH \"--argument\") for a switch, or
 \(KEY LABEL :OPTION \"--argument=\" :READ READER) for an option. READER is a
 function of a prompt and the key :INITIAL, the value the option has now (\"\"
 when it has none), as READ-STRING is (READ-STRING when not given); :REPLACE T
-after it asks it again with its value. SHOW, NOTE and SUMMARY are as MAKE-MENU takes
-them, function names. HOLD is too, true or false. INTERACTIVE is as
-DEFINE-COMMAND takes it: NIL for a menu opened only by a key or by code."
+after it asks it again with its value. SHOW, NOTE and SUMMARY are names of
+functions, as MAKE-MENU takes them; HOLD, true or false, is as MAKE-MENU takes
+it. INTERACTIVE is as DEFINE-COMMAND takes it: NIL for a menu opened only by a
+key or by code."
   (check-type doc string "a docstring; every command documents itself")
   `(progn
      (setf (gethash ',name *menus*)
@@ -332,9 +333,9 @@ shows them, each (KEY . TEXT) (MENU-ENTRY-TEXT)."
 
 (defun menu-summary-rows (menu arguments width)
   "The panel rows of MENU's summary, given the ARGUMENTS on, each cut to
-WIDTH; NIL for a menu with no summary."
+WIDTH columns; NIL for a menu with no summary."
   (and (menu-summary menu)
-       (mapcar (lambda (line) (list (subseq line 0 (min (length line) width)) nil '()))
+       (mapcar (lambda (line) (list (fit-panel-columns line nil width) nil '()))
                (funcall (menu-summary menu) (reverse arguments)))))
 
 (defun menu-panel-plan (editor width room &key keep take)

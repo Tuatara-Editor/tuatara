@@ -556,7 +556,7 @@ buffer, and given again while the text, its parse, the range, the style, the
 indented view and the settings colouring it are as they were; it is not
 copied, so nothing may change it."
   (let ((key (list (org-view-tree view) (org-view-from view) (org-view-to view) (org-view-current view)
-                   (tuatara.buffer:buffer-version buffer) first last style-level
+                   (tuatara.buffer:buffer-version buffer) first last style-level *sparse-levels*
                    (org-indented-p buffer) *org-bullets* *org-hide-leading-stars* *org-todo-keyword-faces*
                    (setting-in-force '*org-src-languages*)
                    (car tuatara.syntax:*rules-generation*))))
@@ -590,7 +590,7 @@ copied, so nothing may change it."
   "The colours of the Org text of BUFFER in ROWS, the rows shown, from the
 parses of the parts of it they show (ORG-VIEWS)."
   (let ((rope (tuatara.buffer:buffer-text buffer))
-        (style-level (multiple-value-bind (style level) (mode-colouring mode)
+        (style-level (multiple-value-bind (style level) (colouring-rule mode)
                        (case style (:rich nil) (:none 0) (t level)))))
     (when (and (plusp (length rows)) (tuatara.text:rope-indexed-p rope))
       ;; only the text the rows show: what a fold or a search filter hides between them is not looked at

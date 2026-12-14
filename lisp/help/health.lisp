@@ -99,7 +99,9 @@ the background, so that a quick one shows at once.")
 (defun check-language-rules (language grammar)
   "Each of LANGUAGE's sets of rules (*HEALTH-RULES*) compiled for GRAMMAR, as
 a list of (KIND . STATUS) (see HEALTH-CHECK). The compiled rules are thrown
-away: what the editor uses stays as it is."
+away: what the editor uses stays as it is. In a job, ended first when it is
+asked to stop."
+  (tuatara.runtime:job-check-stop)
   (loop for (kind nil text) in *health-rules*
         for source = (funcall text language)
         collect (cons kind
@@ -116,14 +118,18 @@ away: what the editor uses stays as it is."
 (defun health-grammar (name)
   "The grammar NAME as the health check finds it (TUATARA.SYNTAX:FIND-GRAMMAR),
 asked for again, up to three times, while it is there but could not be had
-yet: the program loading grammars had ended and is started anew."
-  (loop repeat 3
+yet: the program loading grammars had ended and is started anew. In a job,
+ended first when it is asked to stop."
+  (tuatara.runtime:job-check-stop)
+  (loop for tries below 3
         for grammar = (tuatara.syntax:find-grammar name)
         when (or grammar (not (tuatara.syntax:grammar-pending-p name))) return grammar))
 
 (defun measured-drawing (frontend renderer)
   "How FRONTEND draws with RENDERER, measured (FRONTEND-MEASURE-DRAWING); NIL
-when the measuring fails, which is noted in the debug log."
+when the measuring fails, which is noted in the debug log. In a job, ended
+first when it is asked to stop."
+  (tuatara.runtime:job-check-stop)
   (ignoring-errors-reported ("measuring drawing with ~(~a~)" renderer)
     (tuatara.frontend:frontend-measure-drawing frontend renderer)))
 
@@ -151,7 +157,10 @@ them to start, and in a window, how it draws each way it can
                (health-check-exporters check)
                (remove nil (list (tuatara.export:latex-export-words) (tuatara.export:latex-language-words)))
                (health-check-tools check)
-               (mapcar (lambda (language) (multiple-value-list (tuatara.lsp:language-tools-words language))) languages)
+               (mapcar (lambda (language)
+                         (tuatara.runtime:job-check-stop)
+                         (multiple-value-list (tuatara.lsp:language-tools-words language)))
+                       languages)
                (health-check-results check)
                (mapcar #'check-language-rules languages (health-check-grammars check))
                (health-check-drawing check)
@@ -474,10 +483,11 @@ and text"
     (write-health-needs (health-check-needs check))
     ;; the languages
     (health-heading "Languages")
-    (let ((widths (list* 14 7 (append (loop for (kind heading) in *health-rules*
-                                            collect (max (length heading)
-                                                         (if (eq kind :colours) 10 (if (eq kind :definitions) 8 4))))
-                                      (list 15 6)))))
+    (let* ((formatter-width 15)
+           (widths (list* 14 7 (append (loop for (kind heading) in *health-rules*
+                                             collect (max (length heading)
+                                                          (if (eq kind :colours) 10 (if (eq kind :definitions) 8 4))))
+                                       (list formatter-width)))))
       (loop for heading in (list* "Language" "Grammar" (append (mapcar #'second *health-rules*) (list "Formatter")))
             for width in widths
             do (health-cell heading width :header-line))
@@ -496,7 +506,7 @@ and text"
                   for width in (cddr widths)
                   do (multiple-value-bind (text face) (language-rule-cell language kind status)
                        (health-cell text width face)))
-            (health-cell (or formatter "–") 15 (if (and formatter (search "✓" formatter)) nil :list-dim))
+            (health-cell (or formatter "–") formatter-width (if (and formatter (search "✓" formatter)) nil :list-dim))
             (health-put (or servers "–") (if (and servers (search "✓" servers)) nil :list-dim))
             (health-newline)))
     (health-put (substitute-command-keys (format nil "~%✓ there and working, ✘ failing (see below), – none, ~

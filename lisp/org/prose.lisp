@@ -68,11 +68,11 @@ the headline above it, or at most *ORG-PARSE-AT-ONCE* octets back, to the end
 of POSITION's line, as two values, the text and the character of it POSITION
 is."
   (let* ((floor (max 0 (- position *org-parse-at-once*)))
+         (rope (tuatara.buffer:buffer-text buffer))
          (start (loop with line = (tuatara.buffer:buffer-line-start buffer position)
                       do (when (or (<= line floor) (zerop line))
                            (return (tuatara.buffer:buffer-line-start buffer (max line floor))))
-                         (when (eql 0 (cl-ppcre:scan *org-headline-re* (tuatara.buffer:buffer-line-text buffer line)))
-                           (return line))
+                         (when (org-stars rope line) (return line))
                          (setf line (tuatara.buffer:buffer-line-start buffer (1- line)))))
          (end (tuatara.buffer:buffer-line-end buffer position)))
     (multiple-value-bind (text returns)

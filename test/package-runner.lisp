@@ -200,7 +200,22 @@ otherwise."
          (let ((refused (tuatara.packages:load-package-for-test "runnerlack" dir)))
            (true (stringp refused))
            (true (search "lacks" refused) "~a" refused))
-      (when (find-package '#:runnerlack) (delete-package '#:runnerlack)))))
+      (when (find-package '#:runnerlack) (delete-package '#:runnerlack))))
+  ;; one that defines a name it takes from TUATARA, as an internal name of its own does once
+  ;; Tuatara exports that name, is refused, the name said, Tuatara's definition kept
+  (with-test-directory (dir)
+    (alexandria:write-string-into-file
+     (format nil "(defpackage #:runnerclash (:use #:cl #:tuatara))~%(in-package #:runnerclash)~%~
+                  (defun contrast-ratio (a b) (declare (ignore a b)) 1)~%")
+     (merge-pathnames "runnerclash.lisp" dir))
+    (let ((function (fdefinition 'tuatara:contrast-ratio)))
+      (unwind-protect
+           (let ((refused (tuatara.packages:load-package-for-test "runnerclash" dir)))
+             (true (stringp refused))
+             (true (search "contrast-ratio, Tuatara's own" refused) "~a" refused)
+             (true (eq function (fdefinition 'tuatara:contrast-ratio))))
+        (setf (fdefinition 'tuatara:contrast-ratio) function)
+        (when (find-package '#:runnerclash) (delete-package '#:runnerclash))))))
 
 (define-test (package-runner package-under-test-anywhere-in-home)
   ;; a package repository in your home but not beside the tree, as a scratch copy is, named as a package's

@@ -52,7 +52,7 @@ arranged to load it later is taken back: its commands that would load it
 at the start (SCAN-INIT-FILE-PACKAGES), each removed one no longer removed;
 say what became of each, in *Messages* too."
   (let ((file (config-file)))
-    (unless (probe-file file)
+    (unless (native-path-exists-p file)
       (refuse "No init file at ~a" (abbreviated-path file)))
     (state-list-drop *removed-packages* names)
     (setf *removed-packages-said* (set-difference *removed-packages-said* names :test #'string=))

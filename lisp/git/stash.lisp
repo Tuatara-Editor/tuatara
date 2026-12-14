@@ -88,16 +88,10 @@ commit the stash was made on, its changes brought back, the stash dropped."
                          (git-run "Making a branch of a stash" top (list "stash" "branch" branch name)
                                   (format nil "On the new branch ~a, ~a brought back" branch name))))))))
 
-(defun git-show-stash (top name)
-  "Show the stash NAME of the repository at TOP: the files it changes and its changes."
-  (git-show-output "Reading the stash" top
-                   (append (list "stash" "show") *git-show-options* (list "--stat" "--patch" name))
-                   (format nil "*git ~a*" name)))
-
 (define-command git-stash-show (:cursors :once)
   "Show a stash, asked for: the files it changes and its changes."
   (with-git-repository (top)
-    (git-ask-stash "Show stash: " top (lambda (name) (git-show-stash top name)))))
+    (git-ask-stash "Show stash: " top (lambda (name) (git-show-commit top name :stash t)))))
 
 (define-menu git-stash-menu (:title "Stash" :show git-menu-shows-p :note git-menu-note)
   "Open the stash menu: put changes aside (all, only what is staged, or

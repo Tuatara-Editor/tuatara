@@ -17,8 +17,8 @@
 leaves the editor without spelling, which says so.")
 
 (defvar *spelling-answers* (make-hash-table :test 'equal :synchronized t)
-  "For each list of languages, as their names joined by spaces, a table of
-the words asked about: :RIGHT, :WRONG, or :ASKED while the answer is on its way.")
+  "For each list of languages, as their names joined by spaces, a table of the
+words asked about: :RIGHT, :WRONG, or :ASKED while the answer is on its way.")
 
 (defvar *speller* nil
   "The thread enchant is called on, and its mailbox of work, a cons; NIL until spelling is first wanted.")
@@ -76,11 +76,22 @@ cdr to T once it has run."
   "LANGUAGES, a list of names such as \"en_NZ\", as the key of *SPELLING-ANSWERS*."
   (format nil "~{~a~^ ~}" languages))
 
-(defun spelling-table (languages)
-  "The answers kept for LANGUAGES."
-  (let ((key (languages-key languages)))
-    (or (gethash key *spelling-answers*)
-        (setf (gethash key *spelling-answers*) (make-hash-table :test 'equal :synchronized t)))))
+(defun spelling-table (languages &optional buffer)
+  "The answers kept for LANGUAGES: those of *SPELLING-ANSWERS*, or for the
+words of BUFFER when it holds decrypted text (TUATARA.IO:BUFFER-PLAINTEXT-P)
+a table of its own, which goes when it is killed (SPELLING-FORGET-BUFFER)."
+  (let ((key (languages-key languages))
+        (tables (if (and buffer (tuatara.io:buffer-plaintext-p buffer))
+                    (or (tuatara.buffer:buffer-local buffer :spelling-answers)
+                        (setf (tuatara.buffer:buffer-local buffer :spelling-answers)
+                              (make-hash-table :test 'equal :synchronized t)))
+                    *spelling-answers*)))
+    (or (gethash key tables)
+        (setf (gethash key tables) (make-hash-table :test 'equal :synchronized t)))))
+
+(defun spelling-forget-buffer (buffer)
+  "Drop the answers kept for the words of BUFFER alone (SPELLING-TABLE)."
+  (setf (tuatara.buffer:buffer-local buffer :spelling-answers) nil))
 
 (defun enchant-p ()
   "True when enchant is loaded, loading it the first time (FOREIGN-LIBRARY-P)."
@@ -164,10 +175,11 @@ of it may differ.")
   (ignoring-errors-reported ("waking the editor for the spelling")
     (tuatara.runtime:host-wake tuatara.runtime:*host*)))
 
-(defun spelling-known (languages word)
-  "What is known of WORD's spelling in LANGUAGES: :RIGHT, :WRONG, or NIL
-while it has not been answered."
-  (let ((answer (gethash word (spelling-table languages))))
+(defun spelling-known (languages word &optional buffer)
+  "What is known of WORD's spelling in LANGUAGES, among the answers kept for
+BUFFER's words (SPELLING-TABLE): :RIGHT, :WRONG, or NIL while it has not been
+answered."
+  (let ((answer (gethash word (spelling-table languages buffer))))
     (and (not (eq answer :asked)) answer)))
 
 (defparameter *spelling-answers-limit* 500000
@@ -189,32 +201,39 @@ newest first by SPELLING-DRAIN.")
   "On the speller thread: answer the lots of words waiting, the newest first,
 the editor woken after each, until none is left. A lot whose words cannot be
 answered (the speller failing) has them taken as right, so that they are not
-asked again and again, and the words after it are still answered."
-  (let ((done nil))
+asked again and again, and the words after it are still answered. Ended
+another way, the words of the lot in hand are left unasked, to be asked again
+when they are shown."
+  (let ((done nil) (lot nil))
     (unwind-protect
          (loop
-           (let ((lot (sb-thread:with-mutex (*spelling-wanted-lock*)
-                        (or (pop *spelling-wanted*) (progn (setf *spelling-draining* nil) nil)))))
-             (unless lot (setf done t) (return))
-             (destructuring-bind (languages table secret . words) lot
-               (handler-case
-                   (dolist (w words)
-                     (when (eq (gethash w table) :asked) (setf (gethash w table) (spelling-of languages w))))
-                 (error (e)
-                   (let ((*secret-at-hand* (or *secret-at-hand* secret)))
-                     (tuatara.runtime:debug-report :spelling "~a" (tuatara.runtime:failure-words e)))
-                   (dolist (w words) (when (eq (gethash w table) :asked) (setf (gethash w table) :right))))))
-             (spelling-answered)))
-      ;; ended any other way: the next words asked about start it again
+           (setf lot (sb-thread:with-mutex (*spelling-wanted-lock*)
+                       (or (pop *spelling-wanted*) (progn (setf *spelling-draining* nil) nil))))
+           (unless lot (setf done t) (return))
+           (destructuring-bind (languages table secret . words) lot
+             (handler-case
+                 (dolist (w words)
+                   (when (eq (gethash w table) :asked) (setf (gethash w table) (spelling-of languages w))))
+               (error (e)
+                 (let ((*secret-at-hand* (or *secret-at-hand* secret)))
+                   (tuatara.runtime:debug-report :spelling "~a" (tuatara.runtime:failure-words e)))
+                 (dolist (w words) (when (eq (gethash w table) :asked) (setf (gethash w table) :right))))))
+           (setf lot nil)
+           (spelling-answered))
+      ;; ended any other way: the words in hand left unasked, and the next asked about start it again
       (unless done
+        (when lot
+          (let ((table (second lot)))
+            (dolist (w (cdddr lot)) (when (eq (gethash w table) :asked) (remhash w table)))))
         (sb-thread:with-mutex (*spelling-wanted-lock*) (setf *spelling-draining* nil))))))
 
-(defun spelling-ask (languages words)
+(defun spelling-ask (languages words &optional buffer)
   "Have WORDS checked in LANGUAGES on the speller thread, those not yet asked
-about; when they are answered the editor redraws (SPELLING-ANSWERED).
+about among the answers kept for BUFFER's words (SPELLING-TABLE); when they
+are answered the editor redraws (SPELLING-ANSWERED).
 The newest asked are answered first (*SPELLING-BACKLOG*). Returns true when
 some were asked about; nothing is asked, or marked as asked, without enchant."
-  (let ((table (and (enchant-p) (spelling-table languages))))
+  (let ((table (and (enchant-p) (spelling-table languages buffer))))
     (when (and table (> (hash-table-count table) *spelling-answers-limit*)) (clrhash table))
     (let ((new '()))
       (when table
@@ -249,18 +268,24 @@ speller thread: returns what SPELLER-RUN does, its car a list of (SUGGESTION
                                         unless (member s seen :test #'string=)
                                           collect (progn (push s seen) (cons s language))))))))
 
-(defun spelling-add (languages word language &key session)
+(defun spelling-add (languages word language &key session buffer)
   "Have WORD taken as right: added to LANGUAGE's personal word list, kept on
 disk; with SESSION, to every one of LANGUAGES' dictionaries until the editor
-quits. Done on the speller thread; the answers kept say so at once."
+quits. Done on the speller thread; the answers kept say so at once, BUFFER's
+among them (SPELLING-TABLE)."
   ;; right at once wherever the dictionaries it went into are asked: LANGUAGE's, or for the session LANGUAGES'
   (let ((into (if session languages (list language))))
-    (maphash (lambda (key table)
-               (when (and (intersection into (uiop:split-string key :separator " ") :test #'string=)
-                          (eq (gethash word table) :wrong))
-                 (setf (gethash word table) :right)))
-             *spelling-answers*))
-  (setf (gethash word (spelling-table languages)) :right)
+    (flet ((mark (tables)
+             (maphash (lambda (key table)
+                        (when (and (intersection into (uiop:split-string key :separator " ") :test #'string=)
+                                   (eq (gethash word table) :wrong))
+                          (setf (gethash word table) :right)))
+                      tables)))
+      (mark *spelling-answers*)
+      (dolist (b tuatara.buffer:*buffers*)
+        (let ((own (tuatara.buffer:buffer-local b :spelling-answers)))
+          (when own (mark own))))))
+  (setf (gethash word (spelling-table languages buffer)) :right)
   (spelling-answered)
   (speller-run (lambda ()
                  (if session

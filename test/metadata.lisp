@@ -793,8 +793,19 @@ endobj"))))
   (let* ((inside (format nil "~a /Author (Planted)" (make-string 70000 :initial-element #\a)))
          (octets (octets-of "(" inside ") /Next" 10)))
     (multiple-value-bind (text end) (tuatara.defaults::pdf-literal-string-at octets 0)
-      (is = 65536 (length text))
+      (is = tuatara:*pdf-string-limit* (length text))
       (is = (+ 2 (length inside)) end)))
+  ;; the limit a package may bind, for literal and hexadecimal strings alike
+  (let ((tuatara:*pdf-string-limit* 3))
+    (is equalp (octets-of "abc") (tuatara.defaults::pdf-literal-string-at (octets-of "(abcdef) /Next") 0 t))
+    (multiple-value-bind (octets end) (tuatara.defaults::pdf-hex-string-at (octets-of "<6162636465> /Next") 0 t)
+      (is equalp (octets-of "abc") octets)
+      (is = 12 end)))
+  ;; a limit that is no whole number from 0 is taken as the standard one
+  (dolist (odd (list nil -1 "3"))
+    (let ((tuatara:*pdf-string-limit* odd))
+      (is equalp (octets-of "abcdef") (tuatara.defaults::pdf-literal-string-at (octets-of "(abcdef) /Next") 0 t))
+      (is equalp (octets-of "abcde") (tuatara.defaults::pdf-hex-string-at (octets-of "<6162636465> /Next") 0 t))))
   ;; a backslash before a CR LF line end passes over both
   (is string= "ab" (tuatara.defaults::pdf-literal-string-at (octets-of "(a\\" 13 10 "b)") 0)))
 
@@ -1702,6 +1713,16 @@ OPERANDS FROM END), and how many it counted, as two values."
     (is equal "Exif" (getf (cdr (first items)) :kind))
     (is equal "kept" (getf (cdr (first items)) :name))))
 
+(define-test (metadata heif-items-capped)
+  ;; items named by their infe boxes and by the references of others together: no more than 10,000 kept
+  (let* ((iinf (apply #'box "iinf" 0 0 0 0 (be-octets 10000 2)
+                      (loop for id from 1 to 10000
+                            collect (box "infe" 2 0 0 0 (be-octets id 2) (be-octets 0 2) "Exif" "" 0))))
+         (iref (box "iref" 0 0 0 0 (box "thmb" (be-octets 20000 2) (be-octets 1 2) (be-octets 1 2))))
+         (items (tuatara.defaults::heif-structure
+                 (octets-of (box "ftyp" "heic" 0 0 0 0) (box "meta" 0 0 0 0 iinf iref)))))
+    (is = 10000 (length items))))
+
 (define-test (metadata heif-locations-after-many-extents)
   ;; an item of more extents than are read is passed over whole: the item after it is read where it is
   (let* ((octets (apply #'octets-of 0 0 0 0 (be-octets #x4400 2) (be-octets 2 2)
@@ -1861,6 +1882,24 @@ OPERANDS FROM END), and how many it counted, as two values."
   (let ((s2k (make-array 20 :element-type '(unsigned-byte 8) :initial-element 0)))
     (setf (aref s2k 0) 4 (aref s2k 17) 1 (aref s2k 18) 1 (aref s2k 19) 45)
     (true (search "32 PiB of memory" (tuatara.defaults::openpgp-s2k-words s2k 0)))))
+
+(define-test (metadata long-fields-cut-before-read)
+  ;; a FLAC vendor claiming megabytes is read no further than a text of the note is; an S2K cut short after its
+  ;; type says its hash was not read
+  (let ((longest 0))
+    (sb-int:encapsulate 'tuatara.defaults::octets-text 'measured
+                        (lambda (f octets start end)
+                          (setf longest (max longest (- end start)))
+                          (funcall f octets start end)))
+    (unwind-protect
+         (tuatara.defaults::flac-metadata
+          (octets-of "fLaC" #x84 (be-octets 9008 3) #x28 #x23 0 0 (make-string 9000 :initial-element #\a) 0 0 0 0))
+      (sb-int:unencapsulate 'tuatara.defaults::octets-text 'measured))
+    (true (<= longest tuatara.defaults::*metadata-text-most*)))
+  (let ((words (tuatara.defaults::openpgp-s2k-words (make-array 1 :element-type '(unsigned-byte 8) :initial-element 0)
+                                                    0)))
+    (false (search "NIL" words))
+    (true (search "a hash not read" words))))
 
 (define-test (metadata webp-frames-inside)
   ;; an animated WebP's frames: listed with place and time, compared with the part of the picture they cover

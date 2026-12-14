@@ -127,12 +127,13 @@ were evaluated from."
     (xref-find-definitions-in b mode)))
 
 (defun qualified-name (symbol)
-  "SYMBOL's name with its package's, pkg::name, so that it is found whatever
-package reads it; the bare name for a symbol of no package."
+  "SYMBOL's name with its package's, pkg::name, as Lisp text writes them
+(LISP-NAME-TEXT), so that it is found whatever package reads it; the bare name
+for a symbol of no package."
   (let ((package (symbol-package symbol)))
     (if package
-        (format nil "~(~a::~a~)" (package-name package) (symbol-name symbol))
-        (string-downcase (symbol-name symbol)))))
+        (format nil "~a::~a" (lisp-name-text (package-name package)) (lisp-name-text symbol))
+        (lisp-name-text symbol))))
 
 (defun xref-find-definitions-in (b mode)
   "Go to the definition of the name at point of B, whose major mode MODE finds
@@ -294,7 +295,7 @@ further than that form."
 begins: near character OFFSET, or top-level form FORM-NUMBER, as the compiler
 recorded them, the nearest definition of SYMBOL in the text now, so that
 changes since do not lead astray. NIL and what to say when PATH is not there."
-  (if (not (probe-file path))
+  (if (not (tuatara.io:path-kind (tuatara.io:native path)))
       (values nil (format nil "The source of ~a is not here: ~a" (lisp-name-text symbol) (tuatara.io:native path)))
       (let* ((b (tuatara.io:visit-file path))
              (rope (progn (tuatara.buffer:ensure-indexed b) (tuatara.buffer:buffer-text b)))
@@ -379,8 +380,8 @@ were evaluated from in this session."
                    do (let* ((path (sb-introspect:definition-source-pathname source))
                              (offset (sb-introspect:definition-source-character-offset source))
                              (form-path (sb-introspect:definition-source-form-path source))
-                             (file (and path (ignoring-errors-reported ("naming the file of ~s" symbol)
-                                               (source-file-here (namestring (translate-logical-pathname path))))))
+                             (native (and path (source-native-name path)))
+                             (file (and native (source-file-here native)))
                              (key (list file offset form-path description)))
                         (when (and file (not (gethash key seen)))
                           (setf (gethash key seen) t)

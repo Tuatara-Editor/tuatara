@@ -1015,6 +1015,9 @@ dddd
 ;; (b)<POINT>
 ")
     (nil "a<POINT>b" "M-(" "a (<POINT>) b")
+    (nil "foo(<POINT>" "M-(" "foo((<POINT>)")
+    (nil "(<POINT>)" "M-(" "((<POINT>))")
+    (nil "a)<POINT>(b" "M-(" "a) (<POINT>) (b")
     (nil "x <MARK>word<POINT> y" "M-(" "x (<POINT>word) y")
     (nil "x (<MARK>word<POINT>) y" "M-(" "x <POINT>word y"))
   "Commenting (toggle-comment-lines-ret and M-;) and pairs (M-(), each (MODE TEXT KEYS EXPECTED), as Emacs's
@@ -1177,7 +1180,13 @@ stands around takes it off).")
   ;; a count too large to insert: said, nothing inserted
   (multiple-value-bind (f editor) (run-keys "i C-u 9 9 9 9 9 9 9 9 9 9 a" :text "x")
     (true (tuatara.frontend.fake:fake-frame-showing f "more than can be inserted at once"))
-    (is string= "x" (session-text editor))))
+    (is string= "x" (session-text editor)))
+  ;; spaces too, either way round
+  (dolist (keys '("C-u 2 0 0 0 0 0 0 0 M-x j u s t - o n e - s p a c e RET"
+                  "C-u - 2 0 0 0 0 0 0 0 M-x c y c l e - s p a c i n g RET"))
+    (multiple-value-bind (f editor) (run-keys keys :text "a  b")
+      (true (tuatara.frontend.fake:fake-frame-showing f "more than can be inserted at once") "~a" keys)
+      (is string= "a  b" (session-text editor)))))
 
 (define-modal-test (simple negative-counts)
   ;; a negative count goes the other way, as in Emacs
@@ -1319,3 +1328,28 @@ stands around takes it off).")
            (is string= "ab" (tuatara.buffer:buffer-string b)))
       (sb-int:unencapsulate 'tuatara.buffer:buffer-splice-spans 'counted)
       (tuatara.buffer:kill-buffer b))))
+
+(define-test (simple fill-separators-found-without-garbage)
+  ;; telling a line that ends a paragraph makes no string of the characters it may be made of
+  (let ((b (tuatara.buffer:make-buffer "fill separators" :text "# ----")))
+    (unwind-protect
+         (progn
+           (tuatara.modes:set-major-mode b 'tuatara.defaults::bash-mode)
+           (true (tuatara.defaults::fill-separator-p b "# ----" t))
+           (false (tuatara.defaults::fill-separator-p b "# some words" t))
+           (true (tuatara.defaults::prefix-only-p b "--- > --"))
+           (true (< (least-bytes (lambda () (tuatara.defaults::fill-separator-p b "# ----" t)) 10000) 16)))
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (simple typed-text-made-only-when-inserted)
+  ;; a key a hook takes before it is inserted makes no text to insert
+  (let ((counted 0))
+    (sb-int:encapsulate 'tuatara.defaults::insert-count 'counted
+                        (lambda (function &rest arguments) (incf counted) (apply function arguments)))
+    (unwind-protect
+         (let ((tuatara.defaults::*before-self-insert-functions* (list (lambda (buffer char)
+                                                                         (declare (ignore buffer char))
+                                                                         t))))
+           (is string= "" (session-text (nth-value 1 (run-keys "i a" :text ""))))
+           (is = 0 counted))
+      (sb-int:unencapsulate 'tuatara.defaults::insert-count 'counted))))

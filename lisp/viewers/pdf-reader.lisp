@@ -181,27 +181,45 @@ begins there, or it cannot be read to its >>."
       (let ((close (nth-value 1 (walk-pdf-dictionary function octets start 0))))
         (and close (values start close))))))
 
+(defconstant +pdf-string-limit+ 65536
+  "The most octets of a PDF string kept as standard (*PDF-STRING-LIMIT*).")
+
+(defparameter *pdf-string-limit* +pdf-string-limit+
+  "The most octets of a PDF string kept (PDF-OBJECT-AT): the rest of a longer
+one, literal or hexadecimal, is read past, not kept. A whole number from 0;
+any other value is taken as the standard, 65536 (+PDF-STRING-LIMIT+). A
+larger one keeps more of a file's strings in memory, up to the whole file.")
+
+(defun pdf-string-limit ()
+  "The most octets of a PDF string kept: *PDF-STRING-LIMIT* when it is a whole
+number from 0, else +PDF-STRING-LIMIT+."
+  (if (typep *pdf-string-limit* '(integer 0)) *pdf-string-limit* +pdf-string-limit+))
+
 (defun pdf-hex-string-at (octets i &optional raw)
   "The <hex string> in OCTETS from I, as text (with RAW, as the octets it
 stands for), and where it ends, or where reading it stops
-\(PDF-WALK-REACH). No more than 64 KB of it is read."
+\(PDF-WALK-REACH). No more than *PDF-STRING-LIMIT* octets of it are read."
   (let* ((n (length octets))
          (reach (pdf-walk-reach octets i))
-         (close (or (position 62 octets :start i :end reach) reach))
-         (string (pdf-ascii-hex-decoded (subseq octets (1+ i) (min close (+ i 1 131072))) 65536)))
+         (found (position 62 octets :start i :end reach))
+         (close (or found reach))
+         (limit (pdf-string-limit))
+         (string (pdf-ascii-hex-decoded (subseq octets (1+ i) (min close (+ i 1 (* 2 limit)))) limit)))
     (note-pdf-walk i close)
-    (values (if raw string (pdf-string-text string)) (min n (1+ close)))))
+    ;; past its closing >, or where reading stopped, never an octet beyond
+    (values (if raw string (pdf-string-text string)) (min n (if found (1+ close) close)))))
 
 (defun pdf-literal-string-at (octets i &optional raw)
   "The (literal string) in OCTETS from I, its escapes and balanced brackets
 read, as text (with RAW, as its octets), and where it ends, past its closing
-bracket, or where reading it stops (PDF-WALK-REACH). No more than 64 KB of
-it is kept."
+bracket, or where reading it stops (PDF-WALK-REACH). No more than
+*PDF-STRING-LIMIT* octets of it are kept."
   (let ((n (pdf-walk-reach octets i))
         (out (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
         (level 1)
-        (j (1+ i)))
-    (flet ((keep (octet) (when (< (length out) 65536) (vector-push-extend octet out))))
+        (j (1+ i))
+        (limit (pdf-string-limit)))
+    (flet ((keep (octet) (when (< (length out) limit) (vector-push-extend octet out))))
       (loop while (and (< j n) (plusp level))
             do (let ((x (aref octets j)))
                  (cond ((= x 92)
@@ -1574,10 +1592,12 @@ standard: past them the rest is not read.")
   "Read OCTETS, a content stream (or a CMap), calling FUNCTION with each
 operator met (a string), its operands (a list, in order: numbers, names as
 strings with their /, strings as octets, arrays as lists, dictionaries as
-alists, :TRUE, :FALSE and :NULL), where its first operand begins (or the
-operator, when it has none) and where the operator ends. An inline picture
-\(BI ... ID ... EI) is given as the operator BI with its dictionary as its
-one operand, its data passed over. At most LIMIT operators; returns how many
+alists, :TRUE, :FALSE and :NULL; the strings in a << >> dictionary as text,
+as PDF-OBJECT-AT reads them, the same as in a dictionary of the page's
+resources), where its first operand begins (or the operator, when it has
+none) and where the operator ends. An inline picture (BI ... ID ... EI) is
+given as the operator BI with its dictionary as its one operand, its strings
+as octets, its data passed over. At most LIMIT operators; returns how many
 there were. Nothing in it is run. In a job, it ends when the job is asked to
 stop."
   (let ((n (length octets)) (i 0) (stack '()) (depth 0) (count 0) (from nil))
@@ -1708,8 +1728,11 @@ and the objects it may look for are raised by those the walk needs."
                               (crop (or (pdf-box octets (pdf-get node "/CropBox")) crop))
                               (rotate (pdf-resolve octets (pdf-get node "/Rotate")))
                               (turn (if (and (integerp rotate) (zerop (mod rotate 90))) (mod rotate 360) turn))
-                              (kids (pdf-resolve octets (pdf-get node "/Kids"))))
-                         (if (and kids (not (equal (pdf-get node "/Type") "/Page")))
+                              (kids (pdf-resolve octets (pdf-get node "/Kids")))
+                              (type (pdf-get node "/Type")))
+                         ;; a node of the tree with no kids, as a writer leaves one after taking pages out, adds none
+                         (if (and (not (equal type "/Page"))
+                                  (or kids (equal type "/Pages") (assoc "/Kids" node :test #'string=)))
                              (dolist (kid (reverse (pdf-array-items kids)))
                                (when (unseen-p kid)
                                  (push (list kid media crop turn (1+ depth)) stack)))

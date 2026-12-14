@@ -36,9 +36,8 @@ before another is made for the same purpose.")
 
 (defun heap-room-p (octets)
   "True when the heap has OCTETS free, its garbage collected first when it has not.
-A collection that left less than that is not made again for ten seconds
-\(*ROOM-COLLECTION-PAUSE*): asked at every key, with the heap full of data in
-use, each would stop the editor for as long as a full collection takes."
+A collection that left less than that is not made again until
+*ROOM-COLLECTION-PAUSE* seconds have passed."
   (or (> (heap-free) octets)
       (and (or (null *room-collection-failed-at*)
                (>= (- (get-internal-real-time) *room-collection-failed-at*)

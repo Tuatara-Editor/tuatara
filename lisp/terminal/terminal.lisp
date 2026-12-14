@@ -187,18 +187,20 @@ theme's (THEME-TERMINAL-COLOUR), else the terminal's own."
 (defun ansi-pieces (text)
   "TEXT, a terminal's text with its escape sequences, as pieces (TEXT FACES),
 FACES a list, or plain strings:
-SGR colours, bold, italic and underline as faces, every other sequence (a
+SGR colours, bold, faint, italic, underline and reverse video as faces, every other sequence (a
 cursor's move, a shell's marks), those the C1 controls begin among them, and
 every other control character but line feeds and tabs left out."
-  (let ((pieces '()) (fg 0) (bg 0) (bold nil) (italic nil) (underline nil)
+  (let ((pieces '()) (fg 0) (bg 0) (bold nil) (faint nil) (italic nil) (underline nil) (inverse nil)
         (out (make-string-output-stream)) (i 0) (n (length text)))
     (flet ((rgb (value) (rgb-code (ldb (byte 8 16) value) (ldb (byte 8 8) value) (ldb (byte 8 0) value)))
            (flush ()
              (let ((s (get-output-stream-string out)))
                (when (plusp (length s))
                  (let ((faces (terminal-faces (make-look fg bg (logior (if bold (look-bit :bold) 0)
+                                                                       (if faint (look-bit :faint) 0)
                                                                        (if italic (look-bit :italic) 0)
-                                                                       (if underline (look-bit :underline) 0))))))
+                                                                       (if underline (look-bit :underline) 0)
+                                                                       (if inverse (look-bit :inverse) 0))))))
                    (push (if faces (list s faces) s) pieces))))))
       (loop while (< i n)
             do (let ((c (char text i)))
@@ -210,8 +212,10 @@ every other control character but line feeds and tabs left out."
                         (tuatara.text:sgr-changes
                          (lambda (what value)
                            (ecase what
-                             (:reset (setf fg 0 bg 0 bold nil italic nil underline nil))
+                             (:reset (setf fg 0 bg 0 bold nil faint nil italic nil underline nil inverse nil))
                              (:bold (setf bold value))
+                             (:faint (setf faint value))
+                             (:inverse (setf inverse value))
                              (:italic (setf italic value))
                              (:underline (setf underline value))
                              (:foreground (setf fg (if value (palette-code value) 0)))

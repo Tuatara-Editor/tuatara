@@ -6,7 +6,7 @@
 ;;;; months scrolling as it goes. Today is marked, and the days other parts of
 ;;;; the editor name (*CALENDAR-MARK-FUNCTIONS*: the days with agenda entries)
 ;;;; are marked as they are worked out in the background. Days are numbered as
-;;;; Org's agenda numbers them, from 1900-01-01, any year at all.
+;;;; the agenda numbers them, from 1900-01-01, any year at all.
 
 (in-package #:tuatara.defaults)
 
@@ -694,8 +694,8 @@ CALENDAR-CHOSEN, a list of day numbers) and today."
 
 (defvar *calendar-face-generation* nil
   "The value of TUATARA.DISPLAY:*FACE-GENERATION* when CALENDAR-CURSOR-FACE last
-looked, and the cursor colour it saw, so that a paint that changes neither does
-no work.")
+set :calendar-selected (with *CALENDAR-FACE-CURSOR*), so that a paint that
+changes neither does no work.")
 
 (defvar *calendar-face-cursor* nil
   "The cursor colour CALENDAR-CURSOR-FACE saw last (see *CALENDAR-FACE-GENERATION*).")

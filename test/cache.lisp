@@ -264,10 +264,14 @@ the entry's last use 1000 seconds before now. Its copy on disk gone after."
            (index-now index (tuatara.defaults::read-directory-index index :all (* 1024 1024) 64 t))
         (sb-int:unencapsulate 'tuatara.defaults::save-index 'cleared-meanwhile))
       (is eq :regular (tuatara.io:path-kind (concatenate 'string kept "index") :follow nil) "kept while read")
-      (tuatara.defaults::clear-old-cache :now (+ (cache-entry-used-time kept) 99))
-      (is eq :directory (tuatara.io:path-kind kept :follow nil) "kept a whole *cache-keep* from its last use")
-      (tuatara.defaults::clear-old-cache :now (+ (cache-entry-used-time kept) 101))
-      (false (tuatara.io:path-kind kept :follow nil) "cleared once unused for *cache-keep*"))))
+      ;; the index written as it was read is a use too, the directory's time, a second later on a busy machine
+      (let ((clears (tuatara.defaults::cache-clears-at (tuatara.defaults::cache-entry-at kept)
+                                                       (tuatara.io:path-stamp kept :follow nil))))
+        (true (>= clears (+ (cache-entry-used-time kept) 100)))
+        (tuatara.defaults::clear-old-cache :now clears)
+        (is eq :directory (tuatara.io:path-kind kept :follow nil) "kept a whole *cache-keep* from its last use")
+        (tuatara.defaults::clear-old-cache :now (1+ clears))
+        (false (tuatara.io:path-kind kept :follow nil) "cleared once unused for *cache-keep*")))))
 
 (define-test (cache index-cleared-first-written-again)
   ;; cleared before a search takes it: the search reads the pieces mapped still, whole, and the copy on disk is

@@ -57,7 +57,7 @@ fonts, rich cells, windows and frames.")
            #:window-ensure-point-visible #:step-lines #:window-scroll #:window-recenter #:display-column #:code-columns
            #:window-page-sideways #:advance-column #:screen-slice-keys #:buffer-slice-keys #:buffer-screen-column
            #:buffer-move-to-screen-column #:buffer-screen-slice #:scroll-lines
-           #:host-tab-width #:sensible-tab-width #:tab-width-of #:host-soft-wrap #:window-wraps-p
+           #:host-tab-width #:sensible-tab-width #:tab-width-of #:host-soft-wrap #:host-text-width #:window-wraps-p
            #:window-layout-rows #:window-row-start #:rows-back #:row-away #:window-fill-to-end
            #:window-point #:window-point-anchor #:window-start-anchor #:window-divider #:window-use-time
            #:window-full-height

@@ -70,11 +70,21 @@ out.")
 (defun format-project-directory (buffer language)
   "The directory BUFFER's formatter works from: the top of its project, the
 nearest directory up from its file holding one of LANGUAGE's root files
-\(Cargo.toml, pyproject.toml) or a project's marker (.git), else its file's own."
-  (let ((here (buffer-directory buffer)))
-    (or (let ((roots (language-roots language))) (and roots (marked-directory here roots :below-home t)))
-        (project-root here)
-        here)))
+\(Cargo.toml, pyproject.toml, *.sln) or a project's marker (.git), else its
+file's own. The answer is kept with the buffer while it stands in the same
+directory, and looked for again on a thread of its own once a few seconds old
+\(TUATARA.RUNTIME:KEPT-ANSWER): a root file given as a pattern has every
+directory up from the file listed, and the editor waits on that only the first
+time."
+  (let ((kept (or (tuatara.buffer:buffer-local buffer 'lsp-project-seen)
+                  (setf (tuatara.buffer:buffer-local buffer 'lsp-project-seen) (tuatara.runtime:make-kept-answer)))))
+    (tuatara.runtime:kept-answer kept (cons (buffer-directory buffer) language) 5
+                                 (lambda (key)
+                                   (destructuring-bind (here . language) key
+                                     (or (let ((roots (language-roots language)))
+                                           (and roots (marked-directory here roots :below-home t)))
+                                         (project-root here)
+                                         here))))))
 
 (defun outside-program-refusal (buffer)
   "Why BUFFER's text is kept from other programs (a formatter, a language
@@ -291,21 +301,25 @@ and has changed since it last was."
   "Before BUFFER is saved, when it is to be formatted first (FORMAT-WANTED-P):
 start formatting it and return :LATER, the save made once that is over,
 laid out or, when the formatter failed, as it is. A save asked for while a
-save's formatting goes on returns :LATER too, saying so: the save under way
-writes the text laid out."
-  (cond ((and (tuatara.buffer:buffer-local buffer 'formatting-to-save) (formatting-p buffer))
+save's formatting goes on returns :LATER too, saying so, whether a formatter
+or a language server lays it out: the save under way writes the text laid out."
+  (cond ((tuatara.buffer:buffer-local buffer 'formatting-to-save)
          (message "~a is being formatted: it is saved once that is over" (tuatara.buffer:buffer-name buffer))
          :later)
         ((and (format-wanted-p buffer) (not (formatting-p buffer)))
          (let ((path *save-path*) (then *save-then*))
            (setf (tuatara.buffer:buffer-local buffer 'formatting-to-save) t)
-           (start-formatting buffer :then (lambda (b formatted)
-                                            (declare (ignore formatted))
-                                            ;; formatted or not, not tried again for this save
-                                            (setf (tuatara.buffer:buffer-local b 'formatted-at)
-                                                  (tuatara.buffer:buffer-content-number b)
-                                                  (tuatara.buffer:buffer-local b 'formatting-to-save) nil)
-                                            (save-buffer-with-care b :path path :then then)))
+           ;; set until THEN is called, or until starting fails
+           (handler-bind ((error (lambda (e)
+                                   (declare (ignore e))
+                                   (setf (tuatara.buffer:buffer-local buffer 'formatting-to-save) nil))))
+             (start-formatting buffer :then (lambda (b formatted)
+                                              (declare (ignore formatted))
+                                              ;; formatted or not, not tried again for this save
+                                              (setf (tuatara.buffer:buffer-local b 'formatted-at)
+                                                    (tuatara.buffer:buffer-content-number b)
+                                                    (tuatara.buffer:buffer-local b 'formatting-to-save) nil)
+                                              (save-buffer-with-care b :path path :then then))))
            :later))))
 
 (defun install-format ()

@@ -202,3 +202,29 @@
     (false (restart 16384 16384 3906 "1"))
     (false (restart 16384 nil 3906))
     (false (restart 16384 16384 nil))))
+
+(define-test (smoke heap-fitted-only-for-an-editor)
+  ;; the program is started again for its heap only when it runs an editor here: --version, --help, the generated
+  ;; files, the start of a daemon and a client keep the heap they were saved with
+  (let ((fitted nil))
+    (sb-int:encapsulate 'tuatara.program::fit-editor-heap 'counted
+                        (lambda (function) (declare (ignore function)) (setf fitted t)))
+    (sb-int:encapsulate 'tuatara.defaults:set-collection-policy 'kept
+                        (lambda (function &optional octets) (declare (ignore function octets))))
+    ;; nothing of the directory the tests run in is looked at
+    (sb-int:encapsulate 'tuatara.program::file-here-p 'none
+                        (lambda (function argument directory) (declare (ignore function argument directory)) nil))
+    (unwind-protect
+         (flet ((fitted-p (&rest arguments)
+                  (setf fitted nil)
+                  (tuatara.program::fit-heap arguments)
+                  fitted))
+           (dolist (line '(("--version") ("-V") ("--help") ("-h") ("--generate-config") ("--generate-autostart")
+                           ("--daemon") ("--daemon=work") ("--client") ("--stop") ("--daemons") ("--daemon-socket")))
+             (false (apply #'fitted-p line) "~{~a~^ ~}" line))
+           (true (fitted-p) "an editor with no files")
+           (true (fitted-p "--gui") "an editor in a window")
+           (true (fitted-p "--" "--version") "a file called --version"))
+      (sb-int:unencapsulate 'tuatara.program::fit-editor-heap 'counted)
+      (sb-int:unencapsulate 'tuatara.defaults:set-collection-policy 'kept)
+      (sb-int:unencapsulate 'tuatara.program::file-here-p 'none))))

@@ -178,8 +178,7 @@ characters selected reaches.")
   "The run of characters of one CLICK-CLASS around POSITION in BUFFER, as two
 values, its start and end, within *CLICK-RUN-REACH* octets either side; on a
 bracket, the bracketed group, or the bracket alone when it has no partner
-within that reach. NIL
-at a line's end with nothing before it."
+within that reach. NIL at a line's end with nothing before it."
   (let* ((char (tuatara.buffer:buffer-char-at buffer position))
          (before (buffer-char-before buffer position))
          (class (click-class char)))

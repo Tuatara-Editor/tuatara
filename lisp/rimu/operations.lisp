@@ -490,7 +490,8 @@ untrusted wherever it is."
                       (mapcar (lambda (name) (format nil "~a (in ~a)" name (tuatara.io:native-file-name from)))
                               (nth-value 1 (extract-archive from to :cancel cancel :password password)))))
           (:trash (tuatara.io:trash-path from))
-          (:delete (tuatara.io:delete-tree from :cancel cancel))
+          (:delete (unless (tuatara.io:delete-tree from :cancel cancel)
+                     (refuse "stopped; part of it left")))
           ;; out of the trash, the directories above it made again when they are gone
           (:restore (let ((above (tuatara.io:parent-path to)))
                       (unless (tuatara.io:path-stamp above)
@@ -935,6 +936,7 @@ going to the trash."
                            target))
                (kind (and target (archive-kind-of-name target :made t))))
           (cond ((null target) (message "Nowhere given: nothing archived"))
+                ((remote-name-p target) (message "rimu does not archive files on another machine: nothing archived"))
                 ((null kind)
                  (message "Name the archive ~a: nothing archived" (archive-made-endings)))
                 ((and locked (not (getf (rest kind) :made)))
@@ -1135,6 +1137,7 @@ elsewhere, with those above it that are not there; the list shows it."
          (native (read-native-path "Make directory: " :initial (abbreviated-path here) :writing t))
          (path (and native (string-right-trim "/" native))))
     (cond ((or (null path) (string= (concatenate 'string path "/") here)) (message "No directory named"))
+          ((remote-name-p path) (message "rimu does not make directories on another machine"))
           ((tuatara.io:path-stamp path :follow nil) (message "~a is there already" (abbreviated-path path)))
           (t (reporting-errors ("making the directory ~a" path)
                ;; those above it too, where they are not there

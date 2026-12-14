@@ -226,13 +226,13 @@ a repository the package is fetched from, not a directory of your disk."
 (defun check-package-where (where)
   "Signal an error unless WHERE, a package's source, is an address or a directory
 named whole (/ or ~/ first). One named from the directory Tuatara starts in would
-be another directory at each start. One that starts with - would be read by git
-as an option. A line of the lists of packages that starts with @ is of a kind
+be another directory at each start. One git is not given (GIT-ADDRESS-P: one that
+starts with -, would be read as an option, and others) is refused. A line of the lists of packages that starts with @ is of a kind
 a later release adds."
   (unless (and (stringp where) (plusp (length where)))
     (refuse "A package's source is an address or a directory: ~s" where))
-  (when (char= (char where 0) #\-)
-    (refuse "A package's source cannot start with -: ~s" where))
+  (unless (git-address-p where)
+    (refuse "A package's source cannot start with -, be of the kind NAME::, or hold a control character: ~s" where))
   (when (char= (char where 0) #\@)
     (refuse "A package's source cannot start with @: ~s" where))
   (when (char= (char where 0) #\.)
@@ -259,7 +259,7 @@ it.
   "Where fetched packages are kept: *PACKAGES-DIRECTORY* when set
 \(TUATARA.IO:CHOSEN-DIRECTORY), else tuatara/packages/ in your data directory."
   (tuatara.io:native (tuatara.io:chosen-directory '*packages-directory*
-                                                  (merge-pathnames "tuatara/packages/" (tuatara.io:data-home)))))
+                                                  (tuatara.io:path-join (tuatara.io:data-home) "tuatara/packages/"))))
 
 (defun package-source-name (where)
   "The name of the directory of the packages directory the packages of the
@@ -425,7 +425,8 @@ keyword with its value, or for the last four with any number of them:
          list (as package-source takes them); only those are taken.
 :plain   t to allow an address of http:// or git://, whose transport is not
          encrypted; refused without it.
-:disabled t to leave the whole block out, as if it were not there.
+:disabled a form; the block is left out when it gives true, as if it were not
+         there (t leaves it out always).
 :if      a form; the block is left out when it gives NIL, as on another
          machine, (:if (string= (machine-instance) \"laptop\")).
 :defer   t to load it once the editor has started rather than while the init
@@ -460,7 +461,7 @@ refused, naming them, and what of it loaded is taken out
 later or nothing is."
   (let ((parsed (load-package-options options)))
     (flet ((one (key) (first (getf parsed key))))
-      `(declare-package ,name :left-out ,(cond ((one :disabled) :disabled)
+      `(declare-package ,name :left-out ,(cond ((getf parsed :disabled) `(and ,(one :disabled) :disabled))
                                                ((getf parsed :if) `(and (not ,(one :if)) :if)))
                         :source ,(one :source) :version ,(one :version) :file ,(one :file)
                         :directory ,(one :directory) :signers ,(one :signers) :plain ,(one :plain)
@@ -523,7 +524,8 @@ commands of it run before it had loaded run (*COMMANDS-AFTER-LOAD*)."
 once; :APART, here in a process compiling it apart from the editor
 \(COMPILE-PACKAGE-CHILD), saying so on its output the first time; :REFUSED,
 not at all, an error, while the editor waits for the loading of what was
-compiled apart (START-PACKAGE-LOAD).")
+compiled apart (START-PACKAGE-LOAD); :SANDBOX, as :REFUSED, in a sandbox call,
+which loads what the editor compiled.")
 
 (defun say-package-needs-restart (name &optional version)
   "Say that the version of the package NAME taken, VERSION (its tag or the

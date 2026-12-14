@@ -144,11 +144,20 @@ NAME at most, whatever the two hold."
             (return-from glob-match (= pl (- (length name) start)))))
         ;; the place of the second * of a **/ (marked 4) stands for "inside a directory's name that **/ takes":
         ;; only a / taken there brings the match back to the **/, which may then stand for nothing more
-        (dotimes (p pl)
-          (when (zerop (aref stars p))
-            (let ((k (glob-star pattern p)))
-              (setf (aref stars p) k)
-              (when (= k 3) (setf (aref stars (1+ p)) 4)))))
+        ;; a * after a \ or inside a class is a character, not a star: those parts are stepped over
+        (let ((p 0))
+          (declare (fixnum p))
+          (loop while (< p pl)
+                do (let ((c (char pattern p)))
+                     (cond ((and (char= c #\\) (< (1+ p) pl)) (incf p 2))
+                           ((char= c #\[)
+                            (let ((end (nth-value 1 (glob-class pattern p))))
+                              (setf p (if end (1+ end) (1+ p)))))
+                           (t (when (zerop (aref stars p))
+                                (let ((k (glob-star pattern p)))
+                                  (setf (aref stars p) k)
+                                  (when (= k 3) (setf (aref stars (1+ p)) 4))))
+                              (incf p))))))
         (flet ((close-over-stars (set)
                  ;; a star may stand for nothing: a place before it is a place after it too
                  (declare (simple-bit-vector set))

@@ -170,7 +170,7 @@ asked about, where it has got to."
                   ((closing-bracket-node-p leaf) (return nil))
                   ((opening-bracket-node-p leaf)
                    ;; the partner of a token's first bracket closes the whole of [[
-                   (let ((end (scan-closer-after (make-bracket-scan syntax p) p)))
+                   (let ((end (scan-closer-after (bracket-scan-near syntax nil p) p)))
                      (return (or (and end (max end (tree-node-end leaf))) :unbalanced))))
                   ((punctuation-node-p leaf)
                    ;; punctuation that begins a construct takes it along; other punctuation is passed over
@@ -241,7 +241,7 @@ octets back), and marks put before an expression (a quote) go with it; after
                       (string (return (with-prefixes string)))
                       ((opening-bracket-node-p leaf) (return nil))
                       ((closing-bracket-node-p leaf)
-                       (let ((open (scan-opener-of (make-bracket-scan syntax before) (1- (tree-node-end leaf)))))
+                       (let ((open (scan-opener-of (bracket-scan-near syntax nil before) (1- (tree-node-end leaf)))))
                          ;; the partner of a token's last bracket opens the whole of ]]
                          (return
                            (if open
@@ -322,13 +322,6 @@ count."
   (from 0 :type fixnum :read-only t :documentation "The first octet looked at.")
   (to 0 :type fixnum :read-only t :documentation "The octet after the last one looked at."))
 
-(defun make-bracket-scan (syntax around)
-  "A BRACKET-SCAN of SYNTAX's text within +BRACKET-REACH+ octets of AROUND."
-  (let* ((rope (syntax-rope syntax))
-         (from (max 0 (- around +bracket-reach+)))
-         (to (min (tuatara.text:rope-octet-length rope) (+ around +bracket-reach+))))
-    (%make-bracket-scan rope (coerce (opaque-spans syntax from to) 'simple-vector) from to)))
-
 (defun scan-span-at (scan p)
   "The range of SCAN whose brackets do not count holding octet P, or NIL."
   (let* ((spans (bracket-scan-spans scan))
@@ -373,7 +366,7 @@ closing one. POSITION at an opening or closing bracket counts as inside that
 pair. Brackets in strings, comments and character literals do not count, nor
 those in POSITION's own string when it is in one. Fewer than COUNT come back
 when there are fewer, or when their brackets do not balance."
-  (pairs-around (make-bracket-scan syntax position) position count))
+  (pairs-around (bracket-scan-near syntax nil position) position count))
 
 (defun text-enclosing-pairs (rope position &optional (count 1))
   "As ENCLOSING-PAIRS, for ROPE, a text with no syntax tree: every bracket counts."
@@ -401,10 +394,10 @@ first, as ENCLOSING-PAIRS gives them."
   "A BRACKET-SCAN of the text within +BRACKET-REACH+ octets of POSITION:
 SYNTAX's text, whose strings, comments and character literals do not count,
 or when SYNTAX is NIL, ROPE, every bracket counting."
-  (if syntax
-      (make-bracket-scan syntax position)
-      (let ((size (tuatara.text:rope-octet-length rope)))
-        (%make-bracket-scan rope #() (max 0 (- position +bracket-reach+)) (min size (+ position +bracket-reach+))))))
+  (let* ((rope (if syntax (syntax-rope syntax) rope))
+         (from (max 0 (- position +bracket-reach+)))
+         (to (min (tuatara.text:rope-octet-length rope) (+ position +bracket-reach+))))
+    (%make-bracket-scan rope (if syntax (coerce (opaque-spans syntax from to) 'simple-vector) #()) from to)))
 
 (defun bracket-scan-between (rope start end)
   "A BRACKET-SCAN of the octets of ROPE from START below END, every bracket

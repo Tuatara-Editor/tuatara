@@ -770,7 +770,12 @@ few more files (ARCHIVE-FILES-LEFT), said so."
                                               :file-limit (room-left)
                                               :password password)
              (error (e)
-               (cond ((or filled (< (room-left) (* 64 1024 1024))) (full))
+               (cond ((or filled
+                          ;; stopped by the limit on a file's size (the room there was) with little room now
+                          (and (typep e 'archive-program-failed)
+                               (member (archive-program-outcome e) '(:too-much :file-limit))
+                               (< (room-left) (* 64 1024 1024))))
+                      (full))
                      ((or many (not (plusp (files-left)))) (crowded))
                      (t (error e)))))
         (setf done t)

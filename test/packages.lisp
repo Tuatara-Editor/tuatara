@@ -2235,3 +2235,36 @@ restart, or fallen back. Returns the fake frame and the two commits."
                                          (uiop:parse-native-namestring (tuatara.io:path-join where "README.org"))
                                          :if-exists :supersede)
       (true (tuatara.packages::package-readme where)))))
+
+(define-test (packages directories-with-wild-characters)
+  ;; [, * and ? in a directory's name are only characters, as the package's kept directory is looked at
+  (with-test-directory (dir)
+    (let* ((outer (tuatara.io:path-join dir "lisp [work]*?/"))
+           (inner (tuatara.io:path-join outer "pkg/")))
+      (tuatara.io:ensure-directories inner)
+      (true (tuatara.packages::native-path-exists-p outer))
+      (true (tuatara.packages::native-path-exists-p (string-right-trim "/" inner)))
+      (false (tuatara.packages::native-path-exists-p (tuatara.io:path-join outer "none/")))
+      (is string= inner (tuatara.packages::package-directory-in outer "pkg"))
+      (is string= outer (tuatara.packages::package-directory-in outer "other")))))
+
+(define-test (packages disabled-takes-a-form)
+  ;; :disabled is evaluated as :if is: a form giving nil leaves nothing out
+  (progn
+    (setf (symbol-value 'tuatara-user::*package-test-config*) :before)
+    (unwind-protect
+         (progn
+           (false (tuatara-user:load-package "writing" :disabled (= 1 1)
+                                             :config (setf tuatara-user::*package-test-config* :disabled)))
+           (is eq :before (symbol-value 'tuatara-user::*package-test-config*))
+           (tuatara-user:load-package "writing" :disabled (= 1 2)
+                                      :config (setf tuatara-user::*package-test-config* :loaded))
+           (is eq :loaded (symbol-value 'tuatara-user::*package-test-config*)))
+      (makunbound 'tuatara-user::*package-test-config*))))
+
+(define-test (packages sandbox-call-says-a-changed-file-in-its-own-words)
+  (let ((said (let ((tuatara.packages::*package-compiling* :sandbox))
+                (handler-case (progn (tuatara.packages::note-package-compiling "/x/y.lisp") nil)
+                  (error (e) (princ-to-string e))))))
+    (true (search "changed since the package was loaded" said))
+    (false (search "next time it is loaded" said))))

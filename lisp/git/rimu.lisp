@@ -123,19 +123,12 @@ is not in it."
           for some = (subseq objects start (min (length objects) (+ start 500)))
           for octets = (run-git top (list "cat-file" "--batch") :input (format nil "~{~a~%~}" some)
                                 :limit (* (length some) (+ *rimu-link-limit* 128)))
-          ;; each: OBJECT TYPE SIZE on a line, then SIZE octets and a line end; OBJECT missing for one not there
-          do (loop with at = 0
-                   while (and octets (< at (length octets)))
-                   do (let* ((end (or (position 10 octets :start at) (return)))
-                             (header (uiop:split-string (tuatara.text:octets-string octets :start at :end end)
-                                                        :separator '(#\Space)))
-                             (size (and (= 3 (length header)) (parse-integer (third header) :junk-allowed t))))
-                        (setf at (1+ end))
-                        (when size
-                          (when (<= size *rimu-link-limit*)
-                            (setf (gethash (first header) targets)
-                                  (tuatara.text:lenient-string (subseq octets at (min (length octets) (+ at size))))))
-                          (incf at (1+ size))))))
+          do (map-git-batch (lambda (object type start end)
+                              (declare (ignore type))
+                              (when (<= (- end start) *rimu-link-limit*)
+                                (setf (gethash object targets) (tuatara.text:lenient-string octets :start start
+                                                                                                   :end end))))
+                            octets))
     targets))
 
 (define-record (git-rewound (:constructor make-git-rewound (top &optional hash)) (:copier nil))
@@ -211,9 +204,10 @@ directory can have (., .. or one holding a /) is left out."
            nil
            (and (not ok) (format nil "it was not there as ~a left it" (subseq hash 0 (min 7 (length hash)))))))))))
 
-(defmethod rimu-source-call-with-entry ((source git-rewound) directory octets function &key cancel)
+(defmethod rimu-source-call-with-entry ((source git-rewound) directory octets function &key cancel start-only)
   "The file as the commit left it, read from git into a file in memory; CANCEL
 stops git."
+  (declare (ignore start-only))
   (let* ((top (git-rewound-top source))
          (path (concatenate 'string directory (tuatara.text:octets-string octets))))
     (multiple-value-bind (blob ok too-large)

@@ -17,9 +17,10 @@
         (setf (aref table n) c))))
   "The table of CRC-32, as zip's entries and PNG's chunks are checked by.")
 
-(defun crc32 (octets &optional (start 0) (end (length octets)))
-  "The CRC-32 of OCTETS from START below END."
-  (let ((c #xFFFFFFFF) (table *crc-table*))
+(defun crc32 (octets &optional (start 0) (end (length octets)) (previous 0))
+  "The CRC-32 of OCTETS from START below END; with PREVIOUS, the CRC-32 of the
+octets before them, that of the two together."
+  (let ((c (logxor previous #xFFFFFFFF)) (table *crc-table*))
     (declare (type (unsigned-byte 32) c) (type (simple-array (unsigned-byte 32) (256)) table))
     (sb-kernel:with-array-data ((octets octets) (start start) (end end))
       (declare (type (simple-array (unsigned-byte 8) (*)) octets) (optimize speed))
@@ -217,6 +218,7 @@ to more gives its first LIMIT octets instead."
                                     (when (> (+ i times) (+ nlen ndist))
                                       (zip-fail "damaged packed data: too many lengths"))
                                     (dotimes (k times) (setf (aref all i) previous) (incf i))))))
+                   (when (zerop (aref all 256)) (zip-fail "damaged packed data: no code ends the block"))
                    (codes (inflate-huffman-table (subseq all 0 nlen)) (inflate-huffman-table (subseq all nlen))))))
             (t (zip-fail "damaged packed data: a block of no kind")))
           (when (= last 1) (return)))))
@@ -405,14 +407,15 @@ length in the bits above 16 and how far back it reaches in those below."
                             (aref *inflate-distance-extra* dc))))))
       (write-bits writer (aref literal-codes 256) (aref literal-lengths 256)))))
 
-(defun deflate-stored (octets start end)
-  "OCTETS from START below END as deflated data of stored blocks, unpacked."
+(defun deflate-stored (octets start end &optional (final t))
+  "OCTETS from START below END as deflated data of stored blocks, unpacked;
+the last of them the last of the data when FINAL."
   (let* ((blocks (max 1 (ceiling (- end start) 65535)))
          (out (tuatara.text:make-octets (+ (- end start) (* 5 blocks))))
          (fill 0) (at start))
     (dotimes (block blocks out)
       (let ((count (min 65535 (- end at))))
-        (setf (aref out fill) (if (= block (1- blocks)) 1 0)
+        (setf (aref out fill) (if (and final (= block (1- blocks))) 1 0)
               (aref out (+ fill 1)) (logand 255 count)
               (aref out (+ fill 2)) (ash count -8)
               (aref out (+ fill 3)) (logand 255 (lognot count))
@@ -421,9 +424,13 @@ length in the bits above 16 and how far back it reaches in those below."
         (incf fill (+ 5 count))
         (incf at count)))))
 
-(defun deflate (octets &key (start 0) (end (length octets)))
+(defun deflate (octets &key (start 0) (end (length octets)) (final t))
   "OCTETS from START below END as deflated data (RFC 1951), as INFLATE takes
-it: in dynamic Huffman blocks, or stored when that would not be smaller."
+it: in dynamic Huffman blocks, or stored when that would not be smaller.
+Without FINAL, a piece of longer data that more pieces follow: its last block
+not marked the last, its end on a whole octet (an empty stored block after
+it), so that the next piece is put straight after it. Matches reach back
+within the piece alone."
   (let* ((octets (coerce octets 'tuatara.text:octets))
          (writer (make-bit-writer (max 1024 (ash (- end start) -2))))
          (head (make-array 32768 :element-type '(signed-byte 32) :initial-element -1))
@@ -477,10 +484,16 @@ it: in dynamic Huffman blocks, or stored when that would not be smaller."
                        (t (token (aref octets at))
                           (remember at)
                           (incf at)))))
-      (write-deflate-block writer tokens token-count t)
-      (write-bits writer 0 7)
+      (write-deflate-block writer tokens token-count final)
+      (if final
+          (write-bits writer 0 7)
+          ;; an empty stored block: three bits, the rest of the octet, then 0000 FFFF
+          (progn (write-bits writer 0 3)
+                 (write-bits writer 0 (mod (- 8 (bit-writer-count writer)) 8))
+                 (write-bits writer 0 16)
+                 (write-bits writer #xFFFF 16)))
       (if (>= (bit-writer-fill writer) (- end start))
-          (deflate-stored octets start end)
+          (deflate-stored octets start end final)
           (subseq (bit-writer-octets writer) 0 (bit-writer-fill writer))))))
 
 (defun adler32 (octets start end)

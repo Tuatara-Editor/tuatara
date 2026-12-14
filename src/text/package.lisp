@@ -38,7 +38,7 @@ batches, versions and anchors.")
    #:end-file-read-pass
    #:mapping-path #:mapping-length #:mapping-live #:mapping-sap #:mapping-rope #:map-rope-sources
    ;; ropes
-   #:rope #:rope-p #:make-rope #:string->rope #:octets->rope #:open-file-rope #:index-rope
+   #:rope #:rope-p #:make-rope #:string->rope #:octets->rope #:join-octets #:open-file-rope #:index-rope
    #:rope-octet-length #:rope-chars #:rope-utf16 #:rope-lines #:rope-indexed-p #:rope-holds-return-p
    #:rope-statistics
    ;; conversions
@@ -56,7 +56,8 @@ batches, versions and anchors.")
    #:line-end-octet-p #:octets-line-end-p #:line-text-ends-p #:octets-line-end-position
    #:octets-line-end-position-backward #:octets-line-ends
    #:rope-line-start #:rope-line-end #:rope-line-pieces #:map-rope-line-pieces
-   #:blank-line-octet-p #:*blank-line-octets* #:space-or-tab-char-p #:blank-text-p #:joined-text #:edit-distance
+   #:blank-line-octet-p #:*blank-line-octets* #:space-or-tab-char-p
+   #:space-or-tab-octet-p #:blank-text-p #:joined-text #:edit-distance
    #:name-near-p #:indentation-end
    #:rope-pieces #:rope-slice #:splice-rope
    ;; edits
@@ -67,8 +68,8 @@ batches, versions and anchors.")
    #:version #:version-p #:make-version #:version-rope #:version-number #:version-batch
    #:version-current-p #:version-commit #:edits-batch #:swap-batch #:version-swap #:version-adopt
    #:batch #:batch-p #:batch-swap #:batch-growth #:batch-edit-count #:batch-edit-start #:batch-edit-end
-   #:batch-edit-insert-length #:batch-edit-position #:batch-edit-insert #:batch-edit-deleted #:text-before-batch
-   #:text-after-batch #:batch-octets
+   #:batch-edit-insert-length #:batch-growth-before #:batch-edit-position #:batch-edit-insert #:batch-edit-deleted
+   #:text-before-batch #:text-after-batch #:batch-octets
    #:swap #:swap-p #:make-swap #:swap-before #:swap-after #:swap-forward #:swap-backward
    #:map-position #:map-forward #:version-batches #:batch-rope-before #:changed-stretches
    #:carried-tally #:carried-tally-p #:carry-tally #:carried-lost-p

@@ -205,7 +205,7 @@ numbers."
   (if (org-ts-p value)
       (let ((day (org-ts-day-number value)))
         (if (org-repeating-ts-p value)
-            (let ((repeater (list value (org-ts-repeat-value value) (org-ts-repeat-unit value) day)))
+            (let ((repeater (org-ts-repeat-spec value)))
               (loop repeat count
                     for next = (org-repeat-day repeater from :future) then (org-repeat-day repeater (1+ next) :future)
                     collect next))

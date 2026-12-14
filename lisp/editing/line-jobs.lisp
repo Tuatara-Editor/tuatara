@@ -93,16 +93,6 @@ checked now and then, answers true."
 (defvar *sort-wait* 1/2
   "Seconds a sort or filter is waited for before it carries on in the background.")
 
-(defun put-octets (out from start end)
-  "Add FROM's octets from START below END at the end of OUT, an adjustable
-octet vector with a fill pointer, made larger when it has no room; OUT."
-  (let ((dst (fill-pointer out)))
-    (when (> (+ dst (- end start)) (array-dimension out 0))
-      (setf out (adjust-array out (max (* 2 (array-dimension out 0)) (+ dst (- end start) 64)))))
-    (setf (fill-pointer out) (+ dst (- end start)))
-    (replace out from :start1 dst :start2 start :end2 end)
-    out))
-
 (defvar *rewrite-line-limit* (* 16 1024 1024)
   "Octets of a line a filter trying a column reads (LINES-DECODED): a longer
 line is tried on its first that many, so that a line of gigabytes is never
@@ -130,6 +120,11 @@ characters."
                  (incf n)))
       n)))
 
+(defvar *reading-again* nil
+  "True while a job's mapper is called again over text its pieces have done,
+to follow positions onto what they wrote (REWRITE-WALK): what it counts was
+counted then already.")
+
 (defun thread-own (owned make)
   "This thread's own thing among OWNED, a cons whose car lists (THREAD .
 THING): made by calling MAKE the first time a thread asks."
@@ -145,8 +140,8 @@ leaves, or with KEEP each it does not (LINES-MATCHING), and a function of
 \(ROPE LOW HIGH HALT) to call first. It works out which lines those are from
 LOW below HIGH of ROPE, on all but two cores, as one scan of that text finds
 them (LINES-MATCHING-EVERYWHERE), until HALT, a function of none, answers
-true. The car of GONE counts the lines deleted, but not while a job is taken
-in, when its lines are read again to follow positions onto its result. With
+true. The car of GONE counts the lines deleted, but not when they are read
+again to follow positions onto the job's result (*READING-AGAIN*). With
 ENDS (RECORD-ENDS), the lines are those of records that may hold line breaks,
 each kept or deleted with its record, the record counted once."
   (let ((runs (make-array 0 :element-type 'fixnum))
@@ -161,7 +156,7 @@ each kept or deleted with its record, the record counted once."
               (k (* 2 (tuatara.runtime:bisect (k 0 (ash (length runs) -1)) (<= (aref runs (1+ (* 2 k))) line))))
               (left (and (< k (length runs)) (<= (aref runs k) line))))
          (unless (eq keep left)
-           (when (and (not tuatara.runtime:*job-taken-in*)
+           (when (and (not *reading-again*)
                       (or (null ends) (= line (line-record (thread-own memos #'make-record-memo)
                                                            (line-slice-rope slice) line next ends))))
              (sb-ext:atomic-incf (car gone)))
@@ -179,8 +174,8 @@ each kept or deleted with its record, the record counted once."
 FATE called on it, and the line deleted with its line end, given its new
 text, or left as it is. A line of more than LIMIT octets is left as it is,
 unread. The cars of GONE, CHANGED and LONG count the lines deleted, changed
-and too long, but not while a job is taken in, when its lines are read again
-to follow positions onto its result. With ENDS (RECORD-ENDS), the lines are
+and too long, but not when they are read again to follow positions onto the
+job's result (*READING-AGAIN*). With ENDS (RECORD-ENDS), the lines are
 those of records that may hold line breaks: FATE, which then keeps or deletes
 and changes nothing, is called on each record's whole text (RECORD-VERDICT),
 and each of its lines is kept or deleted with it, the record counted once."
@@ -192,7 +187,7 @@ and each of its lines is kept or deleted with it, the record counted once."
             (line-end (line-slice-end slice))
             (next (line-slice-next slice))
             (rope (line-slice-rope slice))
-            (counting (not tuatara.runtime:*job-taken-in*))
+            (counting (not *reading-again*))
             (holder (thread-own holders (lambda () (list (make-string 256)))))
             (memo (thread-own memos #'make-record-memo)))
         (multiple-value-bind (start text-end after)

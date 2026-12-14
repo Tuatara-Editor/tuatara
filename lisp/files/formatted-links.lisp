@@ -113,7 +113,8 @@ denote: links follow too."
            (message "No link inserted: ~a is no regular expression" regex))
           (t (insert-labelled-link buffer region (if (find #\] regex) "matching files" regex)
                                    (lambda (label)
-                                     (org-link-text (format nil "~a:~a" *formatted-files-link-type* regex) label)))))))
+                                     (org-link-text (format nil "~a:~a" *formatted-files-link-type* regex) label))
+                                   :problem #'link-label-problem)))))
 
 (defun match-denote-files-link-text (query label extension)
   "The denote: link to the files whose names QUERY matches, labelled LABEL, as
@@ -146,4 +147,5 @@ parentheses in what is matched are refused, as these links cannot hold them."
            (message "No link inserted: denote links take no brackets or parentheses"))
           (t (insert-labelled-link buffer region query
                                    (lambda (label) (match-denote-files-link-text query label extension))
-                                   :label (and (string-equal extension ".txt") ""))))))
+                                   :label (and (string-equal extension ".txt") "")
+                                   :problem #'link-label-problem)))))

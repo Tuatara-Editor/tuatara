@@ -129,7 +129,10 @@ questions asked, the first first; what would be shown below them is kept in
            (setf (tuatara.runtime:job-status sort) :stopped)
            (is string= "Stopped: nothing was changed" (tuatara.runtime:job-ending-words sort))
            (setf (tuatara.runtime:job-status sort) :failed (tuatara.runtime:job-error sort) "no room")
-           (is string= "Could not sort: no room" (tuatara.runtime:job-ending-words sort)))
+           (is string= "Could not sort: no room" (tuatara.runtime:job-ending-words sort))
+           ;; a job running, or done, has no words for an ending
+           (setf (tuatara.runtime:job-status sort) :done)
+           (false (tuatara.runtime:job-ending-words sort)))
       (tuatara.buffer:kill-buffer b)))
   ;; two phases: writing the first half, counting the lines of what was written the second
   (is = 21 (tuatara.runtime:two-phase-percent 42 nil))
@@ -360,10 +363,113 @@ questions asked, the first first; what would be shown below them is kept in
                              (tuatara.runtime::remember-job job)
                              (unless (member job (symbol-value 'tuatara.runtime:*jobs*))
                                (sb-ext:atomic-incf (car lost)))
-                             (tuatara.runtime:forget-job job)))))
+                             ;; the list alone: what waits for a job is called on the editor's thread
+                             (tuatara.runtime::drop-job job)))))
            (mapc #'sb-thread:join-thread (list (sb-thread:make-thread #'churn) (sb-thread:make-thread #'churn))))
       (setf (symbol-value 'tuatara.runtime:*jobs*) saved))
     (is = 0 (car lost))))
+
+(define-test (job-runner never-started-jobs-let-go-when-forgotten)
+  ;; a job forgotten before its work began has nothing to wait for: it is let go at once, what waits for it
+  ;; called, and taking in the jobs after looks at none of them
+  (let ((saved (symbol-value 'tuatara.runtime:*jobs*))
+        (forgotten tuatara.runtime::*forgotten-jobs*)
+        (ended 0) (looked 0))
+    (setf (symbol-value 'tuatara.runtime:*jobs*) '()
+          tuatara.runtime::*forgotten-jobs* '())
+    (unwind-protect
+         (progn
+           (dotimes (i 100000)
+             (let ((job (make-runner-test-job)))
+               (tuatara.runtime::remember-job job)
+               (tuatara.runtime:when-job-taken-in job (lambda () (incf ended)))
+               (tuatara.runtime:forget-job job)))
+           (is = 0 (length tuatara.runtime::*forgotten-jobs*))
+           (is = 100000 ended)
+           (sb-int:encapsulate 'tuatara.runtime:job-running-p 'counted
+                               (lambda (original job) (incf looked) (funcall original job)))
+           (unwind-protect (tuatara.runtime:take-in-jobs)
+             (sb-int:unencapsulate 'tuatara.runtime:job-running-p 'counted))
+           (true (< looked 10) "~:d jobs looked at" looked))
+      (setf (symbol-value 'tuatara.runtime:*jobs*) saved
+            tuatara.runtime::*forgotten-jobs* forgotten))))
+
+(define-test (job-runner endings-wait-for-the-work-to-return)
+  ;; a work that sets its job's status and then still lets go of what it holds: what waits for the job, forgotten
+  ;; or taken in, is called only once the work has returned
+  (dolist (how '(:forgotten :taken-in))
+    (let* ((gate (sb-thread:make-semaphore)) (returned nil) (ended nil)
+           (job (tuatara.defaults::work-later nil "letting go"
+                                              (lambda ()
+                                                (unwind-protect
+                                                     (setf (tuatara.runtime:job-status tuatara.runtime::*job*) :done)
+                                                  (sb-thread:wait-on-semaphore gate :timeout 10)
+                                                  (setf returned t)))
+                                              (lambda (result) (declare (ignore result))))))
+      (tuatara.runtime:when-job-taken-in job (lambda () (setf ended (if returned :after :before))))
+      (true (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 10))
+      (if (eq how :forgotten)
+          (tuatara.runtime:forget-job job)
+          (tuatara.runtime:take-in-jobs (lambda (other) (eq other job))))
+      (false ended "~(~a~): nothing called while the work goes on" how)
+      (sb-thread:signal-semaphore gate)
+      (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)
+      (tuatara.runtime:take-in-jobs (constantly nil))
+      (is eq :after ended "~(~a~): called once it returned" how))))
+
+(define-test (job-runner job-forgotten-before-its-work-never-does-it)
+  ;; a job forgotten while its thread has not yet begun the work: what waits for it is called at once, and the
+  ;; work never runs after
+  (let ((b (tuatara.buffer:make-buffer "job-runner forgotten early" :text "abc"))
+        (gate (sb-thread:make-semaphore))
+        (ran nil) (ended nil) job)
+    (unwind-protect
+         (progn
+           (sb-int:encapsulate 'tuatara.runtime:make-guarded-thread 'held
+                               (lambda (original function &rest arguments)
+                                 (apply original (lambda () (sb-thread:wait-on-semaphore gate) (funcall function))
+                                        arguments)))
+           (unwind-protect
+                (setf job (tuatara.runtime:start-job-thread
+                           (tuatara.defaults::%make-sort-job :buffer b :words "Sorting")
+                           (lambda (job) (declare (ignore job)) (setf ran t))))
+             (sb-int:unencapsulate 'tuatara.runtime:make-guarded-thread 'held))
+           (tuatara.runtime:when-job-taken-in job (lambda () (setf ended t)))
+           (tuatara.runtime:forget-job job)
+           (true ended "called when forgotten")
+           (sb-thread:signal-semaphore gate)
+           (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)
+           (false ran "the work never ran")
+           (is eq :stopped (tuatara.runtime:job-status job))
+           (tuatara.runtime:take-in-jobs (constantly nil))
+           (false (member job tuatara.runtime::*forgotten-jobs*)))
+      (sb-thread:signal-semaphore gate)
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (job-runner work-later-finally-when-forgotten)
+  ;; FINALLY lets go of what the work took even when the job is forgotten, before its work began or while it runs
+  (dolist (when '(:before :while))
+    (let* ((gate (sb-thread:make-semaphore)) (begun (list nil)) (finally 0) job)
+      (sb-int:encapsulate 'tuatara.runtime:make-guarded-thread 'held
+                          (lambda (original function &rest arguments)
+                            (apply original (lambda () (when (eq when :before) (sb-thread:wait-on-semaphore gate))
+                                              (funcall function))
+                                   arguments)))
+      (unwind-protect
+           (setf job (tuatara.defaults::work-later nil "waiting"
+                                                   (lambda ()
+                                                     (setf (car begun) t)
+                                                     (when (eq when :while) (sb-thread:wait-on-semaphore gate)))
+                                                   (lambda (result) (declare (ignore result)))
+                                                   :finally (lambda () (incf finally))))
+        (sb-int:unencapsulate 'tuatara.runtime:make-guarded-thread 'held))
+      (when (eq when :while)
+        (tuatara.runtime:wait-until (lambda () (car begun)) 10))
+      (tuatara.runtime:forget-job job)
+      (sb-thread:signal-semaphore gate)
+      (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)
+      (tuatara.runtime:take-in-jobs (constantly nil))
+      (is = 1 finally "forgotten ~(~a~) its work began" when))))
 
 (define-test (job-runner waiting-for-the-saves)
   ;; one wait serves the kill or exit query and the daemon stopping: it waits for the saves alone (the

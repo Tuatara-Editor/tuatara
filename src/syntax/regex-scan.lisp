@@ -670,6 +670,7 @@ of a few texts make nothing each."
            (end (min end (1+ (- bound n)))) ; the last start that fits, exclusive
            ;; a letter of STRING written another way (the long s): a chunk holding one goes by the pattern
            (variants (and case-fold (fold-variants string)))
+           (scanner (and variants (lazy-literal-scanner string)))
            (span (if variants (* 3 n) n))
            (chunk (progn (when (< (length (decoder-skip decoder)) (+ +search-chunk+ span))
                            (setf (decoder-skip decoder) (tuatara.text:make-octets (+ +search-chunk+ span))))
@@ -699,7 +700,7 @@ of a few texts make nothing each."
                          (let ((result (map-regex-matches (lambda (s e m g)
                                                             (setf next e)
                                                             (funcall function s e m g))
-                                                          rope (literal-scanner string t)
+                                                          rope (funcall scanner)
                                                           (character-start-from rope (max pos next)) (+ pos below)
                                                           :bound bound :halt halt :texts texts)))
                            (when result (return-from map-literal-matches result)))

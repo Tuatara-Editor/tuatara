@@ -123,7 +123,8 @@ file or the line is no longer there, or the buffer had no file."
                (parse (and buffer (org-parse-now buffer)))
                (text (and parse (org-parse-text parse)))
                (line (format nil "CLOCK: ~a" (org-timestamp-text (org-clock-started clock))))
-               (at (and text (loop for at = (search line text) then (search line text :start2 (1+ at))
+               (at (and text (loop for at = (search line text :test #'char-equal)
+                                   then (search line text :start2 (1+ at) :test #'char-equal)
                                    while at
                                    do (multiple-value-bind (from to)
                                           (org-read-clock-line text (string-line-start text at))
@@ -318,7 +319,7 @@ buffer is narrowed to another part; the clock stops only once it is."
                  (ended (org-minute now))
                  (minutes (floor (- ended (org-clock-started clock)) 60))
                  (line (tuatara.buffer:buffer-string buffer :start start :end end))
-                 (indent (subseq line 0 (position #\C line)))
+                 (indent (subseq line 0 (or (position-if-not #'space-or-tab-char-p line) 0)))
                  (new (format nil "~aCLOCK: ~a--~a => ~a" indent (org-timestamp-text (org-clock-started clock))
                               (org-timestamp-text ended) (org-duration-text minutes)))
                  (point (tuatara.buffer:buffer-point buffer))

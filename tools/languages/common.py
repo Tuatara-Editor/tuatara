@@ -49,6 +49,29 @@ the first set in under the first item."""
     return ("\n" + " " * indent).join(lines)
 
 
+def lisp_string_option(key, text, indent=5, width=120):
+    """The option KEY (a keyword's name) with the string TEXT, on one line when it
+fits WIDTH columns at INDENT, else as #.(concatenate 'string ...) of pieces, a
+line each, the lines after the first set in under the first piece, each cut
+after a comma, else after a brace, a bracket or a colon."""
+    one = f":{key} " + lisp_string(text)
+    if indent + len(one) + 1 <= width:
+        return one
+    head = f":{key} #.(concatenate 'string "
+    room = width - indent - len(head) - 2
+    pieces, piece = [], ""
+    for ch in text:
+        if len(lisp_string(piece + ch)) > room:
+            # after a comma where there is one, else after an opening brace or bracket or a colon, never
+            # in a word
+            cut = piece.rfind(",") + 1 or max(piece.rfind(c) for c in "{[:") + 1 or len(piece)
+            pieces.append(piece[:cut])
+            piece = piece[cut:]
+        piece += ch
+    pieces.append(piece)
+    return head + ("\n" + " " * (indent + len(head))).join(lisp_string(p) for p in pieces) + ")"
+
+
 def language_options(options, indent=2, width=120):
     """The OPTIONS of a language's definition, strings, as lines in a form
 indented INDENT columns, each as full as WIDTH columns allow, the last with

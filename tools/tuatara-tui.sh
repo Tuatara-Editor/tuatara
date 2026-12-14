@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tools/tuatara-tui.sh --- Run Tuatara in this terminal.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-# Run Tuatara in this terminal. Usage: tools/tuatara-tui.sh [FILE...]
+# Usage: tools/tuatara-tui.sh [FILE...]
 # It runs build/tuatara, the whole editor saved as one executable, which
 # starts at once; first it builds that (tools/build-image.sh) when it is
 # missing or older than the sources. It runs on the host when the host has

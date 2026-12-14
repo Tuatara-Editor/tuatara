@@ -1007,7 +1007,8 @@ changes after that asked about as those it makes of itself.")
   "Make ACTION, one of SERVER's CodeActions (its edit, then its command) or a
 Command alone, and say its title: a command the editor runs itself
 \(*LSP-CLIENT-COMMANDS*) run here, any other by the server. Its edit is asked
-about first as LSP-APPLY-WORKSPACE-EDIT asks; not made, its command is not run."
+about first as LSP-APPLY-WORKSPACE-EDIT asks; not made (declined, or every file
+of it left alone), its command is not run and it is said so."
   (let ((edit (tuatara.text:json-get action "edit"))
         (command (let ((c (tuatara.text:json-get action "command")))
                    (cond ((hash-table-p c) c) ((stringp c) action))))
@@ -1015,7 +1016,10 @@ about first as LSP-APPLY-WORKSPACE-EDIT asks; not made, its command is not run."
     (when edit
       (multiple-value-bind (files why) (lsp-apply-workspace-edit server edit)
         (setf left why)
-        (unless files (setf command nil))))
+        ;; an edit of nothing, as some servers send with their command, is made
+        (when (or (null files) (and (zerop files) why))
+          (message "~a: not made~@[ (~a)~]" (tuatara.text:json-text action "title") left)
+          (return-from lsp-do-action nil))))
     (let ((own (and command (gethash (tuatara.text:json-text command "command") *lsp-client-commands*))))
       (cond (own (funcall own server (tuatara.text:json-items command "arguments")))
             (command

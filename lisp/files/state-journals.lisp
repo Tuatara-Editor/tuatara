@@ -140,8 +140,8 @@ function giving them a line at a time, as KEEP-STATE-JOURNAL-LINES takes one.
 They are written a piece of whole lines at a time, so many lines are never
 held whole as text; no session adds a line between the pieces, and a write
 that fails part way is taken back, so that all of LINES or none is there
-\(STATE-JOURNAL-ADD). A line end is put first when the journal's last line has none, as a crash while it was
-written leaves it. True once written; NIL when the lock was not had in WAIT
+\(STATE-JOURNAL-ADD). A line end is put first when the journal's last line has
+none, as a crash while it was written leaves it. True once written; NIL when the lock was not had in WAIT
 seconds. Waits, so it is called in the background. Complexity: O(the lines
 added); only the journal's last octet is read."
   (tuatara.io:call-with-state-lock path (lambda () (state-journal-add path (state-journal-items lines)) t)
@@ -359,7 +359,8 @@ and what BASE gives at each write while it holds."
 PATH wait to be written or are being written, or the journal is being
 forgotten; else how many of this session's jobs writing it have begun, all
 of them ended by then, a whole number. Two equal numbers mean nothing of this
-session's was written to it between them. Called on the editor's thread alone. Complexity: O(1)."
+session's was written to it between them. Called on the editor's thread alone.
+Complexity: O(1)."
   (let ((writes (gethash (tuatara.io:native path) *state-journal-writes*)))
     (cond ((null writes) 0)
           ((or (state-journal-writes-pending writes) (state-journal-busy-p writes)) nil)
@@ -374,7 +375,8 @@ that may wait for it. FUNCTION is called on the editor's thread with true
 once the journal is gone, NIL when it could not be deleted (its lock held by
 another session); a second call while the first deletes waits for it, and
 each FUNCTION is told how its own call went. Lines asked for meanwhile are
-written once it is gone, into a new journal. Called on the editor's thread alone; returns at once."
+written once it is gone, into a new journal. Called on the editor's thread
+alone; returns at once."
   (let* ((path (tuatara.io:native path))
          (writes (state-journal-writes path))
          (writer (state-journal-writes-job writes))
@@ -409,7 +411,7 @@ meanwhile."
                 (setf (state-journal-writes-base writes) nil)))
             (let ((on-failure (state-journal-writes-on-failure writes)))
               (when on-failure
-                (funcall on-failure (or (ignore-errors (tuatara.runtime:job-ending-words job)) "it failed")))))
+                (funcall on-failure (tuatara.runtime:job-ending-words job)))))
         (let ((told (state-journal-job-told job)))
           (when told
             (funcall told (and (eq (tuatara.runtime:job-status job) :done) (state-journal-job-gone job))))))
@@ -487,33 +489,47 @@ file, so it is called in the background. Complexity: O(the file's size)."
                   (push line body)))
             (values (nreverse fields) (nreverse body) (and (integerp version) version))))))))
 
-(defun copy-out-later (buffer path contents &key type then)
+(defun copy-out-later (buffer path contents &key type then pieces)
   "Write what CONTENTS, a function of no arguments run in the background,
-gives (a string or octets) into a new file PATH names, as a job of BUFFER:
-under its name, .TYPE put after it when TYPE is given and it lacks it, or
-with (2) and so on where that is taken (CALL-WITH-FREE-FILE), never over a
-file. Refused, nothing written, in a place nothing may be written in
+gives (a string or octets) into a new file PATH names, as a job of BUFFER;
+with PIECES, CONTENTS is a function of one argument, PUT, that it calls with
+each piece in turn (a string or octets), each written as it comes, so that a
+large file is never held whole. The file is made under its name, .TYPE put
+after it when TYPE is given and it lacks it, or with (2) and so on where that
+is taken (CALL-WITH-FREE-FILE), never over a file; a write that fails or is
+stopped part way leaves no file. Refused, nothing written, in a place nothing
+may be written in
 \(NEW-FILE-TARGET): a directory set as evidence (*EVIDENCE-DIRECTORIES*),
 judged by where it really is, every link followed. THEN, a function of the
 words saying what was done, is called on the editor's thread; without THEN
 they are said in the echo area. Called on the editor's thread; returns at
 once. Complexity: O(1) on the calling thread, the rest in the background."
-  (work-later buffer "writing a file" (lambda () (copy-out path contents :type type))
+  (work-later buffer "writing a file" (lambda () (copy-out path contents :type type :pieces pieces))
               (or then (lambda (words) (message "~a" words)))))
 
-(defun copy-out (path contents &key type)
+(defun copy-out (path contents &key type pieces)
   "Write what CONTENTS, a function of no arguments, gives (a string or octets)
-into a new file PATH names, as COPY-OUT-LATER says, and return the words
+into a new file PATH names, as COPY-OUT-LATER says (with PIECES, CONTENTS
+gives it a piece at a time), and return the words
 saying what was done, and the name of the file written, or NIL when none was.
 PATH may name a file on another machine, /ssh:HOST:/path: the file is then
 made there through SFTP, readable by you alone (REMOTE-WRITE-FREE-FILE), and
 refused in a directory there that is evidence, as written or where it really
-is (REMOTE-DIRECTORY-EVIDENCE-WORDS). Called in the background. Complexity:
-O(what CONTENTS gives)."
-  (flet ((octets ()
-           (let ((made (funcall contents)))
-             (if (stringp made) (tuatara.text:string-octets made) made)))
-         (written (name) (values (format nil "Written to ~a" name) name)))
+is (REMOTE-DIRECTORY-EVIDENCE-WORDS), its pieces gathered first in a
+scratch file here with no name. Called in the background. Complexity:
+O(what CONTENTS gives); memory O(a piece) with PIECES."
+  (labels ((octets (made)
+             (if (stringp made) (tuatara.text:string-octets made) made))
+           (write-into (fd path)
+             ;; what CONTENTS gives, into FD; how many octets
+             (let ((size 0))
+               (flet ((put (made)
+                        (let ((octets (octets made)))
+                          (tuatara.io:write-octets fd octets :path path)
+                          (incf size (length octets)))))
+                 (if pieces (funcall contents #'put) (put (funcall contents))))
+               size))
+           (written (name) (values (format nil "Written to ~a" name) name)))
     (if (remote-name-p path)
         (multiple-value-bind (host there) (remote-name-parts path)
           (multiple-value-bind (directory name) (remote-path-directory-and-name there)
@@ -523,22 +539,20 @@ O(what CONTENTS gives)."
                   (let ((refusal (remote-directory-evidence-words host directory)))
                     (if refusal
                         (format nil "~a: nothing written" refusal)
-                        (let ((octets (octets)))
-                          (written (remote-name host
-                                                (tuatara.io:call-with-memory-file
-                                                 "copied out" octets
-                                                 (lambda (fd)
-                                                   (remote-write-free-file
-                                                    host (concatenate 'string directory name) fd
-                                                    (length octets)))))))))))))
+                        (let ((fd (tuatara.io:open-scratch-file (tuatara.io:scratch-directory nil))))
+                          (unwind-protect
+                               (let ((size (write-into fd "a scratch file")))
+                                 (sb-posix:lseek fd 0 sb-posix:seek-set)
+                                 (written (remote-name host (remote-write-free-file
+                                                             host (concatenate 'string directory name) fd size))))
+                            (sb-posix:close fd)))))))))
         (multiple-value-bind (directory name) (tuatara.io:new-file-target path "written" :type type)
           (if (null directory)
               name
-              (let ((octets (octets)))
-                (written (tuatara.io:call-with-free-file directory name
-                                                         (lambda (fd written)
-                                                           (tuatara.io:write-octets fd octets :path written)
-                                                           written)))))))))
+              (written (tuatara.io:call-with-free-file directory name
+                                                       (lambda (fd written)
+                                                         (write-into fd written)
+                                                         written))))))))
 
 (defun state-journal-or-beside (journal beside heading sum &key (most-octets (* 4 1024 1024)) (most-lines 200000))
   "The lines kept about a file of yours: those of the state journal at JOURNAL

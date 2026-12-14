@@ -29,37 +29,48 @@ of faces.")
 (defvar *colour-code-faces* (make-hash-table)
   "The faces each colour code is drawn in, by its colour as a number,
 #RRGGBB read as hexadecimal: (GROUND . TEXT), made the first time it is shown
-and forgotten as each theme is put in force, whose colours choose the text.")
+and kept for the session, the TEXT chosen again as each theme is put in force,
+whose colours choose it. Its count is what *COLOUR-CODES-MOST* bounds.")
 
 (defvar *colour-codes-shown* (make-hash-table :test 'eq :weakness :key)
   "For each window, the colour codes it was last found to show and what they
 were found from: a vector of its buffer, the buffer's version, the octets its
 rows showed (TUATARA.DISPLAY:NOTE-SHOWN-SPANS) and the ranges to paint.")
 
-(defun forget-colour-code-faces ()
-  "Forget the faces of the colour codes shown (*COLOUR-CODE-FACES*), and the
-codes each window was found to show with them (*COLOUR-CODES-SHOWN*): the text
-on each is chosen again from the theme now in force."
-  (clrhash *colour-code-faces*)
+(defun colour-code-text-face (code)
+  "The face of a colour code's text drawn on the colour CODE (\"#rrggbb\"): the
+window's text or ground colour, whichever stands further from it
+\(CONTRAST-RATIO), as the theme in force gives them; NIL when it gives
+neither."
+  (let* ((text (tuatara.display:face-attribute :default :fg))
+         (paper (tuatara.display:face-attribute :default :bg))
+         (on-text (or (and text (tuatara.display:contrast-ratio text code)) 0))
+         (on-paper (or (and paper (tuatara.display:contrast-ratio paper code)) 0))
+         (readable (if (>= on-text on-paper) text paper)))
+    (and readable (colour-face :fg readable))))
+
+(defun rechoose-colour-code-text ()
+  "Choose again the text of each colour code shown (*COLOUR-CODE-FACES*) from
+the theme now in force, and forget the codes each window was found to show
+\(*COLOUR-CODES-SHOWN*), so that they are painted with it. The colours kept
+stay counted against *COLOUR-CODES-MOST*. Complexity: O(colours kept)."
+  (maphash (lambda (colour faces)
+             (setf (cdr faces) (colour-code-text-face (format nil "#~(~6,'0x~)" colour))))
+           *colour-code-faces*)
   (clrhash *colour-codes-shown*))
 
 (defun colour-code-faces (colour)
   "The faces a colour code of COLOUR, a number #RRGGBB reads as, is drawn in:
 its ground in that colour and its text in the window's text or ground colour,
-whichever stands further from it (CONTRAST-RATIO), as two values; NIL when
-COLOUR is new and *COLOUR-CODES-MOST* colours have faces already.
+whichever stands further from it (COLOUR-CODE-TEXT-FACE), as two values; NIL
+when COLOUR is new and *COLOUR-CODES-MOST* colours have faces already.
 Complexity: O(1), and no garbage once made for COLOUR."
   (let ((faces (gethash colour *colour-code-faces*)))
     (when (and (null faces) (>= (hash-table-count *colour-code-faces*) *colour-codes-most*))
       (return-from colour-code-faces nil))
     (unless faces
-      (let* ((code (format nil "#~(~6,'0x~)" colour))
-             (text (tuatara.display:face-attribute :default :fg))
-             (paper (tuatara.display:face-attribute :default :bg))
-             (on-text (or (and text (tuatara.display:contrast-ratio text code)) 0))
-             (on-paper (or (and paper (tuatara.display:contrast-ratio paper code)) 0))
-             (readable (if (>= on-text on-paper) text paper)))
-        (setf faces (cons (colour-face :bg code) (and readable (colour-face :fg readable)))
+      (let ((code (format nil "#~(~6,'0x~)" colour)))
+        (setf faces (cons (colour-face :bg code) (colour-code-text-face code))
               (gethash colour *colour-code-faces*) faces)))
     (values (car faces) (cdr faces))))
 
@@ -129,4 +140,4 @@ of a file still being read paints nothing."
 colours and under the selection, and choose their text again as each theme is
 put in force."
   (add-highlight-function 'colour-codes-highlights :lasting)
-  (pushnew 'forget-colour-code-faces tuatara.display:*theme-applied-functions*))
+  (pushnew 'rechoose-colour-code-text tuatara.display:*theme-applied-functions*))

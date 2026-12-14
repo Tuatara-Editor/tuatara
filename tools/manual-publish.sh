@@ -51,7 +51,6 @@ case $status in
 esac
 git -C "$pages" rm -r -f --quiet --ignore-unmatch .
 cp -r "$site/." "$pages/"
-rm -f "$pages"/*-manual.pdf
 # GitHub Pages would otherwise run the pages through Jekyll
 touch "$pages/.nojekyll"
 git -C "$pages" add --all

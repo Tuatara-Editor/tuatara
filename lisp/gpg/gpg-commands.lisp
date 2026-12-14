@@ -149,17 +149,17 @@ none is left or the rest was stopped."
                (unless ended
                  (setf ended t)
                  (when finally (funcall finally))))
-             (from (rest)
-               (if (null rest)
+             (from (left)
+               (if (null left)
                    (end)
                    (let ((started nil))
                      (unwind-protect
                           (let ((*current-buffer* (if (live-buffer-p buffer) buffer (current-buffer))))
-                            (funcall start (first rest)
-                                     (lambda (done) (if done (from (rest rest)) (end))))
+                            (funcall start (first left)
+                                     (lambda (done) (if done (from (rest left)) (end))))
                             (setf started t))
                        (unless (or started ended)
-                         (message "Not done: ~{~a~^, ~}" (mapcar #'tuatara.io:native-file-name rest))
+                         (message "Not done: ~{~a~^, ~}" (mapcar #'tuatara.io:native-file-name left))
                          (end)))))))
       (from paths))))
 
@@ -644,8 +644,8 @@ else your key's (GPG-OWN-PASSPHRASE). NIL when gpg-agent's pinentry asks."
   (let ((buffer (current-buffer)))
     (check-writable buffer)
     (multiple-value-bind (start end) (region-or-error buffer)
-      (let ((plain (tuatara.text:rope-octets (tuatara.buffer:buffer-text buffer) :start start :end end))
-            (version (tuatara.buffer:buffer-version buffer)))
+      (let* ((version (tuatara.buffer:buffer-version buffer))
+             (plain (tuatara.text:rope-octets (tuatara.text:version-rope version) :start start :end end)))
         (run-gpg-work "signing the selection" (list "--clearsign" "--output" "-")
                       (lambda (output statuses ok said)
                         (if (and ok (gpg-status-p statuses "SIG_CREATED"))
@@ -718,16 +718,12 @@ before those of others, point on line POINT or kept."
            (let ((e (getf key :expires))) (if e (format-time "%F" e) ""))
            (or (getf key :name) "")))
    :sections t :section-title (lambda (section) (if (eq section :yours) "Yours" "Others'"))
-   :marked-by (lambda (key section) (declare (ignore section)) (gpg-key-id key))
+   :marked-by (lambda (key section) (declare (ignore section)) (getf key :id))
    :after (list (format nil "~%   ~[No keys~;1 key~:;~:*~d keys~], ~d yours~%" (length keys)
                         (count-if (lambda (key) (getf key :secret)) keys)))
    :point point
    :refill (lambda (b) (gpg-keys-show b :keep))
    :redraw (lambda (b) (gpg-keys-draw b keys :keep))))
-
-(defun gpg-key-id (key)
-  "The ID of KEY, one of GPG-KEYS: what a mark on it in the list of keys is kept by."
-  (getf key :id))
 
 (define-command gpg-keys-manager (:cursors :once)
   "List your GnuPG keys and those you have of others, in a section each: there

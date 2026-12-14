@@ -67,7 +67,7 @@ one of MARKERS, as a native name ending with a slash, or NIL; a marker with
 * or ? in it stands for every name it matches (GLOB-MATCH: *.sln). With
 BELOW-HOME, never the home directory (by any of its names), one above it or /."
   (let ((homes (and below-home (tuatara.io:home-directory-names))))
-    (loop for dir = (directory-name directory) then (and (string/= dir "/") (tuatara.io:parent-path dir))
+    (loop for dir = (directory-name directory) then (and (not (tuatara.io:top-path-p dir)) (tuatara.io:parent-path dir))
           while dir
           until (and below-home
                      (or (string= dir "/")

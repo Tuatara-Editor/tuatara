@@ -515,7 +515,8 @@ back as it is."
 
 (defparameter *open-address-schemes* '("http" "https" "ftp" "mailto")
   "The kinds of address, by the scheme they begin with, that OPEN-ADDRESS hands
-to another program: web and mail addresses. Any other kind, a file or smb address among them, is refused.")
+to another program: web and mail addresses. Any other kind, a file or smb
+address among them, is refused.")
 
 (defun address-scheme (address)
   "The scheme ADDRESS begins with, before its first colon, in lower case; an

@@ -864,6 +864,23 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
                                                 :file (merge-pathnames "x.txt" (user-homedir-pathname)))))
   (let ((buffer (tuatara.buffer:find-buffer "*home*"))) (when buffer (tuatara.buffer:kill-buffer buffer))))
 
+(define-test (command mode-line-directory-hides-nothing)
+  ;; a character that draws nothing in the directory's name is written as its code, as in the buffer's name
+  (let* ((directory (uiop:ensure-directory-pathname
+                     (merge-pathnames (format nil "tuatara-mode-line-~a-ev~aidence/"
+                                              (random 1000000) (code-char #x200B))
+                                      (uiop:temporary-directory))))
+         (path (merge-pathnames "notes.txt" directory)))
+    (ensure-directories-exist path)
+    (with-open-file (o path :direction :output) (write-string "text" o))
+    (unwind-protect
+         (multiple-value-bind (f editor) (run-keys "" :file path :width 200)
+           (let ((line (tuatara.frontend.fake:fake-screen-line f 6)))
+             (true (search "ev<200B>idence/" line) "~s" line)
+             (false (find (code-char #x200B) line)))
+           (tuatara.buffer:kill-buffer (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
+      (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))))
+
 (define-modal-test (command modified-indicator)
   ;; the modal state first, the sign of the buffer's jobs, then [-], [*] or [%], then the name
   (multiple-value-bind (f editor) (run-keys "" :text "abc")
@@ -894,6 +911,12 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
       ;; C-h e shows it
       (is string= "*Messages*" (tuatara.buffer:buffer-name (session-buffer editor)))
       (true (tuatara.frontend.fake:fake-frame-showing f "C-c is undefined [2 times]"))))
+  ;; a message that only looks like a count is itself, once
+  (flet ((repeats (line) (multiple-value-list (tuatara.command::message-repeats line))))
+    (is equal '("a [3x times]" 1) (repeats "a [3x times]"))
+    (is equal '("a [+3 times]" 1) (repeats "a [+3 times]"))
+    (is equal '("a [ times]" 1) (repeats "a [ times]"))
+    (is equal '("a" 12) (repeats "a [12 times]")))
   ;; it keeps *MESSAGES-KEPT* lines, the oldest going first
   (let ((tuatara.command:*messages-kept* 3))
     (let ((old (tuatara.buffer:find-buffer "*Messages*"))) (when old (tuatara.buffer:kill-buffer old)))
@@ -1077,6 +1100,22 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
     (true (tuatara.frontend.fake:fake-frame-showing f "kills this one" "quits"))
     (true (loop for screen in (tuatara.frontend.fake::fake-history f)
                 thereis (some (lambda (row) (uiop:string-prefix-p "M-x" row)) screen)))
+    (tuatara.buffer:kill-buffer b)))
+
+(define-test (command drawing-fails-cursor-after-wide-text)
+  ;; on the frame saying a window cannot be shown, the minibuffer's cursor stands after wide characters typed
+  (let* ((f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 10))
+         (cursors '())
+         (b (let ((old (tuatara.buffer:find-buffer "*broken*"))) (when old (tuatara.buffer:kill-buffer old))
+              (tuatara.buffer:make-buffer "*broken*" :text (format nil "one~%two~%")))))
+    (setf (tuatara.buffer:buffer-local b :line-prefix-function)
+          (lambda (&rest args) (declare (ignore args)) (error "broken 10108")))
+    (tuatara.frontend.fake:fake-queue-keys f "M-x 名 前")
+    (tuatara.frontend.fake:fake-queue-event f (lambda () (push (tuatara.frontend.fake:fake-cursor f) cursors)))
+    (tuatara.frontend.fake:fake-queue-keys f "C-g C-g")
+    (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults :buffer b)
+    (true (tuatara.frontend.fake:fake-frame-showing f "This window cannot be shown" "10108"))
+    (is equal '((9 . 8)) cursors)
     (tuatara.buffer:kill-buffer b)))
 
 (define-test (command failing-mode-line-and-pictures-leave-the-window-shown)
@@ -2473,3 +2512,8 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
   (with-messages-said (said)
     (tuatara.command::call-with-guard (lambda () (error "Out of order")) 'jobs-tick nil)
     (true (search "Error in jobs-tick: Out of order" (said)) "~a" (said))))
+
+(define-test (command core-commands-named-or-refused)
+  ;; the minibuffer's and menus' commands are named as strings; a name that is no command is an error, not NIL
+  (is equal '(tuatara.command::minibuffer-finish) (tuatara.defaults::core-commands "MINIBUFFER-FINISH"))
+  (fail (tuatara.defaults::core-commands "MINIBUFFER-NO-SUCH-COMMAND")))

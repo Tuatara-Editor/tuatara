@@ -68,7 +68,7 @@ for; none when there are none."
 written, roles and all: a property list, each attribute as the last setting
 of it leaves it."
   (let ((attributes '()))
-    (loop repeat 16
+    (loop for depth below 16
           for source = theme then (tuatara.display:theme-source source)
           while source
           do (dolist (setting (reverse (tuatara.display:theme-settings source)))

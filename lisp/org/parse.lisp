@@ -543,8 +543,13 @@ asked about again at these places, and refuses where one is NIL."
     (nreverse found)))
 
 (defun org-headline-titled (tree title)
-  "The first headline of TREE whose title, as written, is TITLE; NIL for none."
-  (find title (org-headlines tree) :key (lambda (h) (org-property h :raw-value)) :test #'string=))
+  "The first headline of TREE whose title is TITLE, as written or as a link
+searches for it (ORG-LINK-SEARCH-WORDS: no statistics cookie, one space between
+words); NIL for none."
+  (let ((words (org-link-search-words title)))
+    (flet ((raw (h) (org-property h :raw-value)))
+      (or (find title (org-headlines tree) :key #'raw :test #'string=)
+          (find words (org-headlines tree) :key (lambda (h) (org-link-search-words (raw h))) :test #'string=)))))
 
 (defun org-headline-on-line (tree text position)
   "The headline whose line holds the character POSITION of TEXT, or NIL."

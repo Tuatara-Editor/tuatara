@@ -39,11 +39,16 @@ cd "$(dirname "$0")/.."
 . tools/grammar-build.sh
 iterations=200 hostile="" seed="${FUZZ_SEED:-$(date +%s)}"
 counted=""
+usage() {
+  echo "Usage: tools/fuzz-grammars.sh [-n ITERATIONS] [NAME...]" >&2
+  echo "       tools/fuzz-grammars.sh --hostile [-n ROUNDS] [--seed SEED] [NAME...]" >&2
+  exit 2
+}
 while [ $# -gt 0 ]; do
   case "$1" in
     --hostile) hostile=1 ;;
-    -n) iterations=$2 counted=1; shift ;;
-    --seed) seed=$2; shift ;;
+    -n) [ $# -ge 2 ] || usage; iterations=$2 counted=1; shift ;;
+    --seed) [ $# -ge 2 ] || usage; seed=$2; shift ;;
     *) break ;;
   esac
   shift

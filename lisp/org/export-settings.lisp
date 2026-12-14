@@ -712,10 +712,7 @@ so that other programs exporting the note as Org leave the drawers out too."
                                     (1+ (or (position #\Newline text :start (org-node-begin node))
                                             (1- (length text)))))))
                          (org-node-begin node)))
-                 ;; after a last line with no newline
-                 (drawer (if (and (= at (length text)) (plusp at) (char/= (char text (1- at)) #\Newline))
-                             (concatenate 'string (string #\Newline) drawer)
-                             drawer)))
+                 (drawer (concatenate 'string (org-text-lead-newline text at) drawer)))
             (org-replace-chars parse at at drawer :point (+ at (search ":EXPORT:" drawer) (length ":EXPORT:") 1))
             (let ((said (org-export-hide-drawers-option buffer)))
               (message "An :EXPORT: drawer for this ~(~a~): change auto to what you want (~a)~@[; ~a~]"

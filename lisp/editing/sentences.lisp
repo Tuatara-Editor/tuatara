@@ -135,10 +135,21 @@ back than the longest abbreviation, and makes nothing."
             (unless (and before (or (alphanumericp before) (char= before #\_)))
               (return t))))))))
 
-(defun abbreviation-ending-p (text)
-  "True when TEXT, a word or a line's text up to a full stop, ends in an
-abbreviation in force (SENTENCE-ABBREVIATIONS-IN-FORCE: ABBREVIATION-ENDS-P)."
-  (abbreviation-ends-p (lambda (i) (and (>= i 0) (char text i))) (length text)))
+(defun abbreviation-ending-p (text &key (end (length text)))
+  "True when TEXT before END (its end unless given, never past it), a word or
+a line's text with the full stop after the abbreviation, ends in an
+abbreviation in force (SENTENCE-ABBREVIATIONS-IN-FORCE:
+*SENTENCE-ABBREVIATIONS*, *EXTRA-SENTENCE-ABBREVIATIONS*,
+*REMOVED-SENTENCE-ABBREVIATIONS*), as \"Dr.\" and \"e.g.\" do, after a
+character that is no part of a word (no letter, digit or _) or TEXT's start:
+a full stop there ends no sentence. So for the full stop at I of TEXT, END is
+I plus one. Complexity: O(a), a the length of the longest abbreviation;
+nothing is made, once the abbreviations are read after a change of the
+settings."
+  (setf end (min end (length text)))
+  (flet ((char-at (i) (and (>= i 0) (char text i))))
+    (declare (dynamic-extent #'char-at))
+    (abbreviation-ends-p #'char-at end)))
 
 (defun abbreviation-before-p (buffer position)
   "True when the text of BUFFER's line before POSITION, just after a full stop,

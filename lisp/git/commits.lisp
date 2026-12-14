@@ -48,12 +48,15 @@ says of the commit: it and all after it are left out of the message.")
 (defun git-commit-text (message staged doing)
   "The text a commit's message is written in: MESSAGE (empty for a new one),
 then *GIT-COMMIT-COMMENTS-LINE* and comments saying how it is committed,
-that DOING it (Committing what is staged) is what C-c C-c does, and the files
-STAGED, each (PATH KIND)."
-  (format nil "~a~%~%~a~%# C-c C-c: ~a. C-c C-k gives it up.~%#~%~
-               ~:[# Nothing staged.~%~;# Staged:~%~:*~{#   ~{~10a ~a~}~%~}~]"
-          message *git-commit-comments-line* doing
-          (mapcar (lambda (f) (list (second f) (escape-controls (first f)))) staged)))
+that DOING it (Committing what is staged) is what
+\\<git-commit-mode>\\[git-commit-finish] does, and the files STAGED, each (PATH
+KIND); none listed when STAGED is :NONE, as for a note."
+  (format nil "~a~%~%~a~%# ~a: ~a. ~a gives it up.~%~
+               ~:[#~%~:[# Nothing staged.~%~;# Staged:~%~:*~{#   ~{~10a ~a~}~%~}~]~;~]"
+          message *git-commit-comments-line*
+          (substitute-command-keys "\\<git-commit-mode>\\[git-commit-finish]") doing
+          (substitute-command-keys "\\<git-commit-mode>\\[git-commit-cancel]") (eq staged :none)
+          (and (listp staged) (mapcar (lambda (f) (list (second f) (escape-controls (first f)))) staged))))
 
 (defun git-commit-message (text)
   "The message TEXT, a commit's message buffer's (GIT-COMMIT-TEXT), holds:
@@ -69,7 +72,9 @@ of C-c C-c; the commit then takes ARGUMENTS too. A message begun already for
 the repository is shown as it is, with the arguments it was begun with."
   (let ((buffer (git-buffer-of top 'git-commit-mode)))
     (if buffer
-        (progn (message "A commit's message is begun already: C-c C-c commits it, C-c C-k gives it up")
+        (progn (message "A commit's message is begun already: ~a"
+                        (substitute-command-keys
+                         "\\<git-commit-mode>\\[git-commit-finish] commits it, \\[git-commit-cancel] gives it up"))
                (pop-to-buffer buffer :other t))
         (git-edit-buffer "*git commit: ~a*" top 'git-commit-mode (git-commit-text message staged doing) 0
                          'git-commit-arguments arguments))))
@@ -178,13 +183,16 @@ refused), nothing more is done: git would take the message as it was."
 the message left out, a line beginning with # in the message kept),
 as git commit does with your settings (a signature among them) and the
 arguments the commit was begun with (--amend for an amended one), and close it.
-In a message git asked the editor for (git commit run in a terminal, Tuatara
-its editor), save it and end the editor git started, so that git goes on."
+In a note on a commit (\\[git-notes-edit]), write the note. In a message git
+asked the editor for (git commit run in a terminal, Tuatara its editor), save
+it and end the editor git started, so that git goes on."
   (let* ((buffer (current-buffer))
          (top (git-here))
-         (message (git-commit-message (tuatara.buffer:buffer-string buffer))))
+         (message (git-commit-message (tuatara.buffer:buffer-string buffer)))
+         (note-on (tuatara.buffer:buffer-local buffer 'git-note-on)))
     (cond ((and (null top) (git-message-file-p buffer)) (git-message-file-done buffer))
           ((null top) (message "Not a commit's message: save it, and git takes it"))
+          (note-on (git-note-finish buffer top note-on message))
           ((zerop (length (string-trim '(#\Space #\Newline #\Tab) message))) (message "No message: not committed"))
           (t (git-run "Committing" top
                       (list* "commit" "--cleanup=whitespace" "-F" "-"
@@ -198,12 +206,15 @@ its editor), save it and end the editor git started, so that git goes on."
                               (when (live-buffer-p buffer) (tuatara.buffer:kill-buffer buffer))))))))
 
 (define-command git-commit-cancel (:cursors :once)
-  "Give up this commit's message: nothing is committed. In a message git
+  "Give up this commit's message: nothing is committed; in a note, nothing is
+written. In a message git
 asked the editor for, end the editor git started with an error, so that git
 makes nothing (Aborting commit)."
   (if (and (null (git-here)) (git-message-file-p (current-buffer)))
       (git-message-file-done (current-buffer) :give-up t)
-      (git-give-up :git-top "Not committed" "Not a commit's message written here")))
+      (git-give-up 'git-commit-mode
+                   (if (tuatara.buffer:buffer-local (current-buffer) 'git-note-on) "No note written" "Not committed")
+                   "Not a commit's message written here")))
 
 (define-menu git-commit-menu (:title "Commit" :show git-menu-shows-p :note git-menu-note)
   "Open the commit menu: write a commit, amend, reword or extend the last

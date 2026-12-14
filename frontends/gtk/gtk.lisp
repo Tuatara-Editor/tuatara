@@ -237,11 +237,15 @@ clipboard; NIL until it is watched.")
 
 (defun window-data (f)
   "The data GTK hands F's callbacks: a number standing for F, given the first
-time it is asked for, by which they find F again (DATA-WINDOW)."
+time it is asked for, by which they find F again (DATA-WINDOW). Threads asking
+at once are all given the one number."
   (sb-sys:int-sap (or (gtk-handle f)
                       (let ((handle (1+ (sb-ext:atomic-incf (car *window-count*)))))
-                        (setf (gethash handle *windows*) f
-                              (gtk-handle f) handle)))))
+                        ;; found before the number is handed out; a thread that lost the race takes the other's
+                        (setf (gethash handle *windows*) f)
+                        (let ((before (sb-ext:compare-and-swap (slot-value f 'handle) nil handle)))
+                          (cond ((null before) handle)
+                                (t (remhash handle *windows*) before)))))))
 
 (defun data-window (data)
   "The frontend whose number GTK handed a callback as DATA (WINDOW-DATA), or

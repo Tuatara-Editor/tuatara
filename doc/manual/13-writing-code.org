@@ -295,8 +295,9 @@ example. =*auto-close-delimiters*= says which are paired. Its default,
 
 /Putting a pair round something./ Select some text and press ~M-(~
 (=insert-pair=) to put brackets round it. With nothing selected it writes an
-empty pair with the cursor inside. On text that has the pair already, it takes
-it off. ~M-x delete-pair~ takes away the pair round the expression after the
+empty pair with the cursor inside, a space before it after a word or a closing
+bracket and a space after it before a word or an opening bracket. On text that
+has the pair already, it takes it off. ~M-x delete-pair~ takes away the pair round the expression after the
 cursor and keeps what was inside.
 
 Selecting is just as direct. In NORMAL state ~m a~ selects a pair with what is
@@ -587,7 +588,9 @@ key. ~C-c i~ shows /inlay hints/: the types of variables and the names of the
 parameters a call fills in, written faint. ~C-c S~ colours each name by what the
 server says it is, a parameter, a field, a macro, over the usual colours. ~C-c
 K~ shows /code lenses/, short notes such as =3 references= or =Run test= at the
-end of a line, and ~C-c k~ runs the one on the current line. A server that has
+end of a line, and ~C-c k~ runs the one on the current line. A control
+character or a character that draws nothing in a hint or a lens shows as its
+mark, =^I= or =<200B>=, so that a server's text hides nothing. A server that has
 not answered such a command after five minutes is given up on, and a change it
 asks to make after that is asked about first. Their settings are
 =*lsp-inlay-hints*=, =*lsp-semantic-tokens*= and =*lsp-code-lenses*=, which say
@@ -919,17 +922,20 @@ buffer =*lisp-scratch*= (~M-x lisp-scratch~) and your init file.
 - ~C-j~ (=eval-print-last-expression=) in =*lisp-scratch*= runs the expression
   and writes its value into the buffer.
 - ~M-:~ (=eval-expression=) works anywhere. It asks for an expression, shows its
-  value, and runs only what you typed.
+  value, and runs only what you typed. In a window as in a terminal, a float
+  divided by zero or grown past its range is an error, never an infinity.
 - ~C-c C-m~ (=lisp-macroexpand=) shows a macro call expanded once,
   laid out in a window of its own, and ~C-c M-m~ expanded all the way down.
   Expanding only looks: a call holding =#.=, =#S=, =#A=, =#P= or =#*= with a
-  count above 1024, a call longer than 64 KB or with more than 200 brackets
-  open at once, a =macrolet=, or an operator the expander would run (=compiler-let= and
-  SBCL's own special operators), anywhere in it and inside a backquote's
-  commas too, is not expanded, and the echo area says why. Reading the call
-  adds no names to any package: a name written with its package
-  (=package::name=) that the package does not have yet is refused. Keywords
-  are made as any reading makes them.
+  count above 1024, a call longer than 64 KB or nested more than 200 deep
+  (each bracket open counts, and each quote, backquote or comma before an
+  expression), a =macrolet=, or an operator the expander would run
+  (=compiler-let= and SBCL's own special operators), anywhere in it and
+  inside a backquote's commas too, is not expanded, and the echo area says
+  why; so is a number too large for its kind of float. Reading the call adds
+  no names to any package: a name written with its package (=package::name=)
+  that the package does not have yet is refused. Keywords are made as any
+  reading makes them. An expansion too deep to print says so in its window.
 
 A file opened safely (chapter 12) runs nothing: the keys say so and do nothing.
 
@@ -1038,9 +1044,11 @@ that has none yet, on a line of its own and indented like its =\begin=. A
 inside a =verbatim=, =lstlisting=, =minted= or =comment= environment. When
 every environment before the cursor is closed, it says so. Where those
 environments lie is read once, the first time, and kept: after that only the
-text changed since is read again. ~C-g~ stops that first reading in a long
-file, and the next ~C-c ]~ goes on from where it stopped. Both keys work in
-NORMAL and INSERT state.
+text changed since is read again. In a file with more than 4 MB before the
+cursor still to read, that reading is a job in the background (the P sign
+shows it): the key waits for it, saying =Looking for verbatim text...=, and
+~C-g~ stops the waiting while the job goes on. Both keys work in NORMAL and
+INSERT state.
 
 #+table: commands latex-insert-environment latex-close-environment
 
@@ -1055,8 +1063,11 @@ note (see "Formulas as pictures" in the Org chapter): =$...$= and =\(...\)=
 in the line, =\[...\]=, =$$...$$= and the environments of equations
 (=equation=, =align=, =gather=, =multline= and the like) centred on rows of
 their own when they stand alone on their lines. Only the body is read, after
-=\begin{document}=, never a comment or a =verbatim= environment. The
-formulas are drawn after the file's own preamble, so its macros work in
+=\begin{document}=, never a comment or a =verbatim= environment; in a file
+with more than 4 MB to read for those environments before the formulas, they
+appear once a job in the background has read it. A file whose lines end in
+CR LF has its paragraphs as any other: a formula never goes past a blank line.
+The formulas are drawn after the file's own preamble, so its macros work in
 them; when the sandbox cannot set that preamble (it takes in a package of
 your own beside the file), they are drawn after =*formula-preamble*=
 instead.

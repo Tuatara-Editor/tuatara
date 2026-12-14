@@ -13,7 +13,7 @@ import sys
 import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import HELIX, ROOT, helix_commit, lisp_list, lisp_option, lisp_string
+from common import HELIX, ROOT, helix_commit, lisp_list, lisp_option, lisp_string, lisp_string_option
 
 HELIX_COMMIT = helix_commit()
 
@@ -31,29 +31,6 @@ UNDEFINED = {"haxe-language-server"}
 
 WIDTH = 120
 INDENT = 5  # an entry's lines after its first, within the list four columns in
-
-
-def lisp_text(key, text):
-    """The option KEY with the string TEXT, on one line when it fits WIDTH
-columns at INDENT, else as #.(concatenate 'string ...) of pieces, a line each,
-the lines after the first set in under the first piece, each cut after a
-comma, else after a brace, a bracket or a colon."""
-    one = f":{key} " + lisp_string(text)
-    if INDENT + len(one) + 1 <= WIDTH:
-        return one
-    head = f":{key} #.(concatenate 'string "
-    room = WIDTH - INDENT - len(head) - 2
-    pieces, piece = [], ""
-    for ch in text:
-        if len(lisp_string(piece + ch)) > room:
-            # after a comma where there is one, else after an opening brace or bracket or a colon, never
-            # in a word
-            cut = piece.rfind(",") + 1 or max(piece.rfind(c) for c in "{[:") + 1 or len(piece)
-            pieces.append(piece[:cut])
-            piece = piece[cut:]
-        piece += ch
-    pieces.append(piece)
-    return head + ("\n" + " " * (INDENT + len(head))).join(lisp_string(p) for p in pieces) + ")"
 
 
 def entry(parts):
@@ -90,7 +67,8 @@ def main():
             if config.get("hostInfo") == "helix":
                 config["hostInfo"] = "tuatara"  # servers shape their behaviour by the client's name
             config.pop("isHttpEnabled", None)  # metals would serve a web page on a port of its own
-            parts.append(lisp_text("options", json.dumps(config, separators=(",", ":"), ensure_ascii=False)))
+            parts.append(lisp_string_option("options", json.dumps(config, separators=(",", ":"), ensure_ascii=False),
+                                            indent=INDENT, width=WIDTH))
         if server.get("environment"):
             parts.append(":environment " + lisp_list(f"{k}={v}" for k, v in sorted(server["environment"].items())))
         servers.append(entry(parts))

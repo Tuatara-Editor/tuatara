@@ -60,7 +60,7 @@ paragraph. Complexity: O(length of TEXT)."
                        ;; \\R{...}, a line break and then letters, or a call in a comment: nothing hidden
                        (setf at open)
                        (let* ((inside-end (if (eq close :unclosed)
-                                              (or (cl-ppcre:scan "\\n[ \\t]*\\n" text :start open) (length text))
+                                              (or (cl-ppcre:scan *latex-blank-line* text :start open) (length text))
                                               close))
                               (end (if (eq close :unclosed) inside-end (1+ close))))
                          (push (list start end (latex-plain-text (subseq text open inside-end))
@@ -225,8 +225,10 @@ TEXT)."
              (i 0)
              (command-end -1))
         (labels ((put (chars from to)
-                   (loop for c across chars
-                         do (vector-push-extend c out) (vector-push-extend from starts) (vector-push-extend to ends)))
+                   ;; CHARS a character, or a string of them, standing for TEXT from FROM below TO
+                   (flet ((put-one (c)
+                            (vector-push-extend c out) (vector-push-extend from starts) (vector-push-extend to ends)))
+                     (if (characterp chars) (put-one chars) (loop for c across chars do (put-one c)))))
                  (mark-p (c) (member (sb-unicode:general-category c) '(:mn :mc :me)))
                  (last-name-p ()
                    ;; a letter before, not the end of a command's name
@@ -244,7 +246,7 @@ TEXT)."
                                     (let ((end (if (alpha-char-p (char text (1+ i)))
                                                    (or (position-if-not #'alpha-char-p text :start (1+ i)) n)
                                                    (+ i 2))))
-                                      (loop for k from i below end do (put (string (char text k)) k (1+ k)))
+                                      (loop for k from i below end do (put (char text k) k (1+ k)))
                                       (setf command-end (fill-pointer out))
                                       end)))))
                      ((#\{ #\}) (let ((end (or (position-if-not (lambda (c) (find c "{}")) text :start i) n)))
@@ -260,10 +262,10 @@ TEXT)."
                           (code (char-code c))
                           (cluster-end (or (position-if-not #'mark-p text :start (1+ i)) n)))
                      (setf i (cond ((and (eq kind :latex) (< code 128) (latex-step c)))
-                                   ((and (< code 128) (= cluster-end (1+ i))) (put (string c) i (1+ i)) (1+ i))
+                                   ((and (< code 128) (= cluster-end (1+ i))) (put c i (1+ i)) (1+ i))
                                    ((tuatara.display:invisible-code-p code) (1+ i))
-                                   ((find code '(#x2018 #x2019 #x02BC)) (put "'" i (1+ i)) (1+ i))
-                                   ((find code '(#x2010 #x2011)) (put "-" i (1+ i)) (1+ i))
+                                   ((find code '(#x2018 #x2019 #x02BC)) (put #\' i (1+ i)) (1+ i))
+                                   ((find code '(#x2010 #x2011)) (put #\- i (1+ i)) (1+ i))
                                    (t (put (sb-unicode:normalize-string (subseq text i cluster-end) :nfkc)
                                            i cluster-end)
                                       cluster-end))))))
@@ -281,6 +283,12 @@ word in lower case: a table of lists of positions, latest first."
                  (incf i)))
     table))
 
+(defun needle-blank-p (c)
+  "True when C, a character of a hidden text looked for, is a blank, which
+matches any run of blanks where the text is looked for (REDACTION-NEEDLE-END):
+a tab, a line end, a space or one of Unicode's other spaces."
+  (or (find c '(#\Tab #\Newline #\Return)) (eq (sb-unicode:general-category c) :zs)))
+
 (defun redaction-needle-end (needle text at kind)
   "Where NEEDLE, a hidden text looked for, ends when it stands at AT of TEXT,
 a file of KIND (:ORG or :LATEX), its characters compared in any case and a
@@ -288,21 +296,20 @@ run of blanks in it matching any run there of spaces (no-break spaces and
 Unicode's others too) and line ends, in LaTeX of ties (~), spaces such as
 \\, and comments too; NIL when it does not stand there."
   (let ((i 0) (j at) (m (length needle)) (n (length text)))
-    (labels ((blank-p (c) (or (find c '(#\Tab #\Newline #\Return)) (eq (sb-unicode:general-category c) :zs)))
-             (blanks-end (j)
-               (loop while (< j n)
-                     do (let ((c (char text j)))
-                          (cond ((blank-p c) (incf j))
-                                ((not (eq kind :latex)) (return))
-                                ((char= c #\~) (incf j))
-                                ((and (char= c #\\) (< (1+ j) n) (find (char text (1+ j)) " ,;:!")) (incf j 2))
-                                ((char= c #\%) (setf j (or (position #\Newline text :start j) n)))
-                                (t (return)))))
-               j))
+    (flet ((blanks-end (j)
+             (loop while (< j n)
+                   do (let ((c (char text j)))
+                        (cond ((needle-blank-p c) (incf j))
+                              ((not (eq kind :latex)) (return))
+                              ((char= c #\~) (incf j))
+                              ((and (char= c #\\) (< (1+ j) n) (find (char text (1+ j)) " ,;:!")) (incf j 2))
+                              ((char= c #\%) (setf j (or (position #\Newline text :start j) n)))
+                              (t (return)))))
+             j))
       (loop
         (cond ((= i m) (return j))
-              ((blank-p (char needle i))
-               (loop while (and (< i m) (blank-p (char needle i))) do (incf i))
+              ((needle-blank-p (char needle i))
+               (loop while (and (< i m) (needle-blank-p (char needle i))) do (incf i))
                (let ((after (blanks-end j)))
                  (when (= after j) (return nil))
                  (setf j after)))
@@ -332,10 +339,14 @@ hundreds of hidden texts is looked through at once."
                  (let ((low (bisect (mid 0 (length starts)) (<= (aref starts mid) position))))
                    (and (plusp low) (< position (aref ends (1- low))))))
                (places (needle)
-                 ;; where NEEDLE may stand: where its first word does, else anywhere it is
-                 (let ((first-end (or (position-if-not #'name-char-p needle) (length needle))))
-                   (if (plusp first-end)
-                       (gethash (string-downcase (subseq needle 0 first-end)) words)
+                 ;; where NEEDLE may stand: where its first word does, the characters before that word in it
+                 ;; (@ of @otago) before; anywhere it is when it has no word, or blanks before its first
+                 (let* ((first (position-if #'name-char-p needle))
+                        (first-end (and first (or (position-if-not #'name-char-p needle :start first)
+                                                  (length needle)))))
+                   (if (and first (notany #'needle-blank-p (subseq needle 0 first)))
+                       (loop for at in (gethash (string-downcase (subseq needle first first-end)) words)
+                             when (<= first at) collect (- at first))
                        (loop for at = (search needle folded :test #'char-equal)
                              then (search needle folded :test #'char-equal :start2 (1+ at))
                              while at collect at)))))
@@ -565,7 +576,8 @@ none. Only *MACRO-CALL-REACH* octets on either side of POINT are looked at."
   (multiple-value-bind (text base at) (text-around buffer point)
     (flet ((octet (char) (+ base (tuatara.text:string-octet-length text :end char))))
       ;; the calls begun before point, the nearest first: the first whole call holds point or none does
-      (loop for open = (search "{{{" text :end2 (min (length text) (1+ at)) :from-end t)
+      ;; point on one of the braces opening a call is in it too
+      (loop for open = (search "{{{" text :end2 (min (length text) (+ at 3)) :from-end t)
               then (and (plusp open) (search "{{{" text :end2 open :from-end t))
             while open
             do (multiple-value-bind (start end rs re)
@@ -601,6 +613,13 @@ lines declare, with what it stands for."
             (loop for (name . body) in declared
                   collect (make-candidate name :annotation (format nil "declared: ~a" body))))))
 
+(defun macro-argument-text (text name)
+  "TEXT written as the one argument of a call of the macro NAME: for a macro
+declared with #+macro:, each comma not after a backslash written \\, so that
+the text is not split at it; for R and P, which take their whole text, as it
+is."
+  (if (org-hiding-kind name) text (cl-ppcre:regex-replace-all "(?<!\\\\)," text "\\\\,")))
+
 (defvar *org-last-macro* "R"
   "The macro \\[org-macro-wrap] wrapped text in last, offered first the next time.")
 
@@ -608,7 +627,8 @@ lines declare, with what it stands for."
   "In an Org note, wrap the selection, or the word at point, in a macro chosen
 from a list: R, {{{R(John Otago)}}}, hidden in the enhanced export's PDF as a
 black box; P, hidden there only with #+options: protect:t; or one the note
-declares with a #+macro: line, what it stands for shown beside it. A word is
+declares with a #+macro: line, what it stands for shown beside it, each
+comma of the text written \\, there so that it stays one argument. A word is
 a name, an address as 90.233.1.40, a mail address or a path. On text in a
 call already, change the call to another macro; \\[org-macro-unwrap] takes
 the call away. While reading, a call shows as its text, in the face
@@ -627,7 +647,8 @@ the call away. While reading, a call shows as its text, in the face
           (let ((chosen (completing-read (format nil "Change {{{~a(...)}}} to: " name)
                                          (org-macro-choices buffer)
                                          :require-match t :keep-order t)))
-            (tuatara.buffer:buffer-replace buffer start end (format nil "{{{~a(~a)}}}" chosen inside))
+            (tuatara.buffer:buffer-replace buffer start end
+                                           (format nil "{{{~a(~a)}}}" chosen (macro-argument-text inside chosen)))
             (drop-selection)
             (setf (tuatara.buffer:buffer-point buffer) start
                   *org-last-macro* chosen)
@@ -642,7 +663,8 @@ the call away. While reading, a call shows as its text, in the face
                     (let ((chosen (completing-read "Wrap in: " (org-macro-choices buffer) :require-match t :keep-order t
                                                    :default *org-last-macro*)))
                       (let ((after (tuatara.buffer:buffer-replace buffer start end
-                                                                  (format nil "{{{~a(~a)}}}" chosen inside))))
+                                                                  (format nil "{{{~a(~a)}}}" chosen
+                                                                          (macro-argument-text inside chosen)))))
                         (drop-selection)
                         (setf *org-last-macro* chosen
                               (tuatara.buffer:buffer-point buffer) after)
@@ -650,16 +672,18 @@ the call away. While reading, a call shows as its text, in the face
 
 (define-command org-macro-unwrap ()
   "In an Org note, take away the macro call point is in, its text left as it
-was: {{{R(John Otago)}}} becomes John Otago. \\[org-macro-wrap] wraps text again."
+was: {{{R(John Otago)}}} becomes John Otago, a comma written \\, a comma
+again. \\[org-macro-wrap] wraps text again."
   (let* ((buffer (current-buffer))
          (call (macro-call-at buffer (tuatara.buffer:buffer-point buffer))))
     (if (null call)
         (message "Point is in no macro call with text to leave")
         (destructuring-bind (start end name inside) call
-          (tuatara.buffer:buffer-replace buffer start end inside)
-          (drop-selection)
-          (setf (tuatara.buffer:buffer-point buffer) start)
-          (message "~a: the call of ~a taken away" inside name)))))
+          (let ((text (cl-ppcre:regex-replace-all "\\\\," inside ",")))
+            (tuatara.buffer:buffer-replace buffer start end text)
+            (drop-selection)
+            (setf (tuatara.buffer:buffer-point buffer) start)
+            (message "~a: the call of ~a taken away" text name))))))
 
 (defun install-redactions ()
   "Give *Redactions* the keys of a list whose entries are opened, offer

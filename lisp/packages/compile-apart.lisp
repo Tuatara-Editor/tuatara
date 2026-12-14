@@ -17,11 +17,13 @@ last ones, to say why it failed.")
 
 (defun note-package-compiling (file)
   "As FILE, of a package, is about to be compiled: an error while the editor
-waits for a package to load (*PACKAGE-COMPILING* :REFUSED), for FILE changed
-after the package was compiled apart; said on the output the first time in
+waits for a package to load (*PACKAGE-COMPILING* :REFUSED) or in a sandbox call
+\(:SANDBOX), for FILE changed after the package was compiled; said on the output the first time in
 a process compiling a package apart (:APART)."
   (case *package-compiling*
     (:refused (refuse "~a changed while the package was being compiled; it loads as changed the next time it is loaded"
+                      (abbreviated-path (tuatara.io:native file))))
+    (:sandbox (refuse "~a changed since the package was loaded: load the package again before running it here"
                       (abbreviated-path (tuatara.io:native file))))
     (:apart (format t "~&~a~%" *package-compiling-line*)
             (finish-output)
@@ -96,7 +98,7 @@ its path, or NIL when it could not be made, why in *Messages*."
   (let ((core (format nil "~acompiler-~36r.core" (package-cache)
                       (sxhash (uiop:native-namestring (asdf:system-source-directory :tuatara))))))
     (sb-thread:with-mutex (*compiler-core-lock*)
-      (or (and (probe-file core) core)
+      (or (and (native-path-exists-p core) core)
           (let ((temporary (format nil "~a.~d.~a.new" core (sb-posix:getpid) (tuatara.io:random-name))))
             ;; made here too: nothing else may have made it yet (a sandbox call before any package loaded)
             (tuatara.io:ensure-private-directory (package-cache))
@@ -115,7 +117,7 @@ its path, or NIL when it could not be made, why in *Messages*."
                                              :toplevel (find-symbol \"COMPILER-CORE-TOPLEVEL\" \"TUATARA.PACKAGES\"))"
                                         temporary))
                  :seconds 600 :environment (package-child-environment nil nil))
-              (cond ((and ok (probe-file temporary))
+              (cond ((and ok (native-path-exists-p temporary))
                      (sb-posix:chmod temporary #o600)
                      (sb-posix:rename temporary core)
                      core)

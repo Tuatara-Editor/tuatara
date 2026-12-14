@@ -247,6 +247,24 @@ the editor TUATARA.COMMAND:*EDITOR* is bound to."
     (is eq 'later-command
         (tuatara.command::keymaps-lookup (list menu later) (tuatara.frontend:parse-key-sequence "b")))))
 
+(define-test (keys-in-text keys-behind-a-command-cannot-be-typed)
+  ;; a later keymap's longer key is not reached when an earlier one runs a command, or takes the key away, on the way
+  (let ((mode (tuatara.command:make-keymap :name "mode"))
+        (global (tuatara.command:make-keymap :name "global")))
+    (tuatara.command:define-keys mode '(("g" mode-g-command) ("C-x" :undefined)))
+    (tuatara.command:define-keys global
+      '(("g r" global-g-r-command) ("C-x C-f" finding-command) ("C-c a" kept-command)))
+    (flet ((runs (keys) (tuatara.command:keymaps-lookup (list mode global) (tuatara.frontend:parse-key-sequence keys))))
+      (is eq nil (runs "g r"))
+      (is eq nil (runs "C-x C-f"))
+      (is eq 'kept-command (runs "C-c a")))
+    (is equal '() (tuatara.command:where-is 'global-g-r-command (list mode global)))
+    (is equal '() (tuatara.command:where-is 'finding-command (list mode global)))
+    ;; within one keymap and its parent alike
+    (let ((child (tuatara.command:make-keymap :name "child" :parent global)))
+      (tuatara.command:define-key child "g" 'child-g-command)
+      (is eq nil (tuatara.command:lookup-key child (tuatara.frontend:parse-key-sequence "g r"))))))
+
 (define-test (keys-in-text bindings-held-while-walked)
   ;; a key bound on another thread waits until a walk of the keymaps has ended
   (let ((map (tuatara.command:make-keymap :name "walked"))

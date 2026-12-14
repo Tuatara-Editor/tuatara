@@ -282,7 +282,11 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
                (tuatara.io:rename-path from (concatenate 'string work "moved"))
                (is = 0 opened)
                (true (refused (tuatara.io:rename-path (concatenate 'string root "cases/")
-                                                      (concatenate 'string root "elsewhere")))))
+                                                      (concatenate 'string root "elsewhere"))))
+               ;; nor swapped with another, which moves it as well
+               (true (refused (tuatara.io:rename-path (concatenate 'string work "moved")
+                                                      (concatenate 'string root "cases")
+                                                      :replace :exchange))))
           (sb-int:unencapsulate 'tuatara.io::open-directory-entry 'counting))
         (true (tuatara.io:path-kind (concatenate 'string work "moved/sub0/")))
         (true (tuatara.io:path-kind evidence))))))
@@ -427,6 +431,20 @@ cases/2026-0001/work/ (WORK), each bound to its native name ending in /."
           (true (tuatara.frontend.fake:fake-frame-showing f "is in the evidence directory"))
           (true (tuatara.frontend.fake:fake-frame-showing f " Evidence "))))
       (is string= "kept as found" (file-text a)))))
+
+(define-test (evidence copy-out-refused-for-names-meeting-in-one-place)
+  ;; two files of one name, from different directories, are refused before any is copied
+  (with-case-directory (root evidence work)
+    (put-file (concatenate 'string evidence "sub/a.txt") "another a")
+    (let ((pairs (loop for from in (list (concatenate 'string evidence "a.txt")
+                                         (concatenate 'string evidence "sub/a.txt")
+                                         (concatenate 'string evidence "b.pdf"))
+                       collect (cons from (concatenate 'string work (tuatara.io:native-file-name from))))))
+      (true (search "a.txt would be copied to the same place more than once"
+                    (tuatara.defaults::copy-from-evidence-refusal pairs work)))
+      (false (tuatara.defaults::copy-from-evidence-refusal (list (first pairs) (third pairs)) work))
+      (put-file (concatenate 'string work "b.pdf") "there")
+      (true (search "b.pdf is in" (tuatara.defaults::copy-from-evidence-refusal (list (third pairs)) work))))))
 
 (define-test (evidence copied-out-checked-and-logged)
   (with-case-directory (root evidence work)

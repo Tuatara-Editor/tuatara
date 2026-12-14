@@ -20,13 +20,19 @@ after an open bracket that opens no quoted list or vector, or after #'; else
           ((and (eql before #\() (not (member two-before '(#\' #\` #\#)))) :operator)
           (t :any))))
 
-(defun lisp-name-text (symbol)
-  "SYMBOL's name as Lisp text writes it: in lower case, or between bars when
-its name holds lower-case letters or characters a name cannot."
-  (let ((name (symbol-name symbol)))
+(defun lisp-name-text (name)
+  "NAME, a symbol's or a package's name, or a symbol, as Lisp text writes it:
+in lower case, or between bars when it holds lower-case letters or characters
+a name cannot, a bar or backslash in it then after a backslash."
+  (let ((name (string name)))
     (if (and (notany #'lower-case-p name) (every #'lisp-name-part-p name) (plusp (length name)))
         (string-downcase name)
-        (format nil "|~a|" name))))
+        (with-output-to-string (out)
+          (write-char #\| out)
+          (loop for c across name
+                do (when (find c "|\\") (write-char #\\ out))
+                   (write-char c out))
+          (write-char #\| out)))))
 
 (defun lisp-name-wanted-p (symbol context)
   "True when SYMBOL is worth offering where a name of CONTEXT (see

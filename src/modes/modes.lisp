@@ -60,17 +60,17 @@ last defined or forgotten.")
   "The MODE-INFO of major mode NAME, or NIL."
   (gethash name *modes*))
 
+(defun require-mode (name)
+  "The MODE-INFO of major mode NAME; refuses when there is no such mode."
+  (or (find-mode name) (refuse "No major mode named ~(~a~)." name)))
+
 (defun mode-keymap (name)
   "The keymap of major mode NAME."
-  (let ((info (find-mode name)))
-    (unless info (refuse "No major mode named ~(~a~)." name))
-    (mode-info-keymap info)))
+  (mode-info-keymap (require-mode name)))
 
 (defun mode-lighter (name)
   "The mode-line name of major mode NAME."
-  (let ((info (find-mode name)))
-    (unless info (refuse "No major mode named ~(~a~)." name))
-    (mode-info-lighter info)))
+  (mode-info-lighter (require-mode name)))
 
 (defun mode-names ()
   "The names of all major modes, sorted."
@@ -374,16 +374,14 @@ defined again."
 
 (defun add-mode-hook (mode function)
   "Call FUNCTION with the buffer whenever a buffer enters MODE or a mode derived from it."
-  (let ((info (find-mode mode)))
-    (unless info (refuse "No major mode named ~(~a~)." mode))
-    (pushnew function (mode-info-hooks info))))
+  (pushnew function (mode-info-hooks (require-mode mode))))
 
 (defun set-major-mode (buffer name)
   "Switch BUFFER to major mode NAME: leave the old mode, install the new mode's
 keymap and name, call MODE-ENTER, then run the hooks of NAME and its ancestors,
 the root's first. Returns the new mode instance."
   (let ((old (tuatara.buffer:buffer-local buffer :major-mode))
-        (info (or (find-mode name) (refuse "No major mode named ~(~a~)." name))))
+        (info (require-mode name)))
     (when old (mode-exit old buffer))
     (let ((mode (make-instance name)))
       (setf (tuatara.buffer:buffer-local buffer :major-mode) mode

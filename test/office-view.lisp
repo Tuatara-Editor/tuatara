@@ -341,17 +341,20 @@ workbook, Impress for a presentation)."
 (define-test (office-view package-preview-told-its-list)
   ;; a package giving a file's preview text is told the rimu list it is shown from, to ask READ-HERE-P of it
   (with-rimu-tree (dir)
-    (let* ((given :none)
+    (let* ((given :none) (cancel :none)
            (package (lambda (fd path size kind octets &optional list)
                       (declare (ignore fd size kind octets))
-                      (when (search "told.dat" path) (setf given list))
-                      nil)))
+                      (when (search "told.dat" path)
+                        (setf given list cancel (tuatara:current-job-cancel)))
+                      ;; stopped: nothing shown, no error said
+                      (tuatara:read-fd-octets -1 :cancel (list t)))))
       (put-file (merge-pathnames "told.dat" dir) "words")
       ;; a hook the preview's thread sees: set, not bound
       (push package tuatara.defaults::*preview-text-functions*)
       (unwind-protect (rimu-session dir (format nil "g f ~a RET" (rimu-typed "told.dat")) :preview t :width 250)
         (setf tuatara.defaults::*preview-text-functions* (remove package tuatara.defaults::*preview-text-functions*)))
       (true (and (typep given (quote tuatara.buffer:buffer)) (tuatara:rimu-list-p given)) "~s" given)
+      (true (and (consp cancel) (null (car cancel))) "told the preview's stop flag: ~s" cancel)
       (rimu-forget))))
 
 (define-test (office-view untrusted-read-only-in-the-sandbox)

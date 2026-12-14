@@ -63,13 +63,15 @@ else the text when there is any, else the place START alone."
 (defun map-selections (function &optional (buffer (current-buffer)))
   "Call FUNCTION with START, END and KIND for each selection in BUFFER, in the
 order of the text: one for each cursor while there are cursors, those past
-their limit held out of sight among them; else the one selection, or point
-when nothing is selected. KIND is :LINES for a selection of whole lines (a
-line selection, at a cursor too), START at the start of its first line and
-END after the line end of its last; :TEXT for selected text, from START below
-END; :POINT for a cursor that selects nothing, START and END both where it
-is. How many there were. Complexity: O(cursors log cursors), each line past
-the limit a cursor."
+their limit held out of sight among them; else one for each row of a
+rectangle (\\[rectangle-mark-mode]), as a block of cursors would select it,
+its columns on that line, a row short of them left out; else the one
+selection, or point when nothing is selected. KIND is :LINES for a selection
+of whole lines (a line selection, at a cursor too), START at the start of its
+first line and END after the line end of its last; :TEXT for selected text,
+from START below END; :POINT for a cursor that selects nothing, START and END
+both where it is. How many there were. Complexity: O(cursors log cursors),
+each line past the limit a cursor; O(the rectangle's text) for a rectangle."
   (let ((selections '()))
     (if (split-here-p buffer)
         (let* ((split *split*) (virtual (split-virtual split)))
@@ -87,11 +89,14 @@ the limit a cursor."
                 (push (list (car span) (car span) :point) selections))))
           (setf selections (stable-sort (nreverse selections) #'< :key #'first)))
         (let ((point (tuatara.buffer:buffer-point buffer)))
-          (push (if (tuatara.buffer:buffer-mark-active-p buffer)
-                    (multiple-value-bind (s e) (tuatara.buffer:buffer-region buffer)
-                      (selection-of buffer s e (line-selection-anchor buffer)))
-                    (list point point :point))
-                selections)))
+          (if (rectangle-live-p buffer)
+              (setf selections (loop for (start end) in (region-rectangle-rows buffer)
+                                     when (< start end) collect (list start end :text)))
+              (push (if (tuatara.buffer:buffer-mark-active-p buffer)
+                        (multiple-value-bind (s e) (tuatara.buffer:buffer-region buffer)
+                          (selection-of buffer s e (line-selection-anchor buffer)))
+                        (list point point :point))
+                    selections))))
     (dolist (selection selections (length selections))
       (apply function selection))))
 
@@ -1314,9 +1319,9 @@ it fails at one, all are put back, and what it changed is taken back everywhere
 some cursors, or any command but one that changes text saying it found nothing
 there (NOTE-NOTHING-FOUND), drops those cursors (DROP-CURSORS); when it finds
 nothing at any, every cursor stays as it was, and that is said
-\\(CURSOR-DROP-OUTCOME). The changes are one change for undo. What the command
+\(CURSOR-DROP-OUTCOME). The changes are one change for undo. What the command
 asks for, a key or an answer typed in the minibuffer, is asked once
-\\(*ANSWER-REPLAY*). Only the last cursor's messages are kept. A command that
+\(*ANSWER-REPLAY*). Only the last cursor's messages are kept. A command that
 takes the editor to another buffer runs at the real cursor alone, the cursors
 then left to end. Refused while a cursor is outside the part of the buffer
 shown, as when cursors were made before it was narrowed."

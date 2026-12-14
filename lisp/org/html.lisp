@@ -298,7 +298,7 @@ export saying why."
 that is a number or a percentage and described by its :alt, its name in code
 instead when the page may not show it (ORG-HTML-PICTURE-ALLOWED-P)."
   (let* ((path (org-property node :path))
-         (full (or (ignoring-errors-reported ("finding ~a" path) (org-export-path path)) path))
+         (full (org-export-found-path path))
          (name (tuatara.io:native-file-name full))
          (width (getf attributes :width)))
     (if (org-html-picture-allowed-p path full)
@@ -353,11 +353,11 @@ a checkbox as a sign before the item."
           (org-html-objects-text cell) tag))
 
 (defun org-html-table (node out)
-  "Write the table NODE to OUT: the rows above its first rule as its head, when a
-rule follows some row of cells; its #+CAPTION as its caption."
+  "Write the table NODE to OUT: the rows above its first rule as its head, when
+rows follow the rule (EXPORT-TABLE-HEADER); its #+CAPTION as its caption."
   (multiple-value-bind (rows special standard cookies columns) (org-export-table-shape node)
-    (let* ((rule (position 'rule rows :key (lambda (r) (org-property r :type))))
-           (head (if (and rule (plusp rule)) (subseq rows 0 rule) '()))
+    (let* ((header (export-table-header rows))
+           (head (if header (subseq rows 0 header) '()))
            (body (remove 'rule (nthcdr (length head) rows) :key (lambda (r) (org-property r :type))))
            (alignments (export-column-alignments node columns special standard cookies)))
       (format out "<div class=\"tablewrap\"><table>~@[<caption>~a</caption>~]~%" (org-html-caption node))

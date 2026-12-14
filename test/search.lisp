@@ -666,7 +666,12 @@ newlines and some multibyte characters."
             (is equal (loop with i = 0 for at = (naive chunk needle fold i size size nil)
                             while at collect at do (setf i (+ at n)))
                 (loop with i = 0 for at = (tuatara.syntax::scan-chunk chunk needle fold i size size other-case)
-                      while at collect at do (setf i (+ at n))))))))))
+                      while at collect at do (setf i (+ at n)))))))))
+  ;; a place or a length given past the chunk reads nothing outside it
+  (let ((chunk (make-array 2 :element-type '(unsigned-byte 8) :initial-contents '(97 98)))
+        (needle (make-array 3 :element-type '(unsigned-byte 8) :initial-contents '(97 98 0))))
+    (is eq nil (tuatara.syntax::scan-chunk chunk needle nil -4 8 8))
+    (is eq nil (tuatara.syntax::scan-chunk-backward chunk needle nil 4 8 -4))))
 
 (define-test (search line-match-with-its-text-far-past-the-piece)
   ;; a match within a line that starts in a piece and holds its fixed text

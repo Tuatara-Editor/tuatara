@@ -19,6 +19,7 @@ line and column numbers a person sees start, refusals and the reports of debug m
            #:define-c-function #:c-type #:null-pointer #:null-pointer-p #:with-c-string #:sap-string
            #:*task-wrappers* #:*around-long-work* #:wait-on #:wait-on-until
            #:*debug-on* #:*debug-start* #:*debug-reports* #:debug-report #:with-thread-guard #:make-guarded-thread
+           #:with-lisp-float-traps
            #:bisect #:first-index-at-or-after #:last-index-at-or-before
            #:with-depth-limit #:carry-settings #:queue-debug-report #:*stop-wait*
            #:make-kept-answer #:kept-answer #:forget-kept-answer
@@ -64,4 +65,4 @@ line and column numbers a person sees start, refusals and the reports of debug m
            #:job-ending-words #:job-stop-question #:part-percent #:running-percent #:running-job #:two-phase-percent
            #:two-phase-words
            #:report-job #:start-background-result #:start-job-thread #:condition-words #:forget-job #:take-in-jobs
-           #:stop-and-settle))
+           #:stop-and-settle #:when-job-taken-in #:*work-cancel*))

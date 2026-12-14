@@ -1,22 +1,21 @@
 #!/usr/bin/env bash
 # tools/terminal-library.sh --- Build the terminal library M-x terminal draws with.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-# Build the terminal library M-x terminal draws with: libghostty-vt, from
-# Ghostty at the commit lisp/terminal/library.pin names, with the Zig it names,
-# into build/terminal/ (libghostty-vt.so and its C headers). Optimised, and for
-# glibc 2.28 and later, so that the same file runs on older systems too, and
-# layout.sexp, what its headers say of the enumerations and structures the
-# emulator reads (lisp/terminal/layout.c, run with the C compiler), and
-# libtuatara-terminal.so (lisp/terminal/shim.c, built by Zig for TARGET too); a
-# release carries it in terminal/ beside the program, built for each processor
-# (TARGET, x86_64-linux-gnu.2.28 unless given), so no one compiles it but us.
-# Beside Ghostty's licence (LICENSE-ghostty), those of what the library
-# compiles in go in build/terminal/licenses/: simdutf's, Highway's, Wuffs's,
-# uucode's (with those of the Unicode data and the UTF-8 decoder it carries)
-# and Zig's (its standard library and the C++ library it compiles in), each
-# in a directory of its name, licenses.tsv naming each and its licence as an SPDX
-# expression that joins others by AND; the build stops when one cannot be
-# found.
+# The library is libghostty-vt, built from Ghostty at the commit
+# lisp/terminal/library.pin names, with the Zig it names, into build/terminal/
+# (libghostty-vt.so and its C headers). Optimised, and for glibc 2.28 and later,
+# so that the same file runs on older systems too, and layout.sexp, what its
+# headers say of the enumerations and structures the emulator reads
+# (lisp/terminal/layout.c, run with the C compiler), and libtuatara-terminal.so
+# (lisp/terminal/shim.c, built by Zig for TARGET too); a release carries it in
+# terminal/ beside the program, built for each processor (TARGET,
+# x86_64-linux-gnu.2.28 unless given), so no one compiles it but us. Beside
+# Ghostty's licence (LICENSE-ghostty), those of what the library compiles in go
+# in build/terminal/licenses/: simdutf's, Highway's, Wuffs's, uucode's (with
+# those of the Unicode data and the UTF-8 decoder it carries) and Zig's (its
+# standard library and the C++ library it compiles in), each in a directory of
+# its name, licenses.tsv naming each and its licence as an SPDX expression that
+# joins others by AND; the build stops when one cannot be found.
 # Nothing is fetched or compiled while Tuatara runs.
 # Usage: tools/terminal-library.sh [TARGET]  (does nothing when it is up to date)
 #        tools/terminal-library.sh --stamp [TARGET]  (says what an up-to-date build records)
@@ -141,10 +140,10 @@ cp "$sources/LICENSE" "$out/LICENSE-ghostty"
 rm -rf "$out/licenses"; cp -r "$licences" "$out/licenses"
 zig cc -o "$out.new/layout" -I"$out/include" "$root/lisp/terminal/layout.c"
 "$out.new/layout" > "$out/layout.sexp"
-# what the library takes in a way Lisp cannot pass (lisp/terminal/shim.c), beside it: its
-# calls into the library found when it is loaded, after the library
+# what the library takes in a way Lisp cannot pass (lisp/terminal/shim.c),
+# beside it: its calls into the library found when it is loaded, after the
+# library
 zig cc -target "$target" -O2 -fPIC -shared -o "$out/libtuatara-terminal.so" -I"$out/include" \
   "$root/lisp/terminal/shim.c"
-
 rm -rf "$out.new"
 echo "$wanted" > "$stamp"

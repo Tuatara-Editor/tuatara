@@ -496,6 +496,8 @@ and the editor."
            (progn
              (false (tuatara.buffer:buffer-indexed-p b))
              (is = 4000 (tuatara.buffer:buffer-column b 4002 :most 5000))
+             (is = 4000 (tuatara.buffer:buffer-column b 4002 :most 4000))
+             (false (tuatara.buffer:buffer-column b 4002 :most 3999))
              (false (tuatara.buffer:buffer-column b 4002 :most 1000))
              (is = 4000 (tuatara.buffer:buffer-column b 4002)))
         (tuatara.buffer:kill-buffer b)))))

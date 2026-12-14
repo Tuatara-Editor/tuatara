@@ -37,7 +37,6 @@ case "$kind" in
       texts+=("$copies/${#texts[@]}.txt")
       cp -- "$text" "${texts[-1]}"
     done
-    fuzz_limits
     exec "${fuzz_held[@]}" bash -c ". \"\$0\"; run_shut_in \"\$@\"" "$root/tools/grammar-build.sh" \
       "$work" "$root/build/fuzz/scratch" "$harness" "$lib" "$name" "$rounds" "$seed" ${texts[@]+"${texts[@]}"}
     ;;

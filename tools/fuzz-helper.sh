@@ -19,11 +19,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 rounds=20000 seed="${FUZZ_SEED:-$(date +%s)}"
+usage() { echo "Usage: tools/fuzz-helper.sh [-n ROUNDS] [--seed SEED]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    -n) rounds=$2; shift 2 ;;
-    --seed) seed=$2; shift 2 ;;
-    *) echo "Usage: tools/fuzz-helper.sh [-n ROUNDS] [--seed SEED]" >&2; exit 2 ;;
+    -n) [ $# -ge 2 ] || usage; rounds=$2; shift 2 ;;
+    --seed) [ $# -ge 2 ] || usage; seed=$2; shift 2 ;;
+    *) usage ;;
   esac
 done
 ts="$PWD/build/grammar-sources/tree-sitter"

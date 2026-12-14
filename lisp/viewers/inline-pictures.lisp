@@ -657,7 +657,8 @@ the file PATH, drawn WIDTH by HEIGHT pixels, to be kept under KEY in
 (defmethod tuatara.runtime:job-take-in ((job inline-picture-job))
   "Keep the picture drawn, or that none could be, and let go of those shown
 least lately past *INLINE-PICTURE-MEMORY*; the windows show it at the next
-frame. One stopped (\\[keyboard-quit], its buffer killed, a size no longer
+frame. Past *INLINE-PICTURES-FAILED-KEPT* files that failed, those failures
+are forgotten, to be tried again. One stopped (\\[keyboard-quit], its buffer killed, a size no longer
 wanted) is forgotten, to be drawn again when it is next in sight."
   (let ((key (inline-picture-job-key job))
         (image (drawing-job-result job)))
@@ -666,10 +667,15 @@ wanted) is forgotten, to be drawn again when it is next in sight."
                   (remhash key *inline-picture-images*)))
       (t (if (and image (eq (tuatara.runtime:job-status job) :done))
              (setf (gethash key *inline-picture-images*) (cons image (incf *inline-picture-uses*)))
-             (progn (setf (gethash key *inline-picture-images*) (incf *inline-picture-uses*))
-                    (when (>= (hash-table-count *inline-pictures-failed*) *inline-pictures-failed-kept*)
-                      (clrhash *inline-pictures-failed*))
-                    (setf (gethash (first key) *inline-pictures-failed*) (second key))))))
+             (progn (when (>= (hash-table-count *inline-pictures-failed*) *inline-pictures-failed-kept*)
+                      ;; the failures forgotten in both tables, each picture tried again when next in sight
+                      (clrhash *inline-pictures-failed*)
+                      (dolist (failed (loop for failed being the hash-keys of *inline-picture-images*
+                                              using (hash-value entry)
+                                            when (integerp entry) collect failed))
+                        (remhash failed *inline-picture-images*)))
+                    (setf (gethash key *inline-picture-images*) (incf *inline-picture-uses*)
+                          (gethash (first key) *inline-pictures-failed*) (second key))))))
     (forget-pictures-past *inline-picture-memory*)))
 
 (defun forget-pictures-past (memory &optional (table *inline-picture-images*))
@@ -684,9 +690,9 @@ to half of that."
                     (push (list (cdr entry) key (length (tuatara.frontend:image-pixels (car entry)))) kept))
                    ((integerp entry) (push (cons entry key) failed))))
     (when (> (length failed) *inline-pictures-failed-kept*)
-      (loop repeat (- (length failed) (floor *inline-pictures-failed-kept* 2))
-            for (nil . key) in (sort failed #'< :key #'car)
-            do (remhash key table)))
+      (let ((forgotten (- (length failed) (floor *inline-pictures-failed-kept* 2))))
+        (loop for (nil . key) in (subseq (sort failed #'< :key #'car) 0 forgotten)
+              do (remhash key table))))
     (loop with total = (reduce #'+ kept :key #'third)
           for (nil key octets) in (sort kept #'< :key #'first)
           while (> total memory)

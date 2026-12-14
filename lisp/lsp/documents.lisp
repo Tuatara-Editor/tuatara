@@ -1011,17 +1011,18 @@ installed, say once that \\[lsp] starts them."
   (defer-action
       (lambda ()
         (when (live-buffer-p buffer)
-          (let ((entries (lsp-installed-servers buffer)))
-            (loop for (root nil . installed) in entries
-                  unless (or (project-trusted-p root) (member root *lsp-offered* :test #'string=))
-                    do (push root *lsp-offered*)
-                       (message "~{~a~^, ~} can serve ~a: \\[lsp] starts ~:[it~;them~] ~
-                                 (~:*~:[it runs~;they run~] the project's code)"
-                                (mapcar (lambda (s) (getf s :name)) installed) (abbreviated-path root)
-                                (rest installed)))
-            ;; started in a project trusted; those already running see it too
-            (when entries
-              (lsp-connect buffer :start t :roots (installed-roots entries))))))))
+          (with-installed-programs-seen ()
+            (let ((entries (lsp-installed-servers buffer)))
+              (loop for (root nil . installed) in entries
+                    unless (or (project-trusted-p root) (member root *lsp-offered* :test #'string=))
+                      do (push root *lsp-offered*)
+                         (message "~{~a~^, ~} can serve ~a: \\[lsp] starts ~:[it~;them~] ~
+                                   (~:*~:[it runs~;they run~] the project's code)"
+                                  (mapcar (lambda (s) (getf s :name)) installed) (abbreviated-path root)
+                                  (rest installed)))
+              ;; started in a project trusted; those already running see it too
+              (when entries
+                (lsp-connect buffer :start t :roots (installed-roots entries)))))))))
 
 (defun lsp-unserved-words (buffer installed)
   "Why no language server can start for BUFFER, in words, INSTALLED being
@@ -1051,15 +1052,16 @@ whenever one of its files is opened, in later sessions too; \\[lsp-forget-projec
 takes that back. In a note, those of its source blocks' languages. A file
 opened safely, in *untrusted-directories*, or the text of an encrypted file is
 never given to a server, nor one that is not all UTF-8."
-  (let* ((buffer (current-buffer))
-         (installed (lsp-installed-servers buffer))
-         (unserved (lsp-unserved-words buffer installed)))
-    (if unserved
-        (message "~a" unserved)
-        (when (every #'trusted-when-asked-p
-                     (remove-duplicates (mapcar #'first installed) :test #'string=))
-          (unless (lsp-connect buffer :start t :roots (installed-roots installed))
-            (message "No language server could be started"))))))
+  (with-installed-programs-seen ()
+    (let* ((buffer (current-buffer))
+           (installed (lsp-installed-servers buffer))
+           (unserved (lsp-unserved-words buffer installed)))
+      (if unserved
+          (message "~a" unserved)
+          (when (every #'trusted-when-asked-p
+                       (remove-duplicates (mapcar #'first installed) :test #'string=))
+            (unless (lsp-connect buffer :start t :roots (installed-roots installed))
+              (message "No language server could be started")))))))
 
 (define-command lsp-forget-project (:cursors :once)
   "Trust the current buffer's project no more: its language servers end, and

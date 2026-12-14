@@ -418,7 +418,7 @@ files (SET-DUMPABLE)."
             (loop for (name directory file) in (append (getf request :prelude)
                                                        (list (list (getf request :name) (getf request :directory)
                                                                    (getf request :file))))
-                  do (let* ((*package-compiling* :refused)
+                  do (let* ((*package-compiling* :sandbox)
                             (*package-directory* (tuatara.io:directory-pathname directory))
                             (*loading-package-name* name)
                             (*package-check* nil)

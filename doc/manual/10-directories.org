@@ -571,8 +571,10 @@ can be put back from there too. ~x~ does the same for the entries marked with
 when you are sure.
 
 ~C-u D~ deletes for good, and asks twice. Nothing deleted this way can come
-back. The setting =*rimu-delete-to-trash*= decides what ~D~ does. If you set
-it to =nil=, every deletion is for good, after asking twice.
+back. A large directory is deleted in the background; stopped with ~C-x J~, the
+job says it stopped and what it had not reached yet is left. The setting
+=*rimu-delete-to-trash*= decides what ~D~ does. If you set it to =nil=, every
+deletion is for good, after asking twice.
 
 ~g t~ lists the trash, as the buffer list lists buffers: a section for your
 own trash and a section for each drive that has one. The thing that was put

@@ -59,7 +59,7 @@ is /etc/file."
 (defun rename-entry (from-dirfd old to-dirfd new flags)
   "Renameat2: the entry named at OLD (a pointer to a name ending in null
 (NUL)) of the directory open as FROM-DIRFD named NEW in TO-DIRFD's, with
-FLAGS (1 never over one there already). 0 when done, else -1 and the errno."
+FLAGS (1 never over one there already, 2 the two swapped). 0 when done, else -1 and the errno."
   (if (zerop (%renameat2 from-dirfd old to-dirfd new flags))
       0
       (values -1 (sb-alien:get-errno))))
@@ -97,11 +97,15 @@ TO is on another file system."
 (defun rename-path (from to &key replace)
   "Give the file or directory at FROM the name TO, which may be in another
 directory of the same file system; a FILE-SYSTEM-ERROR when TO is there
-already, unless REPLACE, or when it is on another file system. Refused
+already, unless REPLACE, or when it is on another file system. With REPLACE
+:EXCHANGE, FROM and TO, both there, swap names in one step, so that nothing
+looking finds neither; a FILE-SYSTEM-ERROR where the file system cannot. Refused
 \(WRITING-REFUSED) where nothing may be written: FROM, anything within it,
-or TO (CHECK-TREE-WRITING)."
+or TO, and anything within TO when the two are swapped (CHECK-TREE-WRITING)."
   (check-tree-writing from "rename" :follow nil)
-  (check-writing to "rename" :follow nil)
+  (if (eq replace :exchange)
+      (check-tree-writing to "rename" :follow nil)
+      (check-writing to "rename" :follow nil))
   (rename-checked from to :replace replace))
 
 (defun rename-checked (from to &key replace)
@@ -118,7 +122,8 @@ leads nothing elsewhere."
         (if replace
             (with-octets-sap (old (terminated-octets from-name))
               (with-octets-sap (new (terminated-octets to-name))
-                (multiple-value-bind (result errno) (rename-entry from-dirfd old to-dirfd new 0)
+                (multiple-value-bind (result errno) (rename-entry from-dirfd old to-dirfd new
+                                                                   (if (eq replace :exchange) 2 0)) ; RENAME_EXCHANGE
                   (unless (zerop result) (fail "rename" from errno)))))
             (rename-without-replacing from-dirfd from-name to-dirfd to-name from)))
       :writing "rename"))
@@ -443,13 +448,9 @@ there before is ever touched. An empty file is copied as one."
                          (let ((stamp (regular-fd-stamp in (native from))))
                            (call-with-free-file directory name
                                                 (lambda (out path)
-                                                  (let ((done nil))
-                                                    (unwind-protect
-                                                         (setf done (and (copy-open-contents in stamp out path
-                                                                                             :cancel cancel)
-                                                                         path))
-                                                      (unless done
-                                                        (remove-own-partial-copy out path))))))))
+                                                  (or (and (copy-open-contents in stamp out path :cancel cancel)
+                                                           path)
+                                                      (progn (remove-own-partial-copy out path) nil))))))
                   :operation "copy"))
 
 (defun remove-own-partial-copy (fd path)
@@ -460,11 +461,14 @@ program put at PATH meanwhile is only ever moved back, never removed. A
 failure is reported in the debug log, not signalled, so that it never hides
 why the copy stopped."
   (tuatara.runtime:ignoring-errors-reported ("taking away the unfinished copy ~a" path)
-    (let ((aside (path-join (parent-path path) (concatenate 'string ".unfinished-" (random-name)))))
-      (rename-checked path aside)
-      (if (same-stamped-file-p (fd-stamp fd path) (path-stamp aside :follow nil :failure nil))
-          (remove-file aside)
-          (rename-checked aside path)))))
+    (let ((own (fd-stamp fd path)))
+      ;; nothing there, or another file, when the writer took its own away already
+      (when (same-stamped-file-p own (path-stamp path :follow nil :failure nil))
+        (let ((aside (path-join (parent-path path) (concatenate 'string ".unfinished-" (random-name)))))
+          (rename-checked path aside)
+          (if (same-stamped-file-p own (path-stamp aside :follow nil :failure nil))
+              (remove-file aside)
+              (rename-checked aside path)))))))
 
 (defun name-with-type (name type)
   "NAME, a file's name, with .TYPE put after it when TYPE is given and NAME,
@@ -496,10 +500,16 @@ CALL-WITH-FREE-FILE, never over one there."
 \(2), (3) and so on before its ending, as COPY-TO-FREE-NAME names its copies
 \(CREATE-FREE-FILE: never over anything there, readable by you alone), and
 call FUNCTION with a file descriptor (FD) writing it and its path, the
-descriptor closed after however FUNCTION ends. Returns what FUNCTION returns."
+descriptor closed after however FUNCTION ends. When FUNCTION does not return,
+stopped or failing, the file is taken away again (REMOVE-OWN-PARTIAL-COPY),
+so that nothing cut short is left under the name. Returns what FUNCTION
+returns."
   (multiple-value-bind (out path) (create-free-file directory (lambda (n) (numbered-name name n)))
-    (unwind-protect (funcall function out path)
-      (sb-posix:close out))))
+    (let ((done nil))
+      (unwind-protect (multiple-value-prog1 (funcall function out path)
+                        (setf done t))
+        (unwind-protect (unless done (remove-own-partial-copy out path))
+          (sb-posix:close out))))))
 
 (define-setting *directory-tree-depth-limit* 200
   "The most directories, one inside another, that copying, moving or deleting a
@@ -592,10 +602,10 @@ leaves is a hidden .tuatara-copy-... name."
 (defun delete-entry-at (dirfd name path cancel &optional device (depth 0))
   "DELETE-TREE for the entry NAME (octets) of the directory open as DIRFD, PATH
 its path, DEPTH directories down the tree (CHECK-TREE-DEPTH), DEVICE the one
-the tree's top is on (NIL for the top itself). An empty directory that cannot
-be read is removed all the same. A directory on another device, a drive
-mounted inside the tree, is not gone into: a FILE-SYSTEM-ERROR, nothing on
-it touched."
+the tree's top is on (NIL for the top itself). True when the entry is gone;
+NIL when CANCEL stopped it first. An empty directory that cannot be read is
+removed all the same. A directory on another device, a drive mounted inside
+the tree, is not gone into: a FILE-SYSTEM-ERROR, nothing on it touched."
   (when (and cancel (car cancel)) (return-from delete-entry-at nil))
   (let ((stamp (entry-stamp dirfd name path)))
     (when (and device (eq (stamp-kind stamp) :directory) (/= (stamp-dev stamp) device))
@@ -610,27 +620,28 @@ it touched."
                       (handler-case (progn (remove-entry-at dirfd name path t)
                                            (return-from delete-entry-at t))
                         (file-system-error () (error condition)))))))
-          (unwind-protect
-               (progn
-                 (check-tree-depth depth path)
-                 (dolist (entry (fd-entry-names fd path))
-                   (delete-entry-at fd entry (entry-path path entry) cancel device (1+ depth))))
-            (sb-posix:close fd))
-          (unless (and cancel (car cancel))
-            (remove-entry-at dirfd name path t)))
-        (remove-entry-at dirfd name path nil)))
-  t)
+          (and (unwind-protect
+                    (progn
+                      (check-tree-depth depth path)
+                      (every (lambda (entry)
+                               (delete-entry-at fd entry (entry-path path entry) cancel device (1+ depth)))
+                             (fd-entry-names fd path)))
+                 (sb-posix:close fd))
+               (not (and cancel (car cancel)))
+               (progn (remove-entry-at dirfd name path t) t)))
+        (progn (remove-entry-at dirfd name path nil) t))))
 
 (defun delete-tree (path &key cancel)
   "Delete PATH for good: a file or a symbolic link (not where it leads), or a
-directory with all in it. CANCEL, a cons, stops it between files. Nothing in
-it is followed when it is a symbolic link, even one put there while the
-deleting goes on: only what is in PATH is deleted. A drive mounted inside it
-is not gone into: the deleting stops there with a FILE-SYSTEM-ERROR."
+directory with all in it. CANCEL, a cons, stops it between files when its car
+turns true. True when all of PATH is gone; NIL when it was stopped, part of it
+perhaps left. Nothing in it is followed when it is a symbolic link, even one
+put there while the deleting goes on: only what is in PATH is deleted. A drive
+mounted inside it is not gone into: the deleting stops there with a
+FILE-SYSTEM-ERROR."
   (when (and cancel (car cancel)) (return-from delete-tree nil))
   (check-tree-writing path "delete" :follow nil)
-  (call-with-parent path (lambda (dirfd name) (delete-entry-at dirfd name (native path) cancel)) :writing "delete")
-  t)
+  (call-with-parent path (lambda (dirfd name) (delete-entry-at dirfd name (native path) cancel)) :writing "delete"))
 
 (defun remove-special-entries (directory &key cancel limit)
   "Take away from DIRECTORY, and from every directory under it, everything
@@ -860,10 +871,17 @@ COPY-PATH-TREE has it."
   (native (merge-pathnames "Trash/" (data-home))))
 
 (defun parent-path (path)
-  "The directory PATH is in, ending in /."
-  (let* ((name (string-right-trim "/" (native path)))
-         (slash (position #\/ name :from-end t)))
-    (if (and slash (plusp slash)) (subseq name 0 (1+ slash)) "/")))
+  "The directory PATH is in, ending in /, a / at the end of PATH not counted:
+/ for / itself, ./ for a name with no / in it (PATH-DIRECTORY-AND-NAME)."
+  (let ((name (string-right-trim "/" (native path))))
+    (if (and (zerop (length name)) (plusp (length (native path))))
+        "/"
+        (values (path-directory-and-name name)))))
+
+(defun top-path-p (path)
+  "True when no directory is above PATH to climb to (PARENT-PATH): / for a
+name from the root, ./ or . for one taken from the current directory."
+  (string= (parent-path path) (slash-ended (native path))))
 
 (defun mount-top (directory)
   "The top directory of the file system DIRECTORY is on: the last going up
@@ -871,7 +889,7 @@ from it that is on the same device."
   (let ((device (stamp-dev (path-stamp directory))))
     (loop for here = (native directory) then up
           for up = (parent-path here)
-          when (or (string= here "/") (not (eql device (let ((stamp (path-stamp up))) (and stamp (stamp-dev stamp))))))
+          when (or (top-path-p here) (not (eql device (let ((stamp (path-stamp up))) (and stamp (stamp-dev stamp))))))
             return (if (string= here "/") "/" (concatenate 'string (string-right-trim "/" here) "/")))))
 
 (defun ensure-trash (trash)

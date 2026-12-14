@@ -82,8 +82,9 @@ written in parts itself with colons, is taken as 0."
   "Call FUNCTION with each change made by the control sequence setting graphics
 \(SGR, final m) written in TEXT from FROM below END (as ESCAPE-SEQUENCE-END
 gives them), in order, as two arguments, what changes and its new value:
-:RESET and NIL for all back to the defaults; :BOLD, :ITALIC or :UNDERLINE and
-true or NIL; :FOREGROUND or :BACKGROUND and NIL for the default colour, else
+:RESET and NIL for all back to the defaults; :BOLD, :FAINT, :ITALIC,
+:UNDERLINE or :INVERSE (reverse video) and true or NIL, 22 ending bold and
+faint alike; :FOREGROUND or :BACKGROUND and NIL for the default colour, else
 an index of the 256-colour palette (the sixteen colours as 0 to 15); or
 :FOREGROUND-RGB or :BACKGROUND-RGB and the colour as the number #xRRGGBB. A
 colour may be written with semicolons (38;5;N, 38;2;R;G;B) or colons (38:5:N,
@@ -113,11 +114,14 @@ parts a colour takes) and other parameters are passed over."
                      (case code
                        (0 (funcall function :reset nil))
                        (1 (funcall function :bold t))
+                       (2 (funcall function :faint t))
                        (3 (funcall function :italic t))
                        ((4 21) (funcall function :underline t))
-                       (22 (funcall function :bold nil))
+                       (7 (funcall function :inverse t))
+                       (22 (funcall function :bold nil) (funcall function :faint nil))
                        (23 (funcall function :italic nil))
                        (24 (funcall function :underline nil))
+                       (27 (funcall function :inverse nil))
                        (39 (funcall function :foreground nil))
                        (49 (funcall function :background nil))
                        ((38 48)

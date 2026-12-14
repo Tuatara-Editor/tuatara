@@ -31,14 +31,14 @@ from its partner (UNJOINED-LINE-ENDS)."
                                  buffer position (repeated-text (tuatara.buffer:buffer-newline buffer) count))
                                 :group group))
 
-(defun insert-count ()
-  "The count of a command that inserts that many: the prefix argument, or 1;
-an error when it is negative or more than *INSERT-COUNT-LIMIT*."
-  (let ((n (prefix)))
-    (cond ((minusp n) (refuse "Repetition argument has to be non-negative"))
-          ((> n *insert-count-limit*)
-           (refuse "~:d is more than can be inserted at once (at most ~:d)" n *insert-count-limit*))
-          (t n))))
+(defun insert-count (&optional (n (prefix)))
+  "The count of a command that inserts that many: N, the prefix argument (or
+1) unless given; an error when it is negative or more than
+*INSERT-COUNT-LIMIT*."
+  (cond ((minusp n) (refuse "Repetition argument has to be non-negative"))
+        ((> n *insert-count-limit*)
+         (refuse "~:d is more than can be inserted at once (at most ~:d)" n *insert-count-limit*))
+        (t n)))
 
 ;;; Point kept out of folds
 
@@ -389,16 +389,16 @@ motions one after another."
     (goto (tuatara.display:row-position-at target goal))))
 
 (define-command next-line ()
-  "Move point down one line (or the prefix argument's worth), keeping the column when possible;
-where long lines wrap at a word's edge (\\[soft-wrap-mode]), one row. While
-recorded keys play, moving down on the last line fails the play."
+  "Move point down one line (or the prefix argument's worth), keeping the column
+when possible; where long lines wrap at a word's edge (\\[soft-wrap-mode]), one
+row. While recorded keys play, moving down on the last line fails the play."
   (let ((n (prefix)))
     (call-failing-play-at-edge n t (lambda () (vertical-motion n)))))
 
 (define-command previous-line ()
-  "Move point up one line (or the prefix argument's worth), keeping the column when possible;
-where long lines wrap at a word's edge (\\[soft-wrap-mode]), one row. While
-recorded keys play, moving up on the first line fails the play."
+  "Move point up one line (or the prefix argument's worth), keeping the column
+when possible; where long lines wrap at a word's edge (\\[soft-wrap-mode]), one
+row. While recorded keys play, moving up on the first line fails the play."
   (let ((n (- (prefix))))
     (call-failing-play-at-edge n t (lambda () (vertical-motion n)))))
 
@@ -600,12 +600,13 @@ Refused when *TEXT-SCAN-LIMIT* comes first."
     p))
 
 (defun sexp-end-after (buffer position &key (limit *text-scan-limit*))
-  "The byte offset where the balanced expression after POSITION in BUFFER
-ends, by the text alone: skipping whitespace, then a bracketed group or a
-symbol. Brackets in strings and comments are not told apart. A second value is
-false when the brackets do not balance (no partner before the end of the text,
-or within LIMIT octets, *TEXT-SCAN-LIMIT* by default); the offset is then just
-after the bracket. A symbol without its end within *TEXT-SCAN-LIMIT* is refused."
+  "The byte offset where the balanced expression after POSITION in BUFFER ends,
+by the text alone: skipping whitespace, then a bracketed group or a symbol.
+Brackets in strings and comments are not told apart. A second value is false
+when the brackets do not balance (no partner before the end of the text, or
+within LIMIT octets, *TEXT-SCAN-LIMIT* by default); the offset is then just
+after the bracket. A symbol without its end within *TEXT-SCAN-LIMIT* is
+refused."
   (let ((p (skip-blanks buffer position)) (balanced t))
     (let ((c (tuatara.buffer:buffer-char-at buffer p)))
       (cond ((null c))
@@ -620,13 +621,13 @@ after the bracket. A symbol without its end within *TEXT-SCAN-LIMIT* is refused.
     (values p balanced)))
 
 (defun sexp-start-before (buffer position &key (limit *text-scan-limit*))
-  "The byte offset where the balanced expression ending at or before POSITION
-in BUFFER begins, by the text alone: skipping whitespace backward, then a
-bracketed group or a symbol with any quote before it. Brackets in strings and
-comments are not told apart. A second value is false when the brackets do not
-balance (no partner after the start of the text, or within LIMIT octets,
-*TEXT-SCAN-LIMIT* by default); the offset is then that of the bracket. A symbol without
-its start within *TEXT-SCAN-LIMIT* is refused."
+  "The byte offset where the balanced expression ending at or before POSITION in
+BUFFER begins, by the text alone: skipping whitespace backward, then a bracketed
+group or a symbol with any quote before it. Brackets in strings and comments are
+not told apart. A second value is false when the brackets do not balance (no
+partner after the start of the text, or within LIMIT octets, *TEXT-SCAN-LIMIT*
+by default); the offset is then that of the bracket. A symbol without its start
+within *TEXT-SCAN-LIMIT* is refused."
   (let ((p position) (balanced t))
     (setf p (skip-blanks buffer p :backward t))
     (let ((c (buffer-char-before buffer p)))
@@ -771,7 +772,7 @@ Consecutively typed characters form one undo group. With an input method on
   (let* ((key (editor-this-key *editor*))
          (method (and key (null (prefix-argument)) (buffer-input-method))))
     (when (and key (characterp (tuatara.frontend:key-base key)))
-      (let ((string (make-string (insert-count) :initial-element (tuatara.frontend:key-base key))))
+      (flet ((typed () (make-string (insert-count) :initial-element (tuatara.frontend:key-base key))))
         (cond
           ((and method (not (hex-view-here-p)))
            ;; through the buffer's input method; what it takes as typed goes on as typing does
@@ -779,13 +780,13 @@ Consecutively typed characters form one undo group. With an input method on
              (run-hook *post-self-insert-functions* (current-buffer) (tuatara.frontend:key-base key))))
           ((hex-view-here-p)
            ;; the hex view types over octets: hex digits, or characters in its text
-           (hex-type string))
+           (hex-type (typed)))
           ((and *before-self-insert-functions* (not (prefix-argument))
                 (run-hook-until-success *before-self-insert-functions* (current-buffer)
                                         (tuatara.frontend:key-base key)))
            nil)
           (t
-           (goto (tuatara.buffer:buffer-insert (current-buffer) (point) string :group (typing-goes-on-p)))
+           (goto (tuatara.buffer:buffer-insert (current-buffer) (point) (typed) :group (typing-goes-on-p)))
            (unless (prefix-argument)
              (run-hook *post-self-insert-functions* (current-buffer) (tuatara.frontend:key-base key)))))))))
 
@@ -1289,9 +1290,9 @@ search filters hide were left out of it; empty when none were."
                                     (as-rope b))))))
 
 (defun kill-copies (kill n)
-  "KILL N times over, as one kill. A rope is doubled, not joined N times over,
-and so is a text that would come to more than *CLIPBOARD-SIZE-LIMIT* octets
-made a string."
+  "KILL N times over, as one kill, N one or more. A rope is doubled, not joined
+N times over, and so is a text that would come to more than
+*CLIPBOARD-SIZE-LIMIT* octets made a string."
   (cond ((and (stringp kill) (> (* n (length kill)) *clipboard-size-limit*))
          (kill-copies (tuatara.text:string->rope kill) n))
         ((stringp kill) (repeated-text kill n))
@@ -1322,12 +1323,12 @@ kill of a part a cursor (KILL-IN-PARTS).")
   "Put TEXT on the kill ring, a string, or a rope for a kill too large for the
 system clipboard (REGION-TEXT); appending or prepending to the last kill when
 the previous command was a kill too, and on the system clipboard
-(SEND-TO-CLIPBOARD); what another program copied before a kill kept from the
-clipboard goes on the ring under it. BEFORE, a text too, goes in front: of the last kill when
-TEXT is appended to it, else of TEXT, so that a kill made on both sides of
-point changes the ring once. A kill from a decrypted file's text is noted with
-its buffer, to leave the ring with it (*PLAINTEXT-KILLS*). While a command
-runs at every cursor, the kill is kept for the cursor at hand instead
+\(SEND-TO-CLIPBOARD); what another program copied before a kill kept from the
+clipboard goes on the ring under it. BEFORE, a text too, goes in front: of the
+last kill when TEXT is appended to it, else of TEXT, so that a kill made on both
+sides of point changes the ring once. A kill from a decrypted file's text is
+noted with its buffer, to leave the ring with it (*PLAINTEXT-KILLS*). While a
+command runs at every cursor, the kill is kept for the cursor at hand instead
 \(*KILLS-GATHERED*); its value is then what that cursor has killed."
   (when *kills-gathered*
     (let ((had (car *kills-gathered*)))
@@ -1612,14 +1613,14 @@ the marks set in this buffer, and round."
                (pop-mark b)))))
 
 (define-command set-mark-command ()
-  "Set the mark at point and activate the region (\\[set-mark-command]).
-The mark before goes on the buffer's mark ring, and the
-new one on the global mark ring when the last one there is another buffer's.
-Pressed again at once, it makes the region inactive, and once more active.
-With \\[universal-argument], go to the mark and take the one before it off the ring
-\(pop-to-mark-command), back through the marks set here; \\[universal-argument]
-\\[universal-argument] sets it at point even just after going back so, a mark
-already at point only made active. \\[pop-global-mark] goes back through the
+  "Set the mark at point and activate the region. The mark before goes on the
+buffer's mark ring, and the new one on the global mark ring when the last one
+there is another buffer's. Pressed again at once, it makes the region
+inactive, and once more active. With \\[universal-argument], go to the mark
+and take the one before it off the ring (pop-to-mark-command), back through
+the marks set here; \\[universal-argument] \\[universal-argument] sets it at
+point even just after going back so, a mark already at point only made
+active. \\[pop-global-mark] goes back through the
 buffers where marks were set."
   (let ((arg (prefix-argument))
         (last (editor-last-command *editor*))

@@ -320,6 +320,9 @@ queued: keys typed meanwhile."
     (declare (ignore f))
     (true (search "-5 reads as -5, not as a name" (session-message editor)))
     (false (fboundp 'tuatara-user::|-5|)))
+  ;; a name refused leaves no symbol behind
+  (recorded-keys-session "C-x ( C-n C-x ) M-x n a m e - r e c o r d e d - k e y s RET 2 e 9 RET" :text *five-lines*)
+  (false (find-symbol "2E9" '#:tuatara-user))
   (multiple-value-bind (f editor)
       (recorded-keys-session "C-x ( C-n C-x ) M-x n a m e - r e c o r d e d - k e y s RET p i RET" :text *five-lines*)
     (declare (ignore f))

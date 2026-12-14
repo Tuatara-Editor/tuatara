@@ -115,19 +115,20 @@ Each script does nothing when what it makes is up to date. =tools/release.sh=
 lays out a directory to give to others, its program built from the last commit
 in a new directory of its own, =/tmp/tuatara-release-build.XXXXXX/=, so that it
 names no directory of the machine it was built on (it refuses one that names the
-home directory or the account); =tools/appimage.sh= makes an AppImage of it (it
-takes its libraries from Ubuntu 26.04, in a podman container), and
-=tools/distro-packages.sh= Fedora, Ubuntu and Arch packages (each made by its
-system's own tools in a podman container, made by =TUATARA_PACKAGER=, a name
-and address as "Name <address>", or else the project's name; =--check= installs
-each in a new container and runs it: Tuatara colours code only where its
-sandbox runs, and
-bwrap cannot mount a =/proc= of its own under podman's masks over =/proc= or its
-SELinux label, so the check's container is made without those, =/sys= still
-masked and seccomp kept). The images are pinned by digest in
-=tools/containers.sh=; each build also brings its container's packages up to
-date (the system's update and upgrade), so the libraries bundled are the current
-ones, and =tools/appimage.sh= records them:
+home directory or the account). Everything it carries is the last commit's; as
+the grammars and the terminal library are built from the working tree, it stops
+while =syntax/=, =lisp/terminal/= or =tools/= have changes not committed.
+=tools/appimage.sh= makes an AppImage of it (it takes its libraries from Ubuntu
+26.04, in a podman container), and =tools/distro-packages.sh= Fedora, Ubuntu and
+Arch packages (each made by its system's own tools in a podman container, made
+by =TUATARA_PACKAGER=, a name and address as "Name <address>", or else the
+project's name; =--check= installs each in a new container and runs it: Tuatara
+colours code only where its sandbox runs, and bwrap cannot mount a =/proc= of
+its own under podman's masks over =/proc= or its SELinux label, so the check's
+container is made without those, =/sys= still masked and seccomp kept). The
+images are pinned by digest in =tools/containers.sh=; each build also brings its
+container's packages up to date (the system's update and upgrade), so the
+libraries bundled are the current ones, and =tools/appimage.sh= records them:
 =build/Tuatara-x86_64.AppImage.libraries.txt= (inside the AppImage as
 =licenses/bundled-libraries.txt=, and a release file) lists the package, exact
 version and SHA-256 of each bundled library with the base image's digest and the
@@ -307,11 +308,12 @@ kind.
 ** The reuse index
 
 =test/api/reuse-index.txt= lists what the code defines, to look in before
-writing a function: a line for each exported function, macro, generic
-function and variable, as =package:name  kind  first sentence of the
-docstring  file=, with no line numbers, so it changes only when a definition
-or the first sentence of a docstring does. =tools/reuse-index.sh= writes it
-again from the code of the tree it runs in. The test =(definitions
+writing a function: a line for each exported function, macro, generic function
+and variable, and for each internal function of =tuatara.defaults= with a
+docstring, marked =(internal)=, as =package:name  kind  first sentence of the
+docstring  file=, with no line numbers, so it changes only when a definition or
+the first sentence of a docstring does. =tools/reuse-index.sh= writes it again
+from the code of the tree it runs in. The test =(definitions
 reuse-index-current)= fails when the file is not what the code defines, and
 lists up to 20 entries added and removed.
 
@@ -523,7 +525,11 @@ package most often needs:
   it was finished). Tuatara clears it =*cache-keep*= after its last use,
   never while in use or pinned. =remote-copy-origin= says whether a file is
   Tuatara's whole, unchanged copy of a file on another machine, which a
-  program may read in place of a copy of its own. What a kind's entries hold
+  program may read in place of a copy of its own. A command that reads a
+  file without visiting it takes a file on another machine, from rimu's line
+  or typed, with =local-copies-later=: the copy here is read in the
+  background as a visit reads it, then handed on; a directory gives copies of
+  the files a test takes. What a kind's entries hold
   is untrusted, as files from outside are, unless the kind is defined with
   =:untrusted nil=, for one holding only what Tuatara made of trusted files.
   =untrusted-path-p= tells whether a file came from outside.
@@ -597,7 +603,9 @@ package most often needs:
   function that keeps, changes or deletes it: in the background on every
   core for a file of gigabytes, edits made meanwhile kept, one step to undo.
   =selected-lines= gives the region; =csv-field-spans=, =csv-value-bounds=
-  and =csv-field-value= read fields as Tuatara's CSV mode does, and
+  and =csv-field-value= read fields as Tuatara's CSV mode does,
+  =csv-record-end= where a record ends (a quoted field may hold a line
+  break), =list-header-p= whether a buffer's first line is its header, and
   =csv-header-names= gives the names of a CSV buffer's columns.
 - Several answers :: =read-several= asks for several choices apart by
   commas, each completed in turn from those offered, new ones typed, as
@@ -617,7 +625,8 @@ package most often needs:
   =running-percent=: the editor never waits on a package. =work-later=
   runs a function in the background and hands what it gave, or why it gave
   nothing, to a function on the editor's thread.
-- Files from outside :: =copy-out-later= writes a file copied out, never
+- Files from outside :: =copy-out-later= writes a file copied out (with
+  =:pieces=, a piece at a time, a large one never held whole), never
   over one, in an evidence directory, beside the files it is about or
   beside a file open in a safe visit; =copy-out-directory-later= works out
   in the background where to offer it and then asks, as the editor's next

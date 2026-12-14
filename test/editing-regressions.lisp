@@ -11,14 +11,6 @@ a link followed from a file opened safely, a file of yours copied over a link, t
 when none is left, a word list where there are no comments, rules still being made ready, and
 work done once instead of again on each call.")
 
-(defun garbage-of (function &optional (times 100))
-  "The octets FUNCTION, of no arguments, makes in TIMES calls, the least of
-three runs."
-  (loop repeat 3
-        minimize (let ((before (sb-ext:get-bytes-consed)))
-                   (dotimes (i times) (funcall function))
-                   (- (sb-ext:get-bytes-consed) before))))
-
 (define-test (editing-regressions negative-count-deletes-forward)
   ;; DEL with a negative count deletes after point, as C-d does
   (let ((tuatara.defaults::*modal-editing* nil))
@@ -295,9 +287,10 @@ three runs."
 
 (define-test (editing-regressions patterns-compiled-once)
   ;; the patterns asked word by word, and on each link followed, are not compiled again each time
-  (true (< (garbage-of (lambda () (cl-ppcre:scan tuatara.defaults::*laid-out-node-scanner* "paragraph"))) 20000))
-  (true (< (garbage-of (lambda () (tuatara.defaults::markdown-link-at "See [a](b.md) here" 6))) 100000))
-  (true (< (garbage-of (lambda () (cl-ppcre:scan tuatara.defaults::*item-head-re* "  - [ ] "))) 100000)))
+  (flet ((garbage (function) (tuatara.bench::least-garbage function :times 100)))
+    (true (< (garbage (lambda () (cl-ppcre:scan tuatara.defaults::*laid-out-node-scanner* "paragraph"))) 20000))
+    (true (< (garbage (lambda () (tuatara.defaults::markdown-link-at "See [a](b.md) here" 6))) 100000))
+    (true (< (garbage (lambda () (cl-ppcre:scan tuatara.defaults::*item-head-re* "  - [ ] "))) 100000))))
 
 (define-test (editing-regressions terminal-colours-kept)
   ;; the sixteen colours of a terminal are worked out once until the faces change
@@ -308,7 +301,8 @@ three runs."
 (define-test (editing-regressions colouring-asked-without-a-mode)
   ;; how a language is coloured, asked with no mode at hand, makes no mode
   (let ((language (tuatara.defaults::find-language 'python)))
-    (true (< (garbage-of (lambda () (tuatara.defaults::language-colouring language)) 1000) 8000))))
+    (true (< (tuatara.bench::least-garbage (lambda () (tuatara.defaults::language-colouring language)) :times 1000)
+             8000))))
 
 (define-test (editing-regressions line-number-from-the-index)
   ;; the number of a line is read from the text's index, not by counting newlines
@@ -335,7 +329,8 @@ three runs."
   (let ((b (tuatara.buffer:make-buffer "*many forms*"
                                        :text (with-output-to-string (out) (dotimes (i 200000) (write-string "(x) " out))))))
     (unwind-protect
-         (true (< (garbage-of (lambda () (tuatara.defaults::top-level-form-start b 0)) 3) 300000))
+         (true (< (tuatara.bench::least-garbage (lambda () (tuatara.defaults::top-level-form-start b 0)) :times 3)
+                  300000))
       (tuatara.buffer:kill-buffer b))))
 
 (define-test (editing-regressions latex-preamble-kept-while-typing-below)
@@ -368,9 +363,9 @@ three runs."
   ;; the tutor's colours for a frame compile no pattern: what a call makes is its ranges
   (with-test-buffer (b "*tutor colours*" :text (format nil "In NORMAL state ---->~%"))
     (let ((size (tuatara.buffer:buffer-size b)))
-      (true (< (garbage-of (lambda () (tuatara.defaults::tutor-pattern-highlights b 0 size))) 200000)
-            "~:d octets in 100 calls"
-            (garbage-of (lambda () (tuatara.defaults::tutor-pattern-highlights b 0 size)))))))
+      (let ((made (tuatara.bench::least-garbage (lambda () (tuatara.defaults::tutor-pattern-highlights b 0 size))
+                                                :times 100)))
+        (true (< made 200000) "~:d octets in 100 calls" made)))))
 
 ;; every data file a source file reads while it is compiled (#.(data-file-text NAME)) is a static file it
 ;; depends on, so that changing the data file compiles the source file again

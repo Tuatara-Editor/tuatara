@@ -20,12 +20,13 @@ subject, its date beside them, its hash taken."
   (make-candidate (format nil "~a ~a" (git-commit-short commit) (escape-controls (git-commit-subject commit)))
                   :value (git-commit-short commit) :annotation (git-commit-date commit)))
 
-(defun git-ask-revision (prompt top then &key commits-only)
-  "Ask with PROMPT for a revision of the repository at TOP: a branch, a tag,
-or one of the latest commits, offered with its subject (the commit on point's
-line first, else HEAD); anything else git takes may be typed. With
-COMMITS-ONLY one of the latest commits alone, as offered. Then call THEN
-with it. The candidates are made in the background with what they offer."
+(defun git-ask-revision (prompt top then &key commits-only details)
+  "Ask with PROMPT for a revision of the repository at TOP, DETAILS shown
+beside the question when given: a branch, a tag, or one of the latest
+commits, offered with its subject (the commit on point's line first, else
+HEAD); anything else git takes may be typed. With COMMITS-ONLY one of the
+latest commits alone, as offered. Then call THEN with it. The candidates
+are made in the background with what they offer."
   (let ((at (git-commit-at-point)))
     (git-ask "Reading the revisions" top
              (lambda (job top)
@@ -44,7 +45,7 @@ with it. The candidates are made in the background with what they offer."
                                                                 candidates
                                                                 (cons (make-candidate "HEAD") candidates))
                                                      :keep-order t :require-match commits-only
-                                                     :default (candidate-string default))))
+                                                     :default (candidate-string default) :details details)))
                      (when (plusp (length revision))
                        (let ((name (subseq revision 0 (position #\Space revision))))
                          (if (git-name-p name)
@@ -349,13 +350,12 @@ too; the list's directory is deleted once git is done."
                                                         "\\<git-status-mode>\\[git-commit-menu] a amends it, "
                                                         "\\[git-rebase-menu] c goes on"))
                                           "Rebased as the list said")))
-                           :after (lambda ()
-                                    (delete-private-directory directory)
-                                    (git-refresh-repository top))))))))
+                           :after (lambda () (delete-private-directory directory))
+                           :refresh top))))))
 
 (define-command git-rebase-todo-cancel (:cursors :once)
   "Give up this rebase's list: nothing is rebased."
-  (git-give-up 'git-rebase "Not rebased" "Not a rebase's list"))
+  (git-give-up 'git-rebase-mode "Not rebased" "Not a rebase's list"))
 
 ;;; Cherry-picking and reverting
 
@@ -530,12 +530,13 @@ the files with it, after asking: changes not committed are lost."
 to how a revision asked for has it, staged, after asking: its changes not
 committed are lost."
   (with-git-file (top path :missing "No file here to put back")
-    (git-ask-revision (format nil "Put ~a back to: " path) top
+    (git-ask-revision "Put the file back to: " top
                       (lambda (revision)
-                        (when (yes-or-no-p* (format nil "Put ~a back to ~a?" path revision)
-                                            :details "Its changes not committed are lost.")
+                        (when (yes-or-no-p* (format nil "Put it back to ~a?" revision)
+                                            :details (format nil "~a: its changes not committed are lost." path))
                           (git-run "Putting a file back" top (list "checkout" revision "--" path)
-                                   (format nil "Put ~a back to ~a" path revision)))))))
+                                   (format nil "Put ~a back to ~a" path revision))))
+                      :details path)))
 
 (commands-for-mode 'git-rebase-mode "a rebase's list" 'git-rebase-todo-finish 'git-rebase-todo-cancel)
 

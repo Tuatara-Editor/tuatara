@@ -77,9 +77,10 @@ were defined.")
 DEFINE-SETTING gave it; NIL when it gave none."
   (get setting 'setting-values))
 
-(defparameter *largest-size* (expt 2 62)
-  "The most octets a setting holding a size takes (OCTETS), 4 EiB: more than
-any drive or memory holds, so that a size mistyped is refused.")
+(defparameter *largest-size* most-positive-fixnum
+  "The most octets a setting holding a size takes (OCTETS), 4 EiB less one
+octet: more than any drive or memory holds, so that a size mistyped is
+refused, and small enough to be counted in one machine word (a fixnum).")
 
 (defparameter *longest-time* (* 100 365 24 60 60)
   "The most seconds a setting holding a time takes (SECONDS, and the same in
@@ -121,7 +122,7 @@ end a number or * for none."
       (:integer (if (atom description) "a whole number" (apply #'range-words "a whole number" (rest description))))
       (:number (if (atom description) "a number" (apply #'range-words "a number" (rest description))))
       (:octets (format nil "~a, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), ~
-                            at most 4E"
+                            less than 4E"
                        (if (atom description)
                            "a whole number of octets"
                            (range-words "a whole number of octets" (second description) (third description)))))

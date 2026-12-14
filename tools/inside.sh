@@ -37,6 +37,17 @@ inside() {
     "$@"
   fi
 }
+# private_directory DIR: make DIR for this account alone when it is not
+# there; true when it is a directory, no link, owned by this account and of
+# mode 700, else false, saying so. A directory in a place others may write in
+# (/var/tmp) can be made first by another account, or be a link it set.
+private_directory() {
+  [ -e "$1" ] || [ -L "${1%/}" ] || mkdir -m 700 -p "$1"
+  if [ -L "${1%/}" ] || [ ! -d "$1" ] || [ ! -O "$1" ] || [ "$(stat -c %a "$1")" != 700 ]; then
+    echo "$1 is not a directory of mode 700 owned by this account" >&2
+    return 1
+  fi
+}
 # container_exists NAME: true when toolbox has a container called NAME, the
 # name taken as it is written. Ask only once OWN_ENVIRONMENT_P agrees.
 container_exists() {
@@ -84,17 +95,17 @@ image_stale() {
     [ -n "$(find "$1/syntax" "$1/data" "$1/tools/build-image.lisp" "$1/tools/build-image.sh" -type f -newer "$image" \
               -print -quit)" ]
 }
-# names_this_machine FILE...: true, and where (the octet each is found at,
-# with the text around it), when a FILE names this machine's home directory
-# ($HOME, or the directory it leads to), the account's name ($USER) or the
-# machine's host name, or cannot be read; false when none of them names any.
-# Each name is looked for in all the FILEs at once (however many there are). A host name is looked for
-# as a whole word (a host called kiwi-box is not found in "kiwi-boxes"). One
-# of letters alone may be a word of any text (a host called program, in a
-# licence's "a new program"), so it is looked for only where a machine writes
-# a host name: after @ (annt@program) or // (//program/), or before a colon
-# (program:work, as ssh and scp take it). Names under three characters, and
-# localhost, are not looked for.
+# names_this_machine FILE...: true, and where (the octet each is found at, with
+# the text around it), when a FILE names this machine's home directory ($HOME,
+# or the directory it leads to), the account's name ($USER) or the machine's
+# host name, or cannot be read; false when none of them names any. Each name is
+# looked for in all the FILEs at once (however many there are). A host name is
+# looked for as a whole word (a host called kiwi-box is not found in
+# "kiwi-boxes"). One of letters alone may be a word of any text (a host called
+# program, in a licence's "a new program"), so it is looked for only where a
+# machine writes a host name: after @ (annt@program) or // (//program/), or
+# before a colon (program:work, as ssh and scp take it). Names under three
+# characters, and localhost, are not looked for.
 names_this_machine() {
   local home real user name found=1 match pattern file count line lines status readable=()
   [ $# -gt 0 ] || return 1

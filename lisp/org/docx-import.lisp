@@ -600,7 +600,7 @@ FIELDS for its places and CONTENTS true for a table of contents."
            (height (docx-page-number (or section "") "w:pgSz" "w:h"))
            (columns (or (docx-page-number (or section "") "w:cols" "w:num") 1)))
       (flet ((number (attribute element-name) (docx-page-number (or section "") element-name attribute))
-             (cm (twips) (format nil "~acm" (docx-twips-cm (or twips 1440))))
+             (cm (twips &optional (fallback 1440)) (format nil "~acm" (docx-twips-cm (or twips fallback))))
              (heading (level command)
                (let* ((id (format nil "Heading~d" level))
                       (look (docx-read-merge normal (docx-read-style-look id)))
@@ -619,8 +619,8 @@ FIELDS for its places and CONTENTS true for a table of contents."
           (format s "% Intended LaTeX compiler: {{{engine}}}~%")
           (format s "\\documentclass[~dpt]{article}~%" (cond ((<= size 10) 10) ((<= size 11) 11) (t 12)))
           (format s "\\usepackage[paperwidth=~a, paperheight=~a, top=~a, bottom=~a, left=~a, right=~a]{geometry}~%"
-                  (cm width) (cm height) (cm (number "w:top" "w:pgMar")) (cm (number "w:bottom" "w:pgMar"))
-                  (cm (number "w:left" "w:pgMar")) (cm (number "w:right" "w:pgMar")))
+                  (cm width 11906) (cm height 16838) (cm (number "w:top" "w:pgMar"))
+                  (cm (number "w:bottom" "w:pgMar")) (cm (number "w:left" "w:pgMar")) (cm (number "w:right" "w:pgMar")))
           (format s "{{{packages}}}~:[{{{fonts}}}% ~a is not installed here: Tuatara's own fonts stand in for ~
 it~%~;\\setmainfont{~a}~%~]{{{font_fallbacks}}}"
                   (funcall installed body-font)

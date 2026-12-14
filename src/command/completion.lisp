@@ -238,17 +238,18 @@ the candidates ITEMS held let go of."
            (unwind-protect (progn ,@body)
              (fill ,items nil :end (min ,n (length ,items)))))))))
 
-(defun candidate-sort-key (exact closeness place score length)
+(defun candidate-sort-key (exact closeness history-place rank score length)
   "The order of a candidate matching an input, one fixnum, lower first. It is
 made of these, in order of weight. EXACT is 0 when it is the input itself,
-else 1. CLOSENESS is 0 to 3. PLACE is its place in the history or its rank,
-or NIL for none: those with one come first, the lower the sooner. Then come
-SCORE and LENGTH (the smaller first). Each is kept to the bits it has, huge
-values tying."
+else 1. CLOSENESS is 0 to 3. Then come entries of the history, by
+HISTORY-PLACE, their place in it (NIL when not there), the lower the sooner;
+then candidates with a RANK (NIL for none), the lower the sooner; then the
+rest. Then come SCORE and LENGTH (the smaller first). Each is kept to the
+bits it has, huge values tying."
   (declare (type fixnum exact closeness score length))
   (flet ((capped (value bits) (min (max value 0) (1- (ash 1 bits)))))
-    (logior (ash exact 50) (ash (capped closeness 2) 48)
-            (ash (if place 0 1) 47) (ash (if place (capped place 21) 0) 26)
+    (logior (ash exact 51) (ash (capped closeness 2) 49)
+            (ash (cond (history-place 0) (rank 1) (t 2)) 47) (ash (capped (or history-place rank 0) 21) 26)
             (ash (capped score 14) 12) (capped length 12))))
 
 (declaim (inline names-before-p))
@@ -303,7 +304,8 @@ The one whose string is INPUT exactly comes first. Then come those matching
 more closely (COMPONENT-SCORE's second value, found at the start of a word
 before inside one, before the first letters of words, before letters apart).
 Among those matching as closely, entries of HISTORY (a list of strings, most
-recent first) and candidates with a RANK come before others, in that order.
+recent first) come first, by their place in it, then candidates with a RANK,
+by it, then the others.
 Then come those matching better (COMPONENTS-SCORE: most of the name in one
 piece, near its start), then shorter strings, then alphabetical order.
 With KEEP-ORDER, those matching are kept in the order of CANDIDATES instead,
@@ -349,7 +351,7 @@ itself. Sorted, the matches make no garbage but the vector returned
                        (setf (aref items count) c
                              (aref keys count)
                              (candidate-sort-key (if (and exact (string= input string)) 0 1) closeness
-                                                 (or (and places (gethash string places)) (candidate-rank c))
+                                                 (and places (gethash string places)) (candidate-rank c)
                                                  score (length string)))
                        (incf count))))))
           (if (listp candidates)

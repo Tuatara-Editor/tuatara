@@ -71,37 +71,56 @@ checking it out."
   "Make a new branch, asked for, of the work on the branch checked out and
 check it out: the commits the branch has that its upstream has not go with
 the new branch, and the branch goes back to where it and its upstream
-parted; changes not committed come along. Without an upstream the branch
-stays as it is."
+parted; changes not committed come along. Without an upstream, or when the
+branch or HEAD moved while the name was asked for, the branch stays as it
+is, and that is said. When another branch was checked out meanwhile,
+nothing is done."
   (with-git-repository (top)
     (git-ask "Reading the branch" top
              (lambda (job top)
-               (let ((current (git-current-branch job top)))
-                 (values current
-                         (and current
-                              (nth-value 1 (git-job-try job top (list "rev-parse" "--verify" "-q"
-                                                                      (format nil "~a@{upstream}" current))))
-                              (git-output-line job top (list "merge-base" current
-                                                             (format nil "~a@{upstream}" current)))))))
-             (lambda (current base)
+               (let* ((current (git-current-branch job top))
+                      (base (and current
+                                 (nth-value 1 (git-job-try job top (list "rev-parse" "--verify" "-q"
+                                                                         (format nil "~a@{upstream}" current))))
+                                 (git-output-line job top (list "merge-base" current
+                                                                (format nil "~a@{upstream}" current))))))
+                 ;; where the branch was when asked: it is moved back only from there
+                 (values current base
+                         (and base (git-output-line job top (list "rev-parse" "--verify"
+                                                                  (format nil "refs/heads/~a" current)))))))
+             (lambda (current base was)
                (if (null current)
                    (message "HEAD is detached: no branch to spin off from")
                    (let ((name (git-read-name (format nil "Spin off from ~a as: " current) '())))
                      (when name
                        (start-git-job "Spinning off"
                                       (lambda (job)
+                                        (unless (equal (git-current-branch job top) current)
+                                          (throw 'git-failed (format nil "~a is no longer checked out: nothing ~
+                                                                          spun off" current)))
                                         (git-job-output job top (list "checkout" "-b" name "--"))
-                                        (when base
-                                          (git-job-output job top (list "update-ref" "-m"
-                                                                        (format nil "spin-off: moving to ~a's upstream"
-                                                                                current)
-                                                                        (format nil "refs/heads/~a" current) base)))
-                                        (values))
-                                      (lambda ()
-                                        (message "On ~a, its work spun off from ~a~:[~;, which went back to ~
-                                                  its upstream~]"
-                                                 name current base))
-                                      :after (lambda () (git-refresh-repository top))))))))))
+                                        ;; moved back only from where it was when asked, in one step, and
+                                        ;; only when the new branch holds that commit
+                                        (and base
+                                             (string= was (git-output-line
+                                                           job top (list "rev-parse" "--verify"
+                                                                         (format nil "refs/heads/~a" name))))
+                                             (nth-value 1 (git-job-try
+                                                           job top
+                                                           (list "update-ref" "-m"
+                                                                 (format nil "spin-off: moving to ~a's upstream"
+                                                                         current)
+                                                                 (format nil "refs/heads/~a" current) base was)))))
+                                      (lambda (back)
+                                        (cond (back
+                                               (message "On ~a, its work spun off from ~a, which went back to its ~
+                                                         upstream" name current))
+                                              (base
+                                               (message "On ~a, made where HEAD was; ~a was not moved back to ~
+                                                         its upstream, as it or HEAD moved meanwhile"
+                                                        name current))
+                                              (t (message "On ~a, its work spun off from ~a" name current))))
+                                      :refresh top))))))))
 
 (define-command git-branch-rename (:cursors :once)
   "Rename a branch, asked for (the one checked out when nothing is typed), to a name asked for."
@@ -148,7 +167,7 @@ The status is read again."
                          ((and refused (yes-or-no-p* question :details details)) (git-run doing top forced done))
                          (refused (message "~a" kept))
                          (t (message "~a" failed))))
-                 :after (lambda () (git-refresh-repository top))))
+                 :refresh top))
 
 (define-command git-branch-delete (:cursors :once)
   "Delete a branch, asked for, not the one checked out: one with commits no
@@ -200,12 +219,12 @@ or set its upstream. \\`C-h' there lists every action."
 ;;; Worktrees
 
 (defun parse-git-worktrees (text)
-  "TEXT, what git worktree list --porcelain printed, as a list of (PATH
+  "TEXT, what git worktree list --porcelain -z printed, as a list of (PATH
 BRANCH), BRANCH NIL for a detached HEAD or a bare repository, the main
-worktree first."
+worktree first; a newline in a path is part of it."
   (let ((trees '()) (path nil) (branch nil))
     (flet ((done () (when path (push (list path branch) trees)) (setf path nil branch nil)))
-      (dolist (line (uiop:split-string text :separator '(#\Newline)))
+      (dolist (line (uiop:split-string text :separator (list (code-char 0))))
         (cond ((uiop:string-prefix-p "worktree " line) (done) (setf path (subseq line 9)))
               ((uiop:string-prefix-p "branch refs/heads/" line) (setf branch (subseq line 18)))))
       (done))
@@ -216,7 +235,7 @@ worktree first."
 in one git only reads, read without git (GIT-WORKTREES-READ)."
   (if (git-reads-only-p top)
       (git-worktrees-read top)
-      (parse-git-worktrees (git-job-output job top (list "worktree" "list" "--porcelain")))))
+      (parse-git-worktrees (git-job-output job top (list "worktree" "list" "--porcelain" "-z")))))
 
 (defun git-worktree-candidates (trees)
   "TREES, worktrees as PARSE-GIT-WORKTREES gives them, as candidates of a question: the path, the branch beside it."

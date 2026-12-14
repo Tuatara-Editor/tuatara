@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
 # tools/sample-files.sh --- Write small sample files for trying Tuatara by hand.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-# Write small sample files for trying Tuatara by hand. Usage: tools/sample-files.sh [DIRECTORY]
-# (default a new directory made in the system's directory for temporary files;
-# a DIRECTORY that exists must be of mode 700 and owned by this account).
+# Usage: tools/sample-files.sh [DIRECTORY]
+# DIRECTORY is by default a new directory made in the system's directory for
+# temporary files; one that exists must be of mode 700 and owned by this
+# account.
 set -euo pipefail
+. "$(dirname "$0")/inside.sh"
 if [ -n "${1:-}" ]; then
   dir="$1"
-  [ -e "$dir" ] || mkdir -m 700 -p "$dir"
-  if [ -L "${dir%/}" ] || [ ! -d "$dir" ] || [ ! -O "$dir" ] || [ "$(stat -c %a "$dir")" != 700 ]; then
-    echo "$dir is not a directory of mode 700 owned by this account: nothing written" >&2
-    exit 1
-  fi
+  private_directory "$dir" || { echo "Nothing written" >&2; exit 1; }
 else
   dir="$(mktemp -d "${TMPDIR:-/tmp}/tuatara-sample-files.XXXXXX")"
 fi

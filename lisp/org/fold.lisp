@@ -110,7 +110,7 @@ value, the line after them."
   "A line beginning an Org drawer, :LOGBOOK: or :PROPERTIES:, as the parser reads one (*ORG-DRAWER-RE*).")
 
 (defparameter *org-drawer-most-lines* 10000
-  "The most lines \`TAB' looks through for the :END: of a drawer
+  "The most lines \\`TAB' looks through for the :END: of a drawer
 \(ORG-DRAWER-RANGE): a drawer longer than that is not folded by it, so that a
 line that only looks like a drawer's first never has the rest of a large file
 read.")
@@ -127,12 +127,12 @@ gave up at, or the text's end."
          (first-end (tuatara.buffer:buffer-line-end buffer line))
          (head (buffer-line-head buffer line)))
     (when (and (cl-ppcre:scan *org-drawer-line-re* head)
-               (not (cl-ppcre:scan "(?i)^[ \\t]*:END:" head)))
+               (not (cl-ppcre:scan *org-drawer-end-line-re* head)))
       (loop for next = (1+ (tuatara.text:rope-line-end rope line)) then (1+ (tuatara.text:rope-line-end rope next))
             for lines from 0
             while (< next size)
             do (cond ((or (org-stars rope next) (>= lines *org-drawer-most-lines*)) (return (values nil next)))
-                     ((cl-ppcre:scan "(?i)^[ \\t]*:END:[ \\t]*$" (buffer-line-head buffer next))
+                     ((cl-ppcre:scan *org-drawer-end-line-re* (buffer-line-head buffer next))
                       (return (values (cons first-end (tuatara.buffer:buffer-line-end buffer next)) next))))
             finally (return (values nil size))))))
 
@@ -148,7 +148,7 @@ either, up to the next headline."
           do (let ((next (1+ (tuatara.text:rope-line-end rope line)))
                    (first (loop for i from line below (min end size)
                                 for octet = (tuatara.text:rope-octet rope i)
-                                while (member octet '(32 9))
+                                while (space-or-tab-octet-p octet)
                                 finally (return (and (< i size) (tuatara.text:rope-octet rope i))))))
                (when (member first '(58 45 67)) ; a line whose text begins with a colon, a dash or a C
                  (multiple-value-bind (range stop)
@@ -215,10 +215,9 @@ buffer; NIL for none."
 many stars begin it, a space after them, as the parser has it), or NIL when
 the line is no headline: a row of stars alone, or stars and a tab, is text."
   (let ((size (tuatara.text:rope-octet-length rope)))
-    (loop for i from line below size
-          for octet = (tuatara.text:rope-octet rope i)
-          while (= octet 42)
-          finally (return (and (> i line) (< i size) (= (tuatara.text:rope-octet rope i) 32) (- i line))))))
+    (flet ((octet-at (p) (and (< p size) (tuatara.text:rope-octet rope p))))
+      (declare (dynamic-extent #'octet-at))
+      (org-star-run #'octet-at line))))
 
 (defun org-line-folds-p (buffer line)
   "True when the line of BUFFER starting at the octet LINE begins what \\`TAB'
@@ -345,7 +344,7 @@ than *ORG-DRAWER-LOOK-BACK* lines."
           while above
           do (let ((text (tuatara.buffer:buffer-line-head buffer above)))
                (cond ((org-stars rope above) (return nil))
-                     ((cl-ppcre:scan *org-drawer-end-re* text) (return nil))
+                     ((cl-ppcre:scan *org-drawer-end-line-re* text) (return nil))
                      ((cl-ppcre:scan *org-drawer-line-re* text) (return t)))))))
 
 (defun org-line-kept-from-tab-p (buffer line text)
@@ -353,7 +352,7 @@ than *ORG-DRAWER-LOOK-BACK* lines."
 whose first characters are TEXT, as it is: a planning line (CLOSED:,
 SCHEDULED:, DEADLINE:), a drawer's :END:, or a line inside a drawer."
   (or (org-planning-line-p text)
-      (cl-ppcre:scan *org-drawer-end-re* text)
+      (cl-ppcre:scan *org-drawer-end-line-re* text)
       (org-line-in-drawer-p buffer line)))
 
 (define-command org-cycle ()

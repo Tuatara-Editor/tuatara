@@ -150,10 +150,11 @@ its prompt and what is typed on the last row, else the message there."
              (tuatara.frontend:frontend-put-row frontend last row)
              (tuatara.frontend:frontend-set-cursor
               frontend last
-              (min (length row)
-                   (+ (length prompt)
-                      (length (escape-controls (subseq typed 0 (min (length typed)
-                                                                    (editor-minibuffer-point editor)))))))
+              (panel-columns row :end (min (length row)
+                                           (+ (length prompt)
+                                              (length (escape-controls
+                                                       (subseq typed 0 (min (length typed)
+                                                                            (editor-minibuffer-point editor))))))))
               :bar))
            (tuatara.frontend:frontend-put-row frontend last (escape-controls (or (editor-message editor) "")))))
      (tuatara.frontend:frontend-end-frame frontend))))
@@ -484,7 +485,7 @@ started with --script (which implies --lose-on-corruption): code evaluated
 in the editor may recurse without end, and must not take the editor with
 it."
   (tuatara.runtime:ignoring-errors-reported ("having running out of stack reported as a condition")
-    (setf (sb-alien:extern-alien "lose_on_corruption_p" (sb-alien:unsigned 8)) 0)))
+    (setf (sb-alien:extern-alien "lose_on_corruption_p" sb-alien:int) 0)))
 
 (defgeneric host-visit-file (host path &key safe hex)
   (:documentation "Visit the file at PATH, one the editor is started with, as the editor's
@@ -553,53 +554,57 @@ first of FILES that opens, or BUFFER, or what HOST-STARTUP-BUFFER gives. Call
 START, if given, with the editor once that is shown. Run the command loop, and
 stop the frontends of its frames when it ends. Setup runs before any buffer is
 shown, so what it installs (major modes, the startup buffers) applies to them.
+The editor and the threads it starts have the floating-point traps Lisp code
+is written for (TUATARA.RUNTIME:WITH-LISP-FLOAT-TRAPS), whatever the frontend.
 Returns the editor."
-  (let* ((editor (make-editor frontend))
-         ;; the editor is current for the whole session, including SETUP and the
-         ;; init file it loads, so MESSAGE and friends work there
-         (*editor* editor))
-    (survive-stack-exhaustion)
-    (setf (tuatara.frontend:frontend-frame frontend) (editor-frame editor))
-    (tuatara.frontend:frontend-start frontend)
-    ;; what other threads say from now on is handed to this one
-    (sb-thread:with-mutex (*messages-from-threads-lock*) (setf *messages-from-threads* '() *actions-from-threads* '()))
-    (setf *running-editor* (cons editor sb-thread:*current-thread*))
-    (unwind-protect
-         (multiple-value-bind (width height) (tuatara.frontend:frontend-size frontend)
-           (setf (editor-width editor) (max 1 width) (editor-height editor) (max 3 height))
-           (when setup (funcall setup editor))
-           ;; the init file has run: the settings the frontend reads may be new
-           (follow-settings editor)
-           (setf *exit-code* 0
-                 (client-startup-buffers (current-client editor)) (visit-startup-files files))
-           (let ((first (or (first (client-startup-buffers (current-client editor)))
-                            buffer
-                            (host-startup-buffer tuatara.runtime:*host*)
-                            (tuatara.buffer:find-buffer "*scratch*")
-                            (tuatara.buffer:make-buffer "*scratch*"))))
-             (select-window (tuatara.display:make-window first :width (max 1 width) :height (max 1 (- height 2)))
-                            editor)
-             (fit-windows editor)
-             (note-selected-buffer first)
-             ;; let per-command bookkeeping (modal state, gutters) see the buffer now shown
-             (dolist (f (editor-post-command-functions editor)) (call-guarded f f editor))
-             (when start (call-guarded start start editor))
-             (let ((end-watch (tuatara.runtime:start-hang-watch sb-thread:*current-thread*
-                                                                :while (lambda () (editor-running editor)))))
-               (unwind-protect (command-loop editor)
-                 (funcall end-watch)))
-             ;; stopped, however: each client ends, the one who started it last, then what is kept
-             ;; between sessions is written
-             (let ((clients (editor-clients editor)))
-               (dolist (client (append (rest clients) (list (first clients))))
-                 (call-guarded 'end-client #'end-client editor client))
-               (setf *exit-code* (client-exit-code (first clients))))
-             (dolist (f *exit-functions*) (call-guarded f f editor))))
-      (when (and *running-editor* (eq (car *running-editor*) editor))
-        (setf *running-editor* nil))
-      (take-in-thread-messages editor)
-      ;; one that fails to stop leaves the others to stop, the terminal among them
-      (dolist (frontend (editor-frontends editor))
-        (tuatara.runtime:ignoring-errors-reported ("stopping a frontend")
-          (tuatara.frontend:frontend-stop frontend))))
-    editor))
+  (tuatara.runtime:with-lisp-float-traps
+    (let* ((editor (make-editor frontend))
+           ;; the editor is current for the whole session, including SETUP and the
+           ;; init file it loads, so MESSAGE and friends work there
+           (*editor* editor))
+      (survive-stack-exhaustion)
+      (setf (tuatara.frontend:frontend-frame frontend) (editor-frame editor))
+      (tuatara.frontend:frontend-start frontend)
+      ;; what other threads say from now on is handed to this one
+      (sb-thread:with-mutex (*messages-from-threads-lock*)
+        (setf *messages-from-threads* '() *actions-from-threads* '()))
+      (setf *running-editor* (cons editor sb-thread:*current-thread*))
+      (unwind-protect
+           (multiple-value-bind (width height) (tuatara.frontend:frontend-size frontend)
+             (setf (editor-width editor) (max 1 width) (editor-height editor) (max 3 height))
+             (when setup (funcall setup editor))
+             ;; the init file has run: the settings the frontend reads may be new
+             (follow-settings editor)
+             (setf *exit-code* 0
+                   (client-startup-buffers (current-client editor)) (visit-startup-files files))
+             (let ((first (or (first (client-startup-buffers (current-client editor)))
+                              buffer
+                              (host-startup-buffer tuatara.runtime:*host*)
+                              (tuatara.buffer:find-buffer "*scratch*")
+                              (tuatara.buffer:make-buffer "*scratch*"))))
+               (select-window (tuatara.display:make-window first :width (max 1 width) :height (max 1 (- height 2)))
+                              editor)
+               (fit-windows editor)
+               (note-selected-buffer first)
+               ;; let per-command bookkeeping (modal state, gutters) see the buffer now shown
+               (dolist (f (editor-post-command-functions editor)) (call-guarded f f editor))
+               (when start (call-guarded start start editor))
+               (let ((end-watch (tuatara.runtime:start-hang-watch sb-thread:*current-thread*
+                                                                  :while (lambda () (editor-running editor)))))
+                 (unwind-protect (command-loop editor)
+                   (funcall end-watch)))
+               ;; stopped, however: each client ends, the one who started it last, then what is kept
+               ;; between sessions is written
+               (let ((clients (editor-clients editor)))
+                 (dolist (client (append (rest clients) (list (first clients))))
+                   (call-guarded 'end-client #'end-client editor client))
+                 (setf *exit-code* (client-exit-code (first clients))))
+               (dolist (f *exit-functions*) (call-guarded f f editor))))
+        (when (and *running-editor* (eq (car *running-editor*) editor))
+          (setf *running-editor* nil))
+        (take-in-thread-messages editor)
+        ;; one that fails to stop leaves the others to stop, the terminal among them
+        (dolist (frontend (editor-frontends editor))
+          (tuatara.runtime:ignoring-errors-reported ("stopping a frontend")
+            (tuatara.frontend:frontend-stop frontend))))
+      editor)))

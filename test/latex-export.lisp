@@ -914,6 +914,8 @@ seconds, and take them in, as the editor does."
     (is equal '("Pierre") (found (format nil "{{{redact(Jean-Pierre)}}} was seen.~%Later Pierre left.~%") :org))
     (is equal '("otago") (found (format nil "{{{redact(john.otago@example.com)}}} wrote.~%Ask otago.~%") :org))
     (is equal '("Otago") (found (format nil "Dr.{{{redact(Otago)}}} was seen.~%Later Otago left.~%") :org))
+    ;; a text beginning with a mark, found by its first word
+    (is equal '("@kea-bird") (found (format nil "{{{redact(@kea-bird)}}} wrote.~%Ask @kea-bird.~%") :org))
     ;; another normal form either way, a soft hyphen or a zero-width space inside, a ligature, curly apostrophe
     (is equal (list (format nil "A~csa" (code-char #x30A)))
         (found (format nil "{{{redact(Åsa Berg)}}} was seen.~%Later A~csa left.~%" (code-char #x30A)) :org))
@@ -947,6 +949,10 @@ seconds, and take them in, as the editor does."
            (is equal (list 4 23 "R" (format nil "John~%Otago")) (tuatara.export::macro-call-at buffer 16))
            (is equal (list 4 23 "R" (format nil "John~%Otago")) (tuatara.export::macro-call-at buffer 6))
            (false (tuatara.export::macro-call-at buffer 25))
+           ;; on the braces that open the call too
+           (is equal (list 4 23 "R" (format nil "John~%Otago")) (tuatara.export::macro-call-at buffer 4))
+           (is equal (list 4 23 "R" (format nil "John~%Otago")) (tuatara.export::macro-call-at buffer 5))
+           (false (tuatara.export::macro-call-at buffer 3))
            (is equal '(9 13) (multiple-value-list (tuatara.export::token-at buffer 10))))
       (tuatara.buffer:kill-buffer buffer)))
   (let* ((long (concatenate 'string (make-string (* 4 1024 1024) :initial-element #\{) "{{{R(x)}}}"))
@@ -1663,6 +1669,61 @@ body's w:sectPr, the page Word then takes its own."
       (alexandria:write-string-into-file (format nil "#+export_file_name: exports/kept~%Text.~%") file)
       (export-session file (list (export-command "org-export-docx")))
       (true (probe-file made)))
+    ;; a file #+EXPORT_FILE_NAME names in the note's directory or below is written over unasked, marked by an
+    ;; export or not: naming it is saying to
+    (let ((file (merge-pathnames "notes/mine.org" dir)) (other (merge-pathnames "notes/theirs.docx" dir))
+          (below (merge-pathnames "notes/out/below.docx" dir)))
+      (alexandria:write-string-into-file "their report" other)
+      (alexandria:write-string-into-file (format nil "#+export_file_name: theirs~%Text.~%") file)
+      (export-session file (list (export-command "org-export-docx")))
+      (false (string= "their report" (alexandria:read-file-into-string other :external-format :latin-1)))
+      (ensure-directories-exist below)
+      (alexandria:write-string-into-file "below before" below)
+      (let ((deep (merge-pathnames "notes/deep.org" dir)))
+        (alexandria:write-string-into-file (format nil "#+export_file_name: out/below~%Text.~%") deep)
+        (export-session deep (list (export-command "org-export-docx"))))
+      (false (string= "below before" (alexandria:read-file-into-string below :external-format :latin-1)))
+      ;; a symbolic link there leading out of the note's directory is outside: asked, what it leads to left
+      (let ((target (merge-pathnames "elsewhere/target.docx" dir)))
+        (ensure-directories-exist target)
+        (alexandria:write-string-into-file "led to" target)
+        (delete-file other)
+        (sb-posix:symlink (namestring target) (namestring other))
+        (export-session file (list (export-command "org-export-docx") "n o RET"))
+        (is string= "led to" (alexandria:read-file-into-string target))
+        ;; an absolute name elsewhere is asked about too
+        (let ((whole (merge-pathnames "notes/whole.org" dir)))
+          (alexandria:write-string-into-file
+           (format nil "#+export_file_name: ~a~%Text.~%" (namestring (merge-pathnames "elsewhere/target" dir))) whole)
+          (export-session whole (list (export-command "org-export-docx") "n o RET")))
+        (is string= "led to" (alexandria:read-file-into-string target)))
+      ;; a directory below the note's that is an evidence directory is never written in, though a name inside
+      ;; the note's directory is otherwise written over unasked: only the evidence refusal stops this one
+      (let ((evidence tuatara-user:*evidence-directories*)
+            (held (merge-pathnames "notes/case/theirs.docx" dir)))
+        (ensure-directories-exist held)
+        (alexandria:write-string-into-file "kept as evidence" held)
+        (alexandria:write-string-into-file (format nil "#+export_file_name: case/theirs~%Text.~%")
+                                           (merge-pathnames "notes/held.org" dir))
+        (setf tuatara-user:*evidence-directories* (list (namestring (merge-pathnames "notes/case/" dir))))
+        (unwind-protect
+             (progn
+               ;; refused before any job starts, with the words saying why
+               (let ((buffer (tuatara.io:visit-file (namestring (merge-pathnames "notes/held.org" dir)))))
+                 (unwind-protect
+                      (multiple-value-bind (allowed why) (tuatara.export::export-target-allowed-p buffer '("docx"))
+                        (false allowed)
+                        (true (search "evidence" why)))
+                   (tuatara.buffer:kill-buffer buffer)))
+               ;; and in a session too, where the job checks again where it writes
+               (export-session (merge-pathnames "notes/held.org" dir) (list (export-command "org-export-docx"))))
+          (setf tuatara-user:*evidence-directories* evidence))
+        (is string= "kept as evidence" (alexandria:read-file-into-string held))))
+    (let ((file (merge-pathnames "notes/own.org" dir)) (own (merge-pathnames "notes/own.docx" dir)))
+      (alexandria:write-string-into-file "the export before" own)
+      (alexandria:write-string-into-file (format nil "#+export_file_name: own~%Text.~%") file)
+      (export-session file (list (export-command "org-export-docx")))
+      (false (string= "the export before" (alexandria:read-file-into-string own :external-format :latin-1))))
     ;; a subtree exported alone, its headline's EXPORT_FILE_NAME outside: asked too
     (let ((file (merge-pathnames "notes/part.org" dir)) (made (merge-pathnames "elsewhere/part.tex" dir)))
       (alexandria:write-string-into-file
@@ -2392,6 +2453,7 @@ Shut in.
     (is equal '("Pita") (found "Pita \\R{Pita}"))
     ;; never closed: hidden to the blank line, shown after it
     (is equal '("Aroha") (found (format nil "\\R{Aroha {more~%~%Aroha later")))
+    (is equal '("Aroha") (found (format nil "\\R{Aroha {more~c~%~c~%Aroha later" #\Return #\Return)))
     ;; a line break, then letters; a call in a comment
     (is equal '() (inside "\\\\R{Kahu} Kahu"))
     (is equal '() (inside (format nil "% \\R{Kahu}~%Kahu")))
@@ -2459,6 +2521,65 @@ Shut in.
                    "makeindex" (format nil "~{!! Problem ~d~%~%~}" (loop for i from 1 to 70 collect i)) "/nowhere/" '())))
     (is = tuatara.export::*latex-error-lines* (length problems))
     (is string= "Problem 1" (getf (first problems) :message))))
+
+(define-test (latex-export declared-macro-keeps-commas)
+  ;; text wrapped in a macro declared with #+macro: keeps its commas, which would split its arguments; R takes it whole
+  (let ((written (tuatara.export::macro-argument-text "Otago, John" "name")))
+    (is equal '("Otago, John")
+        (mapcar (lambda (a) (cl-ppcre:regex-replace-all "\\\\," a ","))
+                (tuatara.defaults::org-macro-arguments written))))
+  (is string= "Otago\\, John" (tuatara.export::macro-argument-text "Otago\\, John" "name"))
+  (is string= "Otago, John" (tuatara.export::macro-argument-text "Otago, John" "R")))
+
+(define-test (latex-export picture-names-read-in-linear-time)
+  ;; a line of \includegraphics{ left open, from a note not trusted, is read in time that grows with it alone
+  (is equal '("a.png" "b c.pdf" "d.jpg")
+      (tuatara.export::included-picture-names
+       (format nil "\\includegraphics[width=3cm]{a.png} \\includegraphics {b c.pdf}~%\\includegraphics{~%c} ~
+                    \\includegraphics[~%a=b~%] {d.jpg}\\includegraphicsx{e}\\includegraphics{}")))
+  (let ((text (format nil "~{~a~}~%}]" (loop repeat 8000 collect "\\includegraphics{\\includegraphics[")))
+        (start (get-internal-real-time)))
+    (false (tuatara.export::included-picture-names text))
+    (true (< (- (get-internal-real-time) start) (* 2 internal-time-units-per-second)))))
+
+(define-test (latex-export picture-names-no-longer-than-text)
+  ;; \includegraphics{ said many times before one closing brace gives one name, and reading goes on after that
+  ;; brace: the names together are never longer than the text they come from
+  (let* ((text (format nil "~{~a~}a.png}" (loop repeat 4000 collect "\\includegraphics{")))
+         (names (tuatara.export::included-picture-names text)))
+    (is = 1 (length names))
+    (true (<= (reduce #'+ names :key #'length) (length text))))
+  (is equal '("a" "b")
+      (tuatara.export::included-picture-names "\\includegraphics{a}\\includegraphics{b}")))
+
+(define-test (latex-export biber-copy-names-in-linear-time)
+  ;; biber's copy of a bibliography is named as the bibliography, in time that grows with the line alone
+  (let ((problems (tuatara.export::helper-problems
+                   "biber" (format nil "ERROR - BibTeX subsystem: /tmp/biber_tmp_1/refs.bib_12.utf8, line 4, oops~%")
+                   "/nowhere/" '())))
+    (is string= "BibTeX subsystem: refs.bib, line 4, oops" (getf (first problems) :message)))
+  (let ((log (format nil "ERROR - ~a /x/y.bib_1.utf8~%" (make-string 40000 :initial-element #\a)))
+        (start (get-internal-real-time)))
+    (tuatara.export::helper-problems "biber" log "/nowhere/" '())
+    (true (< (- (get-internal-real-time) start) (* 2 internal-time-units-per-second)))))
+
+(define-test (latex-export stopped-while-waiting-for-its-save)
+  ;; an export waiting for a save that does not end (a drive not answering) ends when asked to stop
+  (let* ((gate (sb-thread:make-semaphore))
+         (save (tuatara.io::%make-save-job :thread (sb-thread:make-thread (lambda () (sb-thread:wait-on-semaphore gate))
+                                                                           :name "tuatara test save")))
+         (job (tuatara.export::make-pdf-export nil "/nowhere/plan.tex" :latex :file save nil nil))
+         (worker (sb-thread:make-thread (lambda ()
+                                          (let ((tuatara.runtime::*job* job))
+                                            (handler-case (progn (tuatara.export::export-work job) :ended)
+                                              (tuatara.runtime::job-stopped () :stopped)
+                                              (error () :failed))))
+                                        :name "tuatara test export")))
+    (setf (car (tuatara.runtime:job-cancel job)) t)
+    (unwind-protect
+         (is eq :stopped (sb-thread:join-thread worker :timeout 3 :default :waiting))
+      (sb-thread:signal-semaphore gate)
+      (sb-thread:join-thread worker :timeout 5 :default nil))))
 
 (define-test (latex-export link-to-a-part-left-out)
   ;; a link to a heading left out of the export is written as its words, never a reference to no label

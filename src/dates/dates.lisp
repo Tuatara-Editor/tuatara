@@ -669,7 +669,8 @@ of day and offset from UTC after it when written, no digit right after it.
 Five values: the index after it; its day number (DAY-NUMBER); the nanoseconds
 since that day's midnight; the offset in minutes east of UTC, or NIL when none
 is written; and the nanoseconds its last figure counts in, a day's for a date
-alone. NIL when no date is there."
+alone. NIL when no date is there. A time that is none, as 13:00 PM, leaves the
+date alone, as a time running into more digits does."
   (multiple-value-bind (year month day at) (written-date-at text start end format)
     (when at
       (let ((nanos 0) (unit +day-nanoseconds+) (zone nil) (date-end at))
@@ -697,7 +698,11 @@ alone. NIL when no date is there."
                  (multiple-value-bind (after half) (meridiem-at text at end)
                    (when after
                      (let* ((hour (floor nanos (* 3600 1000000000)))
-                            (day-hour (or (meridiem-hour hour half) (return-from date-time-at nil))))
+                            (day-hour (meridiem-hour hour half)))
+                       (unless day-hour
+                         ;; an hour past 12 with AM or PM is no time: the date alone
+                         (return-from date-time-at
+                           (values date-end (day-number year month day) 0 nil +day-nanoseconds+)))
                        (incf nanos (* 3600 1000000000 (- day-hour hour))))
                      (setf at after))))))))
         (when (< unit +day-nanoseconds+)

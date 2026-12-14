@@ -37,13 +37,13 @@ comment such as ; inherits: ecma,_javascript.")
 each ; inherits: A,B in it replaced by the rules A and B of DIRECTORY, read
 the same way. Rules larger than *RULES-LARGEST*, as a file or once what
 they inherit is put in, are not used: NIL, and said."
-  (let ((path (probe-file (merge-pathnames (format nil "~a.scm" name) directory))))
-    (when path
+  (let ((path (uiop:parse-native-namestring (tuatara.io:path-join directory (format nil "~a.scm" name)))))
+    (when (tuatara.io:path-kind (tuatara.io:native path))
       (let ((size (ignoring-errors-reported ("reading ~a" path)
                     (with-open-file (in path :element-type '(unsigned-byte 8)) (file-length in)))))
         (if (or (null size) (> size *rules-largest*))
             (progn (rules-failed "The rules ~a are larger than ~:d octets: not used"
-                                 (namestring path)
+                                 (tuatara.io:native path)
                                  *rules-largest*)
                    nil)
             (let ((text (cl-ppcre:regex-replace-all
@@ -57,7 +57,7 @@ they inherit is put in, are not used: NIL, and said."
                          :simple-calls t)))
               (if (> (length text) *rules-largest*)
                   (progn (rules-failed "The rules ~a, with those they take in, are larger than ~:d characters: not used"
-                                       (namestring path) *rules-largest*)
+                                       (tuatara.io:native path) *rules-largest*)
                          nil)
                   text)))))))
 
@@ -67,10 +67,10 @@ Tuatara's own, syntax/KIND/NAME.scm, else those you added, KIND/NAME.scm in
 the directory of grammars you add; NIL when there are none. Rules you added
 for one of Tuatara's grammars are said as they are taken."
   (or (read-query (syntax-directory kind) name)
-      (let ((text (read-query (merge-pathnames (format nil "~a/" kind) (tuatara.syntax:user-grammar-directory)) name)))
+      (let ((text (read-query (tuatara.io:path-join (tuatara.syntax:user-grammar-directory) (format nil "~a/" kind)) name)))
         (when (and text (not (tuatara.syntax:user-grammar-p name)))
           (message "Rules you added are used for ~a: ~a/~a.scm in ~a" name kind name
-                        (abbreviated-path (namestring (tuatara.syntax:user-grammar-directory)))))
+                   (abbreviated-path (namestring (tuatara.syntax:user-grammar-directory)))))
         text)))
 
 (define-record (language (:constructor make-language (name doc grammar modes rules indents indent textobjects
@@ -177,8 +177,7 @@ languages' rules call it by. DEFINITIONS is the text of the rules naming its
 definitions. A language defined again keeps the style and level chosen for it.
 One of Tuatara's own languages is never replaced from elsewhere (an init file, a
 package): that is refused, said, and NIL returned. A package adds languages of
-its own. This keeps a package from replacing one by mistake; it is no guard
-against one meaning to, as a package runs Lisp with all the rights Tuatara has."
+its own."
   (let ((old (find-language name)))
     (when (and old (own-language-p old) (not (own-language-name-p name)))
       (message "~(~a~) is one of Tuatara's own languages: a package or an init file adds languages, ~
@@ -435,13 +434,11 @@ for the nearest major mode MODE (an instance; LANGUAGE's first mode when NIL,
 if it has one) is made from, or for every buffer; else rich, and level 3."
   (if (language-style language)
       (values (language-style language) (or (language-level language) 3))
-      (multiple-value-bind (style level)
-          ;; the first mode's prototype answers for it: nothing is made on each call
-          (colouring-rule (or mode (let ((class (find-class (first (language-modes language)) nil)))
-                                     (when class
-                                       (unless (sb-mop:class-finalized-p class) (sb-mop:finalize-inheritance class))
-                                       (sb-mop:class-prototype class)))))
-        (values (or style :rich) (or level 3)))))
+      ;; the first mode's prototype answers for it: nothing is made on each call
+      (colouring-rule (or mode (let ((class (find-class (first (language-modes language)) nil)))
+                                 (when class
+                                   (unless (sb-mop:class-finalized-p class) (sb-mop:finalize-inheritance class))
+                                   (sb-mop:class-prototype class)))))))
 
 (defgeneric mode-own-colouring (mode)
   (:documentation "The name set-colouring and \\[rotate-colouring] give the
@@ -449,14 +446,6 @@ colouring of major mode MODE (an instance) by, for a mode that colours its
 text by rules of its own at the sparse style's levels, as Org: the name its
 style is set under (org-mode); NIL for any other mode.")
   (:method ((mode t)) nil))
-
-(defun mode-colouring (mode)
-  "The style a major mode that colours by rules of its own (MODE-OWN-COLOURING)
-is coloured in, and the level of the sparse style, as two values: those set for
-the nearest mode MODE is made from, or for every buffer (COLOURING-RULE); else
-rich, and level 3."
-  (multiple-value-bind (style level) (colouring-rule mode)
-    (values (or style :rich) (or level 3))))
 
 (defun colouring-of (name)
   "The target of (set-colouring NAME ...), what it colours. It is T for every
@@ -556,27 +545,33 @@ colour away; NIL when no part is a face."
 
 (defvar *capture-faces* (make-hash-table :test 'eq :weakness :key)
   "For each compiled query, the faces of its captures worked out so far: a
-list of (STYLE LEVEL FACE-COUNT . FACES), FACE-COUNT the number of faces there
-were.")
+list of (STYLE LEVEL GENERATION . FACES), one for each style and level,
+GENERATION the TUATARA.DISPLAY:*FACE-GENERATION* they were worked out at.")
 
 (defun query-faces (query style level)
   "The face of each capture of QUERY, by capture number, in STYLE (:RICH or
 :SPARSE) at LEVEL. In the sparse style what the level leaves plain gets
 :NONE: it still wins its text over other captures, as in the rich style, so
 that the colours left are the rich style's, but it shows no colour. Once
-worked out, found again without making anything, as each frame asks."
-  (let ((level (if (eq style :sparse) level 0))
-        (count (hash-table-count tuatara.display:*faces*)))
-    (or (loop for (known-style known-level known-count . faces) in (gethash query *capture-faces*)
-              when (and (eq known-style style) (eql known-level level) (eql known-count count))
-                return faces)
+worked out, found again without making anything, as each frame asks, until a
+face is defined or changed; the colour faces (COLOUR-FACE), which no capture
+names, leave them be."
+  (let* ((level (if (eq style :sparse) level 0))
+         (generation tuatara.display:*face-generation*)
+         (kept (loop for entry in (gethash query *capture-faces*)
+                     when (and (eq (first entry) style) (eql (second entry) level))
+                       return entry)))
+    (if (and kept (eql (third kept) generation))
+        (cdddr kept)
         (let ((faces (map 'vector (lambda (name)
                                     (let ((face (rich-face name)))
                                       (if (and face (eq style :sparse) (not (sparse-colours-p name level)))
                                           :none
                                           face)))
                           (tuatara.syntax:query-captures query))))
-          (push (list* style level count faces) (gethash query *capture-faces*))
+          (if kept
+              (setf (cdddr kept) faces (third kept) generation)
+              (push (list* style level generation faces) (gethash query *capture-faces*)))
           faces))))
 
 ;;; Parsing the buffers of a language
@@ -613,8 +608,9 @@ on), or the grammar is missing."
     (when language (start-parsing buffer language))))
 
 (defmethod mode-exit :after ((mode fundamental-mode) buffer)
-  "Stop parsing BUFFER and forget its syntax tree."
-  (setf (tuatara.buffer:buffer-local buffer :grammar-off) nil)
+  "Stop parsing BUFFER and forget its syntax tree, and the grammar it waited for."
+  (setf (tuatara.buffer:buffer-local buffer :grammar-off) nil
+        (tuatara.buffer:buffer-local buffer :syntax-pending) nil)
   (tuatara.syntax:detach-syntax buffer))
 
 (defvar *rules-wait* 0.05
@@ -718,26 +714,55 @@ editor has none."
           (setf (gethash name *injection-languages*) (or language :none))
           language))))
 
-(defun injection-resolver (style level)
+(defun injection-resolver (style level &optional (deadline (list (tuatara.runtime:deadline-in *rules-wait*))))
   "A function of a language's name, as rules for text in other languages name
 it, returning the grammar, colouring query, faces in STYLE at LEVEL, injection
 rules and rules for local names of the language meant, and the function giving
 the face in STYLE at LEVEL of each kind of definition, or NIL. The rules of a
 language not yet compiled are compiled in the background, the function waiting
-for them at most *RULES-WAIT* from when it is made, for all the languages it is
-asked for together. NIL for a language whose grammar is off (GRAMMAR-ON-P): its
-text is left plain."
-  (let ((deadline (tuatara.runtime:deadline-in *rules-wait*)))
+for them until the deadline in the car of DEADLINE, a cons (as DEADLINE-IN
+gives one; *RULES-WAIT* from when it is made unless given), for all the
+languages it is asked for together. NIL for a language whose grammar is off
+\(GRAMMAR-ON-P): its text is left plain."
+  (let ((face-of (lambda (kind) (kind-face kind style level))))
     (lambda (name)
       (let ((other (language-for-injection name)))
         (when (and other (grammar-on-p other)
-                   (rules-at-hand other :wait (max 0 (/ (- deadline (get-internal-real-time))
+                   (rules-at-hand other :wait (max 0 (/ (- (car deadline) (get-internal-real-time))
                                                         internal-time-units-per-second))))
           (let ((grammar (tuatara.syntax:find-grammar (language-grammar other)))
                 (colours (language-compiled-query other :colouring)))
             (when (and grammar colours)
               (values grammar colours (query-faces colours style level) (language-compiled-query other :injection)
-                      (language-compiled-query other :locals) (lambda (kind) (kind-face kind style level))))))))))
+                      (language-compiled-query other :locals) face-of))))))))
+
+(defvar *language-highlighting* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "For each language, what MODE-SYNTAX-HIGHLIGHTS hands its colouring for
+text in other languages and local names, made once for each style and level
+(LANGUAGE-HIGHLIGHTING).")
+
+(defun language-highlighting (language style level injections locals)
+  "What colouring LANGUAGE's text in STYLE at LEVEL is handed for text in
+other languages and local names, as TUATARA.SYNTAX:SYNTAX-HIGHLIGHTS takes
+them, as two values: (INJECTIONS RESOLVER) with an INJECTION-RESOLVER, and
+\(LOCALS FACE-OF), each NIL when its rules, INJECTIONS or LOCALS, are. Made
+once for each style and level and the rules they hold; the resolver's wait
+starts again from now on each call. Complexity: O(styles and levels used),
+and no garbage once made."
+  (let ((kept (loop for entry in (gethash language *language-highlighting*)
+                    when (and (eq (svref entry 0) style) (eql (svref entry 1) level)) return entry)))
+    (unless (and kept
+                 (eq (first (svref kept 3)) injections)
+                 (eq (first (svref kept 4)) locals))
+      (let* ((deadline (list 0))
+             (entry (vector style level deadline
+                            (and injections (list injections (injection-resolver style level deadline)))
+                            (and locals (list locals (lambda (kind) (kind-face kind style level)))))))
+        (setf (gethash language *language-highlighting*)
+              (cons entry (remove kept (gethash language *language-highlighting*)))
+              kept entry)))
+    (setf (car (svref kept 2)) (tuatara.runtime:deadline-in *rules-wait*))
+    (values (svref kept 3) (svref kept 4))))
 
 (defmethod mode-syntax-highlights ((mode fundamental-mode) buffer rows)
   "Colour what ROWS of BUFFER show by its language's rules, in the style and
@@ -747,17 +772,15 @@ level chosen for it."
     (multiple-value-bind (style level) (and language (language-colouring language mode))
       (if (and syntax language (plusp (length rows)) (not (eq style :none))
                (rules-at-hand language))
-          (let ((query (language-compiled-query language :colouring))
-                (injections (language-compiled-query language :injection))
-                (locals (language-compiled-query language :locals)))
+          (let ((query (language-compiled-query language :colouring)))
             (when query
-              (let ((faces (query-faces query style level))
-                    ;; text in another language, coloured in this one's style
-                    (injections (and injections (list injections (injection-resolver style level))))
-                    ;; a local name coloured as its definition
-                    (locals (and locals (list locals (lambda (kind) (kind-face kind style level))))))
+              ;; text in another language coloured in this one's style, and a local name as its definition
+              (multiple-value-bind (injections locals)
+                  (language-highlighting language style level (language-compiled-query language :injection)
+                                         (language-compiled-query language :locals))
                 ;; only what the rows show: the rest of a very long line is not looked at
-                (tuatara.syntax:syntax-highlights syntax query faces (tuatara.display:shown-ranges rows :buffer buffer)
+                (tuatara.syntax:syntax-highlights syntax query (query-faces query style level)
+                                                  (tuatara.display:shown-ranges rows :buffer buffer)
                                                   injections locals))))
           (call-next-method)))))
 
@@ -774,7 +797,7 @@ buffer; the style each starts in is set in the init file with set-colouring."
                (message "CSV and TSV colouring: ~(~a~)" *csv-colouring*))
               ((mode-own-colouring mode)
                (let ((name (mode-own-colouring mode))
-                     (style (next (mode-colouring mode)))
+                     (style (next (colouring-rule mode)))
                      (level (nth-value 1 (colouring-rule mode))))
                  (setf *colouring-rules* (cons (list name style level) (remove name *colouring-rules* :key #'first)))
                  (message "~a colouring: ~(~a~)" (tuatara.modes:mode-lighter name) style)))
@@ -799,8 +822,10 @@ left alone be parsed afresh (SYNTAX-REFRESH-TICK)."
 (defun syntax-refresh-tick (editor)
   "Tick function: parse afresh, in the background, the text of each buffer
 left alone long enough since parses after its edits
-(TUATARA.SYNTAX:REFRESH-SYNTAX). Asks to be called when the next one is due,
-or when rules not answered for may be asked for again (*RULES-UNANSWERED*)."
+(TUATARA.SYNTAX:REFRESH-SYNTAX), and start parsing a buffer whose grammar was
+not to be had before. Asks to be called when the next one is due, or when
+rules not answered for may be asked for again (*RULES-UNANSWERED*).
+Complexity: O(buffers), one look at each."
   (declare (ignore editor))
   (let ((soonest nil) (now (get-internal-real-time)))
     (labels ((want (wait) (setf soonest (if soonest (min soonest wait) wait)))
@@ -809,30 +834,30 @@ or when rules not answered for may be asked for again (*RULES-UNANSWERED*)."
                (let ((wait (/ (float (- (first entry) (get-internal-real-time)) 1f0) internal-time-units-per-second)))
                  (when (plusp wait) (want wait)))))
       (declare (dynamic-extent #'want #'unanswered))
-      ;; a buffer whose grammar was not to be had yet, its loader starting
-      (dolist (buffer tuatara.buffer:*buffers*)
-        (let ((language (tuatara.buffer:buffer-local buffer :syntax-pending)))
-          (when (and language (null (tuatara.syntax:buffer-syntax buffer)))
-            (let ((next (or (tuatara.buffer:buffer-local buffer :syntax-pending-next) 0)))
-              (if (< now next)
-                  (want (/ (float (- next now) 1f0) internal-time-units-per-second))
-                  (let ((tries (setf (tuatara.buffer:buffer-local buffer :syntax-pending-tries)
-                                     (1+ (or (tuatara.buffer:buffer-local buffer :syntax-pending-tries) 0)))))
-                    (start-parsing buffer language)
-                    ;; tried less and less often while the grammar cannot be had yet
-                    (when (tuatara.buffer:buffer-local buffer :syntax-pending)
-                      (let ((wait (min 10 (* 0.2 (expt 2 (min tries 6))))))
-                        (setf (tuatara.buffer:buffer-local buffer :syntax-pending-next)
-                              (+ now (round (* wait internal-time-units-per-second))))
-                        (want wait)))))))))
       ;; rules the program compiling them did not answer for: the screen drawn
       ;; again, and they asked for again, once their wait is over
       (sb-ext:with-locked-hash-table (*rules-unanswered*)
         (maphash #'unanswered *rules-unanswered*))
+      ;; one pass: a buffer with a tree refreshed, one whose grammar was not to be had yet tried again
       (dolist (buffer tuatara.buffer:*buffers*)
-        (let* ((syntax (tuatara.syntax:buffer-syntax buffer))
-               (wait (and syntax (tuatara.syntax:refresh-syntax syntax))))
-          (when wait (want wait)))))
+        (let ((syntax (tuatara.syntax:buffer-syntax buffer)))
+          (if syntax
+              (let ((wait (tuatara.syntax:refresh-syntax syntax)))
+                (when wait (want wait)))
+              (let ((language (tuatara.buffer:buffer-local buffer :syntax-pending)))
+                (when language
+                  (let ((next (or (tuatara.buffer:buffer-local buffer :syntax-pending-next) 0)))
+                    (if (< now next)
+                        (want (/ (float (- next now) 1f0) internal-time-units-per-second))
+                        (let ((tries (setf (tuatara.buffer:buffer-local buffer :syntax-pending-tries)
+                                           (1+ (or (tuatara.buffer:buffer-local buffer :syntax-pending-tries) 0)))))
+                          (start-parsing buffer language)
+                          ;; tried less and less often while the grammar cannot be had yet
+                          (when (tuatara.buffer:buffer-local buffer :syntax-pending)
+                            (let ((wait (min 10 (* 0.2 (expt 2 (min tries 6))))))
+                              (setf (tuatara.buffer:buffer-local buffer :syntax-pending-next)
+                                    (+ now (round (* wait internal-time-units-per-second))))
+                              (want wait))))))))))))
     soonest))
 
 (defvar *memory-low-said* nil

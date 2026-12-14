@@ -101,6 +101,19 @@ a moment.")
       (false (tuatara.defaults::health-check-running))
       (true (search "Tuatara health" (health-text))))))
 
+(define-test (health check-stops-between-languages)
+  ;; a check asked to stop ends at the next language, without compiling its rules or finding its grammar
+  (let* ((job (tuatara.defaults::make-health-check '()))
+         (tuatara.runtime::*job* job)
+         (language (first tuatara.defaults::*languages*)))
+    (setf (car (tuatara.runtime:job-cancel job)) t)
+    (is eq :stopped (handler-case (progn (tuatara.defaults::check-language-rules language nil) :ended)
+                      (tuatara.runtime:job-stopped () :stopped)))
+    (is eq :stopped (handler-case (progn (tuatara.defaults::health-grammar
+                                          (tuatara.defaults::language-grammar language))
+                                         :ended)
+                      (tuatara.runtime:job-stopped () :stopped)))))
+
 (define-test (health report-keeps-its-columns)
   ;; its tables are laid out in columns, so its lines never wrap, soft wrapping on or off
   (unwind-protect

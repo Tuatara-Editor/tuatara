@@ -38,7 +38,7 @@ fault shows it again."
                                      "duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad" "expyuzz4wqqyqhjn")))
                 ;; identifiers in hex, found by their shape: a UUID or GUID, a MAC address, a digest
                 ((= r 3) (format o "session ~(~8,'0x-~4,'0x-~x~3,'0x-~x~3,'0x-~12,'0x~) {~:@(~8,'0x-~4,'0x-~4,'0x-~4,'0x-~12,'0x~)} ~
-                                    on ~(~2,'0x:~2,'0x:~2,'0x:~2,'0x:~2,'0x:~2,'0x~) sum ~(~32,'0x~) seen ~d.~d.2026 ~d/~d/2026"
+                                    on ~(~2,'0x:~2,'0x:~2,'0x:~2,'0x:~2,'0x:~2,'0x~) sum ~(~32,'0x~) seen ~d.~d.2026 ~d/~d/2026 13:05 PM in 2026"
                                  (random (expt 16 8)) (random (expt 16 4)) (random 10) (random (expt 16 3))
                                  (+ 8 (random 6)) (random (expt 16 3)) (random (expt 16 12))
                                  (random (expt 16 8))
@@ -80,6 +80,8 @@ fault shows it again."
     "^2026-0[1-6]" "\\d$" "\\bfailed\\b" "\\Bor" "^\\S+ \\d\\d:"
     ;; how many: greedy, lazy, possessive
     "a{100,}" "user=.*? " "#\\w+?\\b" "\\d++\\." "(?:ab|a)+b"
+    ;; possessive after an escape of several characters: \xNN, \x with one digit, an octal code
+    "\\x61++" "\\x61{3}+" "\\x9*+\\d" "\\105+?" "\\40++\\d"
     ;; groups, either, again
     "(error|warn)" "(?i)transfer|payment" "(\\w)\\1" "(?<d>\\d)\\k<d>" "(?>\\d+)-"
     ;; looking around, conditions, flags
@@ -89,6 +91,7 @@ fault shows it again."
     ;; found from their shape, every match a run of sets of octets: hex identifiers, dates
     "[[:uuid:]]" "[[:guid:]]" "[[:macaddress:]]" "[[:md5:]]" "[0-9a-f]{12}" "[0-9A-F]{8}-" "sum [0-9a-f]{32}"
     "[[:date:]]" "[[:dateutc<2026-07-01:]]" "[[:date:2026-03-01..2026-03-31:]]" "[[:datedmy:]]" "[[:datemdy<06/30/2026:]]"
+    "[[:datemdy:]]"
     "[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:" "(?:on|sum) [0-9a-f]{2}"
     ;; across lines
     "ora\\nfailed" "\\d\\n2026" "\\R2026"
@@ -922,6 +925,47 @@ order."
                  (when (= reach 60)
                    (is eq sight (> in-sight before) "~a replaced in sight first" typed))))))
       (sb-int:unencapsulate 'tuatara.defaults::mapper-after-sight 'counted))))
+
+(define-test (search-agreement escape-repeated-whole)
+  ;; a quantifier after an escape written with digits repeats the character the escape stands for,
+  ;; as the same character written another way: possessive, greedy and lazy
+  (let ((text (format nil "AAAA4111 ~c~c1 a~c~c ab 1111" #\Tab #\Tab #\Tab #\Tab)))
+    (dolist (case '(("\\x41++" "A++") ("\\x41*+" "A*+") ("\\x41{2}+" "A{2}+") ("\\x41?+4" "A?+4")
+                    ("\\x9++" "\\t++") ("\\x9++1" "\\t++1") ("\\101++" "A++") ("\\11++" "\\t++")
+                    ("(a)\\1++" "(a)(?>\\1+)") ("(1)\\1++" "(1)(?>\\1+)") ("\\0101++" "\\x081++")
+                    ("\\x41+" "A+") ("\\x41+?" "A+?")))
+      (destructuring-bind (pattern same) case
+        (is equal (cl-ppcre:all-matches (tuatara.syntax:compile-regex same :case-fold nil) text)
+            (cl-ppcre:all-matches (tuatara.syntax:compile-regex pattern :case-fold nil) text)
+            "~s finds what ~s finds" pattern same)))))
+
+(define-test (search-agreement folded-letters-compiled-once)
+  ;; a search ignoring case for text with a letter another letter folds to (s, the long s) goes by the
+  ;; pattern in each stretch holding that other letter, the pattern compiled once for all of them
+  (let* ((text (with-output-to-string (o)
+                 (dotimes (i 40) (format o "~a~c~%" (make-string 40000 :initial-element #\x) (code-char #x17F)))
+                 (write-string "KISS" o)))
+         (rope (tuatara.text:string->rope text))
+         (compiled 0)
+         (kiss (- (tuatara.text:rope-octet-length rope) 4)))
+    (sb-int:encapsulate 'tuatara.syntax::literal-scanner 'counted
+                        (lambda (function &rest arguments) (incf compiled) (apply function arguments)))
+    (unwind-protect
+         (let ((tuatara.syntax:*serial-window* (* 64 1024 1024)))
+           (is = kiss (tuatara.syntax:search-forward rope "kiss" :case-fold t :threads 1))
+           (is = 1 compiled "forward")
+           (setf compiled 0)
+           (is = kiss (tuatara.syntax:search-backward rope "kiss" :case-fold t :threads 1))
+           (setf compiled 0)
+           (false (tuatara.syntax:search-backward rope "kiss" :case-fold t :threads 1 :start kiss))
+           (is = 1 compiled "backward")
+           (setf compiled 0)
+           (let ((found 0))
+             (tuatara.syntax:map-literal-matches (lambda (s e m g) (declare (ignore s e m g)) (incf found) nil)
+                                                 rope "kiss" 0 (tuatara.text:rope-octet-length rope) :case-fold t)
+             (is = 1 found))
+           (is = 1 compiled "every match"))
+      (sb-int:unencapsulate 'tuatara.syntax::literal-scanner 'counted))))
 
 (define-test (search-agreement text-end-anchors-match-at-the-end-alone)
   ;; \z and \Z in one choice of several or in a lookahead match where the text ends, never at the end of

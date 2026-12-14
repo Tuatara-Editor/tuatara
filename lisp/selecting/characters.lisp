@@ -115,7 +115,8 @@ or one of the surrogate codes D800 to DFFF, which name no character."
 (define-command insert-char ()
   "Insert a character by its Unicode name or its code. Every named character
 is listed as you type, shown with its code; e9, U+00E9 or #xe9 for its code in
-hex, #o351 in octal. With a count, that many."
+hex, #o351 in octal. With a count, that many: a count past what may be
+inserted at once is refused once the character is given."
   (let ((b (current-buffer)))
     (check-writable b)
     (let* ((names (or (character-names) (refuse "No character names could be listed")))
@@ -125,10 +126,11 @@ hex, #o351 in octal. With a count, that many."
                                               (or (position (string-trim " " input) shown
                                                             :key #'candidate-string :test #'string-equal)
                                                   0))))
-           (code (if (integerp chosen) chosen (character-code-from chosen))))
+           (code (if (integerp chosen) chosen (character-code-from chosen)))
+           (count (insert-count)))
       (if code
-          (goto (tuatara.buffer:buffer-insert b (point)
-                                              (make-string (max 1 (prefix)) :initial-element (code-char code))))
+          (when (plusp count)
+            (goto (tuatara.buffer:buffer-insert b (point) (make-string count :initial-element (code-char code)))))
           (message "No character is called ~a" chosen)))))
 
 (defun install-characters (editor)

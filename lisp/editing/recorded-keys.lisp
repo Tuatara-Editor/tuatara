@@ -224,14 +224,14 @@ number or another thing than that symbol (-5, 1e3), or a name of Lisp's own
     (cond ((and (zerop (length name)) default) default)
           ((not (recorded-keys-name-p name))
            (message "A name is letters, digits and - _ + * / < > = ! ? %, not digits alone") nil)
-          (t (let ((symbol (intern (string-upcase name) '#:tuatara-user))
-                   (read (let ((*package* (find-package '#:tuatara-user)) (*read-eval* nil))
+          ;; read before any symbol is made: a name refused leaves none behind in tuatara-user
+          (t (let ((read (let ((*package* (find-package '#:tuatara-user)) (*read-eval* nil))
                            (ignoring-errors-reported ("reading the name ~a" name) (read-from-string name)))))
-               (cond ((not (eq read symbol))
+               (cond ((not (and (symbolp read) (string= (symbol-name read) (string-upcase name))))
                       (message "~a reads as ~:[something else~;~:*~s~], not as a name" name read) nil)
-                     ((eq (symbol-package symbol) (find-package '#:common-lisp))
+                     ((eq (symbol-package read) (find-package '#:common-lisp))
                       (message "~a is a name of Lisp's own" name) nil)
-                     (t symbol)))))))
+                     (t read)))))))
 
 (define-command name-recorded-keys (:cursors :once)
   "Give the keys recorded last a name, asked for, which then plays them as a

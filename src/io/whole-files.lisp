@@ -200,7 +200,9 @@ Refused (WRITING-REFUSED) where nothing may be written."
                              (let ((length (sb-posix:stat-size (sb-posix:fstat fd))) (done nil))
                                (unwind-protect (multiple-value-prog1 (funcall function fd) (setf done t))
                                  (unless done
-                                   (ignore-errors (sb-posix:ftruncate fd length)))))
+                                   (tuatara.runtime:ignoring-errors-reported ("cutting ~a back after a failed append"
+                                                                              path)
+                                     (sb-posix:ftruncate fd length)))))
                           (sb-posix:close fd))))
                     :writing "append to"))
 

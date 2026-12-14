@@ -160,8 +160,8 @@ list kept current while shown."
   "BUTTONS, each (START END ACTION), a list or a vector, as a simple vector in
 the order of their starts, as a buffer keeps them (its :BUTTONS local); NIL
 when there are none. Buttons never overlap, so the one holding a place is the
-last that starts at or before it (BUTTON-AT). Sorted only when they are not in order already: O(n)
-then."
+last that starts at or before it (BUTTON-AT). Complexity: O(n) when they
+are in order already, O(n log n) when they must be sorted."
   (when (plusp (length buttons))
     (let ((vector (if (simple-vector-p buttons) (copy-seq buttons) (coerce buttons 'simple-vector))))
       (if (loop for i from 1 below (length vector)

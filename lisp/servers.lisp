@@ -131,32 +131,39 @@ list of (KEY . VALUE), the keys in lower case, in the order it says them."
                for space = (position #\Space line)
                when space collect (cons (string-downcase (subseq line 0 space)) (subseq line (1+ space)))))))
 
-(sb-ext:defglobal **ssh-machines** (make-hash-table :test 'equal :synchronized t)
-  "The machine ssh reaches for each host name asked of SSH-MACHINE, as
-\(MACHINE . WHEN), WHEN the internal real time it was asked.")
+(sb-ext:defglobal **ssh-host-settings** (make-hash-table :test 'equal :synchronized t)
+  "What ssh makes of its configuration for each host name asked of
+SSH-HOST-SETTINGS, as (SETTINGS . WHEN), WHEN the internal real time it was
+asked.")
 
-(defparameter *ssh-machine-seconds* 60
-  "The seconds what ssh makes of a host name (SSH-MACHINE) is kept before ssh is asked again.")
+(defparameter *ssh-settings-seconds* 60
+  "The seconds what ssh makes of a host name (SSH-HOST-SETTINGS) is kept before ssh is asked again.")
+
+(defun ssh-host-settings (host)
+  "What ssh makes of its configuration for HOST ([user@]machine, or an alias
+of it), as SSH-SETTINGS gives it, kept *SSH-SETTINGS-SECONDS* for each HOST;
+NIL when HOST cannot name a machine (HOST-REFUSAL), ssh is not installed or
+says nothing. ssh -G reaches no machine, but is a program run on the thread
+asking: not for the editor's own thread."
+  (let ((kept (gethash host **ssh-host-settings**)) (now (get-internal-real-time)))
+    (if (and kept (< (- now (cdr kept)) (* *ssh-settings-seconds* internal-time-units-per-second)))
+        (car kept)
+        (let* ((program (and (not (host-refusal host)) (system-ssh)))
+               (settings (and program (ssh-settings program host))))
+          (setf (gethash host **ssh-host-settings**) (cons settings now))
+          settings))))
 
 (defun ssh-machine (host)
   "The machine ssh reaches for HOST ([user@]machine, or an alias of its
 configuration), as hostname:port from what ssh makes of its configuration
-\(SSH-SETTINGS), so that two names of one machine, and two accounts on it,
-are told the same; HOST itself when ssh says none. Kept *SSH-MACHINE-SECONDS* for each
-HOST. ssh -G reaches no machine, but is a program run on the thread asking:
-not for the editor's own thread."
-  (let ((kept (gethash host **ssh-machines**)) (now (get-internal-real-time)))
-    (if (and kept (< (- now (cdr kept)) (* *ssh-machine-seconds* internal-time-units-per-second)))
-        (car kept)
-        (let* ((program (and (not (host-refusal host)) (system-ssh)))
-               (settings (and program (ssh-settings program host)))
-               (name (cdr (assoc "hostname" settings :test #'string=)))
-               (machine (if name
-                            (format nil "~a:~a" (string-downcase name)
-                                    (or (cdr (assoc "port" settings :test #'string=)) "22"))
-                            host)))
-          (setf (gethash host **ssh-machines**) (cons machine now))
-          machine))))
+\(SSH-HOST-SETTINGS), so that two names of one machine, and two accounts on
+it, are told the same; HOST itself when ssh says none. Not for the editor's
+own thread."
+  (let* ((settings (ssh-host-settings host))
+         (name (cdr (assoc "hostname" settings :test #'string=))))
+    (if name
+        (format nil "~a:~a" (string-downcase name) (or (cdr (assoc "port" settings :test #'string=)) "22"))
+        host)))
 
 ;;; The list
 
@@ -384,7 +391,7 @@ longer: on, the programs there can sign with your keys while a client
 shows its daemon, each use asked about here, and only for the machines
 named by \\<servers-mode>\\[server-agent-destinations] where OpenSSH can
 limit them. Asked before it is turned on."
-  (toggle-server :agent "ssh agent" "Forward your ssh agent to ~a? "
+  (toggle-server :agent "ssh agent" "Forward your ssh agent to ~a?"
                  "~a may then use your ssh keys, each use confirmed here"))
 
 (define-command server-toggle-gpg (:cursors :once)
@@ -394,7 +401,7 @@ and cannot export or change them. The passphrase is asked here; while
 gpg-agent here keeps it (up to its max-cache-ttl, as much as 8 hours), the
 server can sign and decrypt with that key again without asking you. Asked
 before it is turned on."
-  (toggle-server :gpg "gpg-agent" "Forward gpg-agent to ~a? "
+  (toggle-server :gpg "gpg-agent" "Forward gpg-agent to ~a?"
                  "~a may then sign and decrypt with your GnuPG keys, without asking you again while gpg-agent ~
                   keeps the passphrase (up to its max-cache-ttl, as much as 8 hours)"))
 
@@ -403,7 +410,7 @@ before it is turned on."
 longer: on, what is copied there reaches the clipboard here, as text with
 no control characters, and the daemon there may read what is copied here.
 Asked before it is turned on."
-  (toggle-server :clipboard "clipboard" "Share the clipboard with ~a? "
+  (toggle-server :clipboard "clipboard" "Share the clipboard with ~a?"
                  "~a may then read your clipboard and copy into it"))
 
 (define-command server-toggle-files (:cursors :once)
@@ -500,8 +507,10 @@ what the servers marked are given, \\`C-c T' the tuatara run there."
 nothing asked (BatchMode), nothing forwarded and no shared connection, SECONDS
 at most: as RUN-BOUNDED, its exit code, what it wrote and what it said, the
 first *PROGRAM-SAID-LIMIT* octets of each, never to be shown raw. Refused
-when ssh is not in the system's directories of programs."
-  (let ((program (or (system-ssh)
+when HOST cannot name a machine (HOST-REFUSAL) or ssh is not in the system's
+directories of programs."
+  (let ((program (or (let ((why (host-refusal host))) (and why (refuse "~a" why)))
+                     (system-ssh)
                      (refuse "ssh is not installed in the system's directories of programs"))))
     (run-bounded program (append '("-T" "-o" "BatchMode=yes" "-o" "ControlMaster=no" "-o" "ControlPath=none")
                                  (ssh-option-arguments) (list "--" host) arguments)

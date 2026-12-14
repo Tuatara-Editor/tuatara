@@ -19,7 +19,8 @@
                 #:*export-languages* #:export-trusted-path-p #:file-kind #:file-sha256 #:find-pdf-decoder
                 #:forget-old-copies #:forget-pictures-past #:formatted-template-text #:formula #:formula-inline
                 #:formula-key #:formula-preamble #:formula-text #:*inline-picture-uses*
-                #:keeping-list-selected #:latex-import #:latex-mode #:*latex-org-accents* #:latex-templates-directory
+                #:keeping-list-selected #:*latex-blank-line* #:latex-import #:latex-mode #:*latex-org-accents*
+                #:latex-templates-directory
                 #:logos-directories #:map-org-hiding-calls #:mouse-key-cell #:mouse-select-word #:new-empty-buffer
                 #:note-templates-directory #:octets-sha256 #:office-file-format #:open-externally-file
                 #:org-buffer-parse #:org-current-headline #:org-docx-document #:org-export-file-name #:org-export-path
@@ -36,7 +37,8 @@
                 #:show-buffer-position #:show-file-line #:shown-file #:special-mode #:*synctex-largest* #:synctex-line
                 #:synctex-octets #:synctex-path #:synctex-place #:take-in-soon #:text-digest-name #:title-slug
                 #:use-places #:visit-entry #:with-org-note-keywords
-                #:buffer-remote-name #:remote-name-p #:new-private-directory #:read-directory-path #:remote-send-file)
+                #:buffer-remote-name #:remote-name-p #:new-private-directory #:delete-private-directory
+                #:read-directory-path #:remote-send-file)
   (:documentation "Org notes and LaTeX files made into PDFs, Word documents and web pages in the
 background, with the templates, the redactions checked and the macros that
 mark them. The rest of the editor installs it and asks, for the health

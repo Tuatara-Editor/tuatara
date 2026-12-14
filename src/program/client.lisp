@@ -111,7 +111,7 @@ no one asked (END-DAEMON-ON-TERMINATE). The exit code: 0 once it has stopped,
         (sb-posix:chdir (tuatara.io:native (user-homedir-pathname))))
       (tuatara.defaults:set-collection-policy)
       (when config
-        (setf tuatara.defaults:*config-file* (pathname (tuatara.io:expand-path config))))
+        (setf tuatara.defaults:*config-file* (tuatara.io:expand-path config)))
       ;; logout, or kill: its changes kept as auto-saved copies, then it ends
       (tuatara.defaults:end-daemon-on-terminate daemon)
       (tuatara.defaults:run-daemon-editor
@@ -197,8 +197,8 @@ tuatara --daemons."
   "Say on the standard output the daemons running on this machine, one line
 each: the name --client=NAME and --stop=NAME take, and how it stands
 \(DAEMON-STANDING, STANDING-WORDS), every daemon asked at once, so that one
-not answering holds the listing up *STATUS-SECONDS* at most; No daemon is
-running when there is none. The exit code: 0 once said, 1 when the daemons'
+not answering holds the listing up *STATUS-SECONDS* at most, or that no daemon
+is running when there is none. The exit code: 0 once said, 1 when the daemons'
 directory is not safe, why said on the error output."
   (handler-case
       (let* ((names (daemon-names))
@@ -219,18 +219,15 @@ directory is not safe, why said on the error output."
       (say-why condition)
       1)))
 
-(defun client-arguments-p (arguments)
-  "True when ARGUMENTS, the command line, start a client of a daemon
-\(--client or --stop), ask where one listens (--daemon-socket), list them
-\(--daemons) or take a file dropped on a client (--receive-file)."
-  (some (lambda (argument)
-          (or (member argument '("--client" "--stop" "--daemon-socket" "--daemons" "--receive-file")
-                      :test #'string=)
-              (uiop:string-prefix-p "--receive-file=" argument)
-              (uiop:string-prefix-p "--daemons=" argument)
-              (member (option-and-value argument *named-options*) '("--client" "--stop" "--daemon-socket")
-                      :test #'equal)))
-        (loop for argument in arguments until (string= argument "--") collect argument)))
+(defun runs-editor-p (options)
+  "True when OPTIONS, a command line as READ-OPTIONS reads it, run an editor in
+this process. False for a command line it refuses, for --version, --help,
+--generate-config and --generate-autostart, for starting a daemon, which runs
+in a process of its own, and for a client of one, a question to one or a file
+dropped on one (--client, --stop, --daemon-socket, --daemons, --receive-file)."
+  (loop for key in '(:error :version :help :generate-config :generate-autostart :daemon :client :stop
+                     :daemon-socket :daemons :receive-file)
+        never (getf options key)))
 
 (defun client-environment (&optional far)
   "This program's environment variables a daemon keeps for its client

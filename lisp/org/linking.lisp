@@ -46,14 +46,16 @@ selected, else asked for, SUGGESTED offered selected, to take or type over."
   (when (or (search "]]" label) (and (plusp (length label)) (char= (char label (1- (length label))) #\])))
     "a label ending in ] or holding ]] would end the link early"))
 
-(defun insert-labelled-link (buffer region suggested link-of &key label (problem #'link-label-problem))
+(defun insert-labelled-link (buffer region suggested link-of &key label problem)
   "Put the link LINK-OF, a function of its label, gives in BUFFER in place of
 REGION or at point (INSERT-LINK-TEXT), its label LABEL when given, else asked
 for (READ-LINK-LABEL, SUGGESTED offered); said instead, nothing inserted, when
 the label cannot be one: PROBLEM, a function of the label, says why, or NIL
-\(as standard LINK-LABEL-PROBLEM, for an Org link). True when it was inserted."
+\(standard: MODE-LINK-LABEL-PROBLEM of BUFFER's mode). True when it was inserted."
   (let* ((label (or label (read-link-label region buffer suggested)))
-         (problem (funcall problem label)))
+         (problem (if problem
+                      (funcall problem label)
+                      (mode-link-label-problem (buffer-major-mode buffer) label))))
     (if problem
         (progn (message "No link inserted: ~a" problem) nil)
         (progn (insert-link-text buffer region (funcall link-of label)) t))))
@@ -322,8 +324,7 @@ label offered. With \\[universal-argument], a link to a file."
             (if (null target)
                 (message "No link inserted")
                 (when (insert-labelled-link buffer region (mode-link-suggested-label mode (or suggested ""))
-                                            (lambda (label) (mode-link-text mode buffer target label))
-                                            :problem (lambda (label) (mode-link-label-problem mode label)))
+                                            (lambda (label) (mode-link-text mode buffer target label)))
                   (setf *org-stored-links* (remove target *org-stored-links* :key #'first :test #'string=)))))))))
 
 ;;; Pictures

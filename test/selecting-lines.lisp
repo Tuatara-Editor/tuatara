@@ -79,6 +79,12 @@ list (START END KIND), in a session RUN-KEYS-IN-TURNS runs with KEYS."
             (selections-after-keys '("V j j t") :text text :point 2) "past the limit"))))
   (is equal '((1 5 :text)) (selections-after-keys '() :text "abcdef" :point 5 :mark 1)))
 
+(define-test (selecting-lines rectangle-rows-each-a-selection)
+  ;; a rectangle is given row by row, as a block of cursors would select it; a row short of its columns left out
+  (with-modal-layer
+    (is equal '((2 4 :text) (12 14 :text))
+        (selections-after-keys '("m v j j l") :text (format nil "abcdef~%ab~%abcdef~%") :point 2))))
+
 (define-test (selecting-lines selections-dropped-cursors-kept)
   ;; a command done with the selections ends each of them, leaving every cursor where it is
   (with-modal-layer

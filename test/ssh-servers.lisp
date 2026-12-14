@@ -46,7 +46,24 @@
     (let ((f (servers-session (typed-command "server-manager") (list :wait 0.1) "C-c G" (list :wait 0.1))))
       (true (tuatara.frontend.fake:fake-frame-showing f "Forward gpg-agent to build.example? "))
       (true (tuatara.frontend.fake:fake-frame-showing-across-rows f "max-cache-ttl"))
-      (false (tuatara.frontend.fake:fake-frame-showing f "turn it on?")))))
+      (false (tuatara.frontend.fake:fake-frame-showing f "turn it on?"))))
+  ;; each question is followed by its keys after one space
+  (with-fresh-state
+    (trust-server "build.example")
+    (loop for (key question) in '(("C-c G" "Forward gpg-agent to build.example? (")
+                                  ("C-c A" "Forward your ssh agent to build.example? (")
+                                  ("C-c C" "Share the clipboard with build.example? ("))
+          do (let ((f (servers-session (typed-command "server-manager") (list :wait 0.1) key (list :wait 0.1))))
+               (true (tuatara.frontend.fake:fake-frame-showing f question) "~a" question)))))
+
+(define-test (daemon server-command-host-checked)
+  ;; a command run on a server whose name ssh could take for an option, or that holds a character a name cannot,
+  ;; is refused before ssh is looked for
+  (dolist (host '("-oProxyCommand=touch%h" "a b" "x@y@z"))
+    (true (search "cannot name a machine"
+                  (handler-case (progn (tuatara.defaults::run-on-server host '("true") :seconds 1) "")
+                    (tuatara.runtime:refusal (c) (princ-to-string c))))
+          "~a" host)))
 
 (define-test (daemon servers-agent-destinations-none-means-any)
   ;; the word none, as the prompt says, names no machine: the agent may be used for any
@@ -581,12 +598,29 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
           (true (search "is a link" said) "~a" said)
           (false (probe-file (merge-pathnames "elsewhere/kea.txt" dir)) "nothing is written through a link"))))))
 
+(define-test (daemon dropped-file-size-digits-alone)
+  ;; a size given with a sign or blanks is refused as no size, never read as a number below zero, and nothing is
+  ;; made
+  (with-test-directory (dir)
+    (with-environment-variable ("HOME" (namestring dir))
+      (put-file (merge-pathnames "source" dir) "abc")
+      (dolist (asked '("-5:Dropped/a.txt" "+3:Dropped/a.txt" " 3:Dropped/a.txt"))
+        (multiple-value-bind (code said)
+            (said-on-error-output
+             (lambda ()
+               (with-open-file (in (merge-pathnames "source" dir) :element-type '(unsigned-byte 8))
+                 (let ((*standard-output* (make-broadcast-stream)))
+                   (tuatara.program::receive-dropped-file asked in)))))
+          (is eql 1 code "~a" asked)
+          (true (search "with its size first" said) "~a: ~a" asked said)))
+      (false (probe-file (merge-pathnames "Dropped/" dir)) "nothing is made"))))
+
 (define-test (daemon dropped-file-option-read)
   ;; tuatara --receive-file=PATH takes nothing else
   (is string= "Dropped/a.txt" (getf (far-options "--receive-file=Dropped/a.txt") :receive-file))
   (true (getf (far-options "--receive-file=a" "b.txt") :error))
   (true (getf (far-options "--receive-file=a" "--gui") :error))
-  (true (tuatara.program::client-arguments-p '("--receive-file=a"))))
+  (false (tuatara.program::runs-editor-p (far-options "--receive-file=Dropped/a.txt"))))
 
 (define-test (daemon refusal-shown-in-a-window)
   ;; a client in a window that cannot show its daemon shows what it said in a window of its own, there being no

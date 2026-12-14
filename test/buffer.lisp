@@ -192,6 +192,150 @@
                      (is = end (tuatara.buffer:buffer-column-position b line-start 50))
                      (is = end (tuatara.buffer:buffer-column-position b line-start 100000000000)))))))))
 
+(define-test (buffer edits-followed-by-lines-and-columns)
+  ;; each change told by lines and columns of the text before it, and what it put in by line ends and characters
+  (let ((b (tuatara.buffer:make-buffer "follow-edits-test")) (told '()))
+    (unwind-protect
+         (progn
+           (tuatara.buffer:buffer-insert b 0 (format nil "abc~%déf~%ghi~%"))
+           (let ((follower (tuatara.buffer:follow-edits b (lambda (buffer edits)
+                                                            (declare (ignore buffer))
+                                                            (push (if (eq edits :all) :all (coerce edits 'list))
+                                                                  told)))))
+             ;; "x\ny" typed after the é of line 2
+             (tuatara.buffer:buffer-insert b 7 (format nil "x~%y"))
+             (is equal '(1 2 1 2 1 1) (first told))
+             ;; the end of line 1 and all of lines 2 and 3 taken away: from 1:4 to 4:1 then
+             (tuatara.buffer:buffer-delete b 3 12)
+             (is equal '(0 3 3 0 0 0) (first told))
+             ;; undone: put back, told as an edit of the text then
+             (tuatara.buffer:buffer-undo b)
+             (is equal '(0 3 0 3 3 0) (first told))
+             ;; a large insert counted from the text made, as a small one from its octets
+             (let ((tuatara.buffer::*inserted-octets-read* 0))
+               (tuatara.buffer:buffer-insert b 4 (format nil "é~%xé"))
+               (is equal '(1 0 1 0 1 2) (first told)))
+             (tuatara.buffer:buffer-insert b 4 (format nil "é~%xé"))
+             (is equal '(1 0 1 0 1 2) (first told))
+             (tuatara.buffer:buffer-insert b 4 "éé")
+             (is equal '(1 0 1 0 0 2) (first told))
+             (tuatara.buffer:stop-following-edits b follower)
+             (tuatara.buffer:buffer-insert b 0 "z")
+             (is = 6 (length told))))
+      (tuatara.buffer:kill-buffer b))))
+
+;; Lines and columns of an octet place, counted as the text counts them, from the octets alone
+(defun octets-line-column (octets place)
+  "The line (from 0) of OCTETS, UTF-8, PLACE is on and how many characters into it PLACE is, as two values: a
+newline ends a line, and so does a carriage return no newline follows; every other character, a carriage return
+before a newline or a combining mark too, counts one."
+  (let ((line 0) (column 0) (n (length octets)))
+    (loop for i from 0 below place
+          for octet = (aref octets i)
+          do (cond ((or (= octet 10) (and (= octet 13) (or (= (1+ i) n) (/= (aref octets (1+ i)) 10))))
+                    (incf line) (setf column 0))
+                   ((/= (logand octet #xC0) #x80) (incf column))))
+    (values line column)))
+
+(define-test (buffer edits-followed-in-batches-of-several)
+  ;; random batches of several edits, over lines ending in LF, CR LF or CR with wide characters and combining
+  ;; marks: each edit told by the places of the text before the batch, an edit just after a carriage return taking
+  ;; it in, and what it put in by the text after, as counted from the octets
+  (let ((random (sb-ext:seed-random-state 1397))
+        (pieces (list "a" "é" (format nil "e~c" (code-char #x301)) (format nil "~c~%" #\Return) (format nil "~%")
+                      (string #\Return) (string (code-char #x4E2D)) " ")))
+    (flet ((text (n) (format nil "~{~a~}" (loop repeat n collect (elt pieces (random (length pieces) random))))))
+      (let ((b (tuatara.buffer:make-buffer "follow-batches-test")) (told '()))
+        (unwind-protect
+             (progn
+               (tuatara.buffer:buffer-insert b 0 (text 60))
+               (tuatara.buffer:follow-edits b (lambda (buffer edits) (declare (ignore buffer)) (push edits told)))
+               (dotimes (round 60)
+                 (let* ((octets (to-octets (tuatara.buffer:buffer-string b)))
+                        (starts (loop for i from 0 to (length octets)
+                                      when (or (= i (length octets)) (/= (logand (aref octets i) #xC0) #x80))
+                                        collect i))
+                        (places (sort (remove-duplicates (loop repeat (* 2 (1+ (random 4 random)))
+                                                               collect (elt starts (random (length starts) random))))
+                                      #'<))
+                        (edits (loop for (start end) on places by #'cddr
+                                     collect (list start (or end start) (to-octets (text (random 4 random)))))))
+                   (setf edits (remove-if (lambda (e) (and (= (first e) (second e)) (zerop (length (third e)))))
+                                          edits))
+                   (when edits
+                     (tuatara.buffer:buffer-edit b (map 'vector (lambda (e) (tuatara.text:make-edit
+                                                                            (first e) (second e)
+                                                                            (and (plusp (length (third e)))
+                                                                                 (third e))))
+                                                         edits))
+                     (let ((vector (pop told)) (after (to-octets (tuatara.buffer:buffer-string b))) (growth 0)
+                           (end-before -1))
+                       (is = (* 6 (length edits)) (length vector))
+                       (loop for (start end insert) in edits
+                             for at from 0 by 6
+                             do (let* ((back (if (and (plusp start) (< end-before start)
+                                                      (= 13 (aref octets (1- start))))
+                                                 1 0))
+                                       (new-start (+ start growth)))
+                                  (multiple-value-bind (from-line from-column)
+                                      (octets-line-column after (- new-start back))
+                                    (multiple-value-bind (to-line to-column)
+                                        (octets-line-column after (+ new-start (length insert)))
+                                      (is equal (append (multiple-value-list
+                                                         (octets-line-column octets (- start back)))
+                                                        (multiple-value-list (octets-line-column octets end))
+                                                        (list (- to-line from-line)
+                                                              (if (> to-line from-line)
+                                                                  to-column
+                                                                  (- to-column from-column))))
+                                          (coerce (subseq vector at (+ at 6)) 'list))))
+                                  (incf growth (- (length insert) (- end start)))
+                                  (setf end-before end)))))))
+               ;; a splice of more than *large-edit-octets* swaps the text: told as :all
+               (let ((tuatara.buffer::*large-edit-octets* 4))
+                 (tuatara.buffer:buffer-insert b 0 (tuatara.text:make-rope "0123456789"))
+                 (is eq :all (pop told))))
+          (tuatara.buffer:kill-buffer b))))))
+
+(define-test (buffer edits-followed-when-a-follower-edits)
+  ;; a function told of a change that changes the buffer again: the others are told of both changes in the order
+  ;; they were made, each measured against the text before it, and of each once
+  (let ((b (tuatara.buffer:make-buffer "follow-nested-test")) (told '()) (done nil))
+    (unwind-protect
+         (progn
+           (tuatara.buffer:buffer-insert b 0 (format nil "ab~%cd~%"))
+           (tuatara.buffer:follow-edits b (lambda (buffer edits) (declare (ignore buffer))
+                                            (push (coerce edits 'list) told)))
+           ;; registered last, so told first: it puts a line in at the top
+           (tuatara.buffer:follow-edits b (lambda (buffer edits) (declare (ignore edits))
+                                            (unless done
+                                              (setf done t)
+                                              (tuatara.buffer:buffer-insert buffer 0 (format nil "new~%")))))
+           (tuatara.buffer:buffer-insert b 4 "X")
+           (is equal '((1 1 1 1 0 1) (0 0 0 0 1 0)) (reverse told)))
+      (tuatara.buffer:kill-buffer b))))
+
+(define-test (buffer edits-followed-in-order-when-told-edits)
+  ;; a function told of the first of two changes that changes the buffer itself: its change is told after the
+  ;; second, each once
+  (let ((b (tuatara.buffer:make-buffer "follow-telling-test")) (told '()) (done nil) (put nil))
+    (unwind-protect
+         (progn
+           (tuatara.buffer:buffer-insert b 0 (format nil "ab~%cd~%"))
+           (tuatara.buffer:follow-edits b (lambda (buffer edits)
+                                            (push (coerce edits 'list) told)
+                                            (unless put
+                                              (setf put t)
+                                              (tuatara.buffer:buffer-insert buffer (tuatara.buffer:buffer-size buffer)
+                                                                            "Z"))))
+           (tuatara.buffer:follow-edits b (lambda (buffer edits) (declare (ignore edits))
+                                            (unless done
+                                              (setf done t)
+                                              (tuatara.buffer:buffer-insert buffer 0 (format nil "new~%")))))
+           (tuatara.buffer:buffer-insert b 4 "X")
+           (is equal '((1 1 1 1 0 1) (0 0 0 0 1 0) (3 0 3 0 0 1)) (reverse told)))
+      (tuatara.buffer:kill-buffer b))))
+
 (define-test (buffer file-round-trip)
   (let* ((s (random-text 30000)) (octets (to-octets s)))
     (with-temp-file (path octets)

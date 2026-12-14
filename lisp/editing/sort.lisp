@@ -175,11 +175,7 @@ fewer line ends than one piece may hold (PIECE-LINES)."
 
 ;;; Keys
 
-(declaim (inline space-or-tab-octet-p fold-octet))
-(defun space-or-tab-octet-p (octet)
-  "True for a space or a tab: the octets between a line's fields."
-  (or (= octet 32) (= octet 9)))
-
+(declaim (inline fold-octet))
 (defun fold-octet (octet)
   "OCTET with an ASCII capital letter made small."
   (if (<= 65 octet 90) (+ octet 32) octet))
@@ -389,9 +385,11 @@ a bit vector, does not mark (1 for a line to delete), its line end with it."
 
 (defun kept-lines (octets starts nexts marks)
   "Fresh octets holding the lines of OCTETS that MARKS leaves (EACH-KEPT-LINE), each with its line end."
-  (let ((out (make-array (length octets) :element-type '(unsigned-byte 8) :fill-pointer 0 :adjustable t)))
-    (each-kept-line octets starts nexts marks (lambda (from start end) (setf out (put-octets out from start end))))
-    (coerce out 'tuatara.text:octets)))
+  (let ((out (tuatara.text:make-octets (length octets))) (dst 0))
+    (each-kept-line octets starts nexts marks (lambda (from start end)
+                                                (replace out from :start1 dst :start2 start :end2 end)
+                                                (incf dst (- end start))))
+    (subseq out 0 dst)))
 
 ;;; Marking lines to delete
 

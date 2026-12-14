@@ -52,8 +52,10 @@ or :UNKNOWN) and :AGENT (as :GPG-SOCKET). The result is NIL when TEXT is not
 that. It must hold each line of *REPORT-KEYS* once and in order, with the home
 directory and the sockets from the root. The sockets must be ones ssh can forward
 \(FORWARDABLE-PATH-P), and the home directory a plain path (PLAIN-PATH-P). None is
-named to ssh here as the other machine wrote it otherwise. What comes before
-its first line, as a shell's start files may print there, is passed over."
+named to ssh here as the other machine wrote it otherwise: a report whose home
+directory or socket is refused so is NIL, with :REFUSED as a second value. What
+comes before its first line, as a shell's start files may print there, is
+passed over."
   (let* ((lines (tuatara.text:split-words text '(#\Newline)))
          (start (position-if (lambda (line) (uiop:string-prefix-p "tuatara-daemon " line)) lines :from-end t))
          (lines (and start (nthcdr start lines))))
@@ -65,10 +67,12 @@ its first line, as a shell's start files may print there, is passed over."
                           collect (subseq line (1+ space)))))
         (destructuring-bind (protocol version home socket runs gpg-socket gpg-autostart unlink agent) fields
           (let ((protocol (tuatara.text:whole-number protocol)))
-            (and protocol (tuatara.defaults:plain-path-p home) (forwardable-path-p socket)
+            (and protocol
                  (member runs '("yes" "no") :test #'string=)
                  (member gpg-autostart '("yes" "no") :test #'string=)
                  (member unlink '("yes" "no" "unknown") :test #'string=)
+                 (or (and (tuatara.defaults:plain-path-p home) (forwardable-path-p socket))
+                     (return-from read-daemon-report (values nil :refused)))
                  (list :protocol protocol :version version :home (tuatara.io:slash-ended home) :socket socket
                        :runs (string= runs "yes") :gpg-socket (and (forwardable-path-p gpg-socket) gpg-socket)
                        :gpg-autostart (string= gpg-autostart "yes")
@@ -232,12 +236,17 @@ ended by a carriage return and a newline, as ssh ends its own, ends there."
   "What a client says when the Tuatara on HOST, asked through ssh where the
 daemon NAME listens, ended with the exit code CODE (NIL: it did not answer
 in time) having said REPORT (READ-DAEMON-REPORT, NIL when it said nothing of
-the kind), in words; NIL when it said where and is this build."
+the kind, :REFUSED when it named a home directory or socket ssh cannot be
+given), in words; NIL when it said where and is this build."
   (cond ((null code)
          (format nil "~a did not say where its daemon listens within ~d seconds: the connection is given up"
                  host *ssh-answer-seconds*))
         ((eql code 255) (format nil "ssh lost its connection to ~a (it says why below)" host))
         ((eql code 127) (format nil "~a has no tuatara on the PATH ssh's commands are run with there" host))
+        ((eq report :refused)
+         (format nil "the Tuatara on ~a names its home directory or the daemon's socket with characters ssh is not ~
+                      given here (letters, digits, /, ., _ and - only, the socket's path short enough): it cannot be ~
+                      shown from another machine" host))
         ((null report)
          (format nil "the Tuatara on ~a is too old to be shown from another machine~:[~;, or could not say ~
                       where its daemon listens (it says why below)~]: update it there" host (eql code 1)))
@@ -522,7 +531,8 @@ standard output after dropped; 1, why said on the error output."
            (say-why (apply #'format nil control arguments))
            (return-from receive-dropped-file 1)))
     (let* ((colon (position #\: asked))
-           (size (and colon (tuatara.text:whole-number (subseq asked 0 colon))))
+           ;; digits alone: a sign or blanks are no size the sending side writes
+           (size (and colon (tuatara.text:whole-number asked :end colon :digits-only t :most-digits 18)))
            (path (if colon (subseq asked (1+ colon)) ""))
            (slash (position #\/ path :from-end t))
            (name (subseq path (if slash (1+ slash) 0)))
@@ -762,25 +772,25 @@ as two values."
                                           :command (list* (link-tuatara link) (format nil "--daemon-socket=~a" name)
                                                           (and start (list "--start"))))
                  :ask t)
-      (let* ((report (read-daemon-report said))
-             (why (link-refusal host code report name)))
-        (when why
-          (let ((found (and (null report) (integerp code) (not (member code '(127 255)))
-                            (far-version-words link))))
-            (return-from connect-ssh-link (values (or found why) complained))))
-        (setf (ssh-link-home link) (getf report :home))
-        (when agent
-          (setf (ssh-link-agent-there link) (getf report :agent))
-          (unless (getf report :agent)
-            (link-note link "sshd on ~a did not bring your agent there (AllowAgentForwarding no?): programs there ~
-                             have no key of yours" host)))
-        (multiple-value-bind (code said complained)
-            (run-ssh link (ssh-arguments link :operation "forward"
-                                              :forward (list (ssh-link-socket link) (getf report :socket))))
-          (declare (ignore said))
-          (cond ((not (eql code 0))
-                 (values (format nil "ssh could not bring the daemon's socket on ~a here" host) complained))
-                ((getf (ssh-link-permissions link) :gpg) (forward-gpg-agent link report))))))))
+      (multiple-value-bind (report refused) (read-daemon-report said)
+        (let ((why (link-refusal host code (or report refused) name)))
+          (when why
+            (let ((found (and (null report) (not refused) (integerp code) (not (member code '(127 255)))
+                              (far-version-words link))))
+              (return-from connect-ssh-link (values (or found why) complained))))
+          (setf (ssh-link-home link) (getf report :home))
+          (when agent
+            (setf (ssh-link-agent-there link) (getf report :agent))
+            (unless (getf report :agent)
+              (link-note link "sshd on ~a did not bring your agent there (AllowAgentForwarding no?): programs there ~
+                               have no key of yours" host)))
+          (multiple-value-bind (code said complained)
+              (run-ssh link (ssh-arguments link :operation "forward"
+                                                :forward (list (ssh-link-socket link) (getf report :socket))))
+            (declare (ignore said))
+            (cond ((not (eql code 0))
+                   (values (format nil "ssh could not bring the daemon's socket on ~a here" host) complained))
+                  ((getf (ssh-link-permissions link) :gpg) (forward-gpg-agent link report)))))))))
 
 (defun close-ssh-link (link)
   "Close LINK: gpg-agent's socket there no longer forwarded, its connection

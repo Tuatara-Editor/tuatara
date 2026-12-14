@@ -703,7 +703,7 @@ is kept up to date. Complexity: O(OCTETS and the line being written)."
                   do (when pending
                        (setf pending nil)
                        (if (char= char #\Newline)
-                           (progn (end-line (coerce '(#\Return #\Newline) 'string)) (setf char nil))
+                           (progn (end-line tuatara.buffer:+crlf+) (setf char nil))
                            (setf column (and (plusp (length line)) 0))))
                   (cond ((null char))
                         ((char= char #\Newline) (end-line (string #\Newline)))
@@ -837,7 +837,7 @@ one, so that the text is not cut into a leaf for each line written."
   (let ((ropes '()) (small '()))
     (flet ((join-small ()
              (when small
-               (push (tuatara.text:octets->rope (pieces-octets (nreverse small))) ropes)
+               (push (tuatara.text:octets->rope (tuatara.text:join-octets (nreverse small))) ropes)
                (setf small '()))))
       (dolist (piece pieces)
         (if (tuatara.text:rope-p piece)

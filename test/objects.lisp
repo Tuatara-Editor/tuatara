@@ -1449,7 +1449,13 @@ first."
              (true (abbreviation-p "Acme Inc."))
              (false (abbreviation-p "Main St."))
              (true (tuatara.defaults::abbreviation-ending-p "Inc."))
-             (false (tuatara.defaults::abbreviation-ending-p "St."))))
+             (false (tuatara.defaults::abbreviation-ending-p "St."))
+             ;; the text before an index, for a package reading a line it holds
+             (true (tuatara:abbreviation-ending-p "Ask Dr. Who." :end 7))
+             (false (tuatara:abbreviation-ending-p "Ask Dr. Who." :end 12))
+             (false (tuatara:abbreviation-ending-p "AskDr. Who." :end 6))
+             ;; an end past the text is its end
+             (true (tuatara:abbreviation-ending-p "Dr." :end 10))))
       (tuatara.buffer:kill-buffer b)))
   ;; filling with two spaces between sentences: none after an abbreviation, whatever followed it
   (let ((tuatara-user:*sentence-end-double-space* t))

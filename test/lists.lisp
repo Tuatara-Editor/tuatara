@@ -608,6 +608,13 @@ struct S {
       (true (< (- large small) 150000) "~:d octets made for 1 MB, ~:d for 4 MB" small large)
       (true (< large 200000) "~:d octets made for 4 MB" large))))
 
+(define-test (lists line-opener-after-reads-into-the-callers-block)
+  ;; given the caller's block, looking on for a line's opening bracket makes no block of its own
+  (let ((rope (tuatara.text:string->rope (format nil "~{~a~%~}(found)" (loop repeat 2000 collect "plain words"))))
+        (block (make-array 65537 :element-type '(unsigned-byte 8))))
+    (is eql 24000 (tuatara.defaults::line-opener-after rope 0 :block block))
+    (true (< (least-bytes (lambda () (tuatara.defaults::line-opener-after rope 0 :block block)) 3) 4096))))
+
 (define-test (lists line-openers-found-alike-both-ways)
   ;; the opening brackets at a line's start, looked for back and on, as the text has them
   (let ((state (sb-ext:seed-random-state 7)))

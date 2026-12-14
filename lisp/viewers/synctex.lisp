@@ -283,10 +283,11 @@ in SYNCTEX's units, as two values."
                   (- (/ (+ top (* uy height)) scale) (synctex-y-offset synctex))))))))
 
 (defun synctex-page-of (synctex record)
-  "The entry of SYNCTEX's PAGES holding RECORD, found by halves."
+  "The entry of SYNCTEX's PAGES holding RECORD, found by halves; NIL for a
+record of a page the file never closes (cut short)."
   (let* ((pages (synctex-pages synctex))
          (at (tuatara.runtime:bisect (middle 0 (length pages)) (<= (third (svref pages middle)) record))))
-    (and (< at (length pages)) (svref pages at))))
+    (and (< at (length pages)) (<= (second (svref pages at)) record) (svref pages at))))
 
 (defun synctex-file-tags (synctex file)
   "The numbers SYNCTEX gives FILE, a path: each time the file was read in."

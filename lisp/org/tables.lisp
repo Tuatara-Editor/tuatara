@@ -155,7 +155,9 @@ DESCRIPTIVE (a buffer's own choice, ORG-LINKS-DESCRIPTIVE-P)."
   (let* ((rows (loop for row in (org-table-rows model)
                      collect (if (eq row :rule) row (coerce row 'simple-vector))))
          (shown (loop for row in rows
-                      collect (if (eq row :rule) row (map 'simple-vector (lambda (field) (org-string-columns field descriptive)) row))))
+                      collect (if (eq row :rule)
+                                  row
+                                  (map 'simple-vector (lambda (field) (org-string-columns field descriptive)) row))))
          (columns (org-table-columns model))
          (widths (loop for column below columns
                        collect (max 1 (loop for row in shown

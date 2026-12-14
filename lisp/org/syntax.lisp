@@ -197,6 +197,13 @@ of the line after its last character that is not blank (not before FLOOR)."
         count t
         when (= p (length *org-text*)) do (loop-finish)))
 
+(defun org-text-lead-newline (text at)
+  "A newline to write before what is inserted at the character AT of TEXT when
+that is the end of a TEXT whose last line has no line end, else the empty string."
+  (if (and (= at (length text)) (plusp at) (char/= (char text (1- at)) #\Newline))
+      (string #\Newline)
+      ""))
+
 (defun org-leading-blanks (text begin)
   "How many spaces and tabs the line of TEXT beginning at the character BEGIN
 begins with."
@@ -484,6 +491,9 @@ them with them; the tags are a group.")
 (defparameter *org-drawer-end-re* "(?i)[ \\t]*:END:[ \\t]*$"
   "A drawer's last line.")
 
+(defparameter *org-drawer-end-line-re* (concatenate 'string "^" *org-drawer-end-re*)
+  "A line that is a drawer's last, from the line's first character (*ORG-DRAWER-END-RE*).")
+
 (defparameter *org-property-drawer-start-re* "(?i)[ \\t]*:PROPERTIES:[ \\t]*$"
   "A property drawer's first line.")
 
@@ -521,7 +531,7 @@ CLOSED:, DEADLINE: or SCHEDULED: first on it."
 
 (defun org-read-clock-line (text &optional (start 0) (end (string-line-end text start)))
   "When TEXT from START below END (by default its line) is a clock line
-\(*ORG-CLOCK-RE*), three values: the timestamp it started at
+\(*ORG-CLOCK-RE*), four values: the timestamp it started at
 \([2026-10-01 Thu 09:00]) or NIL, the one it stopped at or NIL while it runs,
 each with the blanks before its ] left out, how long it ran (1:30), written
 after => and a space, or NIL, and where in TEXT the timestamp it stopped at
@@ -1104,13 +1114,15 @@ of any other name is a special block.")
         (org-paragraph-parser position limit start affiliated)
         (let* ((type (string-upcase name))
                (contents-begin (org-next-line start))
-               (contents (subseq *org-text* contents-begin end-line))
                (parameters (let* ((end (org-line-end start))
                                   (after (search "_" *org-text* :start2 start :end2 end))
                                   (rest (position-if #'blank-char-p *org-text* :start after :end end)))
                              (if rest (string-trim *org-blanks* (subseq *org-text* rest end)) "")))
                (element-type (or (cdr (assoc type *org-block-types* :test #'string=)) 'special-block))
                (greater (member element-type '(center-block quote-block special-block)))
+               ;; copied only for the blocks that keep their text
+               (value (and (member element-type '(src-block example-block export-block comment-block))
+                           (org-unescape-block (subseq *org-text* contents-begin end-line))))
                (node (make-org-node element-type)))
           (case element-type
             (src-block
@@ -1119,17 +1131,17 @@ of any other name is a special block.")
                      (append (and language (list :language language))
                              (and switches (list :switches switches))
                              (and params (list :parameters params))
-                             (list :value (org-unescape-block contents))))))
+                             (list :value value)))))
             (example-block
              (setf (org-node-properties node)
                    (append (and (plusp (length parameters)) (list :switches parameters))
-                           (list :value (org-unescape-block contents)))))
+                           (list :value value))))
             (export-block
              (setf (org-node-properties node)
                    (list :type (string-upcase (or (first (uiop:split-string parameters)) ""))
-                         :value (org-unescape-block contents))))
+                         :value value)))
             (comment-block
-             (setf (org-node-properties node) (list :value (org-unescape-block contents))))
+             (setf (org-node-properties node) (list :value value)))
             (special-block
              (setf (org-node-properties node)
                    (append (list :type name) (and (plusp (length parameters)) (list :parameters parameters))))))

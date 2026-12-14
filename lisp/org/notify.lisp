@@ -1,9 +1,9 @@
-;;;; lisp/org/notify.lisp --- Notifications on the desktop of the agenda's entries tagged :notify:.
+;;;; lisp/org/notify.lisp --- Notifications on the desktop of the agenda's entries with a tag set for it.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; While Tuatara runs, today's agenda is worked out on a thread of its own
 ;;;; about once a minute, from the agenda files as they are then, and each of
-;;;; its entries tagged :notify: is told on the desktop by notify-send, some
+;;;; its entries with the tag *ORG-NOTIFY-TAG* names is told on the desktop by notify-send, some
 ;;;; minutes before its time and when the time comes, or, with a date alone,
 ;;;; once in the morning. Each is told once (NOTIFY, kept in *Notifications*
 ;;;; too); a task done is told no more. Alarms may come with it, each asked
@@ -11,15 +11,17 @@
 
 (in-package #:tuatara.defaults)
 
-(define-setting *org-notify-tag* "notify"
+(define-setting *org-notify-tag* nil
   "The tag of the agenda's entries told on the desktop as their time comes.
 The tag is a heading's own or one it takes from those above it.
-- text: the tag.
-- nil: no entry is told."
+- text: the tag, \"notify\" say.
+- nil: no entry is told, and the agenda is not worked out for it. As
+  standard."
   :values (or (member nil) string))
 
 (define-setting *org-notify-before* 10
-  "How many minutes before its time an entry tagged :notify: is told.
+  "How many minutes before its time an entry with the tag *ORG-NOTIFY-TAG*
+names is told.
 It is told when the time comes as well. An entry's NOTIFY_BEFORE property
 says otherwise for it.
 - a time: minutes, or words such as \"15m\" or \"1h\", before; 0 for only when the
@@ -28,7 +30,8 @@ says otherwise for it.
   :values (or (member nil) (minutes 0 * :whole)))
 
 (define-setting *org-notify-day-time* "08:00"
-  "When an entry tagged :notify: with a date and no time of day is told.
+  "When an entry with the tag *ORG-NOTIFY-TAG* names, a date and no time of
+day is told.
 - a time of day as text, \"08:00\": at that time of the day, or as Tuatara
   starts when that is later.
 - nil: such entries are never told."
@@ -297,6 +300,6 @@ and faint from its time."
             (org-ask-date "Remind" (lambda (ts) (if ts (org-plan "SCHEDULED" ts) (org-no-date))))))))))
 
 (defun install-org-notify ()
-  "Tell the agenda's entries tagged :notify: on the desktop while Tuatara runs,
-with the alarms asked for."
+  "Tell the agenda's entries with the tag *ORG-NOTIFY-TAG* names on the
+desktop while Tuatara runs, with the alarms asked for."
   (pushnew 'org-notify-tick *tick-functions*))

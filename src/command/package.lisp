@@ -59,8 +59,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:host-keymap-named #:keymap-summary #:valid-key-text-p #:host-key-keymaps
            #:completing-read #:completing-read-value #:key-waiting-p #:completion #:editor-completion #:editor-key-hints
            #:editor-width #:editor-height
-           #:active-keymaps #:*root-mode-keymap* #:host-state-keymaps #:host-show-prefix-help #:resolve-keys #:panel-rows
-           #:input-components #:components-score
+           #:active-keymaps #:*root-mode-keymap* #:host-state-keymaps #:host-show-prefix-help #:resolve-keys
+           #:panel-rows #:input-components #:components-score
            #:*highlight-functions* #:add-highlight-function #:remove-highlight-function
            #:*view-change-functions* #:look-at-views-again #:*key-hint-focus-functions*
            #:*job-highlight-functions*

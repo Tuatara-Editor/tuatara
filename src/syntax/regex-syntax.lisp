@@ -169,7 +169,12 @@ U+10FFFF, or a surrogate."
           ((and code (>= code #x80))
            (write-char (tuatara.text:raw-byte-char code) out)
            (+ i 4))
-          (t (write-string "\\x" out) (+ i 2)))))
+          ;; \x and the hexadecimal digits cl-ppcre reads with it, none to two, as one, so that a
+          ;; quantifier after it repeats all of it
+          (t (let* ((last (min n (+ i 4)))
+                    (end (or (position-if-not (lambda (h) (digit-char-p h 16)) regex :start (+ i 2) :end last) last)))
+               (write-string regex out :start i :end end)
+               end)))))
 
 (defun escape-for-engine (regex i out in-set)
   "Write to OUT the escape at index I of REGEX, inside a set when IN-SET, as
@@ -220,9 +225,13 @@ ENGINE-PATTERN gives it, and return the index after it."
        (when (and (alpha-char-p d) (< (char-code d) 128)
                   (not (find d (if in-set "abdDefnrsStwW" "abBdDefnrsStwWAzZ"))))
          (refuse-pattern "not supported~:[~; in a set~]: \\~c" in-set d))
-       (write-char #\\ out)
-       (write-char d out)
-       (+ i 2)))))
+       ;; a back reference or an octal code with every digit after it: cl-ppcre reads them as one, or
+       ;; as a character and digits standing for themselves, which a quantifier after them repeats the same
+       (let ((end (if (char<= #\0 d #\9)
+                      (or (position-if-not #'digit-char-p regex :start (+ i 2)) n)
+                      (+ i 2))))
+         (write-string regex out :start i :end end)
+         end)))))
 
 (defun quantifier-end (regex i)
   "The index after the quantifier opening at index I of REGEX (*, +, ?,

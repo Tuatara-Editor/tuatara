@@ -339,13 +339,13 @@ TABLE = [
 # modes Tuatara defines itself: only the language is added to them
 EXISTING_MODES = {"git-commit-mode"}
 
-# file types taken from or given to a language, where Helix and Emacs differ:
-# .S is preprocessed GNU assembly (Emacs's asm-mode), .inc no one language's,
-# .properties Java's properties (Emacs's conf-javaprop-mode)
-# and bitbake's conf/*.conf, which would take any conf directory's files;
-# 'comment' replaces Helix's comment token where it is wrong: DBML's line
-# comments begin // (Helix says ;), Kconfig's # (Helix gives none); 'definitions' is the query that finds a
-# file's definitions where the text objects' would find none of the headings
+# file types taken from or given to a language, where Helix and Emacs differ: .S
+# is preprocessed GNU assembly (Emacs's asm-mode), .inc no one language's,
+# .properties Java's properties (Emacs's conf-javaprop-mode) and bitbake's
+# conf/*.conf, which would take any conf directory's files; 'comment' replaces
+# Helix's comment token where it is wrong: DBML's line comments begin // (Helix
+# says ;), Kconfig's # (Helix gives none); 'definitions' is the query that finds
+# a file's definitions where the text objects' would find none of the headings
 # and environments a reader goes by (LaTeX's)
 OVERRIDES = {"pascal": {"drop": ["inc"]}, "php": {"drop": ["inc"]}, "sourcepawn": {"drop": ["inc"]},
              "ini": {"drop": ["properties"]}, "nasm": {"drop": ["S"]}, "gas": {"add": ["S"]},
@@ -725,7 +725,7 @@ def main():
         injection = injection_names(language["injection_regex"])
         unit = language["indent_unit"]
         indent = (language["tab_width"] or 4) if unit == "\t" else (len(unit) if unit else 4)
-        lang_symbol = name.replace(".", "-")
+        lang_symbol = name.replace(".", "-").replace("_", "-")
         if mode and mode not in EXISTING_MODES:
             opts = [f":lighter {lisp_string(lighter)}"]
             block = language["block_comment"]

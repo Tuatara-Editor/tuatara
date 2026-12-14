@@ -218,9 +218,7 @@ nothing drawn."
 (defun places-come-into-sight-garbage (n)
   "The fewest octets, of three runs, that 200 more looks for places come into
 sight make while typing at a split of N places all in sight, and what the last
-of them found. The counter is the whole image's, which moves in steps of an
-allocation region; many looks and the least of three keep another thread's
-step from reading as growth."
+of them found."
   (let ((f (tuatara.frontend.fake:make-fake-frontend :width 100 :height 10))
         (tuatara-user:*cursors-limit* nil)
         (result nil))
@@ -233,11 +231,9 @@ step from reading as growth."
          (let ((split tuatara.defaults::*split*) (typing tuatara.defaults::*split-typing*))
            (tuatara.defaults::places-come-into-sight split typing)
            (let ((found nil))
-             (setf result (list (loop repeat 3
-                                      minimize (let ((before (sb-ext:get-bytes-consed)))
-                                                 (dotimes (i 200)
-                                                   (setf found (tuatara.defaults::places-come-into-sight split typing)))
-                                                 (- (sb-ext:get-bytes-consed) before)))
+             (setf result (list (tuatara.bench::least-garbage
+                                 (lambda () (setf found (tuatara.defaults::places-come-into-sight split typing)))
+                                 :times 200)
                                 found))))))
     (tuatara.frontend.fake:fake-queue-keys f "C-g")
     (without-grammar-questions
@@ -254,3 +250,34 @@ step from reading as growth."
       (false found-large)
       ;; under 100 octets a look more at ten times the places
       (true (< (- large small) 20000) "~:d octets at 2,000 places, ~:d at 20,000, 200 looks each" small large))))
+
+(define-test (many-places counts-past-the-limit-refused)
+  ;; a count past what may be inserted at once is refused by C-x 8 RET and C-x 8 ' alike, with the rectangle
+  ;; paste and the paste of a block; a count of 0 types nothing
+  (let ((tuatara-user:*modal-editing* nil)
+        (tuatara.defaults::*insert-count-limit* 5)
+        (tuatara.defaults::*rewrite-threshold* 20))
+    (flet ((shows (keys text message)
+             (multiple-value-bind (f editor) (run-keys keys :text text :width 100 :height 12)
+               (true (tuatara.frontend.fake:fake-frame-showing f message) "~a: ~a" keys message)
+               (session-text editor))))
+      ;; refused once the answer is given, so that its keys never reach the text
+      (is string= "" (shows "C-u 9 C-x 8 RET # x e 9 RET" "" "more than can be inserted"))
+      (is string= "ab" (shows "C-SPC C-f C-u 9 C-x 8 & < <" "ab" "more than can be inserted"))
+      (is string= "" (shows "C-u 9 C-x 8 & e '" "" "more than can be inserted"))
+      (is string= "" (session-text (nth-value 1 (run-keys "C-u 0 C-x 8 RET # x e 9 RET" :text "" :width 100))))
+      (is string= "ééé" (session-text (nth-value 1 (run-keys "C-u 3 C-x 8 & e '" :text "" :width 100))))
+      (setf tuatara.defaults::*killed-rectangle* (list "ab" "cd"))
+      (is string= (format nil "x~%y~%") (shows "C-u 9 C-x r y" (format nil "x~%y~%") "at once")))))
+
+(define-modal-test (many-places paste-over-banked-lines-all-hidden)
+  ;; banked lines that search filters then hide are no lines to paste over: said, the text left as it was
+  (multiple-value-bind (f editor) (run-keys "" :text (format nil "a~%b~%c~%d~%"))
+    (declare (ignore f))
+    (let* ((tuatara.command:*editor* editor)
+           (b (tuatara.command:current-buffer)))
+      (tuatara.defaults::bank-span b (cons 2 4))
+      (tuatara.display:hide-ranges b (make-array 2 :element-type 'fixnum :initial-contents '(1 3)))
+      (setf (tuatara.command:editor-kill-ring editor) (list "x"))
+      (funcall (tuatara.command:find-command 'tuatara.defaults::yank-over-selection))
+      (is string= (format nil "a~%b~%c~%d~%") (tuatara.buffer:buffer-string b)))))

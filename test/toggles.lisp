@@ -208,9 +208,9 @@ the buffer shown at the end."
     (let ((tuatara.defaults::*colouring-rules* '((tuatara.defaults::text-mode :sparse 2) (t :none nil))))
       (is equal '(:sparse 2) (multiple-value-list (tuatara.defaults::colouring-rule org)))
       (is equal
-          '(:none nil)
+          '(:none 3)
           (multiple-value-list (tuatara.defaults::colouring-rule (make-instance 'tuatara.defaults::prog-mode))))
-      (is equal '(:none nil) (multiple-value-list (tuatara.defaults::colouring-rule nil))))))
+      (is equal '(:none 3) (multiple-value-list (tuatara.defaults::colouring-rule nil))))))
 
 (define-test (toggles mode-lookups-walk-one-way)
   ;; a setting by major mode, a comment syntax and the modal class are read along the modes a mode is
@@ -445,6 +445,18 @@ others, to every character from START below END."
              (is equal '(0 8 24) (sort painted #'<))
              (is = 2 (hash-table-count tuatara.defaults::*colour-code-faces*))))
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (toggles colour-codes-bound-kept-across-themes)
+  ;; a theme put in force chooses the codes' text again but keeps their colours counted: a new colour past the
+  ;; most is still left as it is, however many themes are put in force
+  (let ((tuatara.defaults::*colour-code-faces* (make-hash-table))
+        (tuatara.defaults::*colour-codes-most* 2))
+    (true (tuatara.defaults::colour-code-faces #x100000))
+    (true (tuatara.defaults::colour-code-faces #x200000))
+    (tuatara.display::apply-theme tuatara.display::*current-theme*)
+    (is = 2 (hash-table-count tuatara.defaults::*colour-code-faces*))
+    (false (tuatara.defaults::colour-code-faces #x300000))
+    (true (tuatara.defaults::colour-code-faces #x100000))))
 
 (define-test (toggles colour-codes-make-no-garbage-for-each-frame)
   ;; a window drawn again over the same text and the same rows finds its colour codes once: the frames after the

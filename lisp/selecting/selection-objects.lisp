@@ -220,11 +220,6 @@ full stop after a name in prose), never back past START."
           do (setf p (tuatara.buffer:buffer-forward-char buffer p -1)))
     (if (> p start) p end)))
 
-(defun lisp-buffer-p (buffer)
-  "True when BUFFER is in Lisp mode, where a quote, a backquote or # before a
-form belongs to it."
-  (typep (buffer-major-mode buffer) 'lisp-mode))
-
 (defun trim-leading-punctuation (buffer start end)
   "START moved forward over punctuation stuck to the front of a symbol (the
 quotes around a name in prose), a quote or # before a Lisp form excepted,

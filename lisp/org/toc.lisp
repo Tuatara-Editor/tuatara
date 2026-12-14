@@ -250,21 +250,28 @@ the quote a fenced block."
 
 (defun toc-markdown-view (text)
   "The Markdown TEXT as it is read for its table of contents, each
-character where it was: its fenced code blocks (from a line beginning ``` to
-the next) made spaces, its headings' leading #s made stars, the #s closing a
-line made spaces, and <-- and --> around a heading's :TOC: tag spaces."
-  (let ((view (copy-seq text)) (n (length text)) (start 0) (fence nil))
+character where it was: its fenced code blocks (from a line beginning ``` or
+~~~, up to three spaces in, to the next one of the same kind, or the end) made
+spaces, its headings' leading #s made stars, the #s closing a line made
+spaces, and <!-- and --> around a heading's tags (:TOC:, :draft:) spaces."
+  (let ((view (copy-seq text)) (n (length text)) (start 0) (fence nil) (marker nil))
     (flet ((blank (from to)
              (loop for i from from below to
                    unless (char= (char view i) #\Newline) do (setf (char view i) #\Space))))
       ;; fenced code first, so that a # in it is no heading
       (loop while (< start n)
             do (let ((end (or (position #\Newline text :start start) n)))
-                 (when (and (<= (+ start 3) end) (string= "```" text :start2 start :end2 (+ start 3)))
-                   (if fence
-                       (progn (blank fence end) (setf fence nil))
-                       (setf fence start)))
+                 (let* ((lead (or (position #\Space text :start start :end (min end (+ start 3)) :test #'char/=)
+                                  end))
+                        (kind (and (<= (+ lead 3) end)
+                                   (find-if (lambda (mark) (string= mark text :start2 lead :end2 (+ lead 3)))
+                                            '("```" "~~~")))))
+                   (when (and kind (or (null fence) (string= kind marker)))
+                     (if fence
+                         (progn (blank fence end) (setf fence nil))
+                         (setf fence start marker kind))))
                  (setf start (1+ end))))
+      (when fence (blank fence n))
       (setf start 0)
       (loop while (< start n)
             do (let ((end (or (position #\Newline view :start start) n)))
@@ -279,7 +286,7 @@ line made spaces, and <-- and --> around a heading's :TOC: tag spaces."
                        (blank (1+ spaces) end))))
                  (when (and (< start end) (char= (char view start) #\*))
                    (multiple-value-bind (match-start match-end starts ends)
-                       (cl-ppcre:scan "(?i)^(\\*.*)(<-- )(:toc[^ ]*:)( -->)$" view :start start :end end)
+                       (cl-ppcre:scan "^(\\*.*?)(<!-- )(:[^ ]*:)( -->)$" view :start start :end end)
                      (declare (ignore match-end))
                      (when match-start
                        (blank (aref starts 1) (aref ends 1))

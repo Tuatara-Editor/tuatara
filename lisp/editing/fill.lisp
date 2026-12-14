@@ -148,8 +148,8 @@ returns true; that value, or NIL."
   "True when TEXT, a line of BUFFER, is blank or made only of fill prefix
 characters (FILL-CHARACTERS), as a rule of hyphens or a quoting > alone is: it
 has no words to fill and ends a paragraph."
-  (let ((characters (fill-characters buffer)))
-    (not (find-if-not (lambda (c) (find c characters)) text))))
+  (let ((marker (mode-comment-syntax (buffer-major-mode buffer))))
+    (every (lambda (c) (or (find c *fill-prefix-characters*) (and marker (find c marker)))) text)))
 
 (defun fill-separator-p (buffer text comments)
   "True when TEXT, a line of BUFFER, is not part of a paragraph of COMMENTS
@@ -163,9 +163,9 @@ count as a marker)."
         (mode-unfilled-line-p (buffer-major-mode buffer) text)
         (not (eq (and comment t) (and comments t)))
         (and comment
-             (blank-text-p (string-left-trim (concatenate 'string ";#/-!* " (string #\Tab)
-                                                          (mode-comment-syntax (buffer-major-mode buffer)))
-                                             text))))))
+             (let ((marker (mode-comment-syntax (buffer-major-mode buffer))))
+               (every (lambda (c) (or (find c ";#/-!* ") (char= c #\Tab) (find c marker)))
+                      text))))))
 
 (defparameter *item-start-scanner*
   (cl-ppcre:create-scanner (concatenate 'string "^" *item-mark* "(?:[ \\t]|$)"))
@@ -282,7 +282,7 @@ and brackets, is . ? ! … or ‽, and not the full stop of an abbreviation
 \(ABBREVIATION-ENDING-P, e.g., Dr.)."
   (let ((end (position-if-not #'sentence-closing-char-p word :from-end t)))
     (and end (sentence-end-char-p (char word end))
-         (not (and (char= (char word end) #\.) (abbreviation-ending-p (subseq word 0 (1+ end)))))
+         (not (and (char= (char word end) #\.) (abbreviation-ending-p word :end (1+ end))))
          t)))
 
 (defun line-words (line start)

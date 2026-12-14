@@ -110,6 +110,21 @@ ARGUMENTS are RUN-KEYS's."
         (false (tuatara.frontend.fake:fake-frame-showing f "Filtering works on this text ("))
         (is string= (lines-text "keep" "xkeep too" "end") (session-text editor))))))
 
+(define-modal-test (job-guards filtered-lines-counted-once)
+  ;; lines read again to follow an edit made while flush-lines runs, in pieces and checkpoints, are counted once
+  (let ((text (format nil "~{~a~%~}end" (loop for i below 20 collect (if (evenp i) "keep" "drop"))))
+        (tuatara.defaults::*sort-wait* 0)
+        (tuatara.defaults::*rewrite-threshold* 0)
+        (tuatara.defaults::*rewrite-piece* 40)
+        (tuatara.defaults::*rewrite-checkpoint* 16)
+        (tuatara.defaults::*rewrite-piece-hook* (lambda () (loop repeat 1000 until *held-go* do (sleep 0.01)))))
+    (with-questions (prompts t)
+      (multiple-value-bind (f editor)
+          (run-held (list "C-x h M-x f l u s h - l i n e s RET d r o p RET C-g M-< C-n C-n C-n C-n C-n C-n i x C-g") :text text :width 120)
+        (true (tuatara.frontend.fake:fake-frame-showing f "Deleted 10 matching lines"))
+        (is string= (format nil "~{~a~%~}end" (loop for i below 10 collect (if (= i 3) "xkeep" "keep")))
+            (session-text editor))))))
+
 (define-modal-test (job-guards guarding-undo)
   (with-held-sorts ()
     ;; undoing a change inside the lines being sorted asks too

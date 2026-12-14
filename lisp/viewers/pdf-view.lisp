@@ -1565,11 +1565,6 @@ the file on the line among those they leave."
                               (not (tuatara.io:path-stamp target))
                               (yes-or-no-p* (format nil "Replace ~a?" (tuatara.io:native-file-name target))
                                             :details (format nil "~a exists." target))))
-                 ;; the directory offered made only once a file is saved in it
-                 (when (and (not remote) (null (tuatara.io:path-stamp directory))
-                            (tuatara.io:path-within-p target directory))
-                   (ignoring-errors-reported ("making ~a" directory)
-                     (tuatara.io:make-directory directory)))
                  (pdf-view-task view list (format nil "Taking ~a out" shown)
                                 (lambda (fd)
                                   (multiple-value-bind (output outcome said)
@@ -1594,7 +1589,12 @@ the file on the line among those they leave."
                                                         (format nil "Saved ~a (~:d octets), not opened"
                                                                 written (length output))
                                                         words)))
-                                                (progn (keeping-untrusted ((pdf-view-path view) target)
+                                                (progn ;; the directory offered made only once a file is
+                                                       ;; taken out to be saved in it
+                                                       (when (and (null (tuatara.io:path-stamp directory))
+                                                                  (tuatara.io:path-within-p target directory))
+                                                         (tuatara.io:make-directory directory))
+                                                       (keeping-untrusted ((pdf-view-path view) target)
                                                          (tuatara.io:replace-file target output))
                                                        (format nil "Saved ~a (~:d octets), not opened"
                                                                target (length output))))

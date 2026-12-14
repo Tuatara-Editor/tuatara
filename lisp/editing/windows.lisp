@@ -232,16 +232,16 @@ share is said in per cent."
   (fit-windows *editor*))
 
 (define-command shrink-window-if-larger-than-buffer (:cursors :once)
-  "Make the selected window as short as its buffer's lines need, when it is taller."
+  "Make the selected window as short as the rows its buffer's text takes
+there need, when it is taller: long lines wrapped count all their rows, and of
+a narrowed buffer only the part shown counts."
   (fit-windows *editor*)
   (let* ((window (current-window))
+         (shown (- (tuatara.display:area-height window) 1 (tuatara.display:window-header-rows window)))
+         (rows (length (tuatara.display:window-layout-rows
+                        window (tuatara.buffer:buffer-start (current-buffer)) (max 1 shown))))
          (need (max tuatara.display:*window-min-height*
-                    ;; lines still being counted: a large text, as tall as the window at least
-                    (if (tuatara.buffer:buffer-indexed-p (current-buffer))
-                        (+ 1
-                           (tuatara.display:window-header-rows window)
-                           (tuatara.buffer:buffer-line-count (current-buffer)))
-                        (tuatara.display:area-height window))))
+                    (+ 1 (tuatara.display:window-header-rows window) rows)))
          (extra (- (tuatara.display:area-height window) need)))
     (when (plusp extra)
       (tuatara.display:resize-area window (- extra) :stacked)
@@ -273,8 +273,8 @@ one as it is. With a count, that many rows; back when it is negative."
   (scroll-next-window 1))
 
 (define-command scroll-other-window-down (:cursors :once)
-  "Scroll the next window backward by nearly a screenful, leaving the
-selected one as it is. With a count, that many rows; forward when it is negative."
+  "Scroll the next window backward by nearly a screenful, leaving the selected
+one as it is. With a count, that many rows; forward when it is negative."
   (scroll-next-window -1))
 
 ;;; Where buffers are shown

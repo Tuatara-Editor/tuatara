@@ -44,11 +44,6 @@ sense."
                        # then the file's path (\\\\, \\n and \\r stand for \\, a newline and a return).~%")
   :path-of #'car :line-key (spaced-line-key 1 #'digits-word-p))
 
-(defun read-saved-places ()
-  "The places: a list of (PATH . OFFSET), the latest first, OFFSET the octet
-point was at; empty when there are none (STATE-LIST-ENTRIES)."
-  (state-list-entries *saved-places*))
-
 (defun buffer-file-place (buffer)
   "The file BUFFER visits and where its point is, as (PATH . OFFSET); NIL for
 a buffer with no file, a copy of a file on another machine (REMOTE-COPY-P), or

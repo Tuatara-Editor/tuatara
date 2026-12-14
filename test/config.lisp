@@ -792,6 +792,7 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
                                            ((seconds 1 * :whole) "1.5h" 5400)
                                            ((integer 0 *) "20G" "20G")
                                            ((octets 1 *) "8E" "8E")
+                                           ((octets 1 *) "4E" "4E")
                                            ((seconds 0 *) "40000d" "40000d"))
         do (is equalp value (tuatara.runtime::converted-setting-value description words) "~s ~s" description words))
   (let ((limit tuatara-user:*sandbox-memory-copy-limit*) (seconds tuatara-user:*sandbox-seconds*))
@@ -914,3 +915,13 @@ commented inside another one commented (;;   ;; (setf ...) in a load-package's
           (tuatara.defaults::read-init-file file)
           (false (search "Error in" (said)) "~a" (said)))
         (is eq :read tuatara.defaults::*init-file-outcome*)))))
+
+(define-test (config config-home-with-wild-characters)
+  ;; a configuration directory whose name holds [ and * is taken as it is written
+  (with-test-directory (directory)
+    (let* ((home (tuatara.io:path-join directory "a[b]*/"))
+           (init (tuatara.io:path-join home "tuatara/init.lisp")))
+      (with-environment-variable ("XDG_CONFIG_HOME" home)
+        (is string= init (tuatara.defaults::config-path "init.lisp"))
+        (let ((tuatara.defaults:*config-file* nil))
+          (is string= init (tuatara.io:native (tuatara.defaults::config-file))))))))

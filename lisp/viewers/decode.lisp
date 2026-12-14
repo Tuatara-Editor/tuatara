@@ -728,47 +728,53 @@ not found."
             (setf (gethash key *magick-checked*) (cons stamp value))
             value)))))
 
-(defun magick-policy-sections (text)
-  "The policy files ImageMagick's -list policy TEXT names, each (PATH . LINES)
+(defun magick-policy-sections (lines)
+  "The policy files ImageMagick's -list policy LINES name, each (PATH . LINES)
 with the lines that follow it; [built-in] among them."
   (let ((sections '()))
-    (dolist (line (uiop:split-string text :separator '(#\Newline)) (nreverse sections))
+    (dolist (line lines (nreverse sections))
       (let ((line (string-trim '(#\Space #\Tab #\Return) line)))
         (if (uiop:string-prefix-p "Path: " line)
             (push (list (subseq line 6)) sections)
             (when sections (push line (cdr (first sections)))))))))
+
+(defun magick-list (decoder what &rest sandbox)
+  "What DECODER's program lists of WHAT (-list WHAT: policy, configure,
+format), run in the sandbox with SANDBOX, more arguments of
+TUATARA.IO:SANDBOX-RUN, as three values: its lines, or NIL when it could not
+list them; the outcome of the run; and what it said."
+  (let ((words (decoder-words-before-keywords decoder)))
+    (multiple-value-bind (output outcome said)
+        (apply #'tuatara.io:sandbox-run (first words) (append (rest words) (list "-list" what))
+               :output-limit (* 1024 1024) sandbox)
+      (values (and (eq outcome :done)
+                   (uiop:split-string (tuatara.text:lenient-string output) :separator '(#\Newline)))
+              outcome said))))
 
 (defun magick-policy-listed (decoder overlays)
   "The policy files DECODER's program, shut in with Tuatara's policy and
 OVERLAYS given it (MAGICK-SANDBOX), lists (-list policy), as
 MAGICK-POLICY-SECTIONS gives them; NIL and why not, in words, when it
 cannot list them."
-  (let ((words (decoder-words-before-keywords decoder)))
-    (multiple-value-bind (output outcome said)
-        (apply #'tuatara.io:sandbox-run (first words) (append (rest words) (list "-list" "policy"))
-               :output-limit (* 1024 1024) (magick-sandbox :overlays overlays))
-      (if (eq outcome :done)
-          (magick-policy-sections (tuatara.text:lenient-string output))
-          (values nil (format nil "its policies could not be listed: ~a"
-                              (sandbox-outcome-words outcome said :label (first words))))))))
+  (multiple-value-bind (lines outcome said) (apply #'magick-list decoder "policy" (magick-sandbox :overlays overlays))
+    (if (eq outcome :done)
+        (magick-policy-sections lines)
+        (values nil (format nil "its policies could not be listed: ~a"
+                            (sandbox-outcome-words outcome said
+                                                   :label (first (decoder-words-before-keywords decoder))))))))
 
 (defun magick-configure-policy (decoder)
   "The policy file in the directory DECODER's program was built to read its
 configuration from, as its -list configure says (CONFIGURE_PATH), when that
 directory is there or can be made here; NIL when it does not say, or the
 directory is neither, so that no policy can be put there for it to read."
-  (let ((words (decoder-words-before-keywords decoder)))
-    (multiple-value-bind (output outcome)
-        (tuatara.io:sandbox-run (first words) (append (rest words) (list "-list" "configure"))
-                                :output-limit (* 1024 1024))
-      (when (eq outcome :done)
-        (loop for line in (uiop:split-string (tuatara.text:lenient-string output) :separator '(#\Newline))
-              for (name value) = (tuatara.text:split-words line)
-              for directory = (and value (string-right-trim "/" value))
-              when (and (equal name "CONFIGURE_PATH") value (uiop:string-prefix-p "/" value)
-                        (or (eq :directory (tuatara.io:path-kind directory))
-                            (tuatara.io:writable-p (tuatara.io:parent-path directory))))
-                return (concatenate 'string directory "/policy.xml"))))))
+  (loop for line in (magick-list decoder "configure")
+        for (name value) = (tuatara.text:split-words line)
+        for directory = (and value (string-right-trim "/" value))
+        when (and (equal name "CONFIGURE_PATH") value (uiop:string-prefix-p "/" value)
+                  (or (eq :directory (tuatara.io:path-kind directory))
+                      (tuatara.io:writable-p (tuatara.io:parent-path directory))))
+          return (concatenate 'string directory "/policy.xml")))
 
 (defun magick-policy-check (decoder)
   "The policy files besides Tuatara's own DECODER's program reads, as a list
@@ -842,16 +848,12 @@ when the sandbox cannot run it."
     (let ((listed (magick-checked
                    decoder :formats
                    (lambda ()
-                     (let ((words (decoder-words-before-keywords decoder)))
-                       (multiple-value-bind (output outcome)
-                           (tuatara.io:sandbox-run (first words) (append (rest words) (list "-list" "format"))
-                                                   :output-limit (* 1024 1024))
-                         (if (eq outcome :done)
-                             (loop for line in (uiop:split-string (tuatara.text:lenient-string output)
-                                                                  :separator '(#\Newline))
-                                   for word = (first (tuatara.text:split-words line))
-                                   when word collect (string-right-trim "*" word))
-                             :unlisted)))))))
+                     (multiple-value-bind (lines outcome) (magick-list decoder "format")
+                       (if (eq outcome :done)
+                           (loop for line in lines
+                                 for word = (first (tuatara.text:split-words line))
+                                 when word collect (string-right-trim "*" word))
+                           :unlisted))))))
       (unless (member listed '(nil :unlisted))
         (loop for (kind . format) in *image-formats*
               unless (member format listed :test #'string-equal) collect kind)))))
@@ -1038,7 +1040,7 @@ layers are left out and FRAME counts its pages alone."
              ;; a TIFF-shaped file LibRaw does not develop, a scanner's say: drawn as a TIFF
              (when (and (eq kind :raw) head (tuatara.io:tiff-octets-p head))
                (return-from decode-image (decode-image fd :tiff width height :cancel cancel :density density
-                                                                       :enlarge enlarge)))
+                                                                       :enlarge enlarge :frame frame :layer layer)))
              ;; a Fujifilm raw LibRaw does not develop (its compressed kind, on many cores): the camera's own
              ;; JPEG of it
              (let ((preview (and (eq kind :raw) (raf-preview fd head))))

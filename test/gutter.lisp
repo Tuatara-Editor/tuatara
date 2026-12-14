@@ -230,6 +230,25 @@ background, are in; return the frontend and the editor."
           (sb-int:unencapsulate 'tuatara.git:run-git 'counted)
           (tuatara.buffer:kill-buffer buffer))))))
 
+(define-test (gutter vc-refresh-makes-no-file-call-on-the-editor-thread)
+  ;; a file on a mount that stopped answering must not hold the editor up: starting the look stats nothing
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "data.txt" dir)) (stats 0) (editor sb-thread:*current-thread*))
+      (git dir "init" "-q")
+      (put-file file (format nil "one~%"))
+      (let ((buffer (tuatara.io:visit-file (namestring file)))
+            (tuatara.defaults::*vc-gutter-enabled* t))
+        (unwind-protect
+             (progn
+               (sb-int:encapsulate 'tuatara.io:path-stamp 'counted
+                                   (lambda (function &rest arguments)
+                                     (when (eq sb-thread:*current-thread* editor) (incf stats))
+                                     (apply function arguments)))
+               (tuatara.defaults::vc-start-refresh buffer)
+               (is = 0 stats))
+          (sb-int:unencapsulate 'tuatara.io:path-stamp 'counted)
+          (tuatara.buffer:kill-buffer buffer))))))
+
 (define-test (gutter vc-marks-after-undo)
   ;; undo back to the text as it was read has the marks worked out again: only
   ;; the line that differs from git keeps one

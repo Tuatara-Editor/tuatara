@@ -30,7 +30,7 @@ then; every file buffer killed after, as leaving does."
       (is = 3 (place-after path ""))
       ;; kept readable by you alone, a line a file
       (is = #o600 (logand #o777 (sb-posix:stat-mode (sb-posix:stat (namestring (tuatara.defaults::state-list-path tuatara.defaults::*saved-places*))))))
-      (true (assoc (tuatara.io:native path) (tuatara.defaults::read-saved-places) :test #'string=))
+      (true (assoc (tuatara.io:native path) (saved-places) :test #'string=))
       ;; off: files open at their top
       (alexandria:write-string-into-file (format nil "one~%two~%three~%") path :if-exists :supersede)
       (place-after path "j j")
@@ -45,7 +45,7 @@ then; every file buffer killed after, as leaving does."
       (alexandria:write-string-into-file (format nil "~%# Please enter the commit message.~%# On branch main~%") path)
       (place-after path "j j l l")
       (is = 0 (place-after path ""))
-      (false (assoc (tuatara.io:native path) (tuatara.defaults::read-saved-places) :test #'string=)))))
+      (false (assoc (tuatara.io:native path) (saved-places) :test #'string=)))))
 
 (define-test (places characters-and-folds)
   (with-test-directory (dir)
@@ -77,7 +77,7 @@ then; every file buffer killed after, as leaving does."
       (dolist (name '("a.txt" "b.txt" "c.txt"))
         (alexandria:write-string-into-file (format nil "x~%y~%") (merge-pathnames name dir))
         (place-after (merge-pathnames name dir) "j"))
-      (let ((kept (mapcar (lambda (entry) (file-namestring (car entry))) (tuatara.defaults::read-saved-places))))
+      (let ((kept (mapcar (lambda (entry) (file-namestring (car entry))) (saved-places))))
         (is equal '("c.txt" "b.txt") kept)))))
 
 (define-modal-test (places typing-and-deleting-undo-together)

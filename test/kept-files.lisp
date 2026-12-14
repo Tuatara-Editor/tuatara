@@ -614,3 +614,9 @@ those left out written empty, then a field of its own."
   ;; a package's source never begins as a line of a new kind does
   (fail (tuatara.packages::check-package-where "@later/source"))
   (finish (tuatara.packages::check-package-where "https://example.org/tools.git")))
+
+(define-test (kept-files package-source-git-would-not-take)
+  ;; a source of the kind NAME:: names a program for git to run, and one with a control character
+  (fail (tuatara.packages::check-package-where "ext::sh -c touch% /tmp/x"))
+  (fail (tuatara.packages::check-package-where (format nil "https://example.org/a~ab" #\Tab)))
+  (fail (tuatara.packages::check-package-where "-uhttps://example.org/a")))

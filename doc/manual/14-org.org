@@ -748,8 +748,11 @@ agenda undoes the change.
 
 *** Being told on the desktop
 
-Give a heading the tag =notify= and Tuatara shows a notification on your
-desktop as its time comes, for as long as Tuatara is running. It tells you
+Name a tag in =*org-notify-tag*=, as =(setf *org-notify-tag* "notify")=, and
+give a heading that tag: Tuatara shows a notification on your desktop as its
+time comes, for as long as Tuatara is running. The setting is =nil= as
+standard, and then nothing is told and the agenda is not worked out for it in
+the background. It tells you
 ten minutes before and again at the time. An entry with a date and no time is
 announced at eight in the morning. =*org-notify-before*= and
 =*org-notify-day-time*= change both. =*org-notify-before*= is the number of
@@ -758,14 +761,12 @@ minutes, 10 as standard; =0= or =nil= tells only when the time comes, and a
 (=15=) or as a time with its unit (=15m=, =1h=, =1h30m=).
 =*org-notify-day-time*= is the time of day as text, ="08:00"= as standard, as
 in =(setf *org-notify-day-time* "07:30")=; =nil= means an entry with a date
-and no time is never announced. The tag itself is
-=*org-notify-tag*=: with =(setf *org-notify-tag* "remind")= it is the tag
-=remind= that Tuatara watches for, and =nil= turns the notifications off. The notification is shown by the program
+and no time is never announced. The notification is shown by the program
 =notify-send=, which chapter 8 mentions with the other notifications.
 
 Alarms are off as standard. =*org-notify-alarms*= is a list of the ones you
-want; they sound for entries with the =notify= tag as they are told, and for
-no other notification:
+want; they sound for entries with the tag =*org-notify-tag*= names as they
+are told, and for no other notification:
 
 - =:flash= is for people who cannot hear a sound. It flashes every mode line
   in the face =:mode-line-alarm= twice, then keeps it lit until you press a
@@ -2406,6 +2407,7 @@ both, write Org's own forms.
 | =:tangle= into a directory that is not there | An error, unless =:mkdirp yes= or =*code-files-make-directories*= says to make it | Made with =:mkdirp= non-nil |
 | Tangling, ~C-c C-v t~      | Lists the files and asks before it writes | Not checked |
 | =#+export_file_name:= ending in =/= | That directory, with the note's own name: =out/= writes =out/note.pdf= | A file with no name, =out/.html=, hidden in that directory |
+| =#+export_file_name:= naming a file there already | Writes over a file in the note's directory or below without asking: naming it is saying to. Asks before a name outside the note's directory (a symbolic link leading out counts as outside), and never writes in an evidence directory | Written over |
 
 The settings are different, too. Org's are variables of Emacs set in its init
 file, and Tuatara reads only its own, with names of its own. A setting such as

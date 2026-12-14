@@ -173,16 +173,21 @@ SET-KEY-LABEL does. Returns KEYMAP."
 symbol, a keymap when SPECS is a prefix, :UNDEFINED where the key was taken
 away (DEFINE-KEY), or NIL when unbound. A binding in KEYMAP shadows the same
 key in its parents, including prefix keymaps. With PARENTS NIL, only KEYMAP's
-own bindings count."
+own bindings count. A second value, true with NIL, says SPECS cannot be typed
+here at all: a key before its last runs a command or was taken away."
   (labels ((look (map specs)
-             (when map
-               (let ((binding (gethash (first specs) (keymap-table map))))
-                 (cond ((null binding) (and parents (look (keymap-parent map) specs)))
-                       ((null (rest specs)) binding)
-                       ((keymap-p binding) (or (look binding (rest specs))
-                                               ;; a prefix here but the full sequence unbound: try the parent chain
-                                               (and parents (look (keymap-parent map) specs))))
-                       (t nil))))))
+             (if (null map)
+                 (values nil nil)
+                 (let ((binding (gethash (first specs) (keymap-table map))))
+                   (cond ((null binding) (if parents (look (keymap-parent map) specs) (values nil nil)))
+                         ((null (rest specs)) (values binding nil))
+                         ((keymap-p binding)
+                          (multiple-value-bind (found blocked) (look binding (rest specs))
+                            (cond ((or found blocked) (values found blocked))
+                                  ;; a prefix here but the full sequence unbound: try the parent chain
+                                  (parents (look (keymap-parent map) specs))
+                                  (t (values nil nil)))))
+                         (t (values nil t)))))))
     (look keymap specs)))
 
 (defun keymaps-lookup (keymaps specs)
@@ -190,10 +195,12 @@ own bindings count."
 typed keys are: a command, a keymap (SPECS is a prefix), or NIL when unbound,
 a key taken away (:UNDEFINED) in one keymap being unbound there and in the
 keymaps after it. A keymap with a default (KEYMAP-DEFAULT) takes every key
-it does not bind itself: the keymaps after it are not looked at."
+it does not bind itself: the keymaps after it are not looked at. Where an
+earlier keymap runs a command, or takes the key away, on a key before the
+last of SPECS, SPECS cannot be typed and is unbound."
   (dolist (map keymaps nil)
-    (let ((binding (lookup-key map specs)))
-      (cond ((eq binding :undefined) (return nil))
+    (multiple-value-bind (binding blocked) (lookup-key map specs)
+      (cond ((or blocked (eq binding :undefined)) (return nil))
             (binding (return binding))
             ((keymap-default map) (return (keymap-default map)))))))
 

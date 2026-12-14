@@ -711,11 +711,26 @@ cut short: until then whoever made the drive may have put the journal there."
                             target journal-path how)
                     (format nil "~a has a journal beside it, ~a, which is ~a" target journal-path how))))
 
+(defun take-away-journal (target journal-path header)
+  "Remove JOURNAL-PATH, the journal of TARGET, once TARGET is put back from it,
+and the note of its save (HEADER's :TOKEN), saying that the file is put back.
+A journal that cannot be removed is left, its note kept with it, and that is
+said: the file is whole either way."
+  (handler-case
+      (progn (remove-journal (parent-path target) target)
+             (forget-journal-token (getf header :token))
+             (tell-writing (format nil "A save of ~a was cut short: the file is put back as it was before it" target)))
+    (file-system-error (e)
+      (tell-writing (format nil "A save of ~a was cut short: the file is put back as it was before it, but its ~
+                                 journal could not be removed from ~a: ~a"
+                            target journal-path (file-system-error-reason e))))))
+
 (defun recover-from-journal (fd path &key safe (operation "open"))
   "Put back the file open as file descriptor (FD), at PATH, as it was before
 a save in place that was cut short (by a crash or a power cut), when its
 journal is beside it. The file is then exactly the old one, and the journal
-gone. This is said in words (TELL-WRITING).
+gone; a journal that cannot be removed is left, and that is said. This is
+said in words (TELL-WRITING).
 Nothing is written, and that is said, in these cases. The file is opened SAFE
 \(the journal not even read). Nothing may be written (WRITING-REFUSAL). The
 system refuses. The journal may not be used (JOURNAL-REFUSAL). No save begun
@@ -774,10 +789,7 @@ when the file was put back, or changed by the one waited for."
                                      (check-writing target "put back" :fd out)
                                      (put-back out journal header target))
                            (sb-posix:close out))
-                         (remove-journal (parent-path target) target)
-                         (forget-journal-token (getf header :token))
-                         (tell-writing (format nil "A save of ~a was cut short: the file is put back as it was before ~
-                                                    it" target))
+                         (take-away-journal target journal-path header)
                          t)))
                 (sb-posix:close journal)))
           (journal-busy (e) (error e))

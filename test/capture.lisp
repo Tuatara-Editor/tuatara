@@ -608,3 +608,24 @@ begun in, as work in the background does, for the test of ORG-CAPTURE-WITH."
       (true threads "listed")
       (false (member sb-thread:*current-thread* threads) "not on the editor's thread")
       (is = 1 (length (journal-files dir))))))
+
+(define-test (capture clocking-out-a-lower-case-clock-line)
+  ;; a clock line written in lower case, found again after its buffer was killed, is finished as a line
+  ;; of its own, not written after its own text
+  (with-capture (dir agenda)
+    (alexandria:write-string-into-file (format nil "* Task~%Text~%") agenda :if-exists :supersede)
+    (let ((buffer (tuatara.io:visit-file agenda)))
+      (unwind-protect
+           (progn
+             (setf (tuatara.buffer:buffer-point buffer) 0)
+             (tuatara.defaults::org-clock-in-here buffer)
+             (alexandria:write-string-into-file
+              (cl-ppcre:regex-replace "CLOCK:" (alexandria:read-file-into-string agenda) "clock:")
+              agenda :if-exists :supersede)
+             (tuatara.buffer:buffer-mark-saved buffer)
+             (tuatara.buffer:kill-buffer buffer)
+             (tuatara.defaults::org-clock-out-now)
+             (let ((text (alexandria:read-file-into-string agenda)))
+               (true (cl-ppcre:scan "(?m)^CLOCK: \\[[^]]*\\]--\\[[^]]*\\] => " text) "~a" text)
+               (false (search "clock:" text) "~a" text)))
+        (setf tuatara.defaults::*org-clock* nil)))))

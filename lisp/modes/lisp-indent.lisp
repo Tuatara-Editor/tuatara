@@ -572,9 +572,9 @@ form, which is the method's own form unless the method is inside another."
                                count t)
                          0)))
     (lisp-indent-by-method line (if (plusp qualifiers)
-                              (append '(4) (make-list qualifiers :initial-element 4) '(&lambda &body))
-                              *lisp-defun-method*)
-                     path frame sexp-column normal-indent)))
+                                    (append '(4) (make-list qualifiers :initial-element 4) '(&lambda &body))
+                                    *lisp-defun-method*)
+                           path frame sexp-column normal-indent)))
 
 (defun lisp-indent-function-lambda-hack (line path frame sexp-column normal-indent)
   "Indent a lambda's body: in (function (lambda ...)), under function rather

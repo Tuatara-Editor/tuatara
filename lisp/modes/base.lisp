@@ -37,10 +37,10 @@ each (MODE STYLE LEVEL), MODE a major mode's name or T for every buffer, STYLE
 (defun colouring-rule (mode)
   "The style and the sparse level set-colouring gives major mode MODE (an
 instance, or NIL for text in no mode of its own), as two values: those given
-the nearest mode it is made from, else those given every buffer; NIL when
-neither has been given one."
+the nearest mode it is made from, else those given every buffer; else rich,
+and level 3."
   (let ((rule (or (mode-setting mode *colouring-rules*) (cdr (assoc t *colouring-rules*)))))
-    (values (first rule) (second rule))))
+    (values (or (first rule) :rich) (or (second rule) 3))))
 
 (define-setting *line-record-modes*
   '(log-mode jsonl-mode todotxt-mode hosts-generic-mode etc-passwd-generic-mode

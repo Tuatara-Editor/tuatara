@@ -493,6 +493,27 @@
     (destructuring-bind (text width) case
       (true (finishes-within 20 (lambda () (run-keys "SPC t l l l j g e" :text text :width width :height 6)))))))
 
+(define-test (display prefix-cut-on-a-narrow-continuation-row)
+  ;; a row continuing its line keeps two columns of a prefix however narrow the window, a longer
+  ;; prefix cut to those two as a prefix of two is kept
+  (dolist (prefix '("↪ " "↪ ~"))
+    (let ((rows (tuatara.display:layout (tuatara.text:string->rope "abcd") 0 2 6 :wrap t
+                                        :prefix (lambda (start continuation)
+                                                  (declare (ignore start))
+                                                  (values (if continuation prefix "") nil)))))
+      (is string= "↪ " (subseq (tuatara.display:row-string (aref rows 1)) 0 2) "the prefix ~s kept to two" prefix))))
+
+(define-test (display replacement-text-written-out)
+  ;; text shown in place of nothing, as a language server's hint is, shows its controls, the
+  ;; characters that draw nothing and its raw bytes as their marks, each in the columns counted for it
+  (let* ((label (format nil "a~cb~cc~cd~ce" #\Tab (code-char #x200B) (code-char #xDC80) #\Newline))
+         (row (aref (tuatara.display:layout (tuatara.text:string->rope "xy") 0 40 2
+                                            :hidden (list (list 1 1 label :inlay-hint)))
+                    0)))
+    (is string= "xa^Ib<200B>c\\x80d^Jey" (tuatara.display:row-string row))
+    (is = (tuatara.display:row-columns row)
+        (tuatara.display:string-columns (tuatara.display:displayable (tuatara.display:row-string row))))))
+
 (define-test (display zero-width-characters-show-the-cursor)
   (flet ((at (text byte &rest keys)
            (multiple-value-list (tuatara.display:point-row-column
@@ -1613,6 +1634,19 @@ HEIGHT rows tall, found as the difference of two lengths of KEYS, the least of t
   "Count a call, for the test of ADD-THEME-FUNCTION."
   (incf *theme-function-calls*))
 
+(define-test (display many-joined-folds-merged-in-linear-time)
+  ;; folds that all overlap are merged into one range with work growing with their number, not its square
+  (flet ((consed (count)
+           (let ((ranges (loop for i below count collect (list i (+ i 10) (list i))))
+                 (start (sb-ext:get-bytes-consed)))
+             (multiple-value-bind (out members) (tuatara.display::merge-fold-ranges ranges)
+               (is = 1 (length out))
+               (is = count (length (svref members 0))))
+             (- (sb-ext:get-bytes-consed) start))))
+    (consed 100)
+    (let ((small (consed 400)) (large (consed 3200)))
+      (true (< large (* 20 small)) "~d octets for 400, ~d for 3200" small large))))
+
 (define-test (display theme-function-called-once-per-theme)
   ;; a package's function is called once for each theme put in force, even added twice, and not once removed
   (let ((*theme-function-calls* 0)
@@ -1630,3 +1664,28 @@ HEIGHT rows tall, found as the difference of two lengths of KEYS, the least of t
            (tuatara.display:apply-theme 'ao-dark)
            (is = 2 *theme-function-calls*))
       (tuatara.display:apply-theme theme))))
+
+(define-test (display fill-words-filled)
+  ;; words filled into lines: the first after START columns, the others set in by INDENT, an empty word left out
+  (is equal '("a b" "c") (tuatara.display:fill-words '("a" "b" "c") 3))
+  (is equal '("a" "b c") (tuatara.display:fill-words '("a" "b" "c") 4 :start 2 :indent 1))
+  (is equal '("a") (tuatara.display:fill-words '("" "a" "") 5))
+  (false (tuatara.display:fill-words '() 5))
+  ;; a word too long for a line of its own has one, or with CUT is cut; the first line has what START leaves
+  (is equal '("x" "abcdefgh" "y") (tuatara.display:fill-words '("x" "abcdefgh" "y") 4))
+  (is equal '("x" "abcd" "efgh" "y") (tuatara.display:fill-words '("x" "abcdefgh" "y") 4 :cut t))
+  (is equal '("abcd" "efghij") (tuatara.display:fill-words '("abcdefghij") 12 :start 8 :cut t))
+  ;; wide characters take two columns each, and a cut never falls inside a cluster
+  (let ((wide (format nil "~{~c~}" (mapcar #'code-char '(#x4E2D #x6587 #x4E2D #x6587)))))
+    (is equal (list (subseq wide 0 2) (subseq wide 2)) (tuatara.display:fill-words (list wide) 4 :cut t))
+    (is equal (list (subseq wide 0 1) (subseq wide 1 2) (subseq wide 2 3) (subseq wide 3))
+        (tuatara.display:fill-words (list wide) 3 :cut t)))
+  (let ((marked (format nil "ab~cc" (code-char #x301))))
+    (is equal (list (subseq marked 0 1) (subseq marked 1 3) (subseq marked 3))
+        (tuatara.display:fill-words (list marked) 1 :cut t))))
+
+(define-test (display fill-words-cut-in-linear-time)
+  ;; a word of a million characters with no space, cut to a narrow width, takes time that grows with it alone
+  (let ((word (make-string 1000000 :initial-element #\a)) (start (get-internal-real-time)))
+    (is = 25000 (length (tuatara.display:fill-words (list word) 40 :cut t)))
+    (true (< (- (get-internal-real-time) start) internal-time-units-per-second))))

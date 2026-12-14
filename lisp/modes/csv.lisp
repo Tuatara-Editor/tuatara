@@ -45,7 +45,7 @@ to the next.")
   "The style a CSV or TSV buffer of major mode MODE (an instance) is coloured
 in: as set for CSV, else for the nearest mode it is made from or every buffer
 (COLOURING-RULE), else :RICH."
-  (or *csv-colouring* (colouring-rule mode) :rich))
+  (or *csv-colouring* (values (colouring-rule mode))))
 
 (defparameter *csv-faces*
   #(:csv-column-0 :csv-column-1 :csv-column-2 :csv-column-3
@@ -148,7 +148,7 @@ the columns. \\[list-toggle-header] says so for one buffer.
   '(("comma" . #\,) ("semicolon" . #\;) ("tab" . #\Tab) ("pipe" . #\|) ("colon" . #\:) ("space" . #\Space))
   "The separators \\<csv-mode>\\[csv-define-separator] offers by name.")
 
-(defun separator-char (separator)
+(defun csv-separator-char (separator)
   "The character SEPARATOR stands for as a separator of fields: a character, a
 string of one, or one of the names of *CSV-SEPARATOR-NAMES*; NIL for anything
 else, and for a character that cannot separate fields, one outside ASCII, a
@@ -160,16 +160,16 @@ line end or the double quote."
                             (cdr (assoc separator *csv-separator-names* :test #'string-equal)))))))
     (and char (< (char-code char) 128) (not (member char '(#\Newline #\Return #\"))) char)))
 
-(defun separator-octet (separator rope)
+(defun csv-separator-octet (separator rope)
   "The octet that separates fields in ROPE by SEPARATOR, a value
 *CSV-SEPARATOR* may have: its character; for :DETECT, what the first line has
 most of (DETECT-DELIMITER), true as a second value when it has any; a comma for
 anything else."
   (if (eq separator :detect)
       (detect-delimiter rope)
-      (char-code (or (separator-char separator) #\,))))
+      (char-code (or (csv-separator-char separator) #\,))))
 
-(defun separator-name (octet)
+(defun csv-separator-name (octet)
   "The separator OCTET as it is named: comma, tab and the others of
 *CSV-SEPARATOR-NAMES* by their names, another character as itself."
   (let ((named (rassoc (code-char octet) *csv-separator-names*)))
@@ -206,7 +206,7 @@ typed there."
   "Find BUFFER's separator (*CSV-SEPARATOR*) and follow its edits to find it
 again while it is open."
   (call-next-method)
-  (multiple-value-bind (octet found) (separator-octet *csv-separator* (tuatara.buffer:buffer-text buffer))
+  (multiple-value-bind (octet found) (csv-separator-octet *csv-separator* (tuatara.buffer:buffer-text buffer))
     (setf (tuatara.buffer:buffer-local buffer :csv-delimiter) octet
           (tuatara.buffer:buffer-local buffer :csv-detecting)
           (and (eq *csv-separator* :detect) (if found :done :open))))
@@ -329,14 +329,22 @@ DELIMITER are as DO-CSV-OCTETS takes them."
   "How far into the text the changes from VERSION, a version of a text, to
 NOW, a later one, leave it as it was: the start of the first change (the
 text's end when there is none, MOST-POSITIVE-FIXNUM); NIL when that is not
-known, VERSION not before NOW or the text swapped whole."
+known, VERSION not before NOW or the text swapped whole. Two more values:
+where in NOW's text the changes end, the text after that being VERSION's
+from that place less the third value, how many octets longer the changes made
+the text; NIL and 0 when there are none. Complexity: O(versions between, and
+log edits for each)."
   (let ((batches (tuatara.text:version-batches version now))
-        (low most-positive-fixnum))
+        (low most-positive-fixnum) (high nil) (growth 0))
     (unless (eq batches :whole)
-      (dolist (batch batches low)
+      (dolist (batch batches (values low high growth))
         (when (tuatara.text:batch-swap batch) (return nil))
-        (when (plusp (tuatara.text:batch-edit-count batch))
-          (setf low (min low (tuatara.text:batch-edit-start batch 0))))))))
+        (let ((count (tuatara.text:batch-edit-count batch)))
+          (when (plusp count)
+            (setf low (min low (tuatara.text:batch-edit-start batch 0))
+                  high (max (if high (tuatara.text:map-position high batch :after) 0)
+                            (tuatara.text:map-position (tuatara.text:batch-edit-end batch (1- count)) batch :after)))
+            (incf growth (tuatara.text:batch-growth batch))))))))
 
 (defun csv-record-start (buffer line-start)
   "Where the record holding the line of BUFFER starting at LINE-START begins: a
@@ -596,13 +604,22 @@ string with each doubled quote made one."
              (incf i (if (and (char= (char text i) #\") (< (1+ i) end) (char= (char text (1+ i)) #\")) 2 1)))
     (subseq value 0 n)))
 
-(defun csv-field-value (text start end)
-  "The value of the field of TEXT from START below END (CSV-VALUE-BOUNDS), as a
-new string, a doubled quote inside a quoted value read as one."
+(defun csv-value-text (text start end)
+  "The value of the field of TEXT from START below END (CSV-VALUE-BOUNDS), as
+three values: a string holding it, and where in that string it starts and
+ends. That is TEXT itself, nothing made, unless the value is quoted and holds
+a doubled quote; then it is a new string, each doubled quote made one."
   (multiple-value-bind (start end quoted) (csv-value-bounds text start end)
     (if (and quoted (search "\"\"" text :start2 start :end2 end))
-        (csv-unquoted-value text start end)
-        (subseq text start end))))
+        (let ((value (csv-unquoted-value text start end)))
+          (values value 0 (length value)))
+        (values text start end))))
+
+(defun csv-field-value (text start end)
+  "The value of the field of TEXT from START below END (CSV-VALUE-TEXT), as a
+new string, a doubled quote inside a quoted value read as one."
+  (multiple-value-bind (value start end) (csv-value-text text start end)
+    (if (eq value text) (subseq text start end) value)))
 
 (defun csv-header-names (buffer)
   "The names of the columns of BUFFER, a CSV or TSV buffer, as its first line,
@@ -659,11 +676,7 @@ one."
    :each (lambda (text length field fn)
            (multiple-value-bind (field-start field-end) (csv-field-bounds text 0 length (csv-delimiter buffer) field)
              (when field-start
-               (multiple-value-bind (start end quoted) (csv-value-bounds text field-start field-end)
-                 (if (and quoted (search "\"\"" text :start2 start :end2 end))
-                     (let ((value (csv-unquoted-value text start end)))
-                       (funcall fn value 0 (length value)))
-                     (funcall fn text start end))))))))
+               (multiple-value-call fn (csv-value-text text field-start field-end)))))))
 
 (defmethod mode-line-extra ((mode csv-mode) buffer)
   "What the mode line says of the column point is in (CSV-COLUMN-WORDS),
@@ -711,19 +724,19 @@ CSV buffer."
                                    collect (make-candidate name :annotation (if (member char '(#\Tab #\Space))
                                                                                 "" (string char))))
                              (list (make-candidate "detect" :annotation "what the first line has most of"))))
-         (answer (completing-read "Separator: " candidates :keep-order t :default (separator-name current)))
+         (answer (completing-read "Separator: " candidates :keep-order t :default (csv-separator-name current)))
          (detect (string-equal answer "detect")))
     (multiple-value-bind (octet found)
         (if detect
             (detect-delimiter (tuatara.buffer:buffer-text buffer))
-            (let ((char (separator-char answer)))
+            (let ((char (csv-separator-char answer)))
               (unless char
                 (refuse "Not a separator~@[: ~a~] (one character of ASCII, not a line end or a double quote)"
                         (and (not *secret-at-hand*) answer)))
               (char-code char)))
       (setf (tuatara.buffer:buffer-local buffer :csv-delimiter) octet
             (tuatara.buffer:buffer-local buffer :csv-detecting) (and detect (if found :done :open)))
-      (message "Fields separated by ~a" (separator-name octet)))))
+      (message "Fields separated by ~a" (csv-separator-name octet)))))
 
 (defun install-csv ()
   "Give CSV buffers their key: \\`C-c C-s' sets the separator; its command works

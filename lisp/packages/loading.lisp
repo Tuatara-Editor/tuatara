@@ -106,6 +106,11 @@ returned as it is), in which [, *, ? and \\ are only characters, for the
 functions that take a pathname."
   (if (pathnamep name) name (uiop:parse-native-namestring name)))
 
+(defun native-path-exists-p (name)
+  "True when something is at NAME, a native name or a pathname, a symbolic link
+followed, in which [, *, ? and \\ are only characters."
+  (and (tuatara.io:path-kind (string-right-trim "/" (tuatara.io:native name))) t))
+
 (defun compile-failure-words (report)
   "Why compiling a file failed, on one line, from REPORT, what the compiler
 wrote, the error it caught (a reader error, an unclosed parenthesis, and the
@@ -568,7 +573,7 @@ the loading was asked to stop (*PACKAGE-LOAD-STOP*)."
             ;; just made apart for this very load (made again at the next one)
             (if (and needs-kept defines-kept
                      (tuatara.io:path-kind fasl)
-                     (funcall (if (eq *package-compiling* :refused) #'>= #'>)
+                     (funcall (if (member *package-compiling* '(:refused :sandbox)) #'>= #'>)
                               (file-write-date (native-pathname fasl))
                               (file-write-date (native-pathname file))))
                 (values needs defines)
@@ -763,7 +768,7 @@ says none, or has no entry."
   (let ((entry (package-entry directory name file)))
     (when entry
       (let ((octets (ignoring-errors-reported ("reading the header of ~a" entry)
-                      (tuatara.io:call-with-file (tuatara.io:native (merge-pathnames entry directory))
+                      (tuatara.io:call-with-file (tuatara.io:path-join directory entry)
                                                  (lambda (fd path size)
                                                    (tuatara.io:read-fd-start fd path size *package-header-octets*))))))
         (and octets (needed-version-in (tuatara.text:lenient-string octets)))))))

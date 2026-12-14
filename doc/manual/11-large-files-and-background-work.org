@@ -421,7 +421,9 @@ removes it when the save is complete. If the computer loses power in the middle
 of the writing, your file is half saved until Tuatara opens it again. The next
 time you open, save or revert it, Tuatara puts the old contents back from the
 journal and tells you that a save was cut short. Another program that reads
-the file before then, a backup for one, may see it half saved.
+the file before then, a backup for one, may see it half saved. If the journal
+cannot be removed once the file is put back, the file is still whole, and you
+are told that the journal is left beside it.
 
 A journal is used only when Tuatara itself began that save: each save of this
 kind leaves a note in =journals/= in Tuatara's state directory while its

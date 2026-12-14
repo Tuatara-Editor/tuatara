@@ -402,7 +402,9 @@ ROLE, what the job reads it for:
 - :WAITING, the rest of a file whose buffer only says how much has come, the
   copy opened once all of it is here (REMOTE-WAITS-P);
 - :RESUME, the parts of a buffer's file that never arrived, once what is here
-  is found to be what is there (REMOTE-RESUME).
+  is found to be what is there (REMOTE-RESUME);
+- :COPY, the whole of a file for a command that reads it without visiting it
+  (REMOTE-WHOLE-COPY).
 Then PATH, where it is there, links followed; DIRECTORY, the private
 directory of its copy here, and COPY, the copy's path; KIND, :FILE, :NEW for a
 file not there yet, or :DIRECTORY. ARRIVAL, an ARRIVAL, and FD, the open copy,
@@ -413,7 +415,8 @@ CHANGED, true once a job reading the rest found the file there changed since
 its first part was read."
   (remote nil :documentation "The REMOTE-FILE REMOTE-READ-JOB reads, as asked for.")
   (safe nil :documentation "True when REMOTE-READ-JOB is a safe visit.")
-  (role :visit :documentation "What REMOTE-READ-JOB reads the file for: :VISIT, :AGAIN, :REST, :WAITING or :RESUME.")
+  (role :visit :documentation "What REMOTE-READ-JOB reads the file for: :VISIT, :AGAIN, :REST, :WAITING, :RESUME
+or :COPY.")
   (path nil :documentation "The path of the file on the other machine, links followed.")
   (directory nil :documentation "The private directory of the copy of the file here.")
   (copy nil :documentation "The path of the copy here.")
@@ -738,12 +741,15 @@ it holds differs from the file there where they are compared
   "Find where the file JOB, a REMOTE-READ-JOB, asks for is on its server,
 links followed, and what it is, noting both in JOB (PATH and KIND), and
 whether it is evidence: its attributes there, NIL for a file not there yet.
-Refused for what is neither a file nor a directory, and for a new file
-without a name."
+Refused for what is neither a file nor a directory, for a new file without
+a name, and, read for a copy (ROLE :COPY), for what is not itself a plain
+file, a link to one too."
   (let* ((remote (remote-read-job-remote job))
          (host (remote-file-host remote))
          (asked (remote-file-path remote))
          (attributes (remote-attributes host (if (string= asked "") "." asked)))
+         (copy (and attributes (eq (remote-read-job-role job) :copy)))
+         (own (and copy (remote-attributes host (if (string= asked "") "." asked) :follow nil)))
          (path (if attributes
                    (remote-real-path host asked)
                    (remote-beside-real-path host asked))))
@@ -752,6 +758,9 @@ without a name."
                                        ((nil) (if attributes :file :new))
                                        ((:file :directory) (remote-kind attributes))
                                        (t (refuse "~a is not a file" (remote-name host path)))))
+    ;; a copy is of the entry listed, never of what a link put in its place leads to
+    (when (and copy (or (null own) (not (member (remote-kind own) '(nil :file)))))
+      (refuse "~a is not a plain file" (remote-name host asked)))
     (when (and (eq :new (remote-read-job-kind job)) (zerop (length (tuatara.io:native-file-name path))))
       (refuse "~a names no file" (remote-name host path)))
     (setf (remote-file-evidence remote) (remote-evidence-words host asked path))
@@ -761,13 +770,13 @@ without a name."
   "Give JOB, a REMOTE-READ-JOB for a file found (FIND-REMOTE-FILE) with
 ATTRIBUTES there, the entry of the cache its copy goes in: the copy kept from
 an earlier read, when it is fit to be used again (REMOTE-KEPT-COPY) and JOB
-does not read the file anew; else the entry JOB has, or a new one. A file
+reads it for a visit or a copy, not anew; else the entry JOB has, or a new one. A file
 opened safely, or one that is or may be evidence, is always read afresh: a
 copy kept here never stands in for it, and nothing but SFTP is asked of the
 server."
   (let* ((remote (remote-read-job-remote job))
          (key (remote-name (remote-file-host remote) (remote-read-job-path job)))
-         (kept (and (eq (remote-read-job-role job) :visit)
+         (kept (and (member (remote-read-job-role job) '(:visit :copy))
                     (not (remote-read-job-safe job))
                     (not (remote-file-evidence remote))
                     (remote-kept-copy job key (remote-read-job-path job) attributes))))
@@ -833,6 +842,32 @@ opened safely or is evidence, when the file there is as it was then
         (note-remote-copy job :all))
       (when (<= (or (getf (remote-file-attributes remote) :size) 0) +remote-hash-most+)
         (setf (remote-file-sum remote) (file-sha256 (remote-read-job-copy job)))))))
+
+(defun remote-whole-copy (user name)
+  "The native name of a copy here of the whole of NAME, a file on another
+machine (/ssh:HOST:/path), and the entry of the cache it is in, two values:
+read as a visit reads it, into an entry readable by you alone, which USER (a
+buffer as a rule) then uses until it lets it go, a copy kept from an earlier
+read used when the file there is as it was then, and never for evidence
+\(READ-REMOTE-COPY). Nothing is written there. Refused for what is not a
+plain file, a link to one too. Called in a job's work; what came of a read
+that ends early is kept to be gone on with, as a visit's is. Complexity:
+O(the file's size), over the network."
+  (multiple-value-bind (host path) (remote-name-parts name)
+    (let ((job (make-remote-read-job user (make-remote-file host path) nil :copy))
+          (done nil))
+      (unwind-protect
+           (progn (read-remote-copy job)
+                  (unless (eq :file (remote-read-job-kind job))
+                    (refuse "~a is not a file" (remote-name host (or (remote-read-job-path job) path))))
+                  (setf done t)
+                  (values (remote-read-job-copy job) (remote-read-job-directory job)))
+        (unless done
+          (setf (tuatara.runtime:job-status job) :failed)
+          (remote-copy-left job)
+          (let ((directory (remote-read-job-directory job)))
+            (when (and directory (tuatara.io:path-kind directory))
+              (stop-using-cache-directory directory user))))))))
 
 (defun remote-reading-text (name)
   "What the buffer of the file NAME on another machine says while it is read."

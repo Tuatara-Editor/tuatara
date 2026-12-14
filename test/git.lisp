@@ -220,6 +220,91 @@ jobs' too, set back after."
           (tuatara.buffer:kill-buffer buffer)))
       (kill-buffers-visiting dir))))
 
+(define-test (git branch-moved-while-asked-not-spun-back)
+  ;; a commit made on the branch while the new branch's name is asked for is never dropped from it
+  (with-test-directory (dir)
+    (let ((repo (merge-pathnames "spin/" dir))
+          (remote (native-in dir "remote.git"))
+          (committed nil)
+          (said nil))
+      (ensure-directories-exist repo)
+      (scratch-repository repo)
+      (git-output dir "init" "-q" "--bare" "-b" "main" remote)
+      (git-output repo "remote" "add" "origin" remote)
+      (git-output repo "push" "-q" "-u" "origin" "main")
+      (put-file (merge-pathnames "a.txt" repo) (format nil "one~%two~%"))
+      (git-output repo "commit" "-q" "-am" "Second")
+      (git-session repo "a.txt"
+                   (list "M-x g i t - b r a n c h - s p i n - o f f RET" (list :until (asking "Spin off"))
+                         (list :until (lambda ()
+                                        (unless committed
+                                          (git-output repo "commit" "-q" "--allow-empty" "-m" "Third")
+                                          (setf committed t))))
+                         "w o r k RET"
+                         (list :until (asking-said "was not moved back"))
+                         (lambda () (setf said (tuatara.command:editor-message tuatara.command:*editor*)))))
+      (true (and said (search "made where HEAD was; main was not moved back" said)) "~a" said)
+      (is string= (format nil "Third~%") (git-output repo "log" "-1" "--format=%s" "main"))
+      (is string= (format nil "Third~%") (git-output repo "log" "-1" "--format=%s" "work"))
+      (kill-buffers-visiting dir))))
+
+(define-test (git branch-left-while-asked-not-spun-off)
+  ;; another branch checked out while the new branch's name is asked for: nothing is spun off, and the branch
+  ;; keeps its commits
+  (with-test-directory (dir)
+    (let ((repo (merge-pathnames "spin/" dir))
+          (remote (native-in dir "remote.git"))
+          (switched nil))
+      (ensure-directories-exist repo)
+      (scratch-repository repo)
+      (git-output dir "init" "-q" "--bare" "-b" "main" remote)
+      (git-output repo "remote" "add" "origin" remote)
+      (git-output repo "push" "-q" "-u" "origin" "main")
+      (put-file (merge-pathnames "a.txt" repo) (format nil "one~%two~%"))
+      (git-output repo "commit" "-q" "-am" "Second")
+      (let ((f (git-session repo "a.txt"
+                            (list "M-x g i t - b r a n c h - s p i n - o f f RET" (list :until (asking "Spin off"))
+                                  (list :until (lambda ()
+                                                 (unless switched
+                                                   (git-output repo "checkout" "-q" "-b" "other" "origin/main")
+                                                   (setf switched t))))
+                                  "w o r k RET"
+                                  (list :until (asking-said "no longer checked out"))))))
+        (true (tuatara.frontend.fake:fake-frame-showing f "main is no longer checked out: nothing spun off"))
+        (is string= (format nil "Second~%") (git-output repo "log" "-1" "--format=%s" "main"))
+        (is string= "" (git-output repo "branch" "--list" "work")))
+      (kill-buffers-visiting dir))))
+
+(define-test (git branch-moved-under-the-checkout-not-spun-back)
+  ;; HEAD moved to another commit just before the new branch is made: the new branch does not hold the work, so
+  ;; the branch is not moved back
+  (with-test-directory (dir)
+    (let ((repo (merge-pathnames "spin/" dir))
+          (remote (native-in dir "remote.git"))
+          (said nil))
+      (ensure-directories-exist repo)
+      (scratch-repository repo)
+      (git-output dir "init" "-q" "--bare" "-b" "main" remote)
+      (git-output repo "remote" "add" "origin" remote)
+      (git-output repo "push" "-q" "-u" "origin" "main")
+      (put-file (merge-pathnames "a.txt" repo) (format nil "one~%two~%"))
+      (git-output repo "commit" "-q" "-am" "Second")
+      (sb-int:encapsulate 'tuatara.git:run-git 'moved
+                          (lambda (function directory arguments &rest keys)
+                            (when (let ((words (tuatara.git::git-command-words arguments)))
+                                    (and (equal (first words) "checkout") (equal (second words) "-b")))
+                              (git-output repo "checkout" "-q" "--detach" "origin/main"))
+                            (apply function directory arguments keys)))
+      (unwind-protect
+           (git-session repo "a.txt"
+                        (list "M-x g i t - b r a n c h - s p i n - o f f RET" (list :until (asking "Spin off"))
+                              "w o r k RET" (list :until (asking-said "was not moved back"))
+                              (lambda () (setf said (tuatara.command:editor-message tuatara.command:*editor*)))))
+        (sb-int:unencapsulate 'tuatara.git:run-git 'moved))
+      (true (and said (search "made where HEAD was; main was not moved back" said)) "~a" said)
+      (is string= (format nil "Second~%") (git-output repo "log" "-1" "--format=%s" "main"))
+      (kill-buffers-visiting dir))))
+
 (define-test (git branch-spun-off)
   ;; the commits a branch has that its upstream has not go to a new branch checked out; the branch goes back to
   ;; its upstream, it is said so and the status is read again
@@ -1246,6 +1331,19 @@ beside it."
         (is = 2 (count-if #'identity directories))
         (true (gone))))))
 
+(define-test (git file-put-back-asked-short)
+  ;; putting a file back asks for the revision in a short question, the file named beside it
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (put-file (merge-pathnames "a.txt" dir) (format nil "changed~%"))
+    (git-session dir "a.txt"
+                 (list "C-x b a . t x t RET"
+                       "M-x g i t - r e s e t - f i l e RET"
+                       (list :until (asking "Put the file back" :details "a.txt"))
+                       "C-g"))
+    (is string= (format nil "changed~%") (alexandria:read-file-into-string (merge-pathnames "a.txt" dir)))
+    (kill-buffers-visiting dir)))
+
 (define-test (git renamed-file-followed)
   ;; a file renamed from git's file menu is followed by the buffer visiting it,
   ;; and the lists showing it are told, as they are of one deleted
@@ -1260,7 +1358,7 @@ beside it."
                                    tuatara.buffer:*buffers*)))
         (git-session dir "a.txt"
                      (list "C-x b a . t x t RET"
-                           "M-x g i t - r e n a m e - f i l e RET" (list :until (asking "Rename a.txt to:"))
+                           "M-x g i t - r e n a m e - f i l e RET" (list :until (asking "Rename to:"))
                            "C-a C-k c . t x t RET" (list :until (lambda () (member renamed told :test #'string=)))
                            (lambda () (setf visits (and (visiting) (tuatara.buffer:buffer-name (visiting)))))
                            "C-x b c . t x t RET"
@@ -1402,7 +1500,7 @@ beside it."
                                "o a"
                                (list :until (asking "Address of the submodule:"))
                                (format nil "~a RET" (rimu-typed (namestring sub)))
-                               (list :until (asking "Put")) "C-a C-k l i b RET"
+                               (list :until (asking "Path of the submodule")) "C-a C-k l i b RET"
                                (list :until (lambda () (search "Submodules (1)" (status-text))))
                                "M-< C-s l o o s e RET i t" (list :until (asking "Ignore:")) "RET"
                                (list :until (lambda () (not (search "loose.log" (status-text)))))
@@ -1482,8 +1580,8 @@ beside it."
                            "T T"
                            (list :until (asking "Note on"))
                            "RET"
-                           (list :until (asking "Note on HEAD:"))
-                           "R e v i e w e d RET"
+                           (list :until (lambda () (git-buffer-named "*git note:")))
+                           "R e v i e w e d C-c C-c"
                            (list :until (lambda () (search "Reviewed" (git-output repo "notes" "show" "HEAD"))))
                            "> s" (list :until (asking "Check out only the directories:")) "d o c s RET"
                            (list :until (lambda () (search "true" (git-output repo "config" "core.sparseCheckout"))))
@@ -1776,6 +1874,18 @@ beside it."
         (is equal '(:ignored) (text :folds))
         (false (search "main" (text :refs-folded)))
         (true (search "▾ Branches (1)" (text :refs-open)))))))
+
+(define-test (git message-given-up-alone)
+  ;; giving up a commit's message or a rebase's list kills only a buffer made for that, never a status or a log
+  (let ((status (tuatara.buffer:make-buffer "*git status: given up*")))
+    (unwind-protect
+         (progn
+           (setf (tuatara.buffer:buffer-local status :git-top) "/nowhere/")
+           (tuatara.command:with-buffer-current (status)
+             (tuatara.git::git-commit-cancel)
+             (tuatara.git::git-rebase-todo-cancel))
+           (true (tuatara.buffer:live-buffer-p status)))
+      (when (tuatara.buffer:live-buffer-p status) (tuatara.buffer:kill-buffer status)))))
 
 (define-test (git commands-only-where-they-work)
   ;; the commands of a status, a log, a blame, a list of references, a commit's
@@ -3105,6 +3215,228 @@ on the PATH and the system's are both of VERSION."
       ;; taken away here: the test directory's own cleaning reads names as UTF-8
       (uiop:run-program (list "sh" "-c" "rm -f \"$(printf 'a\\377b')\"") :directory (namestring dir)))))
 
+(define-test (git untracked-told-whatever-their-names)
+  ;; which files git does not track is told of a name that is not UTF-8 too, and of a file in a directory git
+  ;; tracks nothing of
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (uiop:run-program (list "sh" "-c" "printf x > \"$(printf 'a\\377b')\"; mkdir new; printf x > new/n.txt")
+                      :directory (namestring dir))
+    (unwind-protect
+         (let* ((top (tuatara.git:repository-top (namestring dir)))
+                (name (format nil "a~cb" (code-char #xDCFF)))
+                (untracked (catch 'tuatara.git::git-failed
+                             (tuatara.git::git-untracked-among nil top (list name "a.txt" "new/" "new/n.txt")))))
+           (true (hash-table-p untracked) "~a" untracked)
+           (when (hash-table-p untracked)
+             (is equal (list name "new/" "new/n.txt")
+                 (remove-if-not (lambda (path) (gethash path untracked)) (list name "a.txt" "new/" "new/n.txt")))))
+      (uiop:run-program (list "sh" "-c" "rm -f \"$(printf 'a\\377b')\"") :directory (namestring dir)))))
+
+(define-test (git read-again-when-after-fails)
+  ;; a git job's repository is read again as it ends though what it does after failed
+  (with-test-buffer (buffer "*git job ending*")
+    (let ((job nil))
+      (sb-int:encapsulate 'tuatara.runtime:start-job-thread 'held
+                          (lambda (function job work &rest keys)
+                            (declare (ignore function work keys))
+                            job))
+      (unwind-protect
+           (setf job (tuatara.git::start-git-job "Trying" (lambda (job) (declare (ignore job)) nil)
+                                                 (lambda (&rest values) (declare (ignore values)))
+                                                 :after (lambda () (error "What came after failed"))
+                                                 :refresh "/nowhere/" :buffer buffer))
+        (sb-int:unencapsulate 'tuatara.runtime:start-job-thread 'held))
+      (setf (tuatara.runtime:job-status job) :done)
+      (is = 1 (nth-value 1 (counting-calls (tuatara.git::git-refresh-repository :stub nil)
+                             (ignore-errors (tuatara.runtime:job-take-in job))))))))
+
+(define-test (git untracked-asked-of-the-paths)
+  ;; git is asked of the paths in question alone: a file in a repository inside, which git does not take, is not
+  ;; called untracked for its directory being so, and a file of an untracked directory asked of with it is
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((inner (merge-pathnames "emb/" dir)))
+      (ensure-directories-exist inner)
+      (scratch-repository inner))
+    (put-file (ensure-directories-exist (merge-pathnames "new/n.txt" dir)) "x")
+    (let* ((top (tuatara.git:repository-top (namestring dir)))
+           (paths (list "a.txt" "emb/" "emb/a.txt" "new/" "new/n.txt"))
+           (asked '())
+           (untracked (progn
+                        (sb-int:encapsulate 'tuatara.git:run-git 'asked
+                                            (lambda (function directory arguments &rest keys)
+                                              (push arguments asked)
+                                              (apply function directory arguments keys)))
+                        (unwind-protect (catch 'tuatara.git::git-failed
+                                          (tuatara.git::git-untracked-among nil top paths))
+                          (sb-int:unencapsulate 'tuatara.git:run-git 'asked)))))
+      (true (hash-table-p untracked) "~a" untracked)
+      (when (hash-table-p untracked)
+        (is equal (list "emb/" "new/" "new/n.txt") (remove-if-not (lambda (path) (gethash path untracked)) paths)))
+      (true (every (lambda (arguments) (member "--" arguments :test #'string=)) asked) "~s" asked))))
+
+(define-test (git untracked-asked-of-many-long-paths)
+  ;; a thousand long paths are asked of in calls of git each within what a program may be given
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (put-file (merge-pathnames "new.txt" dir) "x")
+    (let* ((top (tuatara.git:repository-top (namestring dir)))
+           (long (format nil "~{~a~^/~}" (make-list 16 :initial-element (make-string 250 :initial-element #\d))))
+           (paths (cons "new.txt" (loop for i below 1000 collect (format nil "~a/~d.txt" long i))))
+           (untracked (catch 'tuatara.git::git-failed (tuatara.git::git-untracked-among nil top paths))))
+      (true (hash-table-p untracked) "~a" untracked)
+      (when (hash-table-p untracked)
+        (true (gethash "new.txt" untracked))
+        (is = 1 (hash-table-count untracked))))))
+
+(define-test (git worktree-path-with-a-newline)
+  ;; a worktree whose path holds a newline is one worktree, its path whole
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((top (tuatara.git:repository-top (namestring dir)))
+          (other (native-in dir (format nil "two~%lines"))))
+      (git-output dir "worktree" "add" "-q" "-b" "other" other)
+      (is equal (list (list (string-right-trim "/" top) "main") (list other "other"))
+          (catch 'tuatara.git::git-failed (tuatara.git::git-worktrees nil top))))))
+
+(define-test (git changes-saved-with-new-files)
+  ;; the changes saved as a patch hold the files git does not track, not those it ignores, and the index is left
+  ;; as it was
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (put-file (merge-pathnames "a.txt" dir) (format nil "one~%two~%"))
+    (put-file (merge-pathnames "new.txt" dir) (format nil "fresh~%"))
+    (put-file (merge-pathnames ".gitignore" dir) (format nil "*.log~%"))
+    (put-file (merge-pathnames "x.log" dir) (format nil "noise~%"))
+    (let* ((top (tuatara.git:repository-top (namestring dir)))
+           (index (git-output dir "ls-files" "--stage"))
+           (octets (catch 'tuatara.git::git-failed (tuatara.git::git-changes-patch nil top)))
+           (patch (if (stringp octets) octets (tuatara.text:octets-string octets))))
+      (true (search "+two" patch) "~a" patch)
+      (true (search "b/new.txt" patch))
+      (true (search "b/.gitignore" patch))
+      (false (search "x.log" patch))
+      (is string= index (git-output dir "ls-files" "--stage")))))
+
+(define-test (git changes-saved-without-repositories-inside)
+  ;; a repository inside that git does not track is left out of the changes saved and named; with a split index,
+  ;; nothing is written in the repository's own directory
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (git-output dir "update-index" "--split-index")
+    (put-file (merge-pathnames "new.txt" dir) (format nil "fresh~%"))
+    (let ((inner (merge-pathnames "emb/" dir)))
+      (ensure-directories-exist inner)
+      (scratch-repository inner))
+    (flet ((own () (mapcar #'first (tuatara.io:directory-entries (native-in dir ".git")))))
+      (let* ((top (tuatara.git:repository-top (namestring dir)))
+             (before (own))
+             (saved (multiple-value-list (catch 'tuatara.git::git-failed (tuatara.git::git-changes-patch nil top))))
+             (patch (if (stringp (first saved)) (first saved) (tuatara.text:octets-string (first saved)))))
+        (true (search "b/new.txt" patch) "~a" patch)
+        (false (search "Subproject" patch))
+        (false (search "emb" patch))
+        (is equal '("emb/") (second saved))
+        (is equal (sort (copy-list before) #'string<) (sort (own) #'string<))))))
+
+(define-test (git file-not-utf-8-read-from-a-commit)
+  ;; a committed file whose name is not UTF-8 is read as the commit left it, on a job's thread or not
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (uiop:run-program (list "sh" "-c" "printf xyz > \"$(printf 'a\\377b')\"; git add -A; git commit -qm odd")
+                      :directory (namestring dir))
+    (unwind-protect
+         (let ((top (tuatara.git:repository-top (namestring dir)))
+               (name (format nil "a~cb" (code-char #xDCFF))))
+           (multiple-value-bind (octets ok) (tuatara.git:git-blob-octets top "HEAD" name)
+             (true ok)
+             (is equalp (tuatara.text:string-octets "xyz") octets))
+           (is equalp (tuatara.text:string-octets "xyz")
+               (catch 'tuatara.git::git-failed (tuatara.git:git-blob-octets top "HEAD" name :job nil)))
+           (true (nth-value 2 (tuatara.git:git-blob-octets top "HEAD" name :limit 2)))
+           (false (nth-value 1 (tuatara.git:git-blob-octets top "HEAD" (format nil "z~cb" (code-char #xDCFF))))))
+      (uiop:run-program (list "sh" "-c" "rm -f \"$(printf 'a\\377b')\"") :directory (namestring dir)))))
+
+(define-test (git file-not-utf-8-read-by-its-whole-name)
+  ;; a name that is not UTF-8 with a newline in it is read as that one file, never as the file named by its first
+  ;; line; one too large for the limit is said to be so, not missing
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (uiop:run-program (list "sh" "-c" (concatenate 'string "printf SECRET > a; printf odd > \"$(printf 'a\\n\\377')\"; "
+                                                   "git add -A; git commit -qm odd"))
+                      :directory (namestring dir))
+    (unwind-protect
+         (let ((top (tuatara.git:repository-top (namestring dir)))
+               (name (format nil "a~%~c" (code-char #xDCFF))))
+           (multiple-value-bind (octets ok) (tuatara.git:git-blob-octets top "HEAD" name)
+             (true ok)
+             (is equalp (tuatara.text:string-octets "odd") octets))
+           (is equalp (tuatara.text:string-octets "odd")
+               (catch 'tuatara.git::git-failed (tuatara.git:git-blob-octets top "HEAD" name :job nil)))
+           (uiop:run-program (list "sh" "-c" "head -c 4096 /dev/zero > \"$(printf 'a\\n\\377')\"; git commit -qam big")
+                             :directory (namestring dir))
+           (is equal '(nil nil t) (multiple-value-list (tuatara.git:git-blob-octets top "HEAD" name :limit 2))))
+      (uiop:run-program (list "sh" "-c" "rm -f \"$(printf 'a\\n\\377')\"") :directory (namestring dir)))))
+
+(define-test (git file-not-utf-8-missing-forges-nothing)
+  ;; a name that is not UTF-8 and not in the commit is not there, though the name, which git writes back as it is,
+  ;; holds what looks like an answer of its own
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((top (tuatara.git:repository-top (namestring dir)))
+          (name (format nil "x~%~a blob 4~%EVIL~%~c" (make-string 40 :initial-element #\a) (code-char #xDCFF))))
+      (is equal '(nil nil nil) (multiple-value-list (tuatara.git:git-blob-octets top "HEAD" name))))))
+
+(define-test (git changes-of-a-name-not-utf-8-left-out)
+  ;; the changes shown of a file renamed to a name that is not UTF-8 are no longer shown, no git run for them
+  (let* ((name (format nil "a~cb" (code-char #xDCFF)))
+         (key (list :unstaged name)))
+    (is equal (list (list key "")) (tuatara.git::git-read-diffs nil "/nowhere/" (list (list key name))))))
+
+(define-test (git save-looks-for-no-repository-without-a-status)
+  ;; a file saved while no status is open has its repository looked for not at all
+  (with-test-directory (dir)
+    (let ((tuatara.buffer:*buffers*
+            (remove-if (lambda (b) (typep (tuatara.modes:buffer-major-mode b) 'tuatara.git::git-status-mode))
+                       tuatara.buffer:*buffers*)))
+      (with-test-buffer (buffer "*saved, no status*" :text "x")
+        (setf (tuatara.buffer:buffer-file buffer) (namestring (merge-pathnames "a.txt" dir)))
+        (is = 0 (nth-value 1 (counting-calls (tuatara.git::directory-repository-top)
+                               (tuatara.git::git-after-save buffer))))))))
+
+(define-test (git save-reads-a-new-repository-at-once)
+  ;; a file saved in a repository made since its directory was last looked at has the status open of that
+  ;; repository read again at once
+  (with-test-directory (dir)
+    (with-test-buffer (buffer "*saved, repository new*" :text "x")
+      (setf (tuatara.buffer:buffer-file buffer) (namestring (merge-pathnames "a.txt" dir)))
+      (let ((tuatara.buffer:*buffers*
+              (remove-if (lambda (b) (typep (tuatara.modes:buffer-major-mode b) 'tuatara.git::git-status-mode))
+                         tuatara.buffer:*buffers*))
+            (status nil))
+        (unwind-protect
+             (progn
+               (setf status (tuatara.buffer:make-buffer "*a status before*"))
+               (tuatara.modes:set-major-mode status 'tuatara.git::git-status-mode)
+               (false (nth-value 1 (tuatara.git::git-look-only-here buffer)))
+               (scratch-repository dir)
+               (tuatara.git::git-set-top status (tuatara.git:repository-top (namestring dir)))
+               (is = 1 (nth-value 1 (counting-calls (tuatara.git::git-refresh-repository :stub nil)
+                                      (tuatara.git::git-after-save buffer)))))
+          (when status (tuatara.buffer:kill-buffer status)))))))
+
+(define-test (git branches-of-a-remote-named-with-a-slash)
+  ;; a remote whose name holds a slash lists its own branches by their names, and only its own
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (git-output dir "update-ref" "refs/remotes/team/kea/main" "HEAD")
+    (git-output dir "update-ref" "refs/remotes/team/other" "HEAD")
+    (let ((top (tuatara.git:repository-top (namestring dir))))
+      (is equal '("main") (catch 'tuatara.git::git-failed (tuatara.git::git-remote-branches nil top "team/kea")))
+      (is equal '("kea/main" "other")
+          (catch 'tuatara.git::git-failed (tuatara.git::git-remote-branches nil top "team"))))))
+
 (define-test (git upstream-names-escaped)
   ;; a remote's branch name with an invisible character in it shows it escaped, as every other name of a status
   (let ((state (tuatara.git::make-git-state))
@@ -3169,3 +3501,51 @@ on the PATH and the system's are both of VERSION."
         (true (tuatara.frontend.fake:fake-frame-showing f "a.txt is in conflict: put it right"))
         (false (tuatara.frontend.fake:fake-frame-showing f "Reverse the changes of"))))
     (kill-buffers-visiting dir)))
+
+(define-test (git note-kept-on-its-commit)
+  ;; a note begun on HEAD is written on that commit though another is made meanwhile, and the same commit
+  ;; named by its hash finds the note begun, not a second one
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((first (string-trim '(#\Newline) (git-output dir "rev-parse" "HEAD")))
+          (begun nil))
+      (flet ((note-buffers ()
+               (remove-if-not (lambda (b) (tuatara.buffer:buffer-local b 'tuatara.git::git-note-on))
+                              tuatara.buffer:*buffers*)))
+        (git-session dir "a.txt"
+                     (list "T T" (list :until (asking "Note on"))
+                           (format nil "~a RET" (key-string "HEAD"))
+                           (list :until #'note-buffers)
+                           "C-x o T T" (list :until (asking "Note on"))
+                           (format nil "~a RET" (key-string first))
+                           (list :until (asking-said "begun already"))
+                           (lambda () (setf begun (length (note-buffers))))
+                           (lambda () (git-output dir "commit" "-q" "--allow-empty" "-m" "Later"))
+                           "O n e C-c C-c"
+                           (list :until (lambda () (null (note-buffers))))))
+        (is eql 1 begun)
+        (is string= "One" (string-trim '(#\Newline) (git-output dir "notes" "show" first)))
+        (is string= "" (git-output dir "notes" "show" "HEAD"))))))
+
+(define-test (git note-written-in-a-buffer)
+  ;; a note on a commit is written in a buffer of its own, as a commit's message is: C-c C-c writes it, its
+  ;; note so far there when it is written again, and C-c C-k gives it up
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (flet ((note-buffer ()
+             (find-if (lambda (b) (tuatara.buffer:buffer-local b 'tuatara.git::git-note-on)) tuatara.buffer:*buffers*)))
+      (let ((f (git-session dir "a.txt"
+                            (list "T T" (list :until (asking "Note on"))
+                                  (format nil "~a RET" (key-string "HEAD"))
+                                  (list :until #'note-buffer)
+                                  "C h e c k e d C-c C-c"
+                                  (list :until (lambda () (null (note-buffer))))
+                                  "T T" (list :until (asking "Note on"))
+                                  (format nil "~a RET" (key-string "HEAD"))
+                                  (list :until (lambda () (and (note-buffer)
+                                                               (search "Checked"
+                                                                       (tuatara.buffer:buffer-string (note-buffer))))))
+                                  "M-< C-k C-c C-k"
+                                  (list :until (lambda () (null (note-buffer))))))))
+        (true (tuatara.frontend.fake:fake-frame-showing f "No note written"))
+        (is string= "Checked" (string-trim '(#\Newline) (git-output dir "notes" "show" "HEAD")))))))

@@ -791,8 +791,9 @@ and that face's colours and underline as a list (:fg :bg :reverse :underline :un
   ;; ao-dark's cursor is its text, #dadada, on the ground #080d15
   (let ((shade (tuatara.display:mix-colours "#dadada" "#080d15" 2/5))
         (tuatara-user:*tuatara-insert-cursor-shape* :bar))
-    ;; NORMAL: a block in the shade, the text on it whichever of text and ground reads better
-    (is equal (list :split-cursor (list "#dadada" shade nil nil nil)) (split-cursor-look "l t"))
+    ;; NORMAL: a block in the shade, the text on it whichever of text and ground has the greater contrast ratio with
+    ;; it: the shade is mid grey, the dark ground stands further from it
+    (is equal (list :split-cursor (list "#080d15" shade nil nil nil)) (split-cursor-look "l t"))
     ;; INSERT: a bar, drawn in a terminal as an underline in the shade
     (is equal (list :split-cursor-insert (list nil nil nil :bar shade)) (split-cursor-look "l t i"))
     (let ((tuatara-user:*tuatara-insert-cursor-shape* :underline))

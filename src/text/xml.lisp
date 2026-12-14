@@ -300,24 +300,29 @@ second value."
 
 ;;; XML written
 
-(defun xml-escape (string)
-  "STRING as text in XML or HTML, for an element's text or an attribute's value
-written between double quotes: & < > and the double quote as entities, the
-single quote kept as it is, a character XML has no place for (a control
-character, a raw byte's) as U+FFFD."
-  (with-output-to-string (out)
-    (loop for c across string
-          for code = (char-code c)
-          do (case c
-               (#\& (write-string "&amp;" out))
-               (#\< (write-string "&lt;" out))
-               (#\> (write-string "&gt;" out))
-               (#\" (write-string "&quot;" out))
-               (t (if (or (and (< code 32) (not (member code '(9 10 13))))
-                          (<= #xD800 code #xDFFF)
-                          (member code '(#xFFFE #xFFFF)))
-                      (write-char (code-char #xFFFD) out)
-                      (write-char c out)))))))
+(defun xml-escape (string &key stream (start 0) (end (length string)))
+  "STRING from START below END as text in XML or HTML, for an element's text
+or an attribute's value written between double quotes: & < > and the double
+quote as entities, the single quote kept as it is, a character XML has no
+place for (a control character, a raw byte's) as U+FFFD. Written to STREAM
+when given, NIL returned, else returned as a new string."
+  (flet ((put (out)
+           (loop for i from start below end
+                 for c = (char string i)
+                 for code = (char-code c)
+                 do (case c
+                      (#\& (write-string "&amp;" out))
+                      (#\< (write-string "&lt;" out))
+                      (#\> (write-string "&gt;" out))
+                      (#\" (write-string "&quot;" out))
+                      (t (if (or (and (< code 32) (not (member code '(9 10 13))))
+                                 (<= #xD800 code #xDFFF)
+                                 (member code '(#xFFFE #xFFFF)))
+                             (write-char (code-char #xFFFD) out)
+                             (write-char c out)))))))
+    (if stream
+        (progn (put stream) nil)
+        (with-output-to-string (out) (put out)))))
 
 ;;; XML as text, its elements found by their tags: for changing a document's
 ;;; XML in place, what is not touched kept as it was

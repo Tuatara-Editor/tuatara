@@ -183,6 +183,36 @@ whose state changed, and those whose file changed again."
         (is = 0 (tuatara.text:rope-invalid (tuatara.buffer:buffer-text b)))
         (true (alexandria:ends-with (code-char #xe9) (tuatara.buffer:buffer-string b)))))))
 
+(define-test (files-changed-on-disk grown-while-opened)
+  ;; a log written to as it is opened is read to the size its stamp gives, the rest followed after
+  (with-test-directory (dir)
+    (let ((path (put-file (merge-pathnames "growing.log" dir) (format nil "one~%two~%")))
+          (opening nil)
+          (grown nil))
+      ;; the file grows after open-file-text has its stamp and before it reads: as it asks for the file system
+      (sb-int:encapsulate 'tuatara.io:open-file-text 'growing
+                          (lambda (function &rest arguments)
+                            (setf opening t)
+                            (unwind-protect (apply function arguments) (setf opening nil))))
+      (sb-int:encapsulate 'tuatara.io:fd-file-system 'growing
+                          (lambda (function &rest arguments)
+                            (prog1 (apply function arguments)
+                              (when (and opening (not grown))
+                                (setf grown t)
+                                (append-on-disk path (format nil "three~%"))))))
+      (let ((b (unwind-protect (tuatara.io:visit-file path)
+                 (sb-int:unencapsulate 'tuatara.io:fd-file-system 'growing)
+                 (sb-int:unencapsulate 'tuatara.io:open-file-text 'growing))))
+        (unwind-protect
+             (progn
+               (true grown)
+               (is string= (format nil "one~%two~%") (tuatara.buffer:buffer-string b))
+               (is = 6 (tuatara.io:append-from-disk b))
+               (is string= (format nil "one~%two~%three~%") (tuatara.buffer:buffer-string b))
+               (false (tuatara.buffer:buffer-modified-p b))
+               (is eq nil (tuatara.io:check-file b)))
+          (tuatara.buffer:kill-buffer b))))))
+
 (define-test (files-changed-on-disk text-mapping)
   ;; positions go to the same line and column of the new text
   (flet ((mapped (old new position)
@@ -635,6 +665,29 @@ whose state changed, and those whose file changed again."
              ;; made again: told
              (ensure-directories-exist missing)
              (true (member missing (directory-news-within 1.5) :test #'string=)))
+        (setf tuatara.io::*poll-interval* interval)
+        (tuatara.io:watch-directories '())))))
+
+(define-test (files-changed-on-disk listed-directory-watched-again-when-back)
+  ;; a listed directory taken away and made again is watched by inotify again, not polled for good
+  (with-test-directory (dir)
+    (let ((build (format nil "~abuild/" (namestring dir)))
+          (interval tuatara.io::*poll-interval*))
+      (ensure-directories-exist build)
+      (unwind-protect
+           (progn
+             (setf tuatara.io::*poll-interval* 1/4)
+             (tuatara.io:watch-directories (list build))
+             (directory-news-within 0.5)
+             (uiop:delete-directory-tree (pathname build) :validate t)
+             (true (member build (directory-news-within 1) :test #'string=))
+             (ensure-directories-exist build)
+             (directory-news-within 1)
+             ;; polling all but stopped: what is told now comes from inotify
+             (setf tuatara.io::*poll-interval* 1000)
+             (directory-news-within 0.6)
+             (alexandria:write-string-into-file "x" (format nil "~anew.txt" build))
+             (true (member build (directory-news-within 1.5) :test #'string=)))
         (setf tuatara.io::*poll-interval* interval)
         (tuatara.io:watch-directories '())))))
 

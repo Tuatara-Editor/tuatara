@@ -24,7 +24,9 @@
 # keeps are that directory's; it is refused when it still names this
 # machine's home directory or user, as is the release when any file of it
 # does. The grammars and the terminal library are built here first and
-# copied there, never compiled again. build/tuatara, the program of this
+# copied there, never compiled again; as they are built from the working
+# tree, it stops when syntax/, lisp/terminal/ or tools/ differ from the last
+# commit. Everything else it carries is the last commit's. build/tuatara, the program of this
 # checkout, is left as it is. tools/appimage.sh and tools/distro-packages.sh
 # make their packages of the release.
 # Usage: tools/release.sh  (does nothing when the release is up to date)
@@ -33,6 +35,14 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 . tools/inside.sh
 . tools/fetch.sh
+# the grammars and the terminal library are built from the working tree:
+# what they are built from must be the last commit's, untracked files too
+if [ -n "$(git status --porcelain -- syntax lisp/terminal tools)" ]; then
+  echo "tools/release.sh: syntax/, lisp/terminal/ or tools/ differ from the last commit, and the grammars and the" \
+       "terminal library are built from them: commit or set aside the changes first" >&2
+  git status --short -- syntax lisp/terminal tools >&2
+  exit 1
+fi
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "tools/release.sh: changes not committed are left out of the release" >&2
 fi
@@ -130,17 +140,18 @@ cp -r build/terminal/licenses "$out/terminal/licenses"
 # their debugging information names the directories they were built in
 strip --strip-debug "$out/terminal/libghostty-vt.so" "$out/terminal/libtuatara-terminal.so" \
       "$out/grammars/tuatara-syntax-helper"
+# what is copied from the sources is the last commit's, as the program is
 for kind in rules indents textobjects injections locals tags; do
-  cp -r "syntax/$kind" "$out/syntax/$kind"
+  cp -r "$work/src/syntax/$kind" "$out/syntax/$kind"
 done
 # each grammar's repository, commit and licence
-cp syntax/grammars.tsv "$out/syntax/"
-cp -r data/icons "$out/icons"
+cp "$work/src/syntax/grammars.tsv" "$out/syntax/"
+cp -r "$work/src/data/icons" "$out/icons"
 # tuatara(1) and tuatara-init(5), made by the program just built (tools/build-image.lisp)
 cp -r "$work/src/build/man" "$out/man"
 # the completion of the options for bash, made by the same program
 cp -r "$work/src/build/completion" "$out/completion"
-cp LICENSE README.org TRADEMARKS.md "$out/"
+cp "$work/src/LICENSE" "$work/src/README.org" "$work/src/TRADEMARKS.md" "$out/"
 # nothing given to others names this machine, the program checked above
 mapfile -d '' -t given < <(find "$out" -type f ! -path "$out/tuatara" -print0)
 if names_this_machine "${given[@]}"; then

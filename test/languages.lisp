@@ -20,6 +20,40 @@ case), name and first line.")
           (is = 0 (nth-value 2 (tuatara.bench::measuring (tuatara.defaults::query-faces query style level)))
               "~a" style))))))
 
+(define-test (languages capture-faces-kept-once-whatever-colour-faces-are-made)
+  ;; colour faces made between frames (a program's colours, colour codes) leave the faces of a query's captures
+  ;; as they were: one kept for each style and level, not one more for every face made
+  (let ((query (tuatara.defaults::language-compiled-query (language-named 'rust) :colouring)))
+    (tuatara.defaults::query-faces query :rich 0)
+    (let ((before (length (gethash query tuatara.defaults::*capture-faces*))))
+      (dotimes (i 20)
+        (tuatara.defaults::colour-face :fg (format nil "#a1b2~2,'0x" i))
+        (tuatara.defaults::query-faces query :rich 0))
+      (is = before (length (gethash query tuatara.defaults::*capture-faces*))))))
+
+(define-test (languages grammar-awaited-forgotten-with-its-mode)
+  ;; a buffer whose language's grammar is still awaited, put in another mode, no longer waits for it: the
+  ;; tick would else give the new mode's buffer a tree of the old language
+  (with-test-buffer (b "*pending-grammar*" :text "fn main() {}")
+    (tuatara.modes:set-major-mode b 'tuatara.defaults::rust-mode)
+    (setf (tuatara.buffer:buffer-local b :syntax-pending) (language-named 'rust))
+    (tuatara.modes:set-major-mode b 'tuatara.defaults::text-mode)
+    (false (tuatara.buffer:buffer-local b :syntax-pending))))
+
+(define-test (languages highlighting-functions-made-once)
+  ;; what a frame hands the colouring for text in other languages and local names is made once for a style and
+  ;; level, not again each frame
+  (let* ((language (language-named 'markdown))
+         (injections (tuatara.defaults::language-compiled-query language :injection))
+         (locals (tuatara.defaults::language-compiled-query language :locals)))
+    (flet ((hand () (multiple-value-list
+                     (tuatara.defaults::language-highlighting language :rich 0 injections locals))))
+      (let ((first (hand)))
+        (is equal first (hand))
+        (true (every #'eq first (hand)))
+        (is = 0 (nth-value 2 (tuatara.bench::measuring
+                               (tuatara.defaults::language-highlighting language :rich 0 injections locals))))))))
+
 (define-test (languages every-language-works)
   ;; the grammar is there, and every set of rules the language has compiles
   (dolist (language tuatara.defaults::*languages*)
@@ -243,7 +277,7 @@ ExecStart=/bin/true
     (env "A=1
 B=\"two\"
 ")
-    (ssh_client_config "Host example
+    (ssh-client-config "Host example
   User me
   Port 22
 ")

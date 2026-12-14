@@ -653,11 +653,41 @@ Text.
       (true (search "var line = window.scrollY + window.innerHeight / 2;" script)
             "a heading counts as read from the middle of the window"))))
 
+(define-test (html-export manual-pages-hold-only-this-build)
+  ;; the pages' directory holds the pages of this build alone, as it is published: a page of a chapter since taken
+  ;; out is gone, and the LaTeX of the PDF is written apart from it
+  (with-test-directory (dir)
+    (manual-tree dir)
+    (write-test-file dir "build/manual/09-gone.html" "<p>old</p>")
+    (funcall (manual-tool "run-html") dir)
+    (true (probe-file (merge-pathnames "build/manual/01-one.html" dir)))
+    (false (probe-file (merge-pathnames "build/manual/09-gone.html" dir)) "a page no chapter makes is not kept")
+    (funcall (manual-tool "run-pdf") dir)
+    (true (probe-file (merge-pathnames "build/manual-pdf/tuatara-manual.tex" dir)))
+    (false (directory (merge-pathnames "build/manual/*.tex" dir)) "no LaTeX among the pages")))
+
+(define-test (html-export chapter-out-of-the-outline-not-generated)
+  ;; a chapter generated before and since renamed or taken out of the outline is no chapter of the manual
+  (unless (find-package "TUATARA.MANUAL-TABLES")
+    (load (asdf:system-relative-pathname :tuatara "tools/manual-tables.lisp")))
+  (with-test-directory (dir)
+    (alexandria:write-string-into-file (format nil "1. One~%") (merge-pathnames "OUTLINE.org" dir))
+    (write-test-file dir "01-one.org" "")
+    (let ((out (merge-pathnames "out/" dir)))
+      (write-test-file out "02-gone.org" "#+title: Gone")
+      (write-test-file out "commands.org" "#+title: Not a chapter")
+      (funcall (find-symbol "EXPAND-CHAPTERS" "TUATARA.MANUAL-TABLES") dir out
+               (funcall (find-symbol "OUTLINE-CHAPTERS" "TUATARA.MANUAL-TABLES") dir) '())
+      (true (probe-file (merge-pathnames "01-one.org" out)))
+      (false (probe-file (merge-pathnames "02-gone.org" out)))
+      (true (probe-file (merge-pathnames "commands.org" out)) "a generated table is no chapter and stays"))))
+
 (define-test (html-export the-manual-as-one-document)
   (with-test-directory (dir)
     (manual-tree dir)
     (funcall (manual-tool "run-pdf") dir)
-    (let ((latex (alexandria:read-file-into-string (merge-pathnames "build/manual/tuatara-manual.tex" dir) :external-format :utf-8)))
+    (let ((latex (alexandria:read-file-into-string (merge-pathnames "build/manual-pdf/tuatara-manual.tex" dir)
+                                                   :external-format :utf-8)))
       (true (search "\\section{One}" latex))
       (true (search "\\section{Two}" latex))
       (true (search "\\begin{try}" latex))

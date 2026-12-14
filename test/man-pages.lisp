@@ -255,3 +255,12 @@ completed: a list of strings."
   (with-functions-replaced ((tuatara.program::starter-settings
                              (lambda () (list (list (format nil "Org - ~c \"x\"" (code-char #xe9)))))))
     (is string= (format nil ".SS \"Org \\- \\[u00E9] \\(dqx\\(dq\"~%") (tuatara.program::settings-roff))))
+
+(define-test (man-pages commands-named-as-typed)
+  ;; a command tuatara(1) names is named as it is typed: M-x and a command that exists, never a key that is none
+  (let ((text (format nil "~{~a~^ ~}"
+                      (loop for entry in (append tuatara.program:*option-help* tuatara.program:*environment-help*)
+                            append (append (getf entry :text) (getf entry :why))))))
+    (false (cl-ppcre:scan "C-h\\s+[a-z]+-[a-z-]+" text) "a command is named as a key under C-h")
+    (cl-ppcre:do-register-groups (name) ("M-x\\s+([a-z][a-z-]*[a-z])" text)
+      (true (tuatara.command:find-command name) "M-x ~a is a command" name))))

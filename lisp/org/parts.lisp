@@ -132,15 +132,24 @@ tabs. Else NIL. OCTET-AT gives the octet at a position."
                    for octet = (at p)
                    until (or (null octet) (= octet 10) (= octet 13))
                    thereis (and (= octet 67) (word-at p "COMMENT")))))
+    (declare (dynamic-extent #'at))
     (case (at line)
-      (42 (let ((after (loop for p from line while (eql (at p) 42) finally (return p))))
-            (and (eql (at after) 32) (values (- after line) (comment-p after)))))
+      (42 (let ((stars (org-star-run #'at line)))
+            (and stars (values stars (comment-p (+ line stars))))))
       ((32 9 35 58)
        (let ((p (loop for p from line while (member (at p) '(32 9)) finally (return p))))
          (cond ((and (eql (at p) 35) (eql (at (1+ p)) 43))
                 (cond ((some (lambda (word) (word-at (+ p 2) word)) '("TODO:" "SEQ_TODO:" "TYP_TODO:")) :todo)
                       ((some (lambda (word) (word-at (+ p 2) word)) '("BEGIN" "END" "PROPERTY:")) :code)))
                ((word-at p ":HEADER-ARGS") :code)))))))
+
+(defun org-star-run (octet-at line)
+  "How many stars begin the line at LINE, when a space follows them (as the
+parser has it, a tab after them makes no headline); NIL when the line is no
+headline. OCTET-AT gives the octet at a position, NIL past the text."
+  (declare (type function octet-at) (type fixnum line))
+  (let ((after (loop for p from line while (eql (funcall octet-at p) 42) finally (return p))))
+    (and (> after line) (eql (funcall octet-at after) 32) (- after line))))
 
 (defun org-scan-parts (rope start end)
   "The headlines and the lines ORG-LINE-KIND names of ROPE's text from the

@@ -265,7 +265,8 @@ find."
   "Write the manual under TREE as web pages to build/manual/: a page for each
 chapter, index.html, all.html with every chapter on one page, the stylesheet,
 and the script with the text of every section for the contents filter, nothing
-loaded from elsewhere. With PACKAGE, the directory of a package's repository,
+loaded from elsewhere. What the directory held before is deleted first, so
+that it holds these pages alone, as they are published. With PACKAGE, the directory of a package's repository,
 write that package's manual from its doc/manual/ to its build/manual/, in the
 same look, titled with its name and the Tuatara it needs."
   (tuatara.fence:fence-person-data nil)
@@ -282,6 +283,8 @@ same look, titled with its name and the Tuatara it needs."
          (chapters (chapter-texts base))
          (entries (mapcar (lambda (chapter) (cons chapter (parts-of chapter))) chapters))
          (contents (contents-list entries)))
+    (when (probe-file out)
+      (uiop:delete-directory-tree out :validate t))
     (ensure-directories-exist out)
     (write-file (merge-pathnames "manual.css" out)
                 (concatenate 'string (tuatara.defaults::org-html-stylesheet :chosen t) *manual-style*))
@@ -398,12 +401,14 @@ tables are set in that font, and the export lays a table out by this count
 \(it takes 78 for the proportional type of a page).")
 
 (defun run-pdf (tree)
-  "Write the manual under TREE as one LaTeX document, build/manual/tuatara-manual.tex,
-through the enhanced Org export, xelatex's to make into a PDF."
+  "Write the manual under TREE as one LaTeX document,
+build/manual-pdf/tuatara-manual.tex, through the enhanced Org export, xelatex's
+to make into a PDF beside it. It is kept apart from the web pages, which are
+published as build/manual/ holds them."
   (tuatara.fence:fence-person-data nil)
   (let* ((chapters (chapter-texts tree))
          (links (chapter-file-links chapters))
-         (out (merge-pathnames "build/manual/tuatara-manual.tex" tree))
+         (out (merge-pathnames "build/manual-pdf/tuatara-manual.tex" tree))
          (note (merge-pathnames "doc/manual/generated/tuatara-manual.org" tree))
          (whole (format nil "~a~{~a~^~%~}" *pdf-front-matter*
                         (mapcar (lambda (chapter) (whole-chapter chapter links)) chapters))))

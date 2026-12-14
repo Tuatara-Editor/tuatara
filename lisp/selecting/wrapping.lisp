@@ -22,7 +22,7 @@ each of its rows wrapped, or unwrapped where every row is (WRAP-RECTANGLE)."
 off when they stand just outside it: \\`\"' on a word quotes it, and \\`\"' on
 the word of a quoted word unquotes it. Either half of a pair will do: \\`)'
 wraps in ( and ). Nothing inside is escaped; a count is ignored. With no
-selection the key does nothing. On a rectangle, each row of the block is
+selection it says the key is undefined there. On a rectangle, each row of the block is
 wrapped, or unwrapped when the pair stands outside every row. The pairs are
 *PAIR-DELIMITERS*."
   (let* ((key (editor-this-key *editor*))

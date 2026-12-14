@@ -121,6 +121,21 @@ from lines 5 and 6 of a.tex, a paragraph of lines 7 and 8 on page 1, line 10 on 
     ;; not a SyncTeX file at all
     (false (synctex-of "%PDF-1.4 not synctex"))))
 
+(define-test (pdf-sync hex-string-left-open-ends-where-read)
+  ;; a <hex string> with no > within reach ends where reading stopped, the octet there not passed over
+  (let ((tuatara.defaults::*pdf-walk-reach* 4))
+    (is = 4 (nth-value 1 (tuatara.defaults::pdf-hex-string-at (tuatara.text:string-octets "<4142/Name") 0)))
+    (is = 4 (nth-value 1 (tuatara.defaults::pdf-hex-string-at (tuatara.text:string-octets "<41>/Name") 0)))))
+
+(define-test (pdf-sync record-of-no-page-closed)
+  ;; a record of a page the file never closes belongs to no page, not to the next one listed
+  (let ((synctex (tuatara.defaults::make-synctex (make-hash-table) nil 0 (vector (list 1 0 5) (list 3 8 12))
+                                                 nil nil 1 0 0)))
+    (is equal '(1 0 5) (tuatara.defaults::synctex-page-of synctex 4))
+    (false (tuatara.defaults::synctex-page-of synctex 6))
+    (is equal '(3 8 12) (tuatara.defaults::synctex-page-of synctex 9))
+    (false (tuatara.defaults::synctex-page-of synctex 12))))
+
 (define-test (pdf-sync page-boxes)
   ;; each page's media box, crop box and turn, from the page or the tree above it
   (let ((boxes (tuatara.defaults::pdf-page-boxes (coerce (pdf-octets '("one" "two" "three"))
@@ -139,6 +154,16 @@ from lines 5 and 6 of a.tex, a paragraph of lines 7 and 8 on page 1, line 10 on 
     (is equal '((0 0 612 792) (10 20 600 780) 90) (svref boxes 0))
     ;; a crop box past the media box: within it
     (is equal '((0 0 612 792) (0 0 612 792) 180) (svref boxes 1)))
+  ;; a node of the tree with no kids left adds no page: the page after it keeps its own box
+  (let ((boxes (tuatara.defaults::pdf-page-boxes
+                (coerce (pdf-of-objects
+                         (list "<< /Type /Catalog /Pages 2 0 R >>"
+                               "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 1 >>"
+                               "<< /Type /Pages /Kids [] /Count 0 >>"
+                               "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 50] >>"))
+                        '(simple-array (unsigned-byte 8) (*))))))
+    (is = 1 (length boxes))
+    (is equal '(0 0 100 50) (first (svref boxes 0))))
   ;; no page tree
   (false (tuatara.defaults::pdf-page-boxes (tuatara.text:string-octets "%PDF-1.4 nothing"))))
 

@@ -142,6 +142,14 @@ matches only a byte standing on its own, never one inside a character."
 CASE-FOLD (COMPILE-REGEX)."
   (compile-regex (cl-ppcre:quote-meta-chars string) :case-fold case-fold))
 
+(defun lazy-literal-scanner (string)
+  "A function of no arguments giving the scanner for STRING's text ignoring
+case (LITERAL-SCANNER), made the first time it is asked for and kept, so that
+a search needing it for many stretches of a text compiles it once. Safe to
+call from several threads: at worst each makes one."
+  (let ((scanner nil))
+    (lambda () (or scanner (setf scanner (literal-scanner string t))))))
+
 (defvar *serial-window* (* 4 1024 1024)
   "Octets a directional search scans on the calling thread before going
 parallel; a common needle is found here without waking the pool.")
@@ -319,6 +327,7 @@ O(distance / THREADS). STOP, when given, is asked every megabyte or so
          (end (- end (1- n)))               ; last position a match may start at, exclusive
          ;; a letter of STRING written another way (the long s): where one stands, by the pattern
          (variants (and case-fold (stringp string) (fold-variants string)))
+         (scanner (and variants (lazy-literal-scanner string)))
          (span (if variants (* 3 n) n)))
     (when (and (plusp n) (< start end))
       (multiple-value-bind (hit stopped)
@@ -338,7 +347,7 @@ O(distance / THREADS). STOP, when given, is asked every megabyte or so
                            (cond ((or (null at) (not flagged)) (return (values at why)))
                                  (t (let ((stretch-end (min to (+ at +search-chunk+))))
                                       (multiple-value-bind (found after)
-                                          (regex-search-forward rope (literal-scanner string t)
+                                          (regex-search-forward rope (funcall scanner)
                                                                 :start (character-start-from rope at)
                                                                 :end stretch-end :bound bound :threads 1 :stop halt)
                                         (when found (return (cons found after)))
@@ -391,7 +400,8 @@ parallel; STRING, case and STOP as for SEARCH-FORWARD."
                                                                          :threads threads :stop stop)
         (values found after))))
   (let* ((needle (needle-octets string case-fold)) (n (length needle))
-         (variants (and case-fold (stringp string) (fold-variants string))))
+         (variants (and case-fold (stringp string) (fold-variants string)))
+         (scanner (and variants (lazy-literal-scanner string))))
     (when (and (plusp n) (< end start))
       (multiple-value-bind (hit stopped)
           (directional-search
@@ -401,7 +411,7 @@ parallel; STRING, case and STOP as for SEARCH-FORWARD."
                (scan-range-backward rope needle case-fold to from chunk halt variants
                                     (lambda (low high)
                                       (multiple-value-bind (found after)
-                                          (regex-search-backward rope (literal-scanner string t)
+                                          (regex-search-backward rope (funcall scanner)
                                                                  :start high :end low :threads 1 :stop halt)
                                         (and found (cons found after)))))))
            :backward t :stop stop :threads threads)

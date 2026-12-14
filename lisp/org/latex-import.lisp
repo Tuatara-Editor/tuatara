@@ -327,13 +327,14 @@ ending tried when it has none); else words saying what it was."
           (format nil "[[file:~a]]" file))
         (format nil "[picture ~a]" (org-safe-line name)))))
 
-(defun latex-org-table (start end out)
-  "Write the table whose rows are from START below END (a tabular's inside,
-after its column spec) to OUT as an Org table, a line under its first row
-when a rule follows it."
-  (let* ((text *latex-org-text*)
-         (rows '()) (rule-after-first nil) (row-start start) (cells '()) (cell-start start) (depth 0) (i start))
-    (flet ((cell (from to) (push (latex-org-string from to) cells))
+(defun latex-tabular-rows (text start end)
+  "The cells of the tabular inside TEXT from START below END (after its column
+spec): a list of rows, each a list of (START . END) places of a cell's text.
+A cell ends at & and a row at \\\\ outside braces, and the row height after
+a \\\\ (\\\\[2pt]) is skipped. The second value is true when a rule follows
+the first row."
+  (let ((rows '()) (rule-after-first nil) (row-start start) (cells '()) (cell-start start) (depth 0) (i start))
+    (flet ((cell (from to) (push (cons from to) cells))
            (rule-follows (from)
              (cl-ppcre:scan "^\\s*(?:\\[[^\\]]*\\])?\\s*\\\\(?:hline|midrule|toprule|cmidrule)" text :start from
                             :end end)))
@@ -344,7 +345,6 @@ when a rule follows it."
                         (push (nreverse cells) rows)
                         (when (and (= (length rows) 1) (rule-follows (+ i 2))) (setf rule-after-first t))
                         (setf cells '() i (+ i 2))
-                        ;; a row's height, \\[2pt]
                         (let ((j (latex-skip-space text i end)))
                           (when (and (< j end) (char= (char text j) #\[))
                             (let ((e (latex-group-end text j))) (when (and e (<= e end)) (setf i e)))))
@@ -354,13 +354,22 @@ when a rule follows it."
                        ((char= c #\}) (decf depth) (incf i))
                        ((and (char= c #\&) (zerop depth)) (cell cell-start i) (setf cell-start (1+ i)) (incf i))
                        (t (incf i)))))
-      ;; the source looked at, not its reading: reading a \footnote again would list it twice
       (when (find-if-not #'blank-char-p text :start row-start :end end)
         (cell cell-start end)
         (push (nreverse cells) rows))
-      (let ((rows (remove-if (lambda (row) (every (lambda (c) (zerop (length c))) row)) (nreverse rows))))
-        (format out "~%")
-        (org-write-table-rows rows out :indent *latex-org-indent* :rule rule-after-first)))))
+      (values (nreverse rows) rule-after-first))))
+
+(defun latex-org-table (start end out)
+  "Write the table whose rows are from START below END (a tabular's inside,
+after its column spec) to OUT as an Org table, a line under its first row
+when a rule follows it."
+  (multiple-value-bind (places rule-after-first) (latex-tabular-rows *latex-org-text* start end)
+    ;; the source looked at, not its reading: reading a \footnote again would list it twice
+    (let ((rows (remove-if (lambda (row) (every #'zerop (mapcar #'length row)))
+                           (loop for row in places
+                                 collect (loop for (from . to) in row collect (latex-org-string from to))))))
+      (format out "~%")
+      (org-write-table-rows rows out :indent *latex-org-indent* :rule rule-after-first))))
 
 (defun latex-org-list (kind start end out)
   "Write the list KIND (itemize, enumerate, description) whose inside is from
@@ -496,7 +505,7 @@ another kind."
         ((string= name "today") (write-string "%date%" plain) after)
         ((member name '("LaTeX" "TeX") :test #'string=) (write-string name plain) after)
         ((string= name "appendix") (setf *latex-org-appendix* t) after)
-        ((string= name "verb")
+        ((member name '("verb" "verb*") :test #'string=)
          (let* ((delimiter (and (< after end) (char text after)))
                 (close (and delimiter (position delimiter text :start (1+ after) :end end))))
            (flush)
@@ -733,29 +742,17 @@ then placeholder text ([Enter name], «Name», <Version>)."
                 (close nil) (close-end nil))
            (when env (setf (values close close-end) (latex-environment-end text env stop end)))
            (unless close (return))
-           (let ((cells '()) (cell-start from) (depth 0) (j from))
-             (flet ((cell (to) (push (cons cell-start to) cells)))
-               (loop while (< j close)
-                     do (let ((c (char text j)))
-                          (cond ((and (char= c #\\) (< (1+ j) close) (char= (char text (1+ j)) #\\) (zerop depth))
-                                 (cell j) (push :row cells) (setf j (+ j 2) cell-start j))
-                                ((char= c #\\) (incf j 2))
-                                ((char= c #\{) (incf depth) (incf j))
-                                ((char= c #\}) (decf depth) (incf j))
-                                ((and (char= c #\&) (zerop depth)) (cell j) (setf cell-start (1+ j)) (incf j))
-                                (t (incf j)))))
-               (cell close))
-             (loop for (label value) on (nreverse cells)
-                   when (and (consp label) (consp value))
-                   do (let ((words (latex-import-plain (car label) (cdr label))))
+           (dolist (row (latex-tabular-rows text from close))
+             (loop for ((label-from . label-to) (value-from . value-to)) on row
+                   when value-from
+                   do (let ((words (latex-import-plain label-from label-to))
+                            (value (subseq text value-from value-to)))
                         (when (and (cl-ppcre:scan "^[A-Za-z][A-Za-z0-9 /'.()-]{0,40}:$" words)
-                                   (not (search "{{{" (subseq text (car value) (cdr value))))
-                                   (cl-ppcre:scan "^\\s*(?:\\\\text(?:bf|it|tt)\\{)?[^\\\\{}]*\\}?\\s*$"
-                                                  (subseq text (car value) (cdr value))))
-                          (let* ((inner (cl-ppcre:scan-to-strings "\\S(?:.*\\S)?"
-                                                                  (subseq text (car value) (cdr value))))
-                                 (vs (if inner (search inner text :start2 (car value) :end2 (cdr value)) (car value)))
-                                 (ve (if inner (+ vs (length inner)) (car value))))
+                                   (not (search "{{{" value))
+                                   (cl-ppcre:scan "^\\s*(?:\\\\text(?:bf|it|tt)\\{)?[^\\\\{}]*\\}?\\s*$" value))
+                          (let* ((inner (cl-ppcre:scan-to-strings "\\S(?:.*\\S)?" value))
+                                 (vs (if inner (search inner text :start2 value-from :end2 value-to) value-from))
+                                 (ve (if inner (+ vs (length inner)) value-from)))
                             (setf edits (latex-import-value-edit edits vs ve (string-right-trim ":" words))))))))
            (setf i close-end)))))
     ;; lines labelled Label: value

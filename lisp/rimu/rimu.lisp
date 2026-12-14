@@ -956,14 +956,17 @@ no rimu list."
   (:documentation "DIRECTORY, a native name ending in /, as SOURCE keeps it, a RIMU-LISTING;
 called on a thread of its own."))
 
-(defgeneric rimu-source-call-with-entry (source directory octets function &key cancel)
+(defgeneric rimu-source-call-with-entry (source directory octets function &key cancel start-only)
   (:documentation "Call FUNCTION as TUATARA.IO:CALL-WITH-ENTRY does, with a descriptor of the
 file named OCTETS in DIRECTORY as SOURCE keeps it, its name and its size. CANCEL, a cons whose
-car turns true when the file is no longer wanted, stops a source that takes long to fetch it."))
+car turns true when the file is no longer wanted, stops a source that takes long to fetch it.
+START-ONLY, a number of octets, says that no more than the first of them is wanted, unless
+the kind of file needs all of it (PREVIEW-NEEDS-WHOLE-FILE-P): a source that takes long to fetch
+a file may then give a descriptor of its start alone, with the whole file's size."))
 
-(defmethod rimu-source-call-with-entry ((source null) directory octets function &key cancel)
+(defmethod rimu-source-call-with-entry ((source null) directory octets function &key cancel start-only)
   "With no SOURCE, the file on the disk."
-  (declare (ignore cancel))
+  (declare (ignore cancel start-only))
   (tuatara.io:call-with-entry directory octets function))
 
 (defgeneric rimu-source-open (source buffer entry)

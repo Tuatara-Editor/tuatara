@@ -115,10 +115,10 @@ by them."
 (defun org-safe-link (target words)
   "A link to TARGET, an address a file given to you holds, showing WORDS, Org
 text, as a note writes it, on one line: the brackets and control characters of
-TARGET written as %5B, %5D, %0A and so on, and the brackets of WORDS left out,
-so that neither can end the link or the line."
+TARGET, and its backslashes, written as %5B, %5D, %5C, %0A and so on, and the
+brackets of WORDS left out, so that neither can end the link or the line."
   (format nil "[[~a][~a]]"
-          (cl-ppcre:regex-replace-all "[\\[\\]\\x00-\\x1F\\x7F]" target
+          (cl-ppcre:regex-replace-all "[\\[\\]\\\\\\x00-\\x1F\\x7F]" target
                                       (lambda (match) (format nil "%~2,'0X" (char-code (char match 0))))
                                       :simple-calls t)
           (org-safe-line (remove #\] (remove #\[ words)) :escaped t)))

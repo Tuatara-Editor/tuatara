@@ -56,13 +56,14 @@ and the first time where it is seen (HOST-SAY-PROBLEM), while
 *HOOK-FAILURES-SAID*. A function named by a symbol and defined again counts
 as failing for the first time. Called before the calls under way are left."
   (let* ((key (if (and (symbolp function) (fboundp function)) (fdefinition function) function))
-         (first (not (gethash key *hook-failures*)))
-         (text (format nil "~a failed and was left out: ~a" (hook-function-name function) (failure-words condition))))
-    (setf (gethash key *hook-failures*) t)
-    (debug-report :error "~a~{~%    ~a~}" text (and first (not *secret-at-hand*) (backtrace-lines)))
-    (when (and first *hook-failures-said*)
-      (host-say-problem *host* (format nil "~a failed and was left out: ~a"
-                                       (hook-function-name function) (failure-words condition :said t))))))
+         (first (not (gethash key *hook-failures*))))
+    (flet ((words (said)
+             (format nil "~a failed and was left out: ~a" (hook-function-name function)
+                     (failure-words condition :said said))))
+      (setf (gethash key *hook-failures*) t)
+      (debug-report :error "~a~{~%    ~a~}" (words nil) (and first (not *secret-at-hand*) (backtrace-lines)))
+      (when (and first *hook-failures-said*)
+        (host-say-problem *host* (words t))))))
 
 (defmacro with-failure-said ((function condition) form &body failed)
   "The values of FORM, a call of FUNCTION from a hook; when it fails (signals

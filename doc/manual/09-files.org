@@ -635,9 +635,18 @@ Exporting such an Org or LaTeX file, as a PDF, a web page or a Word document,
 asks where the result goes: ~h~ a directory here, which it then asks for, or
 ~t~ beside the file on its machine. The export is made in a directory of its
 own in the cache, never beside the copy, and then copied or sent where you
-said, over a file of that name. The echo area says where it went. A note on
-another machine kept by ~M-x org-store-link~ is a =file:/ssh:= link to it
-there, not a =denote:= link, which would look for it among your notes here.
+said, over a file of that name. In a directory here it asks first when a file
+of that name is there that no export of the file made. Beside the file on its
+machine, it asks first when =#+export_file_name:= gives the result another
+name than the file's. A name in =#+export_file_name:= that leads out of the
+export's directory in the cache (a whole path, =~/= or =../=) is asked about
+before anything is written there, and an evidence directory is refused. Of
+a LaTeX file only the PDF goes there:
+the LaTeX file itself is copied for the export once its save is done, and
+never sent back over the file it came from. The echo area says where it
+went. A note on another machine kept by ~M-x org-store-link~ is a
+=file:/ssh:= link to it there, not a =denote:= link, which would look for it
+among your notes here.
 
 *** The first time you meet a machine
 

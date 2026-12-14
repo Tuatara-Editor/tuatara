@@ -312,7 +312,7 @@ as ARRANGEMENT; the outermost area when there is no such split."
 (defun split-percentages (window arrangement)
   "The room each part of the nearest split around WINDOW arranged as
 ARRANGEMENT has, as laid out last, in whole per cent, first to last, adding up
-to 100; NIL when there is no such split."
+to 100; NIL when there is no such split, or it has no room at all."
   (let ((parent (area-parent (area-arranged window arrangement))))
     (when parent
       (let* ((sizes (mapcar (lambda (child) (area-extent child arrangement)) (split-children parent)))
@@ -320,6 +320,7 @@ to 100; NIL when there is no such split."
              (sum 0)
              (reached 0))
         (loop for size in sizes
+              while (plusp total)
               do (incf sum size)
               collect (let ((to (round (* 100 sum) total)))
                         (prog1 (- to reached) (setf reached to))))))))

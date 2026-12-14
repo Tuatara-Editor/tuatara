@@ -647,6 +647,106 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
         (mapcar (lambda (picture) (tuatara.defaults::formula-text (tuatara.defaults::inline-picture-source picture)))
                 (tuatara.defaults::latex-formulas b 0 (tuatara.buffer:buffer-size b))))))
 
+(define-test (inline-pictures latex-formulas-crlf-paragraphs)
+  ;; a file whose lines end in CR LF has its paragraphs too: a formula left open ends at the blank line, and the
+  ;; paragraph a place is in begins after it
+  (let ((text (format nil "\\begin{document}~c~%An $unclosed~c~%~c~%next $z$.~c~%"
+                      #\Return #\Return #\Return #\Return)))
+    (with-test-buffer (b "*latex-crlf*" :text text)
+      (is equal '("$z$")
+          (mapcar (lambda (picture) (tuatara.defaults::formula-text (tuatara.defaults::inline-picture-source picture)))
+                  (tuatara.defaults::latex-formulas b 0 (tuatara.buffer:buffer-size b))))
+      (is = (search "next" text) (tuatara.defaults::latex-paragraph-start b (search "$z$" text) 0)))))
+
+(define-test (inline-pictures latex-verbatim-read-in-the-background)
+  ;; past the most octets read at once, the verbatim text before a place is looked for in the background: no
+  ;; formulas, and not yet known, until that is done; then those outside the verbatim text
+  (let ((tuatara.defaults::*latex-skipped-at-once* 256)
+        (text (with-output-to-string (s)
+                (format s "\\begin{document}~%\\begin{verbatim}~%")
+                (dotimes (i 200) (format s "$v$ in verbatim~%"))
+                (format s "\\end{verbatim}~%$y$~%"))))
+    (with-test-buffer (b "*latex-background*" :text text)
+      (flet ((sources (start)
+               (multiple-value-bind (pictures known)
+                   (tuatara.defaults::latex-formulas b start (tuatara.buffer:buffer-size b))
+                 (values (mapcar (lambda (p)
+                                   (tuatara.defaults::formula-text (tuatara.defaults::inline-picture-source p)))
+                                 pictures)
+                         known))))
+        (let ((from (search "$v$" text :from-end t)))
+          (is equal '(nil nil) (multiple-value-list (sources from)))
+          (let ((job (tuatara.buffer:buffer-local b 'tuatara.defaults::latex-skipped-job)))
+            (true job)
+            (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)
+            (tuatara.runtime:take-in-jobs (lambda (other) (eq other job))))
+          (is equal '(("$y$") t) (multiple-value-list (sources from)))
+          (is equal '(("$y$") t) (multiple-value-list (sources 0))))))))
+
+(defun latex-test-skipped-text (count)
+  "A LaTeX text of COUNT paragraphs, every third one a verbatim text, for the tests of the spans read."
+  (with-output-to-string (s)
+    (format s "\\begin{document}~%")
+    (dotimes (i count)
+      (if (zerop (mod i 3))
+          (format s "\\begin{verbatim}~%$v~d$ kept~%\\end{verbatim}~%" i)
+          (format s "Line ~d with $f~d$.~%% \\begin{verbatim} in a comment~%" i i)))))
+
+(define-test (inline-pictures latex-skipped-spans-kept-past-an-edit)
+  ;; an edit near the top reads again only its own lines: the spans read past it are kept, moved with the text,
+  ;; with no reading in the background, and agree with a reading of the whole text afresh, whatever is put in or
+  ;; taken away
+  (let ((tuatara.defaults::*latex-skipped-at-once* 512)
+        (random (sb-ext:seed-random-state 22))
+        (quick 0))
+    (with-test-buffer (b "*latex-kept*" :text (latex-test-skipped-text 300))
+      (flet ((spans-to-end ()
+               (multiple-value-bind (spans job) (tuatara.defaults::latex-skipped-spans b (tuatara.buffer:buffer-size b))
+                 (cond (spans (incf quick) spans)
+                       (t (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)
+                          (tuatara.runtime:take-in-jobs (lambda (other) (eq other job)))
+                          (tuatara.defaults::latex-skipped-spans b (tuatara.buffer:buffer-size b)))))))
+        (spans-to-end)
+        (setf quick 0)
+        (dotimes (round 60)
+          (let* ((size (tuatara.buffer:buffer-size b))
+                 (at (tuatara.buffer:buffer-line-start b (random (min size 400) random))))
+            (if (zerop (random 2 random))
+                (tuatara.buffer:buffer-insert b at (elt (list "x " "\\begin{verbatim}" "\\end{verbatim}" "% "
+                                                              (format nil "~%"))
+                                                        (random 5 random)))
+                (tuatara.buffer:buffer-delete b at (min size (+ at 1 (random 4 random))))))
+          (let ((spans (spans-to-end))
+                (fresh (make-array 16 :adjustable t :fill-pointer 0)))
+            (true spans)
+            (tuatara.defaults::latex-read-skipped (tuatara.buffer:buffer-text b) 0 (tuatara.buffer:buffer-size b)
+                                                  fresh)
+            (is equalp fresh spans)))
+        (true (> quick 20))))))
+
+(define-test (inline-pictures latex-skipped-job-ended-is-not-started-again)
+  ;; a background reading that has ended but is not taken in yet is the one asked for again, never a second one
+  (let ((tuatara.defaults::*latex-skipped-at-once* 256))
+    (with-test-buffer (b "*latex-ended*" :text (latex-test-skipped-text 100))
+      (multiple-value-bind (spans job) (tuatara.defaults::latex-skipped-spans b (tuatara.buffer:buffer-size b))
+        (false spans)
+        (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)
+        (is eq job (nth-value 1 (tuatara.defaults::latex-skipped-spans b (tuatara.buffer:buffer-size b))))
+        (tuatara.runtime:take-in-jobs (lambda (other) (eq other job)))))))
+
+(define-test (inline-pictures latex-skipped-failure-given-up)
+  ;; a command waiting for a reading that fails is refused, not left starting it again and again
+  (let ((tuatara.defaults::*latex-skipped-at-once* 256) (calls 0))
+    (sb-int:encapsulate 'tuatara.defaults::latex-read-skipped 'failing
+                        (lambda (function &rest arguments)
+                          (if (< (incf calls) 3) (error "cannot read") (apply function arguments))))
+    (unwind-protect
+         (with-test-buffer (b "*latex-failing*" :text (latex-test-skipped-text 100))
+           (fail (tuatara.defaults::latex-skipped-spans-now b (tuatara.buffer:buffer-size b))
+                 'tuatara.runtime:refusal)
+           (is = 1 calls))
+      (sb-int:unencapsulate 'tuatara.defaults::latex-read-skipped 'failing))))
+
 (define-test (inline-pictures latex-formulas-not-in-verbatim-from-below-a-blank)
   ;; a window that starts below a blank line inside a verbatim text shows no formula of that text
   (let* ((text (format nil "\\begin{document}~%\\begin{verbatim}~%first~%~%$x^2$ in verbatim~%\\end{verbatim}~%$y$~%"))
@@ -723,6 +823,46 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
          (job (tuatara.export::make-formula-job nil (list key))))
     (setf (gethash key tuatara.export::*formula-images*) :pending
           (tuatara.runtime:job-status job) :failed)
+    (tuatara.runtime:job-take-in job)
+    (false (nth-value 1 (gethash key tuatara.export::*formula-images*)))))
+
+(define-test (inline-pictures raw-drawn-as-tiff-keeps-its-page)
+  ;; a TIFF-shaped raw file LibRaw does not develop is drawn as a TIFF at the page and layer asked for
+  (let ((asked '()))
+    (flet ((stub (name function) (sb-int:encapsulate name 'stub function)))
+      (stub 'tuatara.defaults::find-image-decoder (lambda (f) (declare (ignore f)) (list :program (list "magick"))))
+      (stub 'tuatara.defaults::decoding-unavailable-words (lambda (f &rest a) (declare (ignore f a)) nil))
+      (stub 'tuatara.defaults::magick-policy-overlays (lambda (f &rest a) (declare (ignore f a)) nil))
+      (stub 'tuatara.defaults::picture-refusal (lambda (f &rest a) (declare (ignore f a)) nil))
+      (stub 'tuatara.defaults::picture-arguments
+            (lambda (f decoder kind &rest more &key frame layer &allow-other-keys)
+              (declare (ignore f decoder more))
+              (push (list kind frame layer) asked)
+              '()))
+      (stub 'tuatara.defaults::run-picture-decoder
+            (lambda (f &rest a) (declare (ignore f a))
+              (if (= 1 (length asked)) (values nil :failed "not developed") (values nil :cancelled nil)))))
+    (unwind-protect
+         (tuatara.io:call-with-memory-file
+          "tuatara-test-raw" (coerce (list 73 73 42 0 8 0 0 0 0 0 0 0) '(simple-array (unsigned-byte 8) (*)))
+          (lambda (fd) (tuatara.defaults::decode-image fd :raw 100 100 :frame 2 :layer t)))
+      (dolist (name '(tuatara.defaults::find-image-decoder tuatara.defaults::decoding-unavailable-words
+                      tuatara.defaults::magick-policy-overlays tuatara.defaults::picture-refusal
+                      tuatara.defaults::picture-arguments tuatara.defaults::run-picture-decoder))
+        (sb-int:unencapsulate name 'stub)))
+    (is equal '((:raw 2 t) (:tiff 2 t)) (reverse asked))))
+
+(define-test (inline-pictures undrawable-formula-drawn-again)
+  ;; formulas that met nothing here to draw them with are not kept as undrawable: tried again once a program may be
+  (let* ((tuatara.export::*formula-images* (make-hash-table :test 'equal))
+         (tuatara.export::*formula-waiting* '())
+         (tuatara.export::*formula-job* nil)
+         (key (list "" "$z$" t 20 "#000000"))
+         (job (tuatara.export::make-formula-job nil (list key))))
+    (setf (gethash key tuatara.export::*formula-images*) :pending
+          (tuatara.runtime:job-status job) :done
+          (tuatara.export::formula-job-images job) (list nil)
+          (tuatara.export::formula-job-undrawable job) t)
     (tuatara.runtime:job-take-in job)
     (false (nth-value 1 (gethash key tuatara.export::*formula-images*)))))
 
@@ -811,6 +951,24 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
     ;; the file changed: tried again
     (setf (second (gethash "/nowhere/kea.png" tuatara.defaults::*inline-picture-sizes*)) (list :other))
     (true (tuatara.defaults::picture-source-size nil "/nowhere/kea.png"))))
+
+(define-test (inline-pictures failures-forgotten-together)
+  ;; once too many pictures failed, a failure is forgotten in both tables: none is left drawn by neither
+  (let* ((tuatara.defaults::*inline-picture-images* (make-hash-table :test 'equal))
+         (tuatara.defaults::*inline-pictures-failed* (make-hash-table :test 'equal))
+         (old (list "/nowhere/old.png" (list :stamp) 40 20))
+         (key (list "/nowhere/kea.png" (list :stamp) 40 20))
+         (job (tuatara.defaults::make-inline-picture-job nil key "/nowhere/kea.png" 40 20)))
+    (setf (gethash old tuatara.defaults::*inline-picture-images*) 1
+          (gethash (first old) tuatara.defaults::*inline-pictures-failed*) (second old))
+    (dotimes (i (1- tuatara.defaults::*inline-pictures-failed-kept*))
+      (setf (gethash (format nil "/nowhere/~d.png" i) tuatara.defaults::*inline-pictures-failed*) (list :stamp)))
+    (setf (gethash key tuatara.defaults::*inline-picture-images*) :pending
+          (tuatara.runtime:job-status job) :failed)
+    (tuatara.runtime:job-take-in job)
+    (false (nth-value 1 (gethash old tuatara.defaults::*inline-picture-images*)))
+    (true (integerp (gethash key tuatara.defaults::*inline-picture-images*)))
+    (true (nth-value 1 (gethash (first key) tuatara.defaults::*inline-pictures-failed*)))))
 
 (define-test (inline-pictures own-words-of-a-note-given-count-not)
   ;; a note's #+STARTUP: turns its pictures and formulas off, but on only as *org-startup-shows-pictures* allows

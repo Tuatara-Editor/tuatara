@@ -264,18 +264,18 @@ when given, is the file of a seccomp filter it is put under besides
 \(SECCOMP-PROGRAM's DIRECT)."
   (list* "--no-new-privs" "--landlock-access" "fs"
          (append (and filter (list "--seccomp-filter" filter))
-         (loop for (place . writing)
-                 in (append (and home (list (cons home t))) (list (list "/usr") (list "/proc"))
-                            (mapcar #'list *sandbox-system-files*)
-                            (loop for directory in '("/bin" "/sbin" "/lib" "/lib64" "/lib32")
-                                  when (eq :directory (path-kind directory :follow nil))
-                                    collect (list directory))
-                            *landlock-devices*
-                            (loop for (path) in files collect (list (home-path path home)))
-                            (loop for entry in directories collect (list (shut-in-place entry)))
-                            (loop for entry in overlays collect (list (first entry)))
-                            (loop for entry in writable collect (cons (shut-in-place entry) t)))
-                 append (landlock-rule place writing)))))
+                 (loop for (place . writing)
+                         in (append (and home (list (cons home t))) (list (list "/usr") (list "/proc"))
+                                    (mapcar #'list *sandbox-system-files*)
+                                    (loop for directory in '("/bin" "/sbin" "/lib" "/lib64" "/lib32")
+                                          when (eq :directory (path-kind directory :follow nil))
+                                            collect (list directory))
+                                    *landlock-devices*
+                                    (loop for (path) in files collect (list (home-path path home)))
+                                    (loop for entry in directories collect (list (shut-in-place entry)))
+                                    (loop for entry in overlays collect (list (first entry)))
+                                    (loop for entry in writable collect (cons (shut-in-place entry) t)))
+                         append (landlock-rule place writing)))))
 
 (defun landlock-filter-path (fd)
   "The path setpriv reads the seccomp filter open as file descriptor (FD)
@@ -853,6 +853,32 @@ the file it is open on (FD-REAL-PATH); NIL when that has no name."
   (let ((source (sandbox-place entry)))
     (if (integerp source) (fd-real-path source) source)))
 
+(defun sandbox-limit-command (program arguments seconds memory file-limit processes descriptors)
+  "The command that runs PROGRAM with ARGUMENTS under the limits SANDBOX-ARGUMENTS describes, each NIL for none:
+SECONDS of processor time, MEMORY octets, FILE-LIMIT octets a file, PROCESSES and DESCRIPTORS."
+  (append (list "/bin/sh" "-c"
+               ;; a number past the hard limit, or none, is held to it; any other failure stops the run.
+               ;; dash has no -u and names the process limit -p; in bash -p is the pipe size,
+               ;; which cannot be set, so the run stops there
+               (concatenate 'string "hold() { h=$(ulimit \"$1\" -H) || return; case $2 in "
+                                    "unlimited) [ \"$h\" = unlimited ] || set -- \"$1\" \"$h\";; "
+                                    "''|*[!0-9]*) ;; "
+                                    "*) [ \"$h\" = unlimited ] || [ \"$2\" -le \"$h\" ] || "
+                                    "set -- \"$1\" \"$h\";; "
+                                    "esac; ulimit \"$1\" \"$2\"; } && "
+                                    "ulimit -c 0 && hold -v \"$1\" && hold -t \"$2\" && hold -f \"$3\" && "
+                                    "{ [ \"$4\" = as-is ] || hold -u \"$4\" 2>/dev/null || "
+                                    "hold -p \"$4\"; } && "
+                                    "{ [ \"$5\" = as-is ] || ulimit -n \"$5\"; } && shift 5 && exec \"$@\"")
+               "sh"
+               (if memory (princ-to-string (ceiling memory 1024)) "unlimited")
+               (if seconds (princ-to-string (max 1 (ceiling seconds))) "unlimited")
+               (if file-limit (princ-to-string (ceiling file-limit 512)) "unlimited")
+               (if processes (princ-to-string processes) "as-is")
+               (if descriptors (princ-to-string descriptors) "as-is")
+               program)
+         arguments))
+
 (defun sandbox-arguments (program arguments seconds memory &key seccomp files environment directories writable overlays
                                                               links (directory "/tmp") (file-limit *sandbox-file-limit*)
                                                               (processes *sandbox-process-limit*) (scratch t)
@@ -879,26 +905,7 @@ reading the system's directories, FILES once written, DIRECTORIES and
 OVERLAYS, and to writing in that directory and WRITABLE alone
 \(LANDLOCK-ARGUMENTS), and to the seccomp filter SECCOMP, handed to setpriv;
 nothing is shown or made for it then."
-  (let ((command (append (list "/bin/sh" "-c"
-                               ;; a number past the hard limit, or none, is held to it; any other failure stops the run
-                               (concatenate 'string "hold() { h=$(ulimit \"$1\" -H) || return; case $2 in "
-                                            "unlimited) [ \"$h\" = unlimited ] || set -- \"$1\" \"$h\";; "
-                                            "''|*[!0-9]*) ;; "
-                                            "*) [ \"$h\" = unlimited ] || [ \"$2\" -le \"$h\" ] || "
-                                            "set -- \"$1\" \"$h\";; "
-                                            "esac; ulimit \"$1\" \"$2\"; } && "
-                                            "ulimit -c 0 && hold -v \"$1\" && hold -t \"$2\" && hold -f \"$3\" && "
-                                            "{ [ \"$4\" = as-is ] || hold -u \"$4\" 2>/dev/null || "
-                                            "hold -p \"$4\"; } && "
-                                            "{ [ \"$5\" = as-is ] || ulimit -n \"$5\"; } && shift 5 && exec \"$@\"")
-                               "sh"
-                               (if memory (princ-to-string (ceiling memory 1024)) "unlimited")
-                               (if seconds (princ-to-string (max 1 (ceiling seconds))) "unlimited")
-                               (if file-limit (princ-to-string (ceiling file-limit 512)) "unlimited")
-                               (if processes (princ-to-string processes) "as-is")
-                               (if descriptors (princ-to-string descriptors) "as-is")
-                               program)
-                         arguments))
+  (let ((command (sandbox-limit-command program arguments seconds memory file-limit processes descriptors))
         ;; the last given for a name wins
         (environment (remove-duplicates (append (list (list "PATH" *sandbox-path*) (list "HOME" "/tmp")
                                                       (list "LC_ALL" "C.UTF-8"))
@@ -966,14 +973,14 @@ sandbox, at once: the first process of the sandbox, bwrap's child, whose end
 ends every process in it, then bwrap with its process group, which holds the
 sandbox's first process too while bwrap is still making the sandbox, and
 PROCESS itself, which is in the editor's own group when started to keep its
-terminal. Its end is waited for here, or, unless WAIT, on a thread of its own. Ended while
-systemd-run was still having its scope made, before it became bwrap, that
-scope is stopped then: the service manager would otherwise keep it, empty,
-for good. Any other program started is ended the same way, with what it
-started. The function given as ENDED to SANDBOX-START is called once, after
-PROCESS is signalled, whoever ends it. What was made for a program started
-in a process shut in already, and any program it left running, are taken
-away once it has ended (REMOVE-SHUT-IN-RUN)."
+terminal. Its end is waited for here, or, unless WAIT, on a thread of its
+own. Ended while systemd-run was still having its scope made, before it
+became bwrap, that scope is stopped then: the service manager would
+otherwise keep it, empty, for good. Any other program started is ended the
+same way, with what it started. The function given as ENDED to SANDBOX-START
+is called once, after PROCESS is signalled, whoever ends it. What was made
+for a program started in a process shut in already, and any program it left
+running, are taken away once it has ended (REMOVE-SHUT-IN-RUN)."
   (let ((unit (getf (sb-ext:process-plist process) :scope))
         (starting nil))
     (when (process-unreaped-p process)
@@ -1180,7 +1187,7 @@ something is at a path already or a directory of WRITABLE cannot be taken."
                (loop for (given . contents) in files
                      for path = (home-path given home)
                      for needed = (loop for parent = (parent-path path) then (parent-path parent)
-                                        until (path-kind parent :follow nil)
+                                        until (or (top-path-p parent) (path-kind parent :follow nil))
                                         collect (string-right-trim "/" parent))
                      for there = (string-right-trim "/" (parent-path (or (car (last needed)) path)))
                      do (unless (member there bases :test #'string=)
@@ -1258,10 +1265,10 @@ left open or made, on a processor the filter does not know."
   "Start bwrap at the path BWRAP on PROGRAM with ARGUMENTS, STDIN its input,
 shown FILES as SANDBOX-RUN has them, KEYS the rest of SANDBOX-ARGUMENTS's;
 with GUARDED, STDIN being a copy on the drive, under the seccomp filter that
-also keeps it from being made writable (SECCOMP-PROGRAM);
-the process, among the sandboxes running until it is ended (END-SANDBOX). In
-a scope whose memory is held to TOTAL (*SANDBOX-TOTAL-MEMORY* unless given)
-when systemd-run can make one. Its outputs are streams to read, or let go
+also keeps it from being made writable (SECCOMP-PROGRAM); in a scope whose
+memory is held to TOTAL (*SANDBOX-TOTAL-MEMORY* unless given) when
+systemd-run can make one. Returns the process, counted among the sandboxes
+running until it is ended (END-SANDBOX). Its outputs are streams to read, or let go
 when OUTPUTS is NIL. STARTED, when given, is called with the process as soon
 as it is counted, before anything can stop this thread, to keep it where the
 caller ends it.

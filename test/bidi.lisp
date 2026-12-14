@@ -16,6 +16,40 @@ and left-to-right text laid out as before.")
   "How many octets TEXT takes in UTF-8."
   (length (sb-ext:string-to-octets text :external-format :utf-8)))
 
+(defun bidi-levels (classes &key paragraph-level codes)
+  "The embedding level of each character of a paragraph whose bidirectional
+classes (CODE-BIDI-CLASS) are CLASSES, a simple vector, as a new vector of
+\(UNSIGNED-BYTE 8), and the paragraph's level as the second value
+\(RESOLVE-LEVELS): PARAGRAPH-LEVEL 0, 1, or NIL for its first letter's;
+CODES, the characters' codes, pairs the brackets."
+  (let* ((n (length classes))
+         (scratch (tuatara.display::bidi-scratch-room (tuatara.display::make-bidi-scratch) n)))
+    (replace (tuatara.display::bidi-scratch-classes scratch) classes)
+    (when codes (replace (tuatara.display::bidi-scratch-codes scratch) codes))
+    (let ((level (tuatara.display::resolve-levels scratch n paragraph-level :brackets codes)))
+      (values (subseq (tuatara.display::bidi-scratch-levels scratch) 0 n) level))))
+
+(defun line-levels (classes levels paragraph-level)
+  "The levels the characters of one line, of CLASSES at LEVELS, are shown at
+\(TUATARA.DISPLAY::FILL-LINE-LEVELS), as a new vector."
+  (let ((n (length classes)))
+    (tuatara.display::fill-line-levels classes levels n paragraph-level
+                                       (make-array n :element-type '(unsigned-byte 8)))))
+
+(defun visual-order (levels)
+  "The order a line of characters at LEVELS, as LINE-LEVELS gives them, is
+shown in from left to right (TUATARA.DISPLAY::FILL-VISUAL-ORDER), as a new vector of their
+indices."
+  (let ((n (length levels)))
+    (tuatara.display::fill-visual-order levels n (make-array n :element-type 'fixnum))))
+
+(defun bidi-cache-octets (cache)
+  "The octets what CACHE keeps takes, about: its paragraphs and the room they
+are worked out in."
+  (+ (tuatara.display::bidi-scratch-octets (tuatara.display::bidi-cache-scratch cache))
+     (loop for paragraph across (tuatara.display::bidi-cache-paragraphs cache)
+           sum (tuatara.display::paragraph-octets paragraph))))
+
 (defun bidi-case (line)
   "The levels and the order shown of LINE, written as a line of the Unicode
 conformance file BidiCharacterTest.txt, as Tuatara works them out and as the
@@ -30,11 +64,11 @@ order, worked out then wanted."
              (classes (map 'simple-vector #'tuatara.display::code-bidi-class codes))
              (removed (map 'list (lambda (class) (member class '(:lre :rle :lro :rlo :pdf :bn))) classes)))
         (multiple-value-bind (resolved paragraph-level)
-            (tuatara.display::bidi-levels classes :codes codes
+            (bidi-levels classes :codes codes
                                                   :paragraph-level (case (parse-integer direction) (0 0) (1 1)))
-          (let ((shown (tuatara.display::line-levels classes resolved paragraph-level)))
+          (let ((shown (line-levels classes resolved paragraph-level)))
             (values (loop for level across shown for gone in removed collect (if gone nil level))
-                    (loop for i across (tuatara.display::visual-order shown) unless (nth i removed) collect i)
+                    (loop for i across (visual-order shown) unless (nth i removed) collect i)
                     (numbers levels 10)
                     (numbers order 10))))))))
 
@@ -205,7 +239,7 @@ held by nothing else."
     (loop for start from 0 below 4000000 by 100000
           do (tuatara.display:layout rope (tuatara.text:rope-char-start rope start) 80 10 :wrap t :direction :auto
                                      :bidi cache))
-    (let ((octets (tuatara.display::bidi-cache-octets cache)))
+    (let ((octets (bidi-cache-octets cache)))
       (true (< octets (* 16 1024 1024)) "~:d octets kept" octets)))
   ;; a text no longer shown is not kept: the paragraphs let go of it, and it can be collected
   (let* ((cache (tuatara.display:make-bidi-cache))
@@ -274,7 +308,19 @@ held by nothing else."
     (is string= (letters #x628 #x62A #x643 " " #x628 #x62A #x643)
         (string-left-trim " " (tuatara.display:row-string row))))
   ;; a lone letter, and stored order: left as it is
-  (is string= (letters "a " #x628) (tuatara.display:joined-arabic (letters "a " #x628) '())))
+  (is string= (letters "a " #x628) (tuatara.display:joined-arabic (letters "a " #x628) '()))
+  ;; a word partly marked, a match on half of it: joined whole all the same
+  (let ((word (letters #x627 #x628 #x62D #x631 #x628 #x645)))
+    (is string= (letters #xFE8E #xFE92 #xFEA3 #xFEAE #xFE92 #xFEE3)
+        (tuatara.display:joined-arabic word '((0 6 (:right-to-left)))))
+    (is string= (letters #xFE8E #xFE92 #xFEA3 #xFEAE #xFE92 #xFEE3)
+        (tuatara.display:joined-arabic word '((0 2 (:right-to-left)) (2 6 (:right-to-left :match)))))
+    (is string= (letters #xFE8E #xFE92 #xFEA3 #xFEAE #xFE92 #xFEE3)
+        (tuatara.display:joined-arabic word '((0 2 (:right-to-left)) (2 4 (:right-to-left :match))
+                                              (4 6 (:right-to-left))))))
+  ;; Persian letters join as Arabic ones do: پیچ, peh, Farsi yeh and tcheh
+  (is string= (letters #xFB7B #xFBFF #xFB58)
+      (tuatara.display:joined-arabic (letters #x686 #x6CC #x67E) '((0 3 (:right-to-left))))))
 
 (define-test (bidi clicks-and-moves-left-of-a-line)
   ;; left of a line written from right to left set against the right edge: its end, as a click or a move takes it
@@ -324,6 +370,6 @@ held by nothing else."
     (false wrong "isolates given the wrong direction: ~s" (first wrong)))
   ;; a paragraph of nothing but such isolates, none of them ended, is worked out in time growing with its length
   (let ((start (get-internal-real-time)))
-    (tuatara.display::bidi-levels (make-array 40000 :initial-element :fsi))
+    (bidi-levels (make-array 40000 :initial-element :fsi))
     (let ((seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
       (true (< seconds 0.3) "~,2f s for 40000 isolates" seconds))))

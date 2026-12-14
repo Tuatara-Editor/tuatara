@@ -64,10 +64,6 @@ to offer again first.")
 (define-state-list *chosen-paths* "chosen-paths" 'parse-absolute-path-line 'escape-path '*chosen-paths-kept*
   :line-key 'parse-absolute-path-line)
 
-(defun chosen-paths-file ()
-  "Where the files and directories chosen lately are kept: in the state directory."
-  (state-list-path *chosen-paths*))
-
 (defun chosen-paths ()
   "The files and directories chosen lately in the questions for them (\\[find-file],
 \\[rimu] and the rest), native names, the latest first, with what other
@@ -1313,7 +1309,11 @@ count, read-only when it is positive, editable when it is zero or less."
     (message "Read-only mode ~:[off~;on~]" now)))
 
 (defvar *after-save-functions* '()
-  "Functions called with the buffer after it is saved.")
+  "Functions called with a buffer once it has been saved, on the editor's
+thread, when the save, made in the background, is taken in: only when the
+save was done, not when it failed or was stopped, and only while the buffer
+is still there (not killed meanwhile). Each is called in turn, an error in
+one reported and the others called still.")
 
 (defvar *before-save-functions* '()
   "Functions called with the buffer just before it is saved; what they change

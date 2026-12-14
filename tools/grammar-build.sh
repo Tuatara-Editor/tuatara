@@ -104,21 +104,28 @@ grammar_subpath() {
 # .git to write, of which only the parser and what goes with it are taken
 # back; without bwrap, nothing is generated.
 generate_parser() {
-  local dir="$1" cli="$2" copy="$1.generate" file
+  local dir="$1" cli="$2" copy="$1.generate" file top_dir top real
+  local files=(parser.c grammar.json node-types.json tree_sitter/parser.h tree_sitter/alloc.h tree_sitter/array.h)
   if ! command -v bwrap >/dev/null; then
     echo "No bwrap (bubblewrap) to run the grammar.js of $dir shut in: nothing is compiled." >&2
     exit 1
   fi
-  # nothing is removed or written through a link of the checkout: src or
-  # src/tree_sitter there may be one that a hostile repository commits, which
-  # would take the file elsewhere
-  local top_dir
+  # nothing is removed or written through a link of the checkout: src,
+  # src/tree_sitter or a file taken back may be one that a hostile repository
+  # commits, which would take the file elsewhere; the grammar's program runs
+  # with only the copy to write in, so the checkout is as checked here until
+  # the files are taken back
   top_dir="$(realpath -- "$dir")"
-  if [ -L "$dir/src" ] || [ -L "$dir/src/tree_sitter" ] ||
-     [ "$(realpath -m -- "$dir/src/parser.c")" != "$top_dir/src/parser.c" ]; then
+  if [ -L "$dir/src" ] || [ -L "$dir/src/tree_sitter" ]; then
     echo "$dir/src is, or holds, a link: the parser of $dir is not generated." >&2
     exit 1
   fi
+  for file in "${files[@]}"; do
+    if [ "$(realpath -m -- "$dir/src/$file")" != "$top_dir/src/$file" ]; then
+      echo "$dir/src/$file is, or lies behind, a link: the parser of $dir is not generated." >&2
+      exit 1
+    fi
+  done
   # each step is checked here: a caller may run this left of || or &&, where
   # set -e is off
   if ! { rm -rf "$copy" && mkdir -p "$copy" && rm -f "$dir/src/parser.c" &&
@@ -134,22 +141,13 @@ generate_parser() {
     echo "The parser of $dir could not be generated from its grammar.js: nothing is compiled." >&2
     exit 1
   fi
-  # only plain files within the copy, reached through no link: a link the
-  # program made (src, src/tree_sitter or the file) would read one of the host
-  local real top
+  # only plain files within the copy, reached through no link, are taken
+  # back: a link the program made (src, src/tree_sitter or the file) would
+  # read one of the host
   top="$(realpath -- "$copy")"
-  # and into no link of the checkout either
-  local target
-  for file in parser.c grammar.json node-types.json tree_sitter/parser.h tree_sitter/alloc.h tree_sitter/array.h; do
+  for file in "${files[@]}"; do
     real="$(realpath -e -- "$copy/src/$file" 2>/dev/null)" || continue
     if [ "$real" = "$top/src/$file" ] && [ -f "$real" ] && [ ! -L "$copy/src/$file" ]; then
-      target="$(realpath -m -- "$dir/src/$file")"
-      if [ "$target" != "$top_dir/src/$file" ] || [ -L "$dir/src" ] || [ -L "$dir/src/tree_sitter" ] ||
-         [ -L "$dir/src/$file" ]; then
-        rm -rf "$copy"
-        echo "$dir/src/$file is, or lies behind, a link: the parser of $dir is not taken from the copy." >&2
-        exit 1
-      fi
       if ! { mkdir -p "$(dirname "$dir/src/$file")" && cp --remove-destination -- "$real" "$dir/src/$file"; }; then
         rm -rf "$copy"
         echo "$dir/src/$file could not be written: nothing is compiled." >&2

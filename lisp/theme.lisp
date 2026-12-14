@@ -424,14 +424,14 @@ say a note or give help: as information is marked in text." :inherit :info)
 
 ;;; CSV and other delimited data: one colour per column, cycling
 
-(define-face :csv-column-0 "Delimited data: the 1st, 9th, 17th ... column")
-(define-face :csv-column-1 "Delimited data: the 2nd, 10th, 18th ... column" :fg :red)
-(define-face :csv-column-2 "Delimited data: the 3rd, 11th, 19th ... column" :fg :green)
-(define-face :csv-column-3 "Delimited data: the 4th, 12th, 20th ... column" :fg :yellow)
-(define-face :csv-column-4 "Delimited data: the 5th, 13th, 21st ... column" :fg :blue)
-(define-face :csv-column-5 "Delimited data: the 6th, 14th, 22nd ... column" :fg :magenta)
-(define-face :csv-column-6 "Delimited data: the 7th, 15th, 23rd ... column" :fg :cyan)
-(define-face :csv-column-7 "Delimited data: the 8th, 16th, 24th ... column" :fg :bright-black)
+(define-face :csv-column-0 "Delimited data: the 1st, 9th, 17th ... column.")
+(define-face :csv-column-1 "Delimited data: the 2nd, 10th, 18th ... column." :fg :red)
+(define-face :csv-column-2 "Delimited data: the 3rd, 11th, 19th ... column." :fg :green)
+(define-face :csv-column-3 "Delimited data: the 4th, 12th, 20th ... column." :fg :yellow)
+(define-face :csv-column-4 "Delimited data: the 5th, 13th, 21st ... column." :fg :blue)
+(define-face :csv-column-5 "Delimited data: the 6th, 14th, 22nd ... column." :fg :magenta)
+(define-face :csv-column-6 "Delimited data: the 7th, 15th, 23rd ... column." :fg :cyan)
+(define-face :csv-column-7 "Delimited data: the 8th, 16th, 24th ... column." :fg :bright-black)
 (define-face :csv-separator "Delimited data coloured sparsely (set-colouring): the separators between fields."
   :fg :cyan)
 
@@ -720,6 +720,7 @@ steel-blue mode line. From the Ao theme by the same author."
   (:diagnostic-info :underline-colour blue) (:diagnostic-hint :underline-colour brown)
   (:csv-column-0 :fg text) (:csv-column-1 :fg red) (:csv-column-2 :fg green)
   (:csv-column-3 :fg yellow) (:csv-column-4 :fg blue) (:csv-column-5 :fg magenta)
+  (:csv-column-6 :fg orange) (:csv-column-7 :fg blue-cooler) (:csv-separator :fg orange)
   (:org-level-1 :inherit nil :bold t :fg blue-cooler) (:org-level-2 :inherit nil :bold t :fg blue)
   (:org-level-3 :inherit nil :bold t :fg blue-warmer) (:org-level-4 :inherit nil :bold t :fg blue-cooler)
   (:org-level-5 :inherit nil :bold t :fg blue) (:org-level-6 :inherit nil :bold t :fg blue-warmer)
@@ -758,8 +759,7 @@ steel-blue mode line. From the Ao theme by the same author."
   (:org-property-value :fg blue-cooler)
   (:org-table :fg blue-cooler)
   (:org-formula :dim nil :fg text-alt) (:org-checkbox :bold nil :fg yellow) (:org-footnote :inherit nil :fg link)
-  (:org-latex-and-related :fg magenta-faint) (:org-cite :inherit nil :fg link) (:org-hide :dim nil :fg ground)
-  (:csv-column-6 :fg orange) (:csv-column-7 :fg blue-cooler) (:csv-separator :fg orange))
+  (:org-latex-and-related :fg magenta-faint) (:org-cite :inherit nil :fg link) (:org-hide :dim nil :fg ground))
 
 (define-theme ao-light
   "Ao, light: the same palette worked for a white ground, every accent darkened

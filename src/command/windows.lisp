@@ -276,9 +276,9 @@ side when the screen has *SPLIT-WIDTH-THRESHOLD* columns, else the only window
 on it, the others closed; their buffers stay. :nowhere is not shown at all.
 
 SIZE is how big a new window is: a fraction of the screen's height, or width
-for :beside, :left and :right (0.3), a number of rows of text or of columns
-\(12), or :fit, as many rows as the buffer has lines, up to half the screen.
-Half of what is split when not given.
+for :beside, :left and :right, above 0 and below 1 (0.3), a whole number of
+rows of text or of columns (12), or :fit, as many rows as the buffer has
+lines, up to half the screen. Half of what is split when not given.
 
 KEEP true keeps the window for these buffers: the next of them is shown there,
 no other buffer is, and quitting it (q) closes it. SELECT true moves the focus
@@ -293,7 +293,7 @@ to the window.
         (refuse "~s names no buffers: use a name, a kind such as :help, or a major mode." item)))
     (unless (member place *places*)
       (refuse "~s is no place; use one of ~{~(~s~)~^ ~}." place *places*))
-    (unless (or (null size) (eq size :fit) (and (realp size) (plusp size)))
+    (unless (typep size '(or null (eql :fit) (integer 1) (real (0) (1))))
       (refuse "~s is no size; use a fraction such as 0.3, a number of rows or columns, or :fit." size))
     (let ((rule (make-buffer-place which place size keep select)))
       (setf *buffer-places* (cons rule (remove which *buffer-places* :key #'buffer-place-which :test #'equal)))

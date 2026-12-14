@@ -50,7 +50,8 @@ plist of :KIND (:INSERTED, :DELETED or :FORMAT), :AUTHOR, :DATE and :TEXT.")
 (defvar *odf-inserted* nil
   "While an OpenDocument text is read, the text written within its tracked
 insertions, in order, an adjustable string: each insertion's text the
-stretch of it from its change's :FROM to its :TO.")
+stretch of it from its change's :FROM to its :TO, as much of it as is shown
+\(ODF-NOTE-INSERTED).")
 
 (defvar *odf-note-numbers* nil
   "While an OpenDocument text is read, how many footnotes, endnotes and
@@ -84,7 +85,8 @@ numbered levels."
       (let ((tree (docx-reading-part part)))
         (dolist (style (and tree (append (xml-find-all tree "style:style") (xml-find-all tree "text:list-style"))))
           (let ((text (xml-child style "style:text-properties"))
-                (look '()))
+                (look '())
+                (unset '()))
             (when text
               (flet ((on (name)
                        (let ((v (xml-attribute text name)))
@@ -101,9 +103,17 @@ numbered levels."
                         ((or (uiop:string-prefix-p "super" position) (cl-ppcre:scan "^[1-9]" position))
                          (push :superscript look))
                         ((or (uiop:string-prefix-p "sub" position) (uiop:string-prefix-p "-" position))
-                         (push :subscript look))))))
+                         (push :subscript look))))
+                ;; what the style says is off, which a style it is based on may have on
+                (loop for (name key) in '(("fo:font-weight" :bold) ("fo:font-style" :italic)
+                                          ("style:text-underline-style" :underline)
+                                          ("style:text-line-through-style" :strike) ("text:display" :hidden))
+                      when (and (xml-attribute text name) (not (member key look))) do (push key unset))
+                (when (and (xml-attribute text "style:text-position")
+                           (not (member :superscript look)) (not (member :subscript look)))
+                  (setf unset (list* :superscript :subscript unset)))))
             (setf (gethash (xml-attribute style "style:name") styles)
-                  (list :look look
+                  (list :look look :unset unset
                         :name (or (xml-attribute style "style:display-name") (xml-attribute style "style:name"))
                         :parent (xml-attribute style "style:parent-style-name")
                         :hidden (some (lambda (p)
@@ -121,6 +131,14 @@ numbered levels."
 from the style it is based on when it says nothing itself."
   (let ((style (and name (< depth 8) (gethash name *odf-styles*))))
     (and style (or (getf style key) (odf-style (getf style :parent) key (1+ depth))))))
+
+(defun odf-style-look (name &optional (depth 0))
+  "The look of text in the style NAME, a list of :BOLD :ITALIC and the like: that
+of the style it is based on, but for what the style itself turns off, and what
+it turns on."
+  (let ((style (and name (< depth 8) (gethash name *odf-styles*))))
+    (and style (union (getf style :look)
+                      (set-difference (odf-style-look (getf style :parent) (1+ depth)) (getf style :unset))))))
 
 (defun odf-style-named-p (name shown)
   "True when the style NAME, or one it is based on, is shown by the name SHOWN (Title)."
@@ -164,23 +182,19 @@ comment and when, and what is not text left out."
   "What the frame FRAME (a picture, a text box, an embedded object) is, as words in brackets."
   (let ((image (first (xml-find-all frame "draw:image")))
         (box (first (xml-find-all frame "draw:text-box")))
-        (alt (let ((words (find-if (lambda (w) (and w (plusp (length w))))
-                                   (list (let ((t1 (first (xml-find-all frame "svg:desc")))) (and t1 (xml-all-text t1)))
-                                         (let ((t2 (first (xml-find-all frame "svg:title"))))
-                                           (and t2 (xml-all-text t2)))
-                                         (xml-attribute frame "draw:name")))))
-               (and words (org-safe-line (office-value words))))))
-    (cond (box (format nil "[text box: ~a]" (org-safe-line (office-value (string-trim " " (odf-plain-text box))))))
-          (image (format nil "[picture~@[ ~a~]~@[: ~a~]]" (let ((href (xml-attribute image "xlink:href")))
-                                                            (and href (org-safe-line (office-value href))))
-                         alt))
+        (alt (find-if (lambda (w) (and w (plusp (length w))))
+                      (list (let ((t1 (first (xml-find-all frame "svg:desc")))) (and t1 (xml-all-text t1)))
+                            (let ((t2 (first (xml-find-all frame "svg:title")))) (and t2 (xml-all-text t2)))
+                            (xml-attribute frame "draw:name")))))
+    (cond (box (format nil "[text box: ~a]" (office-line (string-trim " " (odf-plain-text box)))))
+          (image (office-picture-words (xml-attribute image "xlink:href") alt))
           ((or (xml-find-all frame "draw:object") (xml-find-all frame "draw:object-ole"))
            (format nil "[an embedded object~@[: ~a~]]"
                    (let* ((object (or (first (xml-find-all frame "draw:object-ole"))
                                       (first (xml-find-all frame "draw:object"))))
                           (href (xml-attribute object "xlink:href")))
-                     (and href (plusp (length href)) (org-safe-line href)))))
-          (t (format nil "[a drawing~@[: ~a~]]" alt)))))
+                     (and href (plusp (length href)) (office-line href)))))
+          (t (format nil "[a drawing~@[: ~a~]]" (and alt (office-line alt)))))))
 
 (defun odf-comment (annotation)
   "The comment ANNOTATION (office:annotation) of the file being read, as a list
@@ -197,88 +211,103 @@ ELEMENT (a conditional text or a field hiding its paragraph) and the words it
 shows when the condition holds and when it does not, each as a value of the
 note shows it."
   (format out control
-          (org-safe-line (office-value (or (xml-attribute element "text:condition") "")))
-          (org-safe-line (office-value (or (xml-attribute element "text:string-value-if-true") "")))
-          (org-safe-line (office-value (or (xml-attribute element "text:string-value-if-false") "")))))
+          (office-line (or (xml-attribute element "text:condition") ""))
+          (office-line (or (xml-attribute element "text:string-value-if-true") ""))
+          (office-line (or (xml-attribute element "text:string-value-if-false") ""))))
+
+(defun odf-note-inserted (words)
+  "Add WORDS, written within tracked insertions, to *ODF-INSERTED*: only while
+an insertion still open shows more of its text (*OFFICE-VALUE-LENGTH-LIMIT*)."
+  (when (some (lambda (id)
+                (< (- (fill-pointer *odf-inserted*) (getf (gethash id *odf-changes*) :from 0))
+                   *office-value-length-limit*))
+              *odf-open-changes*)
+    (loop for c across words do (vector-push-extend c *odf-inserted*))))
 
 (defun odf-read-inline (node out)
   "Write the text, spans, links, notes and comments of NODE (a paragraph or
-heading, or what it holds) to OUT as Org text."
-  (dolist (child (xml-children node))
-    (if (stringp child)
-        (let ((words (cl-ppcre:regex-replace-all "\\s+" child " ")))
-          (write-string (org-escaped-words words) out)
-          (when *odf-open-changes*
-            (loop for c across words do (vector-push-extend c *odf-inserted*))))
-        (let ((name (xml-name child)))
-          (cond
-            ((string= name "text:s") (odf-write-spaces child out))
-            ((string= name "text:tab") (write-char #\Tab out))
-            ((string= name "text:line-break") (format out "\\\\~%"))
-            ((string= name "text:span")
-             (write-string (docx-read-marked (with-output-to-string (s) (odf-read-inline child s))
-                                             (odf-style (xml-attribute child "text:style-name") :look))
-                           out))
-            ((string= name "text:a")
-             (let ((words (with-output-to-string (s) (odf-read-inline child s)))
-                   (target (xml-attribute child "xlink:href")))
-               (if (and target (plusp (length words)) (not (uiop:string-prefix-p "#" target)))
-                   (write-string (org-safe-link target words) out)
-                   (write-string words out))))
-            ((string= name "text:note")
-             ;; footnotes 1, 2...; endnotes e1, e2...; comments c1, c2...
-             (let ((label (if (equal (xml-attribute child "text:note-class") "endnote")
-                              (format nil "e~d" (incf (getf *odf-note-numbers* :endnote 0)))
-                              (format nil "~d" (incf (getf *odf-note-numbers* :footnote 0))))))
-               (push (cons label (org-safe-line
-                                  (office-value (string-trim " " (odf-plain-text (or (xml-child child "text:note-body")
-                                                                                     child))))))
-                     *odf-notes*)
-               (format out "[fn:~a]" label)))
-            ((string= name "office:annotation")
-             (let ((label (format nil "c~d" (incf (getf *odf-note-numbers* :comment 0)))))
-               (destructuring-bind (author date words) (odf-comment child)
-                 (push (cons label (format nil "Comment by ~a~@[, ~a~]: ~a"
-                                           (org-safe-line (office-value (or author "someone")))
-                                           (and date (org-safe-line (office-value date)))
-                                           (org-safe-line (office-value words))))
-                       *odf-notes*))
-               (format out "[fn:~a]" label)))
-            ((string= name "text:change-start")
-             (let* ((id (xml-attribute child "text:change-id")) (change (gethash id *odf-changes*)))
-               (when change
-                 (setf (getf change :from) (fill-pointer *odf-inserted*) (getf change :to) nil
-                       (gethash id *odf-changes*) change)
-                 (push id *odf-open-changes*))))
-            ((string= name "text:change-end")
-             (let* ((id (xml-attribute child "text:change-id")) (change (gethash id *odf-changes*)))
-               (when (and change (member id *odf-open-changes* :test #'equal))
-                 (setf (getf change :to) (fill-pointer *odf-inserted*) (gethash id *odf-changes*) change)
-                 (setf *odf-open-changes* (remove id *odf-open-changes* :test #'equal)))))
-            ((string= name "text:change")
-             (let ((change (gethash (xml-attribute child "text:change-id") *odf-changes*)))
-               (when (and change (eq (getf change :kind) :deleted) (plusp (length (getf change :text))))
-                 (write-string (docx-read-marked (org-escaped-words (getf change :text)) '(:strike)) out))))
-            ((string= name "text:hidden-text")
-             (format out "[hidden: ~a]" (org-safe-line (or (xml-attribute child "text:string-value") ""))))
-            ((string= name "text:conditional-text")
-             (odf-read-inline child out)
-             (odf-write-condition child " [conditional text, when ~a: ~a; else: ~a]" out))
-            ((string= name "text:hidden-paragraph")
-             (odf-write-condition child "[this paragraph hidden when ~a]" out))
-            ((member name '("draw:frame" "draw:custom-shape" "draw:rect" "draw:ellipse" "draw:g") :test #'string=)
-             (write-string (odf-frame-words child) out))
-            ((member name
-                     '("text:bookmark"
-                       "text:bookmark-start"
-                       "text:bookmark-end"
-                       "text:soft-page-break"
-                       "text:reference-mark"
-                       "text:reference-mark-start" "text:reference-mark-end" "office:annotation-end"
-                       "text:alphabetical-index-mark"
-                       "text:toc-mark" "text:user-index-mark")
-                     :test #'string=))
-            (t (odf-read-inline child out)))))))
+heading, or what it holds) to OUT as Org text. Neighbouring pieces of one look
+are marked as one."
+  (let ((runs (make-marked-runs out)))
+    (dolist (child (xml-children node))
+      (cond ((stringp child)
+             (let ((words (cl-ppcre:regex-replace-all "\\s+" child " ")))
+               (marked-run runs (org-escaped-words words) '())
+               (when *odf-open-changes* (odf-note-inserted words))))
+            ((string= (xml-name child) "text:span")
+             (marked-run runs (with-output-to-string (s) (odf-read-inline child s))
+                         (odf-style-look (xml-attribute child "text:style-name"))))
+            (t (marked-runs-end runs)
+               (odf-read-inline-element child (xml-name child) out))))
+    (marked-runs-end runs)))
+
+(defun odf-read-inline-element (child name out)
+  "Write the element CHILD of a paragraph, named NAME and neither text nor a
+span, to OUT as ODF-READ-INLINE does."
+  (cond
+    ((string= name "text:s") (odf-write-spaces child out))
+    ((string= name "text:tab") (write-char #\Tab out))
+    ((string= name "text:line-break") (format out "\\\\~%"))
+    ((string= name "text:a")
+     (let ((words (with-output-to-string (s) (odf-read-inline child s)))
+           (target (xml-attribute child "xlink:href")))
+       (if (and target (plusp (length words)) (not (uiop:string-prefix-p "#" target)))
+           (write-string (org-safe-link (office-value target) words) out)
+           (write-string words out))))
+    ((string= name "text:note")
+     ;; footnotes 1, 2...; endnotes e1, e2...; comments c1, c2...
+     (let ((label (if (equal (xml-attribute child "text:note-class") "endnote")
+                      (format nil "e~d" (incf (getf *odf-note-numbers* :endnote 0)))
+                      (format nil "~d" (incf (getf *odf-note-numbers* :footnote 0))))))
+       (push (cons label (org-safe-line
+                          (office-value (string-trim " " (odf-plain-text (or (xml-child child "text:note-body")
+                                                                             child))))))
+             *odf-notes*)
+       (format out "[fn:~a]" label)))
+    ((string= name "office:annotation")
+     (let ((label (format nil "c~d" (incf (getf *odf-note-numbers* :comment 0)))))
+       (destructuring-bind (author date words) (odf-comment child)
+         (push (cons label (format nil "Comment by ~a~@[, ~a~]: ~a"
+                                   (office-line (or author "someone"))
+                                   (and date (office-line date))
+                                   (office-line words)))
+               *odf-notes*))
+       (format out "[fn:~a]" label)))
+    ((string= name "text:change-start")
+     (let* ((id (xml-attribute child "text:change-id")) (change (gethash id *odf-changes*)))
+       (when change
+         (setf (getf change :from) (fill-pointer *odf-inserted*) (getf change :to) nil
+               (gethash id *odf-changes*) change)
+         (push id *odf-open-changes*))))
+    ((string= name "text:change-end")
+     (let* ((id (xml-attribute child "text:change-id")) (change (gethash id *odf-changes*)))
+       (when (and change (member id *odf-open-changes* :test #'equal))
+         (setf (getf change :to) (fill-pointer *odf-inserted*) (gethash id *odf-changes*) change)
+         (setf *odf-open-changes* (remove id *odf-open-changes* :test #'equal)))))
+    ((string= name "text:change")
+     (let ((change (gethash (xml-attribute child "text:change-id") *odf-changes*)))
+       (when (and change (eq (getf change :kind) :deleted) (plusp (length (getf change :text))))
+         (write-string (docx-read-marked (org-escaped-words (getf change :text)) '(:strike)) out))))
+    ((string= name "text:hidden-text")
+     (format out "[hidden: ~a]" (office-line (or (xml-attribute child "text:string-value") ""))))
+    ((string= name "text:conditional-text")
+     (odf-read-inline child out)
+     (odf-write-condition child " [conditional text, when ~a: ~a; else: ~a]" out))
+    ((string= name "text:hidden-paragraph")
+     (odf-write-condition child "[this paragraph hidden when ~a]" out))
+    ((member name '("draw:frame" "draw:custom-shape" "draw:rect" "draw:ellipse" "draw:g") :test #'string=)
+     (write-string (odf-frame-words child) out))
+    ((member name
+             '("text:bookmark"
+               "text:bookmark-start"
+               "text:bookmark-end"
+               "text:soft-page-break"
+               "text:reference-mark"
+               "text:reference-mark-start" "text:reference-mark-end" "office:annotation-end"
+               "text:alphabetical-index-mark"
+               "text:toc-mark" "text:user-index-mark")
+             :test #'string=))
+    (t (odf-read-inline child out))))
 
 ;;; Blocks
 
@@ -383,7 +412,7 @@ text, a section, a cell, a header) to OUT as Org text."
             ((string= name "text:p")
              (let* ((style (xml-attribute child "text:style-name"))
                     (text (string-trim '(#\Space #\Tab) (with-output-to-string (s) (odf-read-inline child s))))
-                    (text (docx-read-marked text (and (member :hidden (odf-style style :look)) '(:hidden)))))
+                    (text (docx-read-marked text (and (member :hidden (odf-style-look style)) '(:hidden)))))
                (office-spend (length text))
                (cond ((zerop (length text)))
                      ((odf-style-named-p style "Title") (format out "#+title: ~a~%~%" (org-safe-line text :escaped t)))
@@ -392,13 +421,13 @@ text, a section, a cell, a header) to OUT as Org text."
             ((string= name "table:table") (odf-read-table child out))
             ((and (string= name "text:section") (member (xml-attribute child "text:display") '("none" "condition")
                                                          :test #'equal))
-             (let ((section (org-safe-line (office-value (or (xml-attribute child "text:name") ""))))
+             (let ((section (office-line (or (xml-attribute child "text:name") "")))
                    (condition (xml-attribute child "text:condition")))
                ;; its name is written twice, before and after
                (office-spend (length section))
                (format out "[hidden section ~a~:[~;, shown when ~a~]:]~%~%" section
                        (equal (xml-attribute child "text:display") "condition")
-                       (org-safe-line (office-value (or condition ""))))
+                       (office-line (or condition "")))
                (odf-read-block child out)
                (format out "[end of hidden section ~a]~%~%" section)))
             ((member name '("draw:frame" "draw:custom-shape" "draw:g") :test #'string=)
@@ -453,11 +482,11 @@ file's page styles, when they have any."
                                                   ("style:footer-first" . "Footer, first page"))
                                 :test #'equal))))
           (when kind
-            (let ((text (org-safe-line (office-value (string-trim " " (odf-plain-text part))))))
+            (let ((text (office-line (string-trim " " (odf-plain-text part)))))
               (when (plusp (length text))
                 (push (format nil "- ~a (page style ~a) :: ~a~%" kind
-                              (org-safe-term (office-value (or (xml-attribute page "style:display-name")
-                                                               (xml-attribute page "style:name") "")))
+                              (office-term (or (xml-attribute page "style:display-name")
+                                                               (xml-attribute page "style:name") ""))
                               text)
                       lines)))))))
     (when lines (format out "* Headers and footers~%~{~a~}~%" (nreverse lines)))))

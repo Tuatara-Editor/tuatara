@@ -66,7 +66,7 @@ undo. Returns where the entry begins and where it ends (octets), two values."
          (entry (org-tags-aligned (org-shift-levels (ensure-final-newline entry)
                                                     (if (and level top) (- (1+ level) top) 0))))
          (size (length chars))
-         (newline (if (and (plusp size) (char/= (char chars (1- size)) #\Newline)) (string #\Newline) "")))
+         (newline (org-text-lead-newline chars size)))
     ;; BEFORE goes in first at AT, then the entry
     (flet ((put (at before entry)
              (org-replace-chars parse at at (concatenate 'string before entry))
@@ -153,12 +153,13 @@ END octets of it) left out."
                          collect (let ((target (list* :olp path olp)))
                                    (make-candidate (org-olp-text target) :value (list target position)))))))
 
-(defun org-read-refile-target (prompt buffer &key exclude)
-  "Ask with PROMPT for a heading *ORG-REFILE-TARGETS* offers from BUFFER; its
-target (:olp FILE TITLE ...), and as a second value the character it begins
-at, which tells it from another of the same titles."
+(defun org-read-refile-target (prompt buffer &key exclude details)
+  "Ask with PROMPT, DETAILS (a string) shown beside it, for a heading
+*ORG-REFILE-TARGETS* offers from BUFFER; its target (:olp FILE TITLE ...), and
+as a second value the character it begins at, which tells it from another of
+the same titles."
   (let* ((candidates (org-refile-candidates buffer :exclude exclude))
-         (chosen (completing-read prompt candidates :require-match t)))
+         (chosen (completing-read prompt candidates :require-match t :details details)))
     (if (and (consp chosen) (consp (first chosen)) (eq (first (first chosen)) :olp))
         (values (first chosen) (second chosen))
         (refuse "No heading chosen"))))
@@ -239,7 +240,7 @@ agenda saves its files. With \\[universal-argument], go to the heading chosen in
                (lambda ()
                  (multiple-value-list
                   (org-read-refile-target
-                   (format nil "Refile “~a” to: " (org-property headline :raw-value)) buffer
+                   "Refile to: " buffer :details (format nil "Refiling “~a”." (org-property headline :raw-value))
                    :exclude (list parse (org-parse-octet parse (org-node-begin headline))
                                   (org-parse-octet parse (org-node-end headline))))))
                "The headline is no longer there: nothing refiled")

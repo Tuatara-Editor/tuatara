@@ -1,5 +1,4 @@
-;;;; lisp/viewers/office-view.lisp --- Word, Excel and PowerPoint documents opened safely: as their pages, or read as
-;;;; text.
+;;;; lisp/viewers/office-view.lisp --- Office documents opened safely: as their pages, or read as text.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; An Office document opened is shown as its pages: a Word document

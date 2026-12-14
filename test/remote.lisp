@@ -2273,3 +2273,17 @@ as messages from an editor; the client."
       (tuatara.frontend::read-message inbox)
       (let ((key (tuatara.frontend:event-key (tuatara.frontend::take-event inbox nil))))
         (is equal '(-2 -3) (list (tuatara.frontend:key-column key) (tuatara.frontend:key-row key)))))))
+
+(define-test (remote request-past-its-bounds-cut)
+  ;; a request naming more variables and files to compare than the editor takes is cut, never malformed
+  (let ((box (tuatara.frontend::make-outbox)))
+    (tuatara.frontend::put-request box (tuatara.frontend:make-request
+                                        :directory "/"
+                                        :environment (loop for i below 200 collect (cons (format nil "V~d" i) "x"))
+                                        :diff (list "/a" "/b" "/c")))
+    (let ((inbox (tuatara.frontend::make-inbox nil :client :octets (tuatara.frontend::outbox-octets box)
+                                                        :end (tuatara.frontend::outbox-fill box))))
+      (setf (tuatara.frontend::inbox-stop inbox) (tuatara.frontend::outbox-fill box))
+      (let ((request (tuatara.frontend::take-request inbox)))
+        (is = 128 (length (tuatara.frontend:request-environment request)))
+        (is equal '("/a" "/b") (tuatara.frontend:request-diff request))))))

@@ -203,10 +203,12 @@ pair holds, and whether the pair was taken off."
     (multiple-value-bind (positions off) (wrap-spans buffer (list (list start end)) open close)
       (values (aref positions 0) off))))
 
-(defun pair-needs-space-p (char)
-  "True when a pair inserted next to CHAR is set apart from it by a space:
-next to a letter, a digit or the other side of a pair."
-  (and char (or (word-char-p char) (member char '(#\) #\] #\} #\( #\[ #\{ #\")))))
+(defun pair-needs-space-p (char side)
+  "True when a pair inserted next to CHAR is set apart from it by a space,
+CHAR standing on SIDE of it, :BEFORE or :AFTER: a letter, a digit or a double
+quote on either side, a closing bracket before it or an opening one after it."
+  (and char (or (word-char-p char) (char= char #\")
+                (find char (if (eq side :before) ")]}" "([{")))))
 
 (define-command insert-pair ()
   "Put the pair of the delimiter of the key pressed around the region (\\`M-('
@@ -223,14 +225,13 @@ The pairs are *PAIR-DELIMITERS*."
         (let ((at (wrap-between buffer (first region) (second region) char)))
           (setf (tuatara.buffer:buffer-mark-active-p buffer) nil)
           (goto at))
-        (let* ((p (point))
-               (open (string (nth-value 0 (wrap-pair char))))
-               (close (string (nth-value 1 (wrap-pair char))))
-               (before (and (pair-needs-space-p (buffer-char-before buffer p)) " "))
-               (after (and (pair-needs-space-p (tuatara.buffer:buffer-char-at buffer p)) " "))
-               (text (format nil "~@[~a~]~a~a~@[~a~]" before open close after)))
-          (tuatara.buffer:buffer-insert buffer p text)
-          (goto (+ p (tuatara.text:string-octet-length (format nil "~@[~a~]~a" before open))))))))
+        (multiple-value-bind (open close) (wrap-pair char)
+          (let* ((p (point))
+                 (before (and (pair-needs-space-p (buffer-char-before buffer p) :before) " "))
+                 (after (and (pair-needs-space-p (tuatara.buffer:buffer-char-at buffer p) :after) " "))
+                 (text (format nil "~@[~a~]~c~c~@[~a~]" before open close after)))
+            (tuatara.buffer:buffer-insert buffer p text)
+            (goto (+ p (tuatara.text:string-octet-length (format nil "~@[~a~]~c" before open)))))))))
 
 (defun install-pairs ()
   "Have typing and \\[delete-backward-char] consult auto-close-mode."

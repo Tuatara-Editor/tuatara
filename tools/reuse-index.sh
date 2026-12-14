@@ -2,8 +2,9 @@
 # tools/reuse-index.sh --- Write the reuse index of the code as it is now.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Writes the test/api/reuse-index.txt of the tree it is in, from that tree's
-# code alone: one line for each exported function, macro, generic function
-# and variable, with the first sentence of its docstring and its file. The
+# code alone: one line for each exported function, macro, generic function and
+# variable, and for each internal function of tuatara.defaults with a docstring,
+# marked (internal), with the first sentence of its docstring and its file. The
 # pre-commit hook (tools/git-hooks/pre-commit) runs it when Lisp files are
 # staged; the test (definitions reuse-index-current) fails when it is stale.
 # Usage: tools/reuse-index.sh

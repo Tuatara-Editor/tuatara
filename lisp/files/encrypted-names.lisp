@@ -8,16 +8,21 @@
 
 (in-package #:tuatara.defaults)
 
+(defun name-ends-p (name ending)
+  "True when NAME is longer than ENDING (a dot and an extension) and ends with
+it, in any case."
+  (let ((end (- (length name) (length ending))))
+    (and (plusp end) (string-equal name ending :start1 end))))
+
 (defun encrypted-name-p (name)
   "True when file NAME, or a path, ends as an encrypted file does: .gpg or
 .age, in any case (.GPG too)."
-  (or (gpg-name-p name) (and (> (length name) 4) (string-equal name ".age" :start1 (- (length name) 4)))))
+  (or (gpg-name-p name) (name-ends-p name ".age")))
 
 (defun gpg-name-p (name)
   "True when file NAME, or a path, ends as a file gpg encrypted does: .gpg, in
 any case."
-  (let ((end (- (length name) 4)))
-    (and (plusp end) (string-equal name ".gpg" :start1 end))))
+  (name-ends-p name ".gpg"))
 
 (defun unencryptable-name-p (name)
   "True when file NAME ends as an encrypted file of a kind Tuatara cannot

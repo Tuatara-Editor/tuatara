@@ -112,6 +112,36 @@ in *Macro expansion*; with C-u the expansion goes in after the call.")
       (is string= "#( in it would make a vector too long" (refusal "(list #100000(x))"))
       (false (refusal "(list #3(x))")))))
 
+(define-test (macroexpansion quote-chains-bounded)
+  ;; quotes, backquotes and commas nest as brackets do: a long chain of them is refused without reading it
+  (let ((package (find-package :tuatara-user)))
+    (flet ((refusal (text)
+             (nth-value 1 (tuatara.defaults::read-expansion-call text package))))
+      (dolist (mark '("'" "`" "#'" "`,"))
+        (is string= "it is nested too deeply to read"
+            (refusal (format nil "(list ~ax)" (apply #'concatenate 'string (make-list 7000 :initial-element mark))))
+            "~a" mark))
+      ;; many quoted names side by side nest no deeper than one
+      (false (refusal (format nil "(list ~{'~a ~})" (loop for i below 400 collect i))))
+      (false (refusal "(list '''x `(a ,b ,@c) #'car)")))))
+
+(define-test (macroexpansion huge-exponent-refused-in-words)
+  ;; a number too large for its float is refused whatever the float traps of the thread reading it, in words
+  ;; that do not print the reader's stream
+  (let ((package (find-package :tuatara-user)))
+    (multiple-value-bind (form refusal)
+        (sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact :underflow)
+          (tuatara.defaults::read-expansion-call "(when 1d999999999 x)" package))
+      (false form)
+      (true (search "cannot be read" refusal) "~s" refusal)
+      (false (search "#<" refusal) "~s" refusal))))
+
+(define-test (macroexpansion too-deep-to-print-said)
+  ;; an expansion the printer runs out of stack on is said to be too deep, not let out as an error
+  (let ((deep (let ((x 'x)) (dotimes (i 2000000 x) (setf x (list x))))))
+    (true (search "too deep to print"
+                  (tuatara.defaults::expansion-text deep (find-package :tuatara-user) 80)))))
+
 (define-modal-test (macroexpansion only-the-call-is-read)
   ;; the call is read once, #. refused, and anything after it is refused rather than evaluated
   (let ((marker (format nil "~amacroexpand-~d" (namestring *test-state-directory*) (random 1000000)))

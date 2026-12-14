@@ -316,27 +316,29 @@ joined to the one before it in a grapheme cluster takes no columns of its own."
     (setf (aref starts (length string)) column)
     starts))
 
-(defun chars-in-columns (string columns &key (width #'char-columns))
-  "How many characters of STRING, from its start, fit in COLUMNS columns,
-WIDTH giving each character's own (CHAR-COLUMNS unless given) and a grapheme
-cluster the columns of its first character (STRING-COLUMNS): where text is
-cut to fit a width, never inside a cluster. The columns those characters
-take are the second value. Complexity: O(the characters that fit)."
+(defun chars-in-columns (string columns &key (start 0) (width #'char-columns))
+  "How many characters of STRING, from START (its start unless given), fit in
+COLUMNS columns, WIDTH giving each character's own (CHAR-COLUMNS unless given)
+and a grapheme cluster the columns of its first character (STRING-COLUMNS):
+where text is cut to fit a width, never inside a cluster. The columns those
+characters take are the second value. Complexity: O(the characters that
+fit)."
   ;; printable ASCII up to the cut and the character after it, which could join the last one kept: one column
   ;; each, and nothing past them looked at
   (when (and (eq width #'char-columns) (simple-string-p string)
-             (loop for i of-type fixnum from 0 below (min (length string) (1+ (max columns 0)))
+             (loop for i of-type fixnum from start below (min (length string) (+ start 1 (max columns 0)))
                    always (char<= #\Space (schar string i) #\~)))
-    (let ((kept (max 0 (min (length string) columns))))
+    (let ((kept (max 0 (min (- (length string) start) columns))))
       (return-from chars-in-columns (values kept kept))))
   (let ((used 0))
     (declare (type fixnum used))
-    (do-clusters (i more) (string 0 (length string) width)
+    (do-clusters (i more) (string start (length string) width)
       (incf used more)
       (when (> used columns)
         (let ((kept (tuatara.text:string-cluster-start string (1+ i))))
-          (return-from chars-in-columns (values kept (string-columns string :end kept :width width))))))
-    (values (length string) used)))
+          (return-from chars-in-columns
+            (values (- kept start) (string-columns string :start start :end kept :width width))))))
+    (values (- (length string) start) used)))
 
 (defun pad-columns (string columns &key (width #'char-columns) left)
   "STRING with spaces after it, or with LEFT before it, to take COLUMNS
@@ -473,9 +475,9 @@ that it is set apart."
 (defun displayable (string &key (controls t))
   "STRING as it can be drawn or sent on, keeping its length. A lone surrogate
 \(a raw byte's character, which has no UTF-8) becomes U+FFFD. With CONTROLS, a
-tab becomes a space. Any other control character (codes 0 to 31, 127 to 159),
+tab becomes a space; any other control character (codes 0 to 31, 127 to 159),
 a line or paragraph separator and any character that changes the direction
-text is drawn in (*DIRECTION-CONTROLS*) becomes ?. The character of a
+text is drawn in (*DIRECTION-CONTROLS*) becomes ?; and the character of a
 picture's cell (U+10EEEE) becomes U+FFFD. So none moves a terminal's cursor,
 starts a row, draws as nothing, reorders the text around it or draws a piece of
 a picture. Returns STRING itself when nothing needs it."

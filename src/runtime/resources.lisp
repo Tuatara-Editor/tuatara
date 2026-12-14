@@ -150,9 +150,9 @@ type itself."
 (defmacro define-c-function ((c-name name) result &body arguments)
   "Define NAME, a function calling the C function C-NAME, which returns
 RESULT: ARGUMENTS, after an optional docstring, are each (ARGUMENT TYPE), the
-types C-TYPE knows. Declared inline before it is defined, a call of NAME
-costs what the bare call does and makes no garbage, as for the system calls
-the editor makes on every key. The library holding C-NAME is not loaded by
+types C-TYPE knows. NAME declared inline (DECLAIM INLINE) before it is
+defined, a call of it costs what the bare call does and makes no garbage, as
+the system calls the editor makes on every key need. The library holding C-NAME is not loaded by
 NAME: its callers load it first (FOREIGN-LIBRARY-P, as LOAD-GTK-LIBRARIES and
 LOAD-NCURSES do). A :string argument may be any string, given as
 WITH-C-STRING gives it; a :string result is read as SAP-STRING reads it, NIL

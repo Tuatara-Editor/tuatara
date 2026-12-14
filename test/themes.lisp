@@ -730,6 +730,20 @@ was put in force. With HELD, a key waits to be handled while another is queued n
   (is = 1 (round (tuatara:contrast-ratio "#777777" "#777777")))
   (false (tuatara:contrast-ratio "#777777" "not a colour")))
 
+(define-test (themes readable-text-colour-of-colours-given)
+  ;; the text and ground given are chosen between, the faces never looked at: a job's thread may ask
+  (is string= "#ffffff" (tuatara:readable-text-colour "#101010" "#000000" "#ffffff"))
+  (is string= "#000000" (tuatara:readable-text-colour "#f0f0f0" "#000000" "#ffffff"))
+  ;; on a ground of middle lightness, the colour that stands further apart from it by WCAG contrast
+  (is string= "#000000" (tuatara:readable-text-colour "#ff8000" "#000000" "#ffffff"))
+  (is string= "#000000" (tuatara:readable-text-colour "#a0a0a0" "#ffffff" "#000000"))
+  (is string= "#222222" (tuatara:readable-text-colour "#f0f0f0" "#222222" nil))
+  (false (tuatara:readable-text-colour "#f0f0f0" nil nil))
+  (sb-int:encapsulate 'tuatara.display:face-attribute 'looked-at
+                      (lambda (function &rest arguments) (declare (ignore function arguments)) (error "looked at")))
+  (unwind-protect (finish (tuatara:readable-text-colour "#808080" "#000000" "#ffffff"))
+    (sb-int:unencapsulate 'tuatara.display:face-attribute 'looked-at)))
+
 (define-test (themes colour-face-coloured-by-the-theme-switch)
   ;; a painter that keeps a colour face's name and never asks again still shows its colour after a theme is put in
   ;; force, a theme without colours too; a kind that is neither :fg nor :bg is an error

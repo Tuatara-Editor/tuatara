@@ -593,7 +593,8 @@ terminal's own), so that it is sent only when it changes.")
 
 (defvar *frame-hash* 0
   "A hash of the rows of the frame being painted, as FRONTEND-PUT-ROW was
-given them (FRAME-ROW-HASH), worked out without making garbage.")
+given them (FRAME-ROW-HASH), and of the pictures drawn in place of text
+\(FRONTEND-PUT-IMAGE), worked out without making garbage.")
 
 (defvar *shown-frame* nil
   "What the frame last sent to the terminal showed (FRAME-SEEN): a frame the
@@ -2234,11 +2235,16 @@ from its column FROM: the first marked with its row, its column and, when not
                        (shown-columns (min columns (- across from-column))))
                   (if (pictures-in-text-p)
                       ;; with the pairs used up the cells could not name the picture: none are put
-                      (dotimes (r (if (zerop pair) 0 shown-rows))
-                        (%wmove window (+ top row r) (+ left column))
-                        (attributes-on window attrs)
-                        (%waddstr window (image-row-text (+ from-row r) shown-columns from-column number))
-                        (attributes-off window))
+                      (progn
+                        ;; the cells, written to the window and not given as a row, are seen in the frame's hash
+                        (flet ((mix (n) (setf *frame-hash* (sb-int:mix *frame-hash* (ldb (byte 61 0) n)))))
+                          (mix number) (mix row) (mix column) (mix shown-rows) (mix shown-columns)
+                          (mix from-row) (mix from-column) (mix pair))
+                        (dotimes (r (if (zerop pair) 0 shown-rows))
+                          (%wmove window (+ top row r) (+ left column))
+                          (attributes-on window attrs)
+                          (%waddstr window (image-row-text (+ from-row r) shown-columns from-column number))
+                          (attributes-off window)))
                       ;; blank cells, the picture put over them once they are on the screen
                       (let ((blank (tuatara.text:spaces shown-columns)))
                         (dotimes (r shown-rows)

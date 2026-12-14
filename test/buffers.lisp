@@ -550,7 +550,12 @@ list starts on its first line, on a screen WIDTH by HEIGHT."
         (true (live "c.txt"))
         (multiple-value-bind (f editor) (run-keys "C-x p k" :text "" :width 120 :height 24)
           (declare (ignore editor))
-          (true (tuatara.frontend.fake:fake-frame-showing f "is in no project")))))))
+          (true (tuatara.frontend.fake:fake-frame-showing f "is in no project")))
+        ;; off every section of the list the message names the list's lines, not the list as a project
+        (multiple-value-bind (f editor) (fresh-list-session "C-x C-b M-< C-x p k" :width 120 :height 24)
+          (declare (ignore editor))
+          (true (tuatara.frontend.fake:fake-frame-showing f "The cursor is in no section of the list"))
+          (false (tuatara.frontend.fake:fake-frame-showing f "*Buffers* is in no project")))))))
 
 (define-test (buffers project-kept-with-the-buffer)
   ;; a buffer's project is looked for once while it stands in the same directory, again in another

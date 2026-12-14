@@ -508,6 +508,30 @@ Adwaita Mono 11 on ao-dark."
           (sb-int:unencapsulate 'tuatara.frontend.gtk::draw-text 'seen))
         (true (member :bold (second (first drawn))) "~s" drawn)))))
 
+(define-test (gtk face-font-kept-beside-right-to-left-text)
+  ;; a face with a font of its own draws the Latin letters and digits of a run holding Hebrew in that font too
+  (with-painting-window (f)
+    (let ((frame (tuatara.frontend.gtk:make-frame
+                  (vector (list (format nil "ab12 ~c~c" (code-char #x5d0) (code-char #x5d1)) nil
+                                '((0 7 :completion-key))))))
+          (drawn '()))
+      (sb-int:encapsulate 'tuatara.frontend.gtk::face-colours 'own-font
+                          (lambda (function spec)
+                            (multiple-value-bind (fg bg flags font underline) (funcall function spec)
+                              (values fg bg flags (if spec "Serif 11" font) underline))))
+      (sb-int:encapsulate 'tuatara.frontend.gtk::draw-text 'seen
+                          (lambda (function f cr layouts text column y flags &optional font shape)
+                            (push (list text font) drawn)
+                            (funcall function f cr layouts text column y flags font shape)))
+      (unwind-protect
+           (painted-pixels f frame (+ 12 (* 10 (tuatara.frontend.gtk::cell-width f)))
+                           (+ 8 (tuatara.frontend.gtk::cell-height f)))
+        (sb-int:unencapsulate 'tuatara.frontend.gtk::draw-text 'seen)
+        (sb-int:unencapsulate 'tuatara.frontend.gtk::face-colours 'own-font))
+      (let ((latin (find "ab12" drawn :key #'first :test #'string=)))
+        (true latin "~s" drawn)
+        (is equal "Serif 11" (second latin) "~s" drawn)))))
+
 (define-test (gtk rows-unchanged-make-nothing)
   ;; a frame the same as the one before, its rows made anew as the editor makes them, makes nothing of what its
   ;; rows show to compare, nor looks for the text moved; one row changed makes that row's alone
@@ -1604,7 +1628,8 @@ windows side by side, \"floated\" for an Org note's two pictures."
                (dotimes (i (length pixels)) (setf (aref pixels i) (mod (* i 7) 256)))
                (tuatara.frontend:make-image side side 4 pixels)))
            (ms-per-megapixel (image)
-             (loop repeat 3
+             ;; the best of many: another program busy on the machine slows the memory this work waits on
+             (loop repeat 9
                    minimize (let ((start (thread-cpu-time))
                                   (surface (tuatara.frontend.gtk::image-surface image)))
                               (prog1 (/ (* 1000 (- (thread-cpu-time) start))
@@ -2076,3 +2101,22 @@ windows side by side, \"floated\" for an Org note's two pictures."
             (tuatara.frontend.gtk:make-frame (vector (list "abc" nil '((1 2 :split-cursor))) nil))
             :columns 4 :rows 2 :font "Adwaita Mono 11"))
       (tuatara.display:apply-theme theme))))
+
+(define-test (gtk one-number-for-a-window-asked-at-once)
+  ;; two threads asking for a new window's number at once are given the same one, and the window is found by it
+  ;; once, not left behind under another
+  (let ((f (tuatara.frontend.gtk:make-gtk-frontend)))
+    ;; each asks while the other has not yet set the number
+    (sb-int:encapsulate 'tuatara.frontend.gtk::gtk-handle 'slow
+                        (lambda (function frontend)
+                          (or (funcall function frontend) (progn (sleep 0.1) nil))))
+    (unwind-protect
+         (let* ((threads (loop repeat 2
+                               collect (sb-thread:make-thread
+                                        (lambda () (sb-sys:sap-int (tuatara.frontend.gtk::window-data f))))))
+                (numbers (mapcar #'sb-thread:join-thread threads)))
+           (is = (first numbers) (second numbers))
+           (is = 1 (count f (loop for window being the hash-values of tuatara.frontend.gtk::*windows*
+                                  collect window))))
+      (sb-int:unencapsulate 'tuatara.frontend.gtk::gtk-handle 'slow)
+      (tuatara.frontend.gtk::forget-window f))))

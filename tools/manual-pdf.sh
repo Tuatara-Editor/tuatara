@@ -3,14 +3,14 @@
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 # Refresh the generated tables, write the manual as one LaTeX document
 # (tools/manual-html.lisp, in the toolbox), and make it into
-# build/manual/tuatara-manual.pdf with xelatex here, where the fonts are.
+# build/manual-pdf/tuatara-manual.pdf with xelatex here, where the fonts are.
 # Usage: tools/manual-pdf.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/inside.sh
 command -v xelatex >/dev/null || { echo "No xelatex: install TeX Live" >&2; exit 1; }
 tools/manual-tables.sh > /dev/null
-out="$PWD/build/manual"
+out="$PWD/build/manual-pdf"
 mkdir -p "$out"
 config="$(mktemp -d "$PWD/build/.manual-config.XXXXXX")"
 work="$(mktemp -d "$PWD/build/.manual-pdf.XXXXXX")"

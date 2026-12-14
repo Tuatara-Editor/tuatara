@@ -603,7 +603,7 @@ larger than *METADATA-XMP-MOST* is named with its size, not read."
   (let ((start-mark (map '(vector (unsigned-byte 8)) #'char-code "<x:xmpmeta"))
         (end-mark (map '(vector (unsigned-byte 8)) #'char-code "</x:xmpmeta>"))
         (sections '()) (at 0))
-    (loop repeat 4
+    (loop for counted below 4
           for start = (tuatara.text:octets-search start-mark octets :start at)
           for end = (and start (tuatara.text:octets-search end-mark octets :start start))
           while end
@@ -869,7 +869,9 @@ when OCTETS is only its start."
                  ;; a comment block too short for its vendor's length is passed over
                  (4 (let* ((vendor (and (>= length 8) (octets-integer octets data 4)))
                            (p (min end (+ data 4 (or vendor 0)))))
-                      (when vendor (push (cons "Made by" (octets-text octets (+ data 4) p)) fields))
+                      (when vendor
+                        (push (cons "Made by" (octets-text octets (+ data 4) (min p (+ data 4 *metadata-text-most*))))
+                              fields))
                       (let ((items (and vendor (<= (+ p 4) end) (octets-integer octets p 4))))
                         (incf p 4)
                         (dotimes (i (min (or items 0) *metadata-most-fields*))
@@ -1095,7 +1097,8 @@ when OCTETS are not armoured."
 (defun openpgp-s2k-words (octets at)
   "How the passphrase is made a key by the S2K in OCTETS at AT, as words."
   (let ((type (tuatara.text:octet-at octets at))
-        (hash (let ((h (tuatara.text:octet-at octets (1+ at)))) (and h (openpgp-name *openpgp-hashes* h)))))
+        (hash (let ((h (tuatara.text:octet-at octets (1+ at))))
+                (if h (openpgp-name *openpgp-hashes* h) "a hash not read"))))
     (case type
       (0 (format nil "~a of the passphrase alone, no salt: weak" hash))
       (1 (format nil "~a, salted, once: weak" hash))

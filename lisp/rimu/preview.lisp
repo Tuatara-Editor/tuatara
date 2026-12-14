@@ -70,7 +70,10 @@ preview's own thread, with the file open as file descriptor (FD), its PATH,
 its SIZE in octets, its KIND (TUATARA.IO:OCTETS-KIND's keyword, or NIL), its
 first OCTETS and the LIST it is shown from, for READ-HERE-P. It returns the
 text to show, read only, or NIL to leave the file to the next and at last to
-its octets. The text is the file read by Tuatara itself, nothing in it run.")
+its octets. The text is the file read by Tuatara itself, nothing in it run.
+The preview is stopped when the cursor moves on: there CURRENT-JOB-CANCEL
+gives its stop flag, for a long read (READ-FD-OCTETS's CANCEL), and
+JOB-CHECK-STOP between pieces of the work ends it, nothing shown.")
 
 (define-record (rimu-preview-job (:constructor make-rimu-preview-job (entry directory)) (:copier nil))
   "The start of the file ENTRY of DIRECTORY read on THREAD for the preview.
@@ -365,10 +368,21 @@ sandbox: an Office document's page alone, and no package's text."
                  (decode-image fd (second kind) (first pixels) (second pixels) :cancel cancel)
                (shown nil notes image)))
             (here
-             (let ((text (run-hook-until-success *preview-text-functions* fd path size (second kind) octets list)))
+             (let ((text (let ((tuatara.runtime:*work-cancel* cancel))
+                           (handler-case
+                               (run-hook-until-success *preview-text-functions* fd path size (second kind) octets list)
+                             (tuatara.runtime:job-stopped () nil)))))
                (when text
                  (setf (rimu-preview-job-text job) text
                        (rimu-preview-job-read-here job) t))))))))
+
+(defun preview-needs-whole-file-p (octets name)
+  "True when the preview of the file NAME, a string, whose first octets are
+OCTETS needs all of it: a PDF, an image or an Office document. Any other file
+is shown from its start alone."
+  (multiple-value-bind (words kind) (tuatara.io:octets-kind octets)
+    (declare (ignore words))
+    (and (or (eq kind :pdf) (assoc kind *image-formats*) (office-preview-format kind name)) t)))
 
 (defun rimu-preview-read (job source editor list)
   "Start reading on a thread of its own the file JOB is for, as SOURCE keeps
@@ -391,7 +405,8 @@ Returns JOB."
                                                     (tuatara.io:listed-octets entry)
                                                     (lambda (fd path size)
                                                       (rimu-preview-decode job fd path size limit pixels here list))
-                                                    :cancel (rimu-preview-job-cancel job))
+                                                    :cancel (rimu-preview-job-cancel job)
+                                                    :start-only limit)
                      (serious-condition (e) (setf (rimu-preview-job-reason job) (princ-to-string e))))
                 ;; however it ends, the preview is over and shown
                 (setf (rimu-preview-job-done job) t)

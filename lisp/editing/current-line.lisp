@@ -11,8 +11,8 @@
 
 (define-display-toggle current-line "Current line"
   "Highlight the line point is on in the current buffer, or stop: every row of
-it, out to the window's edge, in the :current-line face, under the syntax colours
-and the selection, in the selected window."
+it, out to the window's edge, in the :current-line face, under the syntax
+colours and the selection, in the selected window."
   :command current-line-mode :lookup current-line-p
   :global *global-current-line-mode* :default t
   :what "highlight the line point is on"

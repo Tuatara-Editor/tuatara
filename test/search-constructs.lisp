@@ -505,14 +505,14 @@ question as PATTERN/REPLACEMENT."
     (is equal
         '("1-7-2026" "30.06.2026 14.05.30,5")
         (both "[[:datedmy:]]" "30.06/2026, 1-7-2026, 30.06.2026 14.05.30,5"))
-    ;; 12 AM is midnight, 12 PM noon; an hour past 12 with AM or PM is no time
+    ;; 12 AM is midnight, 12 PM noon; an hour past 12 with AM or PM is no time, the date found alone
     (is equal
         '("06/30/2026 12:30 AM")
         (both "[[:datemdy<06/30/2026 01:00:]]" "06/30/2026 12:30 AM, 06/30/2026 12:30 PM"))
     (is equal
         '("06/30/2026, 11:00PM")
         (both "[[:datemdy>06/30/2026 22:59:]]" "06/30/2026, 11:00PM, 06/30/2026 9:00 pm"))
-    (is equal '() (both "[[:datemdy:]]" "06/30/2026 13:00 PM"))
+    (is equal '("06/30/2026" "7/1/2026") (both "[[:datemdy:]]" "06/30/2026 13:00 PM, 7/1/2026, 14:30AM"))
     ;; repeated and inside one of your own named patterns
     (unwind-protect
          (progn

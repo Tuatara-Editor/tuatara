@@ -137,13 +137,10 @@ timestamp is shared: it is not to be changed."
        (memo-values *org-agenda-ts-memo* text (lambda () (org-read-rule text)))))
 
 (defun org-repeater-of (text)
-  "The repeater the agenda finds in the timestamp TEXT, read once: (TS VALUE
-UNIT START), TS the timestamp read and START its day; NIL when it has none
-(or repeats every 0)."
-  (let* ((ts (org-agenda-ts text))
-         (value (and ts (org-ts-repeat-value ts))))
-    (and value (plusp value)
-         (list ts value (org-ts-repeat-unit ts) (org-ts-day-number ts)))))
+  "The repeater the agenda finds in the timestamp TEXT, read once
+\(ORG-TS-REPEATER); NIL when it has none."
+  (let ((ts (org-agenda-ts text)))
+    (and ts (org-ts-repeat-spec ts))))
 
 (defun org-repeat-day (repeater current prefer)
   "The day of the timestamp whose REPEATER (as ORG-REPEATER-OF gives it) is
@@ -738,8 +735,8 @@ listed for it, so that a directory is listed again only when it changed.")
   "FILES, the agenda files in force when not given, as native paths, the home
 directory written ~ taken as it is: a directory as the .org files in it, a
 pattern (* ?) as the files it matches, each in order of name, every file once;
-one that names no path passed over. The directories are listed again only
-when one of them changed (*ORG-AGENDA-PATHS-KEPT*). While an agenda is worked
+one that names no path passed over. The directories of the files in force are
+listed again only when one of them changed (*ORG-AGENDA-PATHS-KEPT*). While an agenda is worked
 out from a snapshot of them (*ORG-AGENDA-SNAPSHOT*), the files in force are
 the snapshot's, looked at once when it was taken."
   (if (and (not files-given) *org-agenda-snapshot* (not *org-agenda-snapshot-of-others*))
@@ -753,8 +750,9 @@ the snapshot's, looked at once when it was taken."
         (if (and kept (equal (first kept) files) (equal (second kept) stamps))
             (third kept)
             (let ((paths (org-agenda-file-paths-listed files)))
-              (setf *org-agenda-paths-kept* (list (copy-list files) stamps paths))
+              ;; only the agenda files in force are kept: another list, asked for in passing, leaves them be
               (when (equal files (org-agenda-files-in-force))
+                (setf *org-agenda-paths-kept* (list (copy-list files) stamps paths))
                 (org-agenda-forget-files paths))
               paths)))))
 
@@ -971,8 +969,7 @@ the times cancelled and moved one at a time \(ORG-OCCURRENCE-NOTES)."
           :stamps (loop for text in (agenda-entry-stamps entry)
                         unless (org-agenda-rule text)
                         collect (list text (org-ts-day-number (org-agenda-ts text))
-                                      (and (cl-ppcre:scan "^<\\d+-\\d+-\\d+[^>\\n]+?\\+\\d+[hdwmy]>$" text)
-                                           (org-repeater-of text))))
+                                      (org-repeater-of text)))
           :ranges (loop for (from to) in (agenda-entry-ranges entry)
                         collect (list from to
                                       (org-ts-day-number (org-agenda-ts from)) (org-ts-day-number (org-agenda-ts to))))
@@ -1019,6 +1016,19 @@ URGENCY as ORG-AGENDA-ITEM takes them."
   (org-agenda-item entry day (if (plusp days) "upcoming-deadline" "deadline") (org-deadline-extra (- days))
                    time urgency :deadline-days days))
 
+(defun org-agenda-repeat-day (date repeats current today)
+  "The day of a stamp of DATE (a day number) with the repeater REPEATS
+\(ORG-REPEATER-OF, or NIL) that is nearest the day CURRENT onward, when CURRENT
+is after TODAY; else DATE."
+  (if (or (<= current today) (not repeats))
+      date
+      (org-repeat-day repeats current :future)))
+
+(defun org-agenda-moved-from-p (entry day time)
+  "The move of ENTRY (an AGENDA-ENTRY) that took the time on the day number DAY
+at TIME elsewhere, or NIL (ORG-MOVED-FROM-P)."
+  (org-moved-from-p (getf (agenda-entry-facts entry) :moved) day time))
+
 (defun org-agenda-deadlines (entries current today)
   "The deadline lines of ENTRIES on the day CURRENT, today being TODAY."
   (loop for entry in entries
@@ -1026,9 +1036,7 @@ URGENCY as ORG-AGENDA-ITEM takes them."
         when facts
           append (destructuring-bind (deadline own-warning repeats) facts
                    (let* ((text (agenda-entry-deadline entry))
-                          (repeat (if (or (<= current today) (not repeats))
-                                      deadline
-                                      (org-repeat-day repeats current :future)))
+                          (repeat (org-agenda-repeat-day deadline repeats current today))
                           (diff (- deadline current))
                           (warning (or own-warning *org-deadline-warning-days*))
                           (today-p (= current today)))
@@ -1036,9 +1044,8 @@ URGENCY as ORG-AGENDA-ITEM takes them."
                                       (or (not today-p) (and (> deadline current) (> diff warning))))
                                  (and (org-done-p entry) (/= deadline current))
                                  ;; its time moved: listed where it went (ORG-AGENDA-NOTED-LINES)
-                                 (and today-p (/= deadline current) (getf (agenda-entry-facts entry) :moved)
-                                      (org-moved-from-p (getf (agenda-entry-facts entry) :moved) deadline
-                                                        (org-agenda-stamp-time text))))
+                                 (and today-p (/= deadline current)
+                                      (org-agenda-moved-from-p entry deadline (org-agenda-stamp-time text))))
                        (list (org-agenda-deadline-item entry current (if today-p diff 0)
                                                        (if (and (/= current deadline) (/= current repeat)) nil text)
                                                        (+ (if today-p (- diff) 0) (agenda-entry-priority entry)))))))))
@@ -1074,9 +1081,7 @@ LOG true, a done task's closing line stands for its scheduled line
         when facts
           append (destructuring-bind (schedule delay repeats) facts
                    (let* ((text (agenda-entry-scheduled entry))
-                          (repeat (if (or (<= current today) (not repeats))
-                                      schedule
-                                      (org-repeat-day repeats current :future)))
+                          (repeat (org-agenda-repeat-day schedule repeats current today))
                           (diff (- current schedule))
                           (delay (or delay 0))
                           (past (< schedule today)))
@@ -1086,9 +1091,8 @@ LOG true, a done task's closing line stands for its scheduled line
                                  (and (org-done-p entry) (/= schedule current))
                                  (and log (org-closing-replaces-scheduled-p entry (cdr tail) current))
                                  ;; its time moved: listed where it went (ORG-AGENDA-NOTED-LINES)
-                                 (and (= current today) past (getf (agenda-entry-facts entry) :moved)
-                                      (org-moved-from-p (getf (agenda-entry-facts entry) :moved) schedule
-                                                        (org-agenda-stamp-time text))))
+                                 (and (= current today) past
+                                      (org-agenda-moved-from-p entry schedule (org-agenda-stamp-time text))))
                        (list (org-agenda-item entry current (if past "past-scheduled" "scheduled")
                                               (org-scheduled-extra (if (= current today) diff 0))
                                               (if (and (/= current schedule) (/= current repeat)) nil text)
@@ -1163,7 +1167,7 @@ before today are not past due."
                                 (warning *org-deadline-warning-days*))
                            (cond ((or (org-done-p entry) (null open)) '())
                                  ((and (= current today)
-                                       (org-moved-from-p (getf facts :moved) open (org-rule-time-of-day rule))) '())
+                                       (org-agenda-moved-from-p entry open (org-rule-time-of-day rule))) '())
                                  ((= current today)
                                   (let ((diff (- today open)))
                                     (cond ((and (not deadline) (>= diff 0))

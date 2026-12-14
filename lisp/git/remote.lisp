@@ -153,6 +153,14 @@ to them (fast-forward), unless the pull menu says to rebase (-r) or merge
                    (git-over-network "Pulling" top (list* "pull" (git-pull-arguments switches)) "Pulled")
                    (message "HEAD is detached: no branch to pull into"))))))
 
+(defun git-remote-branches (job top remote)
+  "On JOB's thread (with JOB NIL, the thread calling it): the branches of
+REMOTE, a remote of the repository at TOP, as this repository last fetched
+them, named without the remote's name, which may hold a slash."
+  (let ((prefix (format nil "refs/remotes/~a/" remote)))
+    (mapcar (lambda (name) (subseq name (length prefix)))
+            (git-lines job top (list "for-each-ref" "--format=%(refname)" prefix)))))
+
 (define-command git-pull-from (:cursors :once)
   "Bring in the commits of a branch, asked for, of a remote asked for, as \\[git-pull] does."
   (with-git-repository (top switches)
@@ -160,9 +168,7 @@ to them (fast-forward), unless the pull menu says to rebase (-r) or merge
                     (lambda (remote)
                       (git-ask "Reading the branches" top
                                (lambda (job top)
-                                 (values (git-lines job top (list "for-each-ref" "--format=%(refname:lstrip=3)"
-                                                                  (format nil "refs/remotes/~a" remote)))
-                                         (git-current-branch job top)))
+                                 (values (git-remote-branches job top remote) (git-current-branch job top)))
                                (lambda (branches current)
                                  (let ((branch (git-read-name (format nil "Pull from ~a's branch: " remote) branches
                                                               :default current)))

@@ -564,6 +564,28 @@ and zooms kept for the next time."
           (setf tuatara-user:*untrusted-directories* untrusted)
           (pdf-forget))))))
 
+(define-test (pdf-view embedded-file-not-taken-out-leaves-no-directory)
+  ;; a file that cannot be taken out makes no directory for it: the one offered stays unmade
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "report.pdf" dir))
+          (offered (namestring (merge-pathnames "taken-out/" dir)))
+          (tuatara.defaults::*pdf-decoders* (list (copy-list (first tuatara.defaults::*pdf-decoders*)))))
+      (alexandria:write-byte-vector-into-file (pdf-octets '("Hello") :attachment '("note.txt" "secret inside")) file)
+      (sb-int:encapsulate 'tuatara.defaults::copy-out-directory 'offered
+                          (lambda (f &rest arguments) (declare (ignore f arguments)) offered))
+      (unwind-protect
+           (progn
+             (pdf-forget)
+             (let ((f (pdf-session file "a"
+                                   (list (lambda ()
+                                           (setf (getf (first tuatara.defaults::*pdf-decoders*) :detach) "false"))
+                                         "C-x o s RET" (after-pdf-views (lambda () nil)) :tick)
+                                   :cell-pixels '(10 20) :width 160)))
+               (true (tuatara.frontend.fake:fake-frame-showing f "could not be taken out"))
+               (false (probe-file offered))))
+        (sb-int:unencapsulate 'tuatara.defaults::copy-out-directory 'offered)
+        (pdf-forget)))))
+
 (define-test (pdf-view embedded-files-list-kind)
   ;; the list of embedded files is a list whose entries are opened: RET, l and o save the file on the line
   (is eq :entries (tuatara.defaults::list-kind 'tuatara.defaults::pdf-attachments-mode))

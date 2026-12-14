@@ -60,22 +60,61 @@ three ways where it does not fit (those for writing patches are left out)."
                                            (list "--" path))
                                    (format nil "Applied ~a" (abbreviated-path path)))))))
 
+(defun git-changes-patch (job top)
+  "On JOB's thread (with JOB NIL, the thread calling it): every change not
+committed in the repository at TOP, staged or not, files git does not track
+(and does not ignore) as new ones, as a patch, the octets git writes. The
+index is left as it is: the files not tracked are added to a copy of it
+alone, and nothing is written in the repository. A repository inside it
+that git does not track is left out, its files not being the repository's
+own; their names, ending in /, are the second value."
+  (let ((directory (new-private-directory (private-cache-directory "git/"))))
+    (unwind-protect
+         (let* ((index (git-output-line job top (list "rev-parse" "--git-path" "index")))
+                (index (if (uiop:string-prefix-p "/" index) index (tuatara.io:path-join top index)))
+                (copy (tuatara.io:path-join directory "index"))
+                (environment (list (format nil "GIT_INDEX_FILE=~a" copy)))
+                (inner '()))
+           (when (tuatara.io:path-kind index :follow nil)
+             (tuatara.io:copy-regular-file index copy :cancel (and job (tuatara.runtime:job-cancel job))))
+           (let ((untracked '()))
+             ;; git lists a repository inside, and only that, as its directory
+             (dolist (path (uiop:split-string (git-job-output job top (list "ls-files" "-z" "--others"
+                                                                              "--exclude-standard")
+                                                              :environment environment)
+                                              :separator (list (code-char 0))))
+               (cond ((zerop (length path)))
+                     ((char= #\/ (char path (1- (length path)))) (push path inner))
+                     (t (push path untracked))))
+             (when untracked
+               ;; a split index would have its shared part written beside the repository's own
+               (git-job-octets job top (list* "-c" "core.splitIndex=false" "add" "--intent-to-add"
+                                              *git-paths-from-input*)
+                               :environment environment :input (git-paths-input (nreverse untracked)))))
+           (values (git-job-octets job top (append (list "diff" "--binary") *git-patch-options*
+                                                   (list (git-head-or-empty job top)))
+                                   :environment environment)
+                   (nreverse inner)))
+      (delete-private-directory directory))))
+
 (define-command git-save-patch (:cursors :once)
-  "Save every change not committed, staged or not, as a new patch file asked
-for, its octets as git writes them."
+  "Save every change not committed, staged or not, files not tracked as new
+ones, as a new patch file asked for, its octets as git writes them; ignored
+files are left out, and so is a repository inside this one that git does not
+track, which is said."
   (with-git-repository (top)
     (let ((path (read-new-native-path "Save the changes as: " :kind :file :writing t)))
       (when path
         (start-git-job "Saving the changes"
                        (lambda (job)
-                         (let ((octets (git-job-octets job top (append (list "diff" "--binary") *git-patch-options*
-                                                                       (list (git-head-or-empty job top))))))
-                           (and (plusp (length octets))
-                                (progn (tuatara.io:write-new-file path octets :mode #o600) t))))
-                       (lambda (saved)
-                         (if saved
-                             (message "Saved the changes as ~a" (abbreviated-path path))
-                             (message "No changes to save"))))))))
+                         (multiple-value-bind (octets inner) (git-changes-patch job top)
+                           (values (and (plusp (length octets))
+                                        (progn (tuatara.io:write-new-file path octets :mode #o600) t))
+                                   inner)))
+                       (lambda (saved inner)
+                         (message "~:[No changes to save~*~;Saved the changes as ~a~]~@[; left out, as repositories ~
+                                   of their own: ~{~a~^, ~}~]"
+                                  saved (abbreviated-path path) (mapcar #'escape-controls inner))))))))
 
 (define-command git-bundle-create (:cursors :once)
   "Write the whole repository, every branch and tag, as a single bundle file

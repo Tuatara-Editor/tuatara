@@ -48,16 +48,19 @@ keys, e' for e with an acute, -> for an arrow, << for a guillemet;
 \\[list-digraphs] lists them all. With a selection, the character wraps it, with
 its partner when it has one (<< wraps in guillemets, \"6 in curly quotes), or
 takes the pair off. The state does not change, so it types from NORMAL state
-too."
+too. A count past what may be inserted at once is refused once the keys are
+given, with a selection too."
   (let ((b (current-buffer)))
     (check-writable b)
     (multiple-value-bind (keys char) (read-digraph)
-      (cond ((null char) (message "No digraph ~a" keys))
-            ((multiple-value-bind (start end) (selection-range) (and start (< start end)))
-             (wrap-selection char)
-             (message "~a: ~a" keys char))
-            (t (goto (tuatara.buffer:buffer-insert b (point) (make-string (max 1 (prefix)) :initial-element char)))
-               (message "~a: ~a" keys char))))))
+      (let ((count (insert-count)))
+        (cond ((null char) (message "No digraph ~a" keys))
+              ((multiple-value-bind (start end) (selection-range) (and start (< start end)))
+               (wrap-selection char)
+               (message "~a: ~a" keys char))
+              (t (when (plusp count)
+                   (goto (tuatara.buffer:buffer-insert b (point) (make-string count :initial-element char))))
+                 (message "~a: ~a" keys char)))))))
 
 ;;; The chart
 

@@ -460,7 +460,7 @@ wait to be taken in, until the editor takes some in or SERVER is stopped."
       (loop while (and (plusp (lsp-server-untaken server))
                        (> (+ (lsp-server-untaken server) octets) *lsp-most-untaken*)
                        (not (eq (lsp-server-status server) :stopped)))
-            do (sb-thread:condition-wait (lsp-server-taken server) (lsp-server-lock server) :timeout 1))
+            do (wait-on (lsp-server-taken server) (lsp-server-lock server) 1))
       (incf (lsp-server-untaken server) octets)))
   (sb-concurrency:enqueue (list* server kind octets what) *lsp-inbox*)
   (let ((wake (lsp-server-wake server)))
@@ -508,9 +508,11 @@ the editor's thread."
          (handler-case
              (loop for line = (tuatara.io:read-line-bounded (sb-ext:process-error process) *lsp-said-length*)
                    while line
-                   ;; read as Latin-1, an octet a character: its octets taken as the UTF-8 it is written in
-                   do (let ((line (tuatara.text:lenient-string
-                                   (sb-ext:string-to-octets line :external-format :latin-1))))
+                   ;; read as Latin-1, an octet a character: its octets taken as the UTF-8 it is written in, kept on
+                   ;; one line, its colour escapes and direction controls harmless
+                   do (let ((line (tuatara.text:one-line
+                                   (tuatara.text:lenient-string
+                                    (sb-ext:string-to-octets line :external-format :latin-1)))))
                         (sb-thread:with-mutex ((lsp-server-lock server))
                           (setf (values (lsp-server-said server) (lsp-server-said-count server))
                                 (push-capped line (lsp-server-said server) (lsp-server-said-count server)
@@ -520,7 +522,8 @@ the editor's thread."
      :name (format nil "tuatara ~a errors" (lsp-server-name server)))))
 
 (defun lsp-said (server)
-  "SERVER's last lines on its error output, the newest first."
+  "SERVER's last lines on its error output, the newest first, each on one
+line (TUATARA.TEXT:ONE-LINE)."
   (sb-thread:with-mutex ((lsp-server-lock server))
     (copy-list (lsp-server-said server))))
 
@@ -940,7 +943,8 @@ again; \\[quit-window] closes."
   "List the last messages to and from the language servers the current buffer
 is open in (all those running when it is in none), the newest last, and what
 each said on its error output: to see what a server was asked and answered
-when it does not do what it should; the last 500 of each are kept."
+when it does not do what it should; the last *LSP-EVENTS-KEPT* of each are
+kept."
   (let* ((servers (or (buffer-servers (current-buffer)) *lsp-servers*))
          (list (buffer-in-mode "*Language server events*" 'lsp-events-mode)))
     (render-pieces list (lambda () (lsp-events-pieces servers)) :point :start)

@@ -135,8 +135,7 @@ path asked for within the repository (into a directory there, when it names
 one); the rename is staged, and the buffers visiting the file follow it."
   (with-git-file (top path)
     (let ((to (string-trim '(#\Space)
-                           (read-string (format nil "Rename ~a to: " path)
-                                        :initial path))))
+                           (read-string "Rename to: " :initial path))))
       (if (git-inside-path-p to)
           (let* ((from (concatenate 'string top path))
                  (there (concatenate 'string top to))

@@ -595,21 +595,130 @@ box as a visit there makes it."
                             (lambda (function &rest arguments) (declare (ignore function arguments)) (namestring here)))
         (unwind-protect
              (progn
-               (multiple-value-bind (source delivery) (tuatara.export::export-place buffer :org)
+               (multiple-value-bind (source delivery) (tuatara.export::export-place buffer)
                  (is string= "plan.org" (tuatara.io:native-file-name source))
                  (false (string= (tuatara.io:parent-path source) (tuatara.io:parent-path (tuatara.io:native copy))))
                  (is string= (tuatara.io:native (namestring here)) delivery)
                  (let ((job (tuatara.export::make-html-export buffer (tuatara.buffer:buffer-text buffer) source :file))
                        (made (tuatara.defaults::replaced-type source "html")))
-                   (setf (tuatara.export::export-job-delivery job) delivery)
+                   (setf (tuatara.export::export-job-delivery job) delivery
+                         (tuatara.export::export-job-of job) (tuatara.export::export-note-name buffer))
                    (alexandria:write-string-into-file "<p>plan</p>" made)
                    (tuatara.export::deliver-export job (list made))
                    (is string= "<p>plan</p>" (alexandria:read-file-into-string (merge-pathnames "plan.html" here)))
-                   (true (search "copied to" (tuatara.export::delivered-words job)))))
+                   (true (search "copied to" (tuatara.export::delivered-words job)))
+                   ;; the copy is marked as made of the file there, so the next export copies over it unasked
+                   (true (tuatara.export::export-of-p (namestring (merge-pathnames "plan.html" here))
+                                                      "/ssh:box:/srv/plan.org"))))
                (setf answer "t")
-               (is string= "/ssh:box:/srv/" (nth-value 1 (tuatara.export::export-place buffer :org))))
+               (is string= "/ssh:box:/srv/" (nth-value 1 (tuatara.export::export-place buffer))))
           (sb-int:unencapsulate 'tuatara.command:read-key-choice 'answered)
           (sb-int:unencapsulate 'tuatara.defaults::read-directory-path 'answered))))))
+
+(define-test (remote-files export-of-a-copy-asks-before-writing-over)
+  ;; the export of a copy of a file there, copied to a directory here, asks before it is copied over a file there
+  ;; that no export of the note made; sent beside the file there under another name, it asks too
+  (with-copy-of-remote-file (buffer copy :name "plan.org")
+    (with-test-directory (here)
+      (let ((asked '()))
+        (sb-int:encapsulate 'tuatara.command:yes-or-no-p* 'asked
+                            (lambda (function prompt &rest arguments)
+                              (declare (ignore function arguments))
+                              (push prompt asked)
+                              nil))
+        (unwind-protect
+             (let ((delivery (tuatara.io:native (namestring here))))
+               (true (tuatara.export::export-target-allowed-p buffer '("html") :delivery delivery))
+               (alexandria:write-string-into-file "theirs" (merge-pathnames "plan.html" here))
+               (false (tuatara.export::export-target-allowed-p buffer '("html") :delivery delivery))
+               (is = 1 (length asked))
+               ;; a mark copied there with another file does not count; the file's own mark does
+               (let ((there (namestring (merge-pathnames "plan.html" here)))
+                     (other (namestring (merge-pathnames "other.html" here)))
+                     (of (tuatara.export::export-note-name buffer)))
+                 (alexandria:write-string-into-file "other" other)
+                 (true (tuatara.io:set-path-xattr there tuatara.export::*export-of-mark*
+                                                  (tuatara.export::export-mark other of)))
+                 (false (tuatara.export::export-target-allowed-p buffer '("html") :delivery delivery))
+                 (is = 2 (length asked))
+                 (true (tuatara.io:set-path-xattr there tuatara.export::*export-of-mark*
+                                                  (tuatara.export::export-mark there of)))
+                 (true (tuatara.export::export-target-allowed-p buffer '("html") :delivery delivery))
+                 (is = 2 (length asked))
+                 (setf asked (rest asked)))
+               (true (tuatara.export::export-target-allowed-p buffer '("html") :delivery "/ssh:box:/srv/"))
+               (tuatara.buffer:buffer-insert buffer 0 (format nil "#+export_file_name: report~%"))
+               (false (tuatara.export::export-target-allowed-p buffer '("html") :delivery "/ssh:box:/srv/"))
+               (is = 2 (length asked))
+               (true (search "/ssh:box:/srv/report.html" (first asked))))
+          (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'asked))))))
+
+(define-test (remote-files export-of-a-copy-asks-before-writing-elsewhere-here)
+  ;; a note from another machine whose #+EXPORT_FILE_NAME names a file elsewhere here is asked about before it is
+  ;; written there, and never written in an evidence directory; refused, the directory made for it is taken away
+  (with-copy-of-remote-file (buffer copy :name "plan.org")
+    (with-test-directory (here)
+      (let ((asked 0) (evidence tuatara-user:*evidence-directories*)
+            (elsewhere (merge-pathnames "thesis/thesis.tex" here)))
+        (ensure-directories-exist elsewhere)
+        (alexandria:write-string-into-file "my thesis" elsewhere)
+        (sb-int:encapsulate 'tuatara.command:read-key-choice 'answered
+                            (lambda (function &rest arguments) (declare (ignore function arguments)) "t"))
+        (sb-int:encapsulate 'tuatara.command:yes-or-no-p* 'asked
+                            (lambda (function &rest arguments) (declare (ignore function arguments)) (incf asked) nil))
+        (unwind-protect
+             (progn
+               (tuatara.buffer:buffer-insert buffer 0 (format nil "#+export_file_name: ~a~%"
+                                                              (namestring (merge-pathnames "thesis/thesis" here))))
+               (multiple-value-bind (source delivery) (tuatara.export::export-place buffer)
+                 (true (tuatara.export::export-target-refused-p buffer '("tex" "pdf") nil source delivery))
+                 (is = 1 asked)
+                 (false (probe-file (tuatara.io:parent-path source))))
+               (setf tuatara-user:*evidence-directories* (list (namestring (merge-pathnames "thesis/" here))))
+               (multiple-value-bind (source delivery) (tuatara.export::export-place buffer)
+                 (false (tuatara.export::export-target-allowed-p buffer '("tex" "pdf") :source source
+                                                                                      :delivery delivery))
+                 (tuatara.export::delete-private-directory (tuatara.io:parent-path source)))
+               (is = 1 asked)
+               (is string= "my thesis" (alexandria:read-file-into-string elsewhere)))
+          (setf tuatara-user:*evidence-directories* evidence)
+          (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'asked)
+          (sb-int:unencapsulate 'tuatara.command:read-key-choice 'answered))))))
+
+(define-test (remote-files export-question-quit-leaves-no-directory)
+  ;; C-g at the question about a remote note's export takes away the directory made for it in the cache
+  (with-copy-of-remote-file (buffer copy :name "plan.org")
+    (sb-int:encapsulate 'tuatara.command:read-key-choice 'answered
+                        (lambda (function &rest arguments) (declare (ignore function arguments)) "t"))
+    (sb-int:encapsulate 'tuatara.command:yes-or-no-p* 'quit
+                        (lambda (function &rest arguments) (declare (ignore function arguments))
+                          (error 'tuatara.runtime:quit)))
+    (unwind-protect
+         (progn
+           (tuatara.buffer:buffer-insert buffer 0 (format nil "#+export_file_name: /elsewhere/plan~%"))
+           (multiple-value-bind (source delivery) (tuatara.export::export-place buffer)
+             (fail (tuatara.export::export-target-refused-p buffer '("tex" "pdf") nil source delivery)
+                   'tuatara.runtime:quit)
+             (false (probe-file (tuatara.io:parent-path source)))))
+      (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'quit)
+      (sb-int:unencapsulate 'tuatara.command:read-key-choice 'answered))))
+
+(define-test (remote-files latex-export-of-a-copy-sends-back-only-the-pdf)
+  ;; a LaTeX file there is copied for its export only once its save is done, and only the PDF goes back: never the
+  ;; LaTeX file, which would be sent over the file it was copied from
+  (with-copy-of-remote-file (buffer copy :name "plan.tex")
+    (sb-int:encapsulate 'tuatara.command:read-key-choice 'answered
+                        (lambda (function &rest arguments) (declare (ignore function arguments)) "t"))
+    (unwind-protect
+         (multiple-value-bind (source delivery from) (tuatara.export::export-place buffer)
+           (false (tuatara.io:path-stamp source))
+           (is string= (tuatara.io:native copy) from)
+           (is string= "/ssh:box:/srv/" delivery)
+           (let ((job (tuatara.export::make-pdf-export buffer source :latex :file nil nil nil)))
+             (setf (tuatara.export::pdf-export-tex job) source
+                   (tuatara.export::pdf-export-pdf job) (tuatara.defaults::replaced-type source "pdf"))
+             (is equal (list (tuatara.defaults::replaced-type source "pdf")) (tuatara.export::pdf-export-made job))))
+      (sb-int:unencapsulate 'tuatara.command:read-key-choice 'answered))))
 
 (define-test (remote-files clock-in-a-copy-stops-with-it)
   ;; a clock held in a copy's buffer keeps no path of the copy to open again on its own once that buffer goes
@@ -3782,3 +3891,218 @@ file descriptor."
                    (true (search "holds more than" why) "~a" why)))
             (setf tuatara-user:*copy-out-directory* kept)
             (kill-remote-buffers))))))
+
+(define-test (remote-files local-copies-of-files-there)
+  ;; a file there, or a directory's files a test takes, given to a command as copies here without a visit; a file
+  ;; here as it is; the copy told by where it came from and used again while the file there is unchanged
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (buffer (tuatara.buffer:make-buffer "*copies*"))
+               (pdf-p (lambda (name) (uiop:string-suffix-p (string-downcase name) ".pdf"))))
+          (ensure-directories-exist (concatenate 'string there "case/inner/"))
+          (dolist (name '("b.pdf" "a.PDF" "c.txt" "d.pdf" "inner/e.pdf"))
+            (alexandria:write-string-into-file name (concatenate 'string there "case/" name)))
+          (sb-posix:symlink (concatenate 'string there "case/b.pdf") (concatenate 'string there "case/link.pdf"))
+          (unwind-protect
+               (flet ((copies (name &key (take (constantly t)) most directory)
+                        (multiple-value-list (tuatara.defaults::local-copies buffer name take most directory))))
+                 (let* ((name (concatenate 'string "/ssh:box:" there "case/c.txt"))
+                        (first (copies name))
+                        (copy (first (first first))))
+                   (is = 0 (second first))
+                   (false (tuatara.defaults::remote-name-p copy) "a copy here")
+                   (is string= "c.txt" (file-text copy))
+                   (is string= name (tuatara.defaults::remote-copy-origin copy))
+                   (is string= copy (first (first (copies name))) "the kept copy used again"))
+                 (destructuring-bind (paths more)
+                     (copies (concatenate 'string "/ssh:box:" there "case/") :take pdf-p :most 2)
+                   (is = 1 more "d.pdf past the most asked")
+                   (is equal '("a.PDF" "b.pdf") (mapcar #'file-text paths) "sorted; no link, no directory within")
+                   (is equal (list (concatenate 'string "/ssh:box:" there "case/a.PDF")
+                                   (concatenate 'string "/ssh:box:" there "case/b.pdf"))
+                       (mapcar #'tuatara.defaults::remote-copy-origin paths)))
+                 (is equal (list (list (concatenate 'string there "case/a.PDF") (concatenate 'string there "case/b.pdf")
+                                       (concatenate 'string there "case/d.pdf"))
+                                 0)
+                     (copies (concatenate 'string there "case") :take pdf-p)
+                     "a directory here: its own files")
+                 (flet ((refused (name &rest options)
+                          (handler-case (progn (apply #'copies name options) "")
+                            (tuatara.runtime:refusal (refusal) (princ-to-string refusal)))))
+                   (true (search "not there" (refused "/ssh:box:/no/such/file")))
+                   (true (search "not a directory"
+                                 (refused (concatenate 'string "/ssh:box:" there "case/c.txt") :directory t))))
+                 ;; a file here or there looked for in the background, THEN called as the next command
+                 (let ((got nil))
+                   (remote-session (list :until (lambda ()
+                                                  (tuatara.defaults::local-copies-later
+                                                   (concatenate 'string there "case/c.txt")
+                                                   (lambda (paths more) (setf got (list paths more)))
+                                                   :buffer buffer)
+                                                  t))
+                                   (list :until (lambda () got)))
+                   (is equal (list (list (concatenate 'string there "case/c.txt")) 0) got)
+                   (setf got nil)
+                   (remote-session (list :until (lambda ()
+                                                  (tuatara.defaults::local-copies-later
+                                                   (concatenate 'string "/ssh:box:" there "case/d.pdf")
+                                                   (lambda (paths more) (setf got (list (mapcar #'file-text paths) more)))
+                                                   :buffer buffer)
+                                                  t))
+                                   (list :until (lambda () got)))
+                   (is equal '(("d.pdf") 0) got)))
+            (tuatara.buffer:kill-buffer buffer)
+            (kill-remote-buffers))))))
+
+(define-test (remote-files copied-out-in-pieces)
+  ;; a file written a piece at a time, here and on another machine, never held whole
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let ((there (namestring dir))
+              (contents (lambda (put) (funcall put "ab") (funcall put (tuatara.text:string-octets "cd")))))
+          (true (search "Written to" (tuatara.defaults::copy-out (concatenate 'string there "here.txt") contents
+                                                                 :pieces t)))
+          (is string= "abcd" (file-text (concatenate 'string there "here.txt")))
+          (true (search "Written to /ssh:box:"
+                        (tuatara.defaults::copy-out (concatenate 'string "/ssh:box:" there "far.txt") contents
+                                                    :pieces t)))
+          (is string= "abcd" (file-text (concatenate 'string there "far.txt")))
+          (is = #o600 (logand #o777 (sb-posix:stat-mode (sb-posix:stat (concatenate 'string there "far.txt")))))))))
+
+(define-test (remote-files local-copies-let-go-and-bounded)
+  ;; copies of a directory's files there are held only until THEN returns, let go of when one fails, no more
+  ;; of them than the most, and only with room here for them all; a link put in an entry's place is not
+  ;; followed; a directory here that cannot be read says so
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let* ((there (namestring dir))
+               (set (concatenate 'string "/ssh:box:" there "set/"))
+               (shut (concatenate 'string there "shut/"))
+               (buffer (tuatara.buffer:make-buffer "*copies*"))
+               (before (hash-table-count tuatara.defaults::*cache-uses*)))
+          (ensure-directories-exist (concatenate 'string there "set/"))
+          (ensure-directories-exist shut)
+          (dolist (name '("a.pdf" "b.pdf" "c.pdf"))
+            (alexandria:write-string-into-file name (concatenate 'string there "set/" name)))
+          (sb-posix:symlink (concatenate 'string there "set/a.pdf") (concatenate 'string there "link.pdf"))
+          (flet ((copies (name)
+                   (multiple-value-list (tuatara.defaults::local-copies buffer name (constantly t) nil nil)))
+                 (refused (function)
+                   (handler-case (progn (funcall function) "")
+                     (serious-condition (condition) (princ-to-string condition)))))
+            (unwind-protect
+                 (progn
+                   (let ((tuatara.defaults::*remote-copies-most* 2))
+                     (destructuring-bind (paths more) (copies set)
+                       (is = 2 (length paths) "no more than the most")
+                       (is = 1 more)))
+                   (tuatara.defaults::stop-using-cache buffer)
+                   (sb-posix:chmod (concatenate 'string there "set/b.pdf") 0)
+                   (true (plusp (length (refused (lambda () (copies set))))) "b.pdf cannot be read")
+                   (false (tuatara.defaults::cache-directories-used-by buffer) "a.pdf's copy let go of again")
+                   (sb-posix:chmod (concatenate 'string there "set/b.pdf") #o644)
+                   (sb-int:encapsulate 'tuatara.io:free-octets 'little
+                                       (lambda (function &rest arguments)
+                                         (declare (ignore function arguments))
+                                         (+ tuatara.io::*snapshot-free-margin* 5)))
+                   (unwind-protect
+                        (true (search "no room" (refused (lambda () (copies set)))) "15 octets, room for 5")
+                     (sb-int:unencapsulate 'tuatara.io:free-octets 'little))
+                   (true (search "not a plain file"
+                                 (refused (lambda ()
+                                            (tuatara.defaults::remote-whole-copy
+                                             buffer (concatenate 'string "/ssh:box:" there "link.pdf"))))))
+                   (let ((got nil))
+                     (remote-session (list :until (lambda ()
+                                                    (tuatara.defaults::local-copies-later
+                                                     set (lambda (paths more)
+                                                           (setf got (list (length paths) more
+                                                                           (hash-table-count
+                                                                            tuatara.defaults::*cache-uses*))))
+                                                     :buffer buffer)
+                                                    t))
+                                     (list :until (lambda () got)))
+                     (is = 3 (first got))
+                     (true (> (third got) before) "held while THEN runs")
+                     (false (tuatara.defaults::cache-directories-used-by buffer) "not by the buffer")
+                     (is = before (hash-table-count tuatara.defaults::*cache-uses*) "let go of after"))
+                   ;; THEN returning the job that reads them: held until that job is taken in
+                   (let ((reader nil) (go-on (list nil)) (running nil) (held nil))
+                     (remote-session (list :until (lambda ()
+                                                    (tuatara.defaults::local-copies-later
+                                                     set (lambda (paths more)
+                                                           (declare (ignore paths more))
+                                                           (setf reader
+                                                                 (tuatara.defaults::work-later
+                                                                  buffer "reading the copies"
+                                                                  (lambda ()
+                                                                    (loop until (or (car go-on)
+                                                                                    (car (tuatara.runtime:current-job-cancel)))
+                                                                          do (sleep 0.01)))
+                                                                  (lambda (result)
+                                                                    (declare (ignore result))
+                                                                    (setf held (hash-table-count
+                                                                                tuatara.defaults::*cache-uses*))))))
+                                                     :buffer buffer)
+                                                    t))
+                                     (list :until (lambda ()
+                                                    (when reader
+                                                      (setf running (hash-table-count tuatara.defaults::*cache-uses*)
+                                                            (car go-on) t))))
+                                     (list :until (lambda () held)))
+                     (true (> running before) "held after THEN returned")
+                     (true (> held before) "held while its job is taken in")
+                     (is = before (hash-table-count tuatara.defaults::*cache-uses*) "let go of once taken in"))
+                   (let ((job nil) (seen nil))
+                     (remote-session (list :until (lambda ()
+                                                    (setf job (tuatara.defaults::local-copies-later
+                                                               (concatenate 'string there "set/a.pdf")
+                                                               (lambda (paths more)
+                                                                 (declare (ignore more))
+                                                                 (setf seen paths))
+                                                               :buffer buffer))
+                                                    t))
+                                     (list :until (lambda () seen)))
+                     (true job "a file here looked at in the background too"))
+                   (sb-posix:chmod shut 0)
+                   (true (search "cannot be read" (refused (lambda () (copies shut))))))
+              (sb-posix:chmod shut #o755)
+              (sb-posix:chmod (concatenate 'string there "set/b.pdf") #o644)
+              (tuatara.buffer:kill-buffer buffer)
+              (kill-remote-buffers)))))))
+
+(define-test (remote-files preview-reads-only-the-start)
+  ;; with START-ONLY, a text file larger than it is read as far as that alone, and the function is told its real size;
+  ;; one that is a PDF is read whole, and a larger one than the most is refused only then
+  (if (null (sftp-server-program))
+      (skip "no sftp-server here" (true nil))
+      (with-stand-in-sftp (dir log)
+        (let ((there (namestring dir))
+              (most tuatara-user:*remote-preview-size-limit*)
+              (source (tuatara.defaults::make-remote-rimu-source "box")))
+          (alexandria:write-string-into-file (make-string 100000 :initial-element #\x) (concatenate 'string there "big.txt"))
+          (alexandria:write-string-into-file (concatenate 'string "%PDF-1.4" (make-string 100000 :initial-element #\x))
+                                             (concatenate 'string there "doc.pdf"))
+          (unwind-protect
+               (flet ((sizes (name start-only)
+                        (let (seen)
+                          (tuatara.defaults::rimu-source-call-with-entry
+                           source (format nil "/ssh:box:~a" there) (tuatara.text:string-octets name)
+                           (lambda (fd path size) (declare (ignore fd)) (setf seen (list size (tuatara.io:path-size path))))
+                           :start-only start-only)
+                          seen)))
+                 (setf tuatara-user:*remote-preview-size-limit* 1000)
+                 ;; the start is read once, in the same request that tells its kind
+                 (let ((reads 0))
+                   (sb-int:encapsulate 'tuatara.defaults::remote-read-stretches 'counted
+                                       (lambda (original &rest arguments) (incf reads) (apply original arguments)))
+                   (unwind-protect (is equal '(100000 200) (sizes "big.txt" 200))
+                     (sb-int:unencapsulate 'tuatara.defaults::remote-read-stretches 'counted))
+                   (is = 1 reads))
+                 (fail (sizes "doc.pdf" 200) 'error))
+            (setf tuatara-user:*remote-preview-size-limit* most)
+            (tuatara.defaults::close-remote-links))))))

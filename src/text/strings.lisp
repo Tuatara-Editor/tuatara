@@ -238,6 +238,11 @@ LENGTH is given, of exactly that many (64 for a SHA-256 sum as sha256sum writes 
 a blank line holds."
   (or (char= char #\Space) (char= char #\Tab)))
 
+(declaim (inline space-or-tab-octet-p))
+(defun space-or-tab-octet-p (octet)
+  "True for the octet of a space or a tab (SPACE-OR-TAB-CHAR-P)."
+  (or (= octet 32) (= octet 9)))
+
 (defun joined-text (pieces separator)
   "PIECES, strings, one after another with the string SEPARATOR between them."
   (with-output-to-string (out)
@@ -358,9 +363,9 @@ left open or an escape is refused."
   "The numbers of the first version written in TEXT after AFTER, a regular
 expression, as a list: (0 11 0) for \"bubblewrap 0.11.0\", (9 9) for
 \"OpenSSH_9.9p1, OpenSSL 3.2.2\" after \"OpenSSH_\"; NIL when there is none.
-A pre-release after a -, alpha, beta or rc and its number, adds -3, -2 or -1
-and that number, so that it comes before its release (SOFTWARE-VERSION-AT-LEAST-P):
-0.90.13-rc1 is (0 90 13 -1 1)."
+A pre-release, written after a hyphen as alpha, beta or rc and a number,
+adds -3, -2 or -1 and that number, so that it comes before its release
+\(SOFTWARE-VERSION-AT-LEAST-P): 0.90.13-rc1 is (0 90 13 -1 1)."
   (multiple-value-bind (match parts)
       (cl-ppcre:scan-to-strings (concatenate 'string after "(\\d+(?:\\.\\d+)*)(?:-(alpha|beta|rc)\\.?(\\d*))?") text)
     (when match

@@ -93,12 +93,13 @@ STALE_RUNS = 20
 def command():
     """The command that runs this file where llama-server and numpy are, as a list, or None with a one-line reason
     in the second place of the pair (COMMAND, REASON): the model file must be there, and llama-server on the path or
-    in the toolbox TOOLBOX. Toolbox is asked only when the environment is the account's own (own_environment_p of
-    tools/inside.sh). Worked out once in a run."""
+    in the toolbox TOOLBOX. A server named by its path (the Vulkan build, TUATARA_AI_SERVER) is run here when there
+    is no toolbox to run it in, as inside the toolbox itself. Toolbox is asked only when the environment is the
+    account's own (own_environment_p of tools/inside.sh). Worked out once in a run."""
     if not os.path.isfile(MODEL):
         return None, f"the model file {MODEL} is not there (set-up: see the header of tools/meaning.py)"
     me = [os.path.abspath(__file__)]
-    if SERVER == "llama-server" and shutil.which(SERVER):
+    if shutil.which(SERVER) and (SERVER == "llama-server" or not shutil.which("toolbox")):
         return ["python3", "-I"] + me, None
     if shutil.which("toolbox"):
         own = subprocess.run(["bash", "-c", '. "$1"; own_environment_p', "bash", INSIDE], capture_output=True,

@@ -24,7 +24,6 @@ also reads dates and times where a text writes them.")
            #:written-date-at #:date-time-at #:utc-moment #:moment< #:moment-after
            #:time-zone #:time-zone-p #:time-zone-name #:time-zone-rule #:fixed-time-zone #:ruled-time-zone
            #:time-zone-named #:time-zone-name-p #:system-time-zone-name #:system-time-zone
-           #:zone-offset #:zone-local-time #:zone-universal-time #:read-zone-rule #:rule-changes #:rule-day
-           #:*zoneinfo-largest*
+           #:zone-offset #:zone-local-time #:zone-universal-time #:read-zone-rule #:rule-day
            #:zone-rule #:make-zone-rule #:zone-rule-standard-name #:zone-rule-standard-offset #:zone-rule-daylight-name
            #:zone-rule-daylight-offset #:zone-rule-to-daylight #:zone-rule-to-standard))

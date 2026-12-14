@@ -13,7 +13,7 @@
                 #:ignoring-errors-reported #:refusal #:refuse
                 #:define-setting #:user-count-number)
   (:import-from #:tuatara.git
-                #:git-failure-words #:git-hash-p #:git-network-environment #:run-git-program)
+                #:git-failure-words #:git-address-p #:git-hash-p #:git-network-environment #:run-git-program)
   (:import-from #:tuatara.defaults
                 #:*display-toggles* #:*global-keymap* #:*init-file-stop* #:*mode-commands*
                 #:act-on-list #:ask-list-question #:buffer-in-mode #:commands-for-mode #:config-file

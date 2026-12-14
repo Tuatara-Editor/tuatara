@@ -159,7 +159,7 @@ next day."
     tuatara.buffer:with-narrowing-lifted tuatara.buffer:buffer-line-start tuatara.buffer:buffer-line-end
     tuatara.buffer:buffer-line-text tuatara.buffer:buffer-char-at tuatara.buffer:buffer-forward-char
     tuatara.buffer:buffer-char-before buffer-crlf-p tuatara.buffer:buffer-mark-active-p tuatara.buffer:buffer-version
-    tuatara.buffer:buffer-modified-p
+    tuatara.buffer:buffer-modified-p tuatara.buffer:follow-edits tuatara.buffer:stop-following-edits
     tuatara.buffer:buffer-local delete-spans tuatara.modes:buffer-major-mode tuatara.modes:set-major-mode buffer-in-mode
     tuatara.buffer:buffer-insert tuatara.buffer:buffer-line-number tuatara.buffer:buffer-forward-line buffer-count-words
     tuatara.buffer:narrow-buffer tuatara.buffer:widen-buffer tuatara.buffer:with-narrowing-kept
@@ -195,10 +195,11 @@ next day."
     preview-entry entry-preview-width entry-preview-keys list-toggle-preview side-preview-note
     ;; menus, help and switches
     tuatara.command:define-menu tuatara.command:menu-arguments tuatara.command:keep-menu-open show-help
-    show-help-pieces write-filled *help-column*
+    show-help-pieces write-filled *help-column* tuatara.display:fill-words
     define-display-toggle
     ;; work in the background
     tuatara.runtime:job tuatara.runtime:start-job-thread tuatara.runtime:job-check-stop tuatara.runtime:job-cancel
+    tuatara.runtime:current-job-cancel
     tuatara.runtime:job-buffer tuatara.runtime:job-running-p tuatara.runtime:job-ending-words
     tuatara.runtime:running-percent tuatara.runtime:jobs-of tuatara.runtime:make-guarded-thread
     tuatara.runtime:thread-result tuatara.runtime:deadline-in tuatara.runtime:deadline-passed-p
@@ -214,7 +215,7 @@ next day."
     *post-self-insert-functions* tuatara.buffer:*kill-buffer-functions* *kill-buffer-query-functions*
     tuatara.command:*mode-line-functions* *health-decoder-functions* *preview-text-functions*
     *file-local-setting-functions* *file-local-taken-functions* *file-views* *org-agenda-file-functions*
-    tuatara.command:*tick-functions*
+    tuatara.command:*tick-functions* *after-save-functions*
     ;; showing a file a way of its own
     *sandboxed-file-views* file-view-stamp file-view-path file-view-show file-view-refuses
     reading-buffer show-reading-result
@@ -227,7 +228,7 @@ next day."
     tuatara.io:stamp-size
     tuatara.io:free-octets tuatara.io:directory-entries walk-directory tuatara.io:call-with-file tuatara.io:file-head
     tuatara.io:binary-head-p tuatara.io:read-fd-start tuatara.io:read-fd-at tuatara.io:read-fd-octets
-    tuatara.io:write-octets
+    tuatara.io:write-octets tuatara.io:truncate-fd
     tuatara.io:file-system-error tuatara.io:copy-regular-file tuatara.io:write-new-file tuatara.io:make-directory
     tuatara.io:remove-file tuatara.io:delete-tree tuatara.io:random-name tuatara.io:copy-to-free-name
     tuatara.io:call-with-free-file tuatara.io:append-to-file tuatara.io:call-with-state-lock
@@ -279,25 +280,24 @@ next day."
     org-day-timestamp-text org-read-rule org-rule-get org-rule-text-p org-rule-part-text org-rule-next
     org-occurrence-notes org-occurrence-note repeat-rule-text repeat-months repeat-open-end org-agenda-main-file
     org-capture-with org-planning-line-p *org-cancel-keywords*
-    tuatara.text:ends-with-newline-p tuatara.text:ensure-final-newline
     ;; an Org file written to while it may be open: its buffer, its new text by lines, saved
     tuatara.io:visit-file put-text-by-lines line-edits save-buffer-with-care
+    tuatara.text:ends-with-newline-p tuatara.text:ensure-final-newline
     ;; text from elsewhere written into Org safely, and read back
-    org-safe-line org-safe-line-words org-escape-block org-unescape-block tuatara.io:inflate tuatara.io:zlib-deflate
-    tuatara.text:xml-parse
+    org-safe-line org-safe-line-words org-escape-block org-unescape-block
+    ;; compressed data and XML, what a picture says of itself, and checksums
+    tuatara.io:inflate tuatara.io:zlib-deflate tuatara.io:zip-write tuatara.text:xml-parse tuatara.text:xml-unprefixed
     xmp-fields jpeg-metadata octets-metadata exif-tags exif-tag exif-thumbnail-place exif-resolution
     tuatara.io:jpeg-segments file-sha256 fd-sha256 octets-sha256 octets-md5
-    shown-file
-    ;; PDF objects, read from octets alone
-    pdf-object-at pdf-raw-value-at pdf-date-words *pdf-item-limit* tuatara.io:pdf-header-at pdf-white-p pdf-get
-    pdf-dictionary-p
+    ;; PDF objects, read from octets alone, and a PDF's view
+    pdf-view-make pdf-object-at pdf-raw-value-at pdf-date-words *pdf-item-limit* *pdf-string-limit*
+    tuatara.io:pdf-header-at pdf-white-p pdf-get pdf-dictionary-p
     pdf-ref-p pdf-array-items map-pdf-dictionary pdf-indirect-object-at pdf-indirect-get map-pdf-written-objects
     pdf-eof-lines pdf-startxref pdf-offset-base map-pdf-cross-reference-table map-pdf-cross-reference-stream
     pdf-stream-filters pdf-stream-octets *pdf-picture-filters* pdf-object-stream-offsets pdf-packed-object
     map-pdf-content
     ;; octets shown as a hex dump, text shortened, and text from a file with its control characters shown
     show-octets-in-hex tuatara.text:octets-hex tuatara.display:shorten-string tuatara.display:escape-controls
-    tuatara.text:xml-unprefixed
     ;; programs from outside, shut in
     tuatara.io:find-program tuatara.io:program-missing tuatara.io:program-output tuatara.io:sandbox-run
     tuatara.io:program-variable tuatara.runtime:own-variable
@@ -311,10 +311,11 @@ next day."
     start-detached open-externally-file new-private-directory private-cache-directory private-state-directory
     ;; entries of the cache kept to be used again, and the copies of files read from other machines
     define-cache-kind find-cache-entry make-cache-entry note-cache-entry remote-copy-origin
+    local-copies-later
     ;; whether a file came from outside and is not trusted
     untrusted-path-p read-here-p
-    tuatara.io:replace-file tuatara.io:memory-file tuatara.io:call-with-memory-file
-    pdf-view-make
+    ;; the file a buffer shows, a file written whole in place of another, and files kept in memory
+    shown-file tuatara.io:replace-file tuatara.io:memory-file tuatara.io:call-with-memory-file
     ;; pictures turned into pixels in the sandbox, and their pixels read
     decode-picture tuatara.frontend:image-width tuatara.frontend:image-height tuatara.frontend:image-channels
     tuatara.frontend:image-pixels write-private-copy attachment-file-name
@@ -324,19 +325,19 @@ next day."
     rimu-set-column
     ;; delimited data, regular expressions, and lines changed all at once
     csv-mode tsv-mode mode-record-fields make-record-fields csv-delimiter
-    csv-field-spans csv-field-bounds csv-value-bounds csv-field-value csv-header-names
+    csv-field-spans csv-field-bounds csv-value-bounds csv-field-value csv-header-names csv-record-end list-header-p
     tuatara.syntax:compile-regex tuatara.syntax:luhn-p tuatara.syntax:iban-check-p
     tuatara.syntax:iban-length
-    selected-lines rewrite-lines line-diff
+    selected-lines rewrite-lines line-diff too-large-here-p
     ;; sentences, prose and what a file says of its settings
     prose-p prose-test prose-buffer-p prose-ready-p sentence-end-char-p sentence-closing-char-p *sentence-enders*
     *sentence-closers* sentence-end-double-space-p *sentence-abbreviations* *extra-sentence-abbreviations*
-    *removed-sentence-abbreviations* sentence-abbreviations-in-force abbreviation-before-p switched-by-count
-    too-large-here-p
-    ;; the selection, banked lines, and whether a buffer may be changed
+    *removed-sentence-abbreviations* sentence-abbreviations-in-force abbreviation-before-p abbreviation-ending-p
+    switched-by-count
+    file-declares set-file-local-setting *file-local-variables*
+    ;; the selection, banked lines, whether a buffer may be changed, and whether a list shows its entries beside
     selected-region selection-range map-selections drop-selections banked-spans banked-p clear-banks span-line-count
-    check-writable buffer-read-only-p
-    list-preview-p file-declares set-file-local-setting *file-local-variables*)
+    check-writable buffer-read-only-p list-preview-p)
   "The names a package may use, exported from TUATARA: each keeps its meaning
 from one version of Tuatara to the next.")
 

@@ -275,9 +275,10 @@ FILE-NAME) or NIL, written at the top and the bottom of a chapter."
                               "\\2"))
 
 (defun first-paragraph (lines)
-  "The first paragraph of LINES, a list of lines, as one string of plain words: the
-lines from the first that is not blank to the next blank one, joined by a space. A line that
-starts a heading, a directive or a table ends it, and is no paragraph of its own: none is \"\"."
+  "The first paragraph of LINES, a list of lines, as one string of plain
+words: the lines from the first that is not blank to the next blank one,
+joined by a space. A line that starts a heading, a directive or a table ends
+it, and is no paragraph of its own: none is \"\"."
   (let ((paragraph (loop for line in (member-if (lambda (line) (plusp (length (string-trim " " line)))) lines)
                          for text = (string-trim " " line)
                          until (or (zerop (length text))
@@ -312,13 +313,21 @@ the chapter."
     (nreverse checks)))
 
 (defun expand-chapters (dir out chapters tables)
-  "Copy each of CHAPTERS, as OUTLINE-CHAPTERS lists them and that have a file, from DIR to OUT with
-EXPAND-CHAPTER, each linked to the one before it and the one after it in the list. Return the checks
-they name (EXPAND-CHAPTER), in the order of the chapters."
-  (loop for (previous chapter next) on (cons nil (remove nil chapters :key #'third))
-        while chapter
-        append (expand-chapter (merge-pathnames (third chapter) dir) (merge-pathnames (third chapter) out) tables
-                               (nav-line previous next))))
+  "Copy each of CHAPTERS, as OUTLINE-CHAPTERS lists them and that have a file,
+from DIR to OUT with EXPAND-CHAPTER, each linked to the one before it and the
+one after it in the list. A chapter OUT holds from before that is not among
+them (renamed, or taken out of the outline) is deleted, so that it is no
+chapter of the pages or the PDF. Return the checks they name (EXPAND-CHAPTER),
+in the order of the chapters."
+  (let ((written (remove nil chapters :key #'third)))
+    (dolist (old (directory (merge-pathnames "*.org" out)))
+      (when (and (digit-char-p (char (file-namestring old) 0))
+                 (not (find (file-namestring old) written :key #'third :test #'string=)))
+        (delete-file old)))
+    (loop for (previous chapter next) on (cons nil written)
+          while chapter
+          append (expand-chapter (merge-pathnames (third chapter) dir) (merge-pathnames (third chapter) out) tables
+                                 (nav-line previous next)))))
 
 (defun write-checks (path checks)
   "Write CHECKS, a list of (NAME PARAGRAPH), to PATH as Lisp data a package reads

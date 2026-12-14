@@ -32,7 +32,7 @@ it; with a count N, N spaces; a negative count takes the line ends among them
 too, leaving -N spaces."
   (let ((b (current-buffer)) (n (prefix)))
     (multiple-value-bind (start end) (space-bounds b (point) :newlines (minusp n))
-      (goto (tuatara.buffer:buffer-replace b start end (spaces (abs n)))))))
+      (goto (tuatara.buffer:buffer-replace b start end (spaces (insert-count (abs n))))))))
 
 (define-command cycle-spacing ()
   "Change the spaces around point in turn: once, one space (\\[just-one-space],
@@ -47,7 +47,7 @@ a count as there); pressed again, none; a third time, the spaces as they were."
                   (list :step 1 :newlines (minusp n)
                         :original (tuatara.buffer:buffer-string b :start start :end end)
                         :point-offset (- (point) start)))
-            (goto (tuatara.buffer:buffer-replace b start end (spaces (abs n))))))
+            (goto (tuatara.buffer:buffer-replace b start end (spaces (insert-count (abs n)))))))
         (destructuring-bind (&key step newlines original point-offset) state
           (multiple-value-bind (start end) (space-bounds b (point) :newlines newlines)
             (if (= step 1)
@@ -57,11 +57,10 @@ a count as there); pressed again, none; a third time, the spaces as they were."
                        (tuatara.buffer:buffer-replace b start end original)
                        (goto (+ start point-offset)))))))))
 
-(defun lisp-prefix-char-p (buffer char)
-  "True when CHAR goes before an expression in BUFFER's language as a quote
-mark does in Lisp or a language of its family (' ` , #), so that no space follows it when lines are joined."
-  (let ((lisp (find-class 'lisp-family-mode nil)))
-    (and lisp (typep (buffer-major-mode buffer) lisp) (find char "'`,#"))))
+(defun lisp-buffer-p (buffer)
+  "True when BUFFER is in Lisp mode or a mode of a language of its family,
+where a quote, a backquote, a comma or # before a form belongs to it."
+  (typep (buffer-major-mode buffer) 'lisp-family-mode))
 
 ;;; Joining lines
 
@@ -86,22 +85,22 @@ Lisp)."
         (none (make-array 0 :element-type '(unsigned-byte 8)))
         (bound nil))
     (lambda (function slice)
-      (flet ((octet (p) (slice-octet slice p))
-             (blank-p (b) (or (= b 32) (= b 9))))
+      (flet ((octet (p) (slice-octet slice p)))
         (let* ((line (line-slice-start slice))
                ;; a carriage return before the newline goes with it, as one line end
                (line-end (let ((end (line-slice-end slice)))
                            (if (and (> end line) (= (octet (1- end)) 13)) (1- end) end)))
                (next (line-slice-next slice))
                (text (loop for p from line below line-end
-                           unless (blank-p (octet p)) return p
+                           unless (space-or-tab-octet-p (octet p)) return p
                            finally (return line-end)))
                (last (= line bottom)))
           (if (= text line-end)
               ;; a blank line goes, the last one's line end kept
               (let ((to (if last line-end next)))
                 (when (< line to) (funcall function line to none)))
-              (let ((end (loop for p from (1- line-end) downto text unless (blank-p (octet p)) return (1+ p))))
+              (let ((end (loop for p from (1- line-end) downto text
+                                unless (space-or-tab-octet-p (octet p)) return (1+ p))))
                 (when (and (/= line top) (< line text))
                   (funcall function line text none))
                 (unless last
@@ -129,7 +128,7 @@ or in the background on all but two cores when the lines hold more than
   (check-writable buffer)
   (let* ((top (tuatara.buffer:buffer-line-start buffer (max start (tuatara.buffer:buffer-start buffer))))
          (bottom (tuatara.buffer:buffer-line-start buffer (min last (tuatara.buffer:buffer-end buffer))))
-         (prefixes (if (lisp-prefix-char-p buffer #\') "'`,#" "")))
+         (prefixes (if (lisp-buffer-p buffer) "'`,#" "")))
     (flet ((first-text-end (from)
              (loop with p = (tuatara.buffer:buffer-line-end buffer from)
                    while (and (> p from) (member (tuatara.buffer:buffer-char-at buffer (1- p)) '(#\Space #\Tab)))
@@ -412,7 +411,7 @@ interchange the lines of point and the mark."
   "True for a character of a symbol or a word, as balanced expressions take
 them in BUFFER's language."
   (and char (not (sexp-boundary-p char)) (not (find char "'`,\"#;"))
-       (or (lisp-prefix-char-p buffer #\') (not (find char ".,:!?")))))
+       (or (lisp-buffer-p buffer) (not (find char ".,:!?")))))
 
 (defun sexp-aux (buffer position count)
   "The balanced expression COUNT on from POSITION of BUFFER, as
@@ -566,7 +565,8 @@ looked for in that case only."
 ;;; Counting words
 
 (defvar *count-wait* 1/2
-  "Seconds \\[count-words] waits for its count before letting it go on in the background.")
+  "Seconds \\[count-words] waits for its count before letting it go on in the
+background.")
 
 (defvar *count-piece* (* 4 1024 1024)
   "Octets counted at a time: the step of the progress shown and of stopping.")

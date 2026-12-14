@@ -91,7 +91,9 @@ followed: told at once, nothing on a remote file system looked at, so that a
 drive whose server does not answer never holds the caller up
 \(TUATARA.IO:PATH-CLASS-FROM-MOUNTS). The drives mounted (*MOUNTS-INFO-FILE*)
 are read again only when they change (MOUNTS-CHANGED-P); a path's class
-stands *MOUNT-CLASSES-KEPT* seconds.
+stands *MOUNT-CLASSES-KEPT* seconds. Called on the editor's thread alone: the
+tables it keeps are not locked (MOUNT-PLACE-CLASSES may be called from any
+thread).
 Complexity: a look at each part of PATH, each against every mount, then
 constant while the class stands."
   (let ((kept *mount-classes*)

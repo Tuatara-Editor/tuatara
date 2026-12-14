@@ -626,6 +626,20 @@ processes."
     (false (tuatara.program::read-daemon-report (report "/home/me/" "/run/user/%u/d.socket")))
     (false (tuatara.program::read-daemon-report (report "/home/%d/" "/run/user/1/d.socket")))))
 
+(define-test (daemon another-machine-path-refused-said-so)
+  ;; a report whose home directory or socket ssh cannot be given is refused as that, not taken for an old Tuatara
+  (let ((report (format nil "tuatara-daemon ~d~%version ~a~%home /home/k i/~%socket /run/user/1/d.socket~%runs yes~%~
+                             gpg-socket -~%gpg-autostart no~%unlink no~%agent -~%"
+                        tuatara.frontend::+protocol+ (tuatara:version-line))))
+    (multiple-value-bind (read refused) (tuatara.program::read-daemon-report report)
+      (false read)
+      (is eq :refused refused)
+      (let ((why (tuatara.program::link-refusal "kea" 0 (or read refused) "default")))
+        (true (search "home directory" why) "~a" why)
+        (false (search "too old" why) "~a" why)))
+    ;; one that is not a report at all is still taken for an older Tuatara
+    (is eq nil (nth-value 1 (tuatara.program::read-daemon-report "tuatara: --daemon-socket is not an option")))))
+
 (define-test (daemon password-sent-to-another-machine)
   ;; a password asked in the frame of a client on another machine says it is typed into that machine
   (with-test-daemon (name)

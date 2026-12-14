@@ -18,7 +18,7 @@
 (define-record (docx (:constructor make-docx ()) (:copier nil))
   "What a Word document being written gathers besides its text: RELATIONS, each
 \(ID TYPE TARGET EXTERNAL), the files and addresses its XML names; MEDIA, each
-\(NAME . OCTETS), its pictures; LISTS, each (ID KIND START), the numbered and
+\(NAME . OCTETS), its pictures; LISTS, each (ID KIND START DEPTH), the numbered and
 bulleted lists; FOOTNOTES, each (ID . XML). The counts of FIGURES and TABLES.
 NUMBERS, each headline's number by node. BOOKMARKS, a name by node. SECTION, the
 page's properties as XML, from which a section of columns takes its own.
@@ -33,7 +33,7 @@ pictures it shows."
             :documentation "The file each picture in the media of DOCX was taken from, each (PATH NAME) with its name
 there.")
   (drawings 0 :documentation "How many pictures DOCX shows.")
-  (lists '() :documentation "The numbered and bulleted lists of DOCX, each (ID KIND START).")
+  (lists '() :documentation "The numbered and bulleted lists of DOCX, each (ID KIND START DEPTH).")
   (footnotes '() :documentation "The footnotes of DOCX, each (ID . XML).")
   (figures 0 :documentation "How many figures DOCX has.")
   (tables 0 :documentation "How many tables DOCX has.")
@@ -424,9 +424,7 @@ note when it cannot be shown or is outside the directories an export may take fi
 from (ORG-EXPORT-FILE-ALLOWED-P), and its name in its place. A picture your own
 template ASKED the note for ({{{logo:path}}}) shows from wherever the note names
 it, as the PDF export's does."
-  (let* ((full (or (ignoring-errors-reported ("finding ~a" (org-property link :path))
-                                             (org-export-path (org-property link :path)))
-                   (org-property link :path)))
+  (let* ((full (org-export-found-path (org-property link :path)))
          (picture (multiple-value-bind (made why)
                       (if (or asked (org-export-file-allowed-p full)) (latex-picture full) (values nil :outside))
                     (cond ((and made
@@ -444,8 +442,8 @@ it, as the PDF export's does."
           (let* ((sized (and pw ph (plusp pw) (plusp ph)))
                  (pw (if sized pw 400)) (ph (if sized ph 300))
                  (natural (* pw 15))    ; a pixel at 96 to the inch, in twentieths of a point
-                 (asked (or width (docx-length (getf attributes :width)) (and height (round (* height pw) ph))))
-                 (twips (min (docx-text-width *docx*) (or asked natural)))
+                 (wanted (or width (docx-length (getf attributes :width)) (and height (round (* height pw) ph))))
+                 (twips (min (docx-text-width *docx*) (or wanted natural)))
                  (cx (* twips 635)) (cy (round (* cx ph) pw))
                  ;; the file once in the document's media, the relation in the part being filled
                  (name (or (second (assoc picture (docx-pictures *docx*) :test #'equal))
@@ -1174,14 +1172,17 @@ w:val=\"~a\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"~d\" w:hanging=\"3
 </w:footnote>"
                       *docx-namespaces*)
     (dolist (note (reverse (docx-footnotes *docx*)))
-      (let ((xml (cdr note)))
-        ;; the reference mark before the footnote's own text
+      (let ((xml (cdr note))
+            (mark (concatenate 'string "<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr>"
+                               "<w:footnoteRef/></w:r><w:r><w:t xml:space=\"preserve\"> </w:t></w:r>")))
+        ;; the reference mark before the footnote's own text: in its first paragraph when that is where the
+        ;; text starts, else (a table or a list) in a paragraph of its own
         (format s "<w:footnote w:id=\"~d\">~a</w:footnote>" (car note)
-                (cl-ppcre:regex-replace "</w:pPr>"
-                                        xml #.(concatenate 'string "</w:pPr><w:r><w:rPr><w:rStyle "
-                                                           "w:val=\"FootnoteReference\"/></w:rPr>"
-                                                           "<w:footnoteRef/></w:r><w:r><w:t "
-                                                           "xml:space=\"preserve\"> </w:t></w:r>")))))
+                (if (uiop:string-prefix-p "<w:p><w:pPr>" xml)
+                    (let ((at (search "</w:pPr>" xml)))
+                      (concatenate 'string (subseq xml 0 at) "</w:pPr>" mark (subseq xml (+ at 8))))
+                    (concatenate 'string "<w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr>" mark "</w:p>"
+                                 xml)))))
     (format s "</w:footnotes>")))
 
 (defun docx-core (title author)

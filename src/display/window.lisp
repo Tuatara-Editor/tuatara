@@ -331,7 +331,8 @@ does and its history."
 
 (defvar *layout-settings* nil
   "What the host says of a buffer's layout, asked once while a window is laid
-out (WITH-LAYOUT-SETTINGS), as (BUFFER TAB-WIDTH SOFT-WRAP INVISIBLE DIRECTION).")
+out (WITH-LAYOUT-SETTINGS), as (BUFFER TAB-WIDTH SOFT-WRAP INVISIBLE DIRECTION
+TEXT-WIDTH).")
 
 (defgeneric host-tab-width (host buffer)
   (:documentation "The columns a tab takes in BUFFER, from one tab stop to the next; NIL for 8,
@@ -405,14 +406,31 @@ HOST-TEXT-DIRECTION says: NIL, :LEFT-TO-RIGHT, :RIGHT-TO-LEFT or :AUTO."
       (fifth *layout-settings*)
       (host-text-direction tuatara.runtime:*host* buffer)))
 
+(defgeneric host-text-width (host buffer)
+  (:documentation "The columns of text BUFFER's rows hold at most, its text shown in a column
+narrower than the window (centred); NIL for as many as the window has, as on
+the core's own host in every buffer.")
+  (:method ((host tuatara.runtime:host) buffer)
+    (declare (ignore buffer))
+    nil))
+
+(defun text-width-of (buffer)
+  "The columns of text BUFFER's rows hold at most, as HOST-TEXT-WIDTH says: a
+whole number of 1 or more, or NIL for as many as the window has."
+  (if (eq (first *layout-settings*) buffer)
+      (sixth *layout-settings*)
+      (let ((width (host-text-width tuatara.runtime:*host* buffer)))
+        (and (integerp width) (plusp width) width))))
+
 (defun call-with-layout-settings (buffer function)
-  "Call FUNCTION with BUFFER's tab width, soft wrap, invisible characters and
-text direction asked of the host once, for the tab-width-of and the like it
-makes, unless that was done already for BUFFER."
+  "Call FUNCTION with BUFFER's tab width, soft wrap, invisible characters, text
+direction and text width asked of the host once, for the tab-width-of and the
+like it makes, unless that was done already for BUFFER."
   (if (eq (first *layout-settings*) buffer)
       (funcall function)
       (let ((*layout-settings* (list buffer (tab-width-of buffer) (soft-wrap-of buffer)
-                                     (invisible-characters-of buffer) (text-direction-of buffer))))
+                                     (invisible-characters-of buffer) (text-direction-of buffer)
+                                     (text-width-of buffer))))
         (funcall function))))
 
 (defmacro with-layout-settings ((buffer) &body body)
@@ -526,9 +544,9 @@ none."
 
 (defun window-text-width (window)
   "The columns WINDOW's text rows hold: its width less its margin, and no more
-than its buffer's :text-width when that is set (the text shown centred in a
-column); one at least."
-  (let ((limit (tuatara.buffer:buffer-local (window-buffer window) :text-width))
+than its buffer's text width (TEXT-WIDTH-OF) when it has one (the text shown
+centred in a column); one at least."
+  (let ((limit (text-width-of (window-buffer window)))
         (room (- (window-width window) (window-margin window))))
     (max 1 (if limit (min limit room) room))))
 
@@ -1219,13 +1237,19 @@ a character that draws nothing as its code while BUFFER shows it so."
 and RIGHT on the screen, as four values: where it starts and ends, and the
 columns it starts and ends at (TUATARA.TEXT:MAP-LINE-SLICES); a tab across an
 edge in it, a wide character across one out of it, the line's end when the
-line is shorter. The line is read no further than RIGHT."
-  (let ((slice (list line-start line-start 0 0)))
-    (apply #'tuatara.text:map-line-slices
-           (lambda (line s e sc ec line-end) (declare (ignore line line-end)) (setf slice (list s e sc ec)))
-           (tuatara.buffer:buffer-text buffer) line-start (1+ line-start) left right
-           :to-line-end nil (buffer-slice-keys buffer))
-    (values-list slice)))
+line is shorter. The line is read no further than RIGHT. Makes no garbage."
+  (let ((from line-start) (to line-start) (from-column 0) (to-column 0)
+        (tab-width (tab-width-of buffer)) (invisible (invisible-characters-of buffer)))
+    ;; the keys of BUFFER-SLICE-KEYS (SCREEN-SLICE-KEYS), made on the stack: a change to those is made here too
+    (flet ((take (line s e sc ec line-end)
+             (declare (ignore line line-end))
+             (setf from s to e from-column sc to-column ec))
+           (width (code column before)
+             (advance-column code column before tab-width invisible)))
+      (declare (dynamic-extent #'take #'width))
+      (tuatara.text:map-line-slices #'take (tuatara.buffer:buffer-text buffer) line-start (1+ line-start) left right
+                                    :to-line-end nil :crlf (tuatara.buffer:buffer-crlf-p buffer) :width #'width))
+    (values from to from-column to-column)))
 
 (defun buffer-move-to-screen-column (buffer line-start column)
   "Where COLUMN on the screen is on BUFFER's line starting at LINE-START:

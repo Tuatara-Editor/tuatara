@@ -261,7 +261,7 @@
              (is eq :sparse (tuatara-user:set-colouring 'org-mode :sparse))
              (is equal
                  '(:sparse 3)
-                 (multiple-value-list (tuatara.defaults::mode-colouring (make-instance 'tuatara.defaults::org-mode)))))
+                 (multiple-value-list (tuatara.defaults::colouring-rule (make-instance 'tuatara.defaults::org-mode)))))
         (unset)))))
 
 (define-modal-test (syntax c-language)
@@ -1080,3 +1080,15 @@
       (sb-int:unencapsulate 'tuatara.syntax::parse-texts 'slow)
       (tuatara.syntax:detach-syntax buffer)
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (syntax grammar-directory-with-wild-characters)
+  ;; a grammar directory whose name holds [ and * is taken as it is written
+  (with-test-directory (directory)
+    (let ((grammars (tuatara.io:path-join directory "g[1]*/")))
+      (sb-posix:mkdir grammars #o700)
+      (with-open-file (out (uiop:parse-native-namestring (tuatara.io:path-join grammars "made-up.so"))
+                           :direction :output)
+        (write-string "not a grammar" out))
+      (let ((tuatara.syntax:*grammar-directories* (list grammars)))
+        (true (tuatara.syntax::own-grammar-p "made-up"))
+        (false (tuatara.syntax::own-grammar-p "other"))))))

@@ -196,6 +196,14 @@ own (ORG-TS-REPEAT); a timestamp of a day alone to the first after its day."
   "True when TS, an ORG-TS or NIL, repeats: it has a repeater, and not of 0 (+0d)."
   (and ts (org-ts-repeater ts) (plusp (org-ts-repeat-value ts))))
 
+(defun org-ts-repeat-spec (ts)
+  "The repeater of the timestamp TS (an ORG-TS) in the shape ORG-REPEAT-DAY
+takes: (TS VALUE UNIT START), START its day; NIL when it has none (or repeats
+every 0)."
+  (let ((value (org-ts-repeat-value ts)))
+    (and value (plusp value)
+         (list ts value (org-ts-repeat-unit ts) (org-ts-day-number ts)))))
+
 (defun org-repeating-timestamp-in-p (text start end)
   "True when TEXT holds an active timestamp that repeats (ORG-REPEATING-TS-P)
 from START below END."

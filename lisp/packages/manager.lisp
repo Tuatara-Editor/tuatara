@@ -288,7 +288,7 @@ not be read on is said, the packages after it unseen. The package manager
 \(\\[package-manager]) is then shown, following them as they load; what each
 became is in *Messages* (\\[view-echo-area-messages])."
   (let ((file (config-file)))
-    (unless (probe-file file)
+    (unless (native-path-exists-p file)
       (refuse "No init file at ~a" (abbreviated-path file)))
     (multiple-value-bind (results stopped) (scan-init-file-packages file)
       (loop for (name line inside outcome) in results

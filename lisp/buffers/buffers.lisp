@@ -258,8 +258,9 @@ buffer killed meanwhile is dropped."
   "What *Buffers* LIST-BUFFER is made from: the buffer order, the buffers
 \(*BUFFER-ORDER*, TUATARA.BUFFER:*BUFFERS*) and the buffer wheel as they stand,
 the client the list is drawn for and each client with whether it ended and is
-kept, when the list shows a group for each, then each live buffer in its order, with its name, whether it is modified
-and read-only, its size, its mode, its file, the group it lists and its clients."
+kept, when the list shows a group for each, then each live buffer in its order,
+with its name, whether it is modified and read-only, its size, its mode, its
+file, the group it lists and its clients."
   (list* *buffer-order* tuatara.buffer:*buffers* (buffer-wheel)
          (and (client-groups-p) (current-client))
          (and (client-groups-p)
@@ -511,9 +512,10 @@ are in each group of the buffer list (\"3 of client 2\")."
           (kill-buffers-asked targets question :details details :every-client t)))))
 
 (defmethod delete-list-entries ((mode buffers-mode) list mark)
-  "On a section's heading with no buffer marked, \\<buffers-mode>\\[list-delete-marked] kills every buffer of
-that project or client's group, or of that client's project for a project's
-section within its group, after asking."
+  "On a section's heading with no buffer marked,
+\\<buffers-mode>\\[list-delete-marked] kills every buffer of that project or
+client's group, or of that client's project for a project's section within its
+group, after asking."
   (let ((entry (list-entry-at list)))
     (if (and (eq mark :marked) (section-entry-p entry) (null (list-marked list :marked)))
         (kill-project-buffers-asked (second entry) list)
@@ -537,13 +539,16 @@ each has."
         (let ((root (cond ((not listed) section)
                           ((consp section) (cdr section))
                           (t (let ((b (list-member-at buffer))) (and b (buffer-project b)))))))
-          (if (or (null root) (eq root :none))
-              (message "~a is in no project"
-                       (tuatara.buffer:buffer-name (or (and listed (list-member-at buffer)) buffer)))
-              (kill-project-buffers-of-every-client root)))
-        (if (or (null section) (eq section :none))
-            (message "~a is in no project" (tuatara.buffer:buffer-name buffer))
-            (kill-project-buffers-asked section)))))
+          (cond ((and listed (null root) (not (list-member-at buffer)))
+                 (message "The cursor is in no section of the list"))
+                ((or (null root) (eq root :none))
+                 (message "~a is in no project"
+                          (tuatara.buffer:buffer-name (or (and listed (list-member-at buffer)) buffer))))
+                (t (kill-project-buffers-of-every-client root))))
+        (cond ((and listed (null section)) (message "The cursor is in no section of the list"))
+              ((and (not listed) (or (null section) (eq section :none)))
+               (message "~a is in no project" (tuatara.buffer:buffer-name buffer)))
+              (t (kill-project-buffers-asked section))))))
 
 (defun install-buffers ()
   "Bind the *Buffers* keys and the global entry points."

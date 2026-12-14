@@ -631,8 +631,7 @@ that LaTeX cannot take it (LATEX-FILE-NAME-P; which the export then says), or
 is outside the directories an export may take files from
 \(ORG-EXPORT-FILE-ALLOWED-P)."
   (let* ((path (org-property node :path))
-         (full (or (ignoring-errors-reported ("finding ~a" path) (org-export-path path))
-                   path))
+         (full (org-export-found-path path))
          (width (getf attributes :width))
          (height (getf attributes :height))
          (options (format nil "~{~a~^,~}" (remove nil

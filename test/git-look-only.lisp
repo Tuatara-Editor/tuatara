@@ -837,6 +837,59 @@ in the private cache, not those of other sessions sharing the cache."
                                          (mapcar #'first (tuatara.io:directory-entries
                                                           (tuatara.io:path-join top "shadow/"))))))))
 
+(define-test (git shadow-logs-left-nowhere-when-put-in-place-fails)
+  ;; logs copied again whose putting in place fails, after a swap or without one, leave no copy beside the logs
+  (dolist (failing '(:after-swap :without-swap))
+    (with-test-directory (dir)
+      (let* ((top (tuatara.io:native dir))
+             (gitdir (tuatara.io:path-join top "git/"))
+             (shadow (tuatara.git::make-git-shadow (tuatara.io:path-join top "shadow/")))
+             (plain 0))
+        (ensure-directories-exist (merge-pathnames "shadow/" dir))
+        (put-file (ensure-directories-exist (merge-pathnames "git/logs/HEAD" dir)) "l")
+        (tuatara.git::git-copy-logs top gitdir gitdir shadow :all)
+        (setf (tuatara.git::git-shadow-logs-stamps shadow) :none)
+        (sb-int:encapsulate 'tuatara.io:rename-path 'failing
+                            (lambda (function from to &rest keys)
+                              (let ((swap (getf keys :replace)))
+                                (when (or (and (eq failing :without-swap) swap)
+                                          (and (not swap) (> (incf plain) (if (eq failing :after-swap) 0 1))))
+                                  (error 'tuatara.io:file-system-error :operation "rename" :path from
+                                                                       :reason "refused by the test"))
+                                (apply function from to keys))))
+        (unwind-protect (ignore-errors (tuatara.git::git-copy-logs top gitdir gitdir shadow :all))
+          (sb-int:unencapsulate 'tuatara.io:rename-path 'failing))
+        (is equal '() (remove-if-not (lambda (name) (uiop:string-prefix-p "logs." name))
+                                     (mapcar #'first (tuatara.io:directory-entries
+                                                      (tuatara.io:path-join top "shadow/"))))
+            "~a" failing)))))
+
+(define-test (git shadow-logs-refused-counted-not)
+  ;; logs refused part way through, as too large for the shadow, leave what the shadow counts as it was however
+  ;; often they are tried
+  (with-test-directory (dir)
+    (let* ((top (tuatara.io:native dir))
+           (gitdir (tuatara.io:path-join top "git/"))
+           (shadow (tuatara.git::make-git-shadow (tuatara.io:path-join top "shadow/")))
+           (tuatara.git::*git-shadow-most* 900))
+      (ensure-directories-exist (merge-pathnames "shadow/" dir))
+      (dolist (log '(("HEAD" 600) ("refs/heads/main" 400)))
+        (put-file (ensure-directories-exist (merge-pathnames (concatenate 'string "git/logs/" (first log)) dir))
+                  (make-string (second log) :initial-element #\l)))
+      (dotimes (i 5)
+        (setf (tuatara.git::git-shadow-logs-stamps shadow) :none)
+        (false (ignore-errors (tuatara.git::git-copy-logs top gitdir gitdir shadow :all) t)))
+      (is = 0 (tuatara.git::git-shadow-copied shadow))
+      (is equal '() (remove-if-not (lambda (name) (uiop:string-prefix-p "logs" name))
+                                   (mapcar #'first (tuatara.io:directory-entries
+                                                    (tuatara.io:path-join top "shadow/"))))))))
+
+(define-test (git config-reading-options-allowed)
+  ;; each option of git config taken as only reading is one the reading rules let it be given
+  (let ((allowed (getf (rest (assoc "config" tuatara.git::*git-reading-options* :test #'string=)) :options)))
+    (dolist (option tuatara.git::*git-config-reading-options*)
+      (true (member option allowed :test #'string=) "~a" option))))
+
 (define-test (git submodule-status-read-where-looked-at-only)
   ;; a submodule's status only reads, so it runs in a repository looked at only; adding one does not
   (let ((buffer (tuatara.buffer:make-buffer "*git: looked at*" :text "")))
@@ -1096,3 +1149,17 @@ is First."
       (true (find-if (lambda (arguments) (and (equal (first arguments) "ls-files") (member "lib/sub" arguments
                                                                                           :test #'equal)))
                      asked)))))
+
+(define-test (git stash-shown-where-looked-at-only)
+  ;; looked at only, RET on a stash of the status shows it, as git stash show is given it
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (put-file (merge-pathnames "a.txt" dir) (format nil "one~%two~%"))
+    (git-output dir "stash" "push" "-q" "-m" "Parked")
+    (with-looked-at-only (dir)
+      (let ((f (git-session dir "a.txt"
+                            (list "M-< C-s s t a s h @ RET RET"
+                                  (list :until (lambda () (git-buffer-named "*git stash@{0}*")))))))
+        (false (tuatara.frontend.fake:fake-frame-showing f "not given --end-of-options"))
+        (true (search "+two" (tuatara.buffer:buffer-string (git-buffer-named "*git stash@{0}*")))))
+      (kill-buffers-visiting dir))))

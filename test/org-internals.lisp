@@ -467,11 +467,10 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
              (unwind-protect
                   (progn
                     (is = 2 (org-internals-headline-count buffer))
-                    (loop repeat 3
-                          minimize (let ((before (sb-ext:get-bytes-consed)))
-                                     (setf (tuatara.buffer:buffer-local buffer 'tuatara.defaults::org-parts) nil)
-                                     (tuatara.defaults::org-buffer-parts buffer)
-                                     (- (sb-ext:get-bytes-consed) before))))
+                    (tuatara.bench::least-garbage
+                     (lambda ()
+                       (setf (tuatara.buffer:buffer-local buffer 'tuatara.defaults::org-parts) nil)
+                       (tuatara.defaults::org-buffer-parts buffer))))
                (tuatara.buffer:kill-buffer buffer)))))
     ;; for each megabyte more of text: a copy was a megabyte, none now
     (let ((per-megabyte (/ (- (consed (* 4 1024 1024)) (consed (* 1024 1024))) 3)))

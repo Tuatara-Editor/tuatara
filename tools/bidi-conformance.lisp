@@ -1,14 +1,15 @@
 ;;;; tools/bidi-conformance.lisp --- Tuatara's right-to-left order against the Unicode conformance tests.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; Loaded by tools/bidi-conformance.sh with Tuatara's core: runs every case of
-;;;; BidiTest.txt and BidiCharacterTest.txt (UAX #9) through BIDI-LEVELS,
-;;;; LINE-LEVELS and VISUAL-ORDER, and says how many agree.
+;;;; Loaded by tools/bidi-conformance.sh with Tuatara's tests: runs every case
+;;;; of BidiTest.txt and BidiCharacterTest.txt (UAX #9) through BIDI-LEVELS,
+;;;; LINE-LEVELS and VISUAL-ORDER, the tests' ways into the order a line is
+;;;; shown in, and says how many agree.
 
 (defpackage #:tuatara.bidi-conformance
   (:use #:cl)
-  (:import-from #:tuatara.display #:bidi-levels #:line-levels #:visual-order #:removed-class-p #:code-bidi-class
-                #:bracket-pair)
+  (:import-from #:tuatara.display #:removed-class-p #:code-bidi-class #:bracket-pair)
+  (:import-from #:tuatara.tests #:bidi-levels #:line-levels #:visual-order)
   (:export #:run-bidi-conformance)
   (:documentation "The conformance run of tools/bidi-conformance.sh, apart from the editor's own packages."))
 

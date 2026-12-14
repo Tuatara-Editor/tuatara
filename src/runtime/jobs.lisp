@@ -17,6 +17,7 @@
   "Work in the background for BUFFER, the buffer it belongs to (NIL for none),
 running on THREAD. STATUS is :RUNNING, then :DONE, :STOPPED or :FAILED, with
 ERROR saying why in words. The car of CANCEL turning true asks it to stop.
+BEGUN says whether THREAD began the work, or the job was forgotten first.
 STARTED is the internal real time it began. WAKE, a function of no arguments
 or NIL, wakes the editor for its thread, so that what it has to show shows at
 once. FRAME is the editor's frame it was begun in, where what it says is
@@ -30,10 +31,15 @@ JOB-SHOWS-PROCESSING-P, JOB-KIND, JOB-AT-EXIT, JOB-GUARDED-SPANS and JOB-TAKE-IN
   (error nil :documentation "Why a job failed, in words, or NIL.")
   (cancel (list nil) :documentation "A cons whose car turning true asks a job to stop.")
   (thread nil :documentation "The thread a job runs on.")
+  (begun nil :documentation "NIL until a job's thread begins its work (:BEGUN) or the job is forgotten before
+that (:FORGOTTEN, its work then never done), whichever comes first; :ENDED once a work begun has returned,
+whatever it did after setting the job's status.")
   (started (get-internal-real-time) :documentation "The internal real time a job began.")
   (wake nil :documentation "The function a job's thread calls to wake the editor, or NIL.")
   (frame nil :documentation "The editor's frame a job was begun in, where what it says is shown, or NIL.")
-  (process nil :documentation "The program a job runs, ended when it is stopped, or NIL."))
+  (process nil :documentation "The program a job runs, ended when it is stopped, or NIL.")
+  (endings '() :documentation "The functions of no arguments called on the editor's thread once a job has been
+taken in, the last given first (WHEN-JOB-TAKEN-IN)."))
 
 (setf (documentation 'job-p 'function) "True when OBJECT is a JOB, of any kind.")
 
@@ -105,15 +111,20 @@ and not yet taken in; with RUNNING those running alone."
                                     (or (not running) (job-running-p job))))
                  *jobs*))
 
+(defvar *work-cancel* nil
+  "On a thread doing work that may be asked to stop but is no job's (the
+preview of a file in rimu), that work's stop flag, a cons; NIL elsewhere.")
+
 (defun current-job-cancel ()
   "In a job's work, the job's stop flag, a cell whose first part turns true when
-the job is asked to stop, for work that takes a :CANCEL argument. Elsewhere,
-NIL."
-  (and *job* (job-cancel *job*)))
+the job is asked to stop, for work that takes a :CANCEL argument; in other
+work that may be stopped, its flag (*WORK-CANCEL*). Elsewhere, NIL."
+  (if *job* (job-cancel *job*) *work-cancel*))
 
 (defun job-check-stop ()
-  "In a job's work, between two pieces of it: end the job there, :STOPPED, when
-it has been asked to stop. Elsewhere, nothing."
+  "In a job's work, or other work that may be stopped (CURRENT-JOB-CANCEL),
+between two pieces of it: end the work there, a job :STOPPED, by signalling
+JOB-STOPPED when it has been asked to stop. Elsewhere, nothing."
   (when (car (current-job-cancel))
     (error 'job-stopped)))
 
@@ -130,12 +141,17 @@ it has been asked to stop. Elsewhere, nothing."
   "CONDITION in words on one line, as an error is said: its report as ONE-LINE
 gives it, each run of spaces its printer laid out one space; a few words of its
 kind when it cannot be printed (a lack of memory may leave none to print with).
+A reader's error says what was wrong, not the stream it read from.
 With HEADLINE, only its first words, up to its first stop, colon or
 parenthesis, begun in lower case: \"control stack exhausted\"; the rest is
 left as it was written, a name or a character's code (<202E>) among it."
   (let ((words (cl-ppcre:regex-replace-all
                 "  +" (one-line (or (ignoring-errors-reported ("printing ~(~a~)" (type-of condition))
-                                      (princ-to-string condition))
+                                      ;; a reader's error without the stream it read: its printed form says nothing
+                                      (if (and (typep condition 'reader-error) (typep condition 'simple-condition))
+                                          (apply #'format nil (simple-condition-format-control condition)
+                                                 (simple-condition-format-arguments condition))
+                                          (princ-to-string condition)))
                                     (string-downcase (type-of condition))))
                 " ")))
     (if headline
@@ -281,8 +297,9 @@ result where it goes, say how it went. Called once, after JOB has left
 
 (defun job-ending-words (job)
   "How JOB ended, when it did not end done, in the words every kind says it
-with. For a stop it is Stopped: what that left. Otherwise it is Could not do it: why."
-  (ecase (job-status job)
+with. For a stop it is Stopped: what that left. For a failure it is Could not
+do it: why. NIL while JOB runs and once it ended done."
+  (case (job-status job)
     (:stopped (format nil "Stopped: ~a" (job-left-words job)))
     (:failed (format nil "Could not ~a: ~a" (job-verb job) (or (job-error job) "it ended unexpectedly")))))
 
@@ -463,6 +480,10 @@ and background work (CALL-AS-LONG-WORK). Returns JOB."
            (unwind-protect
                 (let ((*job* job)
                       (*secret-at-hand* (job-secret-p job)))
+                  ;; forgotten before it began: what waited for it has let go of what the work would read
+                  (when (sb-ext:compare-and-swap (job-begun job) nil :begun)
+                    (setf (job-status job) :stopped)
+                    (return-from run))
                   (handler-case
                       (progn
                         (reporting-errors ("~a in ~a" (job-description job) (job-buffer-name job))
@@ -481,6 +502,8 @@ and background work (CALL-AS-LONG-WORK). Returns JOB."
              ;; cut short, the thread ended from outside: never left running
              (when (job-running-p job)
                (setf (job-status job) (if (car (job-cancel job)) :stopped :failed)))
+             ;; a full barrier: what waits for the job sees all the work did once it sees :ENDED
+             (sb-ext:compare-and-swap (job-begun job) :begun :ended)
              (job-wake-editor job))))
     (handling-errors-reported ("starting a thread for ~a" (job-description job))
         (setf (job-thread job) (make-guarded-thread #'run :name name))
@@ -497,27 +520,89 @@ and background work (CALL-AS-LONG-WORK). Returns JOB."
   (sb-thread:with-mutex (**jobs-lock**)
     (setf *jobs* (append *jobs* (list job)))))
 
-(defun forget-job (job)
-  "Take JOB out of *JOBS*, never to be taken in."
+(defun drop-job (job)
+  "Take JOB out of *JOBS*."
   (sb-thread:with-mutex (**jobs-lock**)
     (setf *jobs* (remove job *jobs*))))
+
+(defun run-job-endings (job)
+  "Call the functions waiting for JOB to end (WHEN-JOB-TAKEN-IN), each once,
+the one given last first, an error in one reported and the others called
+still. Called on the editor's thread."
+  (sb-thread:barrier (:read))
+  (loop for ending = (pop (job-endings job))
+        while ending
+        do (reporting-errors ("~a, once taken in" (job-description job))
+             (funcall ending))))
+
+(defvar *forgotten-jobs* '()
+  "Jobs whose work has not yet returned, forgotten (FORGET-JOB) or taken in
+(TAKE-IN-JOBS) meanwhile: the functions waiting for each to end
+\(WHEN-JOB-TAKEN-IN) are called once its work has returned, when the jobs are
+next taken in.")
+
+(defun job-working-p (job)
+  "True while JOB's work runs on its thread: its thread has begun the work and
+the work has not returned (JOB-BEGUN), whatever JOB's status says."
+  (eq (job-begun job) :begun))
+
+(defun forget-job (job)
+  "Take JOB out of *JOBS*, never to be taken in. The functions waiting for it
+to end (WHEN-JOB-TAKEN-IN) are called on the editor's thread, which is where
+FORGET-JOB is called: now when its work has returned or never began, else
+once it has returned, left to end on its own (*FORGOTTEN-JOBS*), so that what
+they let go of stays held while its work may read it."
+  (drop-job job)
+  ;; a job whose work has not begun never begins it once forgotten (JOB-BEGUN)
+  (if (eq (sb-ext:compare-and-swap (job-begun job) nil :forgotten) :begun)
+      (sb-thread:with-mutex (**jobs-lock**) (push job *forgotten-jobs*))
+      (run-job-endings job)))
+
+(defun end-forgotten-jobs ()
+  "Call the functions waiting for the jobs of *FORGOTTEN-JOBS* whose work has
+ended, and forget those jobs. Nothing is made while none has ended."
+  (when (find-if-not #'job-working-p *forgotten-jobs*)
+    (let ((ended (sb-thread:with-mutex (**jobs-lock**)
+                   (let ((ended (remove-if #'job-working-p *forgotten-jobs*)))
+                     (setf *forgotten-jobs* (remove-if-not #'job-working-p *forgotten-jobs*))
+                     ended))))
+      (mapc #'run-job-endings ended))))
 
 (defun take-in-jobs (&optional (test (constantly t)))
   "Take in the jobs that have ended and pass TEST, a function of a job, on the
 editor's thread, the oldest first: each leaves *JOBS*, its end is reported in
 the debug log, and JOB-TAKE-IN takes it in, where the job belongs in the
 editor (HOST-TAKE-IN-JOB). One the host keeps waiting (HOST-JOB-WAITS-P)
-stays for a later call. Returns the jobs taken in."
+stays for a later call. What waits for a job taken in (WHEN-JOB-TAKEN-IN) is
+called then, or, when its work has set its status and not yet returned, once
+it has (*FORGOTTEN-JOBS*); the jobs whose work has returned meanwhile call
+what waits for them first (END-FORGOTTEN-JOBS). Returns the jobs taken in."
+  (end-forgotten-jobs)
   (let ((taken '()))
     (dolist (job *jobs*)
       (when (and (not (job-running-p job)) (member job *jobs*) (funcall test job) (not (host-job-waits-p *host* job)))
-        (forget-job job)
+        (drop-job job)
         (report-job-ended job)
         (push job taken)
         (let ((*job-taken-in* job)
               (*secret-at-hand* (job-secret-p job)))
-          (host-take-in-job *host* job (lambda () (job-take-in job))))))
+          (unwind-protect (host-take-in-job *host* job (lambda () (job-take-in job)))
+            (if (job-working-p job)
+                (sb-thread:with-mutex (**jobs-lock**) (push job *forgotten-jobs*))
+                (run-job-endings job))))))
     (nreverse taken)))
+
+(defun when-job-taken-in (job function)
+  "Have FUNCTION, of no arguments, called on the editor's thread once JOB has
+ended and been taken in (TAKE-IN-JOBS), however it ended, or ended once
+forgotten (FORGET-JOB): to let go of what its work reads only when it has
+stopped reading. Called at once when JOB was taken in already. A job JOB starts in
+turn, as a WORK-LATER whose function given the result starts another, is not
+waited for: FUNCTION is then to be given that job too. Called on the
+editor's thread. Complexity: O(jobs)."
+  (if (or (member job *jobs*) (member job *forgotten-jobs*))
+      (push function (job-endings job))
+      (funcall function)))
 
 (defun stop-and-settle (job)
   "Ask JOB to stop and wait for its thread to end, at most *STOP-WAIT*

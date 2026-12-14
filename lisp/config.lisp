@@ -11,19 +11,21 @@
 (in-package #:tuatara.defaults)
 
 (defvar *config-file* nil
-  "The init file to load, or NIL for the default ~/.config/tuatara/init.lisp (XDG_CONFIG_HOME respected).")
+  "The init file to load, a native name or a pathname, or NIL for the default
+~/.config/tuatara/init.lisp (XDG_CONFIG_HOME respected).")
 
 (defun config-path (name)
   "The path of NAME, a file or a directory ending in /, in Tuatara's
 configuration directory, ~/.config/tuatara/ (tuatara/ in XDG_CONFIG_HOME when it
 is set), as text: (config-path \"snippets/\"). Worked out when asked, so
 that it follows the environment the editor runs in."
-  (namestring (merge-pathnames (concatenate 'string "tuatara/" name) (tuatara.io:config-home))))
+  (tuatara.io:path-join (tuatara.io:config-home) (concatenate 'string "tuatara/" name)))
 
 (defun config-file ()
   "The init file path: *CONFIG-FILE* or init.lisp in the configuration
-directory (CONFIG-PATH)."
-  (or *config-file* (pathname (config-path "init.lisp"))))
+directory (CONFIG-PATH), as a pathname in which [, *, ? and \\ are only
+characters."
+  (uiop:parse-native-namestring (tuatara.io:native (or *config-file* (config-path "init.lisp")))))
 
 (defun keymap-registry ()
   "The keymaps an init file can name, as an alist of (KEYWORD . KEYMAP)."
@@ -157,8 +159,8 @@ a line away.")
 (defun write-starter-config (path)
   "Write *STARTER-CONFIG* to PATH as a new file, making its directory where
 writing is not refused (TUATARA.IO:ENSURE-DIRECTORIES); a file there already,
-or a link, is never touched. True when written; NIL when
-not, and why as a second value when it could not be."
+or a link, is never touched. True when written; NIL when not, and why as a
+second value when it could not be."
   (handling-errors-reported ("writing the starter init file ~a" path)
       (unless (tuatara.io:path-kind path :follow nil)
         (tuatara.io:ensure-directories path)
@@ -185,7 +187,7 @@ configuration directory (snippets, templates) is read as always. Call it before 
 editor starts."
   (forget-abandoned-directories "bare-state/")
   (multiple-value-bind (directory lock) (make-owned-directory "bare-state/")
-    (setf *config-file* (merge-pathnames "no-init-file.lisp" directory)
+    (setf *config-file* (tuatara.io:path-join directory "no-init-file.lisp")
           tuatara-user:*state-directory* directory
           *bare-state-directory* (cons directory lock))))
 
@@ -301,11 +303,11 @@ first time the editor runs without an init file of its own (*CONFIG-FILE*
 NIL: not a test's), a starter is written there first (WRITE-STARTER-CONFIG)
 and said."
   (let ((file (config-file)))
-    (when (and (null *config-file*) (not (probe-file file)))
+    (when (and (null *config-file*) (not (tuatara.io:path-kind (tuatara.io:native file))))
       (multiple-value-bind (written why) (write-starter-config file)
         (cond (written (message "Wrote a starter init file: ~a" (abbreviated-path file)))
               (why (message "No starter init file written at ~a: ~a" (abbreviated-path file) why)))))
-    (if (probe-file file)
+    (if (tuatara.io:path-kind (tuatara.io:native file))
         (let ((*package* (find-package :tuatara-user)))
           (setf *init-file-outcome* :read
                 *init-file-stop* nil)
@@ -365,8 +367,8 @@ defined in FILE (NOTE-INIT-FILE-DEFINITION), where help shows them."
              (when (eq *init-file-outcome* :read)
                (setf *init-file-outcome* (cons :error (princ-to-string e))
                      *init-file-stop* (cons line (tuatara.text:one-line (princ-to-string e)))))
-             (message "Error in ~a, line ~d: ~a" (namestring file) (user-count-number (1- line) :line) e)))
-      (let* ((path (namestring (truename file)))
+             (message "Error in ~a, line ~d: ~a" (tuatara.io:native file) (user-count-number (1- line) :line) e)))
+      (let* ((path (tuatara.io:native (truename file)))
              (stopped (map-text-forms text (lambda (form line)
                                              (let ((settings (settings-snapshot)))
                                                (handling-errors-reported ("the init file's line ~d" line)

@@ -140,6 +140,10 @@ for its \\end first. Return where reading stopped: TO, or before it when
                  (return))))
     p))
 
+(defparameter *latex-skipped-at-once* (* 4 1024 1024)
+  "The most octets of a LaTeX file LATEX-SKIPPED-SPANS reads for verbatim text
+on the thread asking; more are read in the background.")
+
 (defun latex-skipped-spans (buffer position)
   "The environments of BUFFER whose text is not read
 \(*LATEX-SKIPPED-ENVIRONMENTS*) found before POSITION, and maybe after, as a
@@ -147,36 +151,129 @@ vector of (BEGIN END NAME) in text order: BEGIN the octet where its \\begin
 starts, END the octet after its \\end, NIL while none was found. Kept with the
 buffer and read on (LATEX-READ-SKIPPED) only from the line where reading
 stopped or where the text was first changed since (UNCHANGED-BEFORE), so that
-only the first use reads the text up to POSITION. Refused when \\`C-g' stops
-the reading, what was read kept."
+only the first use reads the text up to POSITION. What was read past the
+changes is kept, moved with the text, once the changed lines read again end
+outside every span as they did before. More than
+*LATEX-SKIPPED-AT-ONCE* octets still to read are read in the background, to
+the text's end (LATEX-READ-SKIPPED-LATER): NIL until that is done, with that
+job as a second value. Refused when \\`C-g' stops the reading, what was read
+kept."
   (let* ((version (tuatara.buffer:buffer-version buffer))
-         (kept (tuatara.buffer:buffer-local buffer 'latex-skipped-spans))
-         (low (and kept (if (eq (first kept) version) most-positive-fixnum (unchanged-before (first kept) version)))))
-    (unless low
-      (setf kept (setf (tuatara.buffer:buffer-local buffer 'latex-skipped-spans)
-                       (list version 0 (make-array 16 :adjustable t :fill-pointer 0)))
-            low most-positive-fixnum))
-    (let ((spans (third kept)))
-      (flet ((cut (at)
-               ;; forget what was read from the line of AT on: the spans begun there, and the end of one going on
-               (let ((line (tuatara.buffer:buffer-line-start buffer (min at (tuatara.buffer:buffer-size buffer)))))
-                 (when (< line (second kept))
-                   (loop while (and (plusp (fill-pointer spans))
-                                    (>= (first (aref spans (1- (fill-pointer spans)))) line))
-                         do (vector-pop spans))
-                   (let ((last (and (plusp (fill-pointer spans)) (aref spans (1- (fill-pointer spans))))))
-                     (when (and last (second last) (> (second last) line))
-                       (setf (second last) nil)))
-                   (setf (second kept) line)))))
-        (cut low)
-        (setf (first kept) version)
-        (when (< (second kept) position)
-          (cut (second kept))
-          (let ((stopped (latex-read-skipped (tuatara.buffer:buffer-text buffer) (second kept) position spans)))
-            (setf (second kept) stopped)
-            (when (< stopped position)
-              (refuse "Stopped looking for verbatim text")))))
-      spans)))
+         (kept (tuatara.buffer:buffer-local buffer 'latex-skipped-spans)))
+    (multiple-value-bind (low high growth)
+        (and kept (if (eq (first kept) version) most-positive-fixnum (unchanged-before (first kept) version)))
+      (unless low
+        (setf kept (setf (tuatara.buffer:buffer-local buffer 'latex-skipped-spans)
+                         (list version 0 (make-array 16 :adjustable t :fill-pointer 0)))
+              low most-positive-fixnum high nil))
+      (let ((spans (third kept)))
+        (labels ((cut (at)
+                 ;; forget what was read from the line of AT on: the spans begun there, and the end of one going on
+                 (let ((line (tuatara.buffer:buffer-line-start buffer (min at (tuatara.buffer:buffer-size buffer)))))
+                   (when (< line (second kept))
+                     (loop while (and (plusp (fill-pointer spans))
+                                      (>= (first (aref spans (1- (fill-pointer spans)))) line))
+                           do (vector-pop spans))
+                     (let ((last (and (plusp (fill-pointer spans)) (aref spans (1- (fill-pointer spans))))))
+                       (when (and last (second last) (> (second last) line))
+                         (setf (second last) nil)))
+                     (setf (second kept) line))))
+                 (cut-and-resume (at)
+                   ;; cut at AT, read again to the line after HIGH, and keep the spans read past it before when that
+                   ;; reading ends outside every span, as the reading before did at the same text
+                   (let* ((size (tuatara.buffer:buffer-size buffer))
+                          (rope (tuatara.buffer:buffer-text buffer))
+                          (again (and high (< high size) (min size (1+ (tuatara.text:rope-line-end rope high)))))
+                          (before (and again (- again growth)))
+                          (from (and again (latex-spans-before spans before)))
+                          (span (and from (plusp from) (aref spans (1- from)))))
+                     (if (or (null again) (>= before (second kept))
+                             (and span (or (null (second span)) (> (second span) before))))
+                         (cut at)
+                         (let ((tail (subseq spans from)) (read (second kept)))
+                           (cut at)
+                           (when (<= (- again (second kept)) *latex-skipped-at-once*)
+                             (let* ((stopped (latex-read-skipped rope (second kept) again spans))
+                                    (last (and (plusp (fill-pointer spans)) (aref spans (1- (fill-pointer spans))))))
+                               (setf (second kept) stopped)
+                               (when (and (= stopped again) (not (and last (null (second last)))))
+                                 (loop for (begin end name) across tail
+                                       do (vector-push-extend (list (+ begin growth) (and end (+ end growth)) name)
+                                                              spans))
+                                 (setf (second kept) (+ read growth))))))))))
+          (if high (cut-and-resume low) (cut low))
+          (setf (first kept) version)
+          (when (< (second kept) position)
+            (cut (second kept))
+            (when (> (- position (second kept)) *latex-skipped-at-once*)
+              (return-from latex-skipped-spans (values nil (latex-read-skipped-later buffer kept))))
+            (let ((stopped (latex-read-skipped (tuatara.buffer:buffer-text buffer) (second kept) position spans)))
+              (setf (second kept) stopped)
+              (when (< stopped position)
+                (refuse "Stopped looking for verbatim text")))))
+        spans))))
+
+(defun latex-read-skipped-later (buffer kept)
+  "The job reading BUFFER, a LaTeX file, for verbatim text in the background
+from where KEPT, what LATEX-SKIPPED-SPANS keeps for it as the text is now,
+was read to, to the text's end: the one already running, else one started.
+Once it is done, what it found is kept in place of KEPT when it read further,
+LATEX-SKIPPED-SPANS then making it agree with the text's changes made
+meanwhile, and the frame drawn after shows the formulas it found. A job
+ended and not yet taken in is the one running still. A job stopped or failed
+is not started again for a frame, only for a command
+\(LATEX-SKIPPED-SPANS-NOW): NIL then."
+  (let ((running (tuatara.buffer:buffer-local buffer 'latex-skipped-job)))
+    (cond ((eq running :given-up) nil)
+          ((and running (member running (tuatara.runtime:jobs-of buffer))) running)
+          (t (let ((version (first kept)) (from (second kept))
+                   (rope (tuatara.buffer:buffer-text buffer))
+                   ;; a copy: the spans kept are cut and read on meanwhile
+                   (spans (let ((copy (make-array (max 16 (fill-pointer (third kept))) :adjustable t
+                                                                                     :fill-pointer 0)))
+                            (loop for span across (third kept) do (vector-push (copy-list span) copy))
+                            copy)))
+               (let ((job nil))
+                 (flet ((own-p ()
+                          ;; this job is the one the buffer keeps: one started after it is left alone
+                          (eq (tuatara.buffer:buffer-local buffer 'latex-skipped-job) job)))
+                   (setf job (work-later buffer "looking for verbatim text"
+                                         (lambda ()
+                                           (list version
+                                                 (latex-read-skipped rope from (tuatara.text:rope-octet-length rope)
+                                                                     spans)
+                                                 spans))
+                                         (lambda (found)
+                                           (when (own-p)
+                                             (setf (tuatara.buffer:buffer-local buffer 'latex-skipped-job) nil))
+                                           (let ((now (tuatara.buffer:buffer-local buffer 'latex-skipped-spans)))
+                                             (when (or (null now) (> (second found) (second now)))
+                                               (setf (tuatara.buffer:buffer-local buffer 'latex-skipped-spans)
+                                                     found))))
+                                         :failed (lambda (words)
+                                                   (when (own-p)
+                                                     (setf (tuatara.buffer:buffer-local buffer 'latex-skipped-job)
+                                                           :given-up))
+                                                   (message "~a" words)))
+                         (tuatara.buffer:buffer-local buffer 'latex-skipped-job) job))))))))
+
+(defun latex-skipped-spans-now (buffer position)
+  "LATEX-SKIPPED-SPANS of BUFFER before POSITION, for a command: when they are
+being read in the background, waited for, the editor reading keys meanwhile,
+\\`C-g' giving up the waiting (refused then), the reading going on. A
+reading given up before is tried again once; refused when it fails again."
+  (when (eq (tuatara.buffer:buffer-local buffer 'latex-skipped-job) :given-up)
+    (setf (tuatara.buffer:buffer-local buffer 'latex-skipped-job) nil))
+  (loop
+    (multiple-value-bind (spans job) (latex-skipped-spans buffer position)
+      (when spans (return spans))
+      (unless (wait-until-interruptibly (lambda () (not (tuatara.runtime:job-running-p job)))
+                                        :message "Looking for verbatim text...")
+        (refuse "Stopped waiting for the search for verbatim text, which goes on"))
+      (tuatara.runtime:take-in-jobs (lambda (other) (eq other job)))
+      ;; a reading that failed or was stopped is not started again: it would fail again
+      (when (eq (tuatara.buffer:buffer-local buffer 'latex-skipped-job) :given-up)
+        (refuse "Could not look for verbatim text")))))
 
 (defun latex-spans-before (spans position)
   "How many of SPANS (LATEX-SKIPPED-SPANS) begin before POSITION."
@@ -203,7 +300,7 @@ as two values; NIL when each one is closed. Refused when none is found within
 *TEXT-SCAN-LIMIT* octets. The text of an environment of
 *LATEX-SKIPPED-ENVIRONMENTS* counts for nothing, however far back it begins
 \(LATEX-SKIPPED-SPANS), and POSITION inside one has that one open."
-  (let* ((spans (latex-skipped-spans buffer position))
+  (let* ((spans (latex-skipped-spans-now buffer position))
          (inside (latex-span-at spans position)))
     (when inside
       (return-from latex-open-environment (values (third inside) (first inside))))
@@ -230,7 +327,7 @@ as two values; NIL when each one is closed. Refused when none is found within
          (start (tuatara.buffer:buffer-line-start buffer (max 0 (- position *latex-environment-reach*))))
          (end (tuatara.buffer:buffer-line-end buffer (min size (+ position *latex-environment-reach*))))
          (counts '()))
-    (loop for (beginning nil name) in (latex-environment-marks buffer (latex-skipped-spans buffer end) start end)
+    (loop for (beginning nil name) in (latex-environment-marks buffer (latex-skipped-spans-now buffer end) start end)
           when (and beginning (plusp (length name)))
             do (incf (cdr (or (assoc name counts :test #'string=) (car (push (cons name 0) counts))))))
     (mapcar #'car (stable-sort (nreverse counts) #'> :key #'cdr))))
@@ -329,6 +426,11 @@ closes the open one; their commands work there alone."
 for the blank line its paragraph begins or ends at, when finding its
 formulas: a formula never goes past one.")
 
+(defparameter *latex-blank-line*
+  (cl-ppcre:create-scanner "\\n[ \\t\\r]*\\n")
+  "A blank line of a LaTeX file, from the line end before it to its own: only
+spaces, tabs and carriage returns between, so that lines ended CR LF count.")
+
 (defun latex-preamble (buffer)
   "Where BUFFER's body begins, after \\begin{document}, and the LaTeX of its
 preamble, what is between its \\documentclass line and that, as two values;
@@ -408,10 +510,25 @@ begins: after the last blank line before FROM within *LATEX-PARAGRAPH-REACH*
 octets, else that far back, not before octet BODY."
   (let* ((head-start (tuatara.buffer:buffer-line-start buffer (max body (- from *latex-paragraph-reach*))))
          (head (tuatara.buffer:buffer-string buffer :start head-start :end from))
-         (blank (cl-ppcre:all-matches "\\n[ \\t]*\\n" head)))
+         (blank (cl-ppcre:all-matches *latex-blank-line* head)))
     (if blank
         (- from (tuatara.text:string-octet-length head :start (second (last blank 2))))
         head-start)))
+
+(defun latex-formula-picture (text match-start after close preamble byte-at start end)
+  "The INLINE-PICTURE of the formula in TEXT from MATCH-START to AFTER, closed by CLOSE, drawn with PREAMBLE, if
+it begins from octet START below END, else NIL. BYTE-AT turns a character index of TEXT into an octet. A formula
+alone on its lines (any but $ and \\( ones) takes them whole and is centred; any other stands where it is."
+  (let* ((line (1+ (or (position #\Newline text :end match-start :from-end t) -1)))
+         (line-end (or (position #\Newline text :start after) (length text)))
+         (display (and (not (string= close "$")) (not (string= close "\\)"))
+                       (tuatara.text:blank-text-p text line match-start)
+                       (tuatara.text:blank-text-p text after line-end))))
+    (let ((begin (funcall byte-at (if display line match-start))))
+      (when (and (<= start begin) (< begin end))
+        (make-inline-picture begin (funcall byte-at (if display line-end after))
+                             (make-formula (subseq text match-start after) preamble :inline (not display))
+                             :align (if display :center :left))))))
 
 (defun latex-formulas (buffer start end)
   "The formulas BUFFER, a LaTeX file, shows as pictures among its lines (an
@@ -423,7 +540,9 @@ LATEX-PREAMBLE), outside comments and the environments of
 any other in the columns it stands in. Drawn with the file's preamble, or
 *FORMULA-PREAMBLE* when it has none. The text is read from the paragraph
 START is in (from the end of a verbatim text START is in) to the end of that of
-END, a formula never going past a blank line."
+END, a formula never going past a blank line. None, and NIL as the second
+value, while the verbatim text before START is still looked for in the
+background (LATEX-SKIPPED-SPANS)."
   (multiple-value-bind (body preamble) (latex-preamble buffer)
     (let* ((size (tuatara.buffer:buffer-size buffer))
            (from (max body (tuatara.buffer:buffer-line-start buffer (min start size))))
@@ -434,8 +553,9 @@ END, a formula never going past a blank line."
                (middle (tuatara.buffer:buffer-line-end buffer (min end size)))
                (tail-end (tuatara.buffer:buffer-line-end buffer (min size (+ middle *latex-paragraph-reach*))))
                (paragraph (latex-paragraph-start buffer from body))
-               ;; a paragraph begun inside a verbatim text is read from the end of that text, or not at all
-               (spans (latex-skipped-spans buffer tail-end))
+               ;; a paragraph begun inside a verbatim text is read from the end of that text, or not at all; none
+               ;; known yet while the text before is read in the background
+               (spans (or (latex-skipped-spans buffer tail-end) (return-from latex-formulas (values nil nil))))
                (inside (latex-span-at spans paragraph))
                (top (cond ((null inside) paragraph)
                           ((second inside) (second inside))
@@ -444,7 +564,7 @@ END, a formula never going past a blank line."
                (part (tuatara.buffer:buffer-string buffer :start top :end middle))
                (text (concatenate 'string part
                                   (tuatara.buffer:buffer-string buffer :start middle :end (max top tail-end))))
-               (stop (or (cl-ppcre:scan "\\n[ \\t]*\\n" text :start (length part)) (length text)))
+               (stop (or (cl-ppcre:scan *latex-blank-line* text :start (length part)) (length text)))
                (byte-at (tuatara.text:make-octet-counter text top)))
           ;; a formula ends before the paragraph it begins in does (LIMIT, worked out once a paragraph), and a
           ;; closer not found there is not looked for again in that paragraph (ABSENT): one pass a paragraph
@@ -468,7 +588,8 @@ END, a formula never going past a blank line."
                                            :start match-start)))))
                              (open
                               (when (>= match-start blank-start)
-                                (multiple-value-bind (from to) (cl-ppcre:scan "\\n[ \\t]*\\n" text :start match-start)
+                                (multiple-value-bind (from to)
+                                    (cl-ppcre:scan *latex-blank-line* text :start match-start)
                                   (setf blank-start (or from (length text))
                                         limit (if to (1- to) (length text))
                                         absent '())))
@@ -477,20 +598,9 @@ END, a formula never going past a blank line."
                                 (if (null after)
                                     (progn (pushnew close absent :test #'string=)
                                            (setf i (+ match-start open)))
-                                    (let* ((line (1+ (or (position #\Newline text :end match-start :from-end t) -1)))
-                                           (line-end (or (position #\Newline text :start after) (length text)))
-                                           (display (and (not (string= close "$")) (not (string= close "\\)"))
-                                                         (tuatara.text:blank-text-p text line match-start)
-                                                         (tuatara.text:blank-text-p text after line-end)))
-                                           (begin (if display line match-start))
-                                           (begin-octet (funcall byte-at begin)))
-                                      (when (and (<= start begin-octet) (< begin-octet end))
-                                        (push (make-inline-picture
-                                               begin-octet (funcall byte-at (if display line-end after))
-                                               (make-formula (subseq text match-start after) preamble
-                                                             :inline (not display))
-                                               :align (if display :center :left))
-                                              found))
+                                    (let ((picture (latex-formula-picture text match-start after close preamble byte-at
+                                                                          start end)))
+                                      (when picture (push picture found))
                                       (setf i after)))))))))))
       (values (nreverse found) t))))
 

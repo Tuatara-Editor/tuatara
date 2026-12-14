@@ -384,6 +384,8 @@ PLACE-BUFFERS call, made after the defaults."
     (is = 2 (length (tuatara.command:editor-windows editor))))
   (fail (tuatara-user:place-buffers :help :somewhere))
   (fail (tuatara-user:place-buffers :help :here :size -1))
+  (fail (tuatara-user:place-buffers :help :here :size 1.5))
+  (fail (tuatara-user:place-buffers :help :here :size 12.0))
   (fail (tuatara-user:place-buffers 42 :here)))
 
 (define-modal-test (windows killing-buffers)
@@ -487,6 +489,21 @@ PLACE-BUFFERS call, made after the defaults."
                                               (tuatara.display:area-width c) (tuatara.display:area-height c)))))))
       (tuatara.buffer:kill-buffer buffer))))
 
+(define-test (windows split-shares-of-no-room)
+  ;; the shares of a split are told in per cent, and a split left no room at all has none to tell
+  (let* ((buffer (tuatara.buffer:make-buffer "*window-shares-test*" :text *twenty-lines*))
+         (a (tuatara.display:make-window buffer))
+         (b (tuatara.display:make-window buffer)))
+    (unwind-protect
+         (progn
+           (tuatara.display:layout-area a 0 0 80 24 80)
+           (tuatara.display:split-area a :below b)
+           (tuatara.display:layout-area (tuatara.display:area-root a) 0 0 80 24 80)
+           (is equal '(50 50) (tuatara.display:split-percentages a :stacked))
+           (setf (tuatara.display::area-height a) 0 (tuatara.display::area-height b) 0)
+           (false (tuatara.display:split-percentages a :stacked)))
+      (tuatara.buffer:kill-buffer buffer))))
+
 (define-test (windows return-and-control-j)
   ;; in the terminal the return key and C-j are two keys
   (is equal :enter (tuatara.frontend:key-base (tuatara.frontend.tui::char-key 13)))
@@ -540,18 +557,18 @@ PLACE-BUFFERS call, made after the defaults."
         (tuatara.buffer:buffer-name (tuatara.display:window-buffer (tuatara.command:editor-window editor))))
     (is = 1 (length (tuatara.command:editor-windows editor)))))
 
-(define-test (windows centred-text-width-written-on-change)
-  ;; a buffer whose text is not centred is given no column width as it is drawn; one turned on
-  ;; and off again has its width set and taken back
-  (let ((editor (nth-value 1 (run-keys "" :text (format nil "hello~%")))))
-    (false (nth-value 1 (gethash :text-width (tuatara.buffer::buffer-locals (session-buffer editor))))))
+(define-test (windows centred-text-width-asked-as-laid-out)
+  ;; the column's width is asked of the buffer as its window is laid out, nothing written into the buffer:
+  ;; turned on, the rows hold that many columns at once, and turned off again as many as the window has
   (let ((tuatara-user:*centred-text-width* 20))
-    (let ((editor (nth-value 1 (run-keys "M-x c e n t r e d - t e x t - m o d e RET" :text (format nil "hello~%")))))
-      (is eql 20 (tuatara.buffer:buffer-local (session-buffer editor) :text-width)))
+    (let* ((editor (nth-value 1 (run-keys "M-x c e n t r e d - t e x t - m o d e RET" :text (format nil "hello~%"))))
+           (window (tuatara.command:editor-window editor)))
+      (false (nth-value 1 (gethash :text-width (tuatara.buffer::buffer-locals (session-buffer editor)))))
+      (is eql 20 (tuatara.display:window-text-width window)))
     (let ((editor (nth-value 1 (run-keys (list "M-x c e n t r e d - t e x t - m o d e RET"
                                                "M-x c e n t r e d - t e x t - m o d e RET")
                                          :text (format nil "hello~%")))))
-      (false (tuatara.buffer:buffer-local (session-buffer editor) :text-width)))))
+      (true (> (tuatara.display:window-text-width (tuatara.command:editor-window editor)) 20)))))
 
 (define-test (windows centred-text)
   ;; the text in a column of *centred-text-width* columns in the middle of the window, blank either side
@@ -749,3 +766,17 @@ PLACE-BUFFERS call, made after the defaults."
                     minimize (let ((before (sb-ext:get-bytes-consed)))
                                (dotimes (i 1000) (tuatara.command::frame-secret-p editor))
                                (- (sb-ext:get-bytes-consed) before)))))))
+
+(define-test (windows shrunk-to-the-rows-shown)
+  ;; shrink-window-if-larger-than-buffer counts the rows a wrapped line takes, and only the part shown of a
+  ;; narrowed buffer
+  (let ((shrink (key-string "shrink-window-if-larger-than-buffer")))
+    (multiple-value-bind (f editor)
+        (run-keys (format nil "C-x 2 M-x s o f t - w r a p - m o d e RET M-x ~a RET" shrink)
+                  :text (format nil "~a~%b" (make-string 200 :initial-element #\a)) :width 40 :height 24)
+      (declare (ignore f))
+      (true (> (fourth (first (window-boxes editor))) 7) "~s" (window-boxes editor)))
+    (multiple-value-bind (f editor)
+        (run-keys (format nil "C-x 2 C-SPC C-n C-n C-x x n M-x ~a RET" shrink) :text *twenty-lines* :width 40 :height 24)
+      (declare (ignore f))
+      (true (< (fourth (first (window-boxes editor))) 8) "~s" (window-boxes editor)))))

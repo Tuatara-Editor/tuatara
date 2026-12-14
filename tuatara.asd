@@ -5,7 +5,7 @@
   :description "Tuatara: a text editor for the terminal and the desktop, written and extended in Common Lisp."
   :author "Michael A Jones <yardquit@pm.me>"
   :license "GPL-3.0-or-later"
-  :version "0.90.64"
+  :version "0.90.65"
   :depends-on ("tuatara/core")
   :in-order-to ((test-op (test-op "tuatara/tests"))))
 
@@ -78,23 +78,22 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                (:file "theme")
                (:file "garbage")
                (:module "modes"   :serial t :components
-                        ((:file "base") (:file "special") (:file "list-marks") (:file "list-sections") (:file "list-tables")
-                         (:file "list-kept-current") (:file "list-preview") (:file "csv") (:file "languages")
-                         (:file "more-languages-data") (:file "more-languages-markup")
-                         (:file "more-languages-programming") (:file
-                                                               "more-languages-build") (:file
-                                                                                        "json-lines") (:file
-                                                                                                       "git-commit")))
+                        ((:file "base") (:file "special") (:file "list-marks") (:file "list-sections")
+                         (:file "list-tables") (:file "list-kept-current") (:file "list-preview") (:file "csv")
+                         (:file "languages") (:file "more-languages-data") (:file "more-languages-markup")
+                         (:file "more-languages-programming") (:file "more-languages-build") (:file "json-lines")
+                         (:file "git-commit")))
                (:module "editing" :serial t :components
                         ((:file "state") (:file "your-name") (:file "diff") (:file "tabs") (:file "choosing")
                          (:file "questions") (:file "commands") (:file "extended-command") (:file "sentences")
-                         (:file "line-jobs") (:file "rewrites") (:file "simple") (:file "pairs") (:file "comments") (:file "paren")
-                         (:file "case") (:file "mouse") (:file "font") (:file "font-list") (:file "selection")
-                         (:file "lists") (:file "narrowing") (:file "sort") (:file "records") (:file "enchant")
-                         (:file "toggles") (:file "spellcheck") (:file "windows") (:file "frames") (:file "own-files")
-                         (:file "snippets") (:file "fill") (:file "current-line") (:file "current-column")
-                         (:file "colour-codes") (:file "soft-wrap") (:file "centred-text") (:file "display-fill-column")
-                         (:file "recorded-keys") (:file "shown-files") (:file "conflicts")))
+                         (:file "line-jobs") (:file "rewrites") (:file "simple") (:file "pairs") (:file "comments")
+                         (:file "paren") (:file "case") (:file "mouse") (:file "font") (:file "font-list")
+                         (:file "selection") (:file "lists") (:file "narrowing") (:file "sort") (:file "records")
+                         (:file "enchant") (:file "toggles") (:file "spellcheck") (:file "windows") (:file "frames")
+                         (:file "own-files") (:file "snippets") (:file "fill") (:file "current-line")
+                         (:file "current-column") (:file "colour-codes") (:file "soft-wrap") (:file "centred-text")
+                         (:file "display-fill-column") (:file "recorded-keys") (:file "shown-files")
+                         (:file "conflicts")))
                (:module "pattern-questions" :pathname "search" :components ((:file "questions")))
                (:module "buffer-commands" :pathname "buffers" :components ((:file "commands")))
                (:module "files"   :serial t :components
@@ -141,12 +140,13 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                (:module "search"  :serial t :components
                         ((:file "replace") (:file "matcher") (:file "substitute") (:file "rewrite")
                          (:file "incremental") (:file "filters") (:file "filter-jobs") (:file "record-filters")
-                         (:file "list-filters") (:file "filter-commands") (:file "line-commands") (:file "light-filters")
-                         (:file "saved-patterns") (:file "files") (:file "results") (:file "indexed")))
+                         (:file "list-filters") (:file "filter-commands") (:file "line-commands")
+                         (:file "light-filters") (:file "saved-patterns") (:file "files") (:file "results")
+                         (:file "indexed")))
                (:file "outline")
                (:module "compile" :serial t :components ((:file "compile")))
-               (:module "export"  :serial t :components ((:file "export") (:file "redactions") (:file "templates") (:file "pdf-sync")
-                                                          (:file "formulas")))
+               (:module "export"  :serial t :components ((:file "export") (:file "redactions") (:file "templates")
+                                                         (:file "pdf-sync") (:file "formulas")))
                (:module "git-run" :pathname "git" :serial t :components ((:file "run") (:file "look-only")))
                (:module "gutter"  :serial t :components ((:file "line-numbers") (:file "vc")))
                (:module "lisp-tools" :pathname "modes" :serial t :components
@@ -157,14 +157,9 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                          (:file "diagnostics") (:file "features") (:file "hints") (:file "semantic") (:file "symbols")
                          (:file "watching") (:file "folding") (:file "org-blocks") (:file "lsp")))
                (:module "git"     :serial t :components
-                        ((:file "hunks") (:file "git") (:file "commits") (:file "stash") (:file "branches") (:file "log")
-                         (:file "remote") (:file
-                                           "history") (:file
-                                                       "references") (:file
-                                                                      "files") (:file
-                                                                                "rewind") (:file
-                                                                                           "repository") (:file
-                                                                                                          "patches")))
+                        ((:file "hunks") (:file "git") (:file "commits") (:file "stash") (:file "branches")
+                         (:file "log") (:file "remote") (:file "history") (:file "references") (:file "files")
+                         (:file "rewind") (:file "repository") (:file "patches")))
                (:module "help"    :serial t :components
                         ((:file "help") (:file "faces") (:file "health") (:file "about") (:file "char") (:file "debug")
                          (:file "notifications") (:file "man")))
@@ -179,13 +174,10 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                (:module "modal-states" :pathname "modal" :components ((:file "states")))
                (:module "selecting" :serial t
                 :components ((:file "selecting") (:file "selection-objects") (:file "paragraphs") (:file "mark-run")
-                             (:file "rectangles") (:file
-                                                   "registers") (:file
-                                                                 "banked-lines") (:file "wrapping") (:file "split")
-                             (:file "split-jobs")
-                             (:file "cursors") (:file "digraph-table")
-                             (:file "input-method-table") (:file
-                                                           "input-methods") (:file "digraphs") (:file "characters")))
+                             (:file "rectangles") (:file "registers") (:file "banked-lines") (:file "wrapping")
+                             (:file "split") (:file "split-jobs") (:file "cursors") (:file "digraph-table")
+                             (:file "input-method-table") (:file "input-methods") (:file "digraphs")
+                             (:file "characters")))
                (:module "modal"   :serial t
                         :components ((:file "modal") (:static-file "tutor-text" :pathname "../../data/tutor.txt")
                                      (:file "tutor")))
@@ -193,7 +185,8 @@ and the frontend interface. Depends on nothing under lisp/ or frontends/."
                (:file "config")
                (:module "packages" :serial t
                 :components ((:file "signing") (:file "declare") (:file "loading") (:file "sandbox-call")
-                             (:file "compile-apart") (:file "fetch") (:file "manager") (:file "sweep") (:file "unload")))
+                             (:file "compile-apart") (:file "fetch") (:file "manager") (:file "sweep")
+                             (:file "unload")))
                (:file "scratch")
                (:file "daemon")
                (:file "servers")
@@ -321,6 +314,7 @@ libraries are loaded when a window opens."
                (:file "org-blocks")
                (:file "org-internals")
                (:file "org-odd-input")
+               (:file "org-review-fixes")
                (:file "org-file-lines")
                (:file "org-parts")
                (:file "calendar")

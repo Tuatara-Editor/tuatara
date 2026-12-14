@@ -325,7 +325,7 @@ spelt in."
                            (or (eq code-faces :all)
                                (some (lambda (r) (face-among-p (third r) code-faces)) active))
                            (notany (lambda (r) (face-among-p (third r) *spellcheck-excluded-faces*)) active)))
-              (case (spelling-known languages (third word))
+              (case (spelling-known languages (third word) buffer)
                 (:wrong (push word wrong))
                 ((nil) (push word unknown))))))))
     (values (nreverse wrong) (nreverse unknown) languages)))
@@ -356,8 +356,10 @@ editor's)."
                                       missing key)))))))))
 
 (defvar *spelling-shown* (make-hash-table :test 'eq :weakness :key)
-  "For each window, the words it was last found to show spelt wrong, each
-\(START END :SPELLCHECK), and what they were found from.")
+  "For each window, what it was last found to show spelt wrong from, and the
+words, each (START END :SPELLCHECK): a vector of the buffer's version, the
+spelling generation, its spellcheck mode, its languages, the ranges shown, the
+colours and the words.")
 
 (defun spellcheck-highlights (editor window rows syntax)
   "The words spelt wrong in ROWS of WINDOW, in the :spellcheck face, where
@@ -372,19 +374,22 @@ Nothing without enchant, which is said once (SPELLING-NOTE-LANGUAGES)."
       (let* ((shown (tuatara.display:shown-ranges rows :join 2 :shown t :buffer buffer))
              (kept (gethash window *spelling-shown*))
              (languages (spellcheck-languages-of buffer)))
-        (flet ((key (colours)
-                 (list (tuatara.buffer:buffer-version buffer) (car *spelling-generation*)
-                       (spellcheck-p buffer) languages shown colours)))
-          (if (and kept (equal (car kept) (key syntax)))
-              (cdr kept)
+        (let ((version (tuatara.buffer:buffer-version buffer))
+              (generation (car *spelling-generation*))
+              (on (spellcheck-p buffer)))
+          ;; the cheap tests first, the colours last
+          (if (and kept (eq (svref kept 0) version) (eql (svref kept 1) generation) (eql (svref kept 2) on)
+                   (equal (svref kept 3) languages) (equal (svref kept 4) shown) (equal (svref kept 5) syntax))
+              (svref kept 6)
               (multiple-value-bind (wrong unknown languages) (spelling-in-rows buffer rows syntax languages)
                 (spelling-note-languages languages)
                 (let ((marks (loop for (start end) in wrong collect (list start end :spellcheck))))
                   (if unknown
                       (progn (remhash window *spelling-shown*)
-                             (spelling-ask languages (mapcar #'third unknown)))
+                             (spelling-ask languages (mapcar #'third unknown) buffer))
                       ;; the colours are lent for this frame: what they were is kept
-                      (setf (gethash window *spelling-shown*) (cons (key (copy-tree syntax)) marks)))
+                      (setf (gethash window *spelling-shown*)
+                            (vector version generation on languages shown (copy-tree syntax) marks)))
                   marks))))))))
 
 ;;; Correcting
@@ -403,11 +408,11 @@ have been drawn anew meanwhile."
         (if (null unknown)
             (values wrong languages)
             (let ((words (mapcar #'third unknown)))
-              (spelling-ask languages words)
+              (spelling-ask languages words buffer)
               ;; asked again while waiting: a lot dropped for newer ones (*SPELLING-BACKLOG*) still gets answered
               (when (wait-until-interruptibly (lambda ()
-                                                (spelling-ask languages words)
-                                                (every (lambda (w) (spelling-known languages w)) words))
+                                                (spelling-ask languages words buffer)
+                                                (every (lambda (w) (spelling-known languages w buffer)) words))
                                               :message "Checking the spelling...")
                 (values (nth-value 0 (wrong-in-rows)) languages))))))))
 
@@ -516,12 +521,12 @@ or keep the word, while the editor runs, in the file's own word list (as
                                                         :value (list :add language) :group "Keep it")))
                                  :keep-order t)))
                     (cond ((equal chosen '(:session))
-                           (spelling-add languages word (first languages) :session t)
+                           (spelling-add languages word (first languages) :session t :buffer buffer)
                            (message "“~a” is taken as right while the editor runs" word))
                           ((equal chosen '(:file))
                            (say-local-word-added (add-local-word buffer word) word))
                           ((and (consp chosen) (eq (first chosen) :add))
-                           (spelling-add languages word (second chosen))
+                           (spelling-add languages word (second chosen) :buffer buffer)
                            (message "Added “~a” to the ~a word list" word (second chosen)))
                           ((and (stringp chosen) (plusp (length chosen)) (string/= chosen word))
                            (check-writable buffer)
@@ -542,7 +547,7 @@ language when words are checked in more than one."
                               (completing-read (format nil "Add “~a” to the word list of: " (third word)) languages
                                                :require-match t)
                               (first languages))))
-            (spelling-add languages (third word) language)
+            (spelling-add languages (third word) language :buffer buffer)
             (message "Added “~a” to the ~a word list" (third word) language))))))
 
 (defun say-local-word-added (added word)
@@ -579,5 +584,7 @@ in now. Empty: as *SPELLCHECK-LANGUAGES* says."
 
 (defun install-spellcheck ()
   "Mark the words spelt wrong in the windows whose buffers want it, redrawn
-as the speller answers, and say what cannot be checked."
-  (pushnew 'spellcheck-highlights tuatara.command:*text-highlight-functions*))
+as the speller answers, and say what cannot be checked; the answers kept for
+a buffer of decrypted text go with it."
+  (pushnew 'spellcheck-highlights tuatara.command:*text-highlight-functions*)
+  (pushnew 'spelling-forget-buffer tuatara.buffer:*kill-buffer-functions*))

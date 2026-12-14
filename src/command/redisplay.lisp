@@ -530,7 +530,8 @@ them from its parts: the most columns of the buffer's name (NAME-LIMIT, as
 \(LEADS, NAMES and EXTRAS), the buffer's state INDICATOR, the FRAME-NAME
 shown or NIL, the LINE and COLUMN of point or NIL, the MODE-NAME, the
 BUFFER-NAME, and its directory from its FILE, the directory it was GIVEN, or
-the DEFAULT-DIRECTORY shown."
+the DEFAULT-DIRECTORY shown. Each part is written out as a name from
+elsewhere is (ESCAPE-CONTROLS), hiding no character."
   (let* ((spans '())
          (before (with-output-to-string (out)
                    (flet ((parts (results)
@@ -540,7 +541,8 @@ the DEFAULT-DIRECTORY shown."
                                                      ((and (consp lead) (consp (first lead))) lead)
                                                      ((consp lead) (list lead)))
                                   when pieces
-                                    do (loop for (part face) in pieces
+                                    do (loop for (raw face) in pieces
+                                             for part = (escape-controls raw)
                                              do (when face
                                                   (push (list (file-position out)
                                                               (+ (file-position out) (length part))
@@ -554,11 +556,11 @@ the DEFAULT-DIRECTORY shown."
                      (parts names))))
          (after (format nil "  L~:[…~;~:*~:d~] C~:[…~;~:*~:d~]~@[  ~a~]" line column mode-name))
          (extras (loop for extra in extras
-                       when (stringp extra) collect (list extra nil)
-                       when (consp extra) collect (list (first extra) (second extra))))
-         (directory (cond (given (abbreviated-path given))
-                          (file (abbreviated-path (tuatara.io:parent-path file)))
-                          (t default-directory)))
+                       when (stringp extra) collect (list (escape-controls extra) nil)
+                       when (consp extra) collect (list (escape-controls (first extra)) (second extra))))
+         (directory (escape-controls (cond (given (abbreviated-path given))
+                                           (file (abbreviated-path (tuatara.io:parent-path file)))
+                                           (t default-directory))))
          (name (mode-line-name (escape-controls buffer-name)
                                (- (tuatara.display:window-width window) 1
                                   (panel-columns before) (panel-columns after)
@@ -1342,13 +1344,12 @@ that are not UTF-8 as \\xNN, as the mode line writes them (ESCAPE-CONTROLS)."
 \(TUATARA.RUNTIME:SECRET-BUFFER-P), or the buffer commands act on is one:
 drawing the frame counts then as having a secret at hand. Looks at each
 window once, making nothing."
-  (labels ((secret-in (area)
-             (if (typep area 'tuatara.display:window)
-                 (tuatara.runtime:secret-buffer-p (tuatara.display:window-buffer area))
-                 (some #'secret-in (tuatara.display:split-children area)))))
-    (let ((window (editor-window editor)))
-      (or (tuatara.runtime:secret-buffer-p *current-buffer*)
-          (and window (secret-in (tuatara.display:area-root window)))))))
+  (flet ((look (window)
+           (when (tuatara.runtime:secret-buffer-p (tuatara.display:window-buffer window))
+             (return-from frame-secret-p t))))
+    (declare (dynamic-extent #'look))
+    (or (tuatara.runtime:secret-buffer-p *current-buffer*)
+        (progn (%map-frame-windows #'look (editor-frame editor)) nil))))
 
 (defun redisplay (editor)
   "Lay out every window with its point visible and paint a frame: each
@@ -1393,12 +1394,9 @@ drawing is reported without its text."
                            (some (lambda (box) (box-over-area-p box row column columns rows)) boxes))
                   do (tuatara.frontend:frontend-put-image frontend image row column columns rows offset)))
         (cond
-          ((editor-minibuffer-active editor)
-           ;; the minibuffer's cursor: the look for all, *CURSOR-SHAPE* and *CURSOR-COLOUR*
-           (tuatara.frontend:frontend-set-cursor
-            frontend (+ tree-rows minibuffer-row) panel-column (or *cursor-shape* :block) *cursor-colour*))
-          ((echo-question-p editor)
-           ;; a question in the echo area: the cursor after it, as the minibuffer's
+          ((or (editor-minibuffer-active editor) (echo-question-p editor))
+           ;; the minibuffer's cursor, or after a question in the echo area: the look for all, *CURSOR-SHAPE*
+           ;; and *CURSOR-COLOUR*
            (tuatara.frontend:frontend-set-cursor
             frontend (+ tree-rows minibuffer-row) panel-column (or *cursor-shape* :block) *cursor-colour*))
           (t

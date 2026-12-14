@@ -63,12 +63,14 @@ words; SOURCE, what found it (the server, or a checker of its own)."
 kept, the worst first: a generated file can have tens of thousands.")
 
 (defun diagnostic-table (buffer)
-  "What BUFFER's language servers found wrong in it, as four values: a PLACED
+  "What BUFFER's language servers found wrong in it, as five values: a PLACED
 of them all in order of place, a vector; a vector of reaches over it, laid
 out as a balanced tree of the PLACED's items, the middle one of each stretch
 its root: for each item, the furthest any in its stretch reaches (its end,
-or the octet after its start when that is further), as offsets in the text
-the PLACED was made of; and the errors and the warnings among them, counted.
+or the octet after its start when that is further); the errors and the
+warnings among them, counted; and the version of the text the reaches are
+offsets in (a TUATARA.TEXT:VERSION), which stays as it was when the PLACED's
+items are moved on.
 Made again only when what was found changes; the places are moved with the
 text typed as they are looked at. Complexity: O(found log found) when what
 was found changed, else O(1)."
@@ -90,7 +92,8 @@ was found changed, else O(1)."
                                     (fill-reach low middle) (fill-reach (1+ middle) high)))))))
           (fill-reach 0 (length vector)))
         (setf kept (list found (make-placed (tuatara.buffer:buffer-version buffer) vector) reach
-                         (count 1 vector :key #'diagnostic-severity) (count 2 vector :key #'diagnostic-severity))
+                         (count 1 vector :key #'diagnostic-severity) (count 2 vector :key #'diagnostic-severity)
+                         (tuatara.buffer:buffer-version buffer))
               (tuatara.buffer:buffer-local buffer 'lsp-diagnostics-sorted) kept)))
     (values-list (rest kept))))
 
@@ -104,10 +107,9 @@ the text as it is now has them, as a list."
 FROM (the octet after their start counted as reached), in order of place: all
 that touch FROM to TO among them, however long some are.
 Complexity: O((1 + those touching) log found)."
-  (multiple-value-bind (placed reach) (diagnostic-table buffer)
-    (declare (type (simple-array fixnum (*)) reach))
-    (let ((then (placed-version placed))
-          (now (tuatara.buffer:buffer-version buffer))
+  (multiple-value-bind (placed reach errors warnings then) (diagnostic-table buffer)
+    (declare (type (simple-array fixnum (*)) reach) (ignore errors warnings))
+    (let ((now (tuatara.buffer:buffer-version buffer))
           (touching '()))
       (labels ((reach (i)
                  ;; the reach moved with the text typed since, which keeps their order
@@ -147,10 +149,11 @@ and the faces of the text it is found in, underlined or on a ground.")
 
 (defun json-diagnostic (server item start end)
   "ITEM, a Diagnostic SERVER sent, as a DIAGNOSTIC from START to END: an error
-when it says no severity known, what found it the server when it says not."
+when it says no severity known, what found it the server when it says not,
+on one line (TUATARA.TEXT:ONE-LINE)."
   (make-diagnostic start end (first (severity-entry (or (tuatara.text:json-integer item "severity") 1)))
                    (string-trim '(#\Space #\Newline) (or (tuatara.text:json-text item "message") ""))
-                   (or (tuatara.text:json-text item "source") (lsp-server-name server))))
+                   (tuatara.text:one-line (or (tuatara.text:json-text item "source") (lsp-server-name server)))))
 
 (defvar *lsp-file-diagnostics* (make-hash-table :test 'equal)
   "What language servers found wrong in files not open, by the file's native
@@ -497,7 +500,7 @@ more); \\[quit-window] closes."
 the file at PATH, not open: where the server says, its line and column as it
 counts them, numbered from *LINE-NUMBER-START* and *COLUMN-NUMBER-START*."
   (let ((d (json-diagnostic server item 0 0)))
-    (list (format nil "  ~a:~d:~d  ~a~%" (abbreviated-path path)
+    (list (format nil "  ~a:~d:~d  ~a~%" (escape-controls (abbreviated-path path))
                   (user-count-number (or (tuatara.text:json-integer item "range" "start" "line") 0) :line)
                   (user-count-number (or (tuatara.text:json-integer item "range" "start" "character") 0) :column)
                   (diagnostic-words d))
@@ -510,7 +513,8 @@ and its column in octets numbered from *LINE-NUMBER-START* and
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (start (min (diagnostic-start d) (tuatara.text:rope-octet-length rope)))
          (line (tuatara.text:byte->line rope start)))
-    (list (format nil "  ~a:~d:~d  ~a~%" (tuatara.buffer:buffer-name buffer) (user-count-number line :line)
+    (list (format nil "  ~a:~d:~d  ~a~%" (escape-controls (tuatara.buffer:buffer-name buffer))
+                  (user-count-number line :line)
                   (user-count-number (- start (tuatara.text:line->byte rope line)) :column) (diagnostic-words d))
           (diagnostic-mark-face (diagnostic-severity d)))))
 

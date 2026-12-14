@@ -32,14 +32,15 @@ faint at each line's end.
   "The most inlay hints kept for one buffer.")
 
 (defun hint-label (hint)
-  "The text HINT, an inlay hint a server sent, shows: its label, with the
-spaces it asks for either side."
+  "The text HINT, an inlay hint a server sent, shows: its label on one line
+\(TUATARA.TEXT:ONE-LINE), with the spaces it asks for either side."
   (format nil "~:[~; ~]~a~:[~; ~]"
           (tuatara.text:json-true-p (tuatara.text:json-get hint "paddingLeft"))
-          (or (tuatara.text:json-text hint "label")
-              (format nil "~{~a~}" (map 'list
-                                        (lambda (part) (or (tuatara.text:json-text part "value") ""))
-                                        (tuatara.text:json-items hint "label"))))
+          (tuatara.text:one-line
+           (or (tuatara.text:json-text hint "label")
+               (format nil "~{~a~}" (map 'list
+                                         (lambda (part) (or (tuatara.text:json-text part "value") ""))
+                                         (tuatara.text:json-items hint "label")))))
           (tuatara.text:json-true-p (tuatara.text:json-get hint "paddingRight"))))
 
 (defvar *lsp-hint-margin* 100
@@ -174,8 +175,9 @@ the types of bindings, the names of the parameters arguments go to."
 ;;; Code lenses
 
 (defun lens-title (lens)
-  "What LENS, a code lens, says: its command's title."
-  (tuatara.text:json-text lens "command" "title"))
+  "What LENS, a code lens, says: its command's title, on one line
+\(TUATARA.TEXT:ONE-LINE)."
+  (tuatara.text:one-line (tuatara.text:json-text lens "command" "title")))
 
 (defun show-lenses (buffer doc server lenses)
   "Show LENSES, SERVER's code lenses for DOC, at the ends of their lines in

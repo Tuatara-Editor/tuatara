@@ -52,6 +52,14 @@
                           (tuatara.command:make-candidate "latex-templates/")))))
     (is equal '("my-latex.tex" "latest.org")
         (strings "lat" '("latest.org" "my-latex.tex") :history '("my-latex.tex")))
+    ;; every entry of the history before a ranked candidate, whatever its place and the rank
+    (is equal '("cc" "bb" "aa")
+        (map 'list #'tuatara.command:candidate-string
+             (tuatara.command:filter-candidates
+              "" (list (tuatara.command:make-candidate "aa" :rank 0)
+                       (tuatara.command:make-candidate "bb")
+                       (tuatara.command:make-candidate "cc"))
+              :history '("x1" "cc" "bb"))))
     (is equal "ab" (tuatara.command:candidate-string
                     (aref (tuatara.command:filter-candidates
                            "ab" (list (tuatara.command:make-candidate "ab")
@@ -716,6 +724,14 @@
     (let ((rows (loop for i below 16 collect (tuatara.frontend.fake:fake-screen-line f i))))
       (true (find-if (lambda (row) (search "= d Depth (--depth=3)" row)) rows)))))
 
+(define-test (completion key-hint-columns-by-width)
+  ;; a name of wide characters takes two columns each: the next column of hints starts past it on the screen
+  (let* ((entries '(("a" . "名前名前") ("b" . "back")))
+         (column (tuatara.command::key-hint-column-width entries))
+         (row (first (first (tuatara.command::key-hint-rows entries 60 1)))))
+    (is = 12 column)
+    (is = column (tuatara.command::panel-columns row :end (search "b back" row)))))
+
 (define-test (completion flat-spans-by-runs)
   ;; spans laid flat: later ones' faces first, runs of the same faces joined
   (is equal '((0 2 :a) (2 4 (:b :a)) (4 6 :b))
@@ -812,6 +828,16 @@
                 :width 100 :height 16)
     (declare (ignore f))
     (is equal '("--depth=34") (tuatara.command::menu-state-arguments (tuatara.command:editor-menu editor)))))
+
+(define-test (completion menu-summary-cut-to-columns)
+  ;; a summary line of wide characters is cut to the panel's columns, not to as many characters
+  (let* ((menu (tuatara.command::make-menu 'menu-test-wide "Wide" '()
+                                           :summary (lambda (arguments)
+                                                      (declare (ignore arguments))
+                                                      (list (make-string 10 :initial-element (code-char #x6F22))))))
+         (row (first (first (tuatara.command::menu-summary-rows menu '() 6)))))
+    (true (plusp (length row)))
+    (true (<= (tuatara.command::panel-columns row) 6) "~s takes ~d columns" row (tuatara.command::panel-columns row))))
 
 (define-test (completion menu-taller-than-its-room-says-where-the-rest-is)
   ;; a group's title is not shown with none of its keys: the last row kept says C-h lists them all

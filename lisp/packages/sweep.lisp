@@ -222,7 +222,7 @@ directory or the directory packages are compiled into, as looked at again now."
                (or (tuatara.io:really-within-p directory (tuatara.io:native (packages-directory)))
                    (tuatara.io:really-within-p directory (packages-compiled-directory))))
       (let ((compiled (compiled-directory-of directory)))
-        (when (and (tuatara.io:path-within-p directory (tuatara.io:native (packages-directory))) (probe-file compiled))
+        (when (and (tuatara.io:path-within-p directory (tuatara.io:native (packages-directory))) (native-path-exists-p compiled))
           (delete-package-directory compiled)))
       (delete-package-directory directory)
       (forget-packages-within directory)

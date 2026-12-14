@@ -542,26 +542,31 @@ left as it is."
            (message "No rectangle to paste"))
           ((rectangle-live-p b)
            ;; counted before a row is read
-           (let ((count (rectangle-row-count b)))
+           (let ((count (rectangle-row-count b)) (rows (repeated-rows *killed-rectangle* n)))
              (if (/= count (length *killed-rectangle*))
                  (refuse-row-mismatch count)
                  (multiple-value-bind (after top-left changed) (replace-rectangle-rows b (region-rectangle-rows b) "")
                    (declare (ignore after))
                    (setf (tuatara.buffer:buffer-mark-active-p b) nil)
-                   (goto (insert-rectangle-at b top-left (repeated-rows *killed-rectangle* n) :group changed))))))
+                   (goto (insert-rectangle-at b top-left rows :group changed))))))
           (t
-           (multiple-value-bind (start end) (selection-range)
-             (when (and start (< start end))
-               (delete-spans b (list (cons start end)))
-               (goto start)))
-           (setf (tuatara.buffer:buffer-mark-active-p b) nil)
-           (paste-rows-at-point (repeated-rows *killed-rectangle* n))))))
+           (let ((rows (repeated-rows *killed-rectangle* n)))
+             (multiple-value-bind (start end) (selection-range)
+               (when (and start (< start end))
+                 (delete-spans b (list (cons start end)))
+                 (goto start)))
+             (setf (tuatara.buffer:buffer-mark-active-p b) nil)
+             (paste-rows-at-point rows))))))
 
 (defun repeated-rows (rows n)
-  "ROWS, strings, each N times across."
-  (if (= n 1)
-      rows
-      (mapcar (lambda (row) (repeated-text row n)) rows)))
+  "ROWS, strings, each N times across; an error when that would come to more
+than *REWRITE-THRESHOLD* characters. Complexity: O(rows) before the rows are
+made."
+  (cond ((= n 1) rows)
+        ((> (* n (reduce #'+ rows :key #'length)) *rewrite-threshold*)
+         (refuse "Pasting the block ~:d times across would write more than is written at once (~a)"
+                 n (octets-words *rewrite-threshold*)))
+        (t (mapcar (lambda (row) (repeated-text row n)) rows))))
 
 (defun paste-rows-at-point (rows)
   "Put ROWS in as a block of columns from point, one row a line, lines added

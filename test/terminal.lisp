@@ -1411,6 +1411,12 @@ and letters."
       (tuatara.terminal-emulator:ansi-pieces (format nil "a~cb~c2Kc~cd" (code-char 127) (code-char #x9b)
                                                      (code-char #x85)))))
 
+(define-test (terminal history-keeps-reverse-and-faint)
+  ;; text a program marks only by reverse video or as faint keeps that look in the history
+  (is equal '(("a" (:terminal-reverse)) "b" ("c" (:terminal-dim)) "d")
+      (tuatara.terminal-emulator:ansi-pieces (format nil "~c[7ma~c[27mb~c[2mc~c[22md"
+                                                     #\Escape #\Escape #\Escape #\Escape))))
+
 (define-test (terminal file-link-to-another-machine-asked-first)
   ;; a program's file link naming a file on another machine connects there only after a yes to connecting
   (let ((asked '()) (visited '()))

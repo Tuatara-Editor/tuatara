@@ -576,32 +576,6 @@ turned round (rule L2). Complexity: O(n × levels)."
                               (incf i)))))))
   order)
 
-(defun bidi-levels (classes &key paragraph-level codes)
-  "The embedding level of each character of a paragraph whose bidirectional
-classes (CODE-BIDI-CLASS) are CLASSES, a simple vector, as a new vector of
-\(UNSIGNED-BYTE 8), and the paragraph's level as the second value
-\(RESOLVE-LEVELS): PARAGRAPH-LEVEL 0, 1, or NIL for its first letter's;
-CODES, the characters' codes, pairs the brackets."
-  (let* ((n (length classes))
-         (scratch (bidi-scratch-room (make-bidi-scratch) n)))
-    (replace (bidi-scratch-classes scratch) classes)
-    (when codes (replace (bidi-scratch-codes scratch) codes))
-    (let ((level (resolve-levels scratch n paragraph-level :brackets codes)))
-      (values (subseq (bidi-scratch-levels scratch) 0 n) level))))
-
-(defun line-levels (classes levels paragraph-level)
-  "The levels the characters of one line, of CLASSES at LEVELS, are shown at
-\(FILL-LINE-LEVELS), as a new vector."
-  (let ((n (length classes)))
-    (fill-line-levels classes levels n paragraph-level (make-array n :element-type '(unsigned-byte 8)))))
-
-(defun visual-order (levels)
-  "The order a line of characters at LEVELS, as LINE-LEVELS gives them, is
-shown in from left to right (FILL-VISUAL-ORDER), as a new vector of their
-indices."
-  (let ((n (length levels)))
-    (fill-visual-order levels n (make-array n :element-type 'fixnum))))
-
 ;;; Reading a line's text
 
 (defmacro do-line-codes ((code at rope from to) &body body)
@@ -777,12 +751,6 @@ offset, a class and a level for each."
   "The octets PARAGRAPH's arrays take, about."
   (paragraph-octets-for (length (bidi-paragraph-bytes paragraph))))
 
-(defun bidi-cache-octets (cache)
-  "The octets what CACHE keeps takes, about: its paragraphs and the room they
-are worked out in."
-  (+ (bidi-scratch-octets (bidi-cache-scratch cache))
-     (loop for paragraph across (bidi-cache-paragraphs cache) sum (paragraph-octets paragraph))))
-
 (defun release-paragraph (paragraph)
   "Let go of PARAGRAPH's text and arrays, for it to be filled anew."
   (setf (bidi-paragraph-rope paragraph) nil
@@ -940,13 +908,31 @@ O(paragraphs kept) after."
                  (#x0642 #xFED5 #xFED6 #xFED7 #xFED8) (#x0643 #xFED9 #xFEDA #xFEDB #xFEDC)
                  (#x0644 #xFEDD #xFEDE #xFEDF #xFEE0) (#x0645 #xFEE1 #xFEE2 #xFEE3 #xFEE4)
                  (#x0646 #xFEE5 #xFEE6 #xFEE7 #xFEE8) (#x0647 #xFEE9 #xFEEA #xFEEB #xFEEC)
-                 (#x0648 #xFEED #xFEEE nil nil) (#x0649 #xFEEF #xFEF0 nil nil) (#x064A #xFEF1 #xFEF2 #xFEF3 #xFEF4))
+                 (#x0648 #xFEED #xFEEE nil nil) (#x0649 #xFEEF #xFEF0 #xFBE8 #xFBE9)
+                 (#x064A #xFEF1 #xFEF2 #xFEF3 #xFEF4) (#x0671 #xFB50 #xFB51 nil nil) (#x0677 #xFBDD nil nil nil)
+                 (#x0679 #xFB66 #xFB67 #xFB68 #xFB69) (#x067A #xFB5E #xFB5F #xFB60 #xFB61)
+                 (#x067B #xFB52 #xFB53 #xFB54 #xFB55) (#x067E #xFB56 #xFB57 #xFB58 #xFB59)
+                 (#x067F #xFB62 #xFB63 #xFB64 #xFB65) (#x0680 #xFB5A #xFB5B #xFB5C #xFB5D)
+                 (#x0683 #xFB76 #xFB77 #xFB78 #xFB79) (#x0684 #xFB72 #xFB73 #xFB74 #xFB75)
+                 (#x0686 #xFB7A #xFB7B #xFB7C #xFB7D) (#x0687 #xFB7E #xFB7F #xFB80 #xFB81)
+                 (#x0688 #xFB88 #xFB89 nil nil) (#x068C #xFB84 #xFB85 nil nil) (#x068D #xFB82 #xFB83 nil nil)
+                 (#x068E #xFB86 #xFB87 nil nil) (#x0691 #xFB8C #xFB8D nil nil) (#x0698 #xFB8A #xFB8B nil nil)
+                 (#x06A4 #xFB6A #xFB6B #xFB6C #xFB6D) (#x06A6 #xFB6E #xFB6F #xFB70 #xFB71)
+                 (#x06A9 #xFB8E #xFB8F #xFB90 #xFB91) (#x06AD #xFBD3 #xFBD4 #xFBD5 #xFBD6)
+                 (#x06AF #xFB92 #xFB93 #xFB94 #xFB95) (#x06B1 #xFB9A #xFB9B #xFB9C #xFB9D)
+                 (#x06B3 #xFB96 #xFB97 #xFB98 #xFB99) (#x06BA #xFB9E #xFB9F nil nil)
+                 (#x06BB #xFBA0 #xFBA1 #xFBA2 #xFBA3) (#x06BE #xFBAA #xFBAB #xFBAC #xFBAD)
+                 (#x06C0 #xFBA4 #xFBA5 nil nil) (#x06C1 #xFBA6 #xFBA7 #xFBA8 #xFBA9) (#x06C5 #xFBE0 #xFBE1 nil nil)
+                 (#x06C6 #xFBD9 #xFBDA nil nil) (#x06C7 #xFBD7 #xFBD8 nil nil) (#x06C8 #xFBDB #xFBDC nil nil)
+                 (#x06C9 #xFBE2 #xFBE3 nil nil) (#x06CB #xFBDE #xFBDF nil nil) (#x06CC #xFBFC #xFBFD #xFBFE #xFBFF)
+                 (#x06D0 #xFBE4 #xFBE5 #xFBE6 #xFBE7) (#x06D2 #xFBAE #xFBAF nil nil) (#x06D3 #xFBB0 #xFBB1 nil nil))
           do (setf (gethash letter table) (vector isolated final initial medial)))
     table)
-  "For each Arabic letter of U+0621 to U+064A, the characters of Arabic
-Presentation Forms-B it is shown as (isolated, final, initial, medial; NIL
-where it has none), from the <isolated>, <final>, <initial> and <medial>
-decompositions of UnicodeData.txt. A letter with a final form joins the one
+  "For each letter of the Arabic block that has them, Arabic, Persian and Urdu
+letters among them, the characters of Arabic Presentation Forms-A and -B it
+is shown as (isolated, final, initial, medial; NIL where it has none), from
+the <isolated>, <final>, <initial> and <medial> decompositions of
+UnicodeData.txt. A letter with a final form joins the one
 before it, one with an initial form also the one after it.")
 
 (defun arabic-joining (code)
@@ -965,32 +951,43 @@ passed over), or NIL (none)."
 
 (defun joined-arabic (string spans)
   "STRING, a row as drawn, with each Arabic letter of a run of right-to-left
-text in the order it is read (the characters SPANS, lists (START END FACE),
-give :RIGHT-TO-LEFT) as the form of Arabic Presentation Forms-B that joins it
-to the letters beside it, as text is joined where it is written. A run's
-order is turned round, so that the letter written before stands at its right.
+text in the order it is read (the characters SPANS, lists (START END FACE) in
+order, give :RIGHT-TO-LEFT) as the form of Arabic Presentation Forms that
+joins it to the letters beside it, as text is joined where it is written. A
+run's order is turned round, so that the letter written before stands at its
+right. Spans next to each other that both give :RIGHT-TO-LEFT are one run,
+whatever other faces they have, so a word partly marked is joined whole.
 Returns STRING itself, unchanged, when nothing in it is joined. The result is
 never longer."
   (if (notany (lambda (span) (right-to-left-face-p (third span))) spans)
       string
-      (let ((shaped nil))
+      (let ((shaped nil) (run-start 0) (run-end -1))
         (flet ((joining (i start end step)
                  ;; how the first letter from I on, going by STEP within START and END, joins, marks passed over
                  (loop for j = (+ i step) then (+ j step)
-                       while (and (<= start j) (< j end))
+                       while (and (<= start j) (< j (min end (length string))))
                        do (let ((join (arabic-joining (char-code (char string j)))))
                             (unless (eq join :transparent) (return join))))))
-          (loop for (start end face) in spans
+          (loop for tail on spans
+                for (start end face) = (first tail)
                 when (right-to-left-face-p face)
-                  do (loop for i from (max 0 start) below (min end (length string))
+                  do (unless (and (<= run-start start) (< start run-end))
+                       ;; a run begins: it goes on through the right-to-left spans next to this one
+                       (setf run-start start
+                             run-end end)
+                       (loop for (next-start next-end next-face) in (rest tail)
+                             while (and (= next-start run-end) (right-to-left-face-p next-face))
+                             do (setf run-end next-end)))
+                     (loop for i from (max 0 start) below (min end (length string))
                            do (let* ((code (char-code (char string i)))
                                      (forms (gethash code *arabic-forms*)))
                                 (when forms
                                   (let* ((own (arabic-joining code))
                                          (before (and (member own '(:dual :right))
-                                                      (member (joining i start end 1) '(:dual :causing))))
+                                                      (member (joining i run-start run-end 1) '(:dual :causing))))
                                          (after (and (member own '(:dual :causing))
-                                                     (member (joining i start end -1) '(:dual :right :causing))))
+                                                     (member (joining i run-start run-end -1)
+                                                             '(:dual :right :causing))))
                                          (form (or (svref forms
                                                           (cond ((and before after) 3) (before 1) (after 2) (t 0)))
                                                    (svref forms 0))))

@@ -200,6 +200,28 @@ or is not installed here; what it says as a second value."
       (true (probe-file (merge-pathnames "other.desktop" applications)))
       (true (probe-file bin) "not an AppImage: left"))))
 
+(define-test (tools install-desktop-keeps-the-icons-without-new-ones)
+  ;; installed from a tree with no icons to put in their place, the icons there before are kept, and it says so
+  (with-test-directory (directory)
+    (let* ((home (merge-pathnames "home/" directory))
+           (icon (merge-pathnames ".local/share/icons/hicolor/32x32/apps/tuatara.png" home))
+           (script (merge-pathnames "tree/tools/install-desktop.sh" directory)))
+      (ensure-directories-exist script)
+      (uiop:copy-file (tools-script "install-desktop.sh") script)
+      (ensure-directories-exist icon)
+      (put-file icon "png")
+      (multiple-value-bind (out error code)
+          (uiop:run-program (list "bash" (uiop:native-namestring script))
+                            :output :string :error-output :string :ignore-error-status t
+                            :environment (list (format nil "HOME=~a" (uiop:native-namestring home))
+                                               (format nil "XDG_DATA_HOME=~a"
+                                                       (uiop:native-namestring (merge-pathnames ".local/share/" home)))
+                                               "PATH=/usr/bin:/bin"))
+        (declare (ignore out))
+        (is = 1 code)
+        (true (search "No icons" error) "~a" error)
+        (true (probe-file icon) "the icon there before is kept")))))
+
 (define-test (tools weekly-check-asked-first)
   ;; setting up the container starts no weekly network job unless asked, and
   ;; with no one to answer, none is started
@@ -398,6 +420,17 @@ names_this_machine \"$1\" 2>/dev/null && echo yes || echo no" (tools-script "ins
         (true (names-p (format nil "x~cy /home/annt/Projects/tuatara/src/core.lisp" (code-char 0))))
         (true (names-p "built by annt"))))))
 
+(define-test (tools release-carries-the-last-commit)
+  ;; a release carries the last commit's files, not the working tree's, and stops when what the grammars and the
+  ;; terminal library are built from has changes not committed
+  (let ((release (tools-text "release.sh")))
+    (true (search "git status --porcelain -- syntax lisp/terminal tools" release))
+    (true (< (search "git status --porcelain -- syntax lisp/terminal tools" release)
+             (search (format nil "~%tools/grammars.sh~%") release)))
+    (dolist (copied '("cp -r \"syntax/" "cp syntax/" "cp -r data/" "cp LICENSE"))
+      (false (search copied release) "~a" copied))
+    (true (search "cp -r \"$work/src/syntax/$kind\"" release))))
+
 (define-test (tools grammar-licences-as-spdx-has-them)
   ;; a grammar under the GNU GPL is written GPL-3.0-only or GPL-3.0-or-later, as its
   ;; package says; when nothing says which, it is left to be filled in by hand
@@ -557,6 +590,40 @@ syntax/grammars.tsv: its exit status, and its output and error output."
                           :output :string :error-output :string :ignore-error-status t)
       (values status (concatenate 'string out error)))))
 
+(define-test (tools grammars-built-again-for-a-library-gone)
+  ;; tools/grammars.sh, with nothing it reads changed since its last build, builds again when the library of a
+  ;; grammar of the manifest is gone from build/grammars/; with every library there it does nothing
+  (with-test-directory (directory)
+    (let ((tools (merge-pathnames "tools/" directory))
+          (out (merge-pathnames "build/grammars/" directory)))
+      (ensure-directories-exist tools)
+      (dolist (script '("grammars.sh" "grammar-build.sh" "fetch.sh" "inside.sh" "licence-names.sh"))
+        (uiop:copy-file (tools-script script) (merge-pathnames script tools)))
+      ;; the build itself only leaves a mark that it was asked for
+      (write-test-file tools "grammars-inside.sh" (format nil "touch \"$2/build-asked\"~%"))
+      (dolist (file '("syntax/grammar-inputs.sha256" "syntax/syntax.c" "syntax/helper.c" "syntax/safe-ctype.h"
+                      "syntax/counted-memory.h"))
+        (write-test-file directory file ""))
+      (write-test-file directory "syntax/grammars.tsv"
+                       (format nil "g	https://example.invalid/g	0123abcd	MIT~%~
+                                    g/node_modules/h	https://example.invalid/h	0123abcd	MIT~%"))
+      (write-test-file out "tuatara-syntax-helper" "")
+      (sb-posix:chmod (uiop:native-namestring (merge-pathnames "tuatara-syntax-helper" out)) #o755)
+      ;; the stamp of a build of what is there now, as the script works it out
+      (bash-output "root=\"$1\"; eval \"$(sed -n '/^shopt -s nullglob/,/^wanted=/p' \"$root/tools/grammars.sh\")\"
+printf '%s\\n' \"$wanted\" > \"$root/build/grammars/.built-from\""
+                   (string-right-trim "/" (uiop:native-namestring directory)))
+      (flet ((build-asked-p ()
+               (uiop:delete-file-if-exists (merge-pathnames "build-asked" out))
+               (uiop:run-program (list "env" "TUATARA_CONTAINER=tuatara-none-such"
+                                       "bash" (uiop:native-namestring (merge-pathnames "grammars.sh" tools)))
+                                 :ignore-error-status t :output nil :error-output nil)
+               (and (probe-file (merge-pathnames "build-asked" out)) t)))
+        (write-test-file out "g.so" "")
+        (false (build-asked-p) "everything is there")
+        (delete-file (merge-pathnames "g.so" out))
+        (true (build-asked-p) "the library of g is gone")))))
+
 (define-test (tools grammars-stop-on-a-misnamed-licence)
   ;; tools/grammars.sh compiles nothing of a grammar whose licence the manifest
   ;; names otherwise than its licence files
@@ -615,6 +682,7 @@ syntax/grammars.tsv: its exit status, and its output and error output."
     (let ((text (uiop:read-file-string (tools-script (format nil "languages/~a" script)))))
       (true (search "from common import" text) script)
       (false (search "def lisp_string" text) script)
+      (false (search "def lisp_text" text) script)
       (false (search "HELIX = " text) script))))
 
 (define-test (tools language-manifest-names-its-helix-commit)
@@ -1152,7 +1220,62 @@ format=\"${format//'%{http_code}'/~a}\"; printf '%b' \"${format//'%{redirect_url
           (is = 0 status "~a" out))
         (multiple-value-bind (status out) (check 301 "https://git.sr.ht/~other/grammar")
           (is = 1 status)
-          (true (search "is now ~other/grammar (renamed" out) "~a" out))))))
+          (true (search "is now ~other/grammar (renamed" out) "~a" out))
+        ;; no answer, or a server failing, is not a repository gone
+        (multiple-value-bind (status out) (check "000" "")
+          (is = 1 status)
+          (true (search "git.sr.ht did not answer" out) "~a" out)
+          (false (search "is gone" out) "~a" out))
+        (multiple-value-bind (status out) (check 503 "")
+          (is = 1 status)
+          (false (search "is gone" out) "~a" out))
+        (multiple-value-bind (status out) (check 404 "")
+          (is = 1 status)
+          (true (search "is gone" out) "~a" out))))))
+
+(define-test (tools grammar-source-check-tells-no-answer-from-gone)
+  ;; a host's API that does not answer (no network, a limit reached, the host failing) stops the check as a
+  ;; repository whose keeper cannot be told; only a host that says it has no such repository has it gone
+  (with-test-directory (directory)
+    (let* ((repo (uiop:native-namestring (merge-pathnames "repo/" directory)))
+           (tools (merge-pathnames "tools/" directory))
+           (bin (merge-pathnames "bin/" directory))
+           (url "https://codeberg.org/owner/grammar")
+           (commit (string-trim '(#\Newline)
+                                (bash-output (format nil "set -e
+git init -q '~a'; cd '~:*~a'
+git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one; git rev-parse HEAD" repo)))))
+      (ensure-directories-exist tools)
+      (dolist (script '("check-grammar-sources.sh" "grammar-build.sh" "fetch.sh"))
+        (uiop:copy-file (tools-script script) (merge-pathnames script tools)))
+      (write-test-file directory "syntax/grammars.tsv" (format nil "g	~a	~a	MIT~%" url commit))
+      (flet ((check (body code)
+               ;; curl gives BODY, failing as curl -f does when there is none, and CODE for what -w asks
+               (write-test-file bin "curl" (format nil "#!/bin/bash
+for word; do [ \"$word\" = -w ] && { printf '~a'; exit 0; }; done
+[ -n '~a' ] || exit 22
+printf '%s' '~:*~a'~%" code body))
+               (bash-output "chmod +x \"$1\"" (uiop:native-namestring (merge-pathnames "curl" bin)))
+               (multiple-value-bind (out error status)
+                   (uiop:run-program (list "env" (format nil "PATH=~a:~a" (uiop:native-namestring bin)
+                                                         (uiop:getenv "PATH"))
+                                           "GIT_CONFIG_COUNT=1" "GIT_ALLOW_PROTOCOL=file"
+                                           (format nil "GIT_CONFIG_KEY_0=url.file://~a.insteadOf" repo)
+                                           (format nil "GIT_CONFIG_VALUE_0=~a" url)
+                                           "bash" (uiop:native-namestring
+                                                   (merge-pathnames "check-grammar-sources.sh" tools)))
+                                     :output :string :error-output nil :ignore-error-status t)
+                 (declare (ignore error))
+                 (values status out))))
+        (multiple-value-bind (status out) (check "{\"full_name\":\"owner/grammar\",\"archived\":false}" 200)
+          (is = 0 status "~a" out))
+        (multiple-value-bind (status out) (check "" "000")
+          (is = 1 status)
+          (true (search "Codeberg did not answer" out) "~a" out)
+          (false (search "is gone" out) "~a" out))
+        (multiple-value-bind (status out) (check "" 404)
+          (is = 1 status)
+          (true (search "is gone" out) "~a" out))))))
 
 (define-test (tools archived-grammars-left-out)
   ;; a grammar whose repository is archived, with no source kept up in its
@@ -1485,6 +1608,30 @@ printf 'Source: foo\\nChecksums-Sha256:\\n %s 4 foo_1.0.orig.tar.xz\\nFiles:\\n 
         (true (search "tracked-one  lisp/a.lisp" out) "~a" out)
         (false (search "untracked-one" out) "~a" out)))))
 
+(define-test (tools possible-copies-pass-through-internal-names-apart)
+  ;; a pass-through the reuse index marks (internal) is counted with the others, not taken for an interface kept;
+  ;; one the API exports as well is
+  (with-test-directory (directory)
+    (write-test-file directory "r/lisp/a.lisp"
+                     (format nil "(in-package #:one)~%~{(defun ~a (x)~%  \"Do it.\"~%  (call-~:*~a x))~%~}"
+                             '("inner-one" "outer-one" "both-one")))
+    (write-test-file directory "r/test/api/reuse-index.txt"
+                     (format nil "one:inner-one (internal)  function  Do it.  lisp/a.lisp~%~
+                                  one:outer-one  function  Do it.  lisp/a.lisp~%~
+                                  api:both-one  function  Do it.  lisp/a.lisp~%~
+                                  one:both-one (internal)  function  Do it.  lisp/a.lisp~%"))
+    (let ((r (uiop:native-namestring (merge-pathnames "r/" directory))))
+      (uiop:run-program (list "bash" "-c" "cd \"$1\" && git init -q && git add . &&
+                                           git -c user.name=t -c user.email=t@example.invalid commit -q -m x"
+                              "_" r))
+      (let* ((out (uiop:run-program (list "python3" "-I" (tools-script "possible-copies.py") "--pass-through")
+                                    :directory r :output :string))
+             (kept (search "more are exported" out)))
+        (true (search "1 functions that only call" out) "~a" out)
+        (true (< (search "inner-one" out) kept) "~a" out)
+        (true (< kept (search "outer-one" out)) "~a" out)
+        (true (< kept (search "both-one" out)) "~a" out)))))
+
 (define-test (tools possible-copies-finds-short-alike-bodies)
   ;; two short functions alike but for one call are a pair in --bodies, though each body is under the length long
   ;; bodies are compared at; a short body is never paired with a long one
@@ -1568,6 +1715,15 @@ print(harness.count_text(sys.argv[2], b'a'))"
   ;; the conformance run ends with status 1 when a case fails, so that a script or a check that runs it stops
   (true (search "(sb-ext:exit :code (if (tuatara.bidi-conformance:run-bidi-conformance"
                 (tools-text "bidi-conformance.sh"))))
+
+(define-test (tools bidi-conformance-tool-runs-a-case)
+  ;; the conformance tool loads beside the tests and works a case out: an Arabic letter between two Latin ones
+  (load (tools-script "bidi-conformance.lisp"))
+  (multiple-value-bind (levels order level)
+      (funcall (find-symbol "CONFORMANCE-LINE-RESULT" "TUATARA.BIDI-CONFORMANCE") (vector :l :al :l) nil nil)
+    (is equal '(0 1 0) levels)
+    (is equal '(0 1 2) order)
+    (is = 0 level)))
 
 (define-test (tools line-check-reads-tuatara-c-in-syntax)
   ;; Tuatara's own C under syntax/ is held to the column, the grammars' queries beside it are not
@@ -2176,6 +2332,26 @@ for name in glob.glob(sys.argv[1] + '/*.py') + glob.glob(sys.argv[1] + '/languag
       (false (string= (path "a.gguf") (path "b.gguf")))
       (true (search "a.gguf-3" (path "a.gguf"))))))
 
+(define-test (tools meaning-runs-a-server-named-by-its-path-without-toolbox)
+  ;; llama-server named by its path, where there is no toolbox to run it in (inside the toolbox itself), is run
+  ;; here, not refused as missing
+  (with-test-directory (directory)
+    (write-test-file directory "model.gguf" "one")
+    (let ((server (write-test-file directory "bin/llama-server-built" (format nil "#!/bin/sh~%exit 0~%"))))
+      (sb-posix:chmod (uiop:native-namestring server) #o755)
+      (let ((out (uiop:run-program
+                  (list "env" (format nil "PATH=~a" (uiop:native-namestring (merge-pathnames "bin/" directory)))
+                        (format nil "TUATARA_AI_MODEL=~a"
+                                (uiop:native-namestring (merge-pathnames "model.gguf" directory)))
+                        (format nil "TUATARA_AI_SERVER=~a" (uiop:native-namestring server))
+                        (format nil "TUATARA_AI_CACHE=~a" (uiop:native-namestring directory))
+                        (string-trim '(#\Newline) (bash-output "command -v python3"))
+                        "-I" "-c"
+                        (format nil "import sys; sys.path.insert(0, '~a'); import meaning; print(meaning.command())"
+                                (string-right-trim "/" (tools-script ""))))
+                  :output :string :error-output :string :ignore-error-status t)))
+        (true (search "['python3', '-I'" out) "~a" out)))))
+
 (define-test (tools package-roots-are-repositories)
   ;; the package repositories beside the checkout: those with a .git directory, not the worktrees of their branches
   (with-test-directory (directory)
@@ -2517,7 +2693,11 @@ podman() { echo \"$*\" >> '~a'; return 1; }
   ;; the tests refuse scratch paths under the real home, so the suite runs with its temporary directory outside it
   (let ((text (tools-text "test.sh")))
     (true (search "TMPDIR=\"$tmp/\"" text))
-    (true (< (search "tmp=/var/tmp/tuatara-work" text) (search "sbcl" text :start2 (search "tmp=/var/tmp" text))))))
+    (true (< (search "tmp=/var/tmp/tuatara-work" text) (search "sbcl" text :start2 (search "tmp=/var/tmp" text)))))
+  ;; and that directory, in a place every account may write in, is taken only as this account's alone
+  (let ((text (tools-text "test.sh")))
+    (true (search "private_directory \"$1\"' private \"$tmp\"" text) "~a" text)
+    (false (search "mkdir -p \"$tmp\"" text))))
 
 (define-test (tools grammar-source-check-shows-answers-as-fetch-does)
   ;; one function shows what a host sent (fetch.sh's), the check making each answer one line of it
@@ -2850,3 +3030,15 @@ printf abc > \"$out\"
     (true (search "git config core.hooksPath tools/git-hooks" hacking))
     (true (search "commit there with =--no-verify=" hacking))
     (false (search "cp tools/git-hooks" hacking))))
+
+(define-test (tools fuzzers-say-their-usage-for-an-option-without-its-value)
+  ;; -n or --seed last on the command line, its value left out, is answered with the usage line, not a shell error
+  (dolist (line '(("fuzz-helper.sh" "-n") ("fuzz-helper.sh" "--seed") ("fuzz-grammars.sh" "-n")
+                  ("fuzz-grammars.sh" "--hostile" "--seed")))
+    (multiple-value-bind (out error status)
+        (uiop:run-program (list* "bash" (tools-script (first line)) (rest line))
+                          :output :string :error-output :string :ignore-error-status t)
+      (declare (ignore out))
+      (is = 2 status "~a" line)
+      (true (search "Usage: tools/" error) "~a: ~a" line error)
+      (false (search "unbound variable" error) "~a: ~a" line error))))

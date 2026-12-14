@@ -3,6 +3,19 @@
 
 (in-package #:tuatara.buffer)
 
+(alexandria:define-constant +crlf+ (coerce '(#\Return #\Newline) 'simple-string) :test #'string=
+  :documentation "A carriage return and a line feed (CR LF), the end of a line as some systems write it. The
+string is shared: it must not be changed.")
+
+(defun buffer-newline (buffer)
+  "The text that ends a line in BUFFER: a newline, in a :CRLF buffer a
+carriage return and a newline (+CRLF+), in a :CR buffer a carriage return.
+The string is shared: it must not be changed."
+  (case (buffer-line-ending buffer)
+    (:crlf +crlf+)
+    (:cr (load-time-value (string #\Return) t))
+    (t (load-time-value (string #\Newline) t))))
+
 (defun lf-newlines (text)
   "TEXT with each carriage return that comes before a newline taken away. A
 run of carriage returns before a newline gives one newline for each, so that

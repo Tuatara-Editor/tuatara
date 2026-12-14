@@ -45,4 +45,5 @@ parts of the editor run git through what is exported here.")
   (:export #:install-git
            ;; running git, for the change gutter, rimu, trust and packages
            #:run-git #:run-git-program #:*git-safety* #:git-network-environment #:git-failure-words #:git-hash-p
+           #:git-address-p
            #:repository-top #:git-stamps #:*git-look-seconds* #:git-blob-octets #:git-object-name))

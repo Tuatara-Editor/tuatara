@@ -501,7 +501,7 @@ second value, :HEIF, :AVIF or :MP4."
 (defun zip-local-names (o &key (most 256))
   "The names of the entries of a zip archive whose first octets are O, read
 from the header before each entry's data, as far as the octets go, no more
-than MOST of them."
+than MOST of them; an entry with no name gives the empty string."
   (let ((names '()) (at 0) (n (length o)))
     (loop repeat most
           while (and (<= (+ at 30) n) (octets-search **zip-entry-mark** o :start at :end (+ at 4)))
@@ -510,7 +510,7 @@ than MOST of them."
                     (name-length (octets-integer o (+ at 26) 2))
                     (data (+ at 30 name-length (octets-integer o (+ at 28) 2))))
                (when (> (+ at 30 name-length) n) (return))
-               (push (octets-ascii o (+ at 30) (+ at 30 name-length)) names)
+               (push (or (octets-ascii o (+ at 30) (+ at 30 name-length)) "") names)
                ;; sizes written after the data: the next entry is the next header found
                (setf at (if (and (logbitp 3 flags) (zerop packed))
                             (or (octets-search **zip-entry-mark** o :start data) n)
@@ -738,9 +738,9 @@ with those letters stays text (TEXT-KIND-P)."
          (values (joined-words "BMP image" (multiple-value-call #'size-words (bmp-size o))) :bmp))
         ((setf raw (raw-words o)) (values (format nil "Camera raw, ~a" raw) :raw))
         ((tiff-octets-p o)
-         (let ((raw (tiff-raw-words o)))
-           (if raw
-               (values (format nil "Camera raw, ~a" raw) :raw)
+         (let ((camera (tiff-raw-words o)))
+           (if camera
+               (values (format nil "Camera raw, ~a" camera) :raw)
                (values (joined-words "TIFF image" (multiple-value-call #'size-words (tiff-size o))) :tiff))))
         ((and (is '(0 0 1 0)) (octets-integer o 4 2) (< 0 (octets-integer o 4 2) 256))
          (values (format nil "Windows icon, ~d image~:p" (octets-integer o 4 2)) :ico))
@@ -749,7 +749,7 @@ with those letters stays text (TEXT-KIND-P)."
         ((is *compound-file-signature*)
          (values "Microsoft compound file (an Office document of before 2007, a mail, an installer)" :ole))
         ((or (is '(80 75 3 4)) (is '(80 75 5 6)) (is '(80 75 7 8)))
-         (multiple-value-bind (words kind) (zip-words o) (values words kind)))
+         (zip-words o))
         ;; compressed data and archives
         ((is '(#x1F #x8B))
          (values (joined-words "gzip compressed data"
@@ -788,7 +788,7 @@ with those letters stays text (TEXT-KIND-P)."
                (values "Mach-O universal program (macOS)" :mach-o))))
         ((is '(0 97 115 109)) (values "WebAssembly module" :wasm))
         ;; sound and video
-        ((is "ftyp" 4) (multiple-value-bind (words kind) (ftyp-words o) (values words kind)))
+        ((is "ftyp" 4) (ftyp-words o))
         ((is '(#x1A #x45 #xDF #xA3))
          (let ((type (ebml-doc-type o)))
            (values (if (equal type "webm") "WebM video" "Matroska video") :matroska)))
@@ -826,13 +826,21 @@ with those letters stays text (TEXT-KIND-P)."
   "For each kind of picture OCTETS-KIND gives the size of, the function of its
 first octets giving its width and height.")
 
+(defun %picture-size-and-kind (octets)
+  "The width and height of the picture whose file's first octets are OCTETS
+and its kind, as three values (OCTETS-PICTURE-SIZE, OCTETS-KIND's keyword);
+NIL when they give no size."
+  (let* ((kind (nth-value 1 (octets-kind octets)))
+         (function (cdr (assoc kind *picture-size-functions*))))
+    (multiple-value-bind (width height) (and function (funcall function octets))
+      (if (and width height) (values width height kind) (values nil nil nil)))))
+
 (defun octets-picture-size (octets)
   "The width and height of the picture whose file's first octets are OCTETS,
 as two values, as OCTETS-KIND's words give them (640 × 480); NIL when they
 give none: no picture, a camera's raw, or its size not among OCTETS."
-  (let ((function (cdr (assoc (nth-value 1 (octets-kind octets)) *picture-size-functions*))))
-    (multiple-value-bind (width height) (and function (funcall function octets))
-      (if (and width height) (values width height) (values nil nil)))))
+  (multiple-value-bind (width height) (%picture-size-and-kind octets)
+    (values width height)))
 
 (defun file-picture-size (path)
   "The width and height in pixels of the picture at PATH as its file's first
@@ -840,8 +848,7 @@ octets give them (OCTETS-PICTURE-SIZE), and its kind (OCTETS-KIND's keyword),
 as three values; NIL when it is no picture, cannot be read, or gives no size."
   (let ((head (file-head path)))
     (when head
-      (multiple-value-bind (width height) (octets-picture-size head)
-        (and width (values width height (nth-value 1 (octets-kind head))))))))
+      (%picture-size-and-kind head))))
 
 (defun name-kinds (name)
   "The kinds of file (OCTETS-KIND's keywords) whose names usually end as

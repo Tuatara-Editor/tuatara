@@ -188,17 +188,27 @@ marks changes no time of a file."
                 when (ignoring-errors-reported ("reading the marks of ~a" named)
                        (tuatara.io:path-xattr-p named *origin-mark* :follow t))
                   return (values named :marked)
-                until (string= place ""))))))
+                until (or (string= place "") (tuatara.io:top-path-p place)))))))
+
+(defparameter *origin-marked-entries-looked-at* 2000
+  "How many entries at the top of a project ORIGIN-MARKED-ENTRY asks the marks
+of, one system call each, before it takes the project as holding a mark.")
 
 (defun origin-marked-entry (directory)
   "The first thing at the top of DIRECTORY, by name, that is marked as come
 from outside (*ORIGIN-MARK*, links not followed), or NIL: a project unpacked or
-copied, piece by piece, into a directory of your own."
-  (loop for (name) in (ignoring-errors-reported ("listing ~a" directory) (tuatara.io:directory-entries directory))
-        for path = (tuatara.io:path-join directory name)
-        when (ignoring-errors-reported ("reading the marks of ~a" path)
-               (tuatara.io:path-xattr-p path *origin-mark*))
-          return path))
+copied, piece by piece, into a directory of your own. DIRECTORY itself when it
+holds more than *ORIGIN-MARKED-ENTRIES-LOOKED-AT* entries: a flat directory
+that large is not looked through on the editor's thread, and is not trusted.
+Complexity: O(the entries asked, at most that many)."
+  (let ((entries (ignoring-errors-reported ("listing ~a" directory) (tuatara.io:directory-entries directory))))
+    (if (> (length entries) *origin-marked-entries-looked-at*)
+        directory
+        (loop for (name) in entries
+              for path = (tuatara.io:path-join directory name)
+              when (ignoring-errors-reported ("reading the marks of ~a" path)
+                     (tuatara.io:path-xattr-p path *origin-mark*))
+                return path))))
 
 (defun source-untrusted-p (from)
   "True when what is made from FROM, a file or directory here or on another

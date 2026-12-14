@@ -6,18 +6,18 @@
 Usage: tools/line-check.py [--summary] [--packages] [ROOT...]
        tools/line-check.py --message FILE
 
-Each ROOT is a repository (the current directory when left out). With
---packages the package repositories next to this one (../tuatara-packages/*/)
-are looked at as well. Code files (Lisp, C, shell, Python, Emacs Lisp,
-JavaScript, Rust, workflows, and scripts with no ending whose first line
-starts "#!") are held to 120 columns. Documents (Org, Markdown) are held to
-80; their tables, lines that are only a link, and source, example and quote
-blocks are left out. A character drawn two columns wide counts two, and a combining mark none. The
-grammars' queries and licences taken from elsewhere (syntax/rules/ and the
-directories beside it), patches, expected outputs and data files are not
-looked at; Tuatara's own C in syntax/ is. Nor are the release notes and pull
-request template of .github/: GitHub shows each line end in them as a
-break, so a paragraph there is one line.
+Each ROOT is a repository (the current directory when left out). With --packages
+the package repositories next to this one (../tuatara-packages/*/) are looked at
+as well. Code files (Lisp, C, shell, Python, Emacs Lisp, JavaScript, Rust,
+workflows, and scripts with no ending whose first line starts "#!") are held to
+120 columns. Documents (Org, Markdown) are held to 80; their tables, lines that
+are only a link, and source, example and quote blocks are left out. A character
+drawn two columns wide counts two, and a combining mark none. The grammars'
+queries and licences taken from elsewhere (syntax/rules/ and the directories
+beside it), patches, expected outputs and data files are not looked at;
+Tuatara's own C in syntax/ is. Nor are the release notes and pull request
+template of .github/: GitHub shows each line end in them as a break, so a
+paragraph there is one line.
 
 Prints one line per long line as REPOSITORY/FILE:LINE: LENGTH, then the
 total. With --summary it prints the count for each file instead. The columns

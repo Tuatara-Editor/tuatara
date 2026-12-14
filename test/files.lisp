@@ -109,6 +109,14 @@ puts there is removed afterwards."
   (alexandria:write-byte-vector-into-file (to-octets text) path :if-exists :supersede)
   path)
 
+(defun saved-places ()
+  "The places kept for visited files: (PATH . OCTET), the latest first."
+  (tuatara.defaults::state-list-entries tuatara.defaults::*saved-places*))
+
+(defun chosen-paths-path ()
+  "Where the files and directories chosen lately are kept."
+  (tuatara.defaults::state-list-path tuatara.defaults::*chosen-paths*))
+
 (defparameter *tiny-png*
   (coerce '(137 80 78 71 13 10 26 10 0 0 0 13 73 72 68 82 0 0 0 2 0 0 0 2 2 3 0 0 0 15 216 229 183 0 0 0 12 80 76
             84 69 255 0 0 0 255 0 0 0 255 255 255 255 251 0 96 246 0 0 0 12 73 68 65 84 8 215 99 16 96 216 0 0 0 228 0
@@ -570,6 +578,8 @@ that BUFFER's mapping holds."
            (progn
              (is eq :remote (tuatara.io:path-class-from-mounts (concatenate 'string remote "/pic.png") mounts))
              (is eq :remote (tuatara.io:path-class-from-mounts (concatenate 'string top "/link.png") mounts))
+             (is eq :remote (tuatara.io:path-class-from-mounts
+                             (uiop:parse-native-namestring (concatenate 'string top "/link.png")) mounts))
              (is eq :remote (tuatara.io:path-class-from-mounts (concatenate 'string top "/near/pic.png") mounts))
              (is eq :remote (tuatara.io:path-class-from-mounts (concatenate 'string top "/x/../remote") mounts))
              (is eq :local (tuatara.io:path-class-from-mounts (concatenate 'string top "/remote-not/pic.png") mounts)))
@@ -903,6 +913,34 @@ second value."
         (is string= "changed meanwhile, by someone else" (file-text path))))
     (is equal '("linked.txt" "other-name.txt" "renamed.txt") (directory-names dir))))
 
+(define-test (visiting-and-saving free-file-cut-short-leaves-nothing)
+  ;; a file written under a free name that fails or is stopped part way is taken away, the names before it kept
+  (with-test-directory (dir)
+    (let ((directory (tuatara.io:native dir)))
+      (put-file (merge-pathnames "report.txt" dir) "already here")
+      (flet ((fails (function)
+               (handler-case (progn (funcall function) nil)
+                 (serious-condition () t))))
+        (true (fails (lambda ()
+                       (tuatara.defaults::copy-out (tuatara.io:path-join directory "report.txt")
+                                                   (lambda (put) (funcall put "first piece") (error "a bad piece"))
+                                                   :pieces t))))
+        (true (fails (lambda () (tuatara.defaults::copy-out (tuatara.io:path-join directory "empty.txt")
+                                                            (lambda () (error "nothing made"))))))
+        (true (fails (lambda ()
+                       (tuatara.io:call-with-free-file directory "own.txt"
+                                                       (lambda (fd path)
+                                                         (tuatara.io:write-octets
+                                                          fd (tuatara.text:string-octets "part") :path path)
+                                                         (error 'tuatara.runtime:job-stopped))))))
+        (is equal '("report.txt") (directory-names dir))
+        (is string= "already here" (file-text (merge-pathnames "report.txt" dir)))
+        ;; one that ends well stays
+        (true (search "Written to" (tuatara.defaults::copy-out (tuatara.io:path-join directory "report.txt")
+                                                               (lambda (put) (funcall put "whole"))
+                                                               :pieces t)))
+        (is string= "whole" (file-text (merge-pathnames "report (2).txt" dir)))))))
+
 (define-test (visiting-and-saving made-names-within-255-octets)
   ;; a name numbered, or an attachment's own name, never takes more than a name may on disk: what
   ;; comes before the number, or before the ending, is shortened, never within a character
@@ -950,6 +988,36 @@ second value."
                                             (tuatara.io:write-octets fd (tuatara.text:string-octets "written") :path path)
                                             path)))
       (is string= "written" (file-text (merge-pathnames "report (4).eml" dir)))
+      ;; a piece taken back: the file cut where it began, the next piece written there
+      (tuatara.io:call-with-free-file directory "pieces.bin"
+                                      (lambda (fd path)
+                                        (tuatara.io:write-octets fd (tuatara.text:string-octets "kept") :path path)
+                                        (tuatara.io:write-octets fd (tuatara.text:string-octets "too large") :path path)
+                                        (is = 4 (tuatara:truncate-fd fd 4 :path path))
+                                        (tuatara.io:write-octets fd (tuatara.text:string-octets "+next") :path path)))
+      (is string= "kept+next" (file-text (merge-pathnames "pieces.bin" dir)))
+      (true (search "pieces.bin" (handler-case (progn (tuatara:truncate-fd -1 0 :path "pieces.bin") "")
+                                   (tuatara.io:file-system-error (condition) (princ-to-string condition))))
+            "a descriptor not open: said, naming the file")
+      ;; read whole while not stopped; stopped, read no further
+      (let ((fd (sb-posix:open (namestring (merge-pathnames "pieces.bin" dir)) sb-posix:o-rdonly)))
+        (unwind-protect
+             (progn
+               (is equalp (tuatara.text:string-octets "kept+next") (tuatara:read-fd-octets fd :cancel (list nil)))
+               (sb-posix:lseek fd 0 sb-posix:seek-set)
+               (fail (tuatara:read-fd-octets fd :cancel (list t)) 'tuatara.runtime:job-stopped)
+               ;; given an offset, read from there whatever the descriptor's own place is
+               (sb-posix:lseek fd 4 sb-posix:seek-set)
+               (is equalp (tuatara.text:string-octets "kept+next") (tuatara:read-fd-octets fd :offset 0))
+               (is equalp (tuatara.text:string-octets "next") (tuatara:read-fd-octets fd :offset 5))
+               ;; a size said of a file, which may lie, makes no vector larger than MOST allows (what other
+               ;; threads make meanwhile counted too, far less than the gigabyte asked)
+               (sb-posix:lseek fd 0 sb-posix:seek-set)
+               (let ((before (sb-ext:get-bytes-consed)))
+                 (is equalp (tuatara.text:string-octets "kept+next")
+                     (tuatara:read-fd-octets fd :size-hint (* 1024 1024 1024) :most 100))
+                 (true (< (- (sb-ext:get-bytes-consed) before) (* 64 1024 1024)))))
+          (sb-posix:close fd)))
       ;; lines added at the end, the file made when it is not there
       (let ((journal (tuatara.io:path-join directory "journal")))
         (tuatara.io:append-to-file journal (format nil "one~%"))
@@ -1057,6 +1125,28 @@ second value."
           (true (tuatara.buffer:buffer-modified-p b))
           (is string= (concatenate 'string "BA" text) (tuatara.buffer:buffer-string b))))
       (is equal '("big.txt") (directory-names dir)))))
+
+(define-test (visiting-and-saving background-save-without-a-thread-lets-the-transform-go)
+  ;; a save that gets no thread to write on calls its transform once with NIL, for it to wipe what it holds
+  (with-test-directory (dir)
+    (let ((path (put-file (merge-pathnames "kept.txt" dir) "text"))
+          (calls '()))
+      (with-visited (b path)
+        (tuatara.buffer:buffer-insert b 0 "x")
+        (let ((tuatara.runtime:*host* (make-answering-host 'tuatara.io:host-save-transform
+                                                           (lambda (buffer path)
+                                                             (declare (ignore buffer path))
+                                                             (lambda (rope) (push rope calls) rope)))))
+          (sb-int:encapsulate 'tuatara.runtime:make-guarded-thread 'none
+                              (lambda (original &rest arguments)
+                                (declare (ignore original arguments))
+                                (error "Could not create new OS thread.")))
+          (let ((job (unwind-protect (tuatara.io:start-save b)
+                       (sb-int:unencapsulate 'tuatara.runtime:make-guarded-thread 'none))))
+            (is eq :failed (tuatara.io:save-job-status job))
+            (tuatara.io:finish-saves)))
+        (is equal '(nil) calls)
+        (is string= "text" (file-text path))))))
 
 (define-modal-test (visiting-and-saving save-answers-the-next-key-at-once)
   ;; a save that takes long is waited for only until a key comes: the key after C-x C-s is answered at once
@@ -2668,6 +2758,24 @@ said of writing meanwhile."
     (with-global (tuatara.runtime:*host* (make-answering-host 'tuatara.io:host-say-writing
                                                               (lambda (words) (push words told))))
       (values (visited-text path) told))))
+
+(define-test (visiting-and-saving journal-kept-after-put-back-said-so)
+  ;; a file put back whose journal then cannot be removed is said to be put back, never part saved
+  (with-test-directory (dir)
+    (without-shared-blocks
+      (let ((path (merge-pathnames "big.txt" dir)))
+        (cut-short-file path)
+        (sb-int:encapsulate 'tuatara.io::remove-journal 'refused
+                            (lambda (original directory target)
+                              (declare (ignore original directory))
+                              (tuatara.io::fail "remove the journal of" target sb-posix:eacces)))
+        (multiple-value-bind (text told) (unwind-protect (visited-text-told path)
+                                           (sb-int:unencapsulate 'tuatara.io::remove-journal 'refused))
+          (is string= *long-lines-text* text)
+          (is string= *long-lines-text* (file-text path))
+          (false (find-if (lambda (words) (search "part saved" words)) told) "~s" told)
+          (true (find-if (lambda (words) (search "journal could not be removed" words)) told) "~s" told))
+        (true (journal-there-p path))))))
 
 (define-test (visiting-and-saving journal-not-begun-here-left-alone)
   ;; a journal that fits the file in every other way but that no save begun here made is never used

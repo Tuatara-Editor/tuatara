@@ -121,10 +121,11 @@ REMOTE-RIMU-SOURCE, is told when the directory is evidence."
         (make-rimu-listing directory (vector) nil (princ-to-string condition))))))
 
 (define-setting *remote-preview-size-limit* (* 20 1000 1000)
-  "The most octets a file on another machine may hold to be shown in the preview
-of its list (\\<rimu-mode>\\[list-toggle-preview]).
-All of it has to come from the server first. The preview of a larger one says
-so. Raise it on a fast link to preview larger files; lower it on a slow one.
+  "The most octets a PDF, an image or an Office document on another machine may
+hold to be shown in the preview of its list (\\<rimu-mode>\\[list-toggle-preview]).
+All of it has to come from the server first; the preview of a larger one says
+so. Any other file is shown from its start, however large. Raise it on a fast
+link to preview larger documents; lower it on a slow one.
 - a size: a whole number of octets, or words such as \"50M\"; 20 MB as standard."
   :values (octets 0 *))
 
@@ -132,29 +133,55 @@ so. Raise it on a fast link to preview larger files; lower it on a slow one.
   "The directory as the server lists it (REMOTE-RIMU-LISTING)."
   (remote-rimu-listing source directory))
 
-(defmethod rimu-source-call-with-entry ((source remote-rimu-source) directory octets function &key cancel)
+(defun remote-start-only-read (host path octets start-only)
+  "When only the first START-ONLY octets of the file at PATH on HOST, named
+OCTETS in its directory, are to be read: those octets and the file's size, as
+two values, read in one request after its size is asked, when it holds more
+and is not of a kind whose preview needs all of it (PREVIEW-NEEDS-WHOLE-FILE-P,
+by its first 64 KB); else NIL, as when the server does not say its size."
+  (when start-only
+    (let ((size (getf (remote-attributes host path) :size)))
+      (when (and size (> size start-only))
+        (let ((head (first (remote-read-stretches host path (list (cons 0 (min size (max start-only 65536))))))))
+          (unless (preview-needs-whole-file-p head (tuatara.text:octets-string octets))
+            (values (if (> (length head) start-only) (subseq head 0 start-only) head) size)))))))
+
+(defmethod rimu-source-call-with-entry ((source remote-rimu-source) directory octets function
+                                        &key cancel start-only)
   "The file read from the server into a copy here readable by you alone, gone
 when FUNCTION returns. Refused for a file of evidence, which is not read unasked,
-and one larger than *REMOTE-PREVIEW-SIZE-LIMIT*."
+and one larger than *REMOTE-PREVIEW-SIZE-LIMIT*. With START-ONLY, a file larger
+than that many octets is read only as far as that unless it is a PDF, an image or an
+Office document (PREVIEW-NEEDS-WHOLE-FILE-P), and FUNCTION is given its real size,
+which it must not read past START-ONLY of."
   (multiple-value-bind (host path)
       (remote-name-parts (concatenate 'string directory (tuatara.text:octets-string octets)))
     (let ((*remote-cancel* cancel))
       (let ((evidence (or (remote-rimu-source-evidence source) (remote-evidence-words host path))))
         (when evidence
           (refuse "not previewed, as it is evidence~@[: ~a~]" (and (stringp evidence) evidence))))
-      (let ((dir (new-private-directory (private-cache-directory "remote/"))))
+      (let ((dir (new-private-directory (private-cache-directory "remote/")))
+            (whole nil))
         (unwind-protect
              (multiple-value-bind (fd copy)
                  (tuatara.io:create-free-file dir (lambda (n) (declare (ignore n)) "preview"))
                (unwind-protect
-                    (handler-case (remote-download host path fd :most *remote-preview-size-limit*)
-                      (remote-too-large (condition)
-                        (refuse "Too large to preview: ~a, the limit is ~a (*remote-preview-size-limit*). ~
-                                 RET opens all of it"
-                                (octets-words (remote-too-large-size condition))
-                                (octets-words *remote-preview-size-limit*))))
+                    (multiple-value-bind (head size) (remote-start-only-read host path octets start-only)
+                      (if size
+                          (tuatara.io:write-octets fd head :path copy)
+                          (handler-case (remote-download host path fd :most *remote-preview-size-limit*)
+                            (remote-too-large (condition)
+                              (refuse "Too large to preview: ~a, the limit is ~a (*remote-preview-size-limit*). ~
+                                       RET opens all of it"
+                                      (octets-words (remote-too-large-size condition))
+                                      (octets-words *remote-preview-size-limit*)))))
+                      (setf whole size))
                  (sb-posix:close fd))
-               (tuatara.io:call-with-file copy function))
+               (tuatara.io:call-with-file copy (if whole
+                                                   (lambda (fd path size)
+                                                     (declare (ignore size))
+                                                     (funcall function fd path whole))
+                                                   function)))
           (delete-private-directory dir))))))
 
 (defmethod rimu-source-open ((source remote-rimu-source) buffer entry)
@@ -245,7 +272,8 @@ another machine: :DIRECTORY, :FILE, :LINK or :OTHER; NIL for NIL."
   "The entries of DIRECTORY, here or on another machine, . and .. left out, as
 a list of (NAME KIND SIZE): KIND as REMOTE-OR-LOCAL-KIND says it, a link not
 followed. Refused when the server lists more than *SFTP-MOST-LISTED*, or a
-name no entry can have (TUATARA.IO:ENTRY-NAME-P)."
+name no entry can have (TUATARA.IO:ENTRY-NAME-P), and, saying why, when a
+directory here cannot be read."
   (if (remote-name-p directory)
       (multiple-value-bind (host path) (remote-name-parts directory)
         (multiple-value-bind (entries cut)
@@ -256,8 +284,110 @@ name no entry can have (TUATARA.IO:ENTRY-NAME-P)."
               (refuse "~a lists a name no entry can have: ~a" directory (escape-controls (car entry)))))
           (loop for (name . attributes) in entries
                 collect (list name (or (remote-kind attributes) :other) (or (getf attributes :size) 0)))))
-      (loop for (name nil size own) in (tuatara.io:directory-entries directory)
-            collect (list name (local-kind-word own) size))))
+      (multiple-value-bind (entries reason) (tuatara.io:directory-entries directory)
+        (when (and (null entries) reason)
+          (refuse "~a cannot be read: ~a" (escape-controls directory) reason))
+        (loop for (name nil size own) in entries
+              collect (list name (local-kind-word own) size)))))
+
+(defparameter *remote-copies-most* 256
+  "The most files of a directory on another machine LOCAL-COPIES copies here
+at once, whatever is asked: each copy's entry of the cache is held open until
+they have all been used.")
+
+(defun local-copies (user name take most directory)
+  "The files NAME, here or on another machine (/ssh:HOST:/path), stands for,
+as native names here, and how many more were left out, two values: NAME
+itself, or the whole copy here of a file there (REMOTE-WHOLE-COPY), its entry
+of the cache held for USER until USER lets it go (STOP-USING-CACHE); for a
+directory, its files that TAKE, a function of an entry's name, takes, sorted
+by name, at most MOST of them (NIL for no limit), each likewise, and of a
+directory there never more than *REMOTE-COPIES-MOST*. Links, directories
+within it and anything else not a plain file when it was listed are left
+out; a name here may have been changed into a link since, so read it without
+following links. Refused when nothing is at NAME, for what is neither a file
+nor a directory, with DIRECTORY for what is not a directory, for a directory
+that cannot be read, and for a directory there whose files would leave less
+room here than TUATARA.IO:*SNAPSHOT-FREE-MARGIN* (REMOTE-CHECK-ROOM). What
+was copied before a failure, or before the job was stopped, is let go of
+again. Called in a job's work."
+  (let ((name (if (remote-name-p name) name (tuatara.io:native (tuatara.io:expand-path name))))
+        (taken '()))
+    (flet ((here (name)
+             (if (remote-name-p name)
+                 (multiple-value-bind (copy directory) (remote-whole-copy user name)
+                   (push directory taken)
+                   copy)
+                 (tuatara.io:native name))))
+      (let ((done nil))
+        (unwind-protect
+             (multiple-value-prog1
+                 (case (remote-or-local-kind name)
+                   ((nil) (refuse "~a is not there" (escape-controls name)))
+                   (:file (when directory
+                            (refuse "~a is not a directory" (escape-controls name)))
+                    (values (list (here name)) 0))
+                   (:directory
+                    (let* ((listed (sort (loop for entry in (remote-or-local-entries name)
+                                               when (and (eq (second entry) :file) (funcall take (first entry)))
+                                                 collect entry)
+                                         #'string< :key #'first))
+                           (most (if (remote-name-p name)
+                                     (min (or most *remote-copies-most*) *remote-copies-most*)
+                                     most))
+                           (kept (if (and most (> (length listed) most)) (subseq listed 0 most) listed)))
+                      (when (remote-name-p name)
+                        (remote-check-room (private-cache-directory "remote/") (reduce #'+ kept :key #'third)))
+                      (values (loop for (entry) in kept
+                                    do (tuatara.runtime:job-check-stop)
+                                    collect (here (remote-join name entry)))
+                              (- (length listed) (length kept)))))
+                   (t (refuse "~a is neither a file nor a directory" (escape-controls name))))
+               (setf done t))
+          (unless done
+            (dolist (directory taken)
+              (stop-using-cache-directory directory user))))))))
+
+(defun local-copies-later (name then &key (buffer (current-buffer)) (take (constantly t)) most directory)
+  "Call THEN with the files NAME stands for here, a list of native names, and
+how many more were left out, as the editor's next command, where it may ask
+something; they are looked for in the background, as a job of BUFFER. For a
+file here, NAME itself. For a file on another machine (/ssh:HOST:/path), a
+copy here of the whole of it, read into the cache for you alone, as a visit
+reads it (a copy kept from an earlier read used when the file there is as it
+was, never for evidence); nothing writes or runs the copy, and
+REMOTE-COPY-ORIGIN names the file it is the copy of. For a directory, here or
+there, its plain files that TAKE, a function of an entry's name, takes,
+sorted by name, at most MOST of them, each likewise, links and directories
+within it left out (LOCAL-COPIES: of a directory there no more than
+*REMOTE-COPIES-MOST*, and only where there is room for them all); with
+DIRECTORY, NAME must be a directory. The copies are held in the cache until
+THEN returns, or, when THEN returns a job that reads them (START-JOB-THREAD,
+WORK-LATER), until that job has ended and been taken in (WHEN-JOB-TAKEN-IN),
+but not a job that one starts in turn. After that the cache keeps them as it
+keeps what is no longer in use, a buffer visiting one holding it on. When
+the copies cannot be had, the echo area says why and THEN is not called. A
+name here may begin with ~. Returns the job reading them, having waited for
+it at most *SAVE-WAIT* (TAKE-IN-SOON), so that a quick read is taken in at
+once. Complexity: O(1) on the editor's thread, which waits at most
+*SAVE-WAIT*."
+  (let* ((holder (list :copies name))
+         (given nil)
+         (job (work-later buffer (format nil "reading ~a" (escape-controls name))
+                          (lambda () (multiple-value-list (local-copies holder name take most directory)))
+                          (lambda (result)
+                            (setf given t)
+                            (defer-action (lambda ()
+                                            (let ((reader nil))
+                                              (unwind-protect
+                                                   (setf reader (funcall then (first result) (second result)))
+                                                (if (tuatara.runtime:job-p reader)
+                                                    (tuatara.runtime:when-job-taken-in
+                                                     reader (lambda () (stop-using-cache holder)))
+                                                    (stop-using-cache holder)))))))
+                          :finally (lambda () (unless given (stop-using-cache holder))))))
+    (take-in-soon job *save-wait* (format nil "Reading ~a" (escape-controls name)))
+    job))
 
 (defun remote-copy-down (from to &key most)
   "Copy the file FROM, on another machine, to TO, a new name here, readable
@@ -418,21 +548,15 @@ really are there."
              (or (into-p from-path to-path)
                  (into-p (remote-place-real-path from-host from-path) (remote-place-real-path to-host to-path))))))))
 
-(defun remote-ssh-user (host)
-  "The account name ssh logs in as on HOST, as its configuration gives it (ssh -G), or
-NIL when it says none. ssh -G reaches no machine, but is a program run on the
-thread asking: not for the editor's own thread."
-  (let ((program (and (not (host-refusal host)) (system-ssh))))
-    (and program (cdr (assoc "user" (ssh-settings program host) :test #'string=)))))
-
 (defun remote-same-account-p (from-host to-host)
   "True when FROM-HOST and TO-HOST, as ssh takes them, reach one account on one
-machine: the same name, or one machine (SSH-MACHINE) and the same user there
-\(REMOTE-SSH-USER)."
-  (or (string= from-host to-host)
-      (and (string= (ssh-machine from-host) (ssh-machine to-host))
-           (let ((user (remote-ssh-user from-host)))
-             (and user (equal user (remote-ssh-user to-host)))))))
+machine: the same name, or one machine (SSH-MACHINE) and the same user there,
+as ssh's configuration gives it (SSH-HOST-SETTINGS)."
+  (flet ((user (host) (cdr (assoc "user" (ssh-host-settings host) :test #'string=))))
+    (or (string= from-host to-host)
+        (and (string= (ssh-machine from-host) (ssh-machine to-host))
+             (let ((user (user from-host)))
+               (and user (equal user (user to-host))))))))
 
 (defun remote-delete-tree (name &optional (kind (remote-or-local-kind name) given) (depth 0))
   "Delete NAME, on another machine, for good: a file or a link, or a directory

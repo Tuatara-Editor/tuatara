@@ -193,6 +193,43 @@ each of them and at the end, the editor woken to redraw."
           (tuatara.defaults::spelling-ask languages '("hen"))
           (true (<= (hash-table-count (tuatara.defaults::spelling-table languages)) 2))))))
 
+;; a lot cut short by what is no error (the speller's memory exhausted) leaves its words to be asked again
+(define-test (spellcheck lot-cut-short-asked-again)
+  (let ((table (make-hash-table :test 'equal :synchronized t)))
+    (setf (gethash "cutword" table) :asked (gethash "otherword" table) :asked)
+    (let ((tuatara.defaults::*spelling-wanted* (list (list* '("xx_CUT") table nil '("cutword" "otherword"))))
+          (tuatara.defaults::*spelling-draining* t))
+      (sb-int:encapsulate 'tuatara.defaults::spelling-of 'cut (lambda (function &rest arguments)
+                                                                 (declare (ignore function arguments))
+                                                                 (throw 'cut nil)))
+      (unwind-protect (catch 'cut (tuatara.defaults::spelling-drain))
+        (sb-int:unencapsulate 'tuatara.defaults::spelling-of 'cut))
+      (false tuatara.defaults::*spelling-draining*))
+    (false (gethash "cutword" table))
+    (false (gethash "otherword" table))))
+
+(define-test (spellcheck decrypted-words-kept-apart)
+  ;; the answers for the words of decrypted text are kept with its buffer, not for the session, and go with it
+  (let ((secret (tuatara.buffer:make-buffer "spelling secret" :text "cipherword"))
+        (plain (tuatara.buffer:make-buffer "spelling plain" :text "plainword")))
+    (unwind-protect
+         (progn
+           (setf (tuatara.io:buffer-plaintext-p secret) t)
+           (setf (gethash "cipherword" (tuatara.defaults::spelling-table '("xx_SECRET") secret)) :wrong
+                 (gethash "plainword" (tuatara.defaults::spelling-table '("xx_SECRET") plain)) :wrong)
+           (is eq :wrong (tuatara.defaults::spelling-known '("xx_SECRET") "cipherword" secret))
+           (false (gethash "cipherword" (tuatara.defaults::spelling-table '("xx_SECRET"))))
+           (is eq :wrong (tuatara.defaults::spelling-known '("xx_SECRET") "plainword"))
+           ;; a word taken as right is right in the buffer's own answers too
+           (tuatara.defaults::spelling-add '("xx_SECRET") "cipherword" "xx_SECRET" :session t :buffer secret)
+           (is eq :right (tuatara.defaults::spelling-known '("xx_SECRET") "cipherword" secret))
+           (false (gethash "cipherword" (tuatara.defaults::spelling-table '("xx_SECRET"))))
+           (tuatara.defaults::spelling-forget-buffer secret)
+           (false (tuatara.buffer:buffer-local secret :spelling-answers)))
+      (remhash "xx_SECRET" tuatara.defaults::*spelling-answers*)
+      (tuatara.buffer:kill-buffer secret)
+      (tuatara.buffer:kill-buffer plain))))
+
 (define-modal-test (spellcheck file-word-list)
   (if (not (tuatara.defaults::enchant-p))
       (skip "enchant is not installed" (true nil))

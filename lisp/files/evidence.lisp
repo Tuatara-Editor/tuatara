@@ -1252,6 +1252,26 @@ rimu list, or the one on the line; else the file at point or BUFFER's own
       (let ((path (shown-file buffer :at-point t)))
         (and path (list path)))))
 
+(defun copy-from-evidence-refusal (pairs directory)
+  "Why the copies PAIRS, each (FROM . TO), into DIRECTORY must not start, in
+words, or NIL: a TO is there already, nothing is written over, or two of
+them are the same file name, which the second copy would find there. Complexity:
+O(the pairs)."
+  (let ((there (remove-if-not (lambda (pair) (tuatara.io:path-kind (cdr pair) :follow nil)) pairs))
+        (seen (make-hash-table :test 'equal))
+        (twice '()))
+    (dolist (pair pairs)
+      (let ((name (tuatara.io:native-file-name (cdr pair))))
+        (when (eql (incf (gethash name seen 0)) 2) (push name twice))))
+    (cond (there
+           (format nil "Nothing copied: ~{~a~^, ~} ~:[is~;are~] in ~a already, and nothing is written over"
+                   (mapcar (lambda (pair) (tuatara.io:native-file-name (cdr pair))) there)
+                   (rest there)
+                   (abbreviated-path directory)))
+          (twice
+           (format nil "Nothing copied: ~{~a~^, ~} would be copied to the same place more than once"
+                   (nreverse twice))))))
+
 (define-command copy-from-evidence (:cursors :once)
   "Copy files out of an evidence directory (*EVIDENCE-DIRECTORIES*) to a directory
 asked for, which may not be in one: in a rimu list the marked files, or the
@@ -1287,14 +1307,9 @@ are. Copied in the background."
                                                     (tuatara.io:path-join directory
                                                                           (tuatara.io:native-file-name path))))
                                             paths))
-                             (there (remove-if-not (lambda (pair) (tuatara.io:path-kind (cdr pair) :follow nil))
-                                                   pairs)))
-                        (if there
-                            (message "Nothing copied: ~{~a~^, ~} ~:[is~;are~] in ~a already, ~
-                                              and nothing is written over"
-                                     (mapcar (lambda (pair) (tuatara.io:native-file-name (cdr pair))) there)
-                                     (rest there)
-                                     (abbreviated-path directory))
+                             (refusal (copy-from-evidence-refusal pairs directory)))
+                        (if refusal
+                            (message "~a" refusal)
                             (let ((job (make-evidence-copy pairs directory)))
                               (tuatara.runtime:start-job-thread
                                job (lambda (job)

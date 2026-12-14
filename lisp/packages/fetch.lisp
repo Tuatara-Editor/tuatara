@@ -361,7 +361,7 @@ that Tuatara, and the repository to check its signature in."
   (let* ((name (package-fetching-name fetching))
          (where (package-fetching-where fetching))
          (directory (package-directory-for where name commit)))
-    (if (probe-file directory)
+    (if (native-path-exists-p directory)
         (let ((needed (unfitting-version (package-directory-in directory name) name file))
               (looked (if tag (package-tag-repository fetching commit tag) directory)))
           (if needed (values nil needed looked) (values directory nil looked)))
@@ -373,7 +373,7 @@ that Tuatara, and the repository to check its signature in."
                 (t (tuatara.io:ensure-private-directory (directory-namestring (string-right-trim "/" directory)))
                    ;; a fetch of the same commit beside this one may have kept it first
                    (handler-case (sb-posix:rename (string-right-trim "/" files) (string-right-trim "/" directory))
-                     (sb-posix:syscall-error (e) (unless (probe-file directory) (error e))))
+                     (sb-posix:syscall-error (e) (unless (native-path-exists-p directory) (error e))))
                    (values directory nil directory)))))))
 
 (defun fetch-package (name where version &key file floor walk-p signature-of)
@@ -425,7 +425,7 @@ tag is fetched apart, into a repository of its own), gives the fifth value."
                         (declare (ignore needed))
                         (when directory
                           (return (taken directory (car older) (cdr older) looked passed))))))))))
-        (when (probe-file scratch)
+        (when (native-path-exists-p scratch)
           (delete-package-directory scratch))))))
 
 (defun package-repository-directory (name)
@@ -438,7 +438,7 @@ its load-package's :directory, else NAME."
 directory: its own directory there (PACKAGE-REPOSITORY-DIRECTORY) when it has one, else
 DIRECTORY itself."
   (let ((inside (format nil "~a~a/" directory (package-repository-directory name))))
-    (if (probe-file inside) inside directory)))
+    (if (native-path-exists-p inside) inside directory)))
 
 (defun package-directory-of (name where entry)
   "The directory the package NAME from WHERE is loaded from (PACKAGE-DIRECTORY-IN):
@@ -539,7 +539,7 @@ when it loads later."
           :mixed)
          (t
           (let ((back (and before (not how) (package-directory-of name where before))))
-            (when (and back (probe-file back))
+            (when (and back (native-path-exists-p back))
               (state-list-put *fetched-packages* (list before))
               (message "The package ~a could not be loaded (~a): the version before it, ~a, is loaded in its place ~
                         once who signed it is checked"

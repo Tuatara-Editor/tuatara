@@ -218,9 +218,10 @@ directory made watched (its files made), one gone let go (its files deleted)."
                            ((null before) (push (list (path name) 1) changes))
                            ((not (eql before what)) (push (list (path name) 2) changes)))))
                  new))
-      (when old
+      ;; DIRECTORY gone whole: DIRECTORY-GONE below tells of its files and those under it, once
+      (when (and old new)
         (maphash (lambda (name what)
-                   (unless (and new (gethash name new))
+                   (unless (gethash name new)
                      (if (eq what :directory)
                          (let ((dir (format nil "~a/" (path name))))
                            (setf changes (append (directory-gone tree dir) changes)))

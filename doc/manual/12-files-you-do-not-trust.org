@@ -42,25 +42,25 @@ found where they are on the machine at hand:
 Two more kinds of file are untrusted wherever they are. The copies of outside
 files Tuatara keeps in its cache (those it hands to the desktop's programs,
 those read from other machines, those given to programs shut in, and what a
-package writes there, such as the messages of a mailbox) are untrusted. So is
-a file marked as come from outside, or in a directory so marked. Firefox and
+package writes there, such as the messages of a mailbox) are untrusted. So is a
+file marked as come from outside, or in a directory so marked. Firefox and
 Chromium give what they download the extended attribute =user.xdg.origin.url=,
 which stays with the file when you move it on the same drive. Tuatara gives it
 to what it makes from an untrusted file: what rimu copies, moves or hard-links
 out of your downloads, what it unpacks from an archive there, what it copies
 from another machine not on your list of trusted servers, a file saved out of
 such a PDF, what gpg decrypts or signs of such a file, and the directory a
-package's program shut in writes in. So an archive downloaded and unpacked
-into =~/Work/= stays untrusted, and so does a project made of it or holding it
-at its top: its git, language servers and builds run nothing until you trust
-it. Where the drive keeps no extended attributes, and for a hard link to
-evidence or evidence moved out, on which nothing is ever written, Tuatara
-remembers such a file in the list =from-outside= in its state directory
-instead, every one kept until you take its line out. Tuatara reads the mark
-without changing the file's times. To trust such a file, take the mark away
-with =setfattr -x user.xdg.origin.url FILE= (or from the directory holding
-it), or copy it with a program other than Tuatara that leaves the mark
-behind.
+package's program shut in writes in. So an archive downloaded and unpacked into
+=~/Work/= stays untrusted, and so does a project made of it or holding it at its
+top: its git, language servers and builds run nothing until you trust it. The
+top is not looked through when it holds more than 2000 entries; such a project
+is not trusted until you say so. Where the drive keeps no extended attributes,
+and for a hard link to evidence or evidence moved out, on which nothing is ever
+written, Tuatara remembers such a file in the list =from-outside= in its state
+directory instead, every one kept until you take its line out. Tuatara reads the
+mark without changing the file's times. To trust such a file, take the mark away
+with =setfattr -x user.xdg.origin.url FILE= (or from the directory holding it),
+or copy it with a program other than Tuatara that leaves the mark behind.
 
 Clone or download what others made into one of these directories, or add the
 directory you keep such things in:
@@ -134,16 +134,16 @@ are shown by their codes. Control characters and terminal escape sequences are
 shown as text, such as =^[=, and do nothing. The line and paragraph separators
 are shown by their codes, =<2028>= and =<2029>=, in every buffer, so that no
 text is drawn on the row below. A file name from elsewhere shows each of these
-by its code in lists, prompts and messages, the tags of a flag apart. So does
-what a program or an error says when it is kept to one line, in a message or
-the debug log, a line separator or a mark that turns text round among it. Text
-copied in Tuatara on another machine and pasted here loses only the marks that
-turn text round and the zero-width characters that belong to no language's
-text (U+200B, U+2060 to U+2064 and the byte-order mark). A soft hyphen or a
-blank Braille character in it is kept, and so is a file on a server whose name
-holds one. That does not close every way of hiding text. Variation selectors
-and spaces such as the no-break space are drawn as they are, and a letter of
-another alphabet that looks like a Latin one is not marked.
+by its code in lists, prompts, messages and the mode line, the tags of a flag
+apart. So does what a program or an error says when it is kept to one line, in
+a message or the debug log, a line separator or a mark that turns text round
+among it. Text copied in Tuatara on another machine and pasted here loses only
+the marks that turn text round and the zero-width characters that belong to no
+language's text (U+200B, U+2060 to U+2064 and the byte-order mark). A soft
+hyphen or a blank Braille character in it is kept, and so is a file on a server
+whose name holds one. That does not close every way of hiding text. Variation
+selectors and spaces such as the no-break space are drawn as they are, and a
+letter of another alphabet that looks like a Latin one is not marked.
 
 There are four ways to open a file safely.
 
@@ -390,7 +390,9 @@ setting =*copy-out-directory*= says where: a directory, ="~/"= as it comes or
 over ssh both places are on that file's machine, =/ssh:HOST:/dir/= and
 =/ssh:HOST:~/=, and the copy is written there, so nothing is brought here;
 =:downloads= alone brings it here. A copy there is never written over a file:
-=(2)= and so on is put in its name, and it is readable by you alone. You can
+=(2)= and so on is put in its name, and it is readable by you alone. A file
+whose writing fails or is stopped part way is taken away again, so that
+nothing cut short is left under its name. You can
 name another place when asked; a name without =/ssh:HOST:= is on this
 machine. Where nothing may be written in the place chosen, =copied-out/= in
 the state directory, kept for you alone, is offered. The older setting

@@ -220,9 +220,12 @@ however a link is changed meanwhile."
            (unless (or safe (> (stamp-nlink stamp) 1)) (clear-noatime fd))
            (multiple-value-bind (rope mapping isolation keeper)
                (if (or (eq class :pseudo) (<= size *memory-read-limit*))
-                   ;; pseudo files report sizes that are not to be trusted: read to the end, but never past the limit
-                   (let ((octets (read-fd-octets fd :path path :size-hint (max 4096 (min size *memory-read-limit*))
-                                                 :most *memory-read-limit*)))
+                   ;; pseudo files report sizes that are not to be trusted: read to the end, but never past the limit;
+                   ;; other files only to the size stamped, so that what a writer adds meanwhile is followed after
+                   (let ((octets (if (eq class :pseudo)
+                                     (read-fd-octets fd :path path :size-hint (max 4096 (min size *memory-read-limit*))
+                                                     :most *memory-read-limit*)
+                                     (read-fd-start fd path size size))))
                      (when (> (length octets) *memory-read-limit*)
                        (error 'file-system-error :operation "read" :path path
                               :reason
@@ -409,7 +412,7 @@ as a second value, when it cannot be read."
             (names '()))
         (unwind-protect
              (map-directory-fd (lambda (octets)
-                                 (unless (or (equalp octets #(46)) (equalp octets #(46 46)) (not (funcall keep octets)))
+                                 (unless (or (dot-entry-name-p octets) (not (funcall keep octets)))
                                    (push (tuatara.text:octets-string octets) names)))
                                fd directory)
           (sb-posix:close fd))
@@ -691,7 +694,7 @@ with INCLUDING-SELF, PATH itself when it is a directory that is there."
   (if (and including-self (eq (path-kind path) :directory))
       (concatenate 'string (string-right-trim "/" (native path)) "/")
       (loop for directory = (parent-path path) then (parent-path directory)
-            until (or (string= directory "/") (path-stamp directory))
+            until (or (top-path-p directory) (path-stamp directory))
             finally (return directory))))
 
 (defun visit-file (path &key safe)

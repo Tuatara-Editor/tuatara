@@ -739,10 +739,11 @@ a path reaching a remote one is :REMOTE without anything there looked at. A
 part not there ends the walk with the class of where it would be.
 Complexity: a look at each part of PATH and of the links it leads through,
 each against every mount."
-  (let ((rest (uiop:split-string (native path) :separator "/"))
-        (resolved "")
-        (links 0))
-    (unless (uiop:string-prefix-p "/" path)
+  (let* ((name (native path))
+         (rest (uiop:split-string name :separator "/"))
+         (resolved "")
+         (links 0))
+    (unless (uiop:string-prefix-p "/" name)
       (setf rest (append (uiop:split-string (sb-posix:getcwd) :separator "/") rest)))
     (loop
       (when (null rest)
@@ -780,6 +781,10 @@ cannot change through that mount."
 on a lease, so that a thread can wait on it rather than ask again and again;
 made with the first lease taken.")
 
+(defvar *lease-break-pipe-lock* (sb-thread:make-mutex :name "tuatara lease break pipe")
+  "Held while *LEASE-BREAK-PIPE* is made, so that threads taking their first
+leases at once make one pipe between them.")
+
 (defun take-read-lease (fd)
   "Ask for a read lease on the file open as file descriptor (FD): then a
 program that opens the file for writing, or truncates it, waits until the
@@ -788,11 +793,16 @@ lease is given up (or the system's lease-break time runs out), and
 another user owns, files open for writing now, and file systems without
 leases."
   (unless *lease-break-pipe*
-    (setf *lease-break-pipe* (make-wake-pipe))
-    ;; the signal the system sends a lease holder would end the process unhandled
-    (sb-sys:enable-interrupt sb-unix:sigio (lambda (signal info context)
-                                             (declare (ignore signal info context))
-                                             (wake *lease-break-pipe*))))
+    (sb-thread:with-mutex (*lease-break-pipe-lock*)
+      (unless *lease-break-pipe*
+        (let ((pipe (make-wake-pipe)))
+          ;; the signal the system sends a lease holder would end the process unhandled: handled before any
+          ;; thread sees the pipe and takes a lease, by waking the pipe in place then
+          (sb-sys:enable-interrupt sb-unix:sigio (lambda (signal info context)
+                                                   (declare (ignore signal info context))
+                                                   (let ((pipe *lease-break-pipe*))
+                                                     (when pipe (wake pipe)))))
+          (setf *lease-break-pipe* pipe)))))
   (zerop (%fcntl fd +f-setlease+ 0)))                ; F_RDLCK
 
 (defun lease-breaking-p (fd)
@@ -896,6 +906,20 @@ PATH, when the system refuses, as when a program reading from a pipe has
 ended."
   (with-octets-sap (sap octets)
     (write-sap fd (sb-sys:sap+ sap start) (- end start) :path path :at at)))
+
+;; a piece written in error taken back: the file cut there and writing going on from there
+(defun truncate-fd (fd length &key (path "a file"))
+  "Cut the file open as file descriptor (FD) to its first LENGTH octets
+\(ftruncate(2)) and move the descriptor's offset there, so that the next
+WRITE-OCTETS without AT goes on from LENGTH: to take back what was written
+past a point. A LENGTH past the file's end makes it that long, the octets
+added reading as zeros. Signals FILE-SYSTEM-ERROR, naming PATH, when the
+system refuses. Complexity: two system calls."
+  (handler-case (progn (sb-posix:ftruncate fd length)
+                       (sb-posix:lseek fd length sb-posix:seek-set))
+    (sb-posix:syscall-error (condition)
+      (fail "truncate" path (sb-posix:syscall-errno condition))))
+  length)
 
 ;;; Terminals' sizes
 
@@ -1009,23 +1033,39 @@ it cannot be read."
           (cond ((>= got 0) (return got))
                 ((/= (sb-alien:get-errno) sb-posix:eintr) (fail "read" path))))))
 
-(defun read-fd-octets (fd &key (path "a file") (size-hint 65536) most)
+(defconstant +cancel-read-piece+ (* 1024 1024)
+  "The most octets READ-FD-OCTETS reads at a time when it may be stopped.")
+
+(defun read-fd-octets (fd &key (path "a file") (size-hint 65536) most cancel offset)
   "Every octet the file open as file descriptor (FD) gives until its end, as
 an octet vector: for files whose size the system does not know or report
 truly (/proc, /sys), and for files read into memory. With MOST, reading
 stops once more than MOST octets have come, so that a file that never ends
 cannot fill memory: a vector longer than MOST then says it was larger.
 SIZE-HINT, the octets expected, sizes the vector read into, one more than
-it so that the end is seen without growing it; the vector returned is that
-one, cut to what came."
-  (let ((buffer (make-array (max 4096 (1+ size-hint)) :element-type '(unsigned-byte 8))) (filled 0))
+it so that the end is seen without growing it, and never more than MOST and
+one; the vector returned is that one, cut to what came. With CANCEL, a cons
+\(TUATARA.RUNTIME:CURRENT-JOB-CANCEL), it is read a mebibyte at a time, and
+reading ends with TUATARA.RUNTIME:JOB-STOPPED once CANCEL's car has turned
+true; a read that waits, as on a pipe nothing is written to, is not ended by
+it. With OFFSET, reading begins at that octet of the file, the descriptor
+moved there first; without it, where the descriptor is. Complexity: O(n) in
+the octets read."
+  (when offset (sb-posix:lseek fd offset sb-posix:seek-set))
+  (let ((buffer (make-array (max 4096 (1+ (if most (min size-hint (1+ most)) size-hint)))
+                            :element-type '(unsigned-byte 8)))
+        (filled 0))
     (loop
       (when (and most (> filled most)) (return))
+      (when (and cancel (car cancel)) (error 'tuatara.runtime:job-stopped))
       (when (= filled (length buffer))
         (let ((bigger (make-array (* 2 (length buffer)) :element-type '(unsigned-byte 8))))
           (replace bigger buffer)
           (setf buffer bigger)))
-      (let ((got (read-fd-into fd buffer :start filled :path path)))
+      (let ((got (read-fd-into fd buffer :start filled :path path
+                                         :end (if cancel
+                                                  (min (length buffer) (+ filled +cancel-read-piece+))
+                                                  (length buffer)))))
         (if (zerop got) (return) (incf filled got))))
     (if (= filled (length buffer)) buffer (sb-kernel:%shrink-vector buffer filled))))
 
@@ -1648,6 +1688,18 @@ file."
                 (%getxattr sap key-sap (sb-sys:int-sap 0) 0)
                 (%lgetxattr sap key-sap (sb-sys:int-sap 0) 0))
             0)))))
+
+(defun path-xattr-value (path name)
+  "The value of the extended attribute NAME of the file at PATH, a link itself
+and not what it leads to, as a string read as UTF-8; NIL when it has none, it
+is longer than 4096 octets or it cannot be read. Reading it changes no time
+of the file."
+  (let ((key (sb-ext:string-to-octets name :external-format :latin-1 :null-terminate t))
+        (value (make-array 4096 :element-type '(unsigned-byte 8))))
+    (with-c-string (sap (native path))
+      (with-octets-sap (key-sap key)
+        (let ((got (with-octets-sap (value-sap value) (%lgetxattr sap key-sap value-sap (length value)))))
+          (and (>= got 0) (tuatara.text:octets-string value :end got)))))))
 
 (defun set-path-xattr (path name value)
   "Give the file or directory at PATH, a link itself and not what it leads to,

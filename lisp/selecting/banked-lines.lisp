@@ -266,12 +266,16 @@ beside each other at once; the banks elsewhere are kept."
 (defun call-on-banked-lines (verb function)
   "Call FUNCTION with the current buffer and the spans of its banked lines and
 of the lines of any selection (EFFECTIVE-LINE-SPANS), then let the selection
-go and say VERB, a past participle, and how many lines: Copied 3 lines."
+go and say VERB, a past participle, and how many lines: Copied 3 lines. When
+search filters hide all of them there is nothing to call it on: that is said,
+and nothing changes."
   (let* ((b (current-buffer)) (spans (effective-line-spans b)) (lines (span-line-count b spans)))
-    (funcall function b spans)
-    (setf (tuatara.buffer:buffer-mark-active-p b) nil)
-    (line-selection-clear b)
-    (message "~a ~d line~:p" verb lines)))
+    (if (null spans)
+        (message "The banked lines are all hidden by the search filters")
+        (progn (funcall function b spans)
+               (setf (tuatara.buffer:buffer-mark-active-p b) nil)
+               (line-selection-clear b)
+               (message "~a ~d line~:p" verb lines)))))
 
 (defun copy-banked ()
   "\\<normal>\\[copy-selection-or-char] on banked lines: copy them, with the lines of any

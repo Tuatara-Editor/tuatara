@@ -320,7 +320,7 @@ manual page is made from this table too.")
             "the setting *gui-renderer*.")
      :why ("Set it when the window draws slowly or wrongly with your graphics driver: gl"
            "and vulkan draw on the graphics card, cairo on the processor alone, which"
-           "is usually slower for a large window but works where the drivers do not. C-h"
+           "is usually slower for a large window but works where the drivers do not. M-x"
            "check-health in the window measures them."))
     (:names ("TUATARA_HEAP_MB")
      :text ("The most memory, in megabytes, tuatara's data may take. Not set: half the"
@@ -1000,13 +1000,13 @@ keys from and no window wanted."
         (progn
           (tuatara.defaults:set-collection-policy)
           (when config-path
-            (setf tuatara.defaults:*config-file* (pathname config-path)))
+            (setf tuatara.defaults:*config-file* config-path))
           (multiple-value-bind (files start) (startup-from options)
             ;; a copy started to measure how the window draws (check-health): no init
             ;; file, the window's font as the one measuring has it
             (let ((measure (tuatara.runtime:own-variable "TUATARA_MEASURE_DRAWING")))
               (when measure
-                (setf tuatara.defaults:*config-file* (merge-pathnames "no-init-file.lisp" measure)
+                (setf tuatara.defaults:*config-file* (tuatara.io:path-join measure "no-init-file.lisp")
                       tuatara-user:*gui-font* (tuatara.runtime:own-variable "TUATARA_MEASURE_FONT"))))
             (if gui
                 (tuatara.frontend.gtk:run-in-window files #'tuatara.defaults:install-defaults :start start)
@@ -1048,15 +1048,17 @@ the state the executable was saved with."
     (when mb (restart-with-heap mb))))
 
 (defun fit-heap (arguments)
-  "Fit this program's heap to what ARGUMENTS, its command line, start: a
-client of a daemon, which paints and reads keys, keeps the heap it was saved
-with and collects its garbage often (*CLIENT-NURSERY-OCTETS*), so that little
-of its memory is touched; anything else is started again with the heap its
-machine wants (FIT-EDITOR-HEAP). A client that finds no daemon and starts an
-editor of its own instead (--fallback) has its heap fitted then."
-  (if (client-arguments-p arguments)
-      (tuatara.defaults:set-collection-policy tuatara.defaults:*client-nursery-octets*)
-      (fit-editor-heap)))
+  "Fit this program's heap to what ARGUMENTS, its command line, start: an
+editor is started again with the heap its machine wants (FIT-EDITOR-HEAP).
+Anything else (RUNS-EDITOR-P) keeps the heap it was saved with and collects
+its garbage often (*CLIENT-NURSERY-OCTETS*), so that little of its memory is
+touched: a client of a daemon, which paints and reads keys, --version or
+--help, which only print, tuatara --daemon, whose daemon fits its own heap. A
+client that finds no daemon and starts an editor of its own instead
+\(--fallback) has its heap fitted then."
+  (if (runs-editor-p (read-options arguments))
+      (fit-editor-heap)
+      (tuatara.defaults:set-collection-policy tuatara.defaults:*client-nursery-octets*)))
 
 (defun image-toplevel ()
   "What the saved executable runs: MAIN on its command-line arguments, then exit
@@ -1075,8 +1077,9 @@ Run again by tuatara --daemon with TUATARA_DAEMON, it is that daemon
 \(RUN-DAEMON). Run by the scripts installing it with TUATARA_DESKTOP_ENTRIES,
 it writes its desktop entries (DESKTOP-ENTRIES-CHILD), a request it does not
 take said and left alone.
-A client keeps the heap it was saved with (FIT-HEAP) until it starts an editor
-of its own (--fallback)."
+A command line that runs no editor here, a client among them, keeps the heap
+it was saved with (FIT-HEAP); a client does until it starts an editor of its
+own (--fallback)."
   (sb-ext:disable-debugger)
   (setf sb-ext:*posix-argv* (command-line-arguments))
   (fresh-random-state)

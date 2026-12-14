@@ -1216,8 +1216,8 @@
   ;; (setf *org-deadline-warning-days* 7)
 
   ;; Agenda entries with this tag are told on the desktop as their time comes,
-  ;; while Tuatara runs; nil tells none. Not set: "notify".
-  ;; (setf *org-notify-tag* "remind")
+  ;; while Tuatara runs; nil tells none. Not set: nil.
+  ;; (setf *org-notify-tag* "notify")
 
   ;; Headings with this tag are reminders on the agenda: one time, no
   ;; duration, kept on their day and faint once past; nil makes none.
@@ -1846,8 +1846,9 @@
 ;;   (setf *example-arguments* "-H")
 ;;   (bind-key "C-c r" 'example-run :mode 'csv))
 
-;; A block left out as a whole: :disabled t, or :if with a form that gives
-;; nil, as on another machine. Not set: every block read.
+;; A block left out as a whole: :disabled with a form that gives true (t
+;; always), or :if with a form that gives nil, as on another machine.
+;; Not set: every block read.
 ;; (load-package "example" :source "mine" :disabled t)
 ;; (load-package "looks" :if (string= (machine-instance) "laptop")
 ;;   :config

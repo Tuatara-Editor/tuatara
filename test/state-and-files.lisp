@@ -67,6 +67,24 @@ nothing read yet."
         (true (member (concatenate 'string (tuatara.io:real-path (namestring dir)) "/link/")
                       (tuatara.defaults::state-list-entries tuatara.defaults::*from-outside*) :test #'string=))))))
 
+(define-test (state-and-files origin-marks-of-a-flat-directory-are-bounded)
+  ;; a directory with more entries than the limit is not asked entry by entry, and is not trusted
+  (with-test-directory (dir)
+    (let ((asked 0) (path (string-right-trim "/" (namestring dir))))
+      (dotimes (i 5) (put-file (format nil "~a/f~d" path i) "x"))
+      (sb-int:encapsulate 'tuatara.io:path-xattr-p 'counted
+                          (lambda (function &rest arguments) (incf asked) (apply function arguments)))
+      (unwind-protect
+           (progn
+             (let ((tuatara.defaults::*origin-marked-entries-looked-at* 10))
+               (false (tuatara.defaults::origin-marked-entry path))
+               (is = 5 asked))
+             (setf asked 0)
+             (let ((tuatara.defaults::*origin-marked-entries-looked-at* 3))
+               (is equal path (tuatara.defaults::origin-marked-entry path))
+               (is = 0 asked)))
+        (sb-int:unencapsulate 'tuatara.io:path-xattr-p 'counted)))))
+
 (define-test (state-and-files origin-mark-an-address)
   ;; the mark of where a file came from is a file: address with its characters encoded, read by other programs
   ;; as the place it names
@@ -161,7 +179,10 @@ nothing read yet."
                   ("report-202[4-6].*" "report-2023.pdf" nil) ("[!0-9]*" "x1" t) ("[!0-9]*" "1x" nil)
                   ("[]]" "]" t) ("[!]]x" "ax" t) ("[!]]x" "]x" nil) ("a\\*b" "a*b" t) ("a\\*b" "aXb" nil)
                   ("a\\?" "a?" t) ("a\\?" "ab" nil) ("[ab" "[ab" t) ("[ab" "a" nil) ("" "" t)
-                  ("a[!x]b" "a/b" nil) ("a[^x]b" "a/b" nil) ("a[!x]b" "ayb" t)))
+                  ("a[!x]b" "a/b" nil) ("a[^x]b" "a/b" nil) ("a[!x]b" "ayb" t)
+                  ;; a * after a \ or in a class is no star, so it starts no **/
+                  ("\\**/x" "*a/b/x" nil) ("\\**/x" "*a/x" t) ("a\\**/x" "a*b/c/x" nil)
+                  ("a[*]*/x" "a*b/c/x" nil) ("a[*]*/x" "a*b/x" t)))
     (destructuring-bind (glob name expected) case
       (is eq expected (tuatara.defaults::glob-match glob name) "glob-match ~s ~s" glob name)
       (is eq expected (tuatara.defaults::glob-match glob name :braces t) "glob-match :braces ~s ~s" glob name)))
@@ -229,9 +250,9 @@ nothing read yet."
       (tuatara.io:write-private-file (tuatara.defaults::state-list-path tuatara.defaults::*recent-files*) recent)
       (tuatara.io:write-private-file (tuatara.defaults::state-list-path tuatara.defaults::*saved-places*) places)
       (tuatara.io:write-private-file (tuatara.defaults::state-list-path tuatara.defaults::*pdf-places*) pdf)
-      (tuatara.io:write-private-file (tuatara.defaults::chosen-paths-file) chosen)
+      (tuatara.io:write-private-file (chosen-paths-path) chosen)
       (is equal (list (cons "/a/b c.txt" t) (cons (format nil "/x~%y") nil)) (tuatara.defaults::read-recent-files))
-      (is equal '(("/a/b c.txt" . 12) ("/x\\y" . 0)) (tuatara.defaults::read-saved-places))
+      (is equal '(("/a/b c.txt" . 12) ("/x\\y" . 0)) (saved-places))
       (is equal '(("/a/doc.pdf" 3 :width 1.25) ("/b/other doc.pdf" 1 :page 1.0)) (tuatara.defaults::read-pdf-places))
       (is equal '("/a/b c.txt" "/a/") (tuatara.defaults::chosen-paths))
       ;; a change written leaves the rest as it was, under the line saying the version
@@ -250,7 +271,7 @@ nothing read yet."
         (is string=
             (versioned "pdf-places" pdf)
             (file-text (tuatara.defaults::state-list-path tuatara.defaults::*pdf-places*)))
-        (is string= (versioned "chosen-paths" chosen) (file-text (tuatara.defaults::chosen-paths-file)))))))
+        (is string= (versioned "chosen-paths" chosen) (file-text (chosen-paths-path)))))))
 
 (defun binary-and-text (dir)
   "Make in DIR a file binary by a zero octet 10 KB in, named as text, and a
@@ -1419,6 +1440,17 @@ saying why there is none."
     (loop repeat 500 until (= 2 (length got)) do (sleep 0.01) (tuatara.runtime:take-in-jobs))
     (true (member 3 got))
     (true (find-if (lambda (x) (and (stringp x) (search "no room" x))) got) "~s" got)))
+
+(define-test (state-and-files work-later-finally-after-a-killed-buffer)
+  ;; what the work took is let go of even when its buffer was killed before its result came in
+  (let* ((buffer (tuatara.buffer:make-buffer "*later*"))
+         (calls '())
+         (job (tuatara:work-later buffer "adding" (lambda () 3) (lambda (n) (push n calls))
+                                  :finally (lambda () (push :finally calls)))))
+    (loop repeat 500 while (eq (tuatara.runtime:job-status job) :running) do (sleep 0.01))
+    (tuatara.buffer:kill-buffer buffer)
+    (loop repeat 500 until calls do (sleep 0.01) (tuatara.runtime:take-in-jobs))
+    (is equal '(:finally) calls)))
 
 (define-test (state-and-files copied-out-files-read-as-data)
   (with-test-directory (dir)

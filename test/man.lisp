@@ -212,7 +212,9 @@ faces, its references links; reading what man prints; asking for pages.")
     (is equal '((:foreground 200) (:background-rgb #x0a141e) (:foreground 7))
         (changes "38;5;200;48;2;10;20;30;37"))
     (is equal '((:foreground-rgb #x0000ff) (:background 3)) (changes "38:2::0:0:255;48:5:3"))
-    (is equal '((:foreground nil) (:bold nil)) (changes "38;9;22"))
+    (is equal '((:foreground nil) (:bold nil) (:faint nil)) (changes "38;9;22"))
+    ;; faint and reverse video, each ended on its own
+    (is equal '((:faint t) (:inverse t) (:inverse nil) (:bold nil) (:faint nil)) (changes "2;7;27;22"))
     ;; 21 is a double underline, not the end of bold
     (is equal '((:bold t) (:underline t)) (changes "1;21"))))
 

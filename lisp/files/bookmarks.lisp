@@ -301,12 +301,12 @@ those still there, a mark kept by the bookmark's name and its section. What
 each file or directory is comes from a look in the background
 \(LOOK-AT-BOOKMARK-KINDS): blank until it ends; one on another machine is
 said to be at once, from its name."
-  (let ((unknown '()))
+  (let ((unknown (make-hash-table :test 'equal)))
     (flet ((kind (bookmark)
              (let ((path (bookmark-path bookmark)))
                (or (gethash path *bookmark-kinds*)
                    (and (remote-name-p path) (file-place-kind path))
-                   (progn (pushnew path unknown :test #'string=) "")))))
+                   (progn (setf (gethash path unknown) t) "")))))
       (render-table-list
        list *bookmarks-columns* (bookmark-sections)
        (lambda (bookmark mark section) (declare (ignore section)) (bookmark-cells bookmark mark #'kind))
@@ -315,7 +315,8 @@ said to be at once, from its name."
        :after (cons (string #\Newline) (bookmarks-summary (state-list-entries *bookmarks*) #'kind))
        :point point
        :refill (lambda (list) (bookmarks-render list :keep)))
-      (when unknown (look-at-bookmark-kinds unknown)))))
+      (when (plusp (hash-table-count unknown))
+        (look-at-bookmark-kinds (loop for path being the hash-keys of unknown collect path))))))
 
 (defun bookmarks-key (list)
   "What the bookmark manager LIST shows, cheaply: how many looks at the
@@ -468,8 +469,8 @@ of the file made none. Those on machines Tuatara would ask about before
 connecting (REMOTE-HOST-KNOWN-P) are kept only when AGREE-HOSTS, called with
 those machines' names and how many bookmarks are on them, says true; else
 they are left out. One of a name none of yours has is added. One of the name
-and place (file and octet) of one of yours is skipped. For one of the name of one of yours keeping another place,
-ASK is called with yours, theirs and the free name theirs would take beside
+and place (file and octet) of one of yours is skipped. For one of the name of
+one of yours keeping another place, ASK is called with yours, theirs and the free name theirs would take beside
 yours (NAME<2> and so on: FREE-NUMBERED-NAME), and says :OURS to keep yours
 \(skipped), :THEIRS to have theirs take its place (replaced), or :BOTH to add
 theirs under that name (renamed). Everything is asked before anything

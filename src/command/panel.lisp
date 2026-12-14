@@ -253,11 +253,13 @@ commands cannot run here now (HOST-COMMAND-REFUSAL), shown dimmed."
 
 (defun key-hint-column-width (&rest lists)
   "The width of a column of key hints holding every entry of LISTS, each a
-list of (KEY . NAME): the widest, KEY NAME, and two spaces after it. Groups
-laid out with it (KEY-HINT-ROWS' COLUMN-WIDTH) line up."
+list of (KEY . NAME), in columns of the panel (PANEL-COLUMNS): the widest,
+KEY NAME, and two spaces after it. Groups laid out with it (KEY-HINT-ROWS'
+COLUMN-WIDTH) line up."
   (+ 2 (reduce #'max lists
                :key (lambda (list)
-                      (reduce #'max list :key (lambda (entry) (+ (length (car entry)) 1 (length (cdr entry))))
+                      (reduce #'max list :key (lambda (entry)
+                                                (+ (panel-columns (car entry)) 1 (panel-columns (cdr entry))))
                                          :initial-value 0))
                :initial-value 0)))
 
@@ -284,8 +286,9 @@ comes after the last row's entries, or on a row of its own when it is too long
 for that. The keys get :key-hint-key, prefix names (starting with +)
 :key-hint-prefix, commands :key-hint-command, and those of the keys
 UNAVAILABLE, whose commands cannot run here, :key-hint-unavailable. A second
-value gives where each entry's cell begins, a vector of (ROW . COLUMN) in the
-order of ENTRIES, NIL for one left out."
+value gives where each entry's cell begins, a vector of (ROW . INDEX), the
+character of its row, in the order of ENTRIES, NIL for one left out. Widths
+are counted in columns of the panel (PANEL-COLUMNS)."
   (multiple-value-bind (columns column-width) (key-hint-columns entries width column-width)
     (let* ((entries (coerce entries 'simple-vector))
            (cells (map 'simple-vector (lambda (e) (format nil "~a ~a" (car e) (cdr e))) entries))
@@ -312,7 +315,7 @@ order of ENTRIES, NIL for one left out."
                                       (write-string cell line)
                                       (incf pos (length cell))
                                       (when (< (1+ c) columns)
-                                        (let ((pad (- column-width (length cell))))
+                                        (let ((pad (- column-width (panel-columns cell))))
                                           (write-string (tuatara.text:spaces pad) line)
                                           (incf pos pad))))))
                        (push (list (string-right-trim " " (get-output-stream-string line)) nil (nreverse spans))
@@ -321,7 +324,7 @@ order of ENTRIES, NIL for one left out."
         (multiple-value-bind (rows cut starts) (lay-out (min rows-needed max-rows))
           (let ((last (first (car (last rows)))))
             (cond ((or (not cut) (null rows)) (values rows starts))
-                  ((or (<= (+ (length last) 2 (length note)) width) (< max-rows 2))
+                  ((or (<= (+ (panel-columns last) 2 (panel-columns note)) width) (< max-rows 2))
                    (values (append (butlast rows)
                                    (list (cons (format nil "~a  ~a" last note) (rest (car (last rows))))))
                            starts))
@@ -824,23 +827,35 @@ match the cursor is at and how many there are.
 - nil: they are not."
   :values boolean)
 
+(sb-ext:defglobal **count-prefix-kept** (vector nil nil "")
+  "The count COMPLETION-COUNT-PREFIX last wrote, as its place, its total and
+the text: the same count again is not written again.")
+
 (defun completion-count-prefix (editor)
   "What the minibuffer row shows before the prompt, in a place six columns
 wide so that the prompt stays put as it changes: the candidate count of a
 completing read (*SHOW-COMPLETION-COUNT*), what another question counts
-\(EDITOR-MINIBUFFER-COUNT, the place of a search's match), or nothing."
+\(EDITOR-MINIBUFFER-COUNT, the place of a search's match), or nothing. The
+same count asked again makes nothing."
   (let ((completion (editor-completion editor))
         (count (editor-minibuffer-count editor)))
-    (cond ((not *show-completion-count*) "")
-          (completion
-           (let* ((total (length (completion-candidates completion)))
-                  (place (cond ((and (plusp total) (>= (completion-index completion) 0))
-                                (1+ (completion-index completion)))
-                               ((completion-require-match completion) "!")
-                               (t "*"))))
-             (format nil "~6a " (format nil "~a/~a" place total))))
-          (count (format nil "~6a " count))
-          (t ""))))
+    (if (or (not *show-completion-count*) (not (or completion count)))
+        ""
+        (multiple-value-bind (place total)
+            (if completion
+                (let ((total (length (completion-candidates completion))))
+                  (values (cond ((and (plusp total) (>= (completion-index completion) 0))
+                                 (1+ (completion-index completion)))
+                                ((completion-require-match completion) "!")
+                                (t "*"))
+                          total))
+                (values count nil))
+          (let ((kept **count-prefix-kept**))
+            (unless (and (equal place (svref kept 0)) (eql total (svref kept 1)))
+              (setf (svref kept 2) (format nil "~6a " (if total (format nil "~a/~a" place total) place))
+                    (svref kept 0) place
+                    (svref kept 1) total))
+            (svref kept 2))))))
 
 (defun minibuffer-row-text (editor &optional (prompt (nth-value 1 (prompt-pieces editor))))
   "The minibuffer's row whole, before any of it is scrolled off its left: the

@@ -156,6 +156,18 @@ back and C-M-, goes forward again.")
     (declare (ignore f))
     (is string= "layout.lisp" (current-name editor))))
 
+(define-test (xref chosen-names-read-back)
+  ;; a name chosen from the candidates is written so that it reads back as that symbol: a name or a package
+  ;; name with lower-case letters, bars or backslashes in it too
+  (let ((package (or (find-package "tuatara-xref-Test") (make-package "tuatara-xref-Test" :use '()))))
+    (unwind-protect
+         (dolist (name '("fooBar" "PLAIN" "a|b\\c" "with space"))
+           (let ((symbol (intern name package)))
+             (is eq symbol (tuatara.defaults::lisp-symbol-named (tuatara.defaults::qualified-name symbol)
+                                                                (find-package :tuatara-user))
+                 "~s" name)))
+      (delete-package package))))
+
 (define-test (xref buffer-definitions-followed)
   ;; a definition evaluated from a buffer is found where it is after edits, and a
   ;; killed buffer is said to be gone, not shown again

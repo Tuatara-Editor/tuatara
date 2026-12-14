@@ -33,6 +33,17 @@ the editor makes for a key."
                                     (>= quiet rounds)))
                                 seconds :interval interval)))
 
+(defun least-garbage (function &key (runs 3) (times 1))
+  "The fewest octets FUNCTION, of no arguments, makes in TIMES calls, of RUNS
+runs, each begun once the other threads have been quiet a moment
+\(WAIT-FOR-OTHERS-QUIET). BYTES-CONSED counts what every thread makes, so the
+garbage of another thread busy meanwhile would read as FUNCTION's."
+  (loop repeat runs
+        minimize (progn (wait-for-others-quiet)
+                        (let ((before (bytes-consed)))
+                          (dotimes (i times) (funcall function))
+                          (- (bytes-consed) before)))))
+
 (declaim (inline monotonic-seconds))
 (defun monotonic-seconds ()
   "Seconds on the monotonic clock as a double with nanosecond resolution.

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # tools/install-desktop.sh --- Put Tuatara in the desktop's list of applications.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-# Put Tuatara in the desktop's list of applications: writes
-# ~/.local/share/applications/tuatara.desktop, which starts the window
+# It writes ~/.local/share/applications/tuatara.desktop, which starts the window
 # (tools/tuatara-tui.sh --gui) on the files given, and offers Tuatara in "Open
 # With" for text, and tuatara-client.desktop beside it, "Tuatara (client)",
 # which opens them in a window of the daemon (--client --fallback, an editor of
@@ -11,8 +10,8 @@
 # ~/.local/share/bash-completion/completions/tuatara. The desktop matches the
 # window to it by the name "tuatara". The program writes the entries itself,
 # from the templates in data/, asked by TUATARA_DESKTOP_ENTRIES in its
-# environment. Run it again after moving the project;
-# tools/install-desktop.sh --remove takes them away.
+# environment. Run it again after moving the project; tools/install-desktop.sh
+# --remove takes them away.
 #
 # tools/install-desktop.sh --appimage FILE installs the AppImage FILE instead:
 # copied to ~/.local/bin/tuatara (tuatara in a terminal starts it there), the
@@ -98,9 +97,17 @@ else
   entries() { TUATARA_DESKTOP_ENTRIES="$applications" "$root/tools/tuatara-tui.sh" "$root/tools/tuatara-tui.sh"; }
 fi
 # the icon, where the desktop looks icons up by name; an earlier one taken away
-# first, so that a size or drawing no longer made is not shown in its place
+# first, so that a size or drawing no longer made is not shown in its place,
+# once the new ones are known to be there
+shopt -s nullglob
+new_icons=("$source_icons"/*/apps/tuatara.*)
+shopt -u nullglob
+if [ ${#new_icons[@]} -eq 0 ]; then
+  echo "No icons in $source_icons: nothing installed" >&2
+  exit 1
+fi
 rm -f "$icons"/*/apps/tuatara.*
-for f in "$source_icons"/*/apps/tuatara.*; do
+for f in "${new_icons[@]}"; do
   dest="$icons/${f#"$source_icons/"}"
   mkdir -p "$(dirname "$dest")"
   cp "$f" "$dest"

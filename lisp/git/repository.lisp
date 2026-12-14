@@ -81,8 +81,8 @@ for (named after the address when nothing is typed), cloned there."
         (let* ((name (let ((base (car (last (tuatara.text:split-words address '(#\/ #\:))))))
                        (if (and base (uiop:string-suffix-p base ".git")) (subseq base 0 (- (length base) 4)) base)))
                (path (string-trim '(#\Space)
-                                  (read-string (format nil "Put ~a at: " address)
-                                               :initial (or name "")))))
+                                  (read-string "Path of the submodule: "
+                                               :initial (or name "") :details address))))
           (if (git-inside-path-p path)
               (git-over-network "Adding a submodule" top (list "submodule" "add" "--" address path)
                                 (format nil "Added the submodule ~a" path))
@@ -117,7 +117,7 @@ at the newest commit of the branch each follows instead."
                                           (lambda (text)
                                             (declare (ignore text))
                                             (message "Removed the submodule ~a" path))
-                                          :after (lambda () (git-refresh-repository top))))))))
+                                          :refresh top))))))
 
 (define-command git-submodule-status (:cursors :once)
   "Show the status of a submodule, asked for (the one on point's line first), as \\[git] shows a repository's."
@@ -245,24 +245,61 @@ lists every action."
 
 ;;; Notes
 
+(defun git-note-show (top revision hash note)
+  "Show the buffer where the note on the commit HASH of the repository at TOP,
+REVISION as it was typed, is written, NOTE (its note so far) in it to begin
+with; the one begun already for that commit, when there is one."
+  (let ((begun (git-buffer-of top 'git-commit-mode :note-on hash)))
+    (if begun
+        (progn (message "A note on ~a is begun already: ~a"
+                        (escape-controls revision)
+                        (substitute-command-keys
+                         "\\<git-commit-mode>\\[git-commit-finish] writes it, \\[git-commit-cancel] gives it up"))
+               (pop-to-buffer begun :other t))
+        (git-edit-buffer "*git note: ~a*" top 'git-commit-mode
+                         (git-commit-text note :none
+                                          (format nil "write this note on ~a~:[ (~a)~;~*~]"
+                                                  (escape-controls revision) (string= revision hash)
+                                                  (subseq hash 0 (min 12 (length hash)))))
+                         0 'git-note-on hash))))
+
 (define-command git-notes-edit (:cursors :once)
   "Write a note on a commit asked for (the one on point's line first, else
-HEAD), its note so far shown to begin with: a note says more of a commit
-without changing it."
+HEAD) in a buffer of its own, as a commit's message is written, its note so
+far there to begin with: \\<git-commit-mode>\\[git-commit-finish] writes it,
+\\[git-commit-cancel] gives it up. A note says more of a commit without
+changing it. It is written on the commit the revision named when it was
+asked for, whatever is committed meanwhile."
   (with-git-repository (top)
     (git-ask-revision "Note on: " top
                       (lambda (revision)
                         (git-ask "Reading the note" top
                                  (lambda (job top)
-                                   (multiple-value-bind (text ok) (git-job-try job top (list "notes" "show" revision))
-                                     (if ok (string-right-trim '(#\Newline) text) "")))
-                                 (lambda (note)
-                                   (let ((new (read-string (format nil "Note on ~a: " revision) :initial note)))
-                                     (if (zerop (length new))
-                                         (message "~a" (substitute-command-keys
-                                                       "No note written: \\[git-notes-remove] takes one away"))
-                                         (git-run "Writing a note" top (list "notes" "add" "-f" "-m" new revision)
-                                                  (format nil "Wrote a note on ~a" revision))))))))))
+                                   (let ((hash (string-trim '(#\Newline)
+                                                            (git-job-try job top
+                                                                         (list "rev-parse" "--verify" "-q"
+                                                                               (format nil "~a^{commit}" revision))))))
+                                     (and (plusp (length hash))
+                                          (multiple-value-bind (text ok)
+                                              (git-job-try job top (list "notes" "show" hash))
+                                            (values hash (if ok (string-right-trim '(#\Newline) text) ""))))))
+                                 (lambda (hash note)
+                                   (if hash
+                                       (git-note-show top revision hash note)
+                                       (message "No commit ~a" (escape-controls revision)))))))))
+
+(defun git-note-finish (buffer top revision note)
+  "Write NOTE, the text of BUFFER above what it says of the note, as the note
+on REVISION of the repository at TOP, over the one there, and close BUFFER;
+an empty one is not written, and that is said."
+  (if (zerop (length (string-trim '(#\Space #\Newline #\Tab) note)))
+      (message "~a" (substitute-command-keys "No note written: \\[git-notes-remove] takes one away"))
+      (git-run "Writing a note" top (list "notes" "add" "-f" "-F" "-" revision)
+               (format nil "Wrote a note on ~a" revision)
+               :input note
+               :then (lambda (text)
+                       (declare (ignore text))
+                       (when (live-buffer-p buffer) (tuatara.buffer:kill-buffer buffer))))))
 
 (define-command git-notes-remove (:cursors :once)
   "Take away the note on a commit asked for."

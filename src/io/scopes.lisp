@@ -15,8 +15,8 @@ $XDG_RUNTIME_DIR when its bus or the manager's own socket is there, else the
 system's /run/user/UID when that is; NIL when neither is."
   (flet ((reached-p (directory)
            (and directory
-                (or (probe-file (concatenate 'string (string-right-trim "/" directory) "/bus"))
-                    (probe-file (concatenate 'string (string-right-trim "/" directory) "/systemd/private"))))))
+                (or (path-kind (path-join directory "bus"))
+                    (path-kind (path-join directory "systemd/private"))))))
     (let ((own (own-variable "XDG_RUNTIME_DIR"))
           (system (format nil "/run/user/~d" (sb-posix:getuid))))
       (cond ((reached-p own) own)

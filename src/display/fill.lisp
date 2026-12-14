@@ -8,27 +8,38 @@
 COLUMN columns, a space between each two words of a line, WIDTH giving each
 character's columns (CHAR-COLUMNS unless given; STRING-COLUMNS): the first
 line follows START columns already taken, each later one is set in by INDENT
-\(not part of the lines returned). A word too long for a line of its own has
-one to itself, or with CUT is cut into pieces that fit. Returns the lines, NIL
-for no words."
-  (let ((lines '()) (line nil) (used start))
-    (dolist (word words)
-      (let ((wide (string-columns word :width width)))
-        (when cut
-          (loop for room = (- column (if line indent (if lines indent start)))
-                while (and (plusp room) (> wide room))
-                do (let ((piece (max 1 (chars-in-columns word room :width width))))
-                     (when line (push line lines) (setf line nil))
-                     (push (subseq word 0 piece) lines)
-                     (setf word (subseq word piece)
-                           wide (string-columns word :width width)))))
-        (cond ((null line) (setf line word used (+ (if lines indent start) wide)))
-              ((<= (+ used 1 wide) column)
-               (setf line (concatenate 'string line " " word))
-               (incf used (1+ wide)))
-              (t (push line lines)
-                 (setf line word used (+ indent wide))))))
-    (when line (push line lines))
+\(not part of the lines returned). An empty word is left out. A word too long
+for a line of its own (for the first line, what START leaves of it) has one
+to itself, or with CUT is cut into pieces that fit, never inside a grapheme
+cluster; a character wider than the columns left still takes a piece of its
+own, which then reaches past COLUMN. Returns the lines, NIL for no words.
+Nothing in the words is looked up or changed, but for where CUT cuts them: a
+text from a file is filled as it is. Complexity: O(n), n the characters of
+WORDS."
+  (let ((lines '()) (line '()) (used start))
+    (flet ((end-line ()
+             (when line
+               (push (format nil "~{~a~^ ~}" (reverse line)) lines)
+               (setf line '()))))
+      (dolist (word words)
+        (when (plusp (length word))
+          (let ((wide (string-columns word :width width)))
+            (when cut
+              (let ((from 0))
+                (loop for room = (- column (if (or line lines) indent start))
+                      while (and (plusp room) (> wide room))
+                      do (let* ((piece (max 1 (chars-in-columns word room :start from :width width)))
+                                (to (+ from piece)))
+                           (end-line)
+                           (push (subseq word from to) lines)
+                           (decf wide (string-columns word :start from :end to :width width))
+                           (setf from to)))
+                (when (plusp from)
+                  (setf word (subseq word from)))))
+            (cond ((null line) (push word line) (setf used (+ (if lines indent start) wide)))
+                  ((<= (+ used 1 wide) column) (push word line) (incf used (1+ wide)))
+                  (t (end-line) (push word line) (setf used (+ indent wide)))))))
+      (end-line))
     (nreverse lines)))
 
 (defun list-item-head (line)

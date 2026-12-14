@@ -183,11 +183,19 @@ in memory what was there; called with NIL, it lets go of that (CLOSE-SOURCE)."
                   (tuatara.text:end-file-read-pass (shiftf pass nil)))
               n))))))
 
-(defun range-source (octets start end)
-  "A source for SUM-SOURCE of OCTETS, a vector of octets or a rope, from START
-below END."
-  (let ((at start) (rope (tuatara.text:rope-p octets)))
+(defun range-source (octets ranges)
+  "A source for SUM-SOURCE of OCTETS, a vector of octets or a rope, giving the
+runs RANGES names one after the other, each (START . END), from START below
+END. Signals an error when a run does not lie within OCTETS."
+  (let ((size (if (tuatara.text:rope-p octets) (tuatara.text:rope-octet-length octets) (length octets))))
+    (loop for (start . end) in ranges
+          unless (and (typep start 'fixnum) (typep end 'fixnum) (<= 0 start end size))
+            do (error "Octets ~a to ~a are not within the ~:d there are." start end size)))
+  (let ((at (or (car (first ranges)) 0)) (end (or (cdr (first ranges)) 0)) (more (rest ranges))
+        (rope (tuatara.text:rope-p octets)))
     (lambda (buffer)
+      (loop while (and (= at end) more)
+            do (setf at (car (first more)) end (cdr (first more)) more (rest more)))
       (let ((n (if buffer (min (length buffer) (- end at)) 0)))
         (when (plusp n)
           (if rope
@@ -358,17 +366,34 @@ say) before anything is summed or copied; an error it signals stops the copy."
                  (values copy original)))))
       (sb-posix:close in))))
 
-(defun octets-sum (octets start end digest)
-  "The sum of OCTETS from START below END in hex, by DIGEST (:SHA256 or :MD5),
-from *HASH-LIBRARY*, else from *HASH-PROGRAM* or md5sum."
-  (let* ((end (or end (length octets)))
-         (buffer (make-array (max 1 (min *hash-piece* (- end start))) :element-type '(unsigned-byte 8))))
-    (sum-source (range-source octets start end) buffer :digest digest)))
+(defun octets-sum (octets ranges digest)
+  "The sum in hex of the runs of OCTETS RANGES names, each (START . END), one
+after the other, by DIGEST (:SHA256 or :MD5), from *HASH-LIBRARY*, else from
+*HASH-PROGRAM* or md5sum."
+  (let* ((source (range-source octets ranges))
+         (total (loop for (start . end) in ranges sum (- end start)))
+         (buffer (make-array (max 1 (min *hash-piece* total)) :element-type '(unsigned-byte 8))))
+    (sum-source source buffer :digest digest)))
 
-(defun octets-sha256 (octets &key (start 0) end)
-  "The SHA-256 sum, in lower-case hex, of OCTETS from START below END (their
-end when NIL), summed as \\[sha256-sum] sums."
-  (octets-sum octets start end :sha256))
+(defun octets-ranges (octets start end ranges ranges-p)
+  "RANGES when RANGES-P (given, an empty list too), else the one run of OCTETS
+from START below END (their end when NIL), as a list of (START . END)."
+  (if ranges-p
+      ranges
+      (list (cons start (or end (if (tuatara.text:rope-p octets)
+                                    (tuatara.text:rope-octet-length octets)
+                                    (length octets)))))))
+
+(defun octets-sha256 (octets &key (start 0) end (ranges nil ranges-p))
+  "The SHA-256 sum, in lower-case hex, of OCTETS, a vector of octets or a rope,
+from START below END (their end when NIL), summed as \\[sha256-sum] sums.
+RANGES, a list of runs (START . END), sums those runs one after the other in
+their place instead, as a signature over two parts of a file is made, without
+joining them first; START and END are then not looked at, and an empty list
+gives the sum of no octets. Signals an error when a run does not lie within
+OCTETS. Complexity: O(n) in the octets summed, in memory of at most
+*HASH-PIECE* octets."
+  (octets-sum octets (octets-ranges octets start end ranges ranges-p) :sha256))
 
 (defun text-digest-name (text)
   "A name for TEXT, a string, to give a file or directory in the cache that
@@ -377,10 +402,16 @@ lower-case hex, of its UTF-8 octets. Two texts have the same name only if they
 are the same."
   (subseq (octets-sha256 (tuatara.text:string-octets text)) 0 32))
 
-(defun octets-md5 (octets &key (start 0) end)
-  "The MD5 digest (RFC 1321), in lower-case hex, of OCTETS from START below END
-\(their end when NIL): a check some file formats carry, not a safe sum."
-  (octets-sum octets start end :md5))
+(defun octets-md5 (octets &key (start 0) end (ranges nil ranges-p))
+  "The MD5 digest (RFC 1321), in lower-case hex, of OCTETS, a vector of octets
+or a rope, from START below END (their end when NIL): a check some file
+formats carry, not a safe sum. RANGES, a list of runs (START . END), sums
+those runs one after the other in their place instead, without joining them
+first; START and END are then not looked at, and an empty list gives the sum
+of no octets. Signals an error when a run does not lie within OCTETS.
+Complexity: O(n) in the octets summed, in memory of at most *HASH-PIECE*
+octets."
+  (octets-sum octets (octets-ranges octets start end ranges ranges-p) :md5))
 
 (defmethod tuatara.runtime:job-take-in ((job hash-job))
   "Say how JOB, which has ended, went: show its sum, which *Messages* keeps, and
@@ -432,8 +463,7 @@ before."
     (setf (hash-job-then job)
           (lambda (job)
             (funcall function (and (eq (hash-job-status job) :done) (hash-job-sum job))
-                     (or said (and (not (eq (hash-job-status job) :done))
-                                   (ignore-errors (tuatara.runtime:job-ending-words job)))))))
+                     (or said (tuatara.runtime:job-ending-words job)))))
     (tuatara.runtime:start-job-thread
      job (tuatara.runtime:carry-settings
           *hash-carried-settings*
@@ -480,11 +510,11 @@ given, else of its file on disk, or of its whole text without one; say how it
 goes."
   (let ((job (cond (start
                     (start-hash b (format nil "the selection (~:d octet~:p)" (- end start)) (- end start)
-                                (range-source (tuatara.buffer:buffer-text b) start end)))
+                                (range-source (tuatara.buffer:buffer-text b) (list (cons start end)))))
                    ((tuatara.buffer:buffer-file b)
                     (hash-file b (tuatara.buffer:buffer-file b) (buffer-file-sum-name b)))
                    (t (let ((size (tuatara.buffer:buffer-size b)))
                         (start-hash b (format nil "~a's text (~:d octet~:p)" (tuatara.buffer:buffer-name b) size) size
-                                    (range-source (tuatara.buffer:buffer-text b) 0 size)))))))
+                                    (range-source (tuatara.buffer:buffer-text b) (list (cons 0 size)))))))))
     (when job
       (take-in-soon job *hash-wait* (format nil "Summing ~a" (hash-job-what job))))))

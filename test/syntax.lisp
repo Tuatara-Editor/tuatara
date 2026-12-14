@@ -1518,7 +1518,7 @@ has, ended after."
   (true (tuatara.syntax::string-type-p "string_literal"))
   (true (tuatara.syntax::string-type-p "char_literal"))
   (false (tuatara.syntax::string-type-p "identifier"))
-  (is = 0 (least-consed (lambda () (tuatara.syntax::string-type-p "call_expression")))))
+  (is = 0 (tuatara.bench::least-garbage (lambda () (tuatara.syntax::string-type-p "call_expression")))))
 
 (define-test (syntax moving-by-the-tree-waits-briefly)
   ;; moving by the tree asks the program parsing with a short wait, so one that

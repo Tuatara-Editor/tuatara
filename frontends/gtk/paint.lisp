@@ -329,17 +329,18 @@ order: a line of dashes, an arrow, !== or <!-- whole, as the font joins them."
                    (incf i))))
     (nreverse runs)))
 
-(defun draw-ascii-text (f cr layouts text column y flags)
+(defun draw-ascii-text (f cr layouts text column y flags &optional font)
   "Draw TEXT, all ASCII, from COLUMN on the row whose top is at Y, as DRAW-TEXT
-does, each run JOINING-RUNS finds in it as one shape."
+does, in FONT (a face's own, by name) when given, each run JOINING-RUNS finds
+in it as one shape."
   (let ((at 0))
     (dolist (run (joining-runs text))
       (when (< at (car run))
-        (draw-text f cr layouts (subseq text at (car run)) (+ column at) y flags))
-      (draw-text f cr layouts (subseq text (car run) (cdr run)) (+ column (car run)) y flags nil t)
+        (draw-text f cr layouts (subseq text at (car run)) (+ column at) y flags font))
+      (draw-text f cr layouts (subseq text (car run) (cdr run)) (+ column (car run)) y flags font t)
       (setf at (cdr run)))
     (when (< at (length text))
-      (draw-text f cr layouts (if (zerop at) text (subseq text at)) (+ column at) y flags))))
+      (draw-text f cr layouts (if (zerop at) text (subseq text at)) (+ column at) y flags font))))
 
 (defun paint-run (f cr layouts string start end column y spec &key each)
   "Paint the characters of STRING from START below END from COLUMN on the row
@@ -381,7 +382,7 @@ stand otherwise than the same letters split among colours."
                             (draw-ascii-text f cr layouts
                                              (subseq string i (1+ (position #\Space string :start i :end j
                                                                                        :test #'char/= :from-end t)))
-                                             at y flags)
+                                             at y flags font)
                             (incf at (- j i))
                             (setf i j))
                           (let ((next (tuatara.text:string-cluster-end string i end)))
@@ -532,16 +533,20 @@ everything, the first on top."
            ;; the row's face covers the whole row, past the text too
            (when face (fill-ground cr face 0 y width ch))
            (let ((i 0))
-             ;; the characters between the parts drawn large, each part from PART-START below PART-END
-             (loop for (part-start part-end) in (append (sort (loop for (start end) in scales
-                                                                    collect (list (char-index-at string start)
-                                                                                  (char-index-at string end)))
-                                                              #'< :key #'first)
-                                                        (list (list n n)))
-                   do (when (< i part-start)
+             ;; the characters between the parts drawn large, each part from PART-START below PART-END; a row with
+             ;; none, nearly every row, makes no list of them
+             (flet ((up-to (part-start)
+                      (when (< i part-start)
                         (paint-chars string faces face i part-start
-                                     (tuatara.display:string-columns string :end i) y nil layouts joined))
-                      (setf i (max i part-end)))))
+                                     (tuatara.display:string-columns string :end i) y nil layouts joined))))
+               (when scales
+                 (loop for (part-start part-end) in (sort (loop for (start end) in scales
+                                                                collect (list (char-index-at string start)
+                                                                              (char-index-at string end)))
+                                                          #'< :key #'first)
+                       do (up-to part-start)
+                          (setf i (max i part-end))))
+               (up-to n))))
           (:large
            (loop for (start end scale shift height) in scales
                  when (plusp scale)

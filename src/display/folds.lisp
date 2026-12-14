@@ -24,12 +24,12 @@ a new list each time, its ranges never to be changed in place."
 
 (defun put-fold-range (out members w start end folds)
   "Put the range from START below END, made by FOLDS, after the W ranges of
-OUT, a vector of (START . END) in order, and MEMBERS, the folds of each: joined
-to the last when it overlaps or touches it. Returns how many ranges OUT holds
-then. O(1) besides the folds joined."
+OUT, a vector of (START . END) in order, and MEMBERS, the folds of each, in no
+order: joined to the last when it overlaps or touches it. Returns how many
+ranges OUT holds then. O(length of FOLDS)."
   (if (and (plusp w) (<= start (cdr (svref out (1- w)))))
       (progn (setf (svref out (1- w)) (cons (car (svref out (1- w))) (max end (cdr (svref out (1- w)))))
-                   (svref members (1- w)) (append (svref members (1- w)) folds))
+                   (svref members (1- w)) (append folds (svref members (1- w))))
              w)
       (progn (setf (svref out w) (cons start end)
                    (svref members w) folds)

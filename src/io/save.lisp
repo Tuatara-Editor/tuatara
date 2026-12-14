@@ -478,9 +478,11 @@ buffer read or wrote, or :ANY when FORCE or when PATH is another file."
 thread as the save begins: NIL to write its text as it is, or a function of its
 text (a rope) returning what is written instead (octets or a rope), called on
 the thread that writes; an encrypted file's text encrypted before anything
-touches the disk. A save that stops before it writes calls the function once
-with NIL instead, for it to let go of what it holds (a passphrase wiped). It
-may signal an error to refuse the save.")
+touches the disk. The function given the text lets go of what it holds (a
+passphrase wiped) itself, whether it returns or signals; a save that stops
+before it gives the text, or that gets no thread to write on, calls it once
+with NIL instead, for it to let go. It may signal an error to refuse the
+save.")
   (:method ((host tuatara.runtime:host) buffer path)
     (declare (ignore buffer path))
     nil))
@@ -611,26 +613,30 @@ the buffer stays usable, edits included. Checked first as every save is
     (let ((job (%make-save-job :buffer buffer :path path :version version
                                :content (tuatara.buffer:buffer-content-number buffer)
                                :total (tuatara.text:rope-octet-length (tuatara.text:version-rope version)))))
-      (tuatara.runtime:start-job-thread
-       job (lambda (job)
-             (let ((transformed nil))
-               (unwind-protect
-                    (progn
-                      (setf transformed t
-                            (save-job-written job) (transformed-text transform (tuatara.text:version-rope version)))
-                      (multiple-value-bind (stamp target in-place)
-                          (write-text-file (save-job-written job) path :expected expected :mappings mappings
-                                           :cancel (save-job-cancel job)
-                                           :progress (lambda (done total) (declare (ignore total))
-                                                       (setf (save-job-done job) done)))
-                        (if (eq stamp :stopped)
-                            (setf (save-job-status job) :stopped)
-                            (setf (save-job-stamp job) stamp (save-job-target job) target
-                                  (save-job-in-place job) in-place (save-job-status job) :done))))
-                 ;; stopped before the text was transformed: the transform lets go of what it holds
-                 (when (and transform (not transformed))
-                   (ignore-errors (funcall transform nil))))))
-       :name "tuatara save")
+      (let ((handed nil))
+        (flet ((let-go ()
+                 ;; the transform never given the text lets go of what it holds
+                 (when (and transform (not handed))
+                   (ignore-errors (funcall transform nil)))))
+          (tuatara.runtime:start-job-thread
+           job (lambda (job)
+                 (unwind-protect
+                      (progn
+                        (setf handed t
+                              (save-job-written job) (transformed-text transform (tuatara.text:version-rope version)))
+                        (multiple-value-bind (stamp target in-place)
+                            (write-text-file (save-job-written job) path :expected expected :mappings mappings
+                                             :cancel (save-job-cancel job)
+                                             :progress (lambda (done total) (declare (ignore total))
+                                                         (setf (save-job-done job) done)))
+                          (if (eq stamp :stopped)
+                              (setf (save-job-status job) :stopped)
+                              (setf (save-job-stamp job) stamp (save-job-target job) target
+                                    (save-job-in-place job) in-place (save-job-status job) :done))))
+                   (let-go)))
+           :name "tuatara save")
+          ;; no thread to write on: the job has failed, and its work never runs
+          (unless (tuatara.runtime:job-thread job) (let-go))))
       job)))
 
 (defun finish-saves ()

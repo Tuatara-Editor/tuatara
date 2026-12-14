@@ -149,10 +149,26 @@ closing single.")
   '(("sv" "”" "”" "’" "’")
     ("fi" "”" "”" "’" "’")
     ("de" "„" "“" "‚" "‘")
-    ("fr" "«" "»" "‹" "›"))
-  "How the enhanced export writes quotation marks for a language, by the
-language alone: (CODE OPENING-DOUBLE CLOSING-DOUBLE OPENING-SINGLE
-CLOSING-SINGLE). A language not here, or a note with none, gets
+    ("de-ch" "«" "»" "‹" "›")
+    ("fr" "«" "»" "‹" "›")
+    ("nb" "«" "»" "‘" "’")
+    ("no" "«" "»" "‘" "’")
+    ("nn" "«" "»" "‘" "’")
+    ("da" "»" "«" "›" "‹")
+    ("pl" "„" "”" "‚" "’")
+    ("cs" "„" "“" "‚" "‘")
+    ("hu" "„" "”" "»" "«")
+    ("es" "«" "»" "“" "”")
+    ("ca" "«" "»" "“" "”")
+    ("it" "«" "»" "“" "”")
+    ("pt" "«" "»" "“" "”")
+    ("pt-br" "“" "”" "‘" "’")
+    ("is" "„" "“" "‚" "‘")
+    ("et" "„" "“" "‚" "‘"))
+  "How the enhanced export writes quotation marks for a language: (CODE
+OPENING-DOUBLE CLOSING-DOUBLE OPENING-SINGLE CLOSING-SINGLE), by the whole
+code of a note's #+LANGUAGE: (de-ch) when a row has it, else by the language
+alone (de). A language not here, or a note with none, gets
 *ENGLISH-QUOTE-MARKS*.")
 
 (defun export-quote-marks ()
@@ -160,7 +176,9 @@ CLOSING-SINGLE). A language not here, or a note with none, gets
 closing single) for the note being written, by its #+LANGUAGE:; worked out
 once for its keywords, not for each quote mark."
   (flet ((marks ()
-           (let* ((code (or (export-language-code) "en"))
-                  (language (string-downcase (subseq code 0 (position-if (lambda (c) (find c "-_")) code)))))
-             (or (rest (assoc language *export-quote-marks* :test #'string=)) *english-quote-marks*))))
+           (let* ((code (substitute #\- #\_ (string-downcase (or (export-language-code) "en"))))
+                  (language (subseq code 0 (position #\- code))))
+             (or (rest (assoc code *export-quote-marks* :test #'string=))
+                 (rest (assoc language *export-quote-marks* :test #'string=))
+                 *english-quote-marks*))))
     (if *org-export* (org-export-per-keywords 'quote-marks #'marks) (marks))))

@@ -21,6 +21,32 @@ ended)."
       (unless ended (sb-thread:terminate-thread thread))
       (values result ended))))
 
+(define-test (core-edges editor-runs-with-lisp-float-traps)
+  ;; the editor has the float traps Lisp code is written for, whatever the thread that starts it masked (a
+  ;; window's thread masks them all), and the starting thread has its own back after
+  (let ((f (tuatara.frontend.fake:make-fake-frontend :width 60 :height 10)) (inside nil) (made nil))
+    (sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact :underflow)
+      (tuatara.command:run-editor f :start (lambda (editor)
+                                             (declare (ignore editor))
+                                             (setf inside (getf (sb-int:get-floating-point-modes) :traps)
+                                                   ;; and a thread it makes
+                                                   made (sb-thread:join-thread
+                                                         (sb-thread:make-thread
+                                                          (lambda ()
+                                                            (getf (sb-int:get-floating-point-modes) :traps)))))))
+      (is eq nil (getf (sb-int:get-floating-point-modes) :traps)))
+    (is equal '(:divide-by-zero :invalid :overflow) (sort (copy-list inside) #'string<))
+    (is equal '(:divide-by-zero :invalid :overflow) (sort (copy-list made) #'string<))))
+
+(define-test (core-edges float-error-named-by-what-overflowed)
+  ;; a division by zero noted while the traps were masked, by a library say, does not name the overflow after
+  (let ((zero (read-from-string "0d0")) (big (read-from-string "1d308")))
+    (sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact)
+      (is = sb-ext:double-float-positive-infinity (/ 1d0 zero))
+      (is eq 'floating-point-overflow
+          (tuatara.runtime:with-lisp-float-traps
+            (handler-case (* big 10d0) (arithmetic-error (e) (type-of e))))))))
+
 (define-test (core-edges appending-through-a-link-refused)
   ;; a link where the file should be is refused as a file error, not a type error
   (with-test-directory (dir)
@@ -106,6 +132,103 @@ ended)."
   ;; a size of 0 said beforehand still grows to what the data holds, within the limit
   (is equalp (octets-given 97 98 99) (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99) :size 0 :limit 100))
   (fail (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99) :size 0 :limit 2) tuatara.io:zip-error))
+
+(define-test (core-edges inflate-refuses-a-block-with-no-end)
+  ;; a block whose codes give the end of the block no code is damaged, and says so rather than reading on
+  (let ((writer (tuatara.io::make-bit-writer 64)))
+    (flet ((bits (value count) (tuatara.io::write-bits writer value count)))
+      (bits 1 1) (bits 2 2) (bits 0 5) (bits 0 5) (bits 14 4)
+      ;; the code of the code lengths: 18 and 1 one bit each (1 is 0, 18 is 1)
+      (dotimes (i 18) (bits (if (member i '(2 17)) 1 0) 3))
+      ;; literals 0 and 1 one bit each, the other 256 lengths 0: the end of the block among them
+      (bits 0 1) (bits 0 1) (bits 1 1) (bits 127 7) (bits 1 1) (bits 107 7)
+      (dotimes (i 40) (bits 0 8)))
+    (let ((words (handler-case (progn (tuatara.io:inflate (subseq (tuatara.io::bit-writer-octets writer)
+                                                                  0 (tuatara.io::bit-writer-fill writer))
+                                                          :limit 1000)
+                                      "unpacked")
+                   (tuatara.io:zip-error (condition) (princ-to-string condition)))))
+      (true (search "no code ends the block" words) "said ~a" words))))
+
+(define-test (core-edges lease-break-pipe-made-once)
+  ;; threads taking their first leases at once make one wake pipe between them, the one the keeper waits on;
+  ;; the system's signal wakes the pipe in place
+  (with-test-directory (dir)
+    (let* ((path (namestring (put-file (merge-pathnames "leased.txt" dir) "text")))
+           (lock (sb-thread:make-mutex)) (made 0)
+           (before (let ((fd (sb-posix:open path sb-posix:o-rdonly)))
+                     (unwind-protect (when (tuatara.io:take-read-lease fd) (tuatara.io:release-lease fd))
+                       (sb-posix:close fd))
+                     tuatara.io::*lease-break-pipe*)))
+      (sb-int:encapsulate 'tuatara.io:make-wake-pipe 'slow
+                          (lambda (original)
+                            (sb-thread:with-mutex (lock) (incf made))
+                            (sleep 0.2)
+                            (funcall original)))
+      (unwind-protect
+           (progn
+             (setf tuatara.io::*lease-break-pipe* nil)
+             (mapc #'sb-thread:join-thread
+                   (loop repeat 2
+                         collect (sb-thread:make-thread
+                                  (lambda ()
+                                    (let ((fd (sb-posix:open path sb-posix:o-rdonly)))
+                                      (unwind-protect (when (tuatara.io:take-read-lease fd)
+                                                        (tuatara.io:release-lease fd))
+                                        (sb-posix:close fd)))))))
+             (is = 1 made)
+             (true tuatara.io::*lease-break-pipe*))
+        (sb-int:unencapsulate 'tuatara.io:make-wake-pipe 'slow)
+        ;; the session's own pipe put back, the one made here closed
+        (let ((made-here tuatara.io::*lease-break-pipe*))
+          (setf tuatara.io::*lease-break-pipe* before)
+          (when (and made-here (not (eq made-here before)))
+            (tuatara.io:close-wake-pipe made-here)))
+        ;; the wake itself is looked for, not what is left in the pipe: a lease keeper still watching a file an
+        ;; earlier test visited empties the pipe as soon as it is woken
+        (let ((woken nil))
+          (sb-int:encapsulate 'tuatara.io:wake 'seen
+                              (lambda (original pipe)
+                                (when (eq pipe before) (setf woken t))
+                                (funcall original pipe)))
+          (unwind-protect
+               (progn (sb-posix:kill (sb-posix:getpid) sb-unix:sigio)
+                      (true (tuatara.runtime:wait-until (lambda () woken) 2)))
+            (sb-int:unencapsulate 'tuatara.io:wake 'seen)))))))
+
+(define-test (core-edges delete-tree-stopped-says-so)
+  ;; a delete stopped part way through a tree says it did not finish, and what is left stays
+  (with-test-directory (dir)
+    (let ((top (namestring (merge-pathnames "tree/" dir))) (cancel (list nil)))
+      (ensure-directories-exist top)
+      (dotimes (i 3) (put-file (merge-pathnames (format nil "tree/~d.txt" i) dir) "x"))
+      (sb-int:encapsulate 'tuatara.io::remove-entry-at 'stop
+                          (lambda (original &rest arguments)
+                            (prog1 (apply original arguments) (setf (car cancel) t))))
+      (unwind-protect (false (tuatara.io:delete-tree top :cancel cancel))
+        (sb-int:unencapsulate 'tuatara.io::remove-entry-at 'stop))
+      (true (tuatara.io:path-stamp top))
+      (true (tuatara.io:delete-tree top))
+      (false (tuatara.io:path-stamp top)))))
+
+(define-test (core-edges parent-path-parts-as-the-system-does)
+  ;; the directory a name is in, a / at its end not counted; a name with no / is in the directory at hand
+  (loop for (path parent) in '(("/" "/") ("/a" "/") ("/a/" "/") ("/a/b" "/a/") ("/a/b//" "/a/") ("a/b" "a/")
+                               ("a" "./") ("./" "./"))
+        do (is string= parent (tuatara.io:parent-path path) "~s" path)))
+
+(define-test (core-edges climbing-from-a-relative-name-ends)
+  ;; a name with no / at its start climbs to ./ and stops there, as one from the root stops at /
+  (loop for path in '("/" "./" ".") do (true (tuatara.io:top-path-p path) "~s" path))
+  (loop for path in '("/a" "a" "a/b/") do (false (tuatara.io:top-path-p path) "~s" path))
+  (with-test-directory (directory)
+    (let ((was (sb-posix:getcwd)))
+      (sb-posix:chdir (tuatara.io:native directory))
+      (unwind-protect
+           (is eq nil (handler-case (sb-ext:with-timeout 10
+                                      (tuatara.defaults::origin-marked-place "no-such-place/below/it"))
+                        (sb-ext:timeout () :never-ended)))
+        (sb-posix:chdir was)))))
 
 (define-test (core-edges inflate-stored-block-after-short-codes)
   ;; zlib's streams for 33 to 40 letters a, Huffman codes only, flushed, then xyz: a Huffman block whose codes are a
@@ -443,6 +566,12 @@ three runs of CALLS calls."
                    (loop repeat calls do (funcall function))
                    (floor (- (sb-ext:get-bytes-consed) before) calls))))
 
+(define-test (core-edges screen-column-found-without-garbage)
+  ;; going up or down a line finds the goal column on the screen making nothing
+  (with-test-buffer (b "*slice*" :text (format nil "a~cbc日本~%next line~%" #\Tab))
+    (is equal '(10 10 10 10) (multiple-value-list (tuatara.display:buffer-screen-slice b 0 9 9)))
+    (is = 0 (octets-per-call (lambda () (tuatara.display:buffer-screen-slice b 0 9 9))))))
+
 (define-test (core-edges journal-of-an-older-release-told)
   ;; a save's journal written by an older release is told from one this release cannot read at all
   (with-test-directory (dir)
@@ -484,6 +613,14 @@ three runs of CALLS calls."
                  (is eq stays (and (probe-file (tuatara.io::journal-token-path token)) t) "note ~a" token))))
         (dolist (note notes)
           (uiop:delete-file-if-exists (tuatara.io::journal-token-path (first note))))))))
+
+(define-test (core-edges zip-entry-with-no-name)
+  ;; an entry of a zip archive whose name is empty is named by the empty string, a string as every
+  ;; other name is
+  (flet ((entry (name)
+           (concatenate 'tuatara.text:octets #(80 75 3 4) (make-array 22 :initial-element 0)
+                        (vector (length name) 0 0 0) (tuatara.text:string-octets name))))
+    (is equal '("" "a.txt") (tuatara.io::zip-local-names (concatenate 'tuatara.text:octets (entry "") (entry "a.txt"))))))
 
 (define-test (core-edges file-kinds-named-as-their-formats)
   ;; a gzip file's name is read after its extra field; a file of a kind many formats are made of

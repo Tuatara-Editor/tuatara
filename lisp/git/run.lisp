@@ -389,11 +389,40 @@ run too long there, git is not run there again this session
                    ((or tuatara.io:file-system-error file-error stream-error) () (values nil nil)))
                (when (car timed-out) (note-git-timed-out top))))))))
 
+(defun git-raw-name-p (name)
+  "True when NAME holds an octet that is not UTF-8, as its raw byte's character
+\(TUATARA.TEXT:OCTETS-STRING): a name git can be given only on its standard
+input, never as an argument."
+  (find-if (lambda (c) (tuatara.text:raw-byte-code-p (char-code c))) name))
+
 (defun git-object-name (revision path)
   "How git names the file or directory PATH of REVISION (a commit's hash, HEAD):
 REVISION:PATH, PATH from the top of the repository, or from the directory git
 runs in when it begins with ./."
   (format nil "~a:~a" revision path))
+
+(defun map-git-batch (function octets &key first)
+  "Call FUNCTION with the name, the type and the start and end in OCTETS of
+each object git cat-file --batch printed in OCTETS (a line OBJECT TYPE SIZE,
+OBJECT its id in hexadecimal, then SIZE octets and a line end, for each); an
+object git does not have, or one cut short, is left out. With FIRST, only the
+answer at the start of OCTETS is read: the one to a single name asked for,
+which git, not having it, writes back as it is, a line end in it and all.
+Complexity: O(objects)."
+  (loop with at = 0
+        while (and octets (< at (length octets)) (not (and first (plusp at))))
+        do (let* ((end (or (position 10 octets :start at) (return)))
+                  (header (uiop:split-string (tuatara.text:octets-string octets :start at :end end)
+                                             :separator '(#\Space)))
+                  (size (and (= 3 (length header))
+                             (member (length (first header)) '(40 64))
+                             (every (lambda (c) (digit-char-p c 16)) (first header))
+                             (parse-integer (third header) :junk-allowed t))))
+             (setf at (1+ end))
+             (when size
+               (when (<= (+ at size) (length octets))
+                 (funcall function (first header) (second header) at (+ at size)))
+               (incf at (1+ size))))))
 
 (defun git-blob-octets (top hash path &key job limit cancel seconds)
   "What the file PATH (from TOP, or from the directory TOP when it begins with ./)
@@ -402,11 +431,38 @@ read by git cat-file. With PATH NIL, it is the text whose own id HASH is. With
 JOB, it is read on its thread, as GIT-JOB-OCTETS reads it, JOB ending there when
 git failed. Otherwise it is read on the thread calling it as RUN-GIT gives it,
 CANCEL and SECONDS as it takes them. It returns true as a second value when it
-was read and as a third when it was more than LIMIT octets."
-  (let ((arguments (list "cat-file" "blob" (if path (git-object-name hash path) hash))))
-    (if job
-        (git-job-octets job top arguments :limit limit)
-        (run-git top arguments :limit limit :cancel cancel :seconds seconds))))
+was read and as a third when it was more than LIMIT octets. A PATH that is not
+UTF-8 is given to git on its standard input, as its octets, ended by a null
+\(NUL), so that a newline in it is part of the name."
+  (let ((name (if path (git-object-name hash path) hash)))
+    (if (not (git-raw-name-p name))
+        (let ((arguments (list "cat-file" "blob" name)))
+          (if job
+              (git-job-octets job top arguments :limit limit)
+              (run-git top arguments :limit limit :cancel cancel :seconds seconds)))
+        (let* ((arguments (list "cat-file" "--batch" "-z"))
+               (input (format nil "~a~c" name (code-char 0)))
+               ;; the line naming it comes first
+               (most (+ (or limit *program-output-limit*) (length input) 64))
+               (blob nil))
+          (multiple-value-bind (octets ok too-large)
+              (if job
+                  (git-job-octets job top arguments :limit most :input input)
+                  (run-git top arguments :limit most :input input :cancel cancel :seconds seconds))
+            (declare (ignore ok))
+            (map-git-batch (lambda (object type start end)
+                             (declare (ignore object))
+                             (when (string= type "blob") (setf blob (subseq octets start end))))
+                           octets :first t)
+            (cond ((or too-large (and blob limit (> (length blob) limit)))
+                   (if job
+                       (throw 'git-failed (format nil "git cat-file printed more than ~a: too much to show"
+                                                  (tuatara.text:octets-words limit)))
+                       (values nil nil t)))
+                  (blob (values blob t nil))
+                  (job (throw 'git-failed (format nil "git cat-file: ~a is not in ~a"
+                                                  (escape-controls path) hash)))
+                  (t (values nil nil nil))))))))
 
 (defparameter *git-said-limit* (* 64 1024)
   "The most octets of what git says on its error output kept, to say why it
@@ -456,9 +512,7 @@ is not UTF-8 (a raw byte's character, as a file's name read from git may
 hold) is refused, GIT-REFUSED signalled naming it: a program's arguments are
 given as UTF-8, and git would be asked for another name. Such a name goes to
 git on its standard input (INPUT) instead, where its octets are kept."
-  (let ((raw (find-if (lambda (argument)
-                        (find-if (lambda (c) (tuatara.text:raw-byte-code-p (char-code c))) argument))
-                      arguments)))
+  (let ((raw (find-if #'git-raw-name-p arguments)))
     (when raw
       (error 'git-refused :operation (or (first (git-command-words arguments)) "") :path directory
                           :reason (format nil "~a is not UTF-8, and git can be given it only as UTF-8" raw))))

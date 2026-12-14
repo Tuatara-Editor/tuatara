@@ -68,11 +68,20 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import meaning
-from lisp_text import QUOTES, is_comment, split_form, tokens
+from lisp_text import QUOTES, is_comment, split_form, tokens as read_tokens
 from repositories import lisp_files, package_roots
 
 INDEX = "test/api/reuse-index.txt"
 DEFINERS = ("defun", "defmacro", "defgeneric", "defmethod", "defvar", "defparameter")
+
+
+def definition_pattern(definers):
+    """A pattern for a definition by one of DEFINERS at the start of a line: the definer is its group 1, the name
+    defined (a symbol, or (setf NAME)) its group 2."""
+    return re.compile(r"^\((" + "|".join(definers) + r")\s+(\(setf\s+\S+?\)|[^\s()]+)", re.M)
+
+
+DEFINITION = definition_pattern(DEFINERS)
 SHOWN = 5
 MINIMUM = 12.0
 # A term only one entry uses weighs this much; commoner ones weigh less.
@@ -119,7 +128,8 @@ def read_text(path):
 
 
 def read_index():
-    """The entries of the index as dicts of name, words, parts, sentence and file."""
+    """The entries of the index as dicts of name, kind, file, terms (the words of its sentence and the parts of its
+    name) and internal, true for a name the index marks (internal), one its package does not export."""
     entries = []
     with open(INDEX, encoding="utf-8") as f:
         lines = f.read().splitlines()
@@ -130,8 +140,16 @@ def read_index():
         qualified, kind, sentence, file = found.groups()
         name = qualified.split(":", 1)[-1]
         entries.append({"name": name.replace(" (internal)", ""), "kind": kind, "file": file,
-                        "terms": sentence_words(sentence) | name_parts(name)})
-    return list({(e["name"], e["file"]): e for e in entries}.values())
+                        "terms": sentence_words(sentence) | name_parts(name),
+                        "internal": qualified.endswith(" (internal)")})
+    # a name listed twice for one file (exported by the API, internal in its own package) is one entry, exported
+    merged = {}
+    for entry in entries:
+        key = (entry["name"], entry["file"])
+        if key in merged:
+            entry["internal"] = entry["internal"] and merged[key]["internal"]
+        merged[key] = entry
+    return list(merged.values())
 
 
 def docstring(text, start):
@@ -153,7 +171,8 @@ def docstring(text, start):
 
 def added_definitions(base, head):
     """A list of (file, name, docstring) for each definition the changes add in a Lisp file of the tree."""
-    command = ["git", "diff", "-U0", "--no-color", "--end-of-options", base] + ([head] if head else []) + ["--", "*.lisp"]
+    command = (["git", "diff", "-U0", "--no-color", "--end-of-options", base] + ([head] if head else [])
+               + ["--", "*.lisp"])
     diff = run(*command)
     lines = {}
     path = None
@@ -171,7 +190,7 @@ def added_definitions(base, head):
             continue
         text = run("git", "show", "--end-of-options", f"{head}:{path}") if head else read_text(path)
         for line in added:
-            match = re.match(r"\((" + "|".join(DEFINERS) + r")\s+(\(setf\s+\S+?\)|[^\s()]+)", line)
+            match = DEFINITION.match(line)
             if not match:
                 continue
             start = text.find(line)
@@ -210,7 +229,7 @@ def meaning_corpus(packages=False, plain=False):
     reads; NUMBER is the line of the file the definition starts on. With PLAIN, LINE is only the name and the docstring
     (and a definition without a docstring is left out), so that file and arguments do not make definitions alike."""
     found = []
-    pattern = re.compile(r"^\((" + "|".join(MEANING_DEFINERS) + r")\s+(\(setf\s+\S+?\)|[^\s()]+)", re.M)
+    pattern = definition_pattern(MEANING_DEFINERS)
     for path in source_files(packages):
         text = read_text(path)
         for match in pattern.finditer(text):
@@ -272,8 +291,7 @@ SHORT_RUN = 3
 # A run that more definitions than this share is boilerplate and starts no pair.
 COMMON_RUN = 30
 BINDERS = {"let", "let*", "dolist", "dotimes", "do-symbols", "do-external-symbols", "multiple-value-bind",
-           "destructuring-bind", "lambda", "with-open-file", "with-input-from-string", "with-output-to-string",
-           "handler-case"}
+           "destructuring-bind", "lambda", "with-open-file", "with-input-from-string", "with-output-to-string"}
 NUMBER = re.compile(r"^[-+]?(?:\d+\.?\d*(?:[eEdD][-+]?\d+)?|\d+/\d+|#x[0-9a-fA-F]+|#b[01]+|#o[0-7]+)$")
 
 
@@ -302,7 +320,7 @@ def tree_definitions(packages):
     PARAMETERS is the text of its lambda list and BODY the list of its body forms as text, docstring left out. The
     forms are read with split_form."""
     found = []
-    pattern = re.compile(r"^\((" + "|".join(TREE_DEFINERS) + r")\s+(\(setf\s+\S+?\)|[^\s()]+)", re.M)
+    pattern = definition_pattern(TREE_DEFINERS)
     for path in source_files(packages):
         text = read_text(path)
         for match in pattern.finditer(text):
@@ -320,7 +338,7 @@ def tree_definitions(packages):
 def tokens_of(text):
     """The tokens of TEXT without comments, a string being one token and the quote marks before an atom one more."""
     found = []
-    for _, token in tokens(text):
+    for _, token in read_tokens(text):
         if is_comment(token):
             continue
         marks = QUOTES.match(token)
@@ -362,7 +380,7 @@ def local_names(parameters, tokens):
                     if t not in "()":
                         names.add(t.lower())
                     j += 1
-            elif head != "handler-case" and i + 2 < len(tokens) and tokens[i + 2] not in "()":
+            elif i + 2 < len(tokens) and tokens[i + 2] not in "()":
                 # (dolist (x list) ...): the first token of the list
                 names.add(tokens[i + 2].lower())
         elif head in ("for", "with", "as") and i and tokens[i - 1] != "(" and i + 1 < len(tokens):
@@ -587,11 +605,11 @@ def report_alike(packages, threshold):
 
 def report_pass_through(packages):
     """Print the pass-through functions: those nothing lists as exported first, then the exported ones."""
-    exported = {e["name"] for e in read_index()}
+    exported = {e["name"] for e in read_index() if not e["internal"]}
     found = pass_throughs(packages)
     def kept(name):
-        """True when NAME is exported, as the reuse index lists it."""
-        return name in exported
+        """True when NAME, written with its package or without, is exported, as the reuse index lists it."""
+        return name.split(":")[-1] in exported
     internal = [f for f in found if not kept(f[1])]
     api = [f for f in found if kept(f[1])]
     print(f"{len(internal)} functions that only call another with their own arguments")

@@ -43,6 +43,23 @@ time ran out first."
 
 ;;; Threads
 
+(defmacro with-lisp-float-traps (&body body)
+  "Run BODY with the floating-point traps Lisp code is written for: a division
+by zero, an overflow or an operation with no answer signals an error rather
+than giving an infinity or not-a-number, whatever the thread that calls it
+had (a window's thread masks them for the libraries it calls, and a thread
+takes the traps of the thread that made it). The exceptions noted while they
+were masked are cleared first, so that an error names what BODY did, not
+what a library did before. The modes of before, traps and exceptions noted,
+are back after."
+  (let ((modes (gensym "MODES")))
+    `(let ((,modes (sb-int:get-floating-point-modes)))
+       (unwind-protect
+            (progn (sb-int:set-floating-point-modes :traps '(:overflow :invalid :divide-by-zero)
+                                                    :accrued-exceptions '() :current-exceptions '())
+                   ,@body)
+         (apply #'sb-int:set-floating-point-modes ,modes)))))
+
 (defmacro with-thread-guard ((name) &body body)
   "Run BODY, the work of the thread called NAME: whatever goes wrong in it, a
 lack of memory too, ends that work and is reported in the debug log, never

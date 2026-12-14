@@ -986,9 +986,8 @@ with small examples. The lines are filled to *HELP-COLUMN*."
                          :rows '("$3=..." "the third column, in every row (columns count from 1)"
                                  "$<=..., $>=..." "the first and the last column"
                                  "@4$2=..." "one field: row 4, column 2"
-                                 "@2$2..@3$3=..." "a range of fields"
-                                 "@<, @>" "the first and the last row, in every column"
-                                 "@I, @II" "the row after the first, the second rule (a |---| line)")
+                                 "@>$3=..." "one field: the last row (@<, @I and @II too), column 3"
+                                 "@2$2..@3$3=..." "a range of fields")
                          :width 20)
      (write-help-section s "References"
                          :rows '("$1" "column 1 of this row"

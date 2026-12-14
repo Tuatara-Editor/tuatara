@@ -248,7 +248,7 @@
   :comment "#"
   :patterns ("/\\.ssh/config$" "/etc/ssh/ssh_config$" "/ssh_config\\.d/[^/]*\\.conf$"))
 
-(define-language ssh_client_config
+(define-language ssh-client-config
   "OpenSSH client configuration, parsed with tree-sitter-ssh-client-config."
   :grammar "ssh_client_config" :modes (ssh-config-mode) :indent 4 :queries "ssh_client_config")
 

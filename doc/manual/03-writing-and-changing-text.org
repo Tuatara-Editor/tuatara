@@ -282,7 +282,9 @@ says nothing about a number does not use one.
 ~C-q~ reads the next key and puts in the character it stands for, whatever that
 key does otherwise. ~C-q TAB~ puts in a real tab character. ~C-q C-l~ puts in a
 form feed, the character that ends a page, and ~C-q RET~ puts in a carriage
-return. A number first puts the character in that many times.
+return. A number first puts the character in that many times. A number so large that
+it would fill the buffer is refused once you have given the character, and 0
+types nothing.
 
 For letters your keyboard lacks there are three ways. You can type a character
 by its Unicode name with ~C-x 8 RET~, by a digraph (two keys that stand for one

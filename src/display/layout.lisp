@@ -698,11 +698,15 @@ are not scrolled sideways."
 
 (defun row-add-prefix (row text face continuation full-limit)
   "Put TEXT, a line's prefix (LAYOUT's PREFIX), at the start of ROW in FACE,
-columns that stand for no character. On a row that continues its line
-\(CONTINUATION), it is cut to half of FULL-LIMIT, the row's columns, so that
-the text keeps at least half."
-  (when (and text continuation (> (string-columns text) (max 2 (floor full-limit 2))))
-    (setf text (subseq text 0 (chars-in-columns text (floor full-limit 2)))))
+columns that stand for no character, its control and invisible characters
+and raw bytes written out (SHOWN-NAME). On a row that continues its line
+\(CONTINUATION), it is cut to half of FULL-LIMIT, the row's columns, two
+columns at least, so that the text keeps at least half of a row wider than
+four columns."
+  (let ((most (max 2 (floor full-limit 2))))
+    (when text (setf text (shown-name text)))
+    (when (and text continuation (> (string-columns text) most))
+      (setf text (subseq text 0 (chars-in-columns text most)))))
   (when (and text (plusp (length text)))
     ;; each character as many columns as it takes (STRING-COLUMNS), as LINE-PREFIX-COLUMNS counts them
     (do-clusters (i columns) (text 0 (length text) #'char-columns)
@@ -776,12 +780,14 @@ next row. O(1) for an ellipsis of a few characters."
 (defun row-add-hidden (row entry at limit)
   "Add to ROW, at byte offset AT, what stands for ENTRY of a layout's HIDDEN:
 for a fold (START . END), *FOLD-ELLIPSIS* in :fold-ellipsis; for (START END
-TEXT FACE), TEXT in FACE, kept in its face where nothing is hidden. An
+TEXT FACE), TEXT in FACE, kept in its face where nothing is hidden, its
+control and invisible characters and raw bytes written out (SHOWN-NAME), as
+it may come from elsewhere (a language server's hint). An
 ellipsis that does not fit ROW's LIMIT columns takes its last columns in
 place of the text there (ROW-END-IN-ELLIPSIS), and true is returned then.
 O(LIMIT)."
   (multiple-value-bind (text face) (if (consp (cdr entry))
-                                       (values (third entry) (fourth entry))
+                                       (values (shown-name (third entry)) (fourth entry))
                                        (values *fold-ellipsis* :fold-ellipsis))
     (let ((from (length (row-string row))))
       (cond ((and (not (consp (cdr entry))) (> (+ (row-columns row) (string-columns text)) limit))
@@ -835,7 +841,8 @@ ELLIPSIS-BEGINS-NEXT-ROW-P say: O(WIDTH) more for each such row.
 PREFIX, when given, is a function of a line's start and whether the row
 continues it. It returns text shown at the row's start and its face (an
 indentation that is no text). These are columns that stand for no character.
-For a row that continues the line, the prefix is cut to half of WIDTH.
+For a row that continues the line, the prefix is cut to half of WIDTH, two
+columns at least.
 SCALE, when given, is a function of a line's start giving how many rows'
 height its rows are drawn in (ROW-SCALE), a rational of 1 or more. Where the
 frontend draws rows large, such a row holds as many times fewer columns

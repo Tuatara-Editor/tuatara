@@ -176,11 +176,29 @@ that directory or the file is a link, another's, or writable by anyone else."
                       (not (logtest (tuatara.io:stamp-mode stamp) #o022))))))
         (and (yours directory :directory) (yours path :regular) (tuatara.io:find-program path))))))
 
+(defvar *installed-programs-seen* nil
+  "While one action looks for the language servers and formatters installed
+\(WITH-INSTALLED-PROGRAMS-SEEN), what INSTALLED-PROGRAM found of each
+program, an EQUAL hash table; else NIL.")
+
+(defmacro with-installed-programs-seen (() &body body)
+  "Run BODY with each program INSTALLED-PROGRAM looks for looked for once,
+its answer kept until BODY returns: a file visited asks of each of its
+language's servers more than once."
+  `(let ((*installed-programs-seen* (or *installed-programs-seen* (make-hash-table :test 'equal))))
+     ,@body))
+
 (defun installed-program (command)
   "The program of COMMAND (a list of a program and its arguments) as found on
 the PATH, else among the language servers brought to this machine, its full
-name, or NIL when it is not installed."
-  (and command (or (tuatara.io:find-program (first command)) (brought-language-server (first command)))))
+name, or NIL when it is not installed. Within WITH-INSTALLED-PROGRAMS-SEEN
+each program is looked for once."
+  (flet ((look (program) (or (tuatara.io:find-program program) (brought-language-server program))))
+    (let ((program (first command)) (seen *installed-programs-seen*))
+      (cond ((null command) nil)
+            ((null seen) (look program))
+            (t (multiple-value-bind (found there) (gethash program seen)
+                 (if there found (setf (gethash program seen) (look program)))))))))
 
 (defun language-server-programs-here ()
   "The language servers known that are installed on this machine, not counting

@@ -605,7 +605,9 @@ editor takes, or a path longer than it takes: PUT-REQUEST would cut them."
 
 (defun put-request (box request)
   "Put REQUEST in BOX, as fields of a message; what is past the bounds the
-editor reads with is cut (REFUSE-UNSENDABLE-REQUEST says so before it is sent)."
+editor reads with (TAKE-REQUEST) is cut, texts, files, variables and notes
+alike, so that the message is always one the editor takes.
+REFUSE-UNSENDABLE-REQUEST says so before it is sent."
   (put-number box (logior (if (request-wait request) (flag-bit *request-flags* :wait) 0)
                           (if (request-stop request) (flag-bit *request-flags* :stop) 0)
                           (if (request-safe request) (flag-bit *request-flags* :safe) 0)
@@ -617,17 +619,22 @@ editor reads with is cut (REFUSE-UNSENDABLE-REQUEST says so before it is sent)."
   (put-number box (max 1 (min +most-frames+ (request-frames request))) 1)
   (put-text box (or (request-directory request) "/") +most-path+)
   (put-text box (or (request-terminal request) "") 256)
-  (put-number box (length (request-environment request)) 2)
-  (loop for (name . value) in (request-environment request)
-        do (put-text box name +most-variable-name+) (put-text box value +most-path+))
-  (put-number box (length (request-files request)) 2)
-  (loop for (path line column) in (request-files request)
-        do (put-text box path +most-path+)
-           (put-number box (if line (1+ line) 0) 4)
-           (put-number box (if column (1+ column) 0) 4))
-  (dolist (paths (list (request-diff request) (request-merge request)))
-    (put-number box (length paths) 1)
-    (dolist (path paths) (put-text box path +most-path+)))
+  (let ((environment (request-environment request)))
+    (put-number box (min (length environment) +most-variables+) 2)
+    (loop for (name . value) in environment
+          repeat +most-variables+
+          do (put-text box name +most-variable-name+) (put-text box value +most-path+)))
+  (let ((files (request-files request)))
+    (put-number box (min (length files) +most-files+) 2)
+    (loop for (path line column) in files
+          repeat +most-files+
+          do (put-text box path +most-path+)
+             (put-number box (if line (1+ line) 0) 4)
+             (put-number box (if column (1+ column) 0) 4)))
+  (loop for paths in (list (request-diff request) (request-merge request))
+        for most in '(2 4)
+        do (put-number box (min (length paths) most) 1)
+           (loop for path in paths repeat most do (put-text box path +most-path+)))
   (when (request-joins request)
     (put-text box (request-joins request) +most-word+))
   (put-text box (or (request-agent request) "") 256)

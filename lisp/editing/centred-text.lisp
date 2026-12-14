@@ -32,17 +32,16 @@ Long lines are cut, or wrap (\\[soft-wrap-mode]), at the column's edge."
   :mode-line "Centred"
   :unless (tuatara.display:hex-view-p "in the hex view"))
 
+(defmethod tuatara.display:host-text-width ((host defaults-host) buffer)
+  "The column's width, *CENTRED-TEXT-WIDTH*, where BUFFER's text is centred."
+  (and (centred-text-p buffer) *centred-text-width*))
+
 (defun centred-text-pad (editor window)
   "Gutter columns before the centred text of WINDOW: half of what the window
 has over the column and the other gutters; 0 when the text is not centred,
-or the window has no room over the column. The buffer's :text-width, the
-column's width the layout keeps to, follows whether its text is centred."
-  (let* ((buffer (tuatara.display:window-buffer window))
-         (centred (centred-text-p buffer))
-         (width (and centred *centred-text-width*)))
-    (unless (eql width (tuatara.buffer:buffer-local buffer :text-width))
-      (setf (tuatara.buffer:buffer-local buffer :text-width) width))
-    (if centred
+or the window has no room over the column."
+  (let ((buffer (tuatara.display:window-buffer window)))
+    (if (centred-text-p buffer)
         ;; the margin takes a column between the gutters and the text
         (max 0 (floor (- (tuatara.display:window-width window) (gutter-width-except editor window :centred-text)
                          1 *centred-text-width*)

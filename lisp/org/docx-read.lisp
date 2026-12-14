@@ -294,6 +294,23 @@ the note (OFFICE-SPEND)."
     (office-spend (length text))
     text))
 
+(defun office-line (text)
+  "TEXT, a value an office file holds, as OFFICE-VALUE takes it, written so that
+it stays on one line of the note and holds no markup of its own (ORG-SAFE-LINE)."
+  (org-safe-line (office-value text)))
+
+(defun office-term (text)
+  "TEXT, a value an office file holds, as OFFICE-VALUE takes it, written as one
+term of the note (ORG-SAFE-TERM)."
+  (org-safe-term (office-value text)))
+
+(defun office-picture-words (target alt)
+  "How the note tells of a picture: [picture TARGET: ALT], the file it shows and
+the words describing it, each left out when NIL or empty."
+  (format nil "[picture~@[ ~a~]~@[: ~a~]]"
+          (and target (plusp (length target)) (office-line target))
+          (and alt (plusp (length alt)) (office-line alt))))
+
 (defun office-written-text (writer)
   "What WRITER, a function of a stream, writes to it, as a string: a section
 of an office file's note, or a part of one; cut where the note reached
@@ -496,27 +513,39 @@ is asked for."
 
 ;;; Runs and paragraphs as Org text
 
+(defun docx-read-on-p (element)
+  "True when ELEMENT, one of Word's switches (w:b, w:i, w:u and the like), is
+there and not turned off: its w:val is not 0, false, off or none."
+  (and element (not (member (xml-attribute element "w:val") '("0" "false" "off" "none") :test #'equal))))
+
 (defun docx-read-run-look (run)
   "The look of the run RUN that Org's markup can say: a list of :BOLD :ITALIC
-:UNDERLINE :STRIKE :HIDDEN :SUPERSCRIPT :SUBSCRIPT."
+:UNDERLINE :STRIKE :HIDDEN :SUPERSCRIPT :SUBSCRIPT. Bold and italic the run's
+character style gives count when the run does not say."
   (let ((rpr (xml-child run "w:rPr")) (look '()))
     (when rpr
-      (flet ((on (name)
-               (let ((e (xml-child rpr name)))
-                 (and e (not (member (xml-attribute e "w:val") '("0" "false" "none") :test #'equal))))))
-        (when (on "w:b") (push :bold look))
-        (when (on "w:i") (push :italic look))
-        (when (on "w:u") (push :underline look))
-        (when (or (on "w:strike") (on "w:dstrike")) (push :strike look))
-        (when (on "w:vanish") (push :hidden look))
-        (let ((vert (xml-child rpr "w:vertAlign")))
-          (cond ((equal (xml-attribute vert "w:val") "superscript") (push :superscript look))
-                ((equal (xml-attribute vert "w:val") "subscript") (push :subscript look))))))
+      (let* ((style-id (xml-attribute (xml-child rpr "w:rStyle") "w:val"))
+             (styled (and style-id (docx-read-style-look style-id))))
+        (flet ((on (name &optional style-key)
+                 (let ((element (xml-child rpr name)))
+                   (if (or element (null style-key))
+                       (docx-read-on-p element)
+                       (getf styled style-key)))))
+          (when (on "w:b" :bold) (push :bold look))
+          (when (on "w:i" :italic) (push :italic look))
+          (when (on "w:u") (push :underline look))
+          (when (or (on "w:strike") (on "w:dstrike")) (push :strike look))
+          (when (on "w:vanish") (push :hidden look))
+          (let ((vert (xml-child rpr "w:vertAlign")))
+            (cond ((equal (xml-attribute vert "w:val") "superscript") (push :superscript look))
+                  ((equal (xml-attribute vert "w:val") "subscript") (push :subscript look)))))))
     look))
 
-(defun docx-read-marked (text look)
+(defun docx-read-marked (text look &optional before after)
   "TEXT with Org's markup for LOOK around it, when it has letters at its ends;
-hidden text as [hidden: TEXT]."
+hidden text as [hidden: TEXT]. BEFORE and AFTER, the characters written next
+to it (or NIL), keep a mark off an end that touches a letter or digit there,
+where Org would not read one."
   (let ((trimmed (string-trim " " text)))
     (if (zerop (length trimmed))
         text
@@ -529,13 +558,46 @@ hidden text as [hidden: TEXT]."
                 (setf inner (format nil "[hidden: ~a]" inner))))
           (cond ((member :superscript look) (setf inner (format nil "^{~a}" inner)))
                 ((member :subscript look) (setf inner (format nil "_{~a}" inner))))
-          ;; a mark is kept from text beginning or ending with its character, where Org would end it
+          ;; a mark is kept from text beginning or ending with its character, where Org would end it,
+          ;; and from a word cut by the look changing
           (loop for (key mark) in '((:bold "*") (:italic "/") (:underline "_") (:strike "+"))
                 when (and (member key look)
                           (char/= (char mark 0) (char inner 0))
-                          (char/= (char mark 0) (char inner (1- (length inner)))))
+                          (char/= (char mark 0) (char inner (1- (length inner))))
+                          (not (and before (zerop (length lead)) (alphanumericp before)))
+                          (not (and after (zerop (length tail)) (alphanumericp after))))
                 do (setf inner (concatenate 'string mark inner mark)))
           (concatenate 'string lead inner tail)))))
+
+(define-record (marked-runs (:constructor make-marked-runs (out)) (:copier nil))
+  "Text being written to OUT as runs of one look each: neighbouring runs of the
+same look are marked as one (MARKED-RUN, MARKED-RUNS-END)."
+  (out nil :read-only t :documentation "The stream a MARKED-RUNS writes its marked text to.")
+  (look nil :documentation "The look shared by the runs gathered in a MARKED-RUNS, as a list of marks.")
+  (text '() :documentation "The pieces of text gathered in a MARKED-RUNS, last first.")
+  (before nil :documentation "The last character a MARKED-RUNS wrote, or NIL at the start of a paragraph."))
+
+(defun marked-runs-end (runs &optional next)
+  "Write the run RUNS holds (DOCX-READ-MARKED), NEXT the text coming after it, if known.
+Call it before anything else is written to the stream of RUNS, and at the end."
+  (when (marked-runs-text runs)
+    (let ((text (apply #'concatenate 'string (reverse (marked-runs-text runs)))))
+      (write-string (docx-read-marked text (marked-runs-look runs) (marked-runs-before runs)
+                                      (and next (plusp (length next)) (char next 0)))
+                    (marked-runs-out runs))
+      (setf (marked-runs-before runs) (and (plusp (length text)) (char text (1- (length text))))
+            (marked-runs-text runs) '())))
+  (when (null next) (setf (marked-runs-before runs) nil)))
+
+(defun marked-run (runs text look)
+  "Add the TEXT of a run of LOOK to RUNS: joined to the run before it when that
+has the same look, else that one is written first."
+  (when (plusp (length text))
+    (if (and (marked-runs-text runs) (subsetp look (marked-runs-look runs)) (subsetp (marked-runs-look runs) look))
+        (push text (marked-runs-text runs))
+        (progn (marked-runs-end runs text)
+               (setf (marked-runs-look runs) look
+                     (marked-runs-text runs) (list text))))))
 
 (defun docx-read-label (id)
   "ID, a note's or a comment's id in a Word document, as an Org footnote's
@@ -775,7 +837,7 @@ unless the document is read to write in or the field is one of
 *DOCX-QUIET-FIELDS*."
   (let ((text (string-trim *blank-characters* instruction)))
     (unless (or *docx-read-writing* (zerop (length text)) (eq (docx-field-reach text) :quiet))
-      (format out "[field: ~a]" (org-safe-line (office-value text))))))
+      (format out "[field: ~a]" (office-line text)))))
 
 (defun docx-field-writer (out)
   "The function that writes a field's instruction to OUT where it stands
@@ -834,8 +896,7 @@ reference, a picture, a text box, a field's instruction), to OUT as Org text."
                                                                 *docx-read-pictures*)))
                                  (pushnew (cons target file) *docx-read-pictures* :test #'equal)
                                  (format out "[[file:~a]]" file))
-                               (format out "[picture~@[ ~a~]~@[: ~a~]]" (and target (org-safe-line target))
-                                       (and alt (plusp (length alt)) (org-safe-line alt))))))))))
+                               (write-string (office-picture-words target alt) out))))))))
             ((string= pn "w:object") (write-string "[an embedded object]" out))
             ((member pn *docx-field-elements* :test #'string=) (docx-field-step part (docx-field-writer out)))))))
 
@@ -852,50 +913,62 @@ a tracked change. A field's instruction is written where its result begins
 (defun docx-read-inline-children (node out change)
   "Write what NODE holds to OUT as DOCX-READ-INLINE does, within a paragraph
 whose fields are open (*DOCX-FIELDS-OPEN*); CHANGE as there."
-  (dolist (child (xml-children node))
-    (when (consp child)
-      (let ((name (xml-name child)))
-        (cond
-          ((string= name "w:r")
-           (let ((look (docx-read-run-look child))
-                 (text (with-output-to-string (s)
-                         (dolist (part (xml-children child))
-                           (docx-read-run-part part s)))))
-             (write-string (docx-read-marked text (append (case change (:inserted '(:underline)) (:deleted '(:strike)))
-                                                          look))
-                           out)))
-          ((string= name "w:hyperlink")
-           ;; a link within the document (its contents, a cross-reference) as its words
-           (let* ((words (with-output-to-string (s) (docx-read-inline child s :change change)))
-                  (target (docx-relation-address (docx-current-relations) (xml-attribute child "r:id"))))
-             (if (and target (plusp (length words)))
-                 (write-string (org-safe-link target words) out)
-                 (write-string words out))))
-          ((member name '("w:ins" "w:del" "w:moveFrom" "w:moveTo") :test #'string=)
-           (let ((kind (if (member name '("w:ins" "w:moveTo") :test #'string=) :inserted :deleted)))
-             ;; the outermost change noted with all its text; one within it is part of it, so
-             ;; that changes nested deep never copy the same text again at each level
-             (unless *docx-in-change*
-               (push (list kind (xml-attribute child "w:author") (xml-attribute child "w:date") (xml-all-text child))
-                     (docx-reading-changes *docx-reading*)))
-             (let ((*docx-in-change* t))
-               (cond ((not *docx-read-writing*) (docx-read-inline child out :change kind))
-                     ;; to write in: what the changes made, accepted
-                     ((eq kind :inserted) (docx-read-inline child out))))))
-          ((member name '("m:oMath" "m:oMathPara") :test #'string=)
-           (format out (if *docx-read-writing* "~a" "[equation: ~a]") (docx-read-math child)))
-          ((string= name "mc:AlternateContent")
-           (let ((choice (or (xml-child child "mc:Choice") (xml-child child "mc:Fallback"))))
-             (when choice (docx-read-inline choice out :change change))))
-          ((string= name "w:fldSimple")
-           (let ((instruction (or (xml-attribute child "w:instr") "")))
-             (multiple-value-bind (reach address) (docx-field-reach instruction)
-               (let ((words (with-output-to-string (s) (docx-read-inline child s :change change))))
-                 (if (and (eq reach :link) (plusp (length words)))
-                     (write-string (org-safe-link address words) out)
-                     (progn (docx-write-field instruction out) (write-string words out)))))))
-          ((member name '("w:smartTag" "w:sdt" "w:sdtContent" "w:customXml" "w:bdo" "w:dir") :test #'string=)
-           (docx-read-inline child out :change change)))))))
+  (let ((runs (make-marked-runs out)))
+    (dolist (child (xml-children node))
+      (when (consp child)
+        (let ((name (xml-name child)))
+          (cond
+            ((string= name "w:r")
+             ;; runs of one look, split by spell-checking or editing marks, are marked as one
+             (marked-run runs (with-output-to-string (s)
+                                (dolist (part (xml-children child))
+                                  (docx-read-run-part part s)))
+                         (append (case change (:inserted '(:underline)) (:deleted '(:strike)))
+                                 (docx-read-run-look child))))
+            ((member name '("w:pPr" "w:proofErr" "w:bookmarkStart" "w:bookmarkEnd" "w:permStart" "w:permEnd")
+                     :test #'string=)
+             nil)
+            (t (marked-runs-end runs)
+               (docx-read-inline-other child name out change))))))
+    (marked-runs-end runs)))
+
+(defun docx-read-inline-other (child name out change)
+  "Write the inline element CHILD of a paragraph, named NAME and not a run, to
+OUT as DOCX-READ-INLINE-CHILDREN does, CHANGE as there."
+  (cond
+    ((string= name "w:hyperlink")
+     ;; a link within the document (its contents, a cross-reference) as its words
+     (let* ((words (with-output-to-string (s) (docx-read-inline child s :change change)))
+            (target (docx-relation-address (docx-current-relations) (xml-attribute child "r:id"))))
+       (if (and target (plusp (length words)))
+           (write-string (org-safe-link (office-value target) words) out)
+           (write-string words out))))
+    ((member name '("w:ins" "w:del" "w:moveFrom" "w:moveTo") :test #'string=)
+     (let ((kind (if (member name '("w:ins" "w:moveTo") :test #'string=) :inserted :deleted)))
+       ;; the outermost change noted with all its text; one within it is part of it, so
+       ;; that changes nested deep never copy the same text again at each level
+       (unless *docx-in-change*
+         (push (list kind (xml-attribute child "w:author") (xml-attribute child "w:date")
+                     (xml-all-text child (1+ *office-value-length-limit*)))
+               (docx-reading-changes *docx-reading*)))
+       (let ((*docx-in-change* t))
+         (cond ((not *docx-read-writing*) (docx-read-inline child out :change kind))
+               ;; to write in: what the changes made, accepted
+               ((eq kind :inserted) (docx-read-inline child out))))))
+    ((member name '("m:oMath" "m:oMathPara") :test #'string=)
+     (format out (if *docx-read-writing* "~a" "[equation: ~a]") (docx-read-math child)))
+    ((string= name "mc:AlternateContent")
+     (let ((choice (or (xml-child child "mc:Choice") (xml-child child "mc:Fallback"))))
+       (when choice (docx-read-inline choice out :change change))))
+    ((string= name "w:fldSimple")
+     (let ((instruction (or (xml-attribute child "w:instr") "")))
+       (multiple-value-bind (reach address) (docx-field-reach instruction)
+         (let ((words (with-output-to-string (s) (docx-read-inline child s :change change))))
+           (if (and (eq reach :link) (plusp (length words)))
+               (write-string (org-safe-link (office-value address) words) out)
+               (progn (docx-write-field instruction out) (write-string words out)))))))
+    ((member name '("w:smartTag" "w:sdt" "w:sdtContent" "w:customXml" "w:bdo" "w:dir") :test #'string=)
+     (docx-read-inline child out :change change))))
 
 (defun docx-read-heading-level (style own)
   "The heading level of a paragraph of the style STYLE (its id, or NIL) whose
@@ -976,8 +1049,11 @@ paragraph of it (DOCX-FIELD-STEP)."
   (when (eq *docx-fields-open* :none)
     (return-from docx-read-block
       (docx-fields-within (docx-field-writer out) (lambda () (docx-read-block node out)))))
-  (let ((numbers (make-hash-table :test 'equal)) (in-list nil) (captioned nil))
-    (dolist (child (xml-children node))
+  (let* ((numbers (make-hash-table :test 'equal)) (in-list nil) (captioned nil)
+         (elements (remove-if-not #'consp (xml-children node)))
+         (following elements))
+    (dolist (child elements)
+      (pop following)
       (when (consp child)
         (let ((name (xml-name child)))
           (cond
@@ -985,8 +1061,7 @@ paragraph of it (DOCX-FIELD-STEP)."
             ((and *docx-read-writing* (string= name "w:p")
                   (let* ((ppr (xml-child child "w:pPr")) (style (and ppr (xml-child ppr "w:pStyle"))))
                     (and style (string-equal (docx-read-style-name (xml-attribute style "w:val")) "caption")))
-                  (let ((next (find-if #'consp (rest (member child (xml-children node))))))
-                    (equal (xml-name next) "w:tbl")))
+                  (and following (equal (xml-name (first following)) "w:tbl")))
              (format out "#+caption: ~a~%"
                      (string-trim " " (org-safe-line (with-output-to-string (s) (docx-read-inline child s))
                                                      :escaped t)))
@@ -1025,7 +1100,7 @@ paragraph of it (DOCX-FIELD-STEP)."
             ((string= name "w:altChunk")
              (let* ((target (docx-relation-target (docx-current-relations) (xml-attribute child "r:id")))
                     (text (format nil "[a chunk of another document shown here~@[: ~a~], not read]"
-                                  (and target (org-safe-line (office-value target))))))
+                                  (and target (office-line target)))))
                (office-spend (length text))
                (when in-list (terpri out) (setf in-list nil))
                (format out "~a~%~%" text)))
@@ -1066,8 +1141,7 @@ plist of those they set: :FONT (a name, or (:THEME :MAJOR) or (:THEME :MINOR)),
 :LINE-RULE, :LEFT, :FIRST, :HANGING, :ALIGN."
   (let ((look '()))
     (flet ((put (key value) (setf (getf look key) value))
-           (on (element)
-             (and element (not (member (xml-attribute element "w:val") '("0" "false" "off") :test #'equal)))))
+           (on (element) (docx-read-on-p element)))
       (when rpr
         (let ((fonts (xml-child rpr "w:rFonts")))
           (when fonts
@@ -1165,10 +1239,10 @@ defaults; worked out once for each style."
 (defun docx-read-indent-words (look)
   "LOOK's indentation as words, or an empty string."
   (let ((left (getf look :left)) (first (getf look :first)) (hanging (getf look :hanging)))
-    (format nil "~:[~;~:*~a cm~]~:[~;~:*~@[, ~]first line ~a cm~]~:[~;~:*, hanging ~a cm~]"
-            (and left (plusp left) (docx-twips-cm left))
-            (and first (plusp first) (docx-twips-cm first))
-            (and hanging (plusp hanging) (docx-twips-cm hanging)))))
+    (format nil "~{~a~^, ~}"
+            (remove nil (list (and left (plusp left) (format nil "~a cm" (docx-twips-cm left)))
+                              (and first (plusp first) (format nil "first line ~a cm" (docx-twips-cm first)))
+                              (and hanging (plusp hanging) (format nil "hanging ~a cm" (docx-twips-cm hanging))))))))
 
 (defun docx-read-align-words (align)
   "Word's alignment ALIGN in words: left, centred, right, justified."
@@ -1494,9 +1568,9 @@ are listed, the rest counted, each value as long as a value is shown
             (destructuring-bind (kind author date words) change
               (format nil "- ~a by ~a~@[, ~a~] :: ~a~%"
                       (case kind (:inserted "Inserted") (:deleted "Deleted") (t "Formatting changed"))
-                      (org-safe-term (office-value (or author "someone")))
-                      (and date (org-safe-term (office-value date)))
-                      (org-safe-line (office-value words))))))
+                      (office-term (or author "someone"))
+                      (and date (office-term date))
+                      (office-line words)))))
          (terpri s)))))
 
 (defun office-note (path &rest sections)
@@ -1701,9 +1775,9 @@ Signals ZIP-ERROR or an error when it cannot be read."
                            (format s
                                    "[fn:~a] Comment by ~a~@[, ~a~]: ~a~%"
                                    (docx-read-note-label :comment id)
-                                   (org-safe-line (office-value (or (xml-attribute comment "w:author") "someone")))
+                                   (office-line (or (xml-attribute comment "w:author") "someone"))
                                    (let ((date (xml-attribute comment "w:date")))
-                                     (and date (org-safe-line (office-value date))))
+                                     (and date (office-line date)))
                                    (let ((*docx-reading-from* (docx-related-part "/comments" "word/comments.xml")))
                                      (string-trim " "
                                                   (org-safe-line (with-output-to-string (n) (docx-read-block comment n))

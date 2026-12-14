@@ -129,6 +129,12 @@ directory, a relative name taken from DIRECTORY, the directory of the note being
 exported when not given, your home directory for a note with no file."
   (tuatara.io:native (tuatara.io:expand-path name :directory (or directory (tuatara.io:home-directory)))))
 
+(defun org-export-found-path (name)
+  "NAME, a file a link names, as a native path (ORG-EXPORT-PATH); NAME as it is
+written when its place cannot be worked out, said in the debug log."
+  (or (ignoring-errors-reported ("finding ~a" name) (org-export-path name))
+      name))
+
 (defun org-export-full-name-p (name)
   "True when NAME, a file a link names, is a full name (/..., ~/...) and not
 relative to the document."

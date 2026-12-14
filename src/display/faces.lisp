@@ -583,19 +583,19 @@ NIL when either is no colour."
   (let ((a (colour-lightness colour)) (b (colour-lightness other)))
     (and a b (/ (+ (max a b) 0.05) (+ (min a b) 0.05)))))
 
-(defun readable-text-colour (ground)
-  "Of the window's text and ground colours (the :default face's), the one
-that reads better on GROUND, as faces take colours: the one whose lightness
-\(COLOUR-LIGHTNESS) is further from GROUND's; the one known when only one is,
-NIL when neither is or GROUND is no colour."
-  (let ((light (colour-lightness ground))
-        (text (face-attribute :default :fg))
-        (paper (face-attribute :default :bg)))
-    (when light
-      (let ((a (colour-lightness text)) (b (colour-lightness paper)))
-        (cond ((and a b) (if (>= (abs (- a light)) (abs (- b light))) text paper))
-              (a text)
-              (b paper))))))
+(defun readable-text-colour (ground &optional (text (face-attribute :default :fg))
+                                        (paper (face-attribute :default :bg)))
+  "Of TEXT and PAPER, the window's text and ground colours (the :default
+face's) unless given, the one that reads better on GROUND, as faces take
+colours: the one of the greater CONTRAST-RATIO with GROUND, TEXT when they
+are alike; the one known when only one is, NIL when neither is or GROUND is no
+colour. Given both, no face is looked at, so that a job's thread may call it
+with colours taken on the editor's thread. Complexity: O(1)."
+  (when (colour-lightness ground)
+    (let ((a (contrast-ratio text ground)) (b (contrast-ratio paper ground)))
+      (cond ((and a b) (if (>= a b) text paper))
+            (a text)
+            (b paper)))))
 
 (defun nearest-palette-index (colour count)
   "The index of the colour among the first COUNT colours of the xterm palette

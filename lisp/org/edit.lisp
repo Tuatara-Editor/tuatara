@@ -90,7 +90,7 @@ file of one kind of line end or of several."
                             do (let ((c (char old i)))
                                  (cond ((char= c #\Newline)
                                         (if (and crlf (> i from) (char= (char old (1- i)) #\Return))
-                                            (push (cons (subseq old from (1- i)) (coerce '(#\Return #\Newline) 'string))
+                                            (push (cons (subseq old from (1- i)) tuatara.buffer:+crlf+)
                                                   lines)
                                             (push (cons (subseq old from i) (string #\Newline)) lines))
                                         (setf from (1+ i)))
@@ -334,11 +334,7 @@ as the text after its bullet."
       (if (and drawer logbook)
           (list logbook logbook body)
           (let ((new (if drawer (format nil "~a:LOGBOOK:~%~a~a:END:~%" indent body indent) body)))
-            (list place place
-                  ;; after a last line with no newline
-                  (if (and (= place (length text)) (plusp place) (char/= (char text (1- place)) #\Newline))
-                      (concatenate 'string (string #\Newline) new)
-                      new)))))))
+            (list place place (concatenate 'string (org-text-lead-newline text place) new)))))))
 
 (defun org-entry-with-log (headline text lines drawer)
   "The text of HEADLINE's entry in TEXT (from its line to its first
@@ -855,7 +851,7 @@ times from today on."
             (let ((ts (org-read-ts (subseq text s e))))
               (when (org-repeating-ts-p ts)
                 (let* ((time (org-ts-time-of-day ts))
-                       (repeater (list ts (org-ts-repeat-value ts) (org-ts-repeat-unit ts) (org-ts-day-number ts)))
+                       (repeater (org-ts-repeat-spec ts))
                        (day (if task
                                 (org-ts-day-number ts)
                                 (org-step-past (org-repeat-day repeater today :future)

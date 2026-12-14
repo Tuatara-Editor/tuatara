@@ -145,11 +145,13 @@ point, point staying."
   (region-case :capital 'capitalize-region))
 
 (define-command upcase-dwim ()
-  "Put the region in upper case, or with none the next word, as upcase-word does."
+  "Put the region in upper case, or with none the next word, as upcase-word
+does."
   (if (tuatara.buffer:buffer-mark-active-p (current-buffer)) (region-case :up 'upcase-dwim) (word-case :up)))
 
 (define-command downcase-dwim ()
-  "Put the region in lower case, or with none the next word, as downcase-word does."
+  "Put the region in lower case, or with none the next word, as downcase-word
+does."
   (if (tuatara.buffer:buffer-mark-active-p (current-buffer)) (region-case :down 'downcase-dwim) (word-case :down)))
 
 (define-command capitalize-dwim ()

@@ -711,7 +711,9 @@ below. Some of them are shown in other chapters. Here they are together.
 #+table: commands current-line-mode current-column-mode colour-codes-mode soft-wrap-mode display-fill-column-mode centred-text-mode invisible-characters-mode text-direction-mode inline-pictures-mode global-current-line-mode global-soft-wrap-mode global-display-fill-column-mode global-centred-text-mode global-current-column-mode global-colour-codes-mode global-invisible-characters-mode global-text-direction-mode global-inline-pictures-mode
 
 Text that is written from right to left, such as Hebrew and Arabic, is
-shown in the order it is read. =text-direction-mode= is for the rare text
+shown in the order it is read. Arabic, Persian and Urdu letters join as they
+should, also across a change of look inside a word, such as a search match.
+=text-direction-mode= is for the rare text
 where you want each line's letters in the order they are stored instead.
 
 The settings say the same in the init file. Each mode has a pair:
@@ -886,7 +888,8 @@ them and export them like any others. Everything about how they are named
 and written is a setting.
 
 The directory is =*journal-directory*=. The word that marks an entry, so that
-entries can be told from your other notes, is =*journal-keyword*=. An entry
+entries can be told from your other notes, is =*journal-keyword*=; it may have
+a dash, a space or capitals, as =daily-log=. An entry
 lasts a day as standard. =*journal-interval*= makes it a week, a month or a
 year. The kind of file is =*journal-file-type*=, one of =:org=, =:markdown= or
 =:text=. =*journal-title-format*= says what the title looks like. It may add

@@ -563,8 +563,9 @@ memory of those lines.
   "LINE, a line of *Messages*, as the message it shows and how many times:
 \"Saved [3 times]\" is \"Saved\" three times."
   (let ((open (search " [" line :from-end t)))
-    (if (and open (> (length line) (+ open 8)) (string= " times]" line :start2 (- (length line) 7)))
-        (let ((count (parse-integer line :start (+ open 2) :end (- (length line) 7) :junk-allowed t)))
+    (if (and open (> (length line) (+ open 9)) (string= " times]" line :start2 (- (length line) 7)))
+        (let ((count (and (loop for i from (+ open 2) below (- (length line) 7) always (digit-char-p (char line i)))
+                          (parse-integer line :start (+ open 2) :end (- (length line) 7)))))
           (if count (values (subseq line 0 open) count) (values line 1)))
         (values line 1))))
 
